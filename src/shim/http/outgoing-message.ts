@@ -16,6 +16,7 @@ import { HeaderBag, type HeaderValue } from './headers.js'
 import { validateHeaderName, validateHeaderValue } from './header-validation.js'
 import { CODING_CHUNKED, CONNECTION_CLOSE } from './header-tokens.js'
 import { codedError } from '../node-errors.js'
+import { invalidArgType } from '../arg-errors.js'
 import { invalidArgValue } from '../net/validators.js'
 import { toBytesJoined } from '../stream-bytes.js'
 import { frameHere, queueFromEventLoop } from '../uncaught.js'
@@ -47,8 +48,17 @@ function headerPairs (headers: ReadonlyArray<string | readonly [string, HeaderVa
   })
 }
 
-export function headersSentError (verb: 'set' | 'remove' | 'append' | 'write'): Error {
+export function headersSentError (verb: 'set' | 'remove' | 'append' | 'write' | 'render'): Error {
   return codedError(Error, 'ERR_HTTP_HEADERS_SENT', `Cannot ${verb} headers after they are sent to the client`)
+}
+
+function headerName (name: unknown): string {
+  if (typeof name !== 'string') throw invalidArgType('name', 'of type string', name)
+  return name
+}
+
+function lengthMismatch (written: number, declared: number): Error {
+  return codedError(Error, 'ERR_HTTP_CONTENT_LENGTH_MISMATCH', `Response body's content-length of ${String(written)} byte(s) does not match the content-length of ${String(declared)} byte(s) set in header`)
 }
 
 function encodeChunk (chunk: string | Uint8Array, encoding: BufferEncoding | undefined): Uint8Array {
@@ -101,14 +111,23 @@ class HttpOutgoingMessage extends adoptable(Stream) {
   /** What was written before a socket was assigned, flushed by `_flushOutput`. */
   outputData: QueuedWrite[] = []
   outputSize = 0
-  /** Set by the client, whose socket comes later: a write without one is held in `outputData` instead of failing. */
-  protected holdsWithoutSocket = false
-
   protected readonly headerBag = new HeaderBag()
-  private contentLength: number | null = null
-  private removedContentLength = false
-  private removedTransferEncoding = false
-  protected removedConnection = false
+  // Node's own names: `stream.finished` tells an outgoing message by them, and waits for its 'close'.
+  _contentLength: number | null = null
+  _removedContLen = false
+  _removedTE = false
+  _removedConnection = false
+  /** A `Keep-Alive` header of the app's own: none is added beside it. */
+  _defaultKeepAlive = true
+  /** The server's `maxRequestsPerSocket`, advertised as `max=`, and whether this message is the last one it allows. */
+  _maxRequestsPerSocket = 0
+  maxRequestsOnConnectionReached = false
+  /** Told what is held for a socket, and what a socket took of it: a server stops reading once too much waits. */
+  _onPendingData: (delta: number) => void = NOOP
+  private readonly rejectsBody: boolean
+  private failure: Error | null | undefined = null
+  private corked = 0
+  private bodyBytes = 0
   private trailer = ''
   protected pendingWrites = 0
   protected needDrain = false
@@ -122,29 +141,49 @@ class HttpOutgoingMessage extends adoptable(Stream) {
     this.emit('drain')
   }
 
-  constructor (options?: { highWaterMark?: number }) {
+  constructor (options?: { highWaterMark?: number, rejectNonStandardBodyWrites?: boolean }) {
     super()
+    this.rejectsBody = options?.rejectNonStandardBodyWrites === true
     this[kHighWaterMark] = options?.highWaterMark ?? DEFAULT_HIGH_WATER_MARK
   }
 
   get connection (): OutgoingSocket | null { return this.socket }
+  set connection (socket: OutgoingSocket | null) { this.socket = socket }
+  get errored (): Error | null | undefined { return this.failure }
+  get closed (): boolean { return this._closed }
+  get writableObjectMode (): boolean { return false }
+  get writableCorked (): number { return this.corked }
   get headersSent (): boolean { return this._header !== null }
   get writableEnded (): boolean { return this.finished }
-  get writableLength (): number { return this.socket?.writableLength ?? 0 }
+  get writableLength (): number { return this.outputSize + (this.socket?.writableLength ?? 0) }
   get writableHighWaterMark (): number { return this.socket === null ? this[kHighWaterMark] : this.socket.writableHighWaterMark }
   get writableNeedDrain (): boolean { return !this.destroyed && !this.finished && this.needDrain }
   get writableFinished (): boolean { return this.finished && this.pendingWrites === 0 && !this.destroyed }
 
-  /** Called by the server once, before anything is written. */
+  /** The socket this message goes out on, and what was held for it. */
   assignSocket (socket: OutgoingSocket): void {
     this.socket = socket
     socket.on('drain', this.onSocketDrain)
+    for (let n = 0; n < this.corked; n++) socket.cork?.()
+    this.emit('socket', socket)
+    this._flush()
   }
 
   /** The socket now belongs to whoever takes it; nothing more is written to it. */
-  detachSocket (): void {
+  detachSocket (_socket?: OutgoingSocket): void {
     this.socket?.removeListener('drain', this.onSocketDrain)
     this.socket = null
+  }
+
+  /** Writes what was held, once the socket is this message's. */
+  _flush (): void {
+    if (this.socket === null || !this.socket.writable) return
+    const flushed = this._flushOutput()
+    if (this.finished) this.checkFinished()
+    else if (this.needDrain && flushed) {
+      this.needDrain = false
+      this.emit('drain')
+    }
   }
 
   _implicitHeader (): void {
@@ -167,39 +206,55 @@ class HttpOutgoingMessage extends adoptable(Stream) {
     return this
   }
 
-  /** Node's `setHeaders` takes a `Headers` or a `Map`. */
+  /** Node's `setHeaders` takes a `Headers` or a `Map`. A `Headers` gives each `set-cookie` on its own, so they are set together. */
   setHeaders (headers: Iterable<readonly [string, HeaderValue]>): this {
     if (this._header !== null) throw headersSentError('set')
-    if (typeof headers?.[Symbol.iterator] !== 'function') {
-      throw codedError(TypeError, 'ERR_INVALID_ARG_TYPE', 'The "headers" argument must be an instance of Headers or Map.')
+    const given = headers as { keys?: unknown, get?: unknown } | null | undefined
+    if (!given || Array.isArray(given) || typeof given.keys !== 'function' || typeof given.get !== 'function') {
+      throw invalidArgType('headers', 'an instance of Headers or Map', headers)
     }
-    for (const [name, value] of headers) this.setHeader(name, value)
+    const cookies: string[] = []
+    for (const [name, value] of headers) {
+      if (name === 'set-cookie') cookies.push(...(Array.isArray(value) ? value as string[] : [value as string]))
+      else this.setHeader(name, value)
+    }
+    if (cookies.length > 0) this.setHeader('set-cookie', cookies)
     return this
   }
 
-  getHeader (name: string): HeaderValue | undefined { return this.headerBag.get(name) }
-  hasHeader (name: string): boolean { return this.headerBag.has(name) }
+  _renderHeaders (): Record<string, HeaderValue> {
+    if (this._header !== null) throw headersSentError('render')
+    return Object.fromEntries(this.headerBag.entries().map(({ name, value }) => [name, value]))
+  }
+
+  getHeader (name: string): HeaderValue | undefined { return this.headerBag.get(headerName(name)) }
+  hasHeader (name: string): boolean { return this.headerBag.has(headerName(name)) }
   getHeaderNames (): string[] { return this.headerBag.names() }
   getRawHeaderNames (): string[] { return this.headerBag.rawNames() }
   getHeaders (): Record<string, HeaderValue> { return this.headerBag.toObject() }
 
   removeHeader (name: string): void {
+    headerName(name)
     if (this._header !== null) throw headersSentError('remove')
     switch (name.toLowerCase()) {
-      case 'content-length': this.removedContentLength = true; break
-      case 'transfer-encoding': this.removedTransferEncoding = true; break
+      case 'content-length': this._removedContLen = true; break
+      case 'transfer-encoding': this._removedTE = true; break
       // Node's removed connection header: none is added, and the message still says whether it keeps the connection.
-      case 'connection': this.removedConnection = true; break
+      case 'connection': this._removedConnection = true; break
+      case 'date': this.sendDate = false; break
     }
     this.headerBag.remove(name)
   }
 
-  addTrailers (headers: Record<string, HeaderValue>): void {
+  /** Takes an object, or `[name, value]` entries. */
+  addTrailers (headers: Record<string, HeaderValue> | ReadonlyArray<readonly [string, HeaderValue]>): void {
     let trailer = ''
-    for (const [name, value] of Object.entries(headers)) {
+    for (const [name, value] of Array.isArray(headers) ? headers as ReadonlyArray<readonly [string, HeaderValue]> : Object.entries(headers as Record<string, HeaderValue>)) {
       validateHeaderName(name, 'Trailer name')
       validateHeaderValue(name, value)
-      for (const one of Array.isArray(value) ? value as string[] : [value]) trailer += `${name}: ${String(one)}\r\n`
+      // As Node: an array of several goes out one line each, unless `uniqueHeaders` names it.
+      if (Array.isArray(value) && value.length > 1 && this[kUniqueHeaders]?.has(name.toLowerCase()) !== true) for (const one of value as string[]) trailer += `${name}: ${String(one)}\r\n`
+      else trailer += `${name}: ${Array.isArray(value) ? (value as string[]).join('; ') : String(value)}\r\n`
     }
     this.trailer = trailer
   }
@@ -215,9 +270,16 @@ class HttpOutgoingMessage extends adoptable(Stream) {
       this.noteHeader(name.toLowerCase(), Array.isArray(value) ? value.join(', ') : String(value), state)
     }
     if (!state.date && this.sendDate) head += `Date: ${new Date().toUTCString()}\r\n`
-    if (this.removedConnection) this._last = !this.shouldKeepAlive
+    // A 204 or a 304 has no body to frame: Node drops the coding the app asked for, and closes the connection.
+    const status = (this as { statusCode?: unknown }).statusCode
+    if (this.chunkedEncoding && (status === 204 || status === 304)) {
+      this.chunkedEncoding = false
+      this.shouldKeepAlive = false
+    }
+    if (this._removedConnection) this._last = !this.shouldKeepAlive
     else if (!state.connection) head += this.connectionLine(state)
     head += this.framingLine(state)
+    if (!this.chunkedEncoding && state.trailer) throw codedError(Error, 'ERR_HTTP_TRAILER_INVALID', 'Trailers are invalid with this transfer encoding')
     this._header = `${head}\r\n`
   }
 
@@ -225,21 +287,23 @@ class HttpOutgoingMessage extends adoptable(Stream) {
     switch (lower) {
       case 'connection':
         state.connection = true
+        this._removedConnection = false
         if (CONNECTION_CLOSE.test(value)) this._last = true
         else this.shouldKeepAlive = true
         break
       case 'transfer-encoding':
         state.transferEncoding = true
-        this.removedTransferEncoding = false
+        this._removedTE = false
         if (CODING_CHUNKED.test(value)) this.chunkedEncoding = true
         break
       case 'content-length':
         state.contentLength = true
-        this.removedContentLength = false
-        this.contentLength = Number(value)
+        this._removedContLen = false
+        this._contentLength = Number(value)
         break
       case 'date': state.date = true; break
       case 'trailer': state.trailer = true; break
+      case 'keep-alive': this._defaultKeepAlive = false; break
     }
   }
 
@@ -249,16 +313,18 @@ class HttpOutgoingMessage extends adoptable(Stream) {
       this._last = true
       return 'Connection: close\r\n'
     }
-    const seconds = Math.floor(this._keepAliveTimeout / 1000)
-    return `Connection: keep-alive\r\n${this._keepAliveTimeout > 0 ? `Keep-Alive: timeout=${String(seconds)}\r\n` : ''}`
+    if (this.maxRequestsOnConnectionReached) return 'Connection: close\r\n'
+    if (!(this._keepAliveTimeout > 0 && this._defaultKeepAlive)) return 'Connection: keep-alive\r\n'
+    const max = Math.trunc(this._maxRequestsPerSocket) > 0 ? `, max=${String(this._maxRequestsPerSocket)}` : ''
+    return `Connection: keep-alive\r\nKeep-Alive: timeout=${String(Math.floor(this._keepAliveTimeout / 1000))}${max}\r\n`
   }
 
   private framingLine (state: HeaderState): string {
     if (state.contentLength || state.transferEncoding) return ''
     if (!this._hasBody) { this.chunkedEncoding = false; return '' }
     if (!this.useChunkedEncodingByDefault) { this._last = true; return '' }
-    if (!state.trailer && !this.removedContentLength && typeof this.contentLength === 'number') return `Content-Length: ${String(this.contentLength)}\r\n`
-    if (!this.removedTransferEncoding) { this.chunkedEncoding = true; return 'Transfer-Encoding: chunked\r\n' }
+    if (!state.trailer && !this._removedContLen && typeof this._contentLength === 'number') return `Content-Length: ${String(this._contentLength)}\r\n`
+    if (!this._removedTE) { this.chunkedEncoding = true; return 'Transfer-Encoding: chunked\r\n' }
     this._last = true
     return ''
   }
@@ -280,16 +346,21 @@ class HttpOutgoingMessage extends adoptable(Stream) {
     const done = [chunk, encodingOrCallback, callback].find((argument): argument is WriteCallback => typeof argument === 'function')
     const encoding = typeof encodingOrCallback === 'string' ? encodingOrCallback : undefined
     if (this.finished) {
-      if (data !== null) this.writeBody(data, encoding, done ?? NOOP, true)
-      else if (done !== undefined) queueFromEventLoop(() => { done(codedError(Error, 'ERR_STREAM_ALREADY_FINISHED', 'Cannot call end after a stream was finished')) })
+      if (data !== null && data !== '') this.writeBody(data, encoding, done ?? NOOP, true)
+      else if (done !== undefined) {
+        if (this.outputSize === 0) done(codedError(Error, 'ERR_STREAM_ALREADY_FINISHED', 'Cannot call end after a stream was finished'))
+        else this.on('finish', done)
+      }
       return this
     }
-    if (done !== undefined) this.once('finish', done)
     if (data !== null) this.writeBody(data, encoding, NOOP, true)
-    else if (this._header === null) { this.contentLength = 0; this._implicitHeader() }
+    else if (this._header === null) { this._contentLength = 0; this._implicitHeader() }
+    if (done !== undefined) this.once('finish', done)
+    if (this.countsBody() && this.bodyBytes !== this._contentLength) throw lengthMismatch(this.bodyBytes, this._contentLength as number)
     this.finished = true
     this.endedIn = frameHere()
     this.sendEnd()
+    while (this.corked > 0) this.uncork()
     return this
   }
 
@@ -299,19 +370,31 @@ class HttpOutgoingMessage extends adoptable(Stream) {
       ? codedError(Error, 'ERR_STREAM_WRITE_AFTER_END', 'write after end')
       : this.destroyed ? codedError(Error, 'ERR_STREAM_DESTROYED', 'Cannot call write after a stream was destroyed') : null
     if (failure !== null) {
-      queueFromEventLoop(() => { if (!this.destroyed) this.emit('error', failure); callback(failure) })
+      queueFromEventLoop(() => { callback(failure); if (!this.destroyed) this.emit('error', failure) })
       return false
     }
     const bytes = encodeChunk(chunk, encoding)
+    if (this.strictContentLength) {
+      const total = this.bodyBytes + bytes.length
+      const limit = this._contentLength as number
+      if (this.countsBody() && (fromEnd ? total !== limit : total > limit)) throw lengthMismatch(total, limit)
+      this.bodyBytes = total
+    }
     if (this._header === null) {
-      this.contentLength = fromEnd ? bytes.length : null
+      this._contentLength = fromEnd ? bytes.length : null
       this._implicitHeader()
     }
+    if (!this._hasBody && this.rejectsBody) throw codedError(Error, 'ERR_HTTP_BODY_NOT_ALLOWED', 'Adding content for this request method or response status is not allowed.')
     if (!this._hasBody || bytes.length === 0) { queueFromEventLoop(() => { callback() }); return true }
     if (!this.chunkedEncoding) return this.sendHead(bytes, callback)
     // The last chunk rides with the body of an end(): one socket write for a whole small response.
     if (fromEnd) { this.lastChunkQueued = true; return this.sendHead(toBytesJoined([this.frameChunk(bytes), this.lastChunk()]), callback) }
     return this.sendHead(this.frameChunk(bytes), callback)
+  }
+
+  /** Node's `strictContentLength`: the body is held to the length the head declares. */
+  private countsBody (): boolean {
+    return this.strictContentLength && this._contentLength !== null && this._hasBody && !this._removedContLen && !this.chunkedEncoding && !this.hasHeader('transfer-encoding')
   }
 
   private lastChunk (): Uint8Array {
@@ -331,7 +414,7 @@ class HttpOutgoingMessage extends adoptable(Stream) {
   /** Writes `body`, preceded by the head when it has not gone out yet. */
   private sendHead (body: Uint8Array | null, callback: WriteCallback | undefined): boolean {
     const parts: Uint8Array[] = []
-    if (this.socket === null && this.holdsWithoutSocket && !this.destroyed) {
+    if (this.socket === null && !this.destroyed) {
       if (!this._headerSent && this._header !== null) {
         this._headerSent = true
         const below = this.hold(this._header, body === null ? callback : undefined)
@@ -353,6 +436,11 @@ class HttpOutgoingMessage extends adoptable(Stream) {
     return this.writeSocket(parts.length === 1 ? parts[0] as Uint8Array : toBytesJoined(parts), callback)
   }
 
+  /** Node's: the head, when it has not gone out, and `data` behind it. */
+  _send (data: string | Uint8Array, encoding?: BufferEncoding | null, callback?: WriteCallback | null): boolean {
+    return this.sendHead(data.length === 0 ? null : encodeChunk(data, encoding ?? undefined), callback ?? undefined)
+  }
+
   /** Text straight onto the socket, outside the message: an interim `100 Continue` status line. */
   _writeRaw (text: string, callback?: WriteCallback): boolean {
     return this.writeSocket(Buffer.from(text, 'latin1'), callback)
@@ -360,11 +448,13 @@ class HttpOutgoingMessage extends adoptable(Stream) {
 
   private writeSocket (bytes: Uint8Array, callback: WriteCallback | undefined): boolean {
     const socket = this.socket
-    if (socket === null && this.holdsWithoutSocket && !this.destroyed) return this.hold(bytes, callback)
+    if (socket === null && !this.destroyed) return this.hold(bytes, callback)
     if (socket === null || socket.destroyed) {
       if (callback !== undefined) queueFromEventLoop(() => { callback(codedError(Error, 'ERR_STREAM_DESTROYED', 'Cannot call write after a stream was destroyed')) })
       return false
     }
+    // The socket has ended: what comes now goes nowhere, and the message closes with it instead of finishing.
+    if (socket.writable === false) return this.hold(bytes, callback)
     this.pendingWrites++
     const flushed = socket.write(bytes, (error?: Error | null) => {
       this.pendingWrites--
@@ -378,6 +468,7 @@ class HttpOutgoingMessage extends adoptable(Stream) {
   private hold (data: string | Uint8Array, callback: WriteCallback | undefined): boolean {
     this.outputData.push({ data, callback })
     this.outputSize += data.length
+    this._onPendingData(data.length)
     const below = this.outputSize < this.writableHighWaterMark
     if (!below) this.needDrain = true
     return below
@@ -386,10 +477,12 @@ class HttpOutgoingMessage extends adoptable(Stream) {
   /** Writes what was held to the socket just assigned; true when the socket took it all without asking to wait. */
   protected _flushOutput (): boolean {
     const held = this.outputData
+    const size = this.outputSize
     this.outputData = []
     this.outputSize = 0
     let flushed = true
     for (const { data, callback } of held) flushed = this.writeSocket(typeof data === 'string' ? Buffer.from(data, 'latin1') : data, callback)
+    if (size > 0) this._onPendingData(-size)
     return flushed
   }
 
@@ -421,19 +514,21 @@ class HttpOutgoingMessage extends adoptable(Stream) {
   destroy (error?: Error): this {
     if (this.destroyed) return this
     this.destroyed = true
+    this.failure = error
     if (this.socket !== null) this.socket.destroy(error)
-    else this._socketClosed()
+    else this.once('socket', (socket: OutgoingSocket) => { socket.destroy(error) })
     return this
   }
 
   setTimeout (msecs: number, callback?: () => void): this {
-    if (callback !== undefined) this.once('timeout', callback)
-    this.socket?.setTimeout?.(msecs)
+    if (callback) this.on('timeout', callback)
+    if (this.socket === null) this.once('socket', (socket: OutgoingSocket) => { socket.setTimeout?.(msecs) })
+    else this.socket.setTimeout?.(msecs)
     return this
   }
 
-  cork (): void { this.socket?.cork?.() }
-  uncork (): void { this.socket?.uncork?.() }
+  cork (): void { this.corked++; this.socket?.cork?.() }
+  uncork (): void { this.corked--; this.socket?.uncork?.() }
 }
 export const OutgoingMessage = callable(HttpOutgoingMessage, 'OutgoingMessage', 1)
 export type OutgoingMessage = HttpOutgoingMessage

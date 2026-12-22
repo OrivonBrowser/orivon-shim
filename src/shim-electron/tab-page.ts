@@ -9,6 +9,7 @@
 // a `<webview>` (`shown-page.ts`); a `data:` address of HTML, and a document a handler of `http` or `https` makes, in a frame
 // with an origin of its own (`isolated-page.ts`). `answer-source.ts` has the rule that parts the app's own from the rest.
 
+import { guardMessages } from './apart-messages.js'
 import { writtenPage, type WrittenPage } from './document-starting.js'
 import { refuse } from './errors.js'
 import { FRAME_SIZE_ATTRIBUTE, layFrame, paintFrame, zoomFrame } from './frame-box.js'
@@ -148,6 +149,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   const seated = (global: RealmGlobal, host: PageHost): void => {
     expected = false
     current = { global, host }
+    if (shown === undefined) guardMessages(global)
     ;(global as { addEventListener?: (type: string, listener: () => void) => void }).addEventListener?.('pagehide', left)
     if (full && element !== undefined) stopMirror = mirrorPage(tab, element, global)
     settle.resolve(host)

@@ -63,6 +63,8 @@ function kindOf (listen: NetListenFn): string {
  * delivers (tls.ts supplies it: a `TLSSocket` carrying the handshake). Its
  * presence marks the listener as secure.
  */
+/** The method EventEmitter hands a rejected listener promise to (`events.captureRejectionSymbol`). */
+export const kRejection: unique symbol = Symbol.for('nodejs.rejection') as never
 export const kSecureAccept: unique symbol = Symbol('orivon-node-shim.secure-accept')
 
 /**
@@ -225,6 +227,13 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
 
   get listening (): boolean { return this.listener !== null }
 
+  /** Node's answer to a listener's rejected promise under `events.captureRejections`: a 'connection' one ends its socket. */
+  [kRejection] (error: Error, event: string, ...args: readonly unknown[]): void {
+    // 'secureConnection' is a tls.Server's, which Node answers the same way.
+    if (event === 'connection' || event === 'secureConnection') (args[0] as Socket).destroy(error)
+    else this.emit('error', error)
+  }
+
   /**
    * Asks the broker for the port, once every release of it this realm has
    * under way is answered, or takes over the listener a closed server left
@@ -232,10 +241,6 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
    */
   listen (...args: readonly unknown[]): this {
     const { port, host, path, exclusive, callback, fd, signal } = parseListenArgs(args)
-    if (path !== undefined && this.socketOptions[kSecureAccept] !== undefined) {
-      throw refuseShim('tls.Server#listen(path)', 'not-applicable',
-        `TLS over a local socket at '${path}' is not available: the browser makes TLS connections over TCP only.`)
-    }
     const wanted = scopeForHost(host)
     if (this.listener !== null || this.pending !== null) {
       throw codedError(Error, 'ERR_SERVER_ALREADY_LISTEN', 'Listen method has been called more than once without closing.')
@@ -335,7 +340,8 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
     const listener = this.listener
     if (listener !== null && this[kShare]?.offer(handle, listener, this) === true) return
     const secure = this.socketOptions[kSecureAccept]
-    const options = { ...this.socketOptions, allowHalfOpen: this.allowHalfOpen }
+    // Paused before it is attached, so nothing is read from a socket the program has not resumed, as in Node.
+    const options = { ...this.socketOptions, allowHalfOpen: this.allowHalfOpen, pauseOnCreate: this.pauseOnConnect }
     const socket = secure !== undefined ? secure.accept(handle, options) : Socket.fromAccepted(handle, options)
     if (this.maxConnections !== undefined && this.connections.size >= this.maxConnections) {
       socket.destroy()

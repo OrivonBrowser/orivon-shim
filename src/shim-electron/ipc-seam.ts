@@ -69,7 +69,7 @@ export interface IpcRendererLike extends Emitter {
   sendSync (channel: string, ...args: unknown[]): unknown
   /** As `send`, with one message and the page `MessagePort`s it moves; main reads them off `event.ports`. */
   postMessage (channel: string, message: unknown, transfer?: readonly unknown[]): void
-  /** Does nothing: only the host of a `<webview>` guest hears it, and no page here is one. */
+  /** From a `<webview>`'s guest, `ipc-message` on the element that holds it; from any other page, nothing. */
   sendToHost (channel: string, ...args: unknown[]): void
 }
 

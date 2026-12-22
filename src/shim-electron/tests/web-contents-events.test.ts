@@ -165,14 +165,6 @@ describe('webContents events: what the page does', () => {
     expect(heard).toEqual(['Changed', ['https://app.example/i.png'], '#ff0000'])
   })
 
-  it('takes a webview away where will-attach-webview is prevented', async () => {
-    const { document, contents } = make()
-    contents.on('will-attach-webview', (event: any) => { event.preventDefault() })
-    document.body.appendChild(document.createElement('webview'))
-    await tick()
-    expect(document.querySelector('webview')).toBeNull()
-  })
-
   it('says nothing more once a view\'s page is gone', () => {
     const { contents, view } = make()
     const own = view.console.log

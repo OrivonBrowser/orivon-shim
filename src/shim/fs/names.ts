@@ -3,9 +3,10 @@
 // a removal, a rename and a whole-file write run holding the store's token, and an open asks when the file it found holds
 // nothing, before a byte is written to it.
 
-import { confine, confineSync, guarded, type PathLike } from './paths.js'
+import { confine, confineSync, type PathLike } from './paths.js'
 import { fsError, toFsError, type FsCall, type NodeFsError } from './errors.js'
-import { getOrivon } from '../orivon-global.js'
+import { retryLimited, storeQueue } from '../limit-retry.js'
+import { storeFs } from './link-store.js'
 import { guardedSync, syncFs, trySyncFs, type SyncOrivonFs } from './sync-orivon.js'
 import { hasEntry, isHidden, isShared, keyOf, lastGroupOf, lastNameOf, namesOf, refresh, refreshSync, tableVersion, touchesLinks, wasNameSince } from './links.js'
 import { change, changeSync, didPlainly, type Order, type Outcome } from './link-changes.js'
@@ -90,7 +91,7 @@ export async function removeTree (confined: string, call: FsCall, plainly: () =>
   const key = keyOf(confined)
   if (isShared() || touchesLinks(key)) {
     const { done, trash } = await changeFor(call, ['clearing', key])
-    if (trash !== undefined) await guarded(async () => { await getOrivon().fs.rm(trash, { recursive: true }) }).catch(() => {})
+    if (trash !== undefined) await storeQueue(async () => await retryLimited(async () => { await storeFs().rm(trash, { recursive: true }) })).catch(() => {})
     if (done === true) return
   }
   const knew = isShared()
@@ -176,7 +177,7 @@ export async function writeByPath (path: PathLike, confined: string, bytes: Uint
     }
     if (now === at) return at
     // The name went elsewhere. Bytes in a hidden file of no group went to one this write had just made.
-    if (!isAbandoned(at) || !await getOrivon().fs.rm(at).then(() => true, () => false)) return at
+    if (!isAbandoned(at) || !await storeFs().rm(at).then(() => true, () => false)) return at
     at = now
   }
 }
@@ -242,7 +243,7 @@ export async function openedElsewhere (path: PathLike, at: string, opened: boole
   await refresh()
   const now = await confine(path, 'open')
   if (now === at) return wasNameSince(keyOf(at), since) ? at : undefined
-  if (opened && isAbandoned(at)) await getOrivon().fs.rm(at).catch(() => {})
+  if (opened && isAbandoned(at)) await storeFs().rm(at).catch(() => {})
   return now
 }
 

@@ -31,6 +31,7 @@ import { shellStart, startShell, utilityStart } from './shell.js'
 import { scriptRun } from './shebang.js'
 import type { ProgramStarter } from '../shell/run.js'
 import { createRemoteWorker, hasChildHost } from './host-client.js'
+import { realmsForStart } from '../worker/realm-views.js'
 import { runSpawnSync, type SpawnSyncRequest } from './spawn-sync.js'
 import { queueFromEventLoop } from '../uncaught.js'
 
@@ -53,6 +54,12 @@ export interface SpawnOptions {
   readonly detached?: boolean
   readonly windowsHide?: boolean
   readonly windowsVerbatimArguments?: boolean
+  /**
+   * Not Node's: shows a WASIX program in a terminal of this size, which makes its descriptors 0, 1 and 2 one terminal
+   * (`isatty`, line editing, Ctrl-C, `\n` written as `\r\n`) whose whole output arrives on `stdout`. Write the keys of a
+   * terminal widget to `stdin`, and tell it of a new size with `child.resize(columns, rows)`. Other programs have none.
+   */
+  readonly terminal?: { readonly columns: number, readonly rows: number }
 }
 
 /** Node's `uid` and `gid`: the program's own user is one a child may run as, any other is refused at the call, `EPERM`, as Linux refuses it to an ordinary user. */
@@ -77,6 +84,15 @@ export async function missingDirectory (cwd: string | undefined): Promise<boolea
   } catch (error) {
     return (error as { code?: unknown }).code === 'ENOENT'
   }
+}
+
+/** `terminal`, checked: two positive whole numbers. */
+function terminalOption (terminal: SpawnOptions['terminal']): { columns: number, rows: number } | undefined {
+  if (terminal === undefined) return undefined
+  for (const name of ['columns', 'rows'] as const) {
+    if (!Number.isInteger(terminal?.[name]) || terminal[name] <= 0) throw invalidOption(`terminal.${name}`, 'a positive integer', terminal?.[name])
+  }
+  return { columns: terminal.columns, rows: terminal.rows }
 }
 
 /** The environment a child gets: `env` as given, or the page's process.env. */
@@ -143,7 +159,7 @@ export async function launchChild (
   if (child.stopped) return
   if (viaHost && hasChildHost()) {
     child.input.useMessages()
-    child.attach(createRemoteWorker(hostStart), { dispose: async () => {} })
+    child.attach(createRemoteWorker(hostStart.type === 'fork' ? { ...hostStart, ...realmsForStart() } : hostStart), { dispose: async () => {} })
     return
   }
 
@@ -189,7 +205,7 @@ export async function launchChild (
   const threads = (base as { type?: string }).type === 'fork' ? childThreads() : undefined
   try {
     worker.postMessage(
-      { ...base, orivon: channel.port2, ...(mail === undefined ? {} : { orivonMail: mail }), ...(threads === undefined ? {} : { threadMaker: threads.port }) } as ToWorker,
+      { ...base, ...realmsForStart(), orivon: channel.port2, ...(mail === undefined ? {} : { orivonMail: mail }), ...(threads === undefined ? {} : { threadMaker: threads.port }) } as ToWorker,
       [channel.port2, ...(threads === undefined ? [] : [threads.port]), ...extraTransfer]
     )
   } catch (error) {
@@ -238,11 +254,15 @@ async function start (child: ChildProcess, command: string, args: readonly strin
     else await startNode(child, command, args, { args: script.node, env: (each) => ({ ...each }) }, parseNodeArguments(script.node), false, [], options, cwd)
     return
   }
+  const extra = {
+    ...(child.pid === undefined ? {} : { pid: child.pid }),
+    ...(options.terminal === undefined ? {} : { terminal: options.terminal })
+  }
   await launchChild(
     child,
     `child_process ${command}`,
-    { type: 'spawn', command, args: child.spawnargs, env, preopens },
-    async () => ({ type: 'spawn', program: await loadProgram(command, args), args: child.spawnargs, env, preopens })
+    { type: 'spawn', command, args: child.spawnargs, env, preopens, ...extra },
+    async () => ({ type: 'spawn', program: await loadProgram(command, args), args: child.spawnargs, env, preopens, ...extra })
   )
 }
 
@@ -296,6 +316,7 @@ export function spawn (command: string, argsOrOptions?: readonly string[] | Spaw
   validateArguments(texts)
   validateSpawnOptions(options)
   checkUser(options)
+  const terminal = terminalOption(options.terminal)
   const cwd = childDirectory(options.cwd)
   const stdio = readStdio(options.stdio)
   let shell = shellStart(command, texts, options.shell)
@@ -322,7 +343,7 @@ export function spawn (command: string, argsOrOptions?: readonly string[] | Spaw
   }
   applyLifetime(child, options)
   if (shell !== undefined) void startShell(child, shell, cwd, environmentOf(options.env), startProgram)
-  else if (node === undefined || invocation === undefined) void start(child, command, texts, options, cwd)
+  else if (node === undefined || invocation === undefined) void start(child, command, texts, terminal === undefined ? options : { ...options, terminal }, cwd)
   else void startNode(child, command, texts, node, invocation, ipc, stdio.extra.map(({ fd }) => fd), options, cwd)
   return child
 }

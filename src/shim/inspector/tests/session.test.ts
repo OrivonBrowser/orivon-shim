@@ -3,6 +3,7 @@
 // stacks differ by construction and are taken out of both sides.
 
 import nodeInspector from 'node:inspector'
+import { createContext } from 'node:vm'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Session } from '../session.js'
 
@@ -170,15 +171,30 @@ describe('Session#post checks its arguments as Node does', () => {
 })
 
 describe('Session is an EventEmitter that hears notifications', () => {
+  /** What a session of `Kind` hears when it enables the Runtime domain, as the method name and as inspectorNotification. */
+  function heardOnEnable (Kind: new () => AnySession): string[] {
+    const session = open(Kind)
+    const seen: string[] = []
+    session.on('inspectorNotification', (message) => { seen.push(`n:${message.method}`) })
+    session.on('Runtime.executionContextCreated', (message) => { seen.push(`m:${message.method}`) })
+    ask(session, 'Runtime.enable')
+    return seen
+  }
+  const created = ['m:Runtime.executionContextCreated', 'n:Runtime.executionContextCreated']
+
   it('emits Runtime.executionContextCreated on enable, as the method name and as inspectorNotification', () => {
-    for (const Kind of [Session, nodeInspector.Session] as unknown as Array<new () => AnySession>) {
-      const session = open(Kind)
-      const seen: string[] = []
-      session.on('inspectorNotification', (message) => { seen.push(`n:${message.method}`) })
-      session.on('Runtime.executionContextCreated', (message) => { seen.push(`m:${message.method}`) })
-      ask(session, 'Runtime.enable')
-      expect(seen).toEqual(['m:Runtime.executionContextCreated', 'n:Runtime.executionContextCreated'])
-    }
+    expect(heardOnEnable(Session as unknown as new () => AnySession)).toEqual(created)
+    // Node tells a session of every context its process holds, each in the same two forms: a host's own modules may have made
+    // a `vm` context, so the number is the host's, and a page has the one.
+    const heard = heardOnEnable(nodeInspector.Session as unknown as new () => AnySession)
+    expect(heard.length).toBeGreaterThanOrEqual(created.length)
+    expect(heard).toEqual(Array.from({ length: heard.length / created.length }, () => created).flat())
+  })
+
+  it('tells a session of the page\'s one context, where Node tells it of every context its process holds', () => {
+    createContext({})
+    expect(heardOnEnable(Session as unknown as new () => AnySession)).toEqual(created)
+    expect(heardOnEnable(nodeInspector.Session as unknown as new () => AnySession).length).toBeGreaterThan(created.length)
   })
 
   it('has the prototype methods and the own fields Node\'s has', () => {

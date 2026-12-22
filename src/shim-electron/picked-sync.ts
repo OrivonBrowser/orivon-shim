@@ -302,9 +302,13 @@ function heldFolder (held: Held, handle: DirectoryHandle): DirectoryHandle {
 
 // ---- Holding a pick
 //
-// What is read ahead is what a synchronous call may ask for first: everything, up to the limits, where the program
-// names synchronous file calls (`readAhead`); else the names of a picked folder's own level and a picked file's size.
-// Anything not read is read when a call asks for it, which answers `EAGAIN` until it is there.
+// What is read ahead is what a synchronous call may ask for first (`ahead`): names, stats and contents, up to the
+// limits, for a program that names a call that reads; every name and stat and no contents (`'names'`) for one that only
+// looks; else the names of a picked folder's own level. A picked file is always looked at. Anything not read is read when
+// a call asks for it, which answers `EAGAIN` until it is there.
+
+/** `true`: contents too. `'names'`: the whole tree's names and stats. `false`: a folder's own level. */
+export type Ahead = boolean | 'names'
 
 async function readWhole (handle: FileHandle, size: number, waiting: Patience): Promise<Uint8Array> {
   const out = new Uint8Array(size)
@@ -341,8 +345,8 @@ async function listNames (node: FolderNode, list: () => Promise<readonly string[
 
 const folderNode = (mtimeMs: number): FolderNode => ({ kind: 'folder', mtimeMs, entries: undefined })
 
-/** Lists the folder breadth first, then reads the files that fit, in the order they were found. */
-async function listFolder (handle: DirectoryHandle, root: FolderNode, limits: HoldLimits, waiting: Patience): Promise<void> {
+/** Lists the folder breadth first, then, with `contents`, reads the files that fit, in the order they were found. */
+async function listFolder (handle: DirectoryHandle, root: FolderNode, limits: HoldLimits, waiting: Patience, contents: boolean): Promise<void> {
   const folders: Array<{ node: FolderNode, path: string }> = [{ node: root, path: '' }]
   const files: Array<{ node: FileNode, path: string }> = []
   let room = limits.entries
@@ -368,6 +372,7 @@ async function listFolder (handle: DirectoryHandle, root: FolderNode, limits: Ho
       })
     } catch { /* stays unlisted, and is listed when asked */ }
   }
+  if (!contents) return
   let bytes = Math.min(limits.folderBytes, limits.totalBytes)
   const fitting = files.filter(({ node }) => {
     if (node.size > limits.fileBytes || node.size > bytes) return false
@@ -454,13 +459,13 @@ function registerHeldFile (handle: FileHandle, name: string, node: Node, report:
 }
 
 /** Reads what fits of a picked file and answers its stand-in path. A file that cannot be read is picked all the same. */
-export async function holdPickedFile (handle: FileHandle, name: string, report: ReportWrite, limits: HoldLimits = HOLD_LIMITS, readAhead = true): Promise<string> {
+export async function holdPickedFile (handle: FileHandle, name: string, report: ReportWrite, limits: HoldLimits = HOLD_LIMITS, ahead: Ahead = true): Promise<string> {
   const waiting = patience(limits.waitMs)
   let node: Node
   try {
     node = fileNode(await patiently(waiting, async () => await handle.stat()))
   } catch (error) { node = failedLook(error) }
-  if (readAhead && node.kind === 'file' && node.size <= Math.min(limits.fileBytes, limits.totalBytes)) {
+  if (ahead === true && node.kind === 'file' && node.size <= Math.min(limits.fileBytes, limits.totalBytes)) {
     try {
       node.data = await readWhole(handle, node.size, waiting)
       account(node, limits.totalBytes)
@@ -476,10 +481,10 @@ export function holdEmptyFile (handle: FileHandle, name: string, report: ReportW
 }
 
 /** Lists a picked folder, reads what fits and answers its stand-in path. */
-export async function holdPickedDirectory (handle: DirectoryHandle, report: ReportWrite, limits: HoldLimits = HOLD_LIMITS, readAhead = true): Promise<string> {
+export async function holdPickedDirectory (handle: DirectoryHandle, report: ReportWrite, limits: HoldLimits = HOLD_LIMITS, ahead: Ahead = true): Promise<string> {
   const root = folderNode(Date.now())
   const waiting = patience(limits.waitMs)
-  if (readAhead) await listFolder(handle, root, limits, waiting)
+  if (ahead !== false) await listFolder(handle, root, limits, waiting, ahead === true)
   else await listNames(root, async () => await handle.readdir(), limits.entries, waiting).catch(() => {})
   const held: Held = {
     root,

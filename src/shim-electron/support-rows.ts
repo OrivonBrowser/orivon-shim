@@ -7,7 +7,8 @@
 // table states. An export no row names at all is listed in `support.json` under `missing.electron`.
 //
 // `@electron/remote/main` is a module of its own (`remote.ts`), so its rows are apart from `SUPPORT_ROWS`, in
-// `REMOTE_MAIN_MODULE`, and `support.json` holds them under that name.
+// `REMOTE_MAIN_MODULE`, and `support.json` holds them under that name. The `<webview>` element is no export either: its
+// rows are `WEBVIEW_MODULE`, the table's `webview`.
 //
 // Each export's rows are in `support-rows/<export>.ts`, the shape of a row and the functions rows are written with in
 // `support-row.ts`, and this file joins them. All of them import only one another, by their `.ts` names: the script
@@ -61,6 +62,8 @@ import * as TouchBar from './support-rows/TouchBar.ts'
 import * as ImageView from './support-rows/ImageView.ts'
 import * as WebSocket from './support-rows/WebSocket.ts'
 import * as parentPort from './support-rows/parentPort.ts'
+import * as handed from './support-rows/handed.ts'
+import * as webview from './support-rows/webview.ts'
 import { ONE_REALM } from './support-rows/shared.ts'
 
 export { LEVEL_OF_BEHAVIOUR, levelOf } from './support-row.ts'
@@ -76,6 +79,10 @@ export const MODULE_ABOUT: Readonly<Record<string, string>> = {
   electron: 'Every export name of Electron can be imported, from `electron`, `electron/main`, `electron/renderer`, ' +
     '`electron/common`, `electron/utility` or `@electron/remote`, which are one module here. ' + UNLISTED,
   app: app.ABOUT,
+  BaseWindow: BaseWindow.ABOUT,
+  MessageChannelMain: MessageChannelMain.ABOUT,
+  ShareMenu: ShareMenu.ABOUT,
+  TouchBar: TouchBar.ABOUT,
   BrowserWindow: BrowserWindow.ABOUT,
   webContents: webContents.ABOUT,
   webFrameMain: webFrameMain.ABOUT,
@@ -128,6 +135,7 @@ export const SUPPORT_ROWS: readonly SupportRow[] = [
   ...View.OWN,
   ...BaseWindow.OWN,
   ...globalShortcut.MEMBERS,
+  ...handed.MEMBERS,
   ...remote.OWN,
   ...clipboard.OWN,
   ...Notification.OWN,
@@ -175,7 +183,10 @@ export const SUPPORT_ROWS: readonly SupportRow[] = [
   ...netLog.MEMBERS,
   ...contentTracing.MEMBERS,
   ...sharedTexture.MEMBERS,
-  ...ImageView.MEMBERS
+  ...ImageView.MEMBERS,
+  ...BaseWindow.MEMBERS,
+  ...ShareMenu.MEMBERS,
+  ...TouchBar.MEMBERS
 ]
 
 export interface ModuleRows {
@@ -184,6 +195,9 @@ export interface ModuleRows {
   readonly about: string
   readonly rows: readonly SupportRow[]
 }
+
+/** The `<webview>` element of a page, which no code reaches by a specifier. */
+export const WEBVIEW_MODULE: ModuleRows = { name: 'webview', about: webview.ABOUT, rows: webview.MEMBERS }
 
 /** `@electron/remote/main`, the remote module's main side. */
 export const REMOTE_MAIN_MODULE: ModuleRows = {

@@ -105,7 +105,8 @@ export async function inShim (session: Session): Promise<Transcript> {
 export function withoutFrames (transcript: Transcript): Transcript {
   // Node prints the line of a syntax error and a caret under it before the message; a page's engine does not say where.
   const strip = (text: string): string => text.split('\n').filter((line) => !/^\s+at\s/.test(line)).join('\n')
-    .replace(/\S*\/repl-case-[A-Za-z0-9]+\//g, '')
+    // The session's temporary folder in Node's own answers, written with the host's separator (a backslash on Windows).
+    .replace(/\S*[\\/]repl-case-[A-Za-z0-9]+[\\/]/g, '')
     .replace(/((?:^|\n)(?:> |\| |s> |l> )+)[^\n]*\n *\^+\n\n?(?=Uncaught SyntaxError)/g, '$1')
   return { out: strip(transcript.out), log: transcript.log.map(strip) }
 }

@@ -14,12 +14,13 @@
 
 import { direntNamed, direntOf, lazyDirent, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
 import { checkTimes, dropTimesUnder, keepTimes, moveTimes } from './times.js'
-import { creationMode, keepNewMode } from './modes.js'
-import { flushRecordsSync, setRecord } from './records.js'
+import { creationMode, keepNewMode, permits } from './modes.js'
+import { flushRecordsSync, loadRecordsSync, setRecord } from './records.js'
 import { touches, touchSync } from './touch.js'
 import { dataKeyOf } from './store-keys.js'
 import { followRemoval, followRename } from './open-paths.js'
 import { isKeptLinkSync } from './open-links.js'
+import { onWindows } from './host-system.js'
 import {
   assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootStat
 } from './root.js'
@@ -34,7 +35,7 @@ import { nameIn } from './entry-name.js'
 import { kindOf, rememberStat } from './kind-cache.js'
 import { isPicked, syncTarget, type SyncTarget } from './sync-target.js'
 import { openHandleSync, SyncNodeFileHandle } from './handle.js'
-import { pickedExistsSync, pickedPresenceSync } from './picked.js'
+import { pickedPresenceSync } from './picked.js'
 import { systemAccess, systemExists, systemFound, systemListing, systemMkdir, systemRealpath } from './system-bin.js'
 import { announce, announceWrite, watchersExist } from './notices.js'
 import { markRoot } from './root-index.js'
@@ -44,7 +45,7 @@ import type { FsCall } from './errors.js'
 import { toNodeError } from '../node-errors.js'
 import { encode, encodingOf } from '../encoding.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
-import { assertLinkEncoding, cutAtSeparator, linkTargetResult, pathIsDirectoryError, warnRecursiveRmdir } from './core.js'
+import { permissionsAsked, assertLinkEncoding, assertNoFolderOverFile, cutAtSeparator, linkTargetResult, pathIsDirectoryError, warnRecursiveRmdir } from './core.js'
 import type { Found, MkdirOptions, ReaddirOptions, ReadFileOptions, WriteFileOptions } from './core.js'
 import { getOptions, invalidType, removalOptions, warnedOnce } from './arguments.js'
 import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
@@ -419,6 +420,12 @@ export function doRenameSync (from: PathLike, to: PathLike): void {
   const target = confineSync(to, 'rename', 'fs.renameSync', false)
   if (isRootPath(source) || isRootPath(target)) rootNotRemovableError('rename')
   const call = { syscall: 'rename', path: from, dest: to }
+  if (onWindows()) {
+    const statNow = (path: string): FileStat | undefined => {
+      try { return guardedSync(() => syncFs('fs.renameSync').stat(path)) } catch { return undefined }
+    }
+    assertNoFolderOverFile(statNow(source), statNow(target), from, to)
+  }
   if (!renameOneSync('fs.renameSync', source, target, call, () => { guardedSync(() => { syncFs('fs.renameSync').rename(source, target) }, call) })) return
   followRename(source, target)
   moveTimes(source, target)
@@ -453,7 +460,14 @@ export function doAccessSync (path: PathLike, syscall = 'access', api = 'fs.acce
   }
   const confined = confineSync(path, syscall, api)
   if (isRootPath(confined)) return
-  throughNewLinksSync(path, syscall, api, confined, (at) => { if (!isRootPath(at)) guardedSync(() => syncFs(api).stat(at), { syscall, path }) })
+  const wanted = permissionsAsked(mode)
+  if (wanted === 0) {
+    throughNewLinksSync(path, syscall, api, confined, (at) => { if (!isRootPath(at)) guardedSync(() => syncFs(api).stat(at), { syscall, path }) })
+    return
+  }
+  const { stat, identity } = findStatSync(path, syscall, api, true)
+  loadRecordsSync()
+  if (!permits(wanted, identity, stat.isDirectory)) throw fsError('EACCES', 'permission denied', syscall, pathText(path))
 }
 
 /** doReadlink's synchronous twin (core.ts's own doc comment has the detail). */
@@ -585,8 +599,10 @@ export function randomSuffix (): string {
  * this maps its error exactly once, itself.
  */
 export function existsSyncCore (path: PathLike, readFileSyncFallback: (confined: string) => Uint8Array): boolean {
-  const pickedAnswer = pickedExistsSync(path)
-  if (pickedAnswer !== undefined) return pickedAnswer
+  // What only a stat could tell of a picked folder is left to the check below.
+  const presence = pickedPresenceSync(path)
+  if (presence === 'present') return true
+  if (presence === 'absent') return false
   const installed = systemExists(path)
   if (installed !== undefined) return installed
   let confined: string

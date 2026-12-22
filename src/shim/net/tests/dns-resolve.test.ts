@@ -401,11 +401,10 @@ describe('every member Node\'s dns has', () => {
     }
   })
 
-  it('leaves a name that is no member of Node\'s dns refused by name when it is called', async () => {
+  it('reads undefined for a name Node\'s dns does not have, as Node does', async () => {
     installFakeOrivon(async () => V4_ONLY)
     const dns = await import('../dns.js')
-    const { OrivonShimError } = await import('../../errors.js')
-    expect(() => (dns.default as unknown as Record<string, () => unknown>).resolveHttps!()).toThrow(OrivonShimError)
-    expect(() => (dns.promises as unknown as Record<string, () => unknown>).resolveHttps!()).toThrow(OrivonShimError)
+    expect((dns.default as unknown as Record<string, unknown>).resolveHttps).toBeUndefined()
+    expect((dns.promises as unknown as Record<string, unknown>).resolveHttps).toBeUndefined()
   })
 })

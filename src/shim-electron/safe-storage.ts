@@ -56,8 +56,9 @@ export interface SafeStorageDeps {
   readonly warn: (message: string, error?: unknown) => void
 }
 
-const UTF8_ENCODER = new TextEncoder()
-const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
+// Made at each use: a realm that loads this module need not have either yet.
+const utf8 = (text: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(text) as Uint8Array<ArrayBuffer>
+const fromUtf8 = (bytes: Uint8Array): string => new TextDecoder('utf-8', { fatal: true }).decode(bytes)
 
 const KEY_FILE = 'Local State'
 const GCM = 'aes-256-gcm'
@@ -143,15 +144,15 @@ export function createSafeStorage (orivon: Pick<Orivon, 'secrets'>, deps: SafeSt
     if (!available() || node === undefined) throw new Error(UNAVAILABLE_ENCRYPT)
     if (typeof text !== 'string') throw new TypeError('Error processing argument at index 0, conversion failure from ' + String(text))
     if (text === '') return Buffer.alloc(0)
-    const bytes = UTF8_ENCODER.encode(text)
+    const bytes = utf8(text)
     if (key === undefined) {
       const own = fixed(node.crypto)
-      return join(UTF8_ENCODER.encode('v10'), run(node.crypto.createCipheriv(CBC, own.key, own.iv), bytes))
+      return join(utf8('v10'), run(node.crypto.createCipheriv(CBC, own.key, own.iv), bytes))
     }
     const nonce = node.crypto.randomBytes(NONCE)
     const cipher = node.crypto.createCipheriv(GCM, key, nonce)
     const sealed = run(cipher, bytes)
-    return join(UTF8_ENCODER.encode('v11'), nonce, sealed, cipher.getAuthTag?.() as Uint8Array)
+    return join(utf8('v11'), nonce, sealed, cipher.getAuthTag?.() as Uint8Array)
   }
 
   const decrypt = (encrypted: Uint8Array): string => {
@@ -189,7 +190,7 @@ export function createSafeStorage (orivon: Pick<Orivon, 'secrets'>, deps: SafeSt
     },
     async encryptStringAsync (text) {
       if (key !== undefined || (plainText && !await orivon.secrets.available())) return encrypt(text)
-      return Buffer.from(await orivon.secrets.encrypt(UTF8_ENCODER.encode(text)))
+      return Buffer.from(await orivon.secrets.encrypt(utf8(text)))
     },
     async decryptStringAsync (encrypted) {
       const prefix = prefixOf(encrypted)
@@ -202,7 +203,7 @@ export function createSafeStorage (orivon: Pick<Orivon, 'secrets'>, deps: SafeSt
       const plaintext = await orivon.secrets.decrypt(new Uint8Array(encrypted))
       let result: string
       try {
-        result = UTF8_DECODER.decode(plaintext)
+        result = fromUtf8(plaintext)
       } catch {
         throw refuse('safeStorage.decryptStringAsync', 'not-built',
           'the decrypted bytes are not valid UTF-8 text -- safeStorage.decryptString(Async) is ' +

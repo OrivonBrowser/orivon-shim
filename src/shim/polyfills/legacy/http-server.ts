@@ -71,8 +71,6 @@ function validateFunction (value: unknown, name: string): asserts value is () =>
 
 /**
  * Node's `storeHTTPOptions`, called on a server: it checks each option as Node does and stores it where the server reads it.
- * The shim's server applies the classes, `maxHeaderSize` and the four timeouts; `insecureHTTPParser`, `joinDuplicateHeaders`,
- * `rejectNonStandardBodyWrites`, `keepAliveTimeoutBuffer` and `shouldUpgradeCallback` are kept on the server and read by nothing.
  */
 export function storeHTTPOptions (this: HttpServerLike, options: HttpServerOptions): void {
   this[kIncomingMessage] = options.IncomingMessage || IncomingMessage

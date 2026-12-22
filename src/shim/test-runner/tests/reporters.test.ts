@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { tap as nodeTap } from 'node:test/reporters'
 import { inspect as nodeInspect } from 'node:util'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -81,4 +82,24 @@ describe('the reporters, with the page\'s inspect', () => {
       expect(await collect(await load(), name, events('events.fx.json'))).toBe(read(`plain.${name}.txt`))
     })
   }
+})
+
+describe('the tap reporter\'s escapes', () => {
+  // Every control character Node escapes, a backslash that is no escape, and a hash, in the places a name, a reason and a line are written.
+  const awkward = 'a\bb\fc\td\ne\rf\vg\\h#i\\n'
+  const list = [
+    { type: 'test:start', data: { name: awkward, nesting: 0 } },
+    { type: 'test:diagnostic', data: { message: awkward, nesting: 1 } },
+    { type: 'test:stdout', data: { message: `${awkward}\nsecond # line` } },
+    { type: 'test:pass', data: { name: awkward, nesting: 0, testNumber: 1, details: { type: 'test', duration_ms: 1 }, skip: awkward } },
+    { type: 'test:pass', data: { name: awkward, nesting: 0, testNumber: 2, details: { type: 'test', duration_ms: 1 }, todo: awkward } }
+  ]
+
+  it('are the bytes Node\'s own tap reporter writes', async () => {
+    async function * source (): AsyncGenerator<any> { yield * list }
+    let node = ''
+    for await (const chunk of nodeTap(source())) node += chunk
+    expect(node).toContain('\\\\n')
+    expect(await collect(await load(), 'tap', list)).toBe(node)
+  })
 })

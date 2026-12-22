@@ -6,7 +6,8 @@
 
 import type { FileHandle, FileStat } from '../../contracts/handles.js'
 import { toConfinedPath } from '../fs/paths.js'
-import { HostContext, type WasiFs } from '../wasi/context.js'
+import { linkCount } from '../fs/links.js'
+import { HostContext, type WasiFs, fileOf } from '../wasi/context.js'
 import { runAsync } from '../wasi/drivers.js'
 import { type Op, fsCall, handleCall } from '../wasi/effects.js'
 import { errnoFor, errnoName } from '../wasi/errno.js'
@@ -58,10 +59,10 @@ function datetimeOf (ms: number): Datetime {
   return { seconds: ns / 1_000_000_000n, nanoseconds: Number(ns % 1_000_000_000n) }
 }
 
-function statOf (stat: FileStat): DescriptorStat {
+function statOf (path: string, stat: FileStat): DescriptorStat {
   return {
     type: stat.isDirectory ? 'directory' : stat.isFile ? 'regular-file' : 'unknown',
-    linkCount: 1n,
+    linkCount: BigInt(linkCount(fileOf(path))),
     size: BigInt(stat.size),
     dataModificationTimestamp: datetimeOf(stat.mtimeMs)
   }
@@ -204,8 +205,9 @@ export class Descriptor {
     const ctx = this.#ctx
     const names = await this.#run(fsCall<readonly string[]>('readdir', path))
     const entries = await Promise.all(names.map(async (name) => {
-      const stat = await this.#run(ctx.statIfExists(path === '.' ? name : `${path}/${name}`))
-      return { type: stat === undefined ? 'unknown' as const : statOf(stat).type, name }
+      const at = path === '.' ? name : `${path}/${name}`
+      const stat = await this.#run(ctx.statIfExists(at))
+      return { type: stat === undefined ? 'unknown' as const : statOf(at, stat).type, name }
     }))
     return new DirectoryEntryStream(entries)
   }
@@ -215,12 +217,13 @@ export class Descriptor {
   }
 
   async stat (): Promise<DescriptorStat> {
-    if (this.#target.kind === 'file') return statOf(await this.#run(handleCall<FileStat>(this.#target.handle, 'stat')))
-    return statOf(await this.#run(this.#ctx.stat(this.#target.path)))
+    if (this.#target.kind === 'file') return statOf(this.#target.path, await this.#run(handleCall<FileStat>(this.#target.handle, 'stat')))
+    return statOf(this.#target.path, await this.#run(this.#ctx.stat(this.#target.path)))
   }
 
   async statAt (_pathFlags: unknown, path: string): Promise<DescriptorStat> {
-    return statOf(await this.#run(statPath(this.#ctx, this.#resolve(path))))
+    const resolved = this.#resolve(path)
+    return statOf(resolved.path, await this.#run(statPath(this.#ctx, resolved)))
   }
 
   setTimes (): never { throw 'unsupported' }
@@ -273,7 +276,7 @@ export class Descriptor {
 
 function hashOf (path: string, stat: DescriptorStat): { lower: bigint, upper: bigint } {
   const modified = stat.dataModificationTimestamp
-  return { lower: inodeFor(path), upper: BigInt.asUintN(64, stat.size ^ (modified === undefined ? 0n : modified.seconds * 1_000_000_000n + BigInt(modified.nanoseconds))) }
+  return { lower: inodeFor(fileOf(path)), upper: BigInt.asUintN(64, stat.size ^ (modified === undefined ? 0n : modified.seconds * 1_000_000_000n + BigInt(modified.nanoseconds))) }
 }
 
 export function filesystemInterfaces (fs: WasiFs, preopens: Readonly<Record<string, string>>): Record<string, Record<string, unknown>> {

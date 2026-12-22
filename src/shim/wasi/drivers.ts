@@ -10,7 +10,7 @@ import type { Effect, Op, SyncWasiFs } from './effects.js'
 import { PathError } from './fds.js'
 import type { SyncSink } from './preview1/family.js'
 import { isTermination } from './termination.js'
-import { delay } from './time.js'
+import { delay, pause } from './time.js'
 
 type Outcome = { readonly value: unknown } | { readonly error: unknown }
 
@@ -51,11 +51,24 @@ async function fileCall (ctx: HostContext, work: Promise<unknown>, discard?: (va
   }
 }
 
+/** Standard input's next bytes, or undefined once `ms` passed first. The read stays in flight for the next call. */
+async function stdinWait (ctx: HostContext, ms: number | undefined): Promise<Uint8Array | undefined> {
+  if (ms === undefined) return await ctx.untilTerminated(ctx.stdin.peek())
+  const timer = pause(ms)
+  try {
+    return await ctx.untilTerminated(Promise.race([ctx.stdin.peek(), timer.done.then(() => undefined)]))
+  } finally {
+    timer.cancel()
+  }
+}
+
 async function performAsync (ctx: HostContext, effect: Effect): Promise<unknown> {
   switch (effect.kind) {
     case 'fs': return await fileCall(ctx, Promise.resolve().then(() => methodOf(ctx.fs, effect.method)(...effect.args)), effect.method === 'open' ? closeLate : undefined)
     case 'handle': return await fileCall(ctx, Promise.resolve().then(() => methodOf(effect.handle, effect.method)(...effect.args)))
+    case 'shim': return await fileCall(ctx, Promise.resolve().then(effect.run))
     case 'stdin': return await ctx.untilTerminated(ctx.stdin.read(effect.max))
+    case 'stdinWait': return await stdinWait(ctx, effect.ms)
     case 'output': return await ctx.untilTerminated(Promise.resolve((effect.stream === 'stdout' ? ctx.stdout : ctx.stderr)(effect.data)))
     case 'sleep': return await ctx.untilTerminated(delay(effect.ms))
     case 'all': return await Promise.all(effect.ops.map(async (op) => await runAsync(ctx, op)))
@@ -67,7 +80,8 @@ export async function runAsync<T> (ctx: HostContext, op: Op<T>): Promise<T> {
   while (step.done !== true) {
     let outcome: Outcome
     try {
-      outcome = { value: await performAsync(ctx, step.value) }
+      const effect = step.value
+      outcome = { value: await ctx.whileWaiting(async () => await performAsync(ctx, effect)) }
     } catch (error) {
       outcome = { error }
     }
@@ -119,11 +133,13 @@ function performSync (ctx: HostContext, effect: Effect, io: SyncIo): unknown {
       return methodOf(io.fs, effect.method)(...effect.args)
     }
     case 'handle': return methodOf(effect.handle, effect.method)(...effect.args)
+    case 'shim': return effect.runSync()
+    case 'stdinWait':
     case 'stdin':
       ctx.warnOnce('stdin', 'a synchronous module cannot wait for input, so it reads end of input')
       return new Uint8Array(0)
     case 'output': io[effect.stream](effect.data); return undefined
-    case 'sleep': blockFor(effect.ms); return undefined
+    case 'sleep': ctx.blocked(() => { blockFor(effect.ms) }); return undefined
     case 'all': return effect.ops.map((op) => runSync(ctx, op, io))
   }
 }

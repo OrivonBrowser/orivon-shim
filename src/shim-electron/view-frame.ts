@@ -20,6 +20,7 @@
 // (`web-contents-view.ts` says when): then it sits over the page at those bounds and takes the pointer; otherwise it
 // is laid out and never painted, as a later window's frame is.
 
+import { guardMessages } from './apart-messages.js'
 import { refuse } from './errors.js'
 import { openHiddenFrame } from './hidden-frame.js'
 import type { IsolatedDocument } from './isolated-page.js'
@@ -118,6 +119,7 @@ export interface FramePlace {
   readonly order: number
   readonly background: string | undefined
   readonly radius: number
+  readonly blur?: number | undefined
   /** The z-index, where the view is in a painted window. */
   readonly z?: number
   readonly opacity?: number
@@ -157,6 +159,7 @@ export function placeFrame (element: HTMLElement, place: FramePlace): void {
     'pointer-events': place.shown ? 'auto' : 'none'
   }
   if (place.background !== undefined) declarations['background-color'] = place.background
+  if (place.blur !== undefined && place.blur > 0) declarations['backdrop-filter'] = `blur(${pixels(place.blur)})`
   if (place.opacity !== undefined && place.opacity !== 1) declarations.opacity = String(place.opacity)
   if (place.clip !== undefined) declarations['clip-path'] = `inset(${place.clip.map(pixels).join(' ')})`
   element.toggleAttribute?.('inert', place.inert === true)
@@ -203,6 +206,7 @@ export function writePage (frame: PageWindow, html: string, base: string | undef
     text = text.slice(0, at) + tag + text.slice(at)
   }
   document.open()
+  guardMessages(frame)
   document.write(text)
   document.close()
 }

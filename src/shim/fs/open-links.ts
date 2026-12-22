@@ -1,8 +1,8 @@
 // The two opens that a symbolic link the shim keeps refuses, as Node's do: an exclusive create (`x`) of a name that is a link,
 // dangling ones included, is EEXIST, and `O_NOFOLLOW` of one is ELOOP. orivon.fs sees only the empty file the link is kept in.
 
-import { getOrivon } from '../orivon-global.js'
 import type { OpenRequest } from './flags.js'
+import { storeFs } from './link-store.js'
 import { hasLinks, linkTargetOf, linkTargetOfSync } from './links.js'
 import { confine, confineSync, fsError, guarded, pathText, type PathLike } from './paths.js'
 import { keyOf } from './store-keys.js'
@@ -28,7 +28,7 @@ export async function refuseLink (path: PathLike, request: Pick<OpenRequest, 'fl
 export async function isKeptLink (path: PathLike, syscall: string): Promise<boolean> {
   const at = await confine(path, syscall, false)
   if (!hasLinks()) return false
-  const stat = await guarded(async () => await getOrivon().fs.stat(at), { syscall, path }).catch(() => undefined)
+  const stat = await guarded(async () => await storeFs().stat(at), { syscall, path }).catch(() => undefined)
   return stat !== undefined && await linkTargetOf(keyOf(at), stat) !== undefined
 }
 

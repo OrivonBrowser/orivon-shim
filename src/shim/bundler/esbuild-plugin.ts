@@ -121,6 +121,16 @@ function sqliteEngine (): string {
 }
 
 /**
+ * The engine's code for a bundle that is a classic script: each `import.meta.url` of it is the URL the script was
+ * loaded from, read as the code is evaluated (a page's `currentScript`), or the one a Worker's runtime published
+ * (worker/held-program.ts), whose own `location` is its blob URL.
+ */
+function classicEngine (source: string): string {
+  const url = "const __orivonEngineUrl = globalThis[Symbol.for('orivon.shim.script-url')] || globalThis.document?.currentScript?.src || globalThis.location?.href\n"
+  return url + source.replaceAll('import.meta.url', '__orivonEngineUrl')
+}
+
+/**
  * What the bundle calls the wrapper of `file`: the file's place in the package (`src/shim/polyfills/assert.ts`), never
  * the machine's path to it. esbuild writes the path of a module in a namespace of its own as given, in the module's key
  * and in the comment above it, so an absolute path would put the builder's home directory in an unminified bundle and
@@ -497,6 +507,15 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
         const shimPath = SHIM_SUBPATHS[args.path]
         return { path: shimPath ?? sqliteEngine() }
       })
+      // A classic script has no `import.meta`, which the engine reads to find `sqlite3.wasm` beside the bundle.
+      const format = build.initialOptions.format ?? (build.initialOptions.platform === 'node' ? 'cjs' : 'iife')
+      if (format !== 'esm' && build.initialOptions.bundle === true) {
+        build.onLoad({ filter: /[\\/]@sqlite\.org[\\/]sqlite-wasm[\\/]dist[\\/]index\.mjs$/, namespace: 'file' }, (args) => ({
+          contents: classicEngine(readFileSync(args.path, 'utf8')),
+          loader: 'js',
+          resolveDir: dirname(args.path)
+        }))
+      }
       // `asn1.js` asks `vm` only to give a generated constructor a name, and names none where `vm` does not answer: left
       // unanswered, `crypto`'s key decoding brings neither the context engine nor its parser into a bundle.
       build.onResolve({ filter: /^vm$/ }, (args) => /[\\/]node_modules[\\/]asn1\.js[\\/]/.test(args.importer) ? { path: 'vm', namespace: 'orivon-unanswered' } : undefined)

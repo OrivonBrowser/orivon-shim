@@ -45,7 +45,7 @@ function validateInteger (value: unknown, name: string): void {
 
 function validateHost (host: unknown, name: string): string | undefined {
   if (host !== null && host !== undefined && typeof host !== 'string') {
-    throw invalidArgType(`options.${name}`, 'of type string, undefined, or null', host)
+    throw invalidOption(name, 'of type string or one of undefined or null', host)
   }
   return host ?? undefined
 }
@@ -157,7 +157,7 @@ class HttpClientRequest extends OutgoingMessage {
     const port = rest.port = merged.port || defaultPort || 80
     const host = rest.host = validateHost(merged.hostname, 'hostname') || validateHost(merged.host, 'host') || 'localhost'
     const setHost = merged.setHost !== undefined ? Boolean(merged.setHost) : merged.setDefaultHeaders !== false
-    this.removedConnection = merged.setDefaultHeaders === false
+    this._removedConnection = merged.setDefaultHeaders === false
     if (merged.setDefaultHeaders === false) { this.removeHeader('content-length'); this.removeHeader('transfer-encoding') }
     this.socketPath = merged.socketPath
     if (merged.timeout !== undefined) this.timeout = timerDuration(merged.timeout, 'timeout')
@@ -184,7 +184,6 @@ class HttpClientRequest extends OutgoingMessage {
 
     this.path = (merged.path as string | undefined) || '/'
     this.useChunkedEncodingByDefault = !NO_CHUNKING_BY_DEFAULT.has(this.method)
-    this.holdsWithoutSocket = true
     this._ended = false
     this.timeoutCb = null
     this.res = null
@@ -343,21 +342,6 @@ class HttpClientRequest extends OutgoingMessage {
       }
     }
     settle(error ?? this._state.error)
-  }
-
-  /** Writes what was held, once the socket is this request's. */
-  _flush (): void {
-    if (this.socket === null || !this.socket.writable) return
-    const flushed = this._flushOutput()
-    if (this.finished) this.checkFinishedNow()
-    else if (this.needDrain && flushed) {
-      this.needDrain = false
-      this.emit('drain')
-    }
-  }
-
-  private checkFinishedNow (): void {
-    ;(this as unknown as { checkFinished: () => void }).checkFinished()
   }
 
   _drained (): void {

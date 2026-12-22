@@ -105,6 +105,17 @@ function noteName (path: string, id: string): void {
   renamed.set(path, { at: version, id })
 }
 
+const followers = new Set<(from: string, to: string) => void>()
+
+/** Tells `listener` whenever the bytes at one path are found at another because a hard link was made or was one name's again: to and from its hidden file. */
+export function onBytesMoved (listener: (from: string, to: string) => void): void { followers.add(listener) }
+
+/** What had the file at `from` open has it at `to`. */
+function bytesMoved (from: string, to: string): void {
+  renameOpenFiles(from, to)
+  for (const follower of followers) follower(from, to)
+}
+
 const sharedId = (link: Link | undefined): string | undefined => link?.soft === true ? undefined : link?.hard
 
 /** Whether `key` was made a name of a hard link, or ceased to be one, since `tableVersion()` was `since`: what a call found there may have been the name's empty file. */
@@ -127,12 +138,12 @@ export function take (change: Change): void {
   if (link !== undefined) {
     dead.delete(path)
     entries.set(path, { ...link, file: name })
-    if (link.hard !== undefined && link.soft !== true) renameOpenFiles(path, dataKeyOf(link.hard))
+    if (link.hard !== undefined && link.soft !== true) bytesMoved(path, dataKeyOf(link.hard))
   } else if (before?.file === name) {
     entries.delete(path)
     dead.delete(path)
     // The last name of a group is dropped when the bytes went back under it.
-    if (before.hard !== undefined && before.soft !== true && namesOf(before.hard).length === 0) renameOpenFiles(dataKeyOf(before.hard), path)
+    if (before.hard !== undefined && before.soft !== true && namesOf(before.hard).length === 0) bytesMoved(dataKeyOf(before.hard), path)
   }
   touched()
   const id = sharedId(entries.get(path)) ?? sharedId(before)
@@ -178,7 +189,7 @@ export function replaceAll (found: ReadonlyArray<readonly [string, LinkEntry]>, 
   dead.clear()
   for (const [file, entry] of found) {
     entries.set(entry.path, { ...linkOf(entry), file })
-    if (entry.hard !== undefined && entry.soft !== true && before.get(entry.path)?.hard !== entry.hard) renameOpenFiles(entry.path, dataKeyOf(entry.hard))
+    if (entry.hard !== undefined && entry.soft !== true && before.get(entry.path)?.hard !== entry.hard) bytesMoved(entry.path, dataKeyOf(entry.hard))
   }
   known = state === undefined ? undefined : { gen: state.gen, seq: state.seq }
   shared ||= state?.hard === true
@@ -334,6 +345,18 @@ export function linkAt (key: string): string | undefined {
   return link === undefined || (link.hard !== undefined && link.soft !== true) ? undefined : link.target
 }
 
+/** The path the bytes of the file at `key` are under, by which its times are kept and its names counted: the hidden file of a hard link's name, `key` itself for any other. */
+export function fileAt (key: string): string {
+  const link = entries.get(key)
+  return link?.hard === undefined || link.soft === true ? key : dataKeyOf(link.hard)
+}
+
+/** Whether `one` and `other` are two names of one file, or of one symbolic link. */
+export function sameFile (one: string, other: string): boolean {
+  const id = entries.get(one)?.hard
+  return id !== undefined && one !== other && id === entries.get(other)?.hard
+}
+
 /** How many names the file at `identity` has, a hard link's data file among them. */
 export function linkCount (identity: string): number {
   const id = dataIdOf(identity)
@@ -430,6 +453,30 @@ export function learnLinksSync (key: string): boolean {
 /** A path's file is gone: its symbolic link's entry need not be kept. */
 export function forgetMissing (key: string): void {
   if (linkAt(key) !== undefined) bury(key)
+}
+
+/** Has this realm ask the store again before it takes an empty file for one that is no link. */
+export function forgetPlain (): void {
+  seenPlain.clear()
+}
+
+/** Looks again at a path that may be a link, for a caller that cannot wait to be told of a change: `stat` is what is there now, `undefined` nothing. */
+export async function relookLink (key: string, stat: FileStat | undefined): Promise<void> {
+  const seen = version
+  await refresh()
+  const entry = entries.get(key)
+  // Where the tables changed, what the store says is newer than `stat`.
+  if (version !== seen || entry === undefined || linkAt(key) === undefined) return
+  if (stat === undefined || !isEmptyFile(stat)) {
+    bury(key)
+  } else if (known === undefined) {
+    // A store with no state cannot say that an older version of this package wrote the entry anew.
+    const now = await readEntry(entry.file)
+    if (now?.path === key && now.target !== entry.target && entries.get(key) === entry) {
+      entries.set(key, { ...linkOf(now), file: entry.file })
+      touched()
+    }
+  }
 }
 
 // ---- Following ----------------------------------------------------------------------------------------------------

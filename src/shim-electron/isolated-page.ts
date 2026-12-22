@@ -6,8 +6,13 @@
 // and the addresses it asks for, and its requests, which the tab sends as a page of `origin` sends them. The page of a
 // window that gives its page Node has `ipcRenderer` too, over the agent's port (`isolated-ipc.ts`), and nothing more of it.
 //
-// The document is a `blob:` the tab makes of the HTML, its scripts held, and inherits the site's policy.
+// The document is the frame's `srcdoc`, its scripts held, and inherits the site's policy. It has no address of its own: a
+// `blob:` the tab made would be one of the app's origin, and whatever opened it outside the frame would have that origin.
+//
+// The page may write on its port by hand, so nothing it says is taken for what its agent would have said: each command is
+// checked here, and none of them names a target, a window or an address the page could not reach in a browser.
 
+import { keepMessagesApart } from './apart-messages.js'
 import { refuse } from './errors.js'
 import { holdScripts } from './held-script.js'
 import { PAGE_STYLE } from './insert-css.js'
@@ -17,7 +22,7 @@ import { allowsOrigin } from './other-origins.js'
 import type { SchemeTable } from './protocol.js'
 import type { IpcSide, RealmGlobal } from './seams.js'
 import type { ShownPage } from './shown-page.js'
-import { browserOpen } from './window-open.js'
+import { OWN_TARGETS, openOutside } from './window-open.js'
 
 /** What the frame may do. Never `allow-same-origin`, and no popups: a window it asks for is put to the app. */
 export const ISOLATED_SANDBOX = 'allow-scripts allow-forms allow-modals allow-pointer-lock allow-downloads allow-presentation allow-orientation-lock'
@@ -68,22 +73,26 @@ function runsInline (document: Document): boolean {
   })
 }
 
-/** The document's text: its scripts held, its base, and the agent first. */
-function compose (tab: RealmGlobal, given: IsolatedDocument, runtime: string | undefined, options: Omit<AgentOptions, 'based'>): string {
+/** Where a page of another site never takes its window, whatever serves the scheme. */
+const NEVER = new Set(['about:', 'blob:', 'data:', 'file:', 'filesystem:', 'javascript:'])
+
+/** What nothing relative can be read against, as nothing can against a `data:` address. */
+const NO_BASE = 'about:blank'
+
+/** The document's text: its scripts held, its base, and the agent first. A `srcdoc` with no base of its own would read a relative address against the tab's. */
+function compose (tab: RealmGlobal, given: IsolatedDocument, runtime: string | undefined, options: AgentOptions): string {
   const parsed = new (tab as unknown as { DOMParser: typeof DOMParser }).DOMParser().parseFromString(given.html, 'text/html')
   if (runtime !== undefined && runsInline(parsed)) holdScripts(parsed)
   const own = parsed.querySelector('base[href]')
-  if (own !== null && given.base !== undefined) {
-    try { own.setAttribute('href', new URL(own.getAttribute('href') ?? '', given.base).href) } catch {}
-  } else if (given.base !== undefined) {
-    const base = parsed.createElement('base')
-    base.setAttribute('href', given.base)
-    parsed.head.prepend(base)
-  }
+  let address = given.base ?? NO_BASE
+  try { address = new URL(own?.getAttribute('href') ?? '', given.base).href } catch {}
+  const base = own ?? parsed.createElement('base')
+  base.setAttribute('href', address)
+  if (own === null) parsed.head.prepend(base)
   if (runtime !== undefined) {
     const agent = parsed.createElement('script')
     agent.setAttribute('src', runtime)
-    agent.setAttribute(ISOLATED_ATTRIBUTE, JSON.stringify({ ...options, based: parsed.querySelector('base[href]') !== null } satisfies AgentOptions))
+    agent.setAttribute(ISOLATED_ATTRIBUTE, JSON.stringify(options))
     parsed.head.prepend(agent)
   }
   return (parsed.doctype === null ? '' : '<!doctype html>') + parsed.documentElement.outerHTML
@@ -94,7 +103,6 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
   const { tab, report } = frame
   const document = tab.document
   if (document?.documentElement == null) throw refuse('webContents.loadURL', 'desktop-shell', 'a page runs in a frame of the tab\'s document, and this realm has no document.')
-  const { Blob: TabBlob = Blob, URL: TabURL = URL } = tab as unknown as { Blob?: typeof Blob, URL?: typeof URL }
   const element = document.createElement('iframe')
   const [dom, painted, loaded] = [latch(), latch(), latch()]
   const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -104,12 +112,18 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
   let gone = false
   let count = 0
   let title = ''
+  let icon: string | undefined
+  let theme: string | undefined
   let hash = ''
   const waiting = new Map<number, { resolve: (value: unknown) => void, reject: (error: unknown) => void }>()
   const sending = new Map<number, AbortController>()
-  const listeners = new Map<string, Set<() => void>>()
-  const fire = (type: string): void => {
-    for (const listener of [...listeners.get(type) ?? []]) { try { listener() } catch (error) { report(error) } }
+  const listeners = new Map<string, Set<(event?: unknown) => void>>()
+  const fire = (type: string, event?: unknown): void => {
+    for (const listener of [...listeners.get(type) ?? []]) { try { listener(event) } catch (error) { report(error) } }
+  }
+  const heard = {
+    addEventListener: (type: string, listener: () => void) => { listeners.set(type, (listeners.get(type) ?? new Set()).add(listener)) },
+    removeEventListener: (type: string, listener: () => void) => { listeners.get(type)?.delete(listener) }
   }
   const tell = (message: FromTab, transfer: Transferable[] = []): void => { port?.postMessage(message, transfer) }
   const connected = latch()
@@ -128,6 +142,9 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
     },
     document: {
       get title () { return title },
+      // What `webContents` reads of the head: the page says it, as it says its title.
+      querySelector: (selector: string) => selector.includes('theme-color') && theme !== undefined ? { content: theme } : null,
+      querySelectorAll: (selector: string) => selector.includes('icon') && icon !== undefined ? [{ href: icon }] : [],
       hasFocus: () => document.activeElement === element && document.hasFocus()
     },
     fetch: refuseFetch,
@@ -140,7 +157,7 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
         tell({ say: 'run', id, code })
       })
     },
-    open: (...args: unknown[]) => browserOpen(tab, args),
+    open: (address: unknown) => openOutside(tab, address),
     focus: () => { element.focus(); tell({ say: 'focus' }) },
     /** The frame prints in a task of its own: the job has begun here as it is asked for, and ends when the frame says so. */
     print: () => {
@@ -148,8 +165,9 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
       fire('beforeprint')
       tell({ say: 'print' })
     },
-    addEventListener: (type: string, listener: () => void) => { listeners.set(type, (listeners.get(type) ?? new Set()).add(listener)) },
-    removeEventListener: (type: string, listener: () => void) => { listeners.get(type)?.delete(listener) },
+    ...heard,
+    /** The events of a page's own `navigation`, which a document with no origin does not have: `webContents` hears where the page goes by them. */
+    navigation: heard,
     [PAGE_STYLE]: (css: string) => {
       const key = ++count
       void connected.promise.then(() => { tell({ say: 'style', key, css }) })
@@ -215,18 +233,57 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
     if (port === from) tell(answer)
   }
 
+  /** Says that the page goes to `url`, and answers whether the app lets it. */
+  const leaves = (url: string, inPlace: boolean): boolean => {
+    let stopped = false
+    fire('navigate', { destination: { url, sameDocument: inPlace }, hashChange: inPlace, downloadRequest: null, navigationType: 'push', preventDefault: () => { stopped = true } })
+    return !stopped && !gone
+  }
+  /**
+   * The page's window goes to `address`, where a browser lets a page of another site go: the web, and a scheme the app
+   * serves. A `data:` page may be given more than another site's (`ipc`), so only main leads a window to one. A mail
+   * address is the browser's to open.
+   */
+  const go = (address: string): void => {
+    let to: URL
+    try { to = new URL(address) } catch { return }
+    if (NEVER.has(to.protocol)) return
+    if (to.protocol === 'mailto:') openOutside(tab, address)
+    else if (/^https?:$/.test(to.protocol) || frame.schemes?.()?.handles(to) === true) { if (leaves(to.href, false)) frame.go?.(to.href) }
+  }
+  const open = (address: string, name: string, features: string): void => {
+    // A browser refuses a page of another site one of these before it asks anybody.
+    if (/^(file|javascript):/i.test(address)) return
+    if (OWN_TARGETS.has(name.toLowerCase())) go(address)
+    else page.open(address, name, features)
+  }
+
   const hear = ({ data, ports }: MessageEvent<FromFrame>): void => {
-    if (gone) return
+    if (gone || typeof data !== 'object' || data === null) return
     switch (data.say) {
       case 'dom': dom.open(); break
       case 'painted': painted.open(); break
       case 'loaded': loaded.open(); fire('load'); break
       case 'printed': fire('afterprint'); break
-      case 'title': title = String(data.title); fire('orivon-title'); break
-      case 'hash': hash = String(data.hash); fire('hashchange'); break
+      case 'title':
+        title = String(data.title)
+        icon = data.icon === undefined ? undefined : String(data.icon)
+        theme = data.theme === undefined ? undefined : String(data.theme)
+        fire('orivon-title')
+        break
+      case 'hash': {
+        const now = String(data.hash)
+        // It ends the address the app knows the page by, and may not lengthen the rest of it.
+        if ((now !== '' && !now.startsWith('#')) || now === hash) break
+        leaves(at().href.replace(/#.*$/s, '') + now, true)
+        hash = now
+        fire('hashchange')
+        fire('currententrychange', { navigationType: 'push' })
+        break
+      }
       case 'close': page.close?.(); break
-      case 'open': page.open(String(data.url), String(data.name), String(data.features)); break
-      case 'go': frame.go?.(String(data.url)); break
+      case 'open': open(String(data.url), String(data.name), String(data.features)); break
+      case 'go': go(String(data.url)); break
       case 'stop': sending.get(data.id)?.abort(); break
       case 'send': case 'post': case 'invoke':
         if (frame.ipc !== undefined) void relay(frame.ipc, data, ports)
@@ -252,7 +309,7 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
     sending.clear()
   }
   const greet = (event: MessageEvent): void => {
-    if (event.source !== element.contentWindow || (event.data as Record<string, unknown> | null)?.[HELLO] !== key || greeted) return
+    if (gone || (event.data as Record<string, unknown> | null)?.[HELLO] !== key || greeted) return
     const [given] = event.ports
     if (given === undefined) return
     // A document of the frame's that comes after the first (a reload of its own) has an agent of its own.
@@ -262,8 +319,6 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
     port.onmessage = hear
     connected.open()
   }
-  const view = tab as unknown as Window
-  view.addEventListener('message', greet)
   frame.ipc?.relay((channel, args, ports) => { tell({ say: 'message', channel, args }, ports as Transferable[]) })
   element.addEventListener('load', () => {
     // The agent says so before its document has loaded: one that loaded without a word has none.
@@ -276,10 +331,10 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
 
   frame.lay(element)
   element.setAttribute('sandbox', ISOLATED_SANDBOX)
-  const text = compose(tab, given, frame.runtime, { key, node: frame.ipc !== undefined })
-  const address = TabURL.createObjectURL(new TabBlob([text], { type: 'text/html;charset=utf-8' }))
-  element.setAttribute('src', address)
+  element.setAttribute('srcdoc', compose(tab, given, frame.runtime, { key, node: frame.ipc !== undefined }))
   document.documentElement.appendChild(element)
+  // The document comes in a later task, so nothing has run in the frame yet.
+  if (element.contentWindow !== null) keepMessagesApart(tab, element.contentWindow, greet)
   return {
     element,
     global: page,
@@ -295,10 +350,8 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
     gone: () => {
       if (gone) return
       gone = true
-      view.removeEventListener('message', greet)
       frame.ipc?.relay(undefined)
       letGo()
-      TabURL.revokeObjectURL(address)
     }
   }
 }

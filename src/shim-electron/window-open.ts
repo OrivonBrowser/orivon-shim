@@ -74,6 +74,24 @@ export function browserOpen (tab: object, args: readonly unknown[]): unknown {
   return (natives.get(tab) ?? (tab as { open?: Open }).open)?.apply(tab, args as unknown[])
 }
 
+/** The targets with which a page names itself or a page around it, and asks for no window. */
+export const OWN_TARGETS: ReadonlySet<string> = new Set(['_self', '_top', '_parent'])
+
+/** What a page that is not the app's own may have the browser open. */
+const OUTSIDE = new Set(['http:', 'https:', 'mailto:'])
+
+/**
+ * `window.open` of a page that is not the app's own, from the tab: a tab of the browser's, with no way back to this one.
+ * The tab makes the call, so the page chooses only the address, and only one of the web: a `blob:` would be read with the
+ * app's origin, a `javascript:` run in the app's page, and a target of the page's own would be the app's tab.
+ */
+export function openOutside (tab: object, address: unknown): null {
+  let url: URL
+  try { url = new URL(String(address)) } catch { return null }
+  if (OUTSIDE.has(url.protocol)) browserOpen(tab, [url.href, '_blank', 'noopener'])
+  return null
+}
+
 export interface PageOpens {
   /** Opens a window for a page of `opener`, a `webContents`, and answers its `window`; `undefined` leaves the address to the browser. */
   open: (opener: Emitter, page: RealmGlobal, asked: PageOpen) => { readonly view: object | null } | undefined

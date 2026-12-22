@@ -14,8 +14,6 @@ export interface AgentOptions {
   readonly key: string
   /** Whether the page has a `require`, for `ipcRenderer` alone (`isolated-ipc.ts`). */
   readonly node: boolean
-  /** Whether the document has a `<base>`, so that a link to a fragment has to be followed by hand. */
-  readonly based: boolean
 }
 
 /** A request of the page, for the tab to send. */
@@ -49,7 +47,7 @@ export type FromRenderer =
 /** From the page. `ask` waits for the tab's `answer` of the same id; `stop` ends a request that is under way. */
 export type FromFrame =
   | { readonly say: 'dom' | 'painted' | 'loaded' | 'close' | 'printed' }
-  | { readonly say: 'title', readonly title: string, readonly icon: string | undefined }
+  | { readonly say: 'title', readonly title: string, readonly icon: string | undefined, readonly theme: string | undefined }
   | { readonly say: 'hash', readonly hash: string }
   | { readonly say: 'open', readonly url: string, readonly name: string, readonly features: string }
   | { readonly say: 'go', readonly url: string }

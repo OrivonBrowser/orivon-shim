@@ -10,6 +10,7 @@
 
 import { createAppCore } from './app.js'
 import { addSessionMembers } from './app-session-members.js'
+import type { BootConfig, BundleRef } from './boot-contract.js'
 import { createWindowModel, placesOf, viewsOf, windowOptions } from './browser-window.js'
 import { createServedPages } from './served-page.js'
 import { ClipboardItem } from './clipboard-item.js'
@@ -38,6 +39,7 @@ import { createNativeImage, type NativeImageModule } from './native-image.js'
 import { createNativeTheme, type ThemeRealm } from './native-theme.js'
 import { createNetLog, type NetLog } from './net-log.js'
 import type { Streams } from './net-request.js'
+import { emulatePage, emulationOf } from './net-emulation.js'
 import { createNet, createSessionFetch, type MainNetwork, type NetRealm } from './net.js'
 import { openToOtherOrigins } from './other-origins.js'
 import { createPageRequests, type PageContents, type PageRequests } from './page-requests.js'
@@ -50,6 +52,7 @@ import { createScreen, type ScreenRealm } from './screen.js'
 import type { CreateWindowModel, ModuleFactory, RealmGlobal, RuntimeApi, RuntimeEnv, RuntimeFactories } from './seams.js'
 import { appUserAgent, createSession, sessionConnections, type ElectronSession } from './session.js'
 import { createSessionPages, type SessionPages } from './session-pages.js'
+import { createServiceWorkerWatch, type ServiceWorkerWatch } from './session-service-workers.js'
 import type { DownloadFs } from './download-item.js'
 import { cookieAccess } from './session-cookies.js'
 import { createShell, type ShellDeps, type TrashFs } from './shell.js'
@@ -301,6 +304,7 @@ function sessionNetwork (global: RealmGlobal, electron: RuntimeEnv['electron'], 
   const of = (): { cookies?: unknown, webRequest?: unknown } | undefined => session() as { cookies?: unknown, webRequest?: unknown } | undefined
   return {
     cookies: () => of()?.cookies,
+    emulation: () => emulationOf(session()),
     node: () => nodeLayer(global),
     userAgent: () => pageUserAgent(global, contents) ?? appUserAgent(of()) ?? fallbackUserAgent(global, electron) ?? browserUserAgent(global.navigator),
     schemes: () => schemesOf(electron),
@@ -312,8 +316,28 @@ function sessionNetwork (global: RealmGlobal, electron: RuntimeEnv['electron'], 
   }
 }
 
+/** The bundle the build of `config` made of the preload script at `path`, which `api` was given; throws, naming both, where it made none. */
+function preloadBundle (config: BootConfig, api: string, path: string): BundleRef {
+  const listed = { ...config, processes: config.preloads ?? {} }
+  const found = listedProcesses(listed, path)
+  if (found.length !== 1) throw refuse(api, 'desktop-shell', unlistedPreload(api, path, listed, found))
+  return listed.processes[found[0]!]!
+}
+
 /** What each runtime's pages do for the app's sessions. */
 const sessionPages = new WeakMap<object, SessionPages>()
+
+const workerWatches = new WeakMap<object, ServiceWorkerWatch>()
+
+/** The one view of the site's service workers for the realm: the sessions list it and the pages tell it what they register. */
+function workerWatch (global: any, report: (error: unknown) => void): ServiceWorkerWatch {
+  let made = workerWatches.get(global)
+  if (made === undefined) {
+    made = createServiceWorkerWatch({ container: () => global.navigator?.serviceWorker, report })
+    workerWatches.set(global, made)
+  }
+  return made
+}
 
 /**
  * The window model, given what the page of a window an app opens with `webSecurity: false` gets, and the page of a view
@@ -339,13 +363,15 @@ const windowModel: CreateWindowModel = (env) => {
     defaultSession: () => defaultSession(env.electron),
     fs: () => runtimeFs(env.global) as unknown as DownloadFs | undefined,
     downloads: () => (env.electron().app as { getPath: (name: string) => string }).getPath('downloads'),
-    report: env.report
+    report: env.report,
+    joined: (realm) => { workerWatch(env.global, env.report).follow(realm.navigator?.serviceWorker) }
   })
   sessionPages.set(env.global, of)
   const model = createWindowModel(env, {
     served: createServedPages(env, identityStep),
-    pageRealm: (realm, contents) => { pages.add(realm, contents); of.add(realm, contents) },
+    pageRealm: (realm, contents) => { emulatePage(realm, () => contents.session); pages.add(realm, contents); of.add(realm, contents) },
     schemes: () => schemesOf(env.electron),
+    ...(env.config === null ? {} : { preload: (path: string) => preloadBundle(env.config!, '<webview preload>', path) }),
     openToOtherOrigins: (realm, contents, page) => {
       // A view's empty page joins here and nowhere else.
       if (page !== undefined && page.apart !== true) of.add(realm, contents)
@@ -386,16 +412,16 @@ const sessionModule: ModuleFactory = ({ global, config, electron, app, windows, 
       fs: () => runtimeFs(global),
       folder: () => folder === '' ? sessionData() : folder.startsWith('/') ? folder : `${sessionData()}/${folder}`
     }),
+    wordStorage: (folder) => createCookieStorage({
+      fs: () => runtimeFs(global),
+      folder: () => folder === '' ? sessionData() : folder.startsWith('/') ? folder : `${sessionData()}/${folder}`
+    }, 'Custom Dictionary.txt'),
     sessionData,
     preload: config === null
       ? undefined
-      : (api, path) => {
-          const listed = { ...config, processes: config.preloads ?? {} }
-          const found = listedProcesses(listed, path)
-          if (found.length !== 1) throw refuse(api, 'desktop-shell', unlistedPreload(api, path, listed, found))
-          return listed.processes[found[0]!]!
-        },
+      : (api, path) => preloadBundle(config, api, path),
     pages: () => sessionPages.get(global),
+    serviceWorkers: () => workerWatch(global, report),
     ownOrigin: () => global.location?.origin,
     report,
     warn: (message) => { warn(message) },
@@ -525,13 +551,14 @@ const viewsModule: ModuleFactory = ({ windows }) => {
 
 /** `unlisted.ts`: what `electron` has that no other file builds, added to the app, the windows and the `webContents`. */
 const unlistedModule: ModuleFactory = ({ global, app, windows, electron, task, report }) => createUnlisted({
+  BaseWindow: windows.BaseWindow as unknown as { readonly prototype: object },
   app: app.app,
   views: viewsOf(windows),
   BrowserWindow: windows.BrowserWindow,
   defaultSession: () => defaultSession(electron),
   menu: () => electron().Menu as ReturnType<Parameters<typeof createUnlisted>[0]['menu']>,
   global: global as Parameters<typeof createUnlisted>[0]['global'],
-  contents: { tab: windows.tab, realmOf, fs: () => runtimeFs(global), electron, readFile: (path) => readAppFile(global, path), drop: (contents) => dropDocument(contents as never), task, report },
+  contents: { tab: windows.tab, realmOf, fs: () => runtimeFs(global), electron, readFile: (path) => readAppFile(global, path), drop: (contents) => dropDocument(contents as never), bytes: (data) => asBuffer(global, data), task, report },
   theme: () => electron().nativeTheme as ReturnType<Parameters<typeof createUnlisted>[0]['theme']>,
   window: { realmOf, bytes: (data) => asBuffer(global, data) }
 })

@@ -20,10 +20,12 @@ import type { GlobalsTarget, ProcessHost, ProcessResources, ShimProcess } from '
 import { NODE_IDENTITY } from '../node-identity.js'
 import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../virtual-root.js'
 import { Liveness, trackScope } from './liveness.js'
+import { heldProgram, programAt } from './held-program.js'
 import { loadModule } from './missing-module.js'
 import { createOrivonClient } from './orivon-client.js'
 import { pipeStdin, publishStdin } from './stdin-stream.js'
 import type { PageMail } from './page-wait.js'
+import { type RealmsKnown, setRealmsKnown } from './realm-views.js'
 import type { ParentChannel } from './parent.js'
 import { FORK_LIVENESS_SYMBOL } from './symbols.js'
 import { isInternalMessage, type ForkStart, type StreamName, type ToWorker } from './protocol.js'
@@ -103,7 +105,7 @@ function serialize (message: unknown, serialization: ForkStart['serialization'])
  * caller's own ref counts as still open (an IPC channel for a fork, a ref'd
  * parentPort listener for a thread).
  */
-export function setupChildProcess (scope: ForkScope, parent: ParentChannel, start: { type: 'fork' | 'thread', argv: readonly string[], env: Readonly<Record<string, string>>, cwd: string, pid?: number, ppid?: number, orivon: MessagePort, stdinPipe?: SharedArrayBuffer, orivonMail?: PageMail, execArgv?: readonly string[] }): ChildProcessSetup {
+export function setupChildProcess (scope: ForkScope, parent: ParentChannel, start: { type: 'fork' | 'thread', argv: readonly string[], env: Readonly<Record<string, string>>, cwd: string, pid?: number, ppid?: number, orivon: MessagePort, stdinPipe?: SharedArrayBuffer, orivonMail?: PageMail, execArgv?: readonly string[], realms?: RealmsKnown }): ChildProcessSetup {
   // The runtime installed these before its polyfills loaded (early-globals.ts); a test scope has none yet.
   if (scope.process === undefined) installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, scope)
   const proc = scope.process as BaseProcess
@@ -154,6 +156,7 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
     return true
   }
 
+  setRealmsKnown(start.realms)
   if (start.pid !== undefined) Object.assign(proc, { pid: start.pid, ppid: start.ppid })
   proc.argv = [...start.argv]
   proc.env = { ...start.env }
@@ -347,7 +350,9 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
   parent.post({ type: 'started' })
   liveness.ref()
   try {
+    programAt(scope, start.url)
     await loadModule(start.url, load)
+    await heldProgram(scope)
   } catch (error) {
     crash(error)
   }

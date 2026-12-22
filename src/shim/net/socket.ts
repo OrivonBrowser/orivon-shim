@@ -29,6 +29,7 @@ import { getOrivon } from '../orivon-global.js'
 import { isIP } from './isip.js'
 import { blockListOption, ipBlocked, isBlocked, type AddressScreen } from './block-list-option.js'
 import { refusedConnect } from './refused.js'
+import { lookup as shimLookup } from './dns-lookup.js'
 import { connectPort, normalizeConnectArgs, type ConnectTarget } from './args.js'
 import { ConnectAbandoned, ConnectFailure, dialResolved, planConnect, type ConnectContext, type LookupPlan } from './connect-lookup.js'
 import { frameHere, fromEventLoop } from '../uncaught.js'
@@ -57,8 +58,24 @@ export interface SocketOptions {
   blockList?: unknown
   /** Node's `onread`: what is read goes to a callback and buffer of the program's (onread.ts). */
   onread?: unknown
+  /** stream.Duplex's own: `highWaterMark` sets both sides and wins over the other two. */
+  highWaterMark?: number
+  readableHighWaterMark?: number
+  writableHighWaterMark?: number
+  /** A server's `pauseOnConnect`, for the socket it accepts. */
+  pauseOnCreate?: boolean
   [kDial]?: NetDialFn
 }
+
+const MARKS = ['highWaterMark', 'readableHighWaterMark', 'writableHighWaterMark'] as const
+
+function marksOf (options: object): Pick<SocketOptions, typeof MARKS[number]> {
+  const given = options as Record<string, unknown>
+  return Object.fromEntries(MARKS.flatMap((name) => typeof given[name] === 'number' ? [[name, given[name]]] : []))
+}
+
+/** How long a destroyed socket waits for the handle to take what was written before it. */
+const ACCEPTED_WAIT_MS = 500
 
 function familyOf (address: string | undefined): 'IPv4' | 'IPv6' | undefined {
   if (address === undefined) return undefined
@@ -105,6 +122,8 @@ class NetSocket extends adoptable(Duplex) {
   private written = 0
   /** Writes the handle has not answered. */
   private writing = 0
+  /** The last write given to the open handle. */
+  private lastWrite: Promise<void> | undefined
   private idleTimer: ReturnType<typeof globalThis.setTimeout> | undefined
   private hadError = false
   private resetOnDestroy = false
@@ -120,7 +139,7 @@ class NetSocket extends adoptable(Duplex) {
   constructor (options: SocketOptions & { fd?: unknown } = {}) {
     // `writable: false` and `readable: false` are stream.Duplex's own: a side ended from the start.
     const { writable, readable } = options as { writable?: boolean, readable?: boolean }
-    super({ allowHalfOpen: options.allowHalfOpen ?? false, autoDestroy: true, emitClose: true, ...(writable === false ? { writable } : {}), ...(readable === false ? { readable } : {}) })
+    super({ allowHalfOpen: options.allowHalfOpen ?? false, autoDestroy: true, emitClose: true, ...marksOf(options), ...(writable === false ? { writable } : {}), ...(readable === false ? { readable } : {}) })
     // A pipe past stderr is the one descriptor a socket can be made over (../child-process/extra-pipe.ts).
     const pipe = typeof options.fd === 'number'
       ? (globalThis as unknown as Record<symbol, Map<number, { socketHandle: () => TcpSocket }> | undefined>)[Symbol.for('orivon.process.pipes')]?.get(options.fd)
@@ -181,7 +200,7 @@ class NetSocket extends adoptable(Duplex) {
     const promise = plan === undefined
       ? this.dialHost(host, port, abandon.signal, screen)
       : dialResolved(this.connectContext(host, port, options.port, abandon.signal, screen), plan)
-    this.settle(promise, host, port, attempt, resolving)
+    this.settle(promise, host, port, attempt, resolving, plan === undefined && isIP(host) === 0)
     return this
   }
 
@@ -201,6 +220,7 @@ class NetSocket extends adoptable(Duplex) {
     this.wantsRead = false
     this.pumping = false
     this.writing = 0
+    this.lastWrite = undefined
     this.written = 0
     this.bytesRead = 0
     this.connecting = false
@@ -221,7 +241,7 @@ class NetSocket extends adoptable(Duplex) {
   }
 
   /** What happens to the socket when the dial in `promise` answers. */
-  private settle (promise: Promise<TcpSocket>, host: string, port: number, attempt?: object, resolving?: object): void {
+  private settle (promise: Promise<TcpSocket>, host: string, port: number, attempt?: object, resolving?: object, named = false): void {
     const resolved = (): void => {
       inFrame(resolving, () => {})
       gone(resolving)
@@ -239,7 +259,12 @@ class NetSocket extends adoptable(Duplex) {
       this.observed?.connected()
       this.connecting = false
       this.refreshIdleTimer()
-      callIn(attempt ?? frameHere(), () => { this.onConnected() })
+      callIn(attempt ?? frameHere(), () => {
+        // Node's 'lookup' of a name the browser resolved: the address it dialled is known once connected.
+        const address: unknown = handle.remoteAddress
+        if (named && typeof address === 'string' && isIP(address) !== 0) this.emit('lookup', null, address, isIP(address), host)
+        if (!this.destroyed) this.onConnected()
+      })
       gone(attempt)
     }, (error: unknown) => {
       this.dialAbort = undefined
@@ -248,10 +273,34 @@ class NetSocket extends adoptable(Duplex) {
       callIn(attempt ?? frameHere(), () => {
         if (error instanceof ConnectFailure) this.destroy(error.error)
         else if (error instanceof ConnectAbandoned) this.destroy()
+        else if (named) void this.failNamed(error, host, port)
         else this.failDial(error, host, port)
       })
       gone(attempt)
     })
+  }
+
+  /**
+   * A dial by name that failed, with Node's 'lookup' first: a name that did not resolve is `getaddrinfo`'s error, and
+   * any other failure follows the address the name has, asked for only when someone listens.
+   */
+  private async failNamed (error: unknown, host: string, port: number): Promise<void> {
+    const code: unknown = (error as { platformCode?: unknown } | null | undefined)?.platformCode
+    if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') {
+      const failure = Object.assign(systemError(code, 'getaddrinfo'), { message: `getaddrinfo ${code} ${host}`, hostname: host })
+      this.emit('lookup', failure, undefined, undefined, host)
+      this.destroy(failure)
+      return
+    }
+    if (this.listenerCount('lookup') > 0) {
+      await new Promise<void>((resolve) => {
+        shimLookup(host, {}, (failed, address, family) => {
+          if (!this.destroyed && failed === null) this.emit('lookup', null, address, family, host)
+          resolve()
+        })
+      })
+    }
+    if (!this.destroyed) this.failDial(error, host, port)
   }
 
   /**
@@ -413,6 +462,7 @@ class NetSocket extends adoptable(Duplex) {
     const socket = new Socket(opts)
     socket.isLocal = handle.remoteAddress === undefined
     const server = frameHere()
+    if (opts.pauseOnCreate === true) socket.pause()
     socket.attachHandle(handle)
     // libuv accepts from no code's context, and the server's handle is what made this one.
     const root = rootFrame()
@@ -495,7 +545,12 @@ class NetSocket extends adoptable(Duplex) {
     }
     this.writing++
     const early = this.handle === null
-    promise.then(async (handle) => { await (this.writer ?? handle.writable.getWriter()).write(bytes) }).finally(() => { this.writing-- }).then(() => {
+    // To an open handle at once, as Node's write reaches the kernel in the call: a destroy() that follows keeps it.
+    const sent = this.handle !== null && this.writer !== null
+      ? this.writer.write(bytes)
+      : promise.then(async (handle) => { await (this.writer ?? handle.writable.getWriter()).write(bytes) })
+    if (this.handle !== null) this.lastWrite = sent
+    sent.finally(() => { this.writing-- }).then(() => {
       this.written += bytes.length
       this.refreshIdleTimer()
       answer()
@@ -534,6 +589,10 @@ class NetSocket extends adoptable(Duplex) {
       this.destroy(error)
       return false
     }
+    // Node's net says what it takes in its own words; the stream under a page names fewer types.
+    if (chunk !== null && typeof chunk !== 'string' && !ArrayBuffer.isView(chunk)) {
+      throw invalidArgType('chunk', 'of type string or an instance of Buffer, TypedArray, or DataView', chunk)
+    }
     return Reflect.apply(Duplex.prototype.write, this, [chunk, inThisFrame(encoding), inThisFrame(callback)]) as boolean
   }
 
@@ -566,17 +625,48 @@ class NetSocket extends adoptable(Duplex) {
     const writer = this.writer
     // An abort waits for the write in flight, which a peer that stopped reading never lets finish: the close does not
     // wait for one known to be in flight, and for any other only a moment.
-    const reset = (error !== null || this.resetOnDestroy) && writer !== null
-      ? writer.abort(error ?? socketClosedError())
-      : undefined
-    reset?.catch(() => {})
-    const teardown = reset !== undefined && this.writing === 0
-      ? Promise.race([reset, new Promise<void>((resolve) => { setTimeout(resolve, 100) })])
-      : handle.close()
+    const abort = (): Promise<void> | undefined => {
+      const reset = (error !== null || this.resetOnDestroy) && writer !== null
+        ? writer.abort(error ?? socketClosedError())
+        : undefined
+      reset?.catch(() => {})
+      return reset
+    }
+    const accepted = this.resetOnDestroy ? undefined : this.sendAccepted()
+    let teardown: Promise<unknown>
+    if (accepted !== undefined) {
+      // What was written goes out before the close, as the kernel's buffer does; a peer that takes none of it is not waited for.
+      teardown = Promise.race([accepted.then(() => true, () => true), new Promise<boolean>((resolve) => { setTimeout(resolve, ACCEPTED_WAIT_MS, false) })])
+        .then(async (sent) => { if (!sent) void abort(); await handle.close() })
+    } else {
+      const reset = abort()
+      teardown = reset !== undefined && this.writing === 0
+        ? Promise.race([reset, new Promise<void>((resolve) => { setTimeout(resolve, 100) })])
+        : handle.close()
+    }
     teardown.catch(() => {})
       .then(async () => { await handle.close() })
       .catch(() => {})
       .then(() => { fromEventLoop(() => { callback(error) }) })
+  }
+
+  /**
+   * Node's write() hands the kernel what it takes in the call, so what was written before destroy() still arrives. A
+   * write waiting in the stream behind one the handle has not answered is given to the handle here, and its callback
+   * hears success, as there. Corked writes never left the program. `undefined` when nothing is on its way.
+   */
+  private sendAccepted (): Promise<void> | undefined {
+    const writer = this.writer
+    if (writer === null || (this.writing === 0 && this.writableLength === 0)) return undefined
+    const state = (this as unknown as { _writableState: { getBuffer: () => Array<{ chunk: unknown, callback: (error?: Error | null) => void }> } })._writableState
+    let last = this.writing > 0 ? this.lastWrite : undefined
+    for (const entry of this.writableCorked > 0 ? [] : state.getBuffer()) {
+      const callback = entry.callback
+      entry.callback = () => { callback(null) }
+      last = writer.write(toBytes(entry.chunk))
+      last.catch(() => {})
+    }
+    return last
   }
 
   /** readable-stream emits 'close' bare; Node's net.Socket listeners receive `hadError`. */
@@ -710,7 +800,7 @@ export function socketOptionsFrom (options: ConnectTarget, dial: NetDialFn): Soc
   if (options.keepAlive === true) picked.keepAlive = true
   if (typeof options.keepAliveInitialDelay === 'number') picked.keepAliveInitialDelay = options.keepAliveInitialDelay
   if (options.onread !== undefined) picked.onread = options.onread
-  return picked
+  return Object.assign(picked, marksOf(options))
 }
 
 /** net.connect()/net.createConnection(): construct a Socket and connect it in one call, with Node's overloads, its `timeout` option and its `blockList`. */

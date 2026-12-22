@@ -17,7 +17,7 @@
 // FileHandle#createReadStream/createWriteStream make the stream classes of streams.ts over the handle itself, which they
 // keep open until they end (hold/release below), as Node's do.
 
-import { noteLarge, PAGE_CAP } from './sync-agent.js'
+import { helperMayBeWaitedFor, largeSeen, PAGE_CAP } from './sync-agent.js'
 import { Buffer } from 'buffer'
 import { EventEmitter } from 'events'
 import type { FileHandle, FileStat } from '../../contracts/handles.js'
@@ -38,6 +38,7 @@ import { ReadStream, WriteStream, type ReadStreamOptions, type WriteStreamOption
 import { BaseInterface, type ReadlineInterface } from '../polyfills/readline-interface.js'
 import { webStreamOf } from './web-stream.js'
 import { isAppendFlag, LocalCursor } from './cursor.js'
+import { appendingAlone, appendsWhereTold } from './host-system.js'
 import { toUnixTimestamp } from './timestamp.js'
 import { checkTimes, keepTimes } from './times.js'
 import { changeMode, creationMode, keepNewMode } from './modes.js'
@@ -80,6 +81,9 @@ async function openCursor (handle: FileHandle, flags: string): Promise<LocalCurs
 
 /** Whether a write leaves the cursor at an end only the file knows: `a+`, where others append and the next read starts there. */
 const readsAfterAppend = (file: OpenFile): boolean => isAppendFlag(file.flags) && file.flags.includes('+')
+
+/** Whether an append has to be told where the file ends by now: the system would write it at the position given. */
+const seeksEnd = (file: OpenFile): boolean => isAppendFlag(file.flags) && appendsWhereTold()
 
 function badFd (syscall: string): Error & { code: string } {
   return fsError('EBADF', 'bad file descriptor', syscall)
@@ -359,11 +363,15 @@ export class NodeFileHandle extends EventEmitter {
       if (this.isRoot) rootWriteError()
       const { bytes } = request
       const data = request.offset === 0 && request.length === bytes.length ? bytes : bytes.subarray(request.offset, request.offset + request.length)
+      let large = false
       const bytesWritten = await guarded(async () => await this.cursor.run(request.position, async (at) => {
-        const written = await this.handle.write({ position: at, data })
-        if (at + written > PAGE_CAP) noteLarge()
+        const written = seeksEnd(this.file)
+          ? await appendingAlone(keyOf(this.file.path), async () => await this.handle.write({ position: (await this.handle.stat()).size, data }))
+          : await this.handle.write({ position: at, data })
+        large = at + written > PAGE_CAP
         return readsAfterAppend(this.file) ? { bytes: written, end: (await this.handle.stat()).size } : written
       }, data.length), { syscall: 'write' })
+      if (large) await largeSeen()
       if (this.synchronous) await this.sync()
       if (!this.file.device && this.file.detached !== true) announce(this.file.path, 'change')
       return { __proto__: null, bytesWritten, buffer: request.given }
@@ -453,7 +461,9 @@ export class NodeFileHandle extends EventEmitter {
     return await this.call('fstat', async () => {
       const bigint = wantsBigInt(options)
       await loadRecord(keyOf(this.identity))
-      return statsFor(await guarded(async () => statsOfFile(this.file, await this.handle.stat()), { syscall: 'fstat' }), bigint)
+      const stats = await guarded(async () => statsOfFile(this.file, await this.handle.stat()), { syscall: 'fstat' })
+      if (stats.isFile() && stats.size > PAGE_CAP) await largeSeen()
+      return statsFor(stats, bigint)
     })
   }
 
@@ -667,7 +677,13 @@ export async function openHandle (path: PathLike, flags: string | number | null 
   pathText(path)
   const request = openRequest(flags)
   const parsed = parseFileMode(mode, 'mode', 0o666)
-  return await NodeFileHandle.open(path, request.flags, request, parsed)
+  const handle = await NodeFileHandle.open(path, request.flags, request, parsed)
+  // A file opened to be read, already over the cap: the synchronous calls on it need the helper. One emptied or made has no size yet.
+  if (helperMayBeWaitedFor() && !/[wx]/.test(request.flags)) {
+    const stats = await handle.stat().catch(() => undefined)
+    if (stats?.isFile() === true && stats.size > PAGE_CAP) await largeSeen()
+  }
+  return handle
 }
 
 // ---- callback fs.open/fs.read/fs.write/fs.close/fs.fstat/... ----------
@@ -1074,7 +1090,7 @@ export class SyncNodeFileHandle {
     if (this.isRoot) rootWriteError()
     const data = offset === 0 && length === buffer.length ? buffer : buffer.subarray(offset, offset + length)
     const bytesWritten = guardedSync(() => this.file.cursor.runSync(position, (at) => {
-      const written = this.handle.write({ position: at, data })
+      const written = this.handle.write({ position: seeksEnd(this.file) ? this.handle.stat().size : at, data })
       return readsAfterAppend(this.file) ? { bytes: written, end: this.handle.stat().size } : written
     }, data.length), { syscall: 'write' })
     if (NodeFileHandle.isSynchronous(this.file.handle)) guardedSync(() => { this.handle.sync() }, { syscall: 'fsync' })

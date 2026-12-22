@@ -11,8 +11,8 @@
 
 import type { Orivon } from '../../contracts/capability-api.js'
 import type { FileHandle } from '../../contracts/handles.js'
-import { getOrivon } from '../orivon-global.js'
-import { fsQueue, retryLimited } from '../limit-retry.js'
+import { getOrivon, hasOrivon } from '../orivon-global.js'
+import { retryLimited, storeQueue } from '../limit-retry.js'
 import { entryNameFor } from './link-entry-name.js'
 import { LINK_DIR } from './store-keys.js'
 import { toFsError } from './errors.js'
@@ -33,8 +33,18 @@ export interface LinkEntry {
   readonly soft?: boolean
 }
 
+/** The orivon.fs a host names for the shim's own files, where the realm has no `orivon` of its own (a program's Worker). */
+let named: Orivon['fs'] | undefined
+
+export function useLinkFs (fs: Orivon['fs']): void {
+  named = fs
+}
+
+/** Whether there is a store to ask: none for a host given a fs and nothing else, whose files have no links and no records. */
+export const hasStore = (): boolean => named !== undefined || hasOrivon()
+
 /** The `orivon.fs` the store asks. */
-export const storeFs = (): Orivon['fs'] => getOrivon().fs
+export const storeFs = (): Orivon['fs'] => named ?? getOrivon().fs
 
 const ENTRY_NAME = /^[0-9a-f]{16}(-[1-9][0-9]*)?$/
 const RECORD_NAME = /^m[0-9a-f]{16}$/
@@ -47,6 +57,9 @@ export function isRecordName (name: string): boolean {
 export interface KeptTimes {
   readonly atimeMs: number
   readonly mtimeMs: number
+  /** The exact nanoseconds, in decimal, of a time a WASI program set: a number of milliseconds cannot hold one. */
+  readonly atimeNs?: string | undefined
+  readonly mtimeNs?: string | undefined
   readonly size: number
   readonly hostMtimeMs: number
 }
@@ -63,6 +76,15 @@ export function encodeRecord (path: string, record: FileRecord): Uint8Array {
   return new TextEncoder().encode(JSON.stringify({ version: 1, path, ...record }))
 }
 
+const NANOSECONDS = /^\d{1,20}$/
+
+/** `times` as the file has them, without a nanosecond field that is none. */
+function timesIn (times: Record<string, any>): KeptTimes {
+  const exact = (['atimeNs', 'mtimeNs'] as const).filter((field) => typeof times[field] === 'string' && NANOSECONDS.test(times[field]))
+  const { atimeMs, mtimeMs, size, hostMtimeMs } = times as KeptTimes
+  return { atimeMs, mtimeMs, size, hostMtimeMs, ...Object.fromEntries(exact.map((field) => [field, times[field] as string])) }
+}
+
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 
 /** The record a file holds, or `undefined` for one that is not (yet) whole. */
@@ -77,7 +99,7 @@ export function parseRecord (bytes: Uint8Array): { readonly path: string, readon
         ...(isNumber(mode) ? { mode } : {}),
         ...(isNumber(birthtimeMs) ? { birthtimeMs } : {}),
         ...(isNumber(ctimeMs) ? { ctimeMs } : {}),
-        ...(set ? { times: times as KeptTimes } : {})
+        ...(set ? { times: timesIn(times) } : {})
       }
     }
   } catch {
@@ -136,7 +158,7 @@ export function isExists (error: unknown): boolean {
   return codeIs(error, 'exists', 'EEXIST')
 }
 
-const asked = async <T>(run: () => Promise<T>): Promise<T> => await fsQueue(async () => await retryLimited(run))
+const asked = async <T>(run: () => Promise<T>): Promise<T> => await storeQueue(async () => await retryLimited(run))
 
 // ---- Asynchronous ---------------------------------------------------------------------------------------------------
 

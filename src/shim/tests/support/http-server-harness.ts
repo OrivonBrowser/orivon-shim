@@ -12,12 +12,15 @@ import { listenViaRealSocket } from './real-tcp-listen.js'
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void
 const started: Server[] = []
+/** Every socket a test's servers took: `closeAllConnections` leaves an upgraded one, as Node's does. */
+const accepted = new Set<{ destroy: () => void }>()
 
 export interface Started { readonly server: Server, readonly port: number }
 
 export async function startServer (handler?: Handler, options: HttpServerOptions = {}): Promise<Started> {
   const server = createServer({ ...options, [kListen]: listenViaRealSocket() }, handler)
   started.push(server)
+  server.on('connection', (socket: { destroy: () => void }) => { accepted.add(socket) })
   await new Promise<void>((resolve) => server.listen(0, resolve))
   return { server, port: (server.address() as { port: number }).port }
 }
@@ -26,6 +29,8 @@ export async function startServer (handler?: Handler, options: HttpServerOptions
 export async function stopServers (): Promise<void> {
   for (const server of started.splice(0)) {
     server.closeAllConnections()
+    for (const socket of accepted) socket.destroy()
+    accepted.clear()
     if (server.listening) await new Promise<void>((resolve) => { server.close(() => resolve()) })
   }
 }

@@ -141,8 +141,8 @@ describe.skipIf(!hasJspi)('spawn', () => {
       const order = events(child)
       await new Promise((resolve) => child.once('spawn', resolve))
       const pid = child.pid as number
-      // A child takes a number after its parent's own.
-      expect(pid).toBeGreaterThan(page.pid)
+      // A child takes a number after that of the realm that starts it, which is not `page` here.
+      expect(pid).toBeGreaterThan(process.pid)
       expect(page.kill(pid, 0)).toBe(true)
       expect(page._kill(pid, 0)).toBe(0)
       expect(page.kill(pid, 'SIGKILL')).toBe(true)

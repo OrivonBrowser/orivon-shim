@@ -3,11 +3,11 @@
 // gives the element that, while the element still reads the address the page wrote. A file the site serves keeps the
 // site's own address, which answers ranges, so a long video streams.
 //
-// A frame's document has the Web3site's origin through a `blob:` address, so only one that is the app's own
-// (`answer-source.ts`) is given so. A document an http or https handler makes, or another site's bytes under a scheme of
-// the app, is given in a frame sandboxed without `allow-same-origin`, which keeps the app out of its reach; another
-// site's answer to its own http or https address is left to the browser, which loads the address itself. An `<embed>`
-// cannot be sandboxed, so it is given only what is no document.
+// A `blob:` address has the Web3site's origin, for a frame's document and for whoever opens it, so only what is the app's
+// own (`answer-source.ts`) is given so, and what is no document. A document an http or https handler makes, or another
+// site's bytes under a scheme of the app, is given as `data:` in a frame sandboxed without `allow-same-origin`, which
+// keeps the app out of its reach; another site's answer to its own http or https address is left to the browser, which
+// loads the address itself. An `<embed>` cannot be sandboxed, so it is given only what is no document.
 //
 // Seen: the `src`, `href`, `poster` and `srcset` properties, `setAttribute`, and the markup the page parses or
 // writes. Not seen: a stylesheet's `url()`, a navigation (`<a href>`, a form), a worker's script.
@@ -17,7 +17,7 @@
 // as it reads it, before any script sees the element. Such an element is not loaded again: the listener is asked, and one
 // it cancels is taken away. A script held for the page host is left to it: it is asked for as it is put in the page.
 
-import { inertType, sourceOf } from './answer-source.js'
+import { givenApart, inertType, sourceOf } from './answer-source.js'
 import { servedPath } from './file-response.js'
 import type { ResourceType } from './web-request-filter.js'
 
@@ -65,8 +65,10 @@ const CLASSES: Readonly<Record<string, string>> = {
 
 /** What a frame that is not the app's own may do, where the page gave it no `sandbox` of its own. */
 const APART = 'allow-scripts allow-forms allow-modals allow-pointer-lock allow-downloads allow-presentation allow-orientation-lock'
-/** `tokens`, a frame's `sandbox`, without the one that would give its document the page's origin. */
-const apartOf = (tokens: string | null): string => tokens === null ? APART : tokens.split(/\s+/).filter((token) => token !== '' && token.toLowerCase() !== 'allow-same-origin').join(' ')
+/** The words of a frame's `sandbox` that let its document out of neither its origin nor its frame. A window it opens keeps the sandbox. */
+const KEPT = new Set([...APART.split(' '), 'allow-popups'])
+/** `tokens`, a frame's `sandbox`, with those words of it alone. */
+const apartOf = (tokens: string | null): string => tokens === null ? APART : tokens.split(/\s+/).filter((token) => KEPT.has(token.toLowerCase())).join(' ')
 
 const NAMES = ['src', 'srcset', 'href', 'poster']
 const installed = new WeakSet<object>()
@@ -145,7 +147,7 @@ export function installSchemeElements (realm: ElementRealm, deps: ElementDeps): 
     if (name === 'src') letIn(element)
   }
 
-  /** The address to give the element for `url`: the site's own for a file it serves, else a `blob:` of the answer. `apart`: its document is not the app's own. */
+  /** The address to give the element for `url`: the site's own for a file it serves, else a `blob:` of the answer, or a `data:` of a document that is not the app's. `apart`: its document is not the app's own. */
   const addressFor = async (url: URL, type: ResourceType): Promise<{ address: string, blob: boolean, apart?: boolean }> => {
     const to = await deps.goes?.(url, type)
     if (to !== undefined) return to.href === url.href || !deps.wants(to, type) ? { address: to.href, blob: false } : await addressFor(to, type)
@@ -156,21 +158,21 @@ export function installSchemeElements (realm: ElementRealm, deps: ElementDeps): 
       await answer.body?.cancel().catch(() => {})
       return { address: path.split('/').map(encodeURIComponent).join('/'), blob: false }
     }
-    if (type === 'subFrame' || type === 'object') {
-      const { own, site } = sourceOf(url.href, answer)
-      if (!own && site !== undefined && (url.protocol === 'http:' || url.protocol === 'https:')) {
+    const { own, site } = sourceOf(url.href, answer)
+    if (own) return { address: PageURL.createObjectURL(await answer.blob()), blob: true }
+    const frame = type === 'subFrame'
+    if (frame || type === 'object') {
+      if (site !== undefined && (url.protocol === 'http:' || url.protocol === 'https:')) {
         await answer.body?.cancel().catch(() => {})
         return { address: url.href, blob: false }
       }
-      if (!own && !inertType(answer.headers.get('content-type'))) {
-        if (type === 'object') {
-          await answer.body?.cancel().catch(() => {})
-          throw new Error(`a document that is not the app's own cannot be embedded: '${url.href}'`)
-        }
-        return { address: PageURL.createObjectURL(await answer.blob()), blob: true, apart: true }
+      if (type === 'object' && !inertType(answer.headers.get('content-type'))) {
+        await answer.body?.cancel().catch(() => {})
+        throw new Error(`a document that is not the app's own cannot be embedded: '${url.href}'`)
       }
     }
-    return { address: PageURL.createObjectURL(await answer.blob()), blob: true }
+    const given = await givenApart(answer, frame)
+    return typeof given === 'string' ? { address: given, blob: false, apart: frame } : { address: PageURL.createObjectURL(given), blob: true }
   }
 
   const keep = (element: Element, address: string): void => {

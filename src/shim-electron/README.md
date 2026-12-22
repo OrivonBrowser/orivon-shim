@@ -161,15 +161,19 @@ that gives one back is known; one that reads the text and answers a text of its 
 | `http` or `https` with a handler that gives back the site's answer | that site's page in a `<webview>`, under the grant | the browser's own frame |
 | `data:` | an isolated frame | the browser's own frame, whose origin is `null` |
 | `about:blank` | an empty document of the app's | the browser's own frame |
-| one the page gives `window.open` | the app's `setWindowOpenHandler`, else a tab of the browser | |
+| one the page gives `window.open` | the app's `setWindowOpenHandler`, else a tab of the browser; for a page that is not the app's own, only at `http`, `https` and `mailto`, with no way back (`openOutside`) | |
 
 The browser gives the tab of an installed app its `<webview>` at the first `readystatechange` that does not read `loading`,
 so the hold of the tab's page tells that event again when it ends (`page-hold.ts`), and the window waits for it. In a tab
 with no `<webview>`, the load is refused by name.
 
-A sandboxed frame is the page's own `<iframe>` with a `sandbox` that never holds `allow-same-origin`, whatever the page
-writes there (`scheme-elements.ts`). A `blob:` or `data:` document in an `<iframe>` has the policy of the site, so none of
-its inline scripts run. An isolated frame (`isolated-page.ts`) is such a frame that the window's `webContents`
+No address of the site's origin ever holds another site's document, since whatever opened that address outside its frame would
+have the origin: a sandboxed frame is given a `data:` address, an isolated frame its `srcdoc`, and an element that asked for
+a picture or a script a `blob:` of a type that is no document (`givenApart`).
+
+A sandboxed frame is the page's own `<iframe>` with a `sandbox` that never holds `allow-same-origin` or a word that lets the
+document out of its frame, whatever the page writes there (`scheme-elements.ts`). A `blob:` or `data:` document in an
+`<iframe>` has the policy of the site, so none of its inline scripts run. An isolated frame (`isolated-page.ts`) is such a frame that the window's `webContents`
 drives: the first script of its document is the runtime script, whose first module (`isolated-start.ts`) starts an agent
 and evaluates nothing else. The agent runs the page's scripts and main's `executeJavaScript`, and tells the tab the title,
 the loads, the windows and links the page asks for, and its requests, all over one `MessagePort`. The tab takes that port
@@ -180,6 +184,12 @@ the page what main sends (`IpcSide.relay`) and hears what it sends as that windo
 `require`, and the tab does not hear such a message from it. A site served from
 `127.0.0.1` shows the page without its agent: Chromium keeps a frame of no origin from that address. An `<embed>` cannot be
 sandboxed, so another site's document in one fails; a picture, a video or a PDF is given as it is.
+
+What such a page posts to a window in its reach is heard by nobody (`apart-messages.ts`): the first listener of the tab, of
+each window and each view, and of the frames those have, stops a message whose sender is in an isolated frame, by its chain
+of windows. The page's greeting alone goes on, to the frame that waits for it. A page may write on its port by hand, so
+`isolated-page.ts` checks each command as if no agent had: it opens only the web, and never takes its window to `data:`,
+which only `loadURL` does.
 
 **A view's page runs in a frame of the tab too (`web-contents-view.ts`, `view-frame.ts`).** `View` and
 `WebContentsView` are the window model's: a view's `webContents` is a `webContents` as a window's is, numbered after
@@ -199,9 +209,29 @@ takes a view's frame away and destroys its `webContents`. Of the DevTools protoc
 `webContents.debugger` carries out `Emulation.setDeviceMetricsOverride` (the frame's size) and its clear, and refuses
 every other command by name (`web-contents-debugger.ts`).
 
+**A page's `<webview>` (`webview-tag.ts`, `webview-guests.ts`, `webview-box.ts`, `webview-events.ts`).** The browser defines the
+element in the tab's top document and nowhere else. In a page shown in a frame, of a window or a view whose
+`webPreferences` say `webviewTag: true`, the page's own element is given Electron's members, and its guest is a page of the
+tab laid over it: another site's in the browser's `<webview>` under `web.embed`, a page of the app's own in a frame, a
+`data:` address apart, each through the seat a window's page has (`tab-page.ts`). At every frame the guest takes the
+element's box, its scrolling ancestors' clip, its opacity and `pointer-events`, and is cut out where the page draws
+something over it, at 25 points of the element; it is stacked over its page, under the window's views and every window
+above. Main is asked first (`will-attach-webview`), and has the guest's `webContents` from `did-attach-webview` on.
+In the tab's own page the browser's element stays the one that shows another site, and any other guest is laid over it as
+above. There an element is kept from the browser from the moment a script makes it until main has agreed: its `partition`
+is one with no name, with which Electron makes no guest, and the page reads what it gave. One that `innerHTML` puts in the
+document has begun by then, and begins again. A guest's page has no `orivon` and nothing of Node, which its preload has,
+unless its preferences give it Node (`RuntimeGlobal.bare`). A page of the app's own runs the guest's preload and not the
+window's; `ipcRenderer.sendToHost` reaches the element through the guest's `webContents`.
+
 **Saving, copying, printing, dragging and ending a page.** `savePage` is `save-page.ts` (`save-mhtml.ts` writes
 MHTML); it and the pictures of `copyImageAt` (`picture-at.ts`) read addresses through `page-read.ts`. `print` puts its
-options on the page as a print style for one job (`print-page.ts`). `startDrag` fills the drag the browser is making
+options on the page as a print style for one job (`print-page.ts`). `capturePage`, the frame subscription, the `paint`
+of an offscreen window and `printToPDF` are `contents-pictures.ts`. A page reads no pixels of itself, so the document is
+copied into an SVG image with its own style sheets (`page-picture-copy.ts`, `page-picture-style.ts`: the browser that
+lays the copy out is the one that laid out the page) and drawn on a canvas (`page-picture.ts`); a frame is drawn when
+the page changed (`frame-subscription.ts`). For paper the copy is laid out in a hidden frame (`print-pdf.ts`), cut into
+pages (`print-breaks.ts`) and written with its words as invisible text (`pdf-writer.ts`). `startDrag` fills the drag the browser is making
 (`start-drag.ts`), so a message sent during a `dragstart` reaches main at once (`ipc.ts`). `clone`, the crash and
 device emulation are `contents-life.ts` and `device-emulation.ts`.
 
@@ -211,6 +241,9 @@ device emulation are `contents-life.ts` and `device-emulation.ts`.
 close itself, so the end of a quit reloads it with a word in `sessionStorage`, and the boot draws the screen instead of
 starting the app: nothing of the app runs behind it. The instance is the tab that holds a Web Lock of the origin, asked
 for by `load()` so that `requestSingleInstanceLock` can answer at once.
+
+A destroyed window and its `webContents` refuse their methods (`destroyed.ts`): `isDestroyed()` answers `true`,
+they stay emitters, and any other method throws `TypeError: Object has been destroyed`.
 
 What runs as a page goes is bounded by the browser: a reload or a navigation that unloads the page runs `beforeunload`
 and `pagehide`, and a synchronous write made there reaches the disk. A tab, window or browser the person closes runs
@@ -296,6 +329,11 @@ window's or a view's.
 - **Downloads (`download-item.ts`, `downloads-out.ts`).** While the session has a `will-download` listener, a click on a
   download link and `downloadURL` are read through the page or the session into a `DownloadItem`. A save path is written
   with `fs`; `handToBrowser` gives the browser a file with no save path, or one in `getPath('downloads')`.
+- **Interrupted downloads (`interrupted-download.ts`).** `createInterruptedDownload` hands `will-download` an item that
+  asks for nothing until `resume()`, then asks with `Range` and `If-Range` and writes onto the file at `path`.
+- **Service workers (`session-service-workers.ts`).** `serviceWorkers` reads `navigator.serviceWorker`, and each page's
+  `register` is heard as the page joins. A page is told nothing of a worker's process, so a worker counts as running
+  until it is redundant, its version id is this run's, and every session lists the same ones.
 - **Permission handlers (`permission-handlers.ts`)** are asked before the browser, and can only narrow what the person
   granted.
 
@@ -340,8 +378,9 @@ request the shim's client sends passes them: `net.fetch`, `session.fetch`, `net.
 web security, and, once a first listener is set, the other-origin requests of every page that a filter takes
 (`page-requests.ts`): `fetch` and `XMLHttpRequest` under the browser's CORS rule, judged after `onHeadersReceived`, and
 the elements that load an address. Of an element the browser's parser made, and of a frame of another site, only
-`onBeforeRequest` hears: the browser has asked for it, or loads it itself. A request to the site's own origin, a navigation, a stylesheet's `url()` and a
-WebSocket pass no hook. The client speaks HTTP/1.1, so `requestHeaders` names are written as HTTP/1.1 writes them,
+`onBeforeRequest` hears: the browser has asked for it, or loads it itself. A request of a page for a scheme the app serves passes them too, around its handler
+(`scheme-hooks.ts`), where `onCompleted` is called as the answer is handed over. A request to the site's own origin that no
+handler answers, a navigation of the web, a stylesheet's `url()` and a WebSocket pass no hook. The client speaks HTTP/1.1, so `requestHeaders` names are written as HTTP/1.1 writes them,
 `responseHeaders` names in lower case as Chromium shows an HTTP/2 answer, and what a hook gives back is read without
 regard to case.
 
