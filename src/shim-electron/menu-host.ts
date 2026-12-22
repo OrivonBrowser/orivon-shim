@@ -262,6 +262,8 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
       altAlone = event.key === 'Alt' && !event.ctrlKey && !event.shiftKey && !event.metaKey
       if (open !== undefined) {
         take(event)
+        // A key held since it opened the menu picks nothing in it; only the arrows move on a repeat.
+        if (event.repeat && !event.key.startsWith('Arrow')) return
         const { index } = open
         if (event.key === 'Alt') close()
         else if (!open.dropdown.key(event.key) && index !== undefined) openTitle(index + (event.key === 'ArrowLeft' ? -1 : 1), true)

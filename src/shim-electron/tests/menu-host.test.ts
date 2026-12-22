@@ -145,6 +145,19 @@ describe('the menu bar', () => {
     expect(rows(host())).toEqual([])
   })
 
+  it('picks nothing with a key held since it opened the menu', async () => {
+    const { window, electron, host, settle } = page()
+    new electron.BrowserWindow()
+    const heard: string[] = []
+    electron.Menu.setApplicationMenu(electron.Menu.buildFromTemplate(template(heard)))
+    await settle()
+    key(window, 'f', { altKey: true })
+    key(window, 'f', { altKey: true, repeat: true })
+    expect([key(window, 'Enter', { repeat: true }), heard, rows(host())]).toEqual([true, [], ['Open', 'Recent']])
+    key(window, 'Enter')
+    expect(heard).toEqual(['open'])
+  })
+
   it('runs an accelerator the page did not take, and not one of a disabled item', async () => {
     const { window, electron, settle } = page()
     new electron.BrowserWindow()
