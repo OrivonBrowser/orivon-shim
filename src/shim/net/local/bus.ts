@@ -219,7 +219,7 @@ function registryChannel (): OriginChannel<Ask> {
 
 /** Takes `key` as a server, or `null` when a server of this app holds it. */
 export async function register (key: string): Promise<LocalRegistration | null> {
-  if (owned.has(key) || await servedAcross(key)) return null
+  if (owned.has(key)) return null
   const release = await claim(serverLock(key))
   if (release === null) return null
   if (owned.has(key)) { release(); return null }
@@ -249,18 +249,18 @@ export async function register (key: string): Promise<LocalRegistration | null> 
       serve()
     })
   })
-  return {
-    connections,
-    close: async () => {
-      if (!open) return
-      open = false
-      owned.delete(key)
-      served.close()
-      release()
-      for (const socket of waiting.splice(0)) await socket.close()
-      controller.close()
-    }
+  const close = async (): Promise<void> => {
+    if (!open) return
+    open = false
+    owned.delete(key)
+    served.close()
+    release()
+    for (const socket of waiting.splice(0)) await socket.close()
+    controller.close()
   }
+  // Asked last: a connect made in the turn of the listen finds the server, as it does in Node.
+  if (await servedAcross(key)) { await close(); return null }
+  return { connections, close }
 }
 
 let counter = 0

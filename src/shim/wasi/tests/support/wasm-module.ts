@@ -15,6 +15,7 @@ const SIGNATURES: Readonly<Record<string, { params: readonly number[], returns: 
   path_open: { params: [I32, I32, I32, I32, I32, I64, I64, I32, I32], returns: true },
   clock_time_get: { params: [I32, I64, I32], returns: true },
   random_get: { params: [I32, I32], returns: true },
+  path_create_directory: { params: [I32, I32, I32], returns: true },
   proc_exit: { params: [I32], returns: false }
 }
 
