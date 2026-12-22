@@ -3,6 +3,7 @@
 // reads and writes the host descriptor it is given.
 
 import { fileOf, read, readSync, write, writeSync } from '../fs/handle.js'
+import { stdinPipe } from '../fs/std-descriptors.js'
 
 export interface InputDescriptor {
   /** At most `max` bytes, empty at the end of input; EAGAIN when a pipe has nothing yet and the thread cannot wait. */
@@ -58,12 +59,17 @@ function processInput (): InputDescriptor {
   }
   return {
     readSync: (max) => {
+      // A shared pipe blocks until it has something, as Node's read of descriptor 0.
+      const pipe = pending.length === 0 ? stdinPipe() : undefined
+      if (pipe !== undefined) return pipe.readSync(max)
       const bytes = take(max)
       if (bytes === null) throw Object.assign(new Error('EAGAIN: resource temporarily unavailable, read'), { code: 'EAGAIN' })
       return bytes
     },
     read: async (max) => {
       for (;;) {
+        const pipe = pending.length === 0 ? stdinPipe() : undefined
+        if (pipe !== undefined) return await pipe.read(max)
         const bytes = take(max)
         if (bytes !== null) return bytes
         await new Promise<void>((resolve) => {

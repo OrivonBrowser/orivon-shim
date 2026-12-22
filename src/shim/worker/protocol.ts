@@ -19,6 +19,8 @@ export interface SpawnStart {
   readonly args: readonly string[]
   readonly env: Readonly<Record<string, string>>
   readonly preopens: Readonly<Record<string, string>>
+  /** The shared-memory pipe descriptor 0 reads (stdin-pipe.ts), in a cross-origin isolated app; without one, input comes as messages. */
+  readonly stdinPipe?: SharedArrayBuffer
   readonly orivon: MessagePort
 }
 
@@ -31,6 +33,8 @@ export interface ForkStart {
   readonly env: Readonly<Record<string, string>>
   readonly cwd: string
   readonly serialization: 'json' | 'advanced'
+  /** The shared-memory pipe descriptor 0 reads (stdin-pipe.ts), in a cross-origin isolated app; without one, input comes as messages. */
+  readonly stdinPipe?: SharedArrayBuffer
   readonly orivon: MessagePort
 }
 
@@ -51,6 +55,8 @@ export interface ThreadStart {
   readonly env: Readonly<Record<string, string>>
   readonly cwd: string
   readonly threadId: number
+  /** The shared-memory pipe descriptor 0 reads (stdin-pipe.ts), in a cross-origin isolated app; without one, input comes as messages. */
+  readonly stdinPipe?: SharedArrayBuffer
   readonly orivon: MessagePort
   /** Whether the matching `Worker` option was set: false routes that stream to the parent's own instead of piping it. */
   readonly stdin: boolean

@@ -126,6 +126,7 @@ import {
 import { abortError, getOptions, isDescriptor, mkdirOptions, removalOptions, validateFunction } from './arguments.js'
 import { openRequest } from './flags.js'
 import { syncFsHasOpen } from './sync-orivon.js'
+import { descriptorPath } from './std-descriptors.js'
 import { prepareWriteFile, readDescriptorSync, readFlaggedSync, writeDescriptorSync, writeFilePrepared, writePathSync } from './write-file.js'
 import { copyFileMode, validatedPath } from './copy-arguments.js'
 import { doCp, type CpOptions } from './cp.js'
@@ -307,7 +308,8 @@ export function readFile (path: PathLike | number, ...args: readonly unknown[]):
 }
 
 export function readFileSync (path: PathLike | number, options?: ReadFileOptions | string | null): Uint8Array | string {
-  if (typeof path === 'number') return decodeFile(readDescriptorSync(path), encodingOf(options))
+  const descriptor = typeof path === 'number' ? path : descriptorPath(path)
+  if (descriptor !== undefined) return decodeFile(readDescriptorSync(descriptor), encodingOf(options))
   const flag = typeof options === 'object' && options !== null ? options.flag : undefined
   if (flag !== undefined && flag !== 'r' && syncFsHasOpen()) return decodeFile(readFlaggedSync(path, flag), encodingOf(options))
   // Still the one call with no async core to share: ADR-0016's synchronous

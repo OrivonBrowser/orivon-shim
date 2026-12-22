@@ -24,6 +24,7 @@ import '../child-signals-install.js'
 import { noteLarge, PAGE_CAP } from './sync-agent.js'
 import { getOrivon } from '../orivon-global.js'
 import { direntOf, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
+import { descriptorPath } from './std-descriptors.js'
 import { pageHooks } from './page-hooks.js'
 import { dropTimesUnder, keepTimes, moveTimes } from './times.js'
 import type { FileStat } from '../../contracts/handles.js'
@@ -111,6 +112,7 @@ export function openedHandle (target: number | NodeFileHandle, syscall: string):
  */
 export async function doReadFile (path: PathLike | number | NodeFileHandle, encoding: string | null | undefined, extras: ReadFileExtras = {}): Promise<Uint8Array | string> {
   const { signal } = extras
+  path = descriptorPath(path) ?? path
   if (typeof path === 'number' || path instanceof NodeFileHandle) {
     if (signal?.aborted === true) throw abortError(signal)
     return decodeFile(await readToEnd(openedHandle(path, 'read'), signal), encoding)

@@ -147,6 +147,7 @@ export async function launchChild (
 ): Promise<void> {
   if (child.stopped) return
   if (viaHost && hasChildHost()) {
+    child.input.useMessages()
     child.attach(createRemoteWorker(hostStart), { dispose: async () => {} })
     return
   }
@@ -182,6 +183,12 @@ export async function launchChild (
     child.fail(Object.assign(new Error(`the child cannot start: ${String((error as Error)?.message ?? error)}`), { code: 'ENOEXEC', errno: -8 }))
     return
   }
+  // Only the shared runtime reads the pipe; a thread's own start already names what its descriptor 0 reads (thread.ts).
+  let stdinPipe: SharedArrayBuffer | undefined
+  if (createWorker === createChildWorker && (base as ToWorker).type !== 'thread') stdinPipe = child.input.share()
+  else child.input.useMessages()
+  if (stdinPipe !== undefined) base = { ...base, stdinPipe } as typeof base
+
   try {
     worker.postMessage({ ...base, orivon: channel.port2 } as ToWorker, [channel.port2, ...extraTransfer])
   } catch (error) {

@@ -18,6 +18,8 @@ import type { ProcessResources } from '../globals-types.js'
 import { codedError } from '../node-errors.js'
 import { refuseUncloneable } from '../uncloneable.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
+import { endedPipeBuffer, STDIN_PIPE, type PublishedStdin } from '../worker/stdin-pipe.js'
+import { hasSharedMemory } from '../worker/sync-channel.js'
 import { refuseUntransferable } from '../untransferable.js'
 import { createWarnOnce } from '../warn-once.js'
 import { createPortMail, setPortMail, transferredAway, unwrapTransferred, wrapPort } from '../worker/node-port.js'
@@ -116,6 +118,12 @@ function processDirectory (): string {
 
 /** The realm's list of pending resources, which `process` registers when it installs; none where no `process` was installed. */
 const processResources = (): ProcessResources | undefined => (globalThis as Record<symbol, ProcessResources | undefined>)[Symbol.for('orivon.process.resources')]
+
+/** A thread's descriptor 0 is the process's, as Node's is, whatever its `process.stdin` is fed by. */
+function threadStdin (): { stdinPipe?: SharedArrayBuffer } {
+  if (!hasSharedMemory()) return {}
+  return { stdinPipe: (globalThis as unknown as Record<symbol, PublishedStdin | undefined>)[STDIN_PIPE]?.buffer ?? endedPipeBuffer() }
+}
 
 /** Node's `validateNumber(value, name, 0, Number.MAX_SAFE_INTEGER)` of one field of `worker.cpuUsage(prev)`. */
 function validateCpuField (value: unknown, name: string): void {
@@ -295,6 +303,7 @@ export class Worker extends EventEmitter {
       stdin: options.stdin === true,
       stdout: options.stdout === true,
       stderr: options.stderr === true,
+      ...threadStdin(),
       control: control.port2,
       ...(hostsThreads ? { hostsThreads } : {}),
       ...idFields(allocation),
