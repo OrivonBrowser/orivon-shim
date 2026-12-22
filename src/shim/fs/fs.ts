@@ -132,6 +132,7 @@ import { doCpSync } from './cp-sync.js'
 import { FS_CONSTANTS } from './constants.js'
 import {
   appendPrepared,
+  assertNoSocket,
   decodeFile,
   doAccess,
   doMkdir,
@@ -316,6 +317,7 @@ export function readFileSync (path: PathLike, options?: ReadFileOptions | string
   const confined = toLinkedConfinedPath(path, 'open')
   if (isRootPath(confined)) rootIsDirectoryError('read')
   const bytes = guardedSync(() => readWholeSync(confined), { syscall: 'open', path })
+  assertNoSocket(bytes, path)
   return decodeFile(bytes, encodingOf(options))
 }
 

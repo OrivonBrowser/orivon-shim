@@ -35,7 +35,7 @@ import { createListing } from './entry-kinds.js'
 import {
   dropLink, dropLinksUnder, flushTable, forgetMissing, keyOf, linkAt, linkTargetOf, makeLink, meetsNewLink, moveLinks, touchesLinks
 } from './links.js'
-import { isSocketEntry } from './socket-entries.js'
+import { isMark, isSocketEntry } from './socket-entries.js'
 import { decode, encode, encodingOf } from '../encoding.js'
 import { toBytesJoined } from '../stream-bytes.js'
 import { outOfRangeError } from '../arg-errors.js'
@@ -100,6 +100,10 @@ function openedHandle (target: number | NodeFileHandle, syscall: string): NodeFi
   throw handle
 }
 
+export function assertNoSocket (bytes: Uint8Array, path: PathLike): void {
+  if (isMark(bytes)) throw fsError('ENXIO', 'no such device or address', 'open', pathText(path))
+}
+
 /**
  * `readFile`: one `readFile` call of the broker for the plain flag `r`. Any other flag opens the file with it, as
  * Node does (a write-only flag has made or emptied the file by the time the read fails `EBADF`), and a descriptor or a
@@ -135,6 +139,7 @@ export async function doReadFile (path: PathLike | number | NodeFileHandle, enco
   if (isRootPath(confined)) rootIsDirectoryError('read')
   const bytes = await guarded(async () => await getOrivon().fs.readFile(confined), { syscall: 'open', path })
   throwIfAborted(signal)
+  assertNoSocket(bytes, path)
   return decodeFile(bytes, encoding)
 }
 
