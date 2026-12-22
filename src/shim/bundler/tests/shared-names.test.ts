@@ -437,7 +437,7 @@ describe('a module of the runtime, in a shared bundle', () => {
 
   it('gives electron\'s own getOrivon and ElectronShimError, which work as in a bundle that carries the module', async () => {
     const source = [
-      "import { getOrivon, ElectronShimError, nativeImage } from 'electron'",
+      "import { getOrivon, ElectronShimError, net } from 'electron'",
       "import electron from 'electron'",
       'const thrown = (run) => { try { run() } catch (error) { return error } }',
       'const missing = thrown(() => getOrivon())',
@@ -445,7 +445,7 @@ describe('a module of the runtime, in a shared bundle', () => {
       'globalThis.out = {',
       '  missing: [missing?.name, missing?.api, missing?.reason, missing instanceof ElectronShimError],',
       '  found: getOrivon() === globalThis.orivon,',
-      '  refused: thrown(() => nativeImage.createMenuSymbol()) instanceof ElectronShimError,',
+      '  refused: thrown(() => net.WebSocket()) instanceof ElectronShimError,',
       '  whole: [electron.getOrivon === getOrivon, require("electron").ElectronShimError === ElectronShimError]',
       '}'
     ].join('\n')

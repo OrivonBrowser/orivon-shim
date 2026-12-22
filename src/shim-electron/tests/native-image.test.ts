@@ -18,8 +18,7 @@ const recorded = facts.facts['native-image'] as Record<string, any>
 describe('nativeImage beside Electron', () => {
   it('answers the recorded case as Electron does', async () => {
     const answers = await require('./facts/native-image.cjs')({ app, nativeImage })
-    // Members Linux's Electron has and no app can use in a page: they are not there.
-    expect(answers).toEqual({ ...recorded, handle: 'answers undefined', menuSymbol: 'undefined' })
+    expect(answers).toEqual(recorded)
   })
 
   it('reads an interlaced PNG, and a PNG of each colour type and depth, as its pixels', () => {
