@@ -1,8 +1,7 @@
-// What the table says the http client, and the https client that shares it, cannot do. Whatever agent a request carries,
-// it opens one connection of its own: an agent that would route it through a proxy (a subclass that overrides
-// `createConnection`, as the proxy-agent packages are) is never asked, so the request goes straight to its host;
-// `keepAlive` is stored and nothing is pooled; and the trailers of a chunked response come back empty. Each case reads
-// the package's client over a fake socket and Node's own client over a real one that sends the same bytes.
+// What a request asks of its agent, and what it reads back: an agent that overrides `createConnection`, as the
+// proxy-agent packages do, routes the request; an agent that says `keepAlive` pools its socket; and the trailers of a
+// chunked response arrive. Each case reads the package's client over a fake socket and Node's own client over a real one
+// that sends the same bytes.
 
 import nodeHttp from 'node:http'
 import { createServer as createRawServer, type Server as RawServer } from 'node:net'
@@ -76,37 +75,45 @@ describe.each([['http', 'http.js', 'plain'], ['https', 'https.js', 'secure']] as
     return fake
   }
 
-  it('does not ask a proxy agent for a connection: the request goes straight to its host', async () => {
+  it('asks a proxy agent for the connection, so the request goes to the proxy', async () => {
     const dials = installPage(fresh)
     const module = await loadModule(file)
     let asked = 0
     class ProxyAgent extends module.Agent {
-      createConnection (...args: unknown[]): never { asked += 1; throw new Error(`asked for a connection through the proxy: ${String(args.length)}`) }
+      override createConnection (options: never, callback?: never): never {
+        asked += 1
+        return (module.Agent.prototype as unknown as { createConnection: (o: object, c?: unknown) => never }).createConnection.call(this, { ...(options as object), host: 'proxy.example', port: 3128 }, callback)
+      }
     }
-    const result = await readResponse(module.get({ host: 'target.example', port: scheme === 'http' ? 80 : 443, path: '/', agent: new ProxyAgent() }) )
+    const result = await readResponse(module.get({ host: 'target.example', port: scheme === 'http' ? 80 : 443, path: '/', agent: new ProxyAgent() }))
     expect(result.body).toBe('hello')
-    expect(asked).toBe(0)
-    expect(dials[route]).toEqual([{ host: 'target.example', port: scheme === 'http' ? 80 : 443 }])
+    expect(asked).toBe(1)
+    expect(dials[route]).toEqual([{ host: 'proxy.example', port: 3128 }])
   })
 
-  it('sends Connection: close and pools nothing, for an agent that says keepAlive', async () => {
+  it('pools a keepAlive agent\'s socket, so two requests share one connection', async () => {
+    const reply = enc.encode('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok')
     const sockets: FakeTcpSocket[] = []
-    const dials = installPage(() => { const fake = fresh(); sockets.push(fake); return fake })
+    const dials = installPage(() => { const fake = createFakeTcpSocket(); sockets.push(fake); return fake })
     const module = await loadModule(file)
     const agent = new module.Agent({ keepAlive: true, maxSockets: 1 })
-    await readResponse(module.get({ host: 'a.example', path: '/', agent }))
-    await readResponse(module.get({ host: 'a.example', path: '/', agent }))
-    expect(agent.keepAlive).toBe(true)
-    expect(dials[route]).toHaveLength(2)
-    expect(sockets.map((fake) => fake.written.map((chunk) => dec.decode(chunk)).join(''))).toEqual([expect.stringContaining('Connection: close\r\n'), expect.stringContaining('Connection: close\r\n')])
-    expect([Object.keys(agent.sockets), Object.keys(agent.freeSockets)]).toEqual([[], []])
+    for (let turn = 1; turn <= 2; turn++) {
+      const request = module.get({ host: 'a.example', path: '/', agent })
+      const read = readResponse(request)
+      await vi.waitFor(() => expect(sockets[0]?.written.length).toBe(turn))
+      sockets[0]?.push(reply)
+      expect((await read).body).toBe('ok')
+    }
+    expect(dials[route]).toHaveLength(1)
+    expect(sockets[0]?.written.map((chunk) => dec.decode(chunk)).join('')).toContain('Connection: keep-alive\r\n')
+    agent.destroy()
   })
 
-  it('reads the trailers of a chunked response as empty', async () => {
+  it('reads the trailers of a chunked response', async () => {
     installPage(fresh)
     const module = await loadModule(file)
     const result = await readResponse(module.get({ host: 'a.example', path: '/' }))
-    expect(result).toEqual({ body: 'hello', trailers: {}, rawTrailers: [] })
+    expect(result).toEqual({ body: 'hello', trailers: { 'x-checksum': 'abc123' }, rawTrailers: ['X-Checksum', 'abc123'] })
   })
 })
 

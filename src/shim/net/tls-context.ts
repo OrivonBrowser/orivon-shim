@@ -119,7 +119,7 @@ export function convertALPNProtocols (protocols: unknown, out: { ALPNProtocols?:
 /** A PEM value as the context keeps it: text, or a copy of the bytes it was given. */
 export type HeldPem = string | Uint8Array
 
-interface ContextState {
+export interface ContextState {
   /** `addRootCerts` was called: the context trusts the runtime's default trust, not a `ca` of its own. */
   roots: boolean
   /**
@@ -134,6 +134,24 @@ interface ContextState {
   pfx: Array<{ buf: Uint8Array, passphrase: string | undefined }>
   minProto: number
   maxProto: number
+  /** The tuning a connection on the shim's own TLS engine applies (../tls-engine/context.ts). */
+  tuning: ContextTuning
+  /** Grows with each change, so an engine context built from this one is rebuilt. */
+  revision: number
+}
+
+export interface ContextTuning {
+  ciphers?: string
+  cipherSuites?: string
+  sigalgs?: string
+  curve?: string
+  dh?: true | HeldPem
+  options?: number
+  sessionIdContext?: string
+  sessionTimeout?: number
+  ticketKeys?: Uint8Array
+  partialChain?: boolean
+  crl: HeldPem[]
 }
 
 const TLS1_VERSION = 0x0301
@@ -220,7 +238,7 @@ function stateOf (context: object): ContextState {
  */
 class NativeSecureContext {
   constructor () {
-    states.set(this, { roots: false, rootsCa: undefined, ca: [], cert: [], key: [], pfx: [], minProto: TLS1_2_VERSION, maxProto: TLS1_3_VERSION })
+    states.set(this, { roots: false, rootsCa: undefined, ca: [], cert: [], key: [], pfx: [], minProto: TLS1_2_VERSION, maxProto: TLS1_3_VERSION, tuning: { crl: [] }, revision: 0 })
   }
 
   init (secureProtocol?: unknown, minVersion?: unknown, maxVersion?: unknown): void {
@@ -233,19 +251,19 @@ class NativeSecureContext {
   }
 
   setKey (key: unknown, passphrase?: unknown): void {
-    if (isPemValue(key)) stateOf(this).key.push({ pem: heldPem(key), passphrase: typeof passphrase === 'string' ? passphrase : undefined })
+    if (isPemValue(key)) changed(this).key.push({ pem: heldPem(key), passphrase: typeof passphrase === 'string' ? passphrase : undefined })
   }
 
   setCert (cert: unknown): void {
-    if (isPemValue(cert)) stateOf(this).cert.push(heldPem(cert))
+    if (isPemValue(cert)) changed(this).cert.push(heldPem(cert))
   }
 
   addCACert (cert: unknown): void {
-    if (isPemValue(cert)) stateOf(this).ca.push(heldPem(cert))
+    if (isPemValue(cert)) changed(this).ca.push(heldPem(cert))
   }
 
   addRootCerts (): void {
-    const state = stateOf(this)
+    const state = changed(this)
     state.roots = true
     state.rootsCa = defaultCaOption()
   }
@@ -254,31 +272,49 @@ class NativeSecureContext {
     const buf = typeof bundle === 'string' ? Buffer.from(bundle) : ArrayBuffer.isView(bundle) ? bytesOf(bundle) : undefined
     if (buf === undefined) throw codedError(Error, 'ERR_CRYPTO_OPERATION_FAILED', 'Unable to load PFX certificate')
     const text = typeof passphrase === 'string' ? passphrase : ArrayBuffer.isView(passphrase) ? new TextDecoder().decode(passphrase) : undefined
-    stateOf(this).pfx.push({ buf: new Uint8Array(buf), passphrase: text })
+    changed(this).pfx.push({ buf: new Uint8Array(buf), passphrase: text })
   }
 
   getMinProto (): number { return stateOf(this).minProto }
   getMaxProto (): number { const { maxProto } = stateOf(this); return maxProto === 0 ? TLS1_3_VERSION : maxProto }
-  setMinProto (version: unknown): void { if (typeof version === 'number') stateOf(this).minProto = version }
-  setMaxProto (version: unknown): void { if (typeof version === 'number') stateOf(this).maxProto = version }
+  setMinProto (version: unknown): void { if (typeof version === 'number') changed(this).minProto = version }
+  setMaxProto (version: unknown): void { if (typeof version === 'number') changed(this).maxProto = version }
 
-  setCiphers (_ciphers?: unknown): void { stateOf(this) }
-  setCipherSuites (_suites?: unknown): void { stateOf(this) }
-  setSigalgs (_sigalgs?: unknown): void { stateOf(this) }
-  setECDHCurve (_curve?: unknown): void { stateOf(this) }
-  setDHParam (_dhparam?: unknown): undefined { stateOf(this); return undefined }
-  setOptions (_options?: unknown): void { stateOf(this) }
-  setSessionIdContext (_context?: unknown): void { stateOf(this) }
-  setSessionTimeout (_seconds?: unknown): void { stateOf(this) }
-  setTicketKeys (_keys?: unknown): void { stateOf(this) }
-  setAllowPartialTrustChain (): void { stateOf(this) }
-  addCRL (_crl?: unknown): void { stateOf(this) }
+  setCiphers (ciphers?: unknown): void { if (typeof ciphers === 'string') tune(this, (t) => { t.ciphers = ciphers }) }
+  setCipherSuites (suites?: unknown): void { if (typeof suites === 'string') tune(this, (t) => { t.cipherSuites = suites }) }
+  setSigalgs (sigalgs?: unknown): void { if (typeof sigalgs === 'string') tune(this, (t) => { t.sigalgs = sigalgs }) }
+  setECDHCurve (curve?: unknown): void { if (typeof curve === 'string') tune(this, (t) => { t.curve = curve }) }
+  setDHParam (dhparam?: unknown): undefined {
+    if (dhparam === true || isPemValue(dhparam)) tune(this, (t) => { t.dh = dhparam === true ? true : heldPem(dhparam) })
+    else stateOf(this)
+    return undefined
+  }
+
+  setOptions (options?: unknown): void { if (typeof options === 'number') tune(this, (t) => { t.options = options }) }
+  setSessionIdContext (id?: unknown): void { if (typeof id === 'string') tune(this, (t) => { t.sessionIdContext = id }) }
+  setSessionTimeout (seconds?: unknown): void { if (typeof seconds === 'number') tune(this, (t) => { t.sessionTimeout = seconds }) }
+  setTicketKeys (keys?: unknown): void { if (ArrayBuffer.isView(keys)) tune(this, (t) => { t.ticketKeys = bytesOf(keys) }) }
+  setAllowPartialTrustChain (): void { tune(this, (t) => { t.partialChain = true }) }
+  addCRL (crl?: unknown): void { if (isPemValue(crl)) tune(this, (t) => { t.crl.push(heldPem(crl)) }) }
   close (): void { stateOf(this) }
 }
 // Set apart from the declaration, which a bundler may rename to keep it from the exported `SecureContext` below.
 Object.defineProperty(NativeSecureContext, 'name', { value: 'SecureContext', configurable: true })
 
 type NativeContext = NativeSecureContext
+
+/** The state, marked as changed. */
+function changed (context: object): ContextState {
+  const state = stateOf(context)
+  state.revision++
+  return state
+}
+
+function tune (context: object, change: (tuning: ContextTuning) => void): void {
+  const state = stateOf(context)
+  change(state.tuning)
+  state.revision++
+}
 
 /** What `new tls.SecureContext()` and `tls.createSecureContext()` return. */
 export interface SecureContextInstance {
@@ -456,6 +492,12 @@ export function createSecureContext (options?: unknown): SecureContextInstance {
   return context
 }
 
+/** Everything a SecureContext holds, for the shim's own TLS engine; undefined for what is not one. */
+export function contextState (value: unknown): Readonly<ContextState> | undefined {
+  const context = typeof value === 'object' && value !== null ? (value as { context?: unknown }).context : undefined
+  return typeof context === 'object' && context !== null ? states.get(context) : undefined
+}
+
 /** What a connection can apply of a context, in the shapes `tls.connect`'s own options take, or why it cannot. */
 export interface HeldCredentials {
   /**
@@ -467,8 +509,10 @@ export interface HeldCredentials {
   readonly cert: HeldPem | HeldPem[] | undefined
   readonly key: { pem: HeldPem, passphrase: string | undefined } | Array<{ pem: HeldPem, passphrase: string | undefined }> | undefined
   readonly pfx: { buf: Uint8Array, passphrase: string | undefined } | Array<{ buf: Uint8Array, passphrase: string | undefined }> | undefined
-  /** The context trusts its own `ca` and the built-in roots at once, which the broker's one `ca` field cannot say. */
+  /** The context trusts its own `ca` and the built-in roots at once. */
   readonly trustsCaAndRoots: boolean
+  /** The list those roots stand as, when `setDefaultCACertificates` had set one. */
+  readonly rootsCa: string | readonly string[] | undefined
 }
 
 function one<T> (values: T[]): T | T[] | undefined {
@@ -485,7 +529,8 @@ export function heldCredentials (value: unknown): HeldCredentials | undefined {
     cert: one(state.cert),
     key: one(state.key),
     pfx: one(state.pfx),
-    trustsCaAndRoots: state.roots && state.ca.length > 0
+    trustsCaAndRoots: state.roots && state.ca.length > 0,
+    rootsCa: state.rootsCa
   }
 }
 

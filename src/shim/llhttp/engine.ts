@@ -3,7 +3,7 @@
 // the length of that call and the imports hand each callback to it. A page that may not compile a module of this size
 // synchronously refuses by name until `loadLlhttpEngine()` has resolved.
 
-import browserifyZlib from 'browserify-zlib'
+import { inflateRaw } from 'pako'
 import { refuseShim } from '../errors.js'
 import { LLHTTP_ENGINE_DEFLATED_BASE64 } from './engine-wasm.generated.js'
 
@@ -94,9 +94,12 @@ function imports (): WebAssembly.Imports {
   }
 }
 
+/** The module's bytes: the generated file's base64 text, decoded and inflated. */
 function moduleBytes (): Uint8Array<ArrayBuffer> {
-  const sample = browserifyZlib.deflateSync('') as unknown as { constructor: { from: (text: string, encoding: string) => Uint8Array } }
-  return browserifyZlib.inflateRawSync(sample.constructor.from(LLHTTP_ENGINE_DEFLATED_BASE64, 'base64') as unknown as Buffer) as unknown as Uint8Array<ArrayBuffer>
+  const text = atob(LLHTTP_ENGINE_DEFLATED_BASE64)
+  const deflated = new Uint8Array(text.length)
+  for (let i = 0; i < text.length; i++) deflated[i] = text.charCodeAt(i)
+  return inflateRaw(deflated) as Uint8Array<ArrayBuffer>
 }
 
 function started (instance: WebAssembly.Instance): LlhttpExports {

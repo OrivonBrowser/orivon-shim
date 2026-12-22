@@ -28,6 +28,11 @@ export function setOrivon (orivon: Orivon): void {
   override = orivon
 }
 
+/** Whether `getOrivon()` has an `orivon` to return, which it has not where the shim's globals run outside a Web3site's tab. */
+export function hasOrivon (): boolean {
+  return (override ?? (globalThis as { orivon?: Orivon }).orivon) !== undefined
+}
+
 export function getOrivon (): Orivon {
   const found = override ?? (globalThis as { orivon?: Orivon }).orivon
   if (found === undefined) {

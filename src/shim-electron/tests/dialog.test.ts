@@ -215,19 +215,9 @@ describe('the rest of dialog', () => {
     expect(() => setup(async () => []).dialog.showCertificateTrustDialog({})).toThrow(TypeError)
   })
 
-  it.each(['somethingNotRealEither'])(
-    'dialog.%s: reading it is safe (A169); calling it throws a named, not-yet-considered error rather than a bare TypeError',
-    (method) => {
-      const dialog = setup(async () => []).dialog as unknown as Record<string, () => unknown>
-      expect(() => dialog[method]).not.toThrow()
-      expect(() => dialog[method]!()).toThrow(ElectronShimError)
-      try {
-        dialog[method]!()
-      } catch (error) {
-        expect((error as Error).name).not.toBe('TypeError')
-        expect((error as ElectronShimError).reason).toBe('unimplemented')
-        expect((error as ElectronShimError).api).toBe(`dialog.${method}`)
-      }
-    }
-  )
+  it('a name Electron\'s dialog does not have is undefined, as on Electron\'s', () => {
+    const dialog = setup(async () => []).dialog as unknown as Record<string, unknown>
+    expect(dialog.somethingNotRealEither).toBeUndefined()
+    expect('somethingNotRealEither' in dialog).toBe(false)
+  })
 })

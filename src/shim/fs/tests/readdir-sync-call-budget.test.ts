@@ -63,18 +63,15 @@ describe('readdirSync with withFileTypes', () => {
     expect(() => locked?.isFile()).toThrow(expect.objectContaining({ code: 'denied', syscall: 'lstat', path: 'top/locked' }))
   })
 
-  it('spins a refused stat out on a thread that may not block', async () => {
-    // The page's main thread cannot wait (Atomics.wait is refused there).
-    let refused = 3
-    installTwin(['a.txt'], () => {
-      if (refused-- > 0) throw Object.assign(new Error('this origin is calling too frequently; wait and retry'), { name: 'OrivonError', code: 'limit' })
-      return file
-    })
+  it('waits the budget out on a thread that may not block, and gives up on a budget that never refills', async () => {
+    // The page's main thread cannot block (Atomics.wait is refused there), so it spins until the budget admits the call.
+    let refusals = 3
+    installTwin(['a.txt'], () => { if (refusals-- > 0) throw failure('limit'); return file })
     const wait = vi.spyOn(Atomics, 'wait').mockImplementation(() => { throw new TypeError('Atomics.wait cannot be called in this context') })
     const fs = await import('../fs.js')
     const [entry] = fs.readdirSync('top', { withFileTypes: true }) as readonly Listed[]
-    expect(entry!.isFile()).toBe(true)
-    refused = Number.POSITIVE_INFINITY
+    expect(entry?.isFile()).toBe(true)
+    refusals = Number.POSITIVE_INFINITY
     let now = 0
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 500))
     const [again] = fs.readdirSync('other', { withFileTypes: true }) as readonly Listed[]

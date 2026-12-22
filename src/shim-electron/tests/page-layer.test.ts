@@ -109,3 +109,99 @@ describe('the page layer', () => {
     expect(again.root.isConnected).toBe(true)
   })
 })
+
+const tick = async (): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, 10)) }
+
+describe('a press that opened what the layer drew', () => {
+  /** Whether the event was let through to the content and left with its default. */
+  function through (type: string, init: object, before: Array<[string, object]> = []): boolean {
+    const { realm, document, theme } = page()
+    const content = button(document, 'ok')
+    createPageLayer(realm, theme as LayerTheme).open(content, { modal: false })
+    const view = document.defaultView as unknown as Record<string, typeof Event>
+    const make = (name: string, more: object): Event => {
+      const Kind = view[name.startsWith('key') ? 'KeyboardEvent' : 'MouseEvent'] as typeof Event
+      return new Kind(name, { bubbles: true, composed: true, cancelable: true, ...more })
+    }
+    for (const [name, more] of before) content.dispatchEvent(make(name, more))
+    let heard = false
+    content.addEventListener(type, () => { heard = true })
+    return content.dispatchEvent(make(type, init)) && heard
+  }
+
+  it.each(['Enter', ' '])('refuses a repeated %j', (name) => {
+    expect(through('keydown', { key: name, repeat: true })).toBe(false)
+    expect(through('keydown', { key: name })).toBe(true)
+  })
+
+  it('takes a repeated Escape as no dismissal', () => {
+    const { realm, document, theme } = page()
+    let dismissed = 0
+    const content = button(document, 'ok')
+    createPageLayer(realm, theme as LayerTheme).open(content, { modal: true, onDismiss: () => { dismissed += 1 } })
+    const Event = (document.defaultView as unknown as { KeyboardEvent: typeof KeyboardEvent }).KeyboardEvent
+    content.dispatchEvent(new Event('keydown', { key: 'Escape', repeat: true, bubbles: true, cancelable: true }))
+    expect(dismissed).toBe(0)
+    key(content, 'Escape')
+    expect(dismissed).toBe(1)
+  })
+
+  it.each([['keypress', 'Enter'], ['keyup', ' ']])('refuses the %s of %j whose keydown was elsewhere', (type, name) => {
+    expect(through(type, { key: name })).toBe(false)
+    expect(through(type, { key: name }, [['keydown', { key: name }]])).toBe(true)
+  })
+
+  it('refuses a click whose press began before, the second of a double click too, and takes a script\'s', () => {
+    expect(through('click', { detail: 1 })).toBe(false)
+    expect(through('click', { detail: 2 }, [['mousedown', { detail: 2 }]])).toBe(false)
+    expect(through('click', { detail: 1 }, [['mousedown', { detail: 1 }]])).toBe(true)
+    expect(through('click', { detail: 0 })).toBe(true)
+  })
+})
+
+describe('a layer the page takes away', () => {
+  it('closes it and says so, or dismisses a modal that asked for nothing', async () => {
+    const { realm, theme, hosts } = page()
+    const layer = createPageLayer(realm, theme as LayerTheme)
+    const heard: string[] = []
+    const told = layer.open(undefined, { modal: true, onLost: () => heard.push('lost'), onDismiss: () => heard.push('no') })
+    layer.open(undefined, { modal: true, onDismiss: () => heard.push('dismissed') })
+    hosts()[0]?.remove()
+    await tick()
+    expect([heard, told.root.isConnected, theme.listenerCount('updated')]).toEqual([['lost', 'dismissed'], false, 0])
+  })
+
+  it('does not put a new modal inside one the page has just taken', () => {
+    const { realm, theme, hosts } = page()
+    const layer = createPageLayer(realm, theme as LayerTheme)
+    const old = layer.open(undefined, { modal: true })
+    hosts()[0]?.remove()
+    const next = layer.open(undefined, { modal: true })
+    expect([old.root.isConnected, next.root.isConnected, old.root.contains(next.root)]).toEqual([false, true, false])
+  })
+})
+
+describe('a root element the page hides', () => {
+  it('is shown before the modal asks for the focus', () => {
+    const { realm, document, theme } = page()
+    document.documentElement.style.display = 'none'
+    const content = button(document, 'ok')
+    let at = ''
+    content.focus = () => { at = document.documentElement.style.display }
+    createPageLayer(realm, theme as LayerTheme).open(content, { modal: true })
+    expect(at).toBe('block')
+  })
+
+  it('is held shown while a modal is open, and given back after', async () => {
+    const { realm, document, theme } = page()
+    const root = document.documentElement
+    root.style.display = 'none'
+    const layer = createPageLayer(realm, theme as LayerTheme).open(undefined, { modal: true })
+    expect([root.style.display, root.style.getPropertyPriority('display'), root.style.opacity]).toEqual(['block', 'important', '1'])
+    root.style.display = 'none'
+    await tick()
+    expect(root.style.display).toBe('block')
+    layer.close()
+    expect([root.style.display, root.style.opacity]).toEqual(['none', ''])
+  })
+})

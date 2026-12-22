@@ -3,6 +3,7 @@
 // `lookup` in the target graph is k-rpc-socket's `_resolveAndQuery`. `lookup` lives in its own file so that dgram, whose
 // sends resolve a name with it, and the resolver, whose client sends over dgram, do not import each other.
 
+import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 import { refuseShim } from '../errors.js'
 import { otherDnsMember } from './module-refusals.js'
@@ -38,9 +39,9 @@ export const promises = refusingProxy({
   setServers: promisesSetServers,
   ...ERROR_CODES,
   ...promiseMembers
-}, otherDnsPromisesMember)
+}, otherDnsPromisesMember, REFUSED_NAMES['dns/promises'] ?? [])
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/dns.js'
 
-export default refusingProxy({ lookup, lookupService, Resolver, promises, getDefaultResultOrder, setDefaultResultOrder, setServers, ...DNS_CONSTANTS, ...callbackMembers }, otherDnsMember)
+export default refusingProxy({ lookup, lookupService, Resolver, promises, getDefaultResultOrder, setDefaultResultOrder, setServers, ...DNS_CONSTANTS, ...callbackMembers }, otherDnsMember, REFUSED_NAMES.dns ?? [])

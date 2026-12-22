@@ -20,6 +20,8 @@ import {
   parseClosePayload, parseWebSocketUrl, readConnectOptions
 } from './websocket-protocol.js'
 import { codedError, systemError } from '../node-errors.js'
+import { frameHere } from '../uncaught.js'
+import { inFrame } from '../net/frames.js'
 
 export type WebSocketRequest = (...args: readonly unknown[]) => ClientRequest
 
@@ -45,6 +47,8 @@ const OPENING_TIMEOUT_MS = 300_000
 
 interface State {
   readyState: 0 | 1 | 2 | 3
+  /** The context the socket was made in, which its events are told in. */
+  readonly made: object | undefined
   readonly url: URL
   protocol: string
   binaryType: 'blob' | 'arraybuffer'
@@ -148,7 +152,7 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
       const target = parseWebSocketUrl(url)
       const options = readConnectOptions(rest[0])
       this.#s = {
-        readyState: CONNECTING, url: target, protocol: '', binaryType: 'blob', bufferedAmount: 0, socket: null, request: null,
+        readyState: CONNECTING, made: frameHere(), url: target, protocol: '', binaryType: 'blob', bufferedAmount: 0, socket: null, request: null,
         finished: false, openingTimer: undefined, closeSent: false, closeReceived: undefined, fragments: undefined, queued: 0,
         tail: Promise.resolve(), handlers: { open: null, error: null, close: null, message: null }
       }
@@ -242,7 +246,7 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
         // A port of 0 is dialed as written, and refused: the request client reads 0 as "the scheme's port".
         if (state.url.port === '0') throw systemError('ECONNREFUSED', 'connect', { address: state.url.hostname.replace(/^\[|\]$/g, ''), port: 0 })
         request = (secure ? requests.https : requests.http)({
-          protocol: secure ? 'https:' : 'http:', hostname: state.url.hostname, port: state.url.port === '' ? undefined : Number(state.url.port),
+          protocol: secure ? 'https:' : 'http:', hostname: state.url.hostname.replace(/^\[|\]$/g, ''), port: state.url.port === '' ? undefined : Number(state.url.port),
           path: `${state.url.pathname}${state.url.search}`, method: 'GET', headers, agent: false
         })
       } catch (error) {
@@ -254,7 +258,9 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
       request.on('upgrade', (res: IncomingMessage, socket: RequestSocket, head: Uint8Array) => { this.#upgraded(res, socket, head, expected, protocols) })
       request.on('response', (res: IncomingMessage) => {
         res.resume()
-        this.#end(`Unexpected server response: ${String(res.statusCode)}`, undefined)
+        // A 101 that lacks `Connection: Upgrade` arrives as a response, as under Node: say what it lacked.
+        const checked = res.statusCode === 101 ? handshakeProblem(res, '', protocols) : undefined
+        this.#end(checked !== undefined && 'problem' in checked ? checked.problem : `Unexpected server response: ${String(res.statusCode)}`, undefined)
       })
       request.on('error', (error: Error) => { this.#end(`WebSocket connection failed: ${error.message}`, error) })
       request.end()
@@ -301,7 +307,7 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
         if ('problem' in verdict) { this.#end(verdict.problem, undefined); return }
         state.protocol = verdict.protocol
         state.readyState = OPEN
-        this.dispatchEvent(new Event('open'))
+        this.#tell(new Event('open'))
         opened = true
         for (const chunk of early.splice(0)) receive(chunk)
       }, (error: unknown) => { this.#end(`WebSocket connection failed: ${(error as Error).message}`, error) })
@@ -363,7 +369,7 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
         ? decodeUtf8(bytes, 'Received invalid UTF-8 in text frame.')
         : state.binaryType === 'blob' ? new Blob([bytes]) : bytes.buffer
       if (state.readyState !== OPEN) return
-      this.dispatchEvent(new MessageEvent('message', { data, origin: state.url.origin, lastEventId: '', source: null, ports: [] }))
+      this.#tell(new MessageEvent('message', { data, origin: state.url.origin, lastEventId: '', source: null, ports: [] }))
     }
 
     /** The server's close frame: answered with its own code, and the connection is over when the server closes it. */
@@ -386,7 +392,7 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
       state.finished = true
       state.socket?.destroy()
       state.readyState = CLOSED
-      this.dispatchEvent(new CloseEvent('close', { wasClean: true, code: received.code ?? NO_STATUS_RECEIVED, reason: received.reason }))
+      this.#tell(new CloseEvent('close', { wasClean: true, code: received.code ?? NO_STATUS_RECEIVED, reason: received.reason }))
     }
 
     /** The server broke the protocol: it is told so with a close frame, and the connection fails. */
@@ -398,6 +404,10 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
         this.#write(OPCODE.close, closePayload(code, reasonBytes(reason)))
       }
       this.#end(reason, cause)
+    }
+
+    #tell (event: Event): void {
+      inFrame(this.#s.made, () => { this.dispatchEvent(event) })
     }
 
     #stopOpeningTimer (): void {
@@ -424,8 +434,8 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
       process.nextTick(() => {
         state.readyState = CLOSED
         const error = new TypeError(reason, cause === undefined ? undefined : { cause })
-        this.dispatchEvent(new ErrorEvent('error', { error, message: '' }))
-        this.dispatchEvent(new CloseEvent('close', { wasClean: false, code: ABNORMAL_CLOSURE, reason: '' }))
+        this.#tell(new ErrorEvent('error', { error, message: '' }))
+        this.#tell(new CloseEvent('close', { wasClean: false, code: ABNORMAL_CLOSURE, reason: '' }))
       })
     }
   }

@@ -115,7 +115,7 @@ export async function doMkdtemp (prefix: PathLike, options?: unknown): Promise<s
     const path = `${text}${randomSuffix()}`
     last = path
     try {
-      await doMkdir(path, undefined, { syscall: 'mkdtemp', path })
+      await doMkdir(path, { mode: 0o700 }, { syscall: 'mkdtemp', path })
       return linkTargetResult(path, encoding)
     } catch (error) {
       if ((error as { code?: string }).code !== 'EEXIST') throw error

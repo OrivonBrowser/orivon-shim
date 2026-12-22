@@ -22,6 +22,14 @@
       "types": "./src/shim/bundler/index.d.ts",
       "default": "./src/shim/bundler/index.js"
     },
+    "./vite": {
+      "types": "./src/shim/bundler/vite.d.ts",
+      "default": "./src/shim/bundler/vite.js"
+    },
+    "./webpack": {
+      "types": "./src/shim/bundler/webpack.d.ts",
+      "default": "./src/shim/bundler/webpack.js"
+    },
     "./node/sqlite/ready": {
       "types": "./dist/types/sqlite/ready.d.ts",
       "default": "./dist/node/sqlite/ready.js"
@@ -79,6 +87,7 @@
     "shimPackages": [
       "@emnapi/core",
       "@emnapi/runtime",
+      "@noble/ciphers",
       "@noble/curves",
       "@noble/hashes",
       "@noble/post-quantum",
@@ -91,6 +100,8 @@
       "dns-packet",
       "elliptic",
       "events",
+      "fast-png",
+      "jpeg-js",
       "minimatch",
       "os-browserify",
       "pako",
@@ -114,6 +125,8 @@
     "dns-packet": "^5.6.1",
     "elliptic": "^6.6.1",
     "events": "^3.3.0",
+    "fast-png": "^8.0.0",
+    "jpeg-js": "^0.4.4",
     "minimatch": "10.2.6",
     "os-browserify": "^0.3.0",
     "pako": "^3.0.1",

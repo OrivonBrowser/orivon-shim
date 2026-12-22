@@ -4,6 +4,7 @@
 // answer it, with every member `require('electron')` has. Its main side, `@electron/remote/main`, sets up a bridge
 // there is no need for: `initialize` and `enable` do nothing.
 
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
 /** The specifiers of the remote module's renderer side, which answer the `electron` module. */
@@ -17,7 +18,7 @@ export function createRemoteMain (): object {
   return refusingProxy({
     initialize (): void {},
     enable (_webContents?: unknown): void {}
-  }, (member) => notConsidered(`${REMOTE_MAIN_SPECIFIER}.${member}`))
+  }, (member) => notConsidered(`${REMOTE_MAIN_SPECIFIER}.${member}`), REFUSED_MEMBERS[REMOTE_MAIN_SPECIFIER] ?? [])
 }
 
 /** Gives the members of an `electron` module their `remote`: that module. */

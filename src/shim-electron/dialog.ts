@@ -5,6 +5,7 @@
 // and the message boxes are message-box.ts's. README.md's Design notes, "dialog", has what each option becomes.
 
 import { refuse } from './errors.js'
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import { holdEmptyFile, holdPickedDirectory, holdPickedFile, releasePicked, HOLD_LIMITS } from './picked-sync.js'
 import { createMessageBoxes, readMessageBox, showBrowserBox, type DialogWindow, type MessageBoxReturnValue } from './message-box.js'
@@ -282,7 +283,7 @@ export function createDialog (orivon: Pick<Orivon, 'fs'>, deps: DialogDeps = dia
     showErrorBox,
     showCertificateTrustDialog
   } as ElectronDialog
-  return refusingProxy(known, (prop) => notConsidered(`dialog.${prop}`))
+  return refusingProxy(known, (prop) => notConsidered(`dialog.${prop}`), REFUSED_MEMBERS.dialog ?? [])
 }
 
 /** Throws `error` where nothing can catch it: the process's uncaught exception, in a later tick. */

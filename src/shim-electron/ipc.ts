@@ -8,6 +8,7 @@
 // its error messages, the `webContents` events `ipc-message` and `ipc-message-sync`, an `error` listener on every
 // `ipcMain`, and `MessageChannelMain`.
 
+import { draggingNow, watchDrags } from './start-drag.js'
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
 import { copyPacket, NOT_CLONED, NOT_SERIALIZED, type Packet } from './ipc-copy.js'
@@ -275,7 +276,11 @@ function joinSide (env: BusEnv, ipcMain: IpcMain, sender: WebContentsLike, realm
   const ipcRenderer: ElectronIpcRenderer = Object.assign(new EventEmitter(), {
     send (channel: string, ...args: unknown[]): void {
       const { args: copies } = toMain({ args, ports: [] })
-      post(() => { deliver('ipc-message', channel, mainEvent(sender, reply, []), copies) })
+      const run = (): void => { deliver('ipc-message', channel, mainEvent(sender, reply, []), copies) }
+      if (!draggingNow()) { post(run); return }
+      // Main hears a message sent during a `dragstart` inside it, which is where `startDrag` can work (`start-drag.ts`).
+      for (let before = waiting.shift(); before !== undefined; before = waiting.shift()) before()
+      run()
     },
     async invoke (channel: string, ...args: unknown[]): Promise<unknown> {
       const { args: copies } = toMain({ args, ports: [] })
@@ -302,7 +307,12 @@ function joinSide (env: BusEnv, ipcMain: IpcMain, sender: WebContentsLike, realm
       })
       toPage(channel, { args: [message], ports }, NOT_CLONED)
     },
+    reset: () => {
+      ipcRenderer.removeAllListeners()
+      queued ??= []
+    },
     open: () => {
+      watchDrags(page())
       const deliveries = queued
       queued = null
       for (const deliverToPage of deliveries ?? []) deliverToPage()

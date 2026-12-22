@@ -172,8 +172,6 @@ describe('the routes in', () => {
   it('createRequire loads a .node path relative to its module, and any other bare name that is no builtin fails MODULE_NOT_FOUND', () => {
     const requested = serveSync({ '/app/native/rel.wasm': napiAddon() })
     vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
-    // An app has a folder of its own, which a bare name is looked for in and not found.
-    vi.stubGlobal('orivon', { fs: { readFileSync: () => { throw Object.assign(new Error('missing'), { name: 'OrivonError', code: 'notFound', platformCode: 'ENOENT' }) } } })
     const require = createRequire('/app/main.js')
     expect((require('./native/rel.node') as { answer: number }).answer).toBe(42)
     expect(requested).toContain('/app/native/rel.node.wasm')

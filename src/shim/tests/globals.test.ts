@@ -69,7 +69,7 @@ describe('installGlobals', () => {
       expect('browser' in (target.process ?? {})).toBe(false)
     })
 
-    it('seeds env with the directory variables only, never the ambient environment', () => {
+    it('seeds env with the directory variables and a fixed PATH only, never the ambient environment', () => {
       const { target } = install()
       expect(target.process?.env).toEqual({
         HOME: VIRTUAL_ROOT,
@@ -78,6 +78,7 @@ describe('installGlobals', () => {
         TMPDIR: VIRTUAL_TMPDIR,
         TMP: VIRTUAL_TMPDIR,
         TEMP: VIRTUAL_TMPDIR,
+        // A Node process always has one, and libraries split it (npm-run-path); nothing is found through it.
         PATH: '/usr/local/bin:/usr/bin:/bin',
         USER: 'user',
         LOGNAME: 'user',

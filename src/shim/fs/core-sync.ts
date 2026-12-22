@@ -18,6 +18,8 @@ import { creationMode, keepNewMode } from './modes.js'
 import { flushRecordsSync, setRecord } from './records.js'
 import { touches, touchSync } from './touch.js'
 import { dataKeyOf } from './store-keys.js'
+import { followRemoval, followRename } from './open-paths.js'
+import { isKeptLinkSync } from './open-links.js'
 import {
   assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootStat
 } from './root.js'
@@ -26,6 +28,7 @@ import {
   announceLink, dropLink, dropLinksUnder, entryAt, flushTableSync, forgetMissing, hasEntry, keyOf, linkTargetOfSync, makeLinkSync, meetsNewLinkSync,
   moveLinks, sameFile, touchesLinks
 } from './links.js'
+import { isSocketEntrySync } from './socket-entries.js'
 import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestors.js'
 import { entryStatSync } from './entry-kinds.js'
 import { nameIn } from './entry-name.js'
@@ -67,12 +70,13 @@ export function findStatSync (path: PathLike, syscall: string, api: string, foll
       throw error
     }
     const linkTarget = linkTargetOfSync(keyOf(confined), stat)
+    const socket = isSocketEntrySync(confined, stat)
     const group = entryAt(keyOf(confined))?.hard
     markRoot(confined)
-    if (group === undefined) return { stat, identity: confined, linkTarget }
+    if (group === undefined) return { stat, identity: confined, linkTarget, socket }
     const identity = dataKeyOf(group)
-    if (linkTarget !== undefined) return { stat, identity, linkTarget }
-    return { stat: guardedSync(() => syncFs(api).stat(identity), { syscall, path }), identity }
+    if (linkTarget !== undefined) return { stat, identity, linkTarget, socket }
+    return { stat: guardedSync(() => syncFs(api).stat(identity), { syscall, path }), identity, socket }
   }
   const statAt = (at: string): FileStat => guardedSync(() => syncFs(api).stat(at), { syscall, path })
   const first = throughNewLinksSync(path, syscall, api, confined, statAt)
@@ -85,19 +89,20 @@ export function findStatSync (path: PathLike, syscall: string, api: string, foll
     stat = statAt(confined)
   }
   markRoot(confined)
-  rememberStat(confined, stat)
-  return { stat, identity: confined }
+  const socket = isSocketEntrySync(confined, stat)
+  if (!socket) rememberStat(confined, stat)
+  return { stat, identity: confined, socket }
 }
 
 export function doStatSync (path: PathLike): NodeStats {
-  const { stat, identity } = findStatSync(path, 'stat', 'fs.statSync', true)
-  return toNodeStats(stat, identity)
+  const { stat, identity, socket } = findStatSync(path, 'stat', 'fs.statSync', true)
+  return toNodeStats(stat, identity, undefined, socket)
 }
 
 /** doStat's `lstat`, blocking: the last component is not followed, so a link answers as one. */
 export function doLstatSync (path: PathLike): NodeStats {
-  const { stat, identity, linkTarget } = findStatSync(path, 'lstat', 'fs.lstatSync', false)
-  return toNodeStats(stat, identity, linkTarget)
+  const { stat, identity, linkTarget, socket } = findStatSync(path, 'lstat', 'fs.lstatSync', false)
+  return toNodeStats(stat, identity, linkTarget, socket)
 }
 
 /** doUtimes, blocking: the same checks and the same table of times (times.ts). */
@@ -107,7 +112,7 @@ export function doUtimesSync (path: PathLike, atime: number, mtime: number, sysc
   const { identity } = found
   let { stat } = found
   checkTimes(atime, mtime, syscall, pathText(path))
-  if (touches(identity, mtime) && touchSync(syncFs(api), identity, stat)) stat = guardedSync(() => syncFs(api).stat(identity), { syscall, path })
+  if (stat.isDirectory && touches(identity, mtime) && touchSync(syncFs(api), identity)) stat = guardedSync(() => syncFs(api).stat(identity), { syscall, path })
   keepTimes(identity, stat, atime, mtime, syscall, pathText(path))
   flushRecordsSync(api)
 }
@@ -198,9 +203,10 @@ export function doMkdirSync (path: PathLike, opts: MkdirOptions | undefined, cal
     guardedSync(() => { target.fs.mkdir(target.at, recursive ? { recursive: true } : undefined) }, call)
     return first
   }
+  const recursive = opts?.recursive === true
   const confined = confineSync(path, 'mkdir', 'fs.mkdirSync')
   if (isRootPath(confined)) { assertRootMkdirAllowed(opts); return undefined }
-  const recursive = opts?.recursive === true
+  if (!recursive && isKeptLinkSync(path, 'mkdir', 'fs.mkdirSync')) throw fsError('EEXIST', 'file already exists', call.syscall, pathText(path))
   const first = recursive ? firstFolderMadeSync(pathText(path), folderOrFileExistsSync) : undefined
   guardedSync(() => { syncFs('fs.mkdirSync').mkdir(confined, recursive ? { recursive: true } : undefined) }, call)
   if (!recursive || first !== undefined) {
@@ -250,14 +256,15 @@ export function doReaddirSync (path: PathLike, options: ReaddirOptions | string 
       const kind = rootStatOfName === undefined ? kindOf(at) : undefined
       // What a stat of this listing or an earlier call has already answered is taken; any other entry is asked when it is looked at.
       const entry = rootStatOfName !== undefined
-        ? direntOf(name, parentPath, rootStatOfName, linkTargetOfSync(keyOf(at), rootStatOfName) !== undefined)
+        ? direntOf(name, parentPath, rootStatOfName, linkTargetOfSync(keyOf(at), rootStatOfName) !== undefined, isSocketEntrySync(at, rootStatOfName))
         : kind !== undefined
           ? direntOf(name, parentPath, { size: 0, isFile: kind === 'file', isDirectory: kind === 'dir', mtimeMs: 0 })
           : lazyDirent(name, parentPath, () => {
             const stat = entryStatSync(() => fs.stat(at), { syscall: 'lstat', path: join(parentPath, name) })
             const link = stat !== undefined && linkTargetOfSync(keyOf(at), stat) !== undefined
-            if (!link) rememberStat(at, stat)
-            return { stat, link }
+            const socket = stat !== undefined && isSocketEntrySync(at, stat)
+            if (!link && !socket) rememberStat(at, stat)
+            return { stat, link, socket }
           })
       return direntNamed(entry, nameIn(name, encodingOf(options)), parentPath)
     })
@@ -306,6 +313,7 @@ export function doRmSync (path: PathLike, opts: unknown): void {
 
 /** A removal took `confined` and what was inside it: the times and modes kept there go too. */
 function dropRecordsUnderSync (confined: string): void {
+  followRemoval(confined)
   dropTimesUnder(confined)
   try { flushRecordsSync('fs.rmSync') } catch { /* kept for the next write */ }
 }
@@ -390,6 +398,7 @@ export function doRenameSync (from: PathLike, to: PathLike): void {
   if (isRootPath(source) || isRootPath(target)) rootNotRemovableError('rename')
   if (sameFile(keyOf(source), keyOf(target))) return
   guardedSync(() => { syncFs('fs.renameSync').rename(source, target) }, { syscall: 'rename', path: from, dest: to })
+  followRename(source, target)
   moveTimes(source, target)
   try { flushRecordsSync('fs.renameSync') } catch { /* kept for the next write */ }
   const [oldKey, newKey] = [keyOf(source), keyOf(target)]
@@ -410,6 +419,7 @@ export function doUnlinkSync (path: PathLike): void {
   const confined = confineSync(path, 'unlink', 'fs.unlinkSync', false)
   if (isRootPath(confined)) rootNotRemovableError('unlink')
   guardedSync(() => { syncFs('fs.unlinkSync').rm(confined) }, { syscall: 'unlink', path })
+  followRemoval(confined)
   setRecord(keyOf(confined), null)
   try { flushRecordsSync('fs.unlinkSync') } catch { /* kept for the next write */ }
   if (hasEntry(keyOf(confined))) {
@@ -550,6 +560,9 @@ export function doMkdtempSync (prefix: PathLike, options?: unknown): string | Bu
     try {
       guardedSync(() => { fs.mkdir(confined) }, call)
       announce(confined, 'rename')
+      // Node makes the folder 0o700, whatever the umask.
+      keepNewMode(confined, 0o700)
+      flushRecordsSync('fs.mkdtempSync')
       return linkTargetResult(path, encoding)
     } catch (error) {
       // guardedSync already mapped this to a Node-shaped error -- checking

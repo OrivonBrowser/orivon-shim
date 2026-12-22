@@ -58,16 +58,16 @@ describe('https requests with a secureContext', () => {
     expect(secureCalls).toHaveLength(0)
   })
 
-  it('refuse by name, as the request\'s \'error\', a context that trusts its own ca and the built-in roots', async () => {
+  it('send a context that trusts its own ca and the built-in roots as one ca list', async () => {
     const { secureCalls } = installFakeOrivon()
     const https = await import('../https.js')
-    const { createSecureContext } = await import('../../net/tls.js')
-    const secureContext = createSecureContext({ ca: 'CA' })
+    const { createSecureContext, rootCertificates } = await import('../../net/tls.js')
+    const secureContext = createSecureContext({ ca: 'OWN-CA' })
     secureContext.context.addRootCerts()
     const req = https.get({ host: 'example.test', path: '/', secureContext })
-    const error = await new Promise<Error>((resolve) => req.once('error', resolve))
-    expect(error).toMatchObject({ name: 'OrivonShimError', reason: 'unimplemented' })
-    expect(error.message).toMatch(/trusts its own ca and the built-in roots/)
-    expect(secureCalls).toHaveLength(0)
+    req.on('error', () => {})
+    await vi.waitFor(() => expect(secureCalls).toHaveLength(1))
+    expect((secureCalls[0] as { ca?: string }).ca).toBe([...rootCertificates, 'OWN-CA'].join('\n'))
+    req.destroy()
   })
 })

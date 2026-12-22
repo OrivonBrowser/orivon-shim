@@ -17,6 +17,7 @@
 // name Electron does not have reads as a function that throws by that name when called.
 
 import { createContextBridge } from './context-bridge.js'
+import { createWebFrame } from './web-frame.js'
 import EXPORT_DATA from './generated/electron-exports.json'
 import { ElectronShimError, refuse } from './errors.js'
 import { getOrivon } from './get-orivon.js'
@@ -108,7 +109,8 @@ export function createElectronRuntime (seed: RuntimeSeed, factories: RuntimeFact
 /** The module over `members`, given its own `remote`. A name not among them reads as a function that throws by name. */
 function electronModule (members: Readonly<Record<string, unknown>>): ElectronModule {
   const own = { ...members }
-  const electron = refusingProxy(own, notConsidered)
+  // Every export of Electron is a member, a stand-in where no part gives one, so no name is left to refuse.
+  const electron = refusingProxy(own, notConsidered, [])
   addRemote(own, electron)
   return electron
 }
@@ -128,7 +130,7 @@ function refusingCallable (name: string): unknown {
   // A `function`, never an arrow: an arrow has no prototype, so `new` and `extends` would fail with a bare TypeError.
   const callable = function (): never { throw notConsidered(name) }
   Object.defineProperty(callable, 'name', { value: name, configurable: true })
-  return refusingProxy(callable, (member) => notConsidered(`${name}.${member}`))
+  return refusingProxy(callable, (member) => notConsidered(`${name}.${member}`), 'any')
 }
 
 /** `RuntimeApi.process`: the realm's own `process` for every role but main, whose own object inherits from it. */
@@ -171,7 +173,7 @@ const IPC_SENDS = ['send', 'invoke', 'sendSync', 'postMessage'] as const
  * The runtime of a hidden frame's own realm, composed by the runtime script as it is evaluated there: a table of
  * modules of the frame's own, which the script fills with the built-ins it evaluated in the frame, and an `electron`
  * of the frame's own over the app the tab runs. `tab.adopt` seats the frame's window first. Of `electron`, the
- * frame's own are `ipcRenderer` (the window's side of the bus), `contextBridge` (it exposes on the frame's `window`,
+ * frame's own are `webFrame` (the frame's page), `ipcRenderer` (the window's side of the bus), `contextBridge` (it exposes on the frame's `window`,
  * and refuses what the tab's refuses), `getCurrentWindow()` and `getCurrentWebContents()` (the frame's window and
  * its `webContents`), `getOrivon`, `ElectronShimError` and `remote`; every other member is the tab's. Each value of
  * the tab's it reaches, those members and the window among them, is a stand-in of the frame's realm, and what passes
@@ -194,6 +196,7 @@ function joinTab (env: BootEnv, tab: RuntimeApi): RuntimeApi {
     ElectronShimError,
     ipcRenderer: standIn(offer.ipcRenderer),
     contextBridge: { ...(members.contextBridge as object | undefined), ...createContextBridge(global) },
+    webFrame: createWebFrame(global),
     getCurrentWindow: () => window,
     getCurrentWebContents: () => window.webContents
   })

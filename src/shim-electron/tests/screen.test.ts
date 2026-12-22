@@ -48,9 +48,9 @@ describe('screen', () => {
     expect(screen.getPrimaryDisplay()).toMatchObject({ bounds: { x: 0, y: 0, width: 0, height: 0 }, scaleFactor: 1, rotation: 0 })
   })
 
-  it('is an emitter whose events never fire, and any other member throws by name', () => {
+  it('is an emitter that keeps a listener, and any other member throws by name', () => {
     const screen = createScreen({})
     expect(screen.on('display-added', () => {}).listenerCount('display-added')).toBe(1)
-    expect(() => (screen as unknown as Record<string, () => unknown>).dipToScreenPoint!()).toThrow(/screen\.dipToScreenPoint/)
+    expect(() => (screen as unknown as Record<string, () => unknown>).captureDisplay!()).toThrow(/screen\.captureDisplay/)
   })
 })

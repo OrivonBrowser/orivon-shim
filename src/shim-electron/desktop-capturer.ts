@@ -44,6 +44,10 @@ export interface DesktopCapturerEnv {
   readonly mediaDevices: MediaDevices | undefined
   readonly navigator?: LegacyNavigator | undefined
   readonly document: Pick<Document, 'createElement'>
+  /** `nativeImage`, which a thumbnail is one of. */
+  readonly images: { readonly createEmpty: () => ShimNativeImage, readonly createFromDataURL: (url: string) => ShimNativeImage }
+  /** Runs `run` at each click or key press on the page. */
+  readonly onGesture?: (run: () => void) => void
   readonly random: () => string
 }
 
@@ -143,36 +147,9 @@ function fitted (frame: { width: number, height: number }, box: { width: number,
   return { width: Math.max(1, Math.round(frame.width * scale)), height: Math.max(1, Math.round(frame.height * scale)) }
 }
 
-function bytesOfDataUrl (url: string): Uint8Array {
-  const comma = url.indexOf(',')
-  if (comma < 0) return new Uint8Array()
-  const binary = atob(url.slice(comma + 1))
-  const bytes = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-  return bytes
-}
-
-const EMPTY_IMAGE: ShimNativeImage = {
-  toDataURL: () => '',
-  toPNG: () => new Uint8Array(),
-  toJPEG: () => new Uint8Array(),
-  isEmpty: () => true,
-  getSize: () => ({ width: 0, height: 0 })
-}
-
-function imageOf (canvas: HTMLCanvasElement): ShimNativeImage {
-  return {
-    toDataURL: () => canvas.toDataURL('image/png'),
-    toPNG: () => bytesOfDataUrl(canvas.toDataURL('image/png')),
-    toJPEG: (quality) => bytesOfDataUrl(canvas.toDataURL('image/jpeg', Math.min(1, Math.max(0, quality / 100)))),
-    isEmpty: () => false,
-    getSize: () => ({ width: canvas.width, height: canvas.height })
-  }
-}
-
 /** One frame of the stream at the size asked for, or an empty image when there is none to be had. */
 async function thumbnailOf (env: DesktopCapturerEnv, stream: MediaStream, size: { width: number, height: number }): Promise<ShimNativeImage> {
-  if (size.width <= 0 || size.height <= 0) return EMPTY_IMAGE
+  if (size.width <= 0 || size.height <= 0) return env.images.createEmpty()
   const video = env.document.createElement('video')
   try {
     video.muted = true
@@ -185,16 +162,16 @@ async function thumbnailOf (env: DesktopCapturerEnv, stream: MediaStream, size: 
       video.play().catch(() => {})
     })
     const target = fitted({ width: video.videoWidth, height: video.videoHeight }, size)
-    if (target.width === 0) return EMPTY_IMAGE
+    if (target.width === 0) return env.images.createEmpty()
     const canvas = env.document.createElement('canvas')
     canvas.width = target.width
     canvas.height = target.height
     const context = canvas.getContext('2d')
-    if (context === null) return EMPTY_IMAGE
+    if (context === null) return env.images.createEmpty()
     context.drawImage(video, 0, 0, target.width, target.height)
-    return imageOf(canvas)
+    return env.images.createFromDataURL(canvas.toDataURL('image/png'))
   } catch {
-    return EMPTY_IMAGE
+    return env.images.createEmpty()
   } finally {
     video.pause()
     video.srcObject = null
@@ -209,29 +186,67 @@ function surfaceHint (types: readonly string[] | undefined): 'window' | 'monitor
   return undefined
 }
 
+/** A source the person picked, held until the app takes its stream. */
+interface Picked { readonly id: string, readonly stream: MediaStream }
+
+/** The one still held whose capture is running, if there is one. */
+function stillHeld (map: Map<string, Held>): Picked | undefined {
+  for (const [id, { stream }] of map) {
+    if (stream.getVideoTracks().some((track) => track.readyState !== 'ended')) return { id, stream }
+    release(map, id, true)
+  }
+  return undefined
+}
+
+function holdFor (map: Map<string, Held>, { id, stream }: Picked): void {
+  const before = map.get(id)
+  if (before !== undefined) clearTimeout(before.timer)
+  map.set(id, { stream, timer: setTimeout(() => { release(map, id, true) }, UNUSED_STREAM_MS) })
+}
+
 export function createDesktopCapturer (env: DesktopCapturerEnv): ElectronDesktopCapturer {
   // Wrapped now, so a refused desktop capture is refused even before the first `getSources`.
   holdingFor(env)
+  // Electron's `getSources` asks nobody, and apps call it on an interval to refresh thumbnails: so one picker serves the
+  // calls made while it is open and until its stream is taken, and a closed one is not reopened before the next click.
+  let picking: Promise<Picked | undefined> | undefined
+  let declined = false
+  env.onGesture?.(() => { declined = false })
+
+  async function pick (devices: MediaDevices, map: Map<string, Held>, types: readonly string[] | undefined): Promise<Picked | undefined> {
+    const hint = surfaceHint(types)
+    let stream: MediaStream
+    try {
+      stream = await devices.getDisplayMedia({ video: hint === undefined ? true : { displaySurface: hint }, audio: false })
+    } catch (error) {
+      // The person closed the picker, or sharing is blocked here: no source, as a closed system dialog gives.
+      if (error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'AbortError')) {
+        declined = true
+        return undefined
+      }
+      throw error
+    }
+    const picked = { id: `${ID_PREFIX}${env.random()}`, stream }
+    holdFor(map, picked)
+    return picked
+  }
 
   return {
     async getSources (options) {
       const devices = env.mediaDevices
       const map = holdingFor(env)
       if (devices === undefined || map === undefined) throw new TypeError('desktopCapturer.getSources needs navigator.mediaDevices, which this page does not have (a secure context is required).')
-      const hint = surfaceHint(options?.types)
-      let stream: MediaStream
-      try {
-        stream = await devices.getDisplayMedia({ video: hint === undefined ? true : { displaySurface: hint }, audio: false })
-      } catch (error) {
-        // The person closed the picker, or sharing is blocked here: no source, as a closed system dialog gives.
-        if (error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'AbortError')) return []
-        throw error
+      let picked = stillHeld(map)
+      if (picked !== undefined) {
+        holdFor(map, picked)
+      } else {
+        if (declined) return []
+        picking ??= pick(devices, map, options?.types).finally(() => { picking = undefined })
+        picked = await picking
+        if (picked === undefined) return []
       }
-      const id = `${ID_PREFIX}${env.random()}`
-      const timer = setTimeout(() => { release(map, id, true) }, UNUSED_STREAM_MS)
-      map.set(id, { stream, timer })
-      const size = options?.thumbnailSize ?? DEFAULT_THUMBNAIL
-      const thumbnail = await thumbnailOf(env, stream, size)
+      const { id, stream } = picked
+      const thumbnail = await thumbnailOf(env, stream, options?.thumbnailSize ?? DEFAULT_THUMBNAIL)
       const name = stream.getVideoTracks()[0]?.label ?? ''
       return [{ id, name, display_id: '', appIcon: null, thumbnail }]
     }

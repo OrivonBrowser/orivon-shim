@@ -32,6 +32,11 @@ declare module 'crypto-browserify' {
 }
 
 
+declare module 'readable-stream/lib/internal/streams/destroy.js' {
+  /** The package's own error path: destroys the stream with `error`, or emits it when the stream does not destroy itself. */
+  export function errorOrDestroy (stream: unknown, error: Error, sync?: boolean): void
+}
+
 declare module 'readable-stream/lib/stream.js' {
   import stream = require('node:stream')
   /** Node's module object: what @types/node leaves off it is added here. */

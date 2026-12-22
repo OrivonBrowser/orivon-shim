@@ -123,6 +123,45 @@ describe('the words and the module kind', () => {
   }, 60_000)
 })
 
+describe('a file that installs the globals itself', () => {
+  // As `page.mjs` without its `setup.mjs`: what installs `process` is the app file's own first import or require.
+  const entry = async (files: Record<string, string>): Promise<unknown> => (await run({ ...files, 'setup.mjs': '' })).out
+  const uses = ['getBuiltinModule', 'binding', 'dlopen', 'loadEnvFile']
+  const probe = `globalThis.out = ${JSON.stringify(uses)}.map((name) => typeof process[name]).concat(typeof process.binding)`
+  const all = [...uses.map(() => 'function'), 'function']
+  const install = `import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR } from ${JSON.stringify(GLOBALS)}
+const give = () => installGlobals({ node: NODE_IDENTITY, root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR }, globalThis)
+`
+  const named = `${probe}\nprocess.getBuiltinModule; process.dlopen; process.loadEnvFile\n`
+
+  it('by an import, in an ES module', async () => {
+    await expect(entry({ 'app.mjs': `import './early.mjs'\n${named}`, 'early.mjs': PAGE })).resolves.toEqual(all)
+  }, 60_000)
+
+  it.each(['js', 'cts'])('by a require, in a CommonJS .%s file', async (extension) => {
+    await expect(entry({ [`app.${extension}`]: `'use strict'\nrequire('./early.mjs')\nmodule.exports = 1\n${named}`, 'early.mjs': PAGE })).resolves.toEqual(all)
+  }, 60_000)
+
+  it.each(['app.mjs', 'app.js'])('by a call after it has loaded the installer (%s)', async (name) => {
+    const load = name.endsWith('mjs') ? "import { give } from './install.mjs'" : "const { give } = require('./install.mjs')"
+    await expect(entry({ [name]: `${load}\ngive()\n${named}`, 'install.mjs': `${install}export { give }\n` })).resolves.toEqual(all)
+  }, 60_000)
+
+  it('with a hoisted function that names the word', async () => {
+    await expect(entry({ 'app.js': "require('./early.mjs')\nglobalThis.out = use()\nfunction use () { return typeof process.dlopen }\n", 'early.mjs': PAGE })).resolves.toBe('function')
+  }, 60_000)
+})
+
+describe('a file with a require of its own', () => {
+  it.each([
+    ['a var', "var require = globalThis.outerRequire || function (name) { return { asked: name } }\nglobalThis.out = [typeof process.binding, require('x'), this === module.exports]\nmodule.exports = 1"],
+    ['a function declared below', "globalThis.out = [typeof process.binding, require('x'), this === module.exports]\nfunction require (name) { return { asked: name } }"],
+    ['a var in a block', "if (true) { var require = (name) => ({ asked: name }) }\nglobalThis.out = [typeof process.binding, require('x'), this === module.exports]\nif (!require) return"]
+  ])('(%s) keeps it, and the feature still loads', async (_name, body) => {
+    await expect(run({ 'app.js': body }).then((built) => built.out)).resolves.toEqual(['function', { asked: 'x' }, true])
+  }, 60_000)
+})
+
 describe('getBuiltinModule', () => {
   it('evaluates a module only when it is asked for, as Node loads it', async () => {
     const built = await run({ 'app.mjs': "const get = process.getBuiltinModule\nprocess.setUncaughtExceptionCaptureCallback(() => {})\nprocess.setUncaughtExceptionCaptureCallback(null)\nconst first = get('domain')\nglobalThis.out = [typeof first.create, get('domain') === first]\n" })

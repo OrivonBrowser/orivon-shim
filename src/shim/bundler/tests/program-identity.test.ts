@@ -35,13 +35,16 @@ function inNode (root: string, entry: string): unknown {
   return JSON.parse(ran.stdout.replaceAll(pathToFileURL(root).href, 'file:///orivon/app').replaceAll(root, '/orivon/app'))
 }
 
-async function bundled (root: string, entry: string, more: BuildOptions): Promise<unknown> {
+/** A site's files where nothing was written: what a `require` of the bundle's run time reads. */
+const NO_FILES = 'globalThis.orivon = { fs: new Proxy({}, { get: () => () => { throw Object.assign(new Error("none"), { code: "ENOENT" }) } }) }'
+
+async function bundled (root: string, entry: string, more: BuildOptions, boot = ''): Promise<unknown> {
   const format = (more.format ?? 'esm') as 'esm' | 'iife'
   const built = await esbuild.build({
     entryPoints: [entry], absWorkingDir: root, bundle: true, format, platform: 'browser', write: false, logLevel: 'silent',
     plugins: [orivonShimPlugin()], ...more
   })
-  const ran = runBundles(dir, [{ text: built.outputFiles![0]!.text, format }], 'none')
+  const ran = runBundles(dir, [...(boot === '' ? [] : [{ text: boot, format: 'iife' as const }]), { text: built.outputFiles![0]!.text, format }], 'none')
   expect(ran.stderr).toBe('')
   return ran.out
 }
@@ -122,6 +125,77 @@ describe.each(BUILDS)('%s', (name, options) => {
   })
 })
 
+// Requests the build cannot bundle, a name a parameter takes over, and what a library asks of the program that loaded it.
+const RUNTIME = {
+  'main.mjs': `
+import { createRequire } from 'node:module'
+import { load, probe } from './lib/optional.mjs'
+import { out as shadowed } from './lib/shadowed.mjs'
+const require = createRequire(import.meta.url)
+let code
+try { require('./missing.js') } catch (error) { code = error.code }
+globalThis.out = { code, data: require('./data.json'), loaded: typeof load, addon: typeof probe, shadowed }
+`,
+  'lib/optional.mjs': `
+import { createRequire } from 'node:module'
+const require = createRequire(import.meta.url)
+export function load () { return require('optional-native-thing') }
+export const probe = () => require('./build/Release/x.node')
+`,
+  'lib/shadowed.mjs': `
+import { createRequire } from 'node:module'
+const req = createRequire(import.meta.url)
+const o = { call (req) { return req('./data.json') } }
+const arrow = (first, req) => { return req(first) }
+export const out = [o.call((x) => 'given ' + x), arrow('./data.json', (x) => 'passed ' + x)]
+`,
+  'data.json': '{ "name": "app" }\n',
+  'lib/data.json': '{ "name": "lib" }\n',
+  'build/Release/x.node': '',
+  'lib/build/Release/x.node': ''
+}
+
+describe.each(BUILDS)('%s', (name, options) => {
+  it('leaves what it cannot bundle to run time, and reads a program as Node does', async () => {
+    const root = write(`runtime ${name}`, RUNTIME)
+    expect(await bundled(root, 'main.mjs', options, NO_FILES)).toEqual(inNode(root, 'main.mjs'))
+  })
+})
+
+const LIBRARY = {
+  'main.js': "require('./lib/library.js')\nglobalThis.out = globalThis.library\n",
+  'lib/library.js': `
+globalThis.library = {
+  isRun: !module.parent,
+  hasParent: typeof module.parent,
+  sibling: require.main.require('./data.json'),
+  installed: require.main.require('left-behind')
+}
+`,
+  'node_modules/left-behind/index.js': 'module.exports = "package"\n',
+  'data.json': '{ "name": "app" }\n',
+  'lib/data.json': '{ "name": "lib" }\n'
+}
+
+describe.each(BUILDS)('a library in a %s', (name, options) => {
+  it('is not the program, and requires from the program\'s folder', async () => {
+    const root = write(`library ${name}`, LIBRARY)
+    expect(await bundled(root, 'main.js', options)).toEqual(inNode(root, 'main.js'))
+  })
+})
+
+describe('module.parent', () => {
+  it('is null in the file the program starts from, as in Node', async () => {
+    const root = write('entry parent', { 'main.js': 'globalThis.out = [module.parent, !module.parent]\n' })
+    expect(await bundled(root, 'main.js', { format: 'iife' })).toEqual(inNode(root, 'main.js'))
+  })
+
+  it('leaves a variable of that name alone', async () => {
+    const root = write('own module', { 'main.mjs': 'const out = []\nfor (const module of [{ parent: 1 }]) out.push(module.parent)\nglobalThis.out = out\n' })
+    expect(await bundled(root, 'main.mjs', {})).toEqual([1])
+  })
+})
+
 describe('the program identity step', () => {
   async function text (files: Record<string, string>, more: BuildOptions = {}): Promise<string> {
     const root = write(`text ${String(Math.random())}`, files)
@@ -134,6 +208,24 @@ describe('the program identity step', () => {
     expect(out).toContain('new URL("./a.wasm", import.meta.url)')
     expect(out).toContain('new URL("./b.txt", import.meta.url)')
     expect(out).toContain('new URL("./w.js", import.meta.url)')
+  })
+
+  it.each([['plain', false], ['minified', true]])('answers import.meta in a %s classic script, on a page, in a Worker and in a forked child', async (_name, minify) => {
+    const root = write(`meta ${String(minify)}`, {
+      'main.mjs': "const u = import.meta.url\nconst meta = import.meta\nconst { url } = import.meta\nglobalThis.out = [u, meta.url, url, new URL('./a.wasm', import.meta.url).href, import.meta.resolve('./b'), import.meta.resolve('fs'), meta.filename, meta.dirname, meta.main, import.meta.env?.MODE ?? null]\n"
+    })
+    const built = await esbuild.build({ entryPoints: ['main.mjs'], absWorkingDir: root, bundle: true, minify, format: 'iife', platform: 'browser', write: false, logLevel: 'warning', plugins: [orivonShimPlugin()] })
+    expect(built.warnings).toEqual([])
+    const after = (boot: string): unknown => runBundles(dir, [{ text: boot, format: 'iife' }, { text: built.outputFiles[0]!.text, format: 'iife' }], 'none').out
+    const said = (script: string, beside: string): unknown[] => [script, script, script, `${beside}a.wasm`, `${beside}b`, 'node:fs', '/orivon/app/main.mjs', '/orivon/app', true, null]
+    expect(after("globalThis.document = { currentScript: { src: 'https://app.test/js/main.js' } }")).toEqual(said('https://app.test/js/main.js', 'https://app.test/js/'))
+    expect(after("globalThis.location = { href: 'https://app.test/w/main.js', origin: 'https://app.test' }; process.argv = ['node']")).toEqual(said('https://app.test/w/main.js', 'https://app.test/w/'))
+    expect(after("globalThis.location = { href: 'https://app.test/runtime.js', origin: 'https://app.test' }; process.argv = ['node', '/dist/child.js']")).toEqual(said('https://app.test/dist/child.js', 'https://app.test/dist/'))
+  })
+
+  it('leaves an import.meta member the build defines to the build', async () => {
+    const out = await text({ 'main.js': 'export const a = [import.meta.env.MODE, import.meta.url]\n' }, { format: 'iife', define: { 'import.meta.env.MODE': '"production"' } })
+    expect(out).toContain('"production"')
   })
 
   it('leaves a request it cannot bundle, or does not know, to run time', async () => {

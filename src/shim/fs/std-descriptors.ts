@@ -5,6 +5,7 @@ import { Buffer } from 'buffer'
 import type { FileHandle, FileStat } from '../../contracts/handles.js'
 import { handleOverBlocking, type SyncFileHandleWire } from './open-files.js'
 import { fsError } from './errors.js'
+import { PipeReader, STDIN_PIPE, type PublishedStdin } from '../worker/stdin-pipe.js'
 
 interface Writable { write: (chunk: Uint8Array) => unknown }
 interface Readable {
@@ -12,10 +13,16 @@ interface Readable {
   once: (event: string, listener: () => void) => unknown
   off?: (event: string, listener: () => void) => unknown
   readableEnded?: boolean
+  readableLength?: number
   _readableState?: { ended?: boolean }
 }
 
 const realm = (): { stdin: Readable, stdout: Writable, stderr: Writable } => (globalThis as unknown as { process: { stdin: Readable, stdout: Writable, stderr: Writable } }).process
+
+/** The names Linux gives descriptor 0, which a whole-file read takes as it takes the number. */
+export function descriptorPath (path: unknown): 0 | undefined {
+  return path === '/dev/stdin' || path === '/dev/fd/0' || path === '/proc/self/fd/0' ? 0 : undefined
+}
 
 const DEVICE: FileStat = { size: 0, isFile: false, isDirectory: false, mtimeMs: 0 }
 
@@ -42,8 +49,27 @@ function put (stream: Writable, chunk: Uint8Array): void {
 /** Bytes process.stdin gave beyond what was asked. */
 let held: Uint8Array | undefined
 
-/** Up to `length` bytes of stdin now: empty at its end, `undefined` when it has none yet. */
-function pull (length: number): Uint8Array | undefined {
+/** The shared-memory pipe descriptor 0 reads, in a child of a cross-origin isolated app (../worker/stdin-pipe.ts). */
+function published (): PublishedStdin | undefined {
+  return (globalThis as unknown as Record<symbol, PublishedStdin | undefined>)[STDIN_PIPE]
+}
+
+let reader: PipeReader | undefined
+
+/**
+ * The pipe descriptor 0 reads next, where there is one: what `process.stdin` has already taken from it comes first.
+ */
+export function stdinPipe (): PipeReader | undefined {
+  const source = published()
+  if (source === undefined || (source.stream && (held !== undefined || (realm().stdin.readableLength ?? 0) > 0))) return undefined
+  if (reader?.buffer !== source.buffer) reader = new PipeReader(source.buffer)
+  return reader
+}
+
+/** Up to `length` bytes of stdin now: empty at its end, `undefined` when it has none yet. `blocking` waits where a pipe can. */
+function pull (length: number, blocking = false): Uint8Array | undefined {
+  const pipe = stdinPipe()
+  if (pipe !== undefined) return blocking ? pipe.readSync(length) : pipe.readNow(length)
   const { stdin } = realm()
   if (held === undefined) {
     const chunk = stdin.read()
@@ -58,11 +84,11 @@ function pull (length: number): Uint8Array | undefined {
   return bytes
 }
 
-/** `stdin` answers what it has, `EAGAIN` when it has nothing yet. */
+/** A pipe blocks until it has something, as Node's; else `stdin` answers what it has, `EAGAIN` when it has nothing yet. */
 function inputWire (): SyncFileHandleWire {
   return {
     read: ({ length }) => {
-      const bytes = pull(length)
+      const bytes = pull(length, true)
       if (bytes === undefined) throw fsError('EAGAIN', 'resource temporarily unavailable', 'read')
       return bytes
     },
@@ -91,8 +117,15 @@ function outputWire (name: 'stdout' | 'stderr'): SyncFileHandleWire {
 /** A read of the callback family waits for stdin, where the synchronous one cannot. */
 async function awaitInput (length: number): Promise<Uint8Array> {
   for (;;) {
+    const pipe = stdinPipe()
+    const seen = pipe?.sequence ?? 0
     const bytes = pull(length)
     if (bytes !== undefined) return bytes
+    if (pipe !== undefined) {
+      const release = published()?.hold?.()
+      try { await pipe.changed(seen) } finally { release?.() }
+      continue
+    }
     const { stdin } = realm()
     await new Promise<void>((resolve) => {
       const wake = (): void => { stdin.off?.('readable', wake); stdin.off?.('end', wake); resolve() }
