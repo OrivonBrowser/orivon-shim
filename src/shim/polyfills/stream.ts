@@ -28,6 +28,7 @@ import { installChunkChecks } from './stream-chunks.js'
 import { duplexPair } from './stream-duplex-pair.js'
 import { readableFrom, type FromReadableClass } from './stream-from.js'
 import { installWebAdapters } from './stream-web.js'
+import { pinNames } from '../pin-names.js'
 
 const { Duplex, Readable, Writable, finished } = stream
 
@@ -78,4 +79,49 @@ export { Duplex, Readable, Writable, finished, duplexPair }
 export const { PassThrough, Stream, Transform, addAbortSignal, compose, destroy, getDefaultHighWaterMark, isDestroyed, isDisturbed, isErrored, isReadable, isWritable, pipeline, promises, setDefaultHighWaterMark } = stream
 export const { _isArrayBufferView, _isUint8Array, _uint8ArrayToBuffer } = stream
 
-export default stream
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(stream, {
+  '(default)': 'Stream',
+  Duplex: 'Duplex',
+  'Duplex#setDefaultEncoding': 'setDefaultEncoding',
+  PassThrough: 'PassThrough',
+  Readable: 'Readable',
+  'Readable#_undestroy': 'undestroy',
+  'Readable#compose': 'compose',
+  'Readable#destroy': 'destroy',
+  'Readable#drop': 'drop',
+  'Readable#every': 'every',
+  'Readable#filter': 'filter',
+  'Readable#find': 'find',
+  'Readable#flatMap': 'flatMap',
+  'Readable#forEach': 'forEach',
+  'Readable#map': 'map',
+  'Readable#reduce': 'reduce',
+  'Readable#some': 'some',
+  'Readable#take': 'take',
+  'Readable#toArray': 'toArray',
+  'Readable.ReadableState': 'ReadableState',
+  'Readable._fromList': 'fromList',
+  Stream: 'Stream',
+  Transform: 'Transform',
+  'Transform#_final': 'final',
+  Writable: 'Writable',
+  'Writable#_undestroy': 'undestroy',
+  'Writable#setDefaultEncoding': 'setDefaultEncoding',
+  'Writable.WritableState': 'WritableState',
+  _isUint8Array: 'isUint8Array',
+  _uint8ArrayToBuffer: '_uint8ArrayToBuffer',
+  addAbortSignal: 'addAbortSignal',
+  compose: 'compose',
+  destroy: 'destroyer',
+  duplexPair: 'duplexPair',
+  finished: 'eos',
+  getDefaultHighWaterMark: 'getDefaultHighWaterMark',
+  isDestroyed: 'isDestroyed',
+  isDisturbed: 'isDisturbed',
+  isErrored: 'isErrored',
+  isReadable: 'isReadable',
+  isWritable: 'isWritable',
+  pipeline: 'pipeline',
+  setDefaultHighWaterMark: 'setDefaultHighWaterMark'
+})
