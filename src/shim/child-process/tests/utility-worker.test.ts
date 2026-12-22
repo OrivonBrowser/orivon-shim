@@ -21,7 +21,7 @@ import { orivonShimPlugin } from '../../bundler/esbuild-plugin.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 import type { FromWorker } from '../../worker/protocol.js'
 import { createUtilityLaunch, startScript } from '../utility.js'
-import { endAll, once, utilityPage, type UtilityPage } from './utility-page.js'
+import { endAll, once, stubPageProcess, utilityPage, type UtilityPage } from './utility-page.js'
 
 const ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
 const APP = '/orivon/app/.orivon/install/app'
@@ -184,6 +184,7 @@ afterAll(() => { rmSync(scratch, { recursive: true, force: true }) })
 beforeEach(async () => {
   disk = await createRealDiskFs()
   vi.stubGlobal('orivon', disk.orivon as Orivon)
+  stubPageProcess()
   registerUtilityLaunch(createUtilityLaunch((url, options) => {
     expect(url).toBe(pathToFileURL(script).href)
     return new ThreadWorker(options.type === 'module' ? module : classic) as unknown as Worker

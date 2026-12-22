@@ -9,10 +9,11 @@ import type { BootConfig } from '../../../shim-electron/boot-contract.js'
 import { MessageChannelMain, type MessagePortMain } from '../../../shim-electron/ipc.js'
 import { registerUtilityLaunch } from '../../../shim-electron/utility-process.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
+import { VIRTUAL_ROOT } from '../../virtual-root.js'
 import { createUtilityLaunch, launchUtilityProcess } from '../utility.js'
 import type { ParentPort, UtilityScope } from '../utility-runtime.js'
 import { InProcessUtilityWorker, refused, scripts, unavailable, utilityWorkers } from './support/in-process-utility.js'
-import { endAll, once, utilityPage, type UtilityPage } from './utility-page.js'
+import { endAll, once, stubPageProcess, utilityPage, type UtilityPage } from './utility-page.js'
 
 const SITE = 'https://utility-unit.test'
 const APP = '/orivon/app/.orivon/install/app'
@@ -70,6 +71,7 @@ const settle = async (): Promise<void> => { await new Promise((resolve) => { set
 beforeEach(async () => {
   disk = await createRealDiskFs()
   vi.stubGlobal('orivon', disk.orivon as Orivon)
+  stubPageProcess()
   registerUtilityLaunch(createUtilityLaunch((url, options) => new InProcessUtilityWorker(url, options) as unknown as Worker))
 })
 
@@ -108,8 +110,8 @@ describe('utilityProcess.fork', () => {
     expect(log).toEqual([
       'fork returned', undefined,
       'spawn', 'number',
-      // The working directory is the page's own where fork names none: in this test, Node's.
-      { type: 'utility', argv: ['', `${MAIN_DIRNAME}/server.js`, '--subprocess', '1.0.0'], env: 'test', cwd: process.cwd(), electron: '39.0.0', resourcesPath: '/orivon/app/.orivon/install' },
+      // The working directory is the page's own where fork names none.
+      { type: 'utility', argv: ['', `${MAIN_DIRNAME}/server.js`, '--subprocess', '1.0.0'], env: 'test', cwd: VIRTUAL_ROOT, electron: '39.0.0', resourcesPath: '/orivon/app/.orivon/install' },
       { answer: 42, ports: 0 }
     ])
     expect(code).toBe(3)
