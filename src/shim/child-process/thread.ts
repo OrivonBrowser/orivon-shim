@@ -22,6 +22,7 @@ import { refuseUntransferable } from '../untransferable.js'
 import { createWarnOnce } from '../warn-once.js'
 import { createPortMail, setPortMail, transferredAway, unwrapTransferred, wrapPort } from '../worker/node-port.js'
 import { mapDeep, unwrapPortsDeep } from '../worker/deep-ports.js'
+import { carrySignals } from '../worker/signal-transfer.js'
 import { snapshotEnvironmentData } from '../worker/environment-data.js'
 import { hostedWorker, serveHostedWorkers } from '../worker/hosted-workers.js'
 import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL } from '../worker/symbols.js'
@@ -217,10 +218,12 @@ export class Worker extends EventEmitter {
     if (options.transferList && !Array.isArray(options.transferList)) throw new DOMException('Found invalid value in transferList.', 'DataCloneError')
     // A marked object is refused on the value the program gave: the port unwrapping below copies a container that holds a port, and a copy carries no mark.
     refuseUncloneable(options.workerData)
-    const workerData = unwrapPortsDeep(options.workerData)
-    const transferList = (options.transferList ?? []).map(unwrapTransferred) as Transferable[]
+    const signals = carrySignals(options.workerData, options.transferList ?? [])
+    const workerData = unwrapPortsDeep(signals.value)
+    const transferList = signals.list.map(unwrapTransferred) as Transferable[]
     refuseUntransferable(transferList)
     assertCloneable(workerData, transferList)
+    signals.commit()
     transferredAway(options.transferList ?? [])
     const environmentData = snapshotEnvironmentData()
 

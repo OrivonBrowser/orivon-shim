@@ -312,3 +312,11 @@ transfer list ride along, and whoever runs the target's `process.on('workerMessa
 answers on the verdict port. The thread runtime sets its end up (`installThreadMessages`) and the
 root answers once per realm (`installRootRouter`, called when the `worker_threads` module loads
 there). A listener on `workerMessage` does not keep a thread alive, as in Node.
+
+## A transferable AbortSignal
+
+A web channel cannot carry an `AbortSignal`. A signal `util.transferableAbortSignal` marked
+(`../transferable-signal.ts`) is sent by `signal-transfer.ts` as a plain object holding the far end of a channel of its
+own, into which the source posts its abort and reason; the receiving end makes a signal from it, marked in turn.
+`node-port.ts`, `thread-messages.ts` and `../child-process/thread.ts` pass every message and transfer list through it.
+The platform's `structuredClone` and the page's own `postMessage` do not.
