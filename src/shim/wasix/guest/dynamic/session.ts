@@ -8,6 +8,7 @@ import type { PlacedLibrary } from '../../messages.js'
 import type { Link } from '../link.js'
 import type { Guest } from '../types.js'
 import { Linker, LinkError, type LibrarySource, type Placement } from './linker.js'
+import { closureApplierOf, libraryWatchersOf } from './shared.js'
 import type { LinkEntry, LoadPlan, Planned, Placed } from './log.js'
 
 const decoder = new TextDecoder()
@@ -25,12 +26,13 @@ export class Session {
   readonly linker: Linker
   readonly #guest: Guest
   readonly #sources = new Map<number, LibrarySource>()
+  readonly #closureRanges: Array<{ base: number, count: number }> = []
   #applied = 0
   #busy = false
 
   constructor (guest: Guest, link: Link) {
     this.#guest = guest
-    for (const library of guest.run.libraries) this.#sources.set(library.handle, sourceOf(library))
+    for (const library of guest.run.libraries) this.#remember(sourceOf(library))
     this.linker = new Linker({
       wasm: guest.wasm,
       memory: guest.run.memory,
@@ -38,14 +40,14 @@ export class Session {
       // What the reference says and exits with (NOEXEC) when a function has no definition anywhere.
       missing: (name) => this.fail(`WASI error: Dynamically-linked symbol not found or has bad type: ${name}`, 45)
     }, guest.run.module, guest.run.info)
+    // What closures and reflection read of a program that imports them instead of exporting them.
+    Object.assign(guest, { table: this.linker.table, stackPointer: this.linker.stackPointer })
   }
 
   /** Ends the program for a failure nothing can recover from, saying why on its stderr, as the reference does. */
   fail (message: string, code = 1): never {
-    const bytes = encoder.encode(`${message}\n`)
-    const at = this.linker.scratch
-    this.#guest.memory.bytes(at, bytes.length).set(bytes)
-    this.#guest.call('$dl_fail', at, bytes.length, code)
+    this.#guest.channel.call('$dl_fail', [code], encoder.encode(`${message}\n`).slice(0, 4096))
+    this.#guest.attend()
     return this.#guest.end()
   }
 
@@ -102,23 +104,68 @@ export class Session {
   }
 
   /** `dlsym` of a name the caller checked with the linker: its address in this thread. */
-  symbol (handle: number, name: string, namePtr: number, nameLength: number): number {
+  symbol (handle: number, name: string): number {
     if (!this.linker.needsSlot(handle, name)) return this.linker.symbol(handle, name)
     return this.#locked(() => {
       const added = this.linker.needsSlot(handle, name)
       const address = this.linker.symbol(handle, name)
-      if (added) this.#entry('$dl_symbol', handle, namePtr, nameLength)
+      if (added) this.#entry({ op: 'symbol', handle, name })
       return address
     })
   }
 
   /** Table slots, taken by every thread at the same places. */
   reserveSlots (count: number): number {
+    return this.#locked(() => this.#reserve(count))
+  }
+
+  #reserve (count: number, closures = false): number {
+    const base = this.#slots(count, closures)
+    this.#entry({ op: 'slots', count, closures })
+    return base
+  }
+
+  #slots (count: number, closures: boolean): number {
+    const base = this.linker.reserveSlots(count)
+    if (closures) this.#closureRanges.push({ base, count })
+    return base
+  }
+
+  /** Whether a slot is one set aside for closures, used or not. */
+  isClosureSlot (slot: number): boolean {
+    return this.#closureRanges.some(({ base, count }) => slot >= base && slot < base + count)
+  }
+
+  /** A table slot for a closure, the same in every thread; the kernel holds which are free. */
+  takeClosureSlot (): number | undefined {
     return this.#locked(() => {
-      const base = this.linker.reserveSlots(count)
-      this.#entry('$dl_slots', count)
-      return base
+      const free = this.#take()
+      if (free !== undefined) return free
+      const count = 100
+      let base: number
+      try {
+        base = this.#reserve(count, true)
+      } catch (error) {
+        if (error instanceof RangeError) return undefined
+        throw error
+      }
+      this.#guest.call('$dl_closure_give', base, count)
+      return this.#take()
     })
+  }
+
+  #take (): number | undefined {
+    const { data } = ask(this.#guest, '$dl_closure_take')
+    return data.length === 0 ? undefined : JSON.parse(decoder.decode(data)) as number
+  }
+
+  freeClosureSlot (slot: number): void {
+    this.#guest.call('$dl_closure_give', slot, 0)
+  }
+
+  /** Tells the other threads what a slot now holds. */
+  closurePrepared (slot: number, description: unknown): void {
+    this.#locked(() => { this.#entry({ op: 'closure', slot, description }) })
   }
 
   /** Runs `work` while no other thread changes the record, with this thread level with it. */
@@ -136,8 +183,9 @@ export class Session {
   }
 
   /** Records a change of this thread's table and waits until every other thread that runs has repeated it. */
-  #entry (name: AnyCallName, ...args: number[]): void {
-    this.#guest.call(name, ...args)
+  #entry (entry: LinkEntry): void {
+    this.#guest.channel.call('$dl_entry', [], encoder.encode(JSON.stringify(entry)))
+    this.#guest.attend()
     this.#applied++
   }
 
@@ -146,7 +194,8 @@ export class Session {
       const placed = placements[index] as Placement
       this.#guest.call('$dl_place', planned.handle, placed.memoryBase, placed.tableBase)
     })
-    this.#entry('$dl_commit')
+    this.#guest.call('$dl_commit')
+    this.#applied++
   }
 
   #plan (name: '$dl_needed'): LoadPlan | undefined {
@@ -159,12 +208,16 @@ export class Session {
       const entries = JSON.parse(decoder.decode(ask(this.#guest, '$dl_log', this.#applied).data)) as LinkEntry[]
       if (entries.length === 0) break
       for (const entry of entries) {
-        if (entry.op === 'load') {
+        if (entry === null) {
+          // Replaced by a later entry for the same slot.
+        } else if (entry.op === 'load') {
           const sources = entry.libraries.map((placed: Placed) => this.#source(placed))
           if (this.#applied === 0 && thread !== undefined) this.linker.start(sources, entry.libraries, thread)
           else this.linker.load(sources, entry.libraries)
+          this.#guest.instance = this.linker.mainInstance
         } else if (entry.op === 'symbol') this.linker.symbol(entry.handle, entry.name)
-        else this.linker.reserveSlots(entry.count)
+        else if (entry.op === 'slots') this.#slots(entry.count, entry.closures)
+        else closureApplierOf(this.#guest)?.(entry.slot, entry.description)
         this.#applied++
       }
     }
@@ -187,9 +240,19 @@ export class Session {
       for (const part of parts) { bytes.set(part, at); at += part.length }
       // The thread is blocked, so nothing can be posted to it; a Worker may compile any size synchronously.
       source = { handle: planned.handle, path: planned.path, module: new this.#guest.wasm.Module(bytes), info: readModuleInfo(bytes) }
-      this.#sources.set(planned.handle, source)
+      this.#remember(source)
     }
     return source
+  }
+
+  #remember (source: LibrarySource): void {
+    this.#sources.set(source.handle, source)
+    for (const watcher of libraryWatchersOf(this.#guest)) watcher(source.info)
+  }
+
+  /** The modules of the libraries this thread has read so far. */
+  get libraries (): LibrarySource[] {
+    return [...this.#sources.values()]
   }
 }
 

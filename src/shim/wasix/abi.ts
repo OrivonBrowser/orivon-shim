@@ -59,11 +59,12 @@ export const PRIVATE_SIGNATURES = {
   $dl_bytes: 'ii',
   $dl_place: 'iii',
   $dl_commit: '',
-  $dl_symbol: 'iii',
-  $dl_slots: 'i',
+  $dl_entry: '',
+  $dl_closure_take: '',
+  $dl_closure_give: 'ii',
   $dl_log: 'i',
   $dl_applied: 'i',
-  $dl_fail: 'iii'
+  $dl_fail: 'i'
 } as const satisfies Readonly<Record<string, string>>
 
 export type CallName = keyof typeof SIGNATURES

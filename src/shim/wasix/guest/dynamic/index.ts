@@ -4,8 +4,9 @@
 import type { Link } from '../link.js'
 import type { Guest } from '../types.js'
 import { Session } from './session.js'
+import { sessions } from './shared.js'
 
-const sessions = new WeakMap<Guest, Session>()
+export { sharedClosureStore, watchLibraries } from './shared.js'
 
 /** The session of a guest whose program loads libraries; undefined for every other. */
 export function sessionOf (guest: Guest): Session | undefined {

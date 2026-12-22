@@ -42,7 +42,7 @@ export const librariesFunctions: LocalFamily = (guest) => ({
     try {
       // RTLD_DEFAULT is 0: every module.
       if (session.linker.lookup(handle >>> 0, name) === undefined) return report(guest, 'failed to resolve symbol: Missing export', errorBuffer, errorLength)
-      guest.memory.u32(symbolPtr, session.symbol(handle >>> 0, name, namePtr, nameLength))
+      guest.memory.u32(symbolPtr, session.symbol(handle >>> 0, name))
     } catch (error) {
       if (!(error instanceof LinkError)) throw error
       return report(guest, `failed to resolve symbol: ${error.message}`, errorBuffer, errorLength)

@@ -71,15 +71,20 @@ export class GuestChannel extends Ends {
     return Atomics.load(this.words, WORD.FLAGS)
   }
 
-  /** Makes a call and blocks until the kernel answers. The caller then attends to `flags`. */
-  call (name: AnyCallName, args: ReadonlyArray<number | bigint>): number {
+  /**
+   * Makes a call and blocks until the kernel answers. The caller then attends to `flags`. `data` goes with the call, for
+   * what a private call cannot say in its arguments.
+   */
+  call (name: AnyCallName, args: ReadonlyArray<number | bigint>, data?: Uint8Array): number {
     const { words } = this
+    if (data !== undefined && data.length > DATA_BYTES) throw new RangeError('a call carries at most DATA_BYTES')
     args.forEach((value, index) => {
       if (typeof value === 'bigint') this.i64[index] = value
       else this.i32[index * 2] = value
     })
     words[WORD.CALL] = callNumber(name)
-    words[WORD.DATA_LENGTH] = 0
+    if (data !== undefined) this.data.set(data)
+    words[WORD.DATA_LENGTH] = data?.length ?? 0
     Atomics.store(words, WORD.STATE, CALLING)
     this.#ring()
     while (Atomics.load(words, WORD.STATE) === CALLING) Atomics.wait(words, WORD.STATE, CALLING)
@@ -127,6 +132,11 @@ export class KernelChannel extends Ends {
       name,
       args: Array.from(signatureOf(name), (type, index) => type === 'I' ? this.i64[index] as bigint : this.i32[index * 2] as number)
     }
+  }
+
+  /** A copy of the bytes the call being answered carried. */
+  sentData (): Uint8Array {
+    return this.data.slice(0, this.words[WORD.DATA_LENGTH])
   }
 
   answer (result: number, data?: Uint8Array): void {

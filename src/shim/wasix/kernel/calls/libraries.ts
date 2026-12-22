@@ -13,6 +13,9 @@ import { LibraryFailure, plan, type Found, type Known } from './libraries-search
 /** A wait for other threads looks again this often: a thread that parks on a futex tells nobody. */
 const LOOK_MS = 2
 const DATA = 1 << 16
+/** A program that takes table slots or prepares closures without end stops here. */
+const MOST_ENTRIES = 1 << 20
+const MOST_SLOTS = 1 << 16
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
@@ -30,6 +33,10 @@ interface State {
   readonly log: LinkEntry[]
   readonly libraries: Map<number, Library>
   readonly known: Known
+  /** Table slots set aside for closures: the free ones, the ones handed out, and where each one's entry is. */
+  readonly freeSlots: number[]
+  readonly takenSlots: Set<number>
+  readonly slotEntries: Map<number, number>
   /** Found for the thread that holds the lock, not yet committed. */
   pending: Found[]
   readonly applied: WeakMap<Thread, number>
@@ -40,7 +47,7 @@ const states = new WeakMap<Process, State>()
 function stateOf (process: Process): State {
   let state = states.get(process)
   if (state === undefined || state.program !== process.program) {
-    state = { program: process.program, owner: undefined, depth: 0, log: [], libraries: new Map(), known: { names: new Map(), paths: new Map(), next: 2 }, pending: [], applied: new WeakMap() }
+    state = { program: process.program, owner: undefined, depth: 0, log: [], libraries: new Map(), known: { names: new Map(), paths: new Map(), next: 2 }, pending: [], applied: new WeakMap(), freeSlots: [], takenSlots: new Set(), slotEntries: new Map() }
     states.set(process, state)
   }
   return state
@@ -66,6 +73,7 @@ function caughtUp (call: Call, state: State): boolean {
 }
 
 async function record (call: Call, state: State, entry: LinkEntry): Promise<void> {
+  if (state.log.length >= MOST_ENTRIES) throw fail(E.NOMEM)
   state.log.push(entry)
   state.applied.set(call.thread, state.log.length)
   for (const thread of call.process.threads.values()) {
@@ -195,12 +203,34 @@ export const librariesCalls: CallFamily = {
     await record(call, state, { op: 'load', libraries: placed })
     return E.SUCCESS
   },
-  $dl_symbol: async (call, handle: number, namePtr: number, nameLength: number) => {
-    await record(call, stateOf(call.process), { op: 'symbol', handle: handle >>> 0, name: call.memory.string(namePtr, nameLength) })
+  $dl_entry: async (call) => {
+    const state = stateOf(call.process)
+    const entry = JSON.parse(decoder.decode(call.thread.channel.sentData())) as NonNullable<LinkEntry>
+    if (entry.op === 'load') throw fail(E.INVAL)
+    if (entry.op === 'closure') {
+      // Only the latest content of a slot matters to a thread that has not seen the earlier ones.
+      const earlier = state.slotEntries.get(entry.slot)
+      if (earlier !== undefined) state.log[earlier] = null
+      state.slotEntries.set(entry.slot, state.log.length)
+    }
+    await record(call, state, entry)
     return E.SUCCESS
   },
-  $dl_slots: async (call, count: number) => {
-    await record(call, stateOf(call.process), { op: 'slots', count: count >>> 0 })
+  $dl_closure_take: (call) => {
+    const state = stateOf(call.process)
+    const slot = state.freeSlots.pop()
+    if (slot === undefined) return answer(call, new Uint8Array(0))
+    state.takenSlots.add(slot)
+    return answer(call, json(slot))
+  },
+  // With a count, `slot` begins a run of new free slots; without, it is one that was taken and is free again.
+  $dl_closure_give: (call, slot: number, count: number) => {
+    const state = stateOf(call.process)
+    if (count === 0) {
+      if (state.takenSlots.delete(slot >>> 0)) state.freeSlots.push(slot >>> 0)
+      return E.SUCCESS
+    }
+    for (let next = 0; next < Math.min(count >>> 0, MOST_SLOTS) && state.freeSlots.length < MOST_SLOTS; next++) state.freeSlots.push((slot >>> 0) + next)
     return E.SUCCESS
   },
   $dl_log: async (call, from: number) => {
@@ -221,8 +251,8 @@ export const librariesCalls: CallFamily = {
     stateOf(call.process).applied.set(call.thread, count >>> 0)
     return E.SUCCESS
   },
-  $dl_fail: async (call, ptr: number, length: number, code: number) => {
-    await complain(call, decoder.decode(call.memory.bytes(ptr, length).slice()))
+  $dl_fail: async (call, code: number) => {
+    await complain(call, decoder.decode(call.thread.channel.sentData()))
     call.kernel.endProcess(call.process, { code })
     return NEVER
   }

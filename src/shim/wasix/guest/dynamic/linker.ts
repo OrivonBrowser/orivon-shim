@@ -113,9 +113,9 @@ export class Linker {
     return this.#need(MAIN_HANDLE).instance
   }
 
-  /** An unused part of the memory to leave a message in: the bottom of the stack, which grows down from the top. */
-  get scratch (): number {
-    return this.#stackLow
+  /** The stack pointer every module of this thread imports. */
+  get stackPointer (): WebAssembly.Global {
+    return this.#stackPointer
   }
 
   /** The handles of the libraries in this thread, in the order they were loaded. */
