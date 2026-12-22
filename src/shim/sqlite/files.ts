@@ -1,11 +1,13 @@
 // The database's file calls: the app's files over the Worker's synchronous
 // twin (fs/sync-orivon.ts), the same channel `fs.openSync` uses. Only vfs.ts
-// calls this; it has no idea it serves a database.
+// calls this (the lock folder included), through `SqliteFiles`: another route
+// to the app's files implements that interface.
 
 import { refuseShim } from '../errors.js'
 import { confineSync } from '../fs/paths.js'
-import { guardedSync, syncFsWithOpen, type SyncFileHandleWire } from '../fs/sync-orivon.js'
+import { guardedSync, syncFsForFiles, syncFsHasOpen, type SyncFileHandleWire } from '../fs/sync-orivon.js'
 import { VIRTUAL_TMPDIR } from '../virtual-root.js'
+import { pageSqliteFiles } from './page-database-files.js'
 
 const API = 'sqlite.DatabaseSync'
 
@@ -18,6 +20,12 @@ export interface SqliteFile {
   truncate (length: number): void
   sync (): void
   close (): void
+  /** Waits for what was written and throws what failed, where a write is not waited for: before a journal stops protecting it. */
+  commit? (): void
+  /** The most bytes the file can hold, where it has a limit: a write past it fails when it is made, not when it reaches the file. */
+  readonly most?: number | undefined
+  /** Drops what is kept of the file's bytes: another thread may have written it. */
+  forget? (): void
 }
 
 export interface SqliteFiles {
@@ -31,6 +39,18 @@ export interface SqliteFiles {
   rename (from: string, to: string): void
   /** Whether two paths name the same file of the app's files. */
   isSameFile (first: string, second: string): boolean
+  /** One name for every spelling of a path: what the connections to one file are kept by. */
+  identity (path: string): string
+  /** Makes one folder, never its parents: false when something is already there. Only one caller can win it. */
+  makeFolder (path: string): boolean
+  /** Removes a folder and what is in it; throws when there is none. */
+  removeFolder (path: string): void
+  /** The names in a folder; throws when there is none. */
+  list (path: string): readonly string[]
+  /** When what is at `path` was last written, in milliseconds since the epoch, or `undefined` when nothing is there. */
+  modified (path: string): number | undefined
+  /** Writes a small file, so its modification time is now. */
+  touch (path: string): void
   /** A path for a file SQLite wants only while it is open (`VACUUM`'s copy, a large sort). */
   temporaryPath (): string
 }
@@ -57,19 +77,20 @@ function wrap (handle: SyncFileHandleWire): SqliteFile {
     size: () => guardedSync(() => handle.stat().size),
     truncate: (length) => { guardedSync(() => { handle.truncate(length) }) },
     sync: () => { guardedSync(() => { handle.sync() }) },
-    close: () => { guardedSync(() => { handle.close() }) }
+    close: () => { guardedSync(() => { handle.close() }) },
+    ...('invalidate' in handle ? { forget: () => { (handle as unknown as { invalidate (): void }).invalidate() } } : {})
   }
 }
 
 /** The synchronous file calls, or a refusal that names why a database file cannot be opened here. `:memory:` never asks. */
 export function orivonSqliteFiles (): SqliteFiles {
-  let fs: ReturnType<typeof syncFsWithOpen>
+  let fs: ReturnType<typeof syncFsForFiles>
   try {
-    fs = syncFsWithOpen(API)
+    fs = syncFsForFiles(API)
   } catch {
     throw refuseShim(API, 'not-built',
-      'a database file needs synchronous file calls, which work only in a forked child or a worker_threads.Worker ' +
-      "of a cross-origin isolated app, not on the page. ':memory:' works everywhere")
+      'a database file needs synchronous file calls, which work on the page and in a forked child or a worker_threads.Worker ' +
+      "of a cross-origin isolated app. ':memory:' works everywhere")
   }
   const confined = (path: string): string => confineSync(path, 'open', API)
   const exists = (path: string): boolean => {
@@ -80,7 +101,7 @@ export function orivonSqliteFiles (): SqliteFiles {
       return false
     }
   }
-  return {
+  const files: SqliteFiles = {
     open (path, mode) {
       const target = confined(path)
       if (mode === 'read') return wrap(guardedSync(() => fs.open(target, 'r')))
@@ -98,6 +119,29 @@ export function orivonSqliteFiles (): SqliteFiles {
     rename: (from, to) => { guardedSync(() => { fs.rename(confined(from), confined(to)) }) },
     isSameFile: (first, second) => normalized(confined(first)) === normalized(confined(second)),
     remove: (path) => { guardedSync(() => { fs.rm(confined(path)) }) },
+    identity: (path) => normalized(confined(path)),
+    makeFolder: (path) => {
+      try {
+        guardedSync(() => { fs.mkdir(confined(path)) })
+        return true
+      } catch (error) {
+        if ((error as { code?: string }).code === 'EEXIST') return false
+        throw error
+      }
+    },
+    removeFolder: (path) => { guardedSync(() => { fs.rm(confined(path), { recursive: true }) }) },
+    list: (path) => guardedSync(() => fs.readdir(confined(path))),
+    modified: (path) => {
+      try {
+        return guardedSync(() => fs.stat(confined(path)).mtimeMs)
+      } catch (error) {
+        if ((error as { code?: string }).code === 'ENOENT') return undefined
+        throw error
+      }
+    },
+    touch: (path) => { guardedSync(() => { fs.writeFile(confined(path), new Uint8Array(1)) }) },
     temporaryPath: () => `${VIRTUAL_TMPDIR}/etilqs_${randomHex(16)}`
   }
+  // A Worker's twin holds a file open itself and waits for each call; the page's does neither.
+  return syncFsHasOpen() ? files : pageSqliteFiles(files, fs)
 }

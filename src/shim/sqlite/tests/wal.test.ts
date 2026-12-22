@@ -292,7 +292,8 @@ describe('the files of a WAL database', () => {
     db.exec('pragma journal_mode = wal')
     fill(db, 10)
     db.exec('pragma journal_mode = delete')
-    expect([...fs.files.keys()]).toEqual([FILE])
+    // The lock folder is there while the database is open.
+    expect([...fs.files.keys()].filter((key) => !key.startsWith(`${FILE}.lock/`))).toEqual([FILE])
     db.close()
   })
 

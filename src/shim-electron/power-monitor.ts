@@ -5,6 +5,7 @@
 // towards idle while the person works elsewhere. `lock-screen`, `on-ac` and the rest of the macOS and Windows events
 // never fire, as Electron's do not on Linux.
 
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { EventEmitter } from './emitter.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
@@ -85,5 +86,5 @@ export function createPowerMonitor (realm: PowerRealm): ElectronPowerMonitor {
     timer = undefined
   })
 
-  return refusingProxy(monitor as ElectronPowerMonitor, (member) => notConsidered(`powerMonitor.${member}`))
+  return refusingProxy(monitor as ElectronPowerMonitor, (member) => notConsidered(`powerMonitor.${member}`), REFUSED_MEMBERS.powerMonitor ?? [])
 }

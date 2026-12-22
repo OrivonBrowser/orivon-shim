@@ -24,7 +24,11 @@ describe('an app that uses no link, mode or time', () => {
     const counted = Object.fromEntries(Object.entries(made.orivon.fs).map(([name, member]) => [
       name,
       typeof member === 'function'
-        ? (...args: unknown[]) => { calls.push(name); return (member as (...a: unknown[]) => unknown)(...args) }
+        ? (...args: unknown[]) => {
+          // The index of the root's names (root-index.ts) is the listing's, not the store's.
+          if (!String(args[0]).startsWith('.orivon-shim-root')) calls.push(name)
+          return (member as (...a: unknown[]) => unknown)(...args)
+        }
         : member
     ]))
     ;(globalThis as GlobalWithOrivon).orivon = { ...made.orivon, fs: counted } as unknown as Orivon
