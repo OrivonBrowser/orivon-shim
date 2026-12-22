@@ -12,6 +12,9 @@ interface Carrying {
 
 const carrying = (): Carrying | undefined => (globalThis as unknown as { $oc$?: Carrying }).$oc$
 
+/** A handle's `[kAsyncReset]()` moves its events to the context of that call, as Node's agent does to a socket it reuses. */
+export const kAsyncReset: unique symbol = Symbol('asyncReset')
+
 /** The context of code nothing made: what a connection the browser accepted is read in, as libuv's accept leaves it. */
 export function rootFrame (): object | undefined {
   const carrier = carrying()

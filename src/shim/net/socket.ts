@@ -31,7 +31,7 @@ import { connectPort, normalizeConnectArgs, type ConnectTarget } from './args.js
 import { ConnectAbandoned, ConnectFailure, dialResolved, planConnect, type ConnectContext, type LookupPlan } from './connect-lookup.js'
 import { frameHere, fromEventLoop } from '../uncaught.js'
 import { connectLocal } from './local/endpoints.js'
-import { inFrame, inThisFrame, rootFrame } from './frames.js'
+import { inFrame, inThisFrame, kAsyncReset, rootFrame } from './frames.js'
 
 export type NetDialFn = (opts: ConnectOptions) => Promise<TcpSocket>
 
@@ -419,6 +419,11 @@ export class Socket extends Duplex {
       .then(async () => { await handle.close() })
       .catch(() => {})
       .then(() => { fromEventLoop(() => { callback(error) }) })
+  }
+
+  [kAsyncReset] (): void {
+    this.made = frameHere()
+    this.closedIn = this.made
   }
 
   /** readable-stream emits 'close' bare; Node's net.Socket listeners receive `hadError`. */
