@@ -116,6 +116,8 @@ const kContextFor: unique symbol = Symbol('orivon-node-shim.context-for')
 class NodeTLSSocket extends Socket {
   readonly encrypted = true
   authorized = false
+  /** Node's: true once the handshake is done. */
+  _secureEstablished = false
   /** Node's value: the verification error's code string, null until verification fails. */
   authorizationError: string | null = null
   alpnProtocol: string | false = false
@@ -307,6 +309,7 @@ class NodeTLSSocket extends Socket {
   protected override onConnected (): void {
     // As Node, a connected socket reads before anyone listens, so the peer's end is seen.
     this.read(0)
+    this._secureEstablished = true
     this.authorized = this.state.verdict?.authorized ?? true
     this.authorizationError = this.state.verdict?.authorizationError ?? null
     this.alpnProtocol = this.state.handle?.alpnProtocol ?? false
@@ -336,6 +339,7 @@ class NodeTLSSocket extends Socket {
       return
     }
     if (error !== this.state.failure && !isVerificationCode(code)) { this.destroy(failure); return }
+    this._secureEstablished = true
     this.authorized = false
     this.authorizationError = typeof code === 'string' ? code : failure.message
     if (this.wrapped === undefined) {

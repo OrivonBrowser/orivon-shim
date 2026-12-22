@@ -30,7 +30,8 @@ function streamsOf (raw: RealSocket): { readable: ReadableStream<Uint8Array>, wr
   const writable = new WritableStream<Uint8Array>({
     write: async (chunk) => await new Promise<void>((resolve, reject) => { raw.write(chunk, (error) => (error == null ? resolve() : reject(error))) }),
     close: async () => await new Promise<void>((resolve) => { raw.end(() => resolve()) }),
-    abort: () => { raw.destroy() }
+    // As the broker does: an abort is a reset.
+    abort: () => { raw.resetAndDestroy() }
   })
   return { readable, writable }
 }

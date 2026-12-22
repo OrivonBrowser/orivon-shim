@@ -2,7 +2,7 @@
 // over real loopback sockets.
 
 import * as nodeNet from 'node:net'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Socket, kDial } from '../socket.js'
 import { connectViaRealSocket } from '../../tests/support/real-tcp-connect.js'
 import { createFakeTcpSocket } from '../../tests/support/fake-tcp-socket.js'
@@ -55,5 +55,19 @@ describe('write() then destroy()', () => {
     await closed
     expect(fake.written.map((chunk) => String.fromCharCode(...chunk))).not.toContain('dropped')
     expect(fake.rstSent()).toBe(true)
+  })
+})
+
+describe('a reset and the close that frees its handle', () => {
+  it('does not close in the turn of the reset, which a close could overtake', async () => {
+    const fake = createFakeTcpSocket()
+    const socket = new Socket({ [kDial]: async () => fake.socket }).connect(1, '127.0.0.1')
+    await new Promise<void>((resolve) => { socket.once('connect', resolve) })
+    const closed = new Promise((resolve) => { socket.once('close', resolve) })
+    socket.resetAndDestroy()
+    await closed
+    expect(fake.rstSent()).toBe(true)
+    expect(fake.closed()).toBe(false)
+    await vi.waitFor(() => { expect(fake.closed()).toBe(true) }, { timeout: 10_000 })
   })
 })
