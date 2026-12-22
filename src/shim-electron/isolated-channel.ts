@@ -14,8 +14,6 @@ export interface AgentOptions {
   readonly key: string
   /** Whether the page has a `require`, for `ipcRenderer` alone (`isolated-ipc.ts`). */
   readonly node: boolean
-  /** Whether the document has a `<base>`, so that a link to a fragment has to be followed by hand. */
-  readonly based: boolean
 }
 
 /** A request of the page, for the tab to send. */

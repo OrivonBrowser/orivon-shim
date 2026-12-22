@@ -22,7 +22,7 @@ import { createDebugger, type ElectronDebugger } from './web-contents-debugger.j
 import { createPageAudio, type PageAudio } from './page-audio.js'
 import type { CreateWindowModel, EventName, IpcMainLike, IpcSide, Listener, RealmGlobal, WebContentsLike } from './seams.js'
 import { unimplementedMember } from './unimplemented.js'
-import { keepBrowserOpen, type PageOpens } from './window-open.js'
+import { keepBrowserOpen, OWN_TARGETS, type PageOpens } from './window-open.js'
 import { APP_ADDRESS, createPageLoad, fileAddress, type LoadFileOptions, type PageLoad, type PageSeat, type PageWindow } from './window-load.js'
 
 /** What the window model's factory is given. */
@@ -112,8 +112,6 @@ function throughWebFrame<T> (state: State, use: (webFrame: WebFrameLike) => T): 
   }
 }
 
-/** The targets with which `window.open` replaces the page it is called in, and asks for no window. */
-const OWN_TARGETS = new Set(['_self', '_top', '_parent'])
 /** The features with which `window.open` asks for a window of its own, where a browser would otherwise open a tab. */
 const POPUP_FEATURE = /(^|,)\s*(popup|width|height|left|top|innerwidth|innerheight|screenx|screeny)\s*(=|,|$)/i
 
