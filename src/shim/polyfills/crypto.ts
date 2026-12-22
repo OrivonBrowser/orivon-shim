@@ -11,6 +11,7 @@
 
 import cryptoBrowserify from 'crypto-browserify'
 import { getCipherInfo } from './crypto-cipher-info.js'
+import { getCiphers } from './crypto-ciphers.js'
 import { Certificate } from './crypto-certificate.js'
 import { constants } from './crypto-constants.js'
 import { createECDH, ECDH, getCurves } from './crypto-ecdh.js'
@@ -37,8 +38,8 @@ import { randomInt } from './random-int.js'
 
 export const {
   randomBytes,
-  getCiphers, createDiffieHellman, createDiffieHellmanGroup, getDiffieHellman,
-  Cipheriv, Decipheriv, DiffieHellman, DiffieHellmanGroup
+  createDiffieHellman, createDiffieHellmanGroup, getDiffieHellman,
+  DiffieHellman, DiffieHellmanGroup
 } = cryptoBrowserify
 
 export { createSign, createVerify, Sign, Verify, pbkdf2, pbkdf2Sync, randomInt }
@@ -47,6 +48,9 @@ export { createHash, createHmac, getHashes, Hash, Hmac, constants }
 // Keys (crypto-key-object.ts), and the functions that take one as their key (crypto-key-args.ts).
 export { KeyObject, createSecretKey, createPublicKey, createPrivateKey }
 export { createCipheriv, createDecipheriv, publicEncrypt, privateEncrypt, publicDecrypt, privateDecrypt }
+// Node's classes, which also build a cipher when called.
+export const Cipheriv = createCipheriv
+export const Decipheriv = createDecipheriv
 // Key generation (crypto-keygen.ts).
 export { generateKey, generateKeySync, generateKeyPair, generateKeyPairSync }
 // The one-shot signatures (crypto-sign-oneshot.ts) and the key agreement of two KeyObjects (crypto-key-agreement.ts).
@@ -59,7 +63,7 @@ export { randomFill, randomFillSync }
 export { timingSafeEqual }
 export { hash }
 export { ECDH, createECDH, getCurves }
-export { getCipherInfo }
+export { getCipherInfo, getCiphers }
 export { getFips, setFips, setEngine, secureHeapUsed }
 // Primes (crypto-prime.ts).
 export { checkPrime, checkPrimeSync, generatePrime, generatePrimeSync }
@@ -87,13 +91,13 @@ export default nodeModule('crypto', {
   sign, verify, diffieHellman,
   createHash, getHashes, Hash, Hmac, pbkdf2Sync, constants,
   KeyObject, createSecretKey, createPublicKey, createPrivateKey,
-  createHmac, createCipheriv, createDecipheriv, publicEncrypt, privateEncrypt, publicDecrypt, privateDecrypt,
+  createHmac, createCipheriv, createDecipheriv, Cipheriv, Decipheriv, publicEncrypt, privateEncrypt, publicDecrypt, privateDecrypt,
   generateKey, generateKeySync, generateKeyPair, generateKeyPairSync,
   timingSafeEqual,
   randomFill, randomFillSync,
   hash,
   ECDH, createECDH, getCurves,
-  getCipherInfo,
+  getCipherInfo, getCiphers,
   getFips, setFips, setEngine, secureHeapUsed,
   checkPrime, checkPrimeSync, generatePrime, generatePrimeSync,
   argon2, argon2Sync, hkdf, hkdfSync, scrypt, scryptSync,

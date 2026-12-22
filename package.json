@@ -79,6 +79,7 @@
     "shimPackages": [
       "@emnapi/core",
       "@emnapi/runtime",
+      "@noble/ciphers",
       "@noble/curves",
       "@noble/hashes",
       "@noble/post-quantum",

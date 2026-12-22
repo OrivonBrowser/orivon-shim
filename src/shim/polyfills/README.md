@@ -106,6 +106,11 @@ signatures are Node's bytes; an ECDSA nonce and a PSS salt are drawn from the pl
 `createSign` and `createVerify` ([`crypto-signature.ts`](crypto-signature.ts)) feed a running digest and hand it to the
 same arithmetic, so the data is never held whole.
 
+**ChaCha20, ChaCha20-Poly1305, AES-CCM, AES-OCB and AES key wrap are this package's own ciphers** ([`crypto-ciphers.ts`](crypto-ciphers.ts):
+the names, Node's argument checks and errors and the `Transform`; [`crypto-cipher-engines.ts`](crypto-cipher-engines.ts): the
+modes, over `@noble/ciphers`). Each engine gives and fails as OpenSSL's does: CCM takes its message in one `update` and checks
+the tag there, OCB gives whole blocks, a key wrap wraps each `update` by itself. Every other cipher name stays `crypto-browserify`'s.
+
 **`Certificate`, `encapsulate` and `decapsulate` are Node's calls over the keys' arithmetic.** [`crypto-certificate.ts`](crypto-certificate.ts)
 reads a SPKAC as OpenSSL's `NETSCAPE_SPKI_b64_decode` does (its base64 reader, then the `SEQUENCE` of key, challenge, signature algorithm and
 signature, with the same strictness about each part), gives the challenge as UTF-8 and the key as a PEM `Buffer`, and checks the signature with
