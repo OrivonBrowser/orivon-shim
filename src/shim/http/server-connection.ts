@@ -13,7 +13,7 @@
 
 import type { EventEmitter } from 'events'
 import { Buffer } from 'buffer'
-import { concatBytes } from './parser.js'
+import { combineHeaders, concatBytes } from './parser.js'
 import { CONNECTION_CLOSE, CONNECTION_KEEP_ALIVE, CONNECTION_UPGRADE } from './header-tokens.js'
 import { HttpRequestParser, type ParsedRequestHead } from './request-parser.js'
 import { kUniqueHeaders } from './outgoing-options.js'
@@ -32,6 +32,7 @@ export interface HttpServerHost extends EventEmitter {
   requestTimeout: number
   requireHostHeader: boolean
   maxHeaderSize: number
+  readonly maxHeadersCount?: number | null
   joinDuplicateHeaders?: boolean | undefined
   insecureHTTPParser?: boolean | undefined
   readonly requestClasses: { readonly IncomingMessage: typeof IncomingMessage, readonly ServerResponse: typeof ServerResponse }
@@ -45,6 +46,13 @@ export interface HttpServerHost extends EventEmitter {
 /** Bytes held for a pipelined request before the socket is paused. */
 const BACKLOG_LIMIT = 64 * 1024
 type Timer = ReturnType<typeof setTimeout>
+
+/** `server.maxHeadersCount` as Node applies it (1000 lines unless set, 0 for no limit): `rawHeaders` keeps every line, and `headers` leaves out those past it. */
+function setHead (req: { joinDuplicateHeaders?: boolean | null, _setRequestHead: (head: ParsedRequestHead, headerLines?: number) => void }, head: ParsedRequestHead, max: number | null | undefined): void {
+  const limit = typeof max === 'number' ? max : 1000
+  if (limit <= 0 || head.rawHeaders.length <= limit * 2) return req._setRequestHead(head)
+  req._setRequestHead({ ...head, headers: combineHeaders(head.rawHeaders.slice(0, limit * 2), req.joinDuplicateHeaders === true).headers }, limit)
+}
 
 function keepsConnectionAlive (head: ParsedRequestHead): boolean {
   const connection = String(head.headers.connection ?? '')
@@ -176,7 +184,7 @@ export class HttpConnection {
     const { IncomingMessage: RequestClass, ServerResponse: ResponseClass } = this.host.requestClasses
     const req = new RequestClass(this.socket)
     req.joinDuplicateHeaders = this.host.joinDuplicateHeaders === true
-    req._setRequestHead(head)
+    setHead(req, head, this.host.maxHeadersCount)
     req._onRead = this.resumeUnlessFull
     const res = new ResponseClass(req)
     res[kUniqueHeaders] = this.host[kUniqueHeaders]
@@ -261,7 +269,7 @@ export class HttpConnection {
     const state = (socket as unknown as { _readableState?: { flowing: boolean | null } })._readableState
     if (state !== undefined) state.flowing = null
     const req = new this.host.requestClasses.IncomingMessage(socket)
-    req._setRequestHead(head)
+    setHead(req, head, this.host.maxHeadersCount)
     req.upgrade = true
     req._pushEnd()
     if (event === 'connect' && this.host.listenerCount('connect') === 0) { socket.destroy(); return }

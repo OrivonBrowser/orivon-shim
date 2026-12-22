@@ -3,6 +3,7 @@
 // refused, and a message with what it asked for and the permission for it (`../refused.ts`). The page object here
 // refuses every call, as a broker does for an app that holds no network permission.
 
+import { SERVER_PAIR } from '../../tests/support/fake-tls-listen.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { createFakeUdpSocket } from '../../tests/support/fake-udp-socket.js'
@@ -142,8 +143,8 @@ describe('a listen the browser refuses', () => {
 
   it.each([
     ['http', async () => (await import('../../http/http.js')).createServer(), 'listen'],
-    ['https', async () => (await import('../../http/https.js')).createServer({ cert: 'C', key: 'K' }), 'listenSecure'],
-    ['tls', async () => (await import('../tls.js')).createServer({ cert: 'C', key: 'K' }), 'listenSecure']
+    ['https', async () => (await import('../../http/https.js')).createServer(SERVER_PAIR), 'listen'],
+    ['tls', async () => (await import('../tls.js')).createServer(SERVER_PAIR), 'listen']
   ] as const)('through %s: the same error', async (_module, create, call) => {
     const server = await create()
     const refused = failure(server)

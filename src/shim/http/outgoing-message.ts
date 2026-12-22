@@ -21,6 +21,7 @@ import { toBytesJoined } from '../stream-bytes.js'
 import { frameHere, queueFromEventLoop } from '../uncaught.js'
 import { inFrame, inThisFrame } from '../net/frames.js'
 import { kHighWaterMark, kUniqueHeaders } from './outgoing-options.js'
+import { adoptable, callable } from '../callable-class.js'
 
 export type OutgoingSocket = Duplex & { cork?: () => void, uncork?: () => void, setTimeout?: (msecs: number, callback?: () => void) => unknown }
 type WriteCallback = (error?: Error | null) => void
@@ -71,14 +72,14 @@ const DEFAULT_HIGH_WATER_MARK = 65536
 interface HeaderState { connection: boolean, contentLength: boolean, transferEncoding: boolean, date: boolean, trailer: boolean }
 
 // The two fields keyed by a symbol, declared apart: a class member that starts with `[` would continue the line before it.
-export interface OutgoingMessage {
+interface HttpOutgoingMessage {
   /** Node's `highWaterMark` option, answered as `writableHighWaterMark` while the message has no socket. */
   [kHighWaterMark]: number;
   /** The names of the headers whose array values go out as one line joined by `; `, as Node's `uniqueHeaders` option says. Unset until a server gives it. */
   [kUniqueHeaders]: ReadonlySet<string> | null | undefined;
 }
 
-export class OutgoingMessage extends Stream {
+class HttpOutgoingMessage extends adoptable(Stream) {
   sendDate = false
   shouldKeepAlive = true
   useChunkedEncodingByDefault = true
@@ -434,3 +435,5 @@ export class OutgoingMessage extends Stream {
   cork (): void { this.socket?.cork?.() }
   uncork (): void { this.socket?.uncork?.() }
 }
+export const OutgoingMessage = callable(HttpOutgoingMessage, 'OutgoingMessage', 1)
+export type OutgoingMessage = HttpOutgoingMessage

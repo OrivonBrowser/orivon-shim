@@ -13,6 +13,7 @@
 import { Readable, type Duplex } from 'stream'
 import { combineHeaders, type ParsedResponseHead } from './parser.js'
 import type { ParsedRequestHead } from './request-parser.js'
+import { adoptable, callable } from '../callable-class.js'
 
 type ResponseSocket = Duplex & {
   remoteAddress?: string | undefined
@@ -20,7 +21,7 @@ type ResponseSocket = Duplex & {
   setTimeout?: (msecs: number, callback?: () => void) => unknown
 }
 
-export class IncomingMessage extends Readable {
+class HttpIncomingMessage extends adoptable(Readable) {
   statusCode: number | null = null
   statusMessage: string | null = null
   httpVersion = ''
@@ -73,7 +74,11 @@ export class IncomingMessage extends Readable {
   }
 
   /** http/server-connection.ts calls this once, when the parser finishes a request line and headers. */
-  _setRequestHead (head: ParsedRequestHead): void {
+  /** How many of `rawHeaders`'s lines `headers` and `headersDistinct` are read from, past which Node drops them. */
+  private headerLines: number | undefined
+
+  _setRequestHead (head: ParsedRequestHead, headerLines?: number): void {
+    this.headerLines = headerLines
     this.method = head.method
     this.url = head.url
     this.httpVersion = head.httpVersion
@@ -91,7 +96,7 @@ export class IncomingMessage extends Readable {
   }
 
   /** Every header name with all its values, in arrival order, as Node's `headersDistinct`. */
-  get headersDistinct (): Record<string, string[]> { return distinct(this.rawHeaders) }
+  get headersDistinct (): Record<string, string[]> { return distinct(this.headerLines === undefined ? this.rawHeaders : this.rawHeaders.slice(0, this.headerLines * 2)) }
 
   get trailersDistinct (): Record<string, string[]> { return distinct(this.rawTrailers) }
 
@@ -135,6 +140,8 @@ export class IncomingMessage extends Readable {
     queueMicrotask(() => { callback(this.listenerCount('error') > 0 ? error : null) })
   }
 }
+export const IncomingMessage = callable(HttpIncomingMessage, 'IncomingMessage', 1)
+export type IncomingMessage = HttpIncomingMessage
 
 function distinct (raw: readonly string[]): Record<string, string[]> {
   const out: Record<string, string[]> = Object.create(null) as Record<string, string[]>

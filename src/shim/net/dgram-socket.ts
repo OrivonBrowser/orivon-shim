@@ -47,6 +47,7 @@ import { born, callIn, gone } from './frames.js'
 // handler receives, so handing back a plain Uint8Array would fail that
 // check silently.
 import { Buffer } from 'buffer'
+import { adoptable } from '../callable-class.js'
 
 export type UdpBindFn = (opts: { port: number, scope: BindScope }) => Promise<UdpSocket>
 /** Resolves a send's hostname to an IPv4 literal; dns.lookup unless a test supplies one. */
@@ -143,7 +144,7 @@ export function refusalsOf (socket: Socket): ReadableStream<SendRefusal> | undef
 const setReceiveSize = options.setBufferSize('uv_recv_buffer_size')
 const setSendSize = options.setBufferSize('uv_send_buffer_size')
 
-export class Socket extends EventEmitter {
+export class Socket extends adoptable(EventEmitter) {
   private readonly bindFn: UdpBindFn
   private readonly lookupFn: UdpLookupFn
   private handle: UdpSocket | null = null
@@ -156,10 +157,11 @@ export class Socket extends EventEmitter {
   private readonly made = born('UDPWRAP', this) ?? frameHere()
   private refed = true
 
-  constructor (bindFn: UdpBindFn, lookupFn: UdpLookupFn = defaultLookup) {
+  constructor (bindFn: UdpBindFn, lookupFn: UdpLookupFn = defaultLookup, messageListener?: (msg: Buffer, rinfo: unknown) => void) {
     super()
     this.bindFn = bindFn
     this.lookupFn = lookupFn
+    if (typeof messageListener === 'function') this.on('message', messageListener)
   }
 
   address (): { address: string, port: number, family: string } {

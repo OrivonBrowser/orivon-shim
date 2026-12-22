@@ -32,6 +32,7 @@ import { born, gone, inFrame } from './frames.js'
 import { isIP } from './isip.js'
 import { blockListOption, isBlocked, type AddressScreen } from './block-list-option.js'
 import { clusterListen, type SharedListen } from './cluster-hook.js'
+import { adoptable } from '../callable-class.js'
 
 export type NetListenFn = (opts: { port: number, scope: BindScope }) => Promise<TcpServer>
 
@@ -166,7 +167,7 @@ function hostError (host: string, port: number): Error {
   return systemError('EADDRNOTAVAIL', 'listen', { address: host, port })
 }
 
-export class Server extends EventEmitter implements ListenerOwner {
+export class Server extends adoptable(EventEmitter) implements ListenerOwner {
   /** Node's cap on concurrent accepted connections; a connection past it is closed and 'drop' is emitted. */
   maxConnections: number | undefined
   /** The list an accepted connection's remote address is checked against, as Node reads it at every accept: the option, or whatever the app assigns; absent until one is given. */
@@ -353,6 +354,12 @@ export class Server extends EventEmitter implements ListenerOwner {
     const count = this.connections.size
     queueFromEventLoop(() => { callback(null, count) })
     return this
+  }
+
+  /** `await using`: closes a server that listens, as Node's does. */
+  async [Symbol.asyncDispose] (): Promise<void> {
+    if (!this.listening) return
+    await new Promise<void>((resolve, reject) => { this.close((error) => { if (error === undefined || error === null) resolve(); else reject(error) }) })
   }
 
   /** Whether the server keeps a forked child or a thread running (handle-ref.ts), asked before or after it listens. */

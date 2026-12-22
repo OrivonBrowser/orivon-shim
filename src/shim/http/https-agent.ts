@@ -4,7 +4,7 @@
 // holds what a socket announces with 'session', which only an engine socket does.
 
 import { Agent, kDefaultServername, type AgentConstructor, type AgentOptions, type ConnectionOptions, type OnCreate } from './agent.js'
-import { connectTls } from '../net/tls.js'
+import { connectTls, kOwnListener } from '../net/tls.js'
 import { connectNeedsEngine } from '../tls-engine/route.js'
 import { kDial, type NetDialFn } from '../net/socket.js'
 import { checkShouldUseProxy, kProxyConfig } from './proxy.js'
@@ -89,7 +89,8 @@ proto.createConnection = function createConnection (this: HttpsAgent, ...args: u
   const socket = connectTls(tls, callback as unknown as () => void) as unknown as RequestSocket
 
   if (key) {
-    socket.on('session', (session: unknown) => { this._cacheSession(key, session) })
+    const cache = Object.assign((session: unknown) => { this._cacheSession(key, session) }, { [kOwnListener]: true })
+    socket.on('session', cache)
     socket.once('close', (failed: unknown) => { if (failed) this._evictSession(key) })
   }
   return socket

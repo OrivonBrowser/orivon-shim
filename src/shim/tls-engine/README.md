@@ -16,11 +16,13 @@ use it.
 
 ## Design notes
 
-**Two routes.** `tls.connect` and `tls.createServer` use the browser's TLS (`connectSecure`, `listenSecure`) for
-what it honours exactly, and this engine for the rest: it is slower, and a client on it needs `net.tcp.connect` for
-the host, a server `net.tcp.listen` for the port. The engine never checks less than Node: it verifies the chain
-against Node's root certificates or the caller's `ca`, the name with `checkServerIdentity`, and
-`rejectUnauthorized` is true unless the caller says otherwise.
+**Two routes for a client, one for a server.** `tls.connect` uses the browser's TLS (`connectSecure`) for what it
+honours exactly, and this engine for the rest: it is slower, and a client on it needs `net.tcp.connect` for the host.
+Every `tls.createServer` and `https.createServer` runs here over `orivon.net.listen`, under the same `net.tcp.listen`
+grant: one server must take `addContext`, `setSecureContext`, session tickets and every option at any time, which the
+browser's listener cannot. The engine never checks less than Node: it verifies the chain against Node's root
+certificates or the caller's `ca`, the name with `checkServerIdentity`, and `rejectUnauthorized` is true unless the
+caller says otherwise.
 
 **The engine loads when the first such connection is made**, always asynchronously. The module is carried in the
 bundle of any app that imports `tls` or `https`.

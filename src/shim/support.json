@@ -973,10 +973,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["createServer", "Server"],
           "note": "An `http.Server` that answers `instanceof tls.Server`. Its TLS is `tls.createServer`'s: see that row. `blockList` works as there.",
-          "report": "a listening plain server cannot replace its certificate",
+          "report": "slower than native TLS; no TLS over a local path",
           "absent": false
         }
       ]
@@ -1124,22 +1124,22 @@
         {
           "level": "security",
           "members": ["connect", "TLSSocket"],
-          "note": "With nothing but `ca`, `cert`, `key`, `pfx`, `servername`, ALPN, `rejectUnauthorized` and `checkServerIdentity`, the browser runs the handshake, and `getCipher`, `getSession`, `getFinished` and `getProtocol` answer nothing. Versions, ciphers, curves, `session`, PSK, OCSP, a `'session'` or `'keylog'` listener, an existing `socket` or `new TLSSocket(socket)` run on OpenSSL 3.5.4 in the page over `net.connect`, so the site declares `net.tcp.connect` for the host; `getCipher`, `getPeerCertificate(true)`, `exportKeyingMaterial`, resumption and the other members answer as Node's there. That side verifies against Node's root certificates, not the browser's store, and sends no SNI without `servername`, as Node does.",
+          "note": "With nothing but `ca`, `cert`, `key`, `pfx`, `servername`, ALPN, `rejectUnauthorized` and `checkServerIdentity`, the browser runs the handshake, and `getCipher`, `getSession`, `getFinished` and `getProtocol` answer nothing. Versions, ciphers, curves, `session`, PSK, OCSP, a `'session'` or `'keylog'` listener added before the code that called `connect` returns (one added later, in the connect callback too, is not heard on the browser's handshake, which reports no session and no protocol), an existing `socket` or `new TLSSocket(socket)` run on OpenSSL 3.5.4 in the page over `net.connect`, so the site declares `net.tcp.connect` for the host; `getCipher`, `getPeerCertificate(true)`, `exportKeyingMaterial`, resumption and the other members answer as Node's there. That side verifies against Node's root certificates, not the browser's store, and sends no SNI without `servername`, as Node does.",
           "report": "the browser checks the certificate, not your code",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["createServer", "Server"],
-          "note": "A plain server (one certificate, ALPN, client certificates) is served by the browser's TLS: there `'connection'` carries the secured socket, `'tlsClientError'` never fires, `getCipher` and `getProtocol` answer nothing, and `addContext`, `setSecureContext` and the ticket-key methods refuse once it listens. With `SNICallback`, `ALPNCallback`, version, cipher or session options, several certificates, `handshakeTimeout`, or one of those methods called before `listen()`, it runs on OpenSSL 3.5.4 in the page over `net.listen`, under the same `net.tcp.listen` grant, and behaves as Node's.",
-          "report": "a listening plain server cannot replace its certificate",
+          "note": "Runs on OpenSSL 3.5.4 in the page over `net.listen`, under the same `net.tcp.listen` grant: every option, event and method of Node's server works as there, `addContext`, `setSecureContext`, `SNICallback`, `ALPNCallback`, `requestCert`, session tickets and resumption among them. A certificate, key or bundle that does not read is refused at once, as Node refuses it. `TLS` over a local socket path is refused. Each handshake and record runs on the page's thread. Measured on loopback in Node, the browser's listener stood in by Node's TLS: 64 against 89 handshakes a second with a 1 KiB answer, and 41 against 167 MiB/s for 10 MiB answers.",
+          "report": "slower than native TLS; no TLS over a local path",
           "absent": false
         },
         {
           "level": "different",
           "members": ["createSecureContext", "SecureContext"],
-          "note": "Checks the options as Node does and applies all of them to connections: see `tls.connect`. A certificate, key or bundle is not parsed until a connection uses it, so a bad one is that connection's `'error'`, not a throw here. An OpenSSL engine refuses, and `context` has the methods that configure it, not `getCertificate` or `getIssuer`.",
-          "report": "a bad certificate is reported at the connection",
+          "note": "Checks the options as Node does and applies all of them to connections: see `tls.connect`. A certificate, key or bundle that does not read, a pair that does not match, and a cipher list or curve that names nothing are refused at once, as Node refuses them. An OpenSSL engine refuses, and `context` has the methods that configure it, not `getCertificate` or `getIssuer`.",
+          "report": "no OpenSSL engines",
           "absent": false
         },
         {
@@ -1181,10 +1181,10 @@
       "about": "The module of tls's SecureContext",
       "rows": [
         {
-          "level": "security",
+          "level": "different",
           "members": ["SecureContext", "createSecureContext"],
-          "note": "Holds the options of a context, checked as Node checks them, and hands `ca`, `cert`, `key`, `pfx` and `passphrase` to `tls.connect` and `https` requests as `secureContext`. `minVersion`, `maxVersion`, `ciphers`, `ecdhCurve`, `sigalgs`, `crl` and the other options are kept and not applied, so a version pin or a revocation list is not enforced. A certificate, key or bundle is not parsed until a connection uses it, and an OpenSSL engine refuses. `cert: [a, b], key: [k1, k2]`, Node's RSA plus ECDSA pair, is accepted when the context is built and refused when a connection uses it, because the browser takes one certificate and one key. `context` has the methods that configure it, not `getCertificate` or `getIssuer`.",
-          "report": "version, cipher and crl options are kept, not enforced",
+          "note": "`createSecureContext` and `SecureContext` are the ones `tls` exports: see that row.",
+          "report": "no OpenSSL engines",
           "absent": false
         },
         {
@@ -1209,10 +1209,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["Server", "createServer"],
-          "note": "Serves the site's own certificate and key over a listener it holds a grant for. One certificate only: `SNICallback`, `secureContext` and session-ticket options refuse. `minVersion` and `ciphers` are dropped. `blockList` works as `net.createServer`'s does, but a listed client completes its handshake before it is closed, where Node closes it before any byte.",
-          "report": "one certificate only; version pins are dropped",
+          "note": "`tls.createServer`'s: see that row.",
+          "report": "slower than native TLS; no TLS over a local path",
           "absent": false
         }
       ]

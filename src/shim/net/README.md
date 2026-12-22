@@ -1,7 +1,7 @@
 # `src/shim/net/`: `net`, `tls`, `dgram` and `dns` over `orivon.net`
 
 **What lives here.** Everything built on `orivon.net`: `net.Socket`/`net.Server`, `tls`
-(`TLSSocket` over `connectSecure`, `tls.Server` over `listenSecure`), `dgram` over `udpBind`, and
+(`TLSSocket` over `connectSecure` or the shim's own TLS, `tls.Server` over the latter and `listen`), `dgram` over `udpBind`, and
 `dns`'s address calls over `lookup` and its DNS client over `dgram` and `net`.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
@@ -34,12 +34,11 @@ is, as in Node, the process's uncaught exception, and the socket reports no erro
 A check that returns an error, or a verification that fails, emits `'connect'` and `'ready'` first (Node's connection
 was made), then `'error'` and `'close'`, and sends no byte.
 
-**[`tls.ts`](tls.ts)'s `Server` is a `net.Server`** whose listen call is `orivon.net.listenSecure`, or
-`orivon.net.listen` with each accepted socket upgraded on the shim's own TLS (`server.ts`'s `kSecureAccept` is the
-seam). The route is settled at `listen()`. On the browser's, a server-side `TLSSocket` is connected and secure from
-the start: `'connection'` carries it after its handshake, `'tlsClientError'` is never emitted, and `addContext`,
-`setSecureContext` and the ticket-key methods throw. `https.Server` (`../http/https-server.ts`) puts the http server
-over the same listener and serves what `'secureConnection'` delivers.
+**[`tls.ts`](tls.ts)'s `Server` is a `net.Server`** whose listen call is `orivon.net.listen`, with each accepted
+socket upgraded on the shim's own TLS (`server.ts`'s `kSecureAccept` is the seam): `'connection'` carries the plain
+socket and `'secureConnection'` the `TLSSocket`, and `addContext`, `setSecureContext` and the ticket-key methods work
+whether or not it listens. `https.Server` (`../http/https-server.ts`) puts the http server over the same listener and
+serves what `'secureConnection'` delivers.
 
 **[`tls-context.ts`](tls-context.ts) is `createSecureContext`, `SecureContext`, `convertALPNProtocols`, `getCiphers` and the
 `DEFAULT_*` and `CLIENT_RENEG_*` values.** A context is a holder of options, built as Node builds one (the same options in the
@@ -117,9 +116,8 @@ answer `orivon.net.lookup` hides, a second resolution that differs, a lookup tha
 browser), so it is checked once connected (`Socket#dialByName`): a handle on a listed address is closed and the socket
 destroyed with `ERR_IP_BLOCKED` before the app sees `connect`, and the connect callback is not called. That address did get
 its TCP handshake, which is the difference from a screen made before the dial. A server checks the remote address of each
-accepted handle after its `maxConnections` check and closes a listed one with no `connection` and no `drop`; a secure
-listener's handle arrives after the broker finished the handshake, so a listed TLS client completes its handshake before it
-is closed. The `http` and `https` modules pass the option on as [`../http/README.md`](../http/README.md) says.
+accepted handle after its `maxConnections` check and closes a listed one with no `connection` and no `drop`; a listed TLS client is
+closed before any byte of its handshake is answered, as Node closes it. The `http` and `https` modules pass the option on as [`../http/README.md`](../http/README.md) says.
 
 **[`server.ts`](server.ts) and [`dgram-socket.ts`](dgram-socket.ts) map a bind address onto a
 scope, and refuse an address that is neither loopback nor "every interface"**

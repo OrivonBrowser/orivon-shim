@@ -10,12 +10,13 @@ import { CODING_CHUNKED, INVALID_HEADER_CONTENT } from './header-tokens.js'
 import { codedError } from '../node-errors.js'
 import type { HeaderValue } from './headers.js'
 import type { IncomingMessage } from './message.js'
+import { callable } from '../callable-class.js'
 
 type HeaderInput = Record<string, HeaderValue | undefined> | readonly HeaderValue[] | readonly (readonly [string, HeaderValue])[]
 type WriteCallback = (error?: Error | null) => void
 
 
-export class ServerResponse extends OutgoingMessage {
+class HttpServerResponse extends OutgoingMessage {
   statusCode = 200
   statusMessage: string | undefined = undefined
   readonly req: IncomingMessage
@@ -103,3 +104,5 @@ export class ServerResponse extends OutgoingMessage {
     this._writeRaw(`${lines}\r\n`, callback)
   }
 }
+export const ServerResponse = callable(HttpServerResponse, 'ServerResponse', 2)
+export type ServerResponse = HttpServerResponse

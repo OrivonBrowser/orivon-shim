@@ -32,6 +32,7 @@ import { connectPort, normalizeConnectArgs, type ConnectTarget } from './args.js
 import { ConnectAbandoned, ConnectFailure, dialResolved, planConnect, type ConnectContext, type LookupPlan } from './connect-lookup.js'
 import { frameHere, fromEventLoop } from '../uncaught.js'
 import { connectLocal } from './local/endpoints.js'
+import { adoptable, callable } from '../callable-class.js'
 import { born, callIn, gone, inFrame, inThisFrame, rootFrame } from './frames.js'
 import { holdHandle } from './handle-ref.js'
 
@@ -63,7 +64,7 @@ function socketClosedError (): Error & { code: string } {
   return codedError(Error, 'ERR_SOCKET_CLOSED', 'Socket is closed')
 }
 
-export class Socket extends Duplex {
+class NetSocket extends adoptable(Duplex) {
   remoteAddress: string | undefined
   remotePort: number | undefined
   localAddress: string | undefined
@@ -469,12 +470,15 @@ export class Socket extends Duplex {
     // An errored or reset destroy puts an RST on the wire; a clean one is
     // socket.close() (FIN). handle-contracts.md's TcpSocket close table.
     const writer = this.writer
+    // An abort waits for the write in flight, which a peer that stopped reading never lets finish: the close does not
+    // wait for one known to be in flight, and for any other only a moment.
     const reset = (error !== null || this.resetOnDestroy) && writer !== null
       ? writer.abort(error ?? socketClosedError())
       : undefined
-    // An abort waits for the write in flight, which a peer that stopped reading never lets end: the close does not.
     reset?.catch(() => {})
-    const teardown = reset !== undefined && this.writing === 0 ? reset : handle.close()
+    const teardown = reset !== undefined && this.writing === 0
+      ? Promise.race([reset, new Promise<void>((resolve) => { setTimeout(resolve, 100) })])
+      : handle.close()
     teardown.catch(() => {})
       .then(async () => { await handle.close() })
       .catch(() => {})
@@ -599,6 +603,8 @@ export class Socket extends Duplex {
     return 'closed'
   }
 }
+export const Socket = callable(NetSocket, 'Socket', 1)
+export type Socket = NetSocket
 
 /** The options net.connect()/createConnection() read before handing the rest to socket.connect(). */
 export function socketOptionsFrom (options: ConnectTarget, dial: NetDialFn): SocketOptions {
@@ -623,5 +629,3 @@ export function createConnectFactory (dial: NetDialFn): (...args: readonly unkno
   return Object.defineProperty(made, 'name', { value: 'connect' })
 }
 
-// Node's name, whatever a bundler calls the class beside another module's.
-Object.defineProperty(Socket, 'name', { value: 'Socket' })

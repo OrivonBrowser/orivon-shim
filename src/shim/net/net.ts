@@ -8,7 +8,9 @@
 import { retryLimited, retryLimitedListen } from '../limit-retry.js'
 import { getOrivon } from '../orivon-global.js'
 import { Socket, createConnectFactory } from './socket.js'
-import { Server, createServerFactory, kListenKind } from './server.js'
+import { Server as ListenerServer, createServerFactory, kListenKind } from './server.js'
+import { callable } from '../callable-class.js'
+import { invalidArgType } from '../arg-errors.js'
 import { isIP, isIPv4, isIPv6 } from './isip.js'
 import { BlockList } from './block-list.js'
 import { SocketAddress } from './socket-address.js'
@@ -23,7 +25,6 @@ import { _createServerHandle } from './server-handle.js'
 
 export { Socket } from './socket.js'
 export { _createServerHandle } from './server-handle.js'
-export { Server } from './server.js'
 export { isIP, isIPv4, isIPv6 } from './isip.js'
 export { BlockList } from './block-list.js'
 export { SocketAddress } from './socket-address.js'
@@ -39,6 +40,14 @@ export { Socket as Stream } from './socket.js'
 const connect = createConnectFactory(async (opts) => await retryLimited(async () => await getOrivon().net.connect(opts)))
 const listen = Object.assign(async (opts: { port: number, scope: 'local' | 'network' }) => await retryLimitedListen(async () => await getOrivon().net.listen(opts)), { [kListenKind]: 'tcp' })
 const createServer = createServerFactory(listen)
+
+/** Node's `new net.Server([options][, connectionListener])`: the class takes how to listen before them. */
+export const Server = callable(ListenerServer, 'Server', 2, ([options, listener]) => {
+  if (typeof options === 'function') return [listen, {}, options]
+  if (options !== undefined && options !== null && typeof options !== 'object') throw invalidArgType('options', 'of type object', options)
+  return [listen, options ?? {}, listener]
+})
+export type Server = ListenerServer
 
 export { connect, createServer }
 export const createConnection = connect
