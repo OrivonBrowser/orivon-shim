@@ -79,6 +79,8 @@ interface WindowOptions {
     readonly nodeIntegration?: unknown
     readonly contextIsolation?: unknown
     readonly sandbox?: unknown
+    /** `true`: the page's `<webview>` elements have guests (`webview-guests.ts`). */
+    readonly webviewTag?: unknown
   } | null
 }
 
@@ -459,6 +461,11 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       if (ordinal === 1 && env.global.document !== undefined) (env.global as { close?: () => void }).close = () => { this.close() }
       if (!webSecurity && ordinal === 1) beside.openToOtherOrigins?.(env.global, this.webContents)
       if (ordinal === 1) beside.pageRealm?.(env.global, this.webContents)
+      // A page with no boot was not built from an app whose windows say what their pages have.
+      if (ordinal === 1 && (env.config !== null || given.webPreferences?.webviewTag === true)) {
+        // Main has its listeners by the time its page is let go.
+        this.webContents.once('did-start-loading', () => { if (tabFrame === undefined) guests.join(env.global, this.webContents) })
+      }
       if (typeof given.backgroundColor === 'string') this.setBackgroundColor(given.backgroundColor)
       env.app.windowCreated(this)
     }

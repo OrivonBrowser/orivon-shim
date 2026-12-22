@@ -67,14 +67,17 @@ describe('the two directions', () => {
     expect(relayed).toEqual(['note 1', 'sync 2', 'port 3'])
   })
 
-  it('ipcRenderer.sendToHost does nothing: a page here is never a webview guest, the one page whose host hears it', async () => {
+  it('ipcRenderer.sendToHost is heard by the page\'s webContents as ipc-message-host, and by neither ipcMain nor the page', async () => {
     const { tasks, log, bus, tab } = busWithTab()
     bus.ipcMain.on('host', () => { log.push('ipcMain') })
     tab.ipcRenderer.on('host', () => { log.push('ipcRenderer') })
-    tab.on('ipc-message-host', () => { log.push('webContents') })
-    expect(tab.ipcRenderer.sendToHost('host', 1)).toBeUndefined()
+    const heard: unknown[] = []
+    tab.on('ipc-message-host', (event: IpcEvent, ...rest: unknown[]) => { heard.push(event.sender === tab, ...rest) })
+    const value = { n: 1 }
+    expect(tab.ipcRenderer.sendToHost('host', value, 2)).toBeUndefined()
+    value.n = 5
     await tasks.drain()
-    expect(log).toEqual([])
+    expect([log, heard]).toEqual([[], [true, 'host', [{ n: 1 }, 2]]])
   })
 })
 

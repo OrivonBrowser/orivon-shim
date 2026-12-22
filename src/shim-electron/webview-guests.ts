@@ -23,7 +23,7 @@ import { otherSite } from './tab-page.js'
 import type { WebContents } from './web-contents.js'
 import { clipPath, inTab, meet, pageScale, type TagBox } from './webview-box.js'
 import { TAG_EVENTS, TAG_SAID } from './webview-events.js'
-import { installTags, type TagGuest, type TagHost, type TagParams, type Tags } from './webview-tag.js'
+import { installTags, type TagGuest, type TagParams, type Tags } from './webview-tag.js'
 import { arrivedAddress, electronEvent, type PageSeat } from './window-load.js'
 import type { Area } from './window-stack.js'
 
@@ -115,7 +115,7 @@ export function createGuests (deps: GuestDeps): Guests {
     const here = realm.location
     let at: URL
     try { at = new URL(src) } catch { return src }
-    if (here === undefined || realm === deps.tab || at.origin === 'null' || at.origin !== (deps.tab.location as { origin?: string } | undefined)?.origin) return src
+    if (here === undefined || at.origin === 'null' || at.origin !== (deps.tab.location as { origin?: string } | undefined)?.origin) return src
     return arrivedAddress(host.getURL(), here.href, at)
   }
 
@@ -149,6 +149,7 @@ export function createGuests (deps: GuestDeps): Guests {
 
   const attach = (host: WebContents, realm: RealmGlobal, native: HTMLElement | undefined, params: TagParams, tell: (name: string, details: object) => void): TagGuest | undefined => {
     params.src = appAddress(host, realm, String(params.src ?? ''))
+    if (typeof params.preload === 'string' && params.preload !== '') params.preload = appAddress(host, realm, params.preload)
     const preferences = guestPreferences(params, hosts.get(host) ?? {})
     const asked = electronEvent()
     try { host.emit('will-attach-webview', asked, preferences, params) } catch (error) { deps.report(error) }
@@ -282,65 +283,93 @@ export function createGuests (deps: GuestDeps): Guests {
     host.once('destroyed', stop)
   }
 
-  /** The tab's own page, whose elements are the browser's. */
+  /** The tab's own page, whose elements are the browser's: one with a guest of another site stays so, and any other is kept from the browser. */
   const joinTab = (realm: RealmGlobal, host: WebContents, allowed: boolean): Tags | undefined => {
     const document = realm.document as Document | undefined
-    if (document?.documentElement == null) return undefined
-    const seen = new WeakMap<Element, TagGuest | undefined>()
-    const live = new Set<HTMLElement>()
+    const Observer = (realm as { MutationObserver?: typeof MutationObserver }).MutationObserver
+    if (document?.documentElement == null || Observer === undefined) return undefined
+    /** The elements the browser shows a guest in. */
+    const live = new Map<HTMLElement, TagGuest>()
+    /** The elements it is to show nothing in, with the `partition` the page gave each. */
+    const kept = new Map<Element, string | null>()
+    /** Those just put back in the document here, which their page did not move. */
+    const back = new WeakSet<Element>()
+    let tags: Tags | undefined
+    let stopped = false
     const srcOf = (tag: Element): string => { try { return new URL(tag.getAttribute('src') ?? '', document.baseURI).href } catch { return tag.getAttribute('src') ?? '' } }
-    /** Whether the shim made `tag` to show a page of the app's in. */
+    /** Whether the shim made `tag`, to show a page in. */
     const ours = (tag: Element): boolean => Array.from(tag.attributes).some(({ name }) => name.startsWith('data-orivon-electron-'))
-    /** Put back with no address, the element shows nothing. */
-    const strip = (tag: HTMLElement): void => {
-      tag.removeAttribute('src')
+    /** Puts `tag` in its place anew, changed by `change` while it is out: the browser reads its attributes as it goes in. */
+    const again = (tag: HTMLElement, change: () => void): void => {
       const { parentNode, nextSibling } = tag
       if (parentNode === null) return
+      back.add(tag)
       tag.remove()
+      change()
       parentNode.insertBefore(tag, nextSibling)
     }
-    const taken = new WeakSet<Element>()
-    const native = (tag: HTMLElement): boolean | string => {
+    /** An element whose partition has no name shows nothing in Electron, whatever its address; and its address cannot be taken off it. */
+    const withhold = (tag: HTMLElement): void => {
+      if (!kept.has(tag)) kept.set(tag, tag.getAttribute('partition'))
+      again(tag, () => { tag.removeAttribute('partition'); tag.setAttribute('partition', 'persist:') })
+    }
+    const native = (tag: HTMLElement): boolean => {
       if (ours(tag)) return true
-      if (taken.has(tag)) return false
-      if (!tag.isConnected || !tag.hasAttribute('src') || seen.has(tag)) return true
-      const src = srcOf(tag)
-      if (!allowed || !otherSite(realm, src)) {
-        if (allowed) taken.add(tag)
-        strip(tag)
-        return allowed ? src : true
+      if (back.delete(tag) || live.has(tag)) return !kept.has(tag) || !taken.has(tag)
+      if (!tag.isConnected || !tag.hasAttribute('src')) return true
+      if (kept.has(tag)) {
+        withhold(tag)
+        return !taken.has(tag)
       }
-      const params: TagParams = { ...Object.fromEntries(Array.from(tag.attributes, ({ name, value }) => [name, value === '' && name !== 'src' ? true : value])), src }
+      const src = srcOf(tag)
+      if (!allowed) {
+        withhold(tag)
+        return true
+      }
+      if (!otherSite(realm, src) || typeof (tag as { loadURL?: unknown }).loadURL !== 'function') {
+        taken.add(tag)
+        withhold(tag)
+        return false
+      }
+      const params: TagParams = { ...Object.fromEntries(Array.from(tag.attributes, ({ name, value }) => [name, value === '' ? true : value])), src }
       const guest = attach(host, realm, tag, params, () => {})
-      seen.set(tag, guest)
-      if (guest === undefined) strip(tag)
+      if (guest === undefined) withhold(tag)
       else {
-        live.add(tag)
-        if (params.src !== src) tag.setAttribute('src', String(params.src))
+        live.set(tag, guest)
+        // One that was there before its page was let go has begun already, and what it said then is gone.
+        if (starting || params.src !== src) again(tag, () => { if (params.src !== src) tag.setAttribute('src', String(params.src)) })
       }
       return true
     }
-    const tagHost: TagHost = { attach: (_tag, params, tell) => attach(host, realm, undefined, params, tell), native, strip, report: deps.report }
-    const Observer = (realm as { MutationObserver?: typeof MutationObserver }).MutationObserver
-    if (Observer === undefined) return undefined
+    const taken = new WeakSet<Element>()
+    let starting = false
     const leaving = new Observer(() => {
-      for (const tag of live) {
+      for (const [tag, guest] of live) {
         if (tag.isConnected) continue
         live.delete(tag)
-        seen.get(tag)?.close()
-        seen.delete(tag)
+        guest.close()
       }
-      // An element put in the document with no address gets one later.
-      for (const tag of Array.from(document.querySelectorAll<HTMLElement>('webview[src]'))) tags?.claim(tag)
     })
-    const tags = installTags(realm, tagHost)
-    leaving.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] })
+    const begin = (): void => {
+      document.removeEventListener('readystatechange', wait)
+      if (stopped) return
+      starting = true
+      tags = installTags(realm, { attach: (_tag, params, tell) => attach(host, realm, undefined, params, tell), native, partition: (tag) => kept.get(tag) ?? null, report: deps.report })
+      starting = false
+      leaving.observe(document, { childList: true, subtree: true })
+    }
+    // The browser defines its element as the document is parsed, which a held page is told of only when it is let go.
+    const defined = (): boolean => typeof (document.createElement('webview') as { loadURL?: unknown }).loadURL === 'function'
+    const wait = (): void => { if (defined() || document.readyState === 'complete') begin() }
+    if (defined()) begin()
+    else document.addEventListener('readystatechange', wait)
     return {
-      claim: () => {},
       stop: () => {
+        stopped = true
+        document.removeEventListener('readystatechange', wait)
         leaving.disconnect()
         tags?.stop()
-        for (const tag of live) seen.get(tag)?.close()
+        for (const guest of live.values()) guest.close()
       }
     }
   }

@@ -30,25 +30,21 @@ export interface TagGuest {
 export interface TagHost {
   /** Makes the guest; `undefined` where main refused it. `tell` fires an event at the element. */
   readonly attach: (tag: HTMLElement, params: TagParams, tell: (name: string, details: object) => void) => TagGuest | undefined
-  /** `true` for an element that is left to the browser; the address of one that is taken up and no longer names it. */
-  readonly native?: ((tag: HTMLElement) => boolean | string) | undefined
-  /** Takes the address off an element of the browser's own that is taken up, so that the browser shows nothing in it. */
-  readonly strip?: ((tag: HTMLElement) => void) | undefined
+  /** `true` for an element that is left to the browser. */
+  readonly native?: ((tag: HTMLElement) => boolean) | undefined
+  /** The `partition` the page gave `tag`, where the element no longer has it. */
+  readonly partition?: ((tag: Element) => string | null) | undefined
   readonly report: (error: unknown) => void
 }
 
 /** The elements of one page. */
 export interface Tags {
-  /** Takes `tag` up, unless it is the browser's. */
-  readonly claim: (tag: HTMLElement) => void
   /** The page is gone, and its guests with it. */
   readonly stop: () => void
 }
 
 interface TagState {
   guest: TagGuest | undefined
-  /** The address where the element does not hold it. */
-  kept: string | undefined
   /** `true` once an address was asked for and refused or shown, until the element leaves the document. */
   asked: boolean
 }
@@ -111,17 +107,18 @@ export function installTags (page: RealmGlobal, host: TagHost): Tags | undefined
 
   const whole = (address: string): string => { try { return new URL(address, document.baseURI).href } catch { return address } }
   const srcOf = (tag: Element): string => {
-    const given = tag.getAttribute('src') ?? states.get(tag)?.kept ?? ''
+    const given = tag.getAttribute('src') ?? ''
     return given === '' ? '' : whole(given)
   }
-  const paramsOf = (tag: Element): TagParams => ({
-    src: srcOf(tag),
-    ...Object.fromEntries(BOOLEANS.map((name) => [name, tag.hasAttribute(name)])),
-    ...Object.fromEntries(STRINGS.filter((name) => tag.hasAttribute(name)).map((name) => {
-      const value = tag.getAttribute(name) ?? ''
-      return [name, name === 'preload' || name === 'httpreferrer' ? whole(value) : value]
-    }))
-  })
+  const paramsOf = (tag: Element): TagParams => {
+    const read = (name: string): string | null => name === 'partition' && host.partition !== undefined ? host.partition(tag) : tag.getAttribute(name)
+    return {
+      src: srcOf(tag),
+      ...Object.fromEntries(BOOLEANS.map((name) => [name, tag.hasAttribute(name)])),
+      ...Object.fromEntries(STRINGS.map((name) => [name, read(name)] as const).filter((each): each is readonly [typeof each[0], string] => each[1] !== null)
+        .map(([name, value]) => [name, name === 'preload' || name === 'httpreferrer' ? whole(value) : value]))
+    }
+  }
   const setFlag = (tag: Element, name: string, on: unknown): void => { if (Boolean(on)) tag.setAttribute(name, ''); else tag.removeAttribute(name) }
 
   class WebViewElement extends view.HTMLElement {
@@ -198,35 +195,29 @@ export function installTags (page: RealmGlobal, host: TagHost): Tags | undefined
     const state = states.get(tag)
     const src = srcOf(tag)
     // As in Electron, an address that was set is not taken back by removing it.
-    if (state === undefined || src === '' || !tag.hasAttribute('src')) return
-    if (host.strip !== undefined) {
-      state.kept = src
-      host.strip(tag)
-    }
+    if (state === undefined || src === '') return
     if (state.guest === undefined) { attach(tag); return }
     void Promise.resolve((state.guest.contents as { loadURL: (address: string) => Promise<void> }).loadURL(src)).catch(() => {})
   }
 
-  const take = (tag: HTMLElement, src?: string): void => {
-    let state = states.get(tag)
-    if (state === undefined) {
-      states.set(tag, state = { guest: undefined, kept: undefined, asked: false })
+  const take = (tag: HTMLElement): void => {
+    if (!states.has(tag)) {
+      states.set(tag, { guest: undefined, asked: false })
       Object.setPrototypeOf(tag, WebViewElement.prototype)
     }
-    if (src !== undefined) state.kept = src
     attach(tag)
   }
 
   const inside = (node: Node): HTMLElement[] =>
     [...(node.nodeName === 'WEBVIEW' ? [node as HTMLElement] : []), ...Array.from((node as Partial<Element>).querySelectorAll?.<HTMLElement>('webview') ?? [])]
   const claim = (tag: HTMLElement): void => {
-    const answer = host.native?.(tag) ?? false
-    if (answer !== true) take(tag, answer === false ? undefined : answer)
+    try { if (host.native?.(tag) !== true) take(tag) } catch (error) { host.report(error) }
   }
   const observer = new view.MutationObserver((records) => {
     for (const { type, target, addedNodes, removedNodes } of records) {
       if (type === 'attributes') {
         if (states.has(target as Element)) moved(target as HTMLElement)
+        else if (target.nodeName === 'WEBVIEW' && target.isConnected) claim(target as HTMLElement)
         continue
       }
       for (const node of Array.from(removedNodes)) for (const tag of inside(node)) if (!tag.isConnected) drop(tag)
@@ -248,7 +239,6 @@ export function installTags (page: RealmGlobal, host: TagHost): Tags | undefined
   for (const tag of inside(document)) claim(tag)
 
   return {
-    claim,
     stop: () => {
       if (stopped) return
       stopped = true

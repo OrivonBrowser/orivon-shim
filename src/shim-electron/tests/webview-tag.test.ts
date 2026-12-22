@@ -173,7 +173,7 @@ describe('the <webview> of a framed page', () => {
     const { asked, guest } = tab.view as any
     expect(asked.params).toEqual({
       src: 'https://other.test/changed', nodeintegration: false, nodeintegrationinsubframes: false, plugins: false, disablewebsecurity: false, allowpopups: true,
-      partition: 'persist:one', preload: 'http://site.test/src/guest.js'
+      partition: 'persist:one', preload: 'file:///orivon/app/.orivon/install/app/src/guest.js'
     })
     expect(asked.preferences).toMatchObject({ nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, disablePopups: false, partition: 'persist:one' })
     expect(guest.session).toBe((electronOf(tab) as any).session.fromPartition('persist:one'))

@@ -27,23 +27,26 @@ export function guestElement (tab: HeldPage, made: GuestElement[] = []): void {
 /** Gives `element` the methods of the browser's own. */
 export function dressGuest (element: HTMLElement, view: HeldPage['view']): GuestElement {
   let ready = false
+  let at: string | undefined
   const asked: string[] = []
   const method = <T>(answer: (...args: string[]) => T) => (...args: string[]): T => {
     if (!ready) throw new Error('The WebView must be attached to the DOM and the dom-ready event emitted before this method can be called.')
     return answer(...args)
   }
-  const says = (name: string, details: object = {}): void => { element.dispatchEvent(Object.assign(new view.Event(name), details)) }
-  return Object.assign(element, {
-    asked,
-    says,
-    ready: () => { ready = true; says('dom-ready') },
+  const says = (name: string, details: { readonly url?: string } = {}): void => {
+    if (name === 'did-navigate') at = details.url
+    element.dispatchEvent(Object.assign(new view.Event(name), details))
+  }
+  // The methods are of the browser's class for the element, over the element's own.
+  Object.setPrototypeOf(element, Object.assign(Object.create(Object.getPrototypeOf(element) as object) as object, {
     loadURL: method(async (url) => { asked.push(`loadURL ${String(url)}`) }),
-    getURL: method(() => element.getAttribute('src') ?? ''),
+    getURL: method(() => at ?? element.getAttribute('src') ?? ''),
     getTitle: method(() => 'theirs'),
     canGoBack: method(() => { asked.push('canGoBack'); return true }),
     goBack: method(() => { asked.push('goBack') }),
     executeJavaScript: method(async (code) => `ran ${String(code)}`),
     insertCSS: method(async () => 'key'),
     reload: method(() => { asked.push('reload') })
-  })
+  }))
+  return Object.assign(element, { asked, says, ready: () => { ready = true; says('dom-ready') } }) as GuestElement
 }
