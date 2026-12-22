@@ -4,6 +4,7 @@
 // Any other member throws by name when called.
 
 import { EventEmitter } from './emitter.js'
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
 export interface Point { x: number, y: number }
@@ -102,5 +103,5 @@ export function createScreen (realm: ScreenRealm): ElectronScreen {
     getDisplayNearestPoint: (_point?: Point): Display => display(),
     getCursorScreenPoint: (): Point => ({ ...pointer })
   })
-  return refusingProxy(known, (member) => notConsidered(`screen.${member}`))
+  return refusingProxy(known, (member) => notConsidered(`screen.${member}`), REFUSED_MEMBERS.screen ?? [])
 }

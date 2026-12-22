@@ -7,6 +7,7 @@ import { kIncomingMessage } from '../../http/server-symbols.js'
 import { HTTPParser } from '../../llhttp/http-parser.js'
 import { kSkipPendingData } from './http-common-symbols.js'
 import { freeParser, parsers } from './http-parsers.js'
+import { REFUSED_NAMES } from '../../refused-names.generated.js'
 import { refusingProxy } from '../../unimplemented.js'
 import { otherHttpCommonMember } from './refusals.js'
 
@@ -96,4 +97,4 @@ export default refusingProxy({
   isLenient,
   prepareError,
   kSkipPendingData
-}, otherHttpCommonMember)
+}, otherHttpCommonMember, REFUSED_NAMES._http_common ?? [])

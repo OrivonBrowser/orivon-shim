@@ -27,7 +27,7 @@ const LOCAL = SHIM_MODULE_MAP.filter((entry) => entry.status === 'ready' && entr
 
 describe('the lookups made on any object', () => {
   it('answer nothing on the proxy itself, while another missing name still refuses by name', () => {
-    for (const module of [refusingProxy({}, (prop) => new Error(prop)), unimplementedMember('shell')]) {
+    for (const module of [refusingProxy({}, (prop) => new Error(prop), 'any'), unimplementedMember('shell')]) {
       expect(answered(module)).toEqual([])
       expect(JSON.stringify(module)).toBe('{}')
       expect(typeof (module as Record<string, unknown>)['somethingElse']).toBe('function')

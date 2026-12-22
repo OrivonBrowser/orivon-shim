@@ -14,6 +14,7 @@ import { HttpsAgent as Agent, httpsGlobalAgent as globalAgent } from './agent.js
 import { connectTls } from '../net/tls.js'
 import { kDial, type NetDialFn } from '../net/socket.js'
 import type { ResolvedRequestOptions } from './options.js'
+import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 import { isIP } from '../net/isip.js'
 
@@ -56,4 +57,4 @@ export * from './generated/https.js'
 
 // A135: anything else read off this default export names the gap instead of
 // reading `undefined` -- see http/unsupported.ts.
-export default refusingProxy({ request, get, Server, createServer, Agent, globalAgent }, otherHttpMember('https'))
+export default refusingProxy({ request, get, Server, createServer, Agent, globalAgent }, otherHttpMember('https'), REFUSED_NAMES.https ?? [])

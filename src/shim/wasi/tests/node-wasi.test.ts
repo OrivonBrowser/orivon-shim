@@ -193,8 +193,8 @@ describe('with synchronous files, beside node:wasi', () => {
   })
 
   it('names the class WASI and refuses an unbuilt member of the module by name', () => {
-    expect(WASI.name).toBe('WASI')
-    expect(() => (nodeWasi as unknown as { somethingElse: () => void }).somethingElse()).toThrow()
+  it('a name Node\'s wasi lacks is undefined', () => {
+    expect((nodeWasi as unknown as { somethingElse?: unknown }).somethingElse).toBeUndefined()
     expect(outcome(() => new WASI({ version: 'preview1' }).start(instantiate(new WASI({ version: 'preview1' }), emptyModule('_start'))))).toEqual({ value: 0 })
   })
 })

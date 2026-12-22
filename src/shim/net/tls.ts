@@ -23,6 +23,7 @@ import { refusedConnect } from './refused.js'
 import { refuseShim, type OrivonShimError } from '../errors.js'
 import { otherTlsMember } from './module-refusals.js'
 import { throwUncaught } from '../uncaught.js'
+import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 import { checkServerIdentity } from './tls-identity.js'
 import { SecureContext, convertALPNProtocols, createSecureContext, getCiphers, tlsExports } from './tls-context.js'
@@ -317,4 +318,4 @@ function tlsDefaultExport (): typeof tlsExports {
   return exported
 }
 
-export default /* @__PURE__ */ refusingProxy(/* @__PURE__ */ tlsDefaultExport(), otherTlsMember)
+export default /* @__PURE__ */ refusingProxy(/* @__PURE__ */ tlsDefaultExport(), otherTlsMember, REFUSED_NAMES.tls ?? [])

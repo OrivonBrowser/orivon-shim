@@ -31,7 +31,7 @@ const CONFIG: BootConfig = {
 /** The exports the real parts, the modules and the support rows give; every other export of Electron is still a stand-in. */
 const BUILT = [
   'app', 'ipcMain', 'ipcRenderer', 'BrowserWindow', 'MessageChannelMain', 'contextBridge', 'dialog', 'safeStorage', 'clipboard',
-  'shell', 'powerSaveBlocker', 'desktopCapturer', 'Menu', 'MenuItem', 'Tray', 'webContents', 'session', 'protocol', 'nativeTheme',
+  'shell', 'powerSaveBlocker', 'desktopCapturer', 'utilityProcess', 'Menu', 'MenuItem', 'Tray', 'webContents', 'session', 'protocol', 'nativeTheme',
   'webFrame', 'net', 'screen', 'powerMonitor', 'crashReporter', 'globalShortcut', 'autoUpdater', 'nativeImage', 'View', 'WebContentsView', 'BaseWindow'
 ]
 
@@ -84,7 +84,7 @@ describe('REAL_FACTORIES', () => {
     expect(electron.powerSaveBlocker.isStarted(1)).toBe(false)
     expect(typeof electron.desktopCapturer.getSources).toBe('function')
     expect(typeof electron.MessageChannelMain).toBe('function')
-    expect(thrown(() => electron.desktopCapturer.somethingElse())).toMatchObject({ name: 'ElectronShimError', api: 'desktopCapturer.somethingElse' })
+    expect(electron.desktopCapturer.somethingElse).toBeUndefined()
     for (const { name, type } of EXPORT_DATA.exports) {
       if (BUILT.includes(name)) continue
       const standIn = electron[name]
@@ -104,12 +104,12 @@ describe('REAL_FACTORIES', () => {
     expect(realPage().electron.Menu.getApplicationMenu()).toBeNull()
   })
 
-  it('an export no file builds is made from its rows: its listed members answer, any other throws by name', () => {
+  it('an export no file builds is made from its rows: its listed members answer, a name Electron does not have is undefined', () => {
     const { electron } = realPage()
     expect([electron.crashReporter.start({ submitURL: 'https://example.com/' }), electron.autoUpdater.checkForUpdates()]).toEqual([undefined, undefined])
     expect(electron.powerMonitor.on('suspend', () => {})).toBe(electron.powerMonitor)
     expect(thrown(() => electron.nativeImage.createFromPath('/orivon/app/icon.png'))).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'nativeImage.createFromPath' })
-    expect(thrown(() => electron.powerMonitor.somethingElse())).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'powerMonitor.somethingElse' })
+    expect(electron.powerMonitor.somethingElse).toBeUndefined()
   })
 
   it('globalShortcut answers as Electron does for a key it cannot take: register false, the rest quiet, and no member throws', () => {
@@ -122,7 +122,7 @@ describe('REAL_FACTORIES', () => {
       .toEqual([undefined, undefined, undefined])
     expect([keys.isSuspended(), keys.setSuspended(true)]).toEqual([false, undefined])
     expect(pressed).toBe(0)
-    expect(thrown(() => keys.somethingElse())).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'globalShortcut.somethingElse' })
+    expect(keys.somethingElse).toBeUndefined()
   })
 
   it('a member of app, a window or a webContents that no row names throws by name, or rejects by name where Electron answers a promise', async () => {
