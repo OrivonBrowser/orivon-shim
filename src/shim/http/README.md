@@ -55,16 +55,9 @@ connection ends, and a request cut off part-way goes through `clientError` (400 
 client that sends its request and closes its write side before an asynchronous handler answers
 therefore gets nothing, as it would from Node.
 
-**`close()` waits for requests in flight, where `net.Server.close()` does not.**
-[`../net/server.ts`](../net/server.ts) closes every accepted socket with the listener, because the
-broker closes a server handle's derived sockets. `http.Server` holds that close back until the
-last connection that is answering a request has finished, and closes idle ones at once; the net
-listener stays bound until then, so the port keeps accepting and then closing new connections until
-the last request finishes, where Node would refuse them at the port. `listen()` in that window
-throws `ERR_SERVER_ALREADY_LISTEN` and leaves the pending close alone. Another server's `listen()` on
-that port waits until then, where Node's binds at once, and says so once on the console after three seconds,
-naming the port and the open request ([`../net/README.md`](../net/README.md)). A socket handed over by
-`upgrade` or `connect` counts as connected until it closes.
+**`close()` is `net.Server`'s.** It stops accepting and `'close'` comes once the last connection has
+ended; `http.Server` closes the idle ones at once, and one answering a request is closed after its
+answer ([`../net/README.md`](../net/README.md)).
 
 **The timeouts run on plain timers.** `headersTimeout` and `requestTimeout` answer `408` through
 `clientError`, and `keepAliveTimeout` closes an idle connection, each at the time given, where

@@ -73,6 +73,7 @@ interface ParsedListen {
   readonly host: string | undefined
   readonly path: string | undefined
   readonly callback: (() => void) | undefined
+  readonly fd?: number
 }
 
 /** `.listen([port][, host][, backlog][, cb])`, `.listen(options[, cb])`, `.listen(path[, cb])` -- Node's overloads. A backlog is an OS accept-queue hint, accepted and ignored. */
@@ -86,7 +87,9 @@ function parseListenArgs (args: readonly unknown[]): ParsedListen {
   if (typeof first === 'object' && first !== null) {
     const handle = listenSpec(first)
     if (handle !== undefined) return { ...handle, callback }
-    const opts = first as { port?: unknown, host?: unknown, path?: unknown }
+    const opts = first as { port?: unknown, host?: unknown, path?: unknown, fd?: unknown }
+    // A descriptor the process was handed (socket activation): there is none here, which Node says as EINVAL.
+    if (typeof opts.fd === 'number' && opts.fd >= 0) return { port: 0, host: undefined, path: undefined, callback, fd: opts.fd }
     // Node takes a port before a path, and refuses a `path` that names none.
     if (opts.port === undefined && 'path' in opts) {
       if (typeof opts.path !== 'string' || !isPipeName(opts.path) || opts.path === '') {
@@ -177,7 +180,7 @@ export class Server extends EventEmitter implements ListenerOwner {
    * open on it. After close() this may be called again at once, as in Node.
    */
   listen (...args: readonly unknown[]): this {
-    const { port, host, path, callback } = parseListenArgs(args)
+    const { port, host, path, callback, fd } = parseListenArgs(args)
     if (path !== undefined && this.socketOptions[kSecureAccept] !== undefined) {
       throw refuseShim('tls.Server#listen(path)', 'not-applicable',
         `TLS over a local socket at '${path}' is not available: the browser makes TLS connections over TCP only.`)
@@ -187,9 +190,10 @@ export class Server extends EventEmitter implements ListenerOwner {
       throw codedError(Error, 'ERR_SERVER_ALREADY_LISTEN', 'Listen method has been called more than once without closing.')
     }
     if (callback !== undefined) this.once('listening', callback)
-    if (path === undefined && wanted === undefined) {
+    if (fd !== undefined || (path === undefined && wanted === undefined)) {
       this.closing = false
-      queueFromEventLoop(() => { this.emit('error', hostError(host as string, port)) })
+      const error = fd !== undefined ? systemError('EINVAL', 'listen', {}) : hostError(host as string, port)
+      queueFromEventLoop(() => { this.emit('error', error) })
       return this
     }
     this.closing = false
