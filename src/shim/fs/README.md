@@ -457,3 +457,22 @@ runner), a relative path is read from the root. `watch-file.ts` takes the direct
 
 **`rm` and a recursive `rmdir` retry as Node does** (`core.ts`): `EBUSY`, `EMFILE`, `ENFILE`, `ENOTEMPTY` and `EPERM` are asked again
 `maxRetries` times, `retryDelay` milliseconds longer each time. A tree is one broker call, so the retries are of the whole removal.
+
+## Large files on the page
+
+The page's synchronous channel is seven calls by path, refuses over 2 MiB and draws on the origin's call budget, and the
+page cannot wait. Three routes get past it, all while the page does not return to its event loop:
+
+- **Waiting out the budget** (`sync-orivon.ts`): a Worker sleeps with `Atomics.wait`, the page spins, for up to a minute.
+  Only the refusal that says the origin calls too frequently is waited for; a size or quota refusal is thrown at once.
+- **The helper** (`sync-agent.ts`, `sync-agent-worker.js`): a child forked in the app's child host. The page posts a
+  request over the child's message channel and polls the helper's reply file, whose first four bytes, written last, say
+  which request it answers. A reply is at most 2 MiB, so a longer file is asked in parts. The helper's file is plain
+  JavaScript with no import, because it runs on the browser's own version of the shim, not the site's: it uses only the
+  `orivon` and `process` a forked child has. A new request is a new `op` there and in `sync-agent.ts`.
+- **A posted write**, before the helper is up: `orivon.fs.writeFile` of a temporary name, seen by `stat`, then renamed.
+
+The helper starts as `fs` loads in a page with a child host and ends on `pagehide`. Starting it takes a turn of the
+event loop: `orivon-node-shim/sync-ready` (`sync-ready.ts`) is what a program imports to have one before its first
+line. It keeps its files in `.orivon-shim-sync/` in the site's folder, and removes the folders whose helper is gone.
+

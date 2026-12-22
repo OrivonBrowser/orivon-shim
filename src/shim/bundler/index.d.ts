@@ -18,7 +18,11 @@ export declare const shimTsconfigRaw: {
         readonly verbatimModuleSyntax: true;
     };
 };
-/** Files a port copies next to its bundle: the engine fetches `sqlite3.wasm` relative to the module that holds its code. */
+/**
+ * Files a port copies next to its bundle and lists in its manifest's `assets`: the SQLite engine fetches `sqlite3.wasm`
+ * relative to the module that holds its code, and `orivon-shim-sync-agent.js` is the page's helper for synchronous calls
+ * past its cap (fs/sync-agent.ts).
+ */
 export declare function shimAssets(): readonly {
     readonly name: string;
     readonly path: string;

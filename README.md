@@ -188,7 +188,7 @@ test run) or its command, then review the diff; never edit it by hand:
 
 | Switch or command | Rewrites |
 |---|---|
-| `ORIVON_WRITE_PLUGIN_JS=1` | `src/shim/bundler/index.js` and `index.d.ts`, the package's entry, from `esbuild-plugin.ts` and `plugin-options.ts` |
+| `ORIVON_WRITE_PLUGIN_JS=1` | `src/shim/bundler/index.js` and `index.d.ts`, the package's entry, from `esbuild-plugin.ts`, `plugin-options.ts` and `load-env.ts` |
 | `ORIVON_WRITE_ALIAS_TABLE=1` | `src/shim/bundler/alias-table.generated.json`, from `module-map.ts` |
 | `ORIVON_WRITE_SHARED_NAMES=1` | `src/shim/bundler/shared-names.generated.json`, the names an `import` of a shared module is given, from the modules' own exports and `node-builtin-exports.generated.json` |
 | `ORIVON_WRITE_SHIM_REFUSALS=1` | each `generated/` folder's refusal stand-ins |
