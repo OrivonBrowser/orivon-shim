@@ -163,6 +163,11 @@ and `pagehide`, and a synchronous write made there reaches the disk. A tab, wind
 only `visibilitychange`, from which a synchronous call never arrives and only `localStorage` is kept, so no quit event
 fires there.
 
+`close()` and `app.quit()` unload nothing, so the window's page is asked with a `BeforeUnloadEvent` of the shim's own
+(`unload-ask.ts`), which the shim's own `beforeunload` listeners pass over. A load asked while one is under way ends
+it (`window-load.ts`). A page of another site tells of its moves through its element (`shown-events.ts`). In main,
+`process.exit` goes to `app.exit` (`process-exit.ts`).
+
 **`support-rows.ts` holds, as rows, what a member of `electron` does here** where that is not simply the real thing,
 one file for each export in `support-rows/<export>.ts`, joined in the order of `support.json` by `support-rows.ts`,
 with `support-row.ts` for the shape of a row and `support-rows/shared.ts` for sentences two exports share. The rows are the source of the `electron.*` modules of [`support.json`](../shim/support.json).
