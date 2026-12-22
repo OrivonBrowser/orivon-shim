@@ -128,7 +128,11 @@ export class FolderLock {
 
   #read (): State {
     const bytes = new Uint8Array(STATE_SIZE)
-    bytes.set(this.#join().state.read(0, STATE_SIZE))
+    // A page writes its files whole, so one may be met emptied and not yet written: it is read again. A new one stays empty.
+    const state = this.#join().state
+    let found = state.read(0, STATE_SIZE)
+    for (let attempt = 0; found.length === 0 && attempt < 3; attempt++) found = state.read(0, STATE_SIZE)
+    bytes.set(found)
     return {
       reserved: bytes[RESERVED] === 1,
       pending: bytes[PENDING] === 1,
@@ -244,7 +248,8 @@ export class FolderLock {
         // Seen alive now, so that its death shows before its mark is stale.
         this.#probe(holderOf(name))
       }
-      if (handle.read(0, 1)[0] === 1 && !this.#clearIfDead(holderOf(name))) return false
+      // A mark met emptied, as a page's write leaves it for a moment, counts as reading.
+      if (handle.read(0, 1)[0] !== 0 && !this.#clearIfDead(holderOf(name))) return false
     }
     return true
   }
