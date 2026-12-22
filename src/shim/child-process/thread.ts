@@ -10,6 +10,7 @@
 // own, as a Web Worker may start Web Workers; every thread is filed with the
 // process's thread hub (../worker/thread-hub.ts) under its id.
 
+import { processDirectory } from './directory.js'
 import { EventEmitter } from 'events'
 import type { Readable, Writable } from 'stream'
 import { invalidArgType, invalidOption, outOfRangeError, receivedText } from '../arg-errors.js'
@@ -115,12 +116,6 @@ function idFields (allocation: ThreadAllocation): { idBlock?: ThreadAllocation['
     ...(allocation.idBlock !== undefined ? { idBlock: allocation.idBlock } : {}),
     ...(allocation.idCounter !== undefined ? { idCounter: allocation.idCounter } : {})
   }
-}
-
-/** The directory this realm's `process` is in, which a thread starts in (and then follows, ../worker/thread-hub.ts); the virtual root where the realm's `process` is not the shim's, whose directory is no path of the app's files. */
-function processDirectory (): string {
-  const directory = (globalThis as { process?: { cwd?: () => string } }).process?.cwd?.()
-  return directory !== undefined && (directory === VIRTUAL_ROOT || directory.startsWith(`${VIRTUAL_ROOT}/`)) ? directory : VIRTUAL_ROOT
 }
 
 /** The realm's list of pending resources, which `process` registers when it installs; none where no `process` was installed. */

@@ -16,6 +16,8 @@ import { getOrivon } from '../orivon-global.js'
 import { refuseShim } from '../errors.js'
 import { nodeModule } from '../polyfills/module-proxy.js'
 import { splitCommand } from './command-line.js'
+import { childDirectory } from './directory.js'
+import { validateArguments, validateSpawnOptions } from './validate.js'
 import { DEFAULT_MAX_BUFFER } from './exec.js'
 import { checkUser, environmentOf, validateCommand, type SpawnOptions } from './spawn.js'
 import { readStdio, writeTo, type Redirect, type Stdio } from './stdio.js'
@@ -117,6 +119,8 @@ function spawnSyncCore (
   api: string, asyncApi: string, command: string, args: readonly string[], options: SpawnSyncOptions, forwardStderr: boolean
 ): SpawnSyncReturns {
   validateCommand(command)
+  validateArguments(args)
+  validateSpawnOptions(options)
   checkUser(options)
   const stdio = syncStdio(options.stdio)
   const request = spawnSyncRequest(api, asyncApi)
@@ -125,7 +129,8 @@ function spawnSyncCore (
   const wire = request({
     command,
     args,
-    ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+    cwd: childDirectory(options.cwd),
+    ppid: (globalThis as { process?: { pid?: number } }).process?.pid ?? 1,
     env: environmentOf(options.env),
     ...(options.timeout === undefined ? {} : { timeout: options.timeout }),
     ...(options.killSignal === undefined ? {} : { killSignal: options.killSignal }),

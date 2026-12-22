@@ -3,12 +3,15 @@
 // parent. It reaches orivon.* through the page, as the page does.
 
 import { resolve } from 'path/posix'
+import { inspectedString } from '../arg-errors.js'
 import { refuseShim } from '../errors.js'
+import { asksForGc } from '../expose-gc.js'
 import { codedError } from '../node-errors.js'
 import { servedAddress } from '../polyfills/page-file-url.js'
-import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { createWarnOnce } from '../warn-once.js'
 import { ChildProcess } from './child.js'
+import { childDirectory } from './directory.js'
+import { argsAndOptions, validateArguments, validateSpawnOptions } from './validate.js'
 import { isNodePath, NODE_PATH } from './node-program.js'
 import { spawnError } from './program.js'
 import { type SpawnOptions, applyLifetime, checkUser, environmentOf, launchChild, missingDirectory } from './spawn.js'
@@ -39,15 +42,20 @@ export function fork (modulePath: string | URL, argsOrOptions?: readonly string[
   if (typeof modulePath !== 'string' && !(modulePath instanceof URL)) {
     throw codedError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "modulePath" argument must be of type string or an instance of URL. Received ${typeof modulePath}`)
   }
-  const args = (Array.isArray(argsOrOptions) ? argsOrOptions as readonly string[] : []).map(String)
-  const options: ForkOptions = (Array.isArray(argsOrOptions) || argsOrOptions === undefined || argsOrOptions === null ? maybeOptions : argsOrOptions as ForkOptions) ?? {}
+  if (typeof modulePath === 'string' && modulePath.includes('\0')) {
+    throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'modulePath' must be a string, Uint8Array, or URL without null bytes. Received ${inspectedString(modulePath)}`)
+  }
+  const { args, options } = argsAndOptions<ForkOptions>(argsOrOptions, maybeOptions, true)
+  validateArguments(args)
+  validateSpawnOptions(options)
+  const cwd = childDirectory(options.cwd)
   const execPath = (globalThis as { process?: { execPath?: string } }).process?.execPath
   checkUser(options)
   if (options.execPath !== undefined && options.execPath !== execPath && !isNodePath(options.execPath)) {
     throw refuseShim('child_process.fork options.execPath', 'not-applicable',
       'execPath names a native program to run the module with; a forked module runs in a Web Worker (ADR-0040)')
   }
-  if (options.execArgv !== undefined && options.execArgv.length > 0) {
+  if (options.execArgv !== undefined && !options.execArgv.every((flag) => asksForGc([flag]))) {
     warnOnce('execArgv', 'a forked module runs in a Web Worker, which takes no native runtime flags')
   }
   const stdio = options.stdio ?? (options.silent === true ? ['pipe', 'pipe', 'pipe', 'ipc'] : ['inherit', 'inherit', 'inherit', 'ipc'])
@@ -55,7 +63,7 @@ export function fork (modulePath: string | URL, argsOrOptions?: readonly string[
   if (!ipc) throw codedError(Error, 'ERR_CHILD_PROCESS_IPC_REQUIRED', 'Forked processes must have an IPC channel, missing value \'ipc\' in options.stdio')
   const origin = globalThis.location.origin
   // A relative path is read against the child's working folder, where the build may have served the file (bundler/child-modules.ts).
-  const built = typeof modulePath === 'string' ? servedAddress(resolve(options.cwd ?? globalThis.process?.cwd?.() ?? VIRTUAL_ROOT, modulePath)) : undefined
+  const built = typeof modulePath === 'string' ? servedAddress(resolve(cwd, modulePath)) : undefined
   const url = built ?? moduleUrl(modulePath, origin, 'child_process.fork', 'a forked module')
   const path = new URL(url).pathname
   const serialization = options.serialization ?? 'json'
@@ -63,9 +71,9 @@ export function fork (modulePath: string | URL, argsOrOptions?: readonly string[
   const child = new ChildProcess({ spawnfile: node, spawnargs: [node, ...(options.execArgv ?? []), path, ...args], stdio: modes, redirects, ipc: true, serialization })
   applyLifetime(child, options)
   const env = environmentOf(options.env)
-  const forkStart = { type: 'fork' as const, url, argv: [node, path, ...args], env, cwd: options.cwd ?? VIRTUAL_ROOT, serialization, pid: child.pid as number, ppid: globalThis.process.pid }
+  const forkStart = { type: 'fork' as const, url, argv: [node, path, ...args], env, cwd, serialization, pid: child.pid as number, ppid: globalThis.process.pid, argv0: node, execArgv: [...(options.execArgv ?? (globalThis.process as { execArgv?: readonly string[] }).execArgv ?? [])] }
   const launch = (): void => { void launchChild(child, `child_process fork ${path}`, forkStart, () => forkStart) }
   if (options.cwd === undefined) launch()
-  else void missingDirectory(options.cwd).then((missing) => { if (missing) child.fail(spawnError('ENOENT', node, args)); else launch() })
+  else void missingDirectory(cwd).then((missing) => { if (missing) child.fail(spawnError('ENOENT', node, args)); else launch() })
   return child
 }
