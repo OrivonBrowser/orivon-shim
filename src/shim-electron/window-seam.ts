@@ -82,6 +82,8 @@ export interface FrameSeat {
 export interface WindowModel {
   /** `electron.BrowserWindow`. */
   readonly BrowserWindow: new (options?: object) => BrowserWindowLike
+  /** `electron.BaseWindow`: a window with no page of its own. */
+  readonly BaseWindow?: new (options?: object) => object
   /** The tab's own `webContents`. It exists from the start, whether or not main ever constructs a window. */
   readonly tab: WebContentsLike
   /** The tab's `ipcRenderer`: what `electron.ipcRenderer` is in the tab's realm. */

@@ -166,7 +166,7 @@ export function withRows (modules: readonly ModuleFactory[], rows: readonly Supp
   return (parts): ElectronExports => {
     const given: Holder = {}
     for (const module of modules) Object.assign(given, module(parts))
-    const built: Holder = { app: parts.app.app, ipcMain: parts.ipc.ipcMain, ipcRenderer: parts.windows.ipcRenderer, BrowserWindow: parts.windows.BrowserWindow, ...given }
+    const built: Holder = { app: parts.app.app, ipcMain: parts.ipc.ipcMain, ipcRenderer: parts.windows.ipcRenderer, BrowserWindow: parts.windows.BrowserWindow, BaseWindow: parts.windows.BaseWindow, ...given }
 
     // The exports no file builds that a row names a member of. Each is wrapped once its rows are in, so the rows' members are its own.
     const made: Holder = {}

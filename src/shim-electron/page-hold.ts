@@ -317,6 +317,8 @@ function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: 
       held = false
       clearDrawing(document)
       letGo()
+      // What waits for this page to be drawn over, the menu bar among them, goes on.
+      dom.open()
     },
     release: () => {
       if (!held) return

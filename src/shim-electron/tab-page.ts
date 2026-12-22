@@ -32,6 +32,8 @@ export interface FramedSeatOptions {
   /** The pages the build lists that this window may show. */
   readonly pages: ReadonlyArray<{ readonly path: string }>
   readonly window: () => Emitter | undefined
+  /** Called with each element made to hold a page, and with `undefined` as it goes. */
+  readonly framed?: ((element: HTMLElement | undefined) => void) | undefined
   /** Has the documents of `element` join through `join`; `path` names the page expected there. Answers what forgets it. */
   readonly register: (element: object, path: () => string | undefined, join: (frame: FrameJoin) => void) => () => void
   /** A listed page that loaded and never joined. */
@@ -143,6 +145,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     made.setAttribute(FRAME_SIZE_ATTRIBUTE, full ? 'full' : `${String(whole(width, FRAME_SIZE.width))}x${String(whole(height, FRAME_SIZE.height))}`)
     if (zoom !== 1) zoomFrame(made, zoom)
     if (color !== undefined) paintFrame(made, color)
+    options.framed?.(made)
   }
 
   const discard = (): void => {
@@ -151,6 +154,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     element?.remove()
     element = undefined
     shown = undefined
+    options.framed?.(undefined)
   }
 
   const keep = (made: HTMLElement): void => {
