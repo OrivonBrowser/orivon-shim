@@ -97,6 +97,8 @@ export interface ThreadStart {
   readonly parentPort: MessagePort
   /** The shared memory beside `parentPort` (port-mailbox.ts), where the site can make it: what a blocked thread reads. */
   readonly parentMail?: PortMail
+  /** Asks the runtime to post this token on `parentPort` behind the thread's last message (`./thread-end.ts`). */
+  readonly endMark?: string
 }
 
 export type StreamName = 'stdout' | 'stderr'
@@ -134,7 +136,8 @@ export type FromWorker =
   | { readonly type: 'started' }
   | { readonly type: 'output', readonly stream: StreamName, readonly data: Uint8Array }
   /** `signal` is set when the child did not end by returning or calling exit. */
-  | { readonly type: 'exit', readonly code: number | null, readonly signal: string | null }
+  /** `endMarked`: a thread's runtime posted its end mark, so its last message is still on the way if it has not arrived. */
+  | { readonly type: 'exit', readonly code: number | null, readonly signal: string | null, readonly endMarked?: true }
   | { readonly type: 'failed', readonly error: WireError }
   /** An uncaught error or rejection, raw rather than a WireError: Chromium structured-clones an Error, which a worker_threads.Worker's 'error' event wants as itself, not a plain record. */
   | { readonly type: 'crash', readonly error: unknown }

@@ -145,12 +145,22 @@ does not keep the child alive. `trackScope` wraps the functions `../globals.ts` 
 the same kind of object on a page, where nothing is counted and `ref` and `unref` change only `hasRef()`.
 
 **A thread ends on its own the same way, minus the IPC channel** (`runtime-thread.ts`): what
-keeps it alive instead is a ref'd `parentPort` listener. `node-port.ts`'s wrapper calls back only
-on the 0-to-1 or 1-to-0 edge of "ref'd, started, and at least one `'message'`/`'messageerror'`
-listener", never on every listener change, since a caller's own ref count would otherwise be
-double-counted. `unref()`, `close()`, or the last listener going away all release it. Unlike
-Node, a message a thread posts on `parentPort` just before it exits can reach the parent after
-`'exit'`: the two travel on separate channels, and nothing orders one against the other yet.
+keeps it alive instead is a referenced port, `parentPort` or any other it was handed or made, and
+an open `BroadcastChannel`. `node-port.ts`'s wrapper counts itself on the 0-to-1 and 1-to-0 edge of
+`hasRef()`, never on every listener change, since the count would otherwise be taken twice. A
+first `'message'` listener or `ref()` takes it; `unref()`, `close()` or removing the last listener
+gives it back.
+
+**`'exit'` comes after the thread's last message** (`thread-end.ts`). Messages and the end travel
+on two channels that nothing orders, so the runtime posts an end mark on the public port behind
+what the thread posted (at `parentPort.close()` too) and says so on its `'exit'`; the `Worker`
+delivers up to the mark, then the uncaught error if there was one, then `'exit'`. A runtime that
+announces no mark gets no wait, and an announced mark that never arrives is given up after a
+quiet second. A terminated thread's `Worker` delivers what had arrived and does not wait.
+
+**A `KeyObject` crosses as its bytes** (`key-transfer.ts`): a structured clone of one is `{}`, so a
+port and `workerData` carry the type and the DER or secret bytes, and `crypto` in the receiving
+realm makes the key again. `BroadcastChannel` and the platform's own calls do not.
 
 **A port handed on takes what it had not delivered with it** (`node-port.ts`). A web port keeps what it has not
 dispatched when it is transferred, so a wrapper reads its port only once it is started or asked for a message. What it
@@ -309,7 +319,7 @@ that left.
 **`postMessage` refuses what Node refuses before it posts**: a transfer list naming an object
 marked untransferable (`../untransferable.ts`) and a value holding an object marked uncloneable
 (`../uncloneable.ts`), each with Node's `DataCloneError`. The exported `BroadcastChannel` is a
-subclass whose `postMessage` checks the second, and `new Worker` checks `workerData` the same way before it unwraps
+subclass whose `postMessage` checks the second (and which adds Node's `ref` and `unref`), and `new Worker` checks `workerData` the same way before it unwraps
 the ports in it (the unwrapping copies a container, and a copy carries no mark). The platform's `structuredClone` and a bare
 `postMessage` never read either mark: a global is never patched.
 

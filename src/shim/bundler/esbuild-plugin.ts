@@ -459,6 +459,10 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
         const shimPath = SHIM_SUBPATHS[args.path]
         return { path: shimPath ?? sqliteEngine() }
       })
+      // `asn1.js` asks `vm` only to give a generated constructor a name, and names none where `vm` does not answer: left
+      // unanswered, `crypto`'s key decoding brings neither the context engine nor its parser into a bundle.
+      build.onResolve({ filter: /^vm$/ }, (args) => /[\\/]node_modules[\\/]asn1\.js[\\/]/.test(args.importer) ? { path: 'vm', namespace: 'orivon-unanswered' } : undefined)
+      build.onLoad({ filter: /^vm$/, namespace: 'orivon-unanswered' }, () => ({ contents: '', loader: 'js' }))
       build.onResolve({ filter: /^better-sqlite3$/ }, (args) => {
         const path = PACKAGE_REPLACEMENTS[args.path] as string
         // The package is `module.exports = Database`: a require() gets the default export, not a namespace copy.

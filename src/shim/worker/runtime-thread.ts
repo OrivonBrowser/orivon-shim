@@ -26,11 +26,20 @@ import { registerBuiltin } from '../polyfills/cjs-builtins.js'
 import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from './symbols.js'
 import { followDirectory, installLinkHub } from './thread-hub.js'
 import { installThreadMessages } from './thread-messages.js'
+import { endMarker } from './thread-end.js'
 import { restrictThreadProcess } from './thread-process.js'
 import type { ProcessHost } from '../globals-types.js'
 import type { Liveness } from './liveness.js'
 
 const EVAL_FILENAME = '[worker eval]'
+
+/** `port`, whose `close()` posts the end mark first: nothing can be posted on it afterwards. */
+function markedOnClose (port: NodeMessagePort, markEnd: () => boolean): NodeMessagePort {
+  const close = port.close.bind(port)
+  // orivon:locked-global -- an own method of one wrapper of the thread's parentPort, never a page global
+  Object.defineProperty(port, 'close', { configurable: true, writable: true, value: () => { markEnd(); close() } })
+  return port
+}
 
 /**
  * Runs `code` as Node runs a worker's string: a script in the thread's global scope (so `var` and function
@@ -60,13 +69,13 @@ export async function runThread (start: ThreadStart, parent: ParentChannel, scop
   const hub = installLinkHub(scope, start.control, start)
   if (start.maker !== undefined) useMaker(start.maker)
   // The threads this one started end with it, whichever way it ends, as Node's do.
+  const markEnd = endMarker(start.parentPort, start.endMark)
   const ending: ParentChannel = {
     post: (message, transfer) => {
-      if (message.type === 'exit') {
-        hub.stopChildren()
-        start.control?.close()
-      }
-      parent.post(message, transfer)
+      if (message.type !== 'exit') { parent.post(message, transfer); return }
+      hub.stopChildren()
+      start.control?.close()
+      parent.post(markEnd() ? { ...message, endMarked: true } : message, transfer)
     },
     onMessage: (handler) => { parent.onMessage(handler) }
   }
@@ -100,7 +109,7 @@ export async function runThread (start: ThreadStart, parent: ParentChannel, scop
     name: start.name,
     resourceLimits: { ...start.resourceLimits },
     ports: undefined,
-    get parentPort () { return (parentPort ??= (globals.ports?.wrapPort ?? wrapPort)(start.parentPort, onParentPortActive)) },
+    get parentPort () { return (parentPort ??= markedOnClose((globals.ports?.wrapPort ?? wrapPort)(start.parentPort, onParentPortActive), markEnd)) },
     get workerData () { return (workerData ??= { value: (globals.ports?.wrapPortsDeep ?? wrapPortsDeep)(start.workerData) }).value }
   }
   ;(scope as unknown as Record<symbol, WorkerThreadsGlobals>)[WORKER_THREADS_SYMBOL] = globals
