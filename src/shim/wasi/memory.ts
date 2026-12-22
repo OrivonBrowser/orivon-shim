@@ -14,7 +14,8 @@ export const Filetype = {
   UNKNOWN: 0,
   CHARACTER_DEVICE: 2,
   DIRECTORY: 3,
-  REGULAR_FILE: 4
+  REGULAR_FILE: 4,
+  SYMBOLIC_LINK: 7
 } as const
 
 export interface Filestat {
@@ -22,6 +23,9 @@ export interface Filestat {
   readonly filetype: number
   readonly size: bigint
   readonly mtimNs: bigint
+  /** The modification time where not given. */
+  readonly atimNs?: bigint
+  readonly ctimNs?: bigint
 }
 
 export interface Fdstat {
@@ -127,9 +131,9 @@ export class GuestMemory {
     this.u8(ptr + 16, stat.filetype)
     this.u64(ptr + 24, 1n)
     this.u64(ptr + 32, stat.size)
-    this.u64(ptr + 40, stat.mtimNs)
+    this.u64(ptr + 40, stat.atimNs ?? stat.mtimNs)
     this.u64(ptr + 48, stat.mtimNs)
-    this.u64(ptr + 56, stat.mtimNs)
+    this.u64(ptr + 56, stat.ctimNs ?? stat.mtimNs)
   }
 
   fdstat (ptr: number, stat: Fdstat): void {
