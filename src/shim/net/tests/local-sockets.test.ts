@@ -229,3 +229,19 @@ describe('a local server and its clients', () => {
     expect(await run(http.default as unknown as typeof nodeHttp, 'h.sock')).toBe(await run(nodeHttp, real().at('h.sock')))
   })
 })
+
+describe('a write on a local socket', () => {
+  it('posts each piece\'s own bytes, never the buffer behind a view', async () => {
+    const path = shimmed().at('pieces.sock')
+    let got: Buffer | undefined
+    const server = await listening(shimmed(), path, (socket) => { socket.once('data', (chunk: Buffer) => { got = chunk }) })
+    const socket = net.connect(path)
+    // A small Buffer is a view of Node's and the page's shared pool.
+    socket.write(Buffer.from('hello'))
+    await vi.waitFor(() => { expect(got).toBeDefined() })
+    expect(got?.toString()).toBe('hello')
+    expect(got?.buffer.byteLength).toBe(5)
+    socket.destroy()
+    await closed(server)
+  })
+})

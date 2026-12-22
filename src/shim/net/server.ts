@@ -20,6 +20,7 @@ import { isPipeName, validatePort } from './args.js'
 import { Listener, type ListenerOwner } from './listener.js'
 import { listenLocal } from './local/endpoints.js'
 import { listenSpec } from './server-handle.js'
+import { holdHandle } from './handle-ref.js'
 import { refusedOpen } from './refused.js'
 import { refuseShim } from '../errors.js'
 import { openAtScope, scopeForHost } from '../bind-scope.js'
@@ -138,12 +139,22 @@ function listenError (error: unknown, host: string | undefined, port: number): R
 
 /** One listen() on its way: waiting for its port, or asked of the broker and not answered. */
 interface ListenAttempt {
-  readonly port: number
+  /** The port asked for; 0 until `address()` chooses one, or for the browser to choose. */
+  port: number
+  /** Whether the broker has been asked, after which the port is fixed. */
+  asked: boolean
+  /** What `address()` answers before the broker does: for a listen with no host, as in Node. */
+  readonly early: string | undefined
   /** Node looks a named host up before it binds, so a close() before then finds it not running. */
   readonly named: boolean
   /** The listener, or `null` when close() came before the attempt reached the broker. */
   answer: Promise<Listener | null>
   abandoned: boolean
+}
+
+/** A port of Linux's ephemeral range, for an `address()` read before a listen on port 0 is asked. */
+function choosePort (): number {
+  return 32768 + Math.floor(Math.random() * (60999 - 32768))
 }
 
 /**
@@ -173,6 +184,9 @@ export class Server extends EventEmitter implements ListenerOwner {
   private released: Promise<unknown> = Promise.resolve()
   /** Set by close(), until the next listen: the last connection to end then emits 'close'. */
   private closing = false
+  private refed = true
+  /** Node's: whether an accepted socket keeps its writable side once its peer ended. */
+  allowHalfOpen: boolean
   private readonly connections = new Set<Socket>()
 
   constructor (listenFn: NetListenFn, opts: ServerOptions = {}, connectionListener?: (socket: Socket) => void) {
@@ -180,6 +194,7 @@ export class Server extends EventEmitter implements ListenerOwner {
     this.doListen = listenFn
     const { blockList: _list, ...forAccepted } = opts
     this.socketOptions = forAccepted
+    this.allowHalfOpen = opts.allowHalfOpen || false
     if (connectionListener !== undefined) this.on('connection', connectionListener)
     const blockList = blockListOption(opts)
     if (blockList !== undefined) this.blockList = blockList
@@ -220,7 +235,9 @@ export class Server extends EventEmitter implements ListenerOwner {
       return this
     }
     this.closing = false
-    const attempt: ListenAttempt = { port, named: host !== undefined, answer: Promise.resolve(null), abandoned: false }
+    // A cluster worker's address is the primary's to say, and Node's worker answers null until it has.
+    const early = host === undefined && path === undefined && shared === undefined ? (wanted === 'local' ? '127.0.0.1' : '0.0.0.0') : undefined
+    const attempt: ListenAttempt = { port, asked: false, early, named: host !== undefined, answer: Promise.resolve(null), abandoned: false }
     attempt.answer = path !== undefined ? this.openLocal(path, attempt) : this.openPort(port, host, wanted as BindScope, shared, attempt)
     this.pending = attempt
     attempt.answer.then((listener) => {
@@ -230,11 +247,12 @@ export class Server extends EventEmitter implements ListenerOwner {
       this.listener = listener
       this.boundPath = path
       listener.adopt(this)
+      holdHandle(listener.handle, this.refed)
       fromEventLoop(() => { this.emit('listening') })
     }, (error: unknown) => {
       if (attempt.abandoned) return
       this.pending = null
-      fromEventLoop(() => { this.emit('error', path === undefined ? listenError(error, host, port) : error) })
+      fromEventLoop(() => { this.emit('error', path === undefined ? listenError(error, host, attempt.port) : error) })
     })
     return this
   }
@@ -258,10 +276,13 @@ export class Server extends EventEmitter implements ListenerOwner {
     }
     const before = portReleased('tcp', port)
     if (before !== undefined) await before
+    // Port 0 is asked a microtask later, so an `address()` read right after `listen` can still choose it.
+    if (port === 0 && shared === undefined) await undefined
     if (attempt.abandoned) return null
     // A cluster worker's listener is the primary's, and its connections do not end with it: closed at once, never kept.
     if (shared !== undefined) return new Listener(await shared({ port, host, server: this }), `cluster:${key}`, true)
-    const handle = await openAtScope((scope) => this.doListen({ port, scope }), wanted)
+    attempt.asked = true
+    const handle = await openAtScope((scope) => this.doListen({ port: attempt.port, scope }), wanted)
     // Kept under the port it has, which a listen on port 0 learns only here.
     return new Listener(handle, `${kindOf(this.doListen)}:${wanted}:${String(handle.localPort)}`)
   }
@@ -279,7 +300,8 @@ export class Server extends EventEmitter implements ListenerOwner {
   accept (handle: TcpSocket): void {
     const listener = this.listener
     const secure = this.socketOptions[kSecureAccept]
-    const socket = secure !== undefined ? secure.accept(handle, this.socketOptions) : Socket.fromAccepted(handle, this.socketOptions)
+    const options = { ...this.socketOptions, allowHalfOpen: this.allowHalfOpen }
+    const socket = secure !== undefined ? secure.accept(handle, options) : Socket.fromAccepted(handle, options)
     if (this.maxConnections !== undefined && this.connections.size >= this.maxConnections) {
       socket.destroy()
       this.emit('drop', { localAddress: handle.localAddress, localPort: handle.localPort, remoteAddress: handle.remoteAddress, remotePort: handle.remotePort })
@@ -304,11 +326,19 @@ export class Server extends EventEmitter implements ListenerOwner {
   }
 
   address (): { address: string, port: number, family: string } | null {
-    if (this.listener === null) return null
+    if (this.listener === null) return this.earlyAddress()
     // Node answers the path itself for a local server.
     if (this.boundPath !== undefined) return this.boundPath as never
     const { localAddress, localPort } = this.listener.handle
     return { address: localAddress, port: localPort, family: localAddress.includes(':') ? 'IPv6' : 'IPv4' }
+  }
+
+  /** The port given, or one chosen now for port 0: where it turns out taken, the listen's error says so. */
+  private earlyAddress (): { address: string, port: number, family: string } | null {
+    const pending = this.pending
+    if (pending?.early === undefined) return null
+    if (pending.port === 0 && !pending.asked) pending.port = choosePort()
+    return pending.port === 0 ? null : { address: pending.early, port: pending.port, family: 'IPv4' }
   }
 
   /** The number of accepted connections still open, delivered asynchronously as in Node. */
@@ -318,9 +348,15 @@ export class Server extends EventEmitter implements ListenerOwner {
     return this
   }
 
-  /** No event-loop handle exists here; both are Node's documented no-op-returning-this. */
-  ref (): this { return this }
-  unref (): this { return this }
+  /** Whether the server keeps a forked child or a thread running (handle-ref.ts), asked before or after it listens. */
+  ref (): this { return this.holds(true) }
+  unref (): this { return this.holds(false) }
+
+  private holds (held: boolean): this {
+    this.refed = held
+    if (this.listener !== null) holdHandle(this.listener.handle, held)
+    return this
+  }
 
   /**
    * Stops accepting, as Node does: the sockets already accepted stay open, and
