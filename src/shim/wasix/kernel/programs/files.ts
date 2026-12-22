@@ -36,8 +36,9 @@ export function programFiles (fs: WasiFs): ProgramFiles {
       const found = await fs.stat(name)
       return { kind: found.isFile ? 'file' : found.isDirectory ? 'directory' : 'other', size: found.size }
     } catch (error) {
-      const code = orivonCode(error)
-      if (code === 'notFound' || code === 'notDirectory') return undefined
+      // A file where a folder should be has no code of its own, only the platform's.
+      const platform = (error as { platformCode?: unknown }).platformCode
+      if (orivonCode(error) === 'notFound' || platform === 'ENOENT' || platform === 'ENOTDIR') return undefined
       throw error
     }
   }

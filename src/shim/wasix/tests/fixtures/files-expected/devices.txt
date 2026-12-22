@@ -7,6 +7,11 @@ read 4 0
 /dev/urandom open ok
 write(fd, "ab", 2) -> ok
 read 4 0
+shm ok
+write(shm, "s", 1) -> ok
+cat /dev/shm/name: [s] 1
+unlink("/dev/shm/name") -> ok
+open("/dev/shm/name", O_RDONLY) -> ENOENT
 write(fd, "x", 1) -> ok
 stat("/dev", &s) -> ok
 stat("/tmp", &s) -> ok

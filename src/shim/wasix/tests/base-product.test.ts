@@ -2,7 +2,10 @@
 // half runs it on a kernel whose input and output are the page's ChildProcess streams.
 
 import esbuild from 'esbuild'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { Orivon } from '../../../contracts/capability-api.js'
+import { spawn } from '../../child-process/index.js'
+import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { threadedProgram } from '../../child-process/program-threaded.js'
 import { runSpawn } from '../../worker/runtime-spawn.js'
 import type { FromWorker, ToWorker } from '../../worker/protocol.js'
@@ -11,6 +14,7 @@ import { fixture } from './support/fixture.js'
 import { buildGuest } from './support/guest-bundle.mjs'
 
 const guest = vi.hoisted(() => ({ file: '' }))
+vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('../../child-process/tests/support/in-process-worker.js')).createInProcessWorker }))
 vi.mock('../kernel/launch.js', async () => ({ createGuestWorker: () => new NodeGuestWorker(guest.file) }))
 
 beforeAll(async () => {
@@ -64,4 +68,35 @@ describe('a spawned program that imports a shared memory', () => {
     const own = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00])
     expect(threadedProgram('https://app.test/x.wasm', await WebAssembly.compile(own), own)).toBeUndefined()
   })
+})
+
+describe('child_process.spawn of such a program', () => {
+  let disk: RealDiskFs
+  beforeAll(async () => {
+    disk = await createRealDiskFs()
+    vi.stubGlobal('location', { origin: 'https://app.test' })
+    vi.stubGlobal('orivon', disk.orivon as Orivon)
+    vi.stubGlobal('fetch', async (url: string | URL) => new URL(url).pathname === '/bin/base.wasm' ? new Response(bytes as Uint8Array<ArrayBuffer>) : new Response(null, { status: 404 }))
+  })
+  afterAll(async () => {
+    vi.unstubAllGlobals()
+    await disk.cleanup()
+  })
+
+  const ran = async (args: string[], input?: string): Promise<{ out: string, code: number | null, signal: string | null, pid: number | undefined }> => {
+    const child = spawn('/bin/base', args)
+    let out = ''
+    child.stdout?.on('data', (chunk: Buffer) => { out += chunk.toString() })
+    child.stdin?.end(input)
+    return await new Promise((resolve) => child.on('close', (code, signal) => resolve({ out, code, signal: signal as string | null, pid: child.pid })))
+  }
+
+  it('runs a program the site serves, with its pid, its streams and its status', async () => {
+    expect(await ran(['echo'], 'through spawn')).toMatchObject({ out: 'through spawn', code: 0, signal: null })
+    const args = await ran(['args', 'one'])
+    expect(args.out).toContain(`arg one\n`)
+    expect(args.out).toContain(`pid ${String(args.pid)}\n`)
+    expect(await ran(['exit', '4'])).toMatchObject({ code: 4 })
+    expect(await ran(['threads'])).toMatchObject({ out: 'sum 56\n', code: 0 })
+  }, 30_000)
 })

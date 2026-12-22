@@ -7,6 +7,9 @@ import { Flag } from '../../channel.js'
 import type { PlacedLibrary } from '../../messages.js'
 import type { Link } from '../link.js'
 import type { Guest } from '../types.js'
+import type { ScalarKind } from '../wasm-writer.js'
+import { addTypes } from '../local/functions.js'
+import { VALUE_TYPES } from '../local/value-types.js'
 import { Linker, LinkError, type LibrarySource, type Placement } from './linker.js'
 import type { LinkEntry, LoadPlan, Planned, Placed } from './log.js'
 
@@ -121,6 +124,10 @@ export class Session {
     })
   }
 
+  publishClosure (slot: number, backing: number, environment: number, argumentsAt: number, argumentCount: number, resultsAt: number, resultCount: number): void {
+    this.#locked(() => { this.#entry('$dl_closure', slot, backing, environment, argumentsAt, argumentCount, resultsAt, resultCount) })
+  }
+
   /** Runs `work` while no other thread changes the record, with this thread level with it. */
   #locked<T> (work: () => T): T {
     this.#guest.call('$dl_lock')
@@ -164,7 +171,15 @@ export class Session {
           if (this.#applied === 0 && thread !== undefined) this.linker.start(sources, entry.libraries, thread)
           else this.linker.load(sources, entry.libraries)
         } else if (entry.op === 'symbol') this.linker.symbol(entry.handle, entry.name)
-        else this.linker.reserveSlots(entry.count)
+        else if (entry.op === 'slots') this.linker.reserveSlots(entry.count)
+        else if (entry.op === 'closure') {
+          this.#guest.onClosure?.(entry.slot, {
+            backing: entry.backing,
+            environment: entry.environment,
+            parameters: entry.parameters.map((code) => VALUE_TYPES[code] as ScalarKind),
+            results: entry.results.map((code) => VALUE_TYPES[code] as ScalarKind)
+          })
+        }
         this.#applied++
       }
     }
@@ -188,6 +203,7 @@ export class Session {
       // The thread is blocked, so nothing can be posted to it; a Worker may compile any size synchronously.
       source = { handle: planned.handle, path: planned.path, module: new this.#guest.wasm.Module(bytes), info: readModuleInfo(bytes) }
       this.#sources.set(planned.handle, source)
+      addTypes(this.#guest, source.info.types)
     }
     return source
   }

@@ -64,8 +64,9 @@ export class AcceptQueue {
   }
 
   #refill (): void {
-    while (!this.#full && this.#waiting.length > 0) {
-      const next = this.#waiting.shift() as Waiting
+    while (!this.#full) {
+      const next = this.#waiting.shift()
+      if (next === undefined) break
       this.#push(next.handle)
       next.queued()
     }
