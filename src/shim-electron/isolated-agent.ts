@@ -155,6 +155,7 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
   })
   // It fires no `submit`.
   view.HTMLFormElement.prototype.submit = function submit (this: HTMLFormElement): void { sendForm(this, null) }
+  view.addEventListener('pointerdown', (event) => { if (event.isTrusted) tell({ say: 'pressed' }) }, true)
   view.addEventListener('hashchange', () => { tell({ say: 'hash', hash: view.location.hash }) })
 
   // ---- the page's requests

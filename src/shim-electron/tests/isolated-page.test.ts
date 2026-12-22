@@ -38,7 +38,7 @@ async function show (address: string, preferences: object = {}): Promise<Shown> 
   const code = `(() => {
     const { app, BrowserWindow, ipcMain, protocol } = ${RUNTIME_GLOBAL}.runtime.require('electron')
     app.whenReady().then(async () => {
-      protocol.handle('http', answerOf)
+      protocol.handle('http', (request) => answerOf(request))
       ipcMain.on('word', (_event, word) => log('main heard ' + word))
       for (const type of ['message', 'messageerror']) for (const early of [true, false]) addEventListener(type, ({ data }) => log('the tab heard ' + data), early)
       onmessage = ({ data }) => log('the tab heard ' + data)
@@ -113,6 +113,28 @@ describe('what an isolated page says of itself', () => {
   })
 })
 
+describe('a pointer pressed in an isolated page', () => {
+  it('raises its window as a press on any window does, and a page that says so without the keyboard raises nothing', async () => {
+    const { say, tab, window } = await show(DATA)
+    const { BrowserWindow } = electronOf(tab)
+    const two = new BrowserWindow()
+    await two.loadURL('data:text/html,<title>two</title>')
+    await until('the second has the focus', () => BrowserWindow.getFocusedWindow() === two)
+    const heard = vi.fn()
+    two.on('focus', heard)
+    const tabFocus = (): unknown => tab.document.activeElement
+    ;(tab.document.activeElement as HTMLElement | null)?.blur()
+    window.focus()
+    await say({ say: 'pressed' })
+    await new Promise((resolve) => { setTimeout(resolve, 150) })
+    expect([heard.mock.calls.length, BrowserWindow.getFocusedWindow() === two]).toEqual([0, false])
+    const frame = [...tab.document.querySelectorAll('iframe')].at(-1) as HTMLElement
+    Object.defineProperty(tab.document, 'activeElement', { configurable: true, get: () => frame })
+    await say({ say: 'pressed' })
+    expect([tabFocus() === frame, BrowserWindow.getFocusedWindow() === two, heard.mock.calls.length]).toEqual([true, true, 1])
+  })
+})
+
 describe('where an isolated page takes its window', () => {
   const PRIV = `data:text/html,${encodeURIComponent('<script>require("electron").ipcRenderer.send("word", "from the page")</script>')}`
 
@@ -136,6 +158,24 @@ describe('where an isolated page takes its window', () => {
     window.webContents.removeListener('will-navigate', stop)
     await say({ say: 'go', url: 'http://made.test/next' })
     await until('the next page', () => log.includes('did-navigate http://made.test/next'))
+  })
+})
+
+describe('what an isolated page asks of the app\'s own handler', () => {
+  it('a request no form could send is asked about first, and one that is not allowed never reaches it', async () => {
+    const { say, tab } = await show(DATA)
+    const asked: unknown[] = []
+    ;(tab.view as unknown as { answerOf: (request: Request) => Response }).answerOf = ({ method, url, headers }) => {
+      asked.push([method, url, headers.get('origin'), headers.get('access-control-request-method')])
+      return new Response('', { headers: { 'access-control-allow-origin': '*', ...(url.endsWith('/open') ? { 'access-control-allow-methods': 'DELETE' } : {}) } })
+    }
+    const request = { method: 'DELETE', headers: [], mode: 'cors', credentials: 'same-origin', redirect: 'follow' }
+    await say({ say: 'ask', id: 1, request: { ...request, url: 'http://made.test/closed' } })
+    expect(asked).toEqual([['OPTIONS', 'http://made.test/closed', 'null', 'DELETE']])
+    await say({ say: 'ask', id: 2, request: { ...request, url: 'http://made.test/open' } })
+    expect(asked.slice(1).map((each) => (each as unknown[])[0])).toEqual(['OPTIONS', 'DELETE'])
+    await say({ say: 'ask', id: 3, request: { ...request, method: 'GET', mode: 'same-origin', url: 'http://made.test/own' } })
+    expect(asked).toHaveLength(3)
   })
 })
 

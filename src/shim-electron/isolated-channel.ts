@@ -56,7 +56,7 @@ export type FromRenderer =
 
 /** From the page. `ask` waits for the tab's `answer` of the same id; `stop` ends a request that is under way. */
 export type FromFrame =
-  | { readonly say: 'dom' | 'painted' | 'loaded' | 'close' | 'printed' | 'reload' }
+  | { readonly say: 'dom' | 'painted' | 'loaded' | 'close' | 'printed' | 'reload' | 'pressed' }
   | { readonly say: 'title', readonly title: string, readonly icon: string | undefined }
   | { readonly say: 'hash', readonly hash: string }
   | { readonly say: 'open', readonly url: string, readonly name: string, readonly features: string }

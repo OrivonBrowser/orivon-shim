@@ -277,6 +277,12 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
       else frame.go?.(to.href, postedOf(asked))
     }
   }
+  /** A pointer pressed in the page. The page may say so by hand, so it counts once the frame has the keyboard, which a press gives it. */
+  const pressed = (tries: number): void => {
+    if (gone) return
+    if (document.activeElement === element) fire('pointerdown', { composedPath: () => [] })
+    else if (tries > 0) setTimeout(() => { pressed(tries - 1) }, 20)
+  }
   const open = (address: string, name: string, features: string): void => {
     // A browser refuses a page of another site one of these before it asks anybody.
     if (/^(file|javascript):/i.test(address)) return
@@ -306,6 +312,7 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
       case 'open': open(String(data.url), String(data.name), String(data.features)); break
       case 'go': go(String(data.url), typeof data.posted === 'object' && data.posted !== null ? data.posted : undefined); break
       case 'reload': if (frame.reload === undefined) tell({ say: 'again' }); else frame.reload(); break
+      case 'pressed': pressed(5); break
       case 'stop': sending.get(data.id)?.abort(); break
       case 'send': case 'post': case 'invoke':
         if (frame.ipc !== undefined) void relay(frame.ipc, data, ports)
