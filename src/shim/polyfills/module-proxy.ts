@@ -1,9 +1,10 @@
 // The wrapper every module target here that stands on a polyfill package or
-// is hand-written puts around its default export, so a member it lacks
+// is hand-written puts around its default export, so a member of Node's it lacks
 // refuses by name when called (A135) instead of being a bare
 // `undefined is not a function`. See README.md's Design notes on refusingProxy.
 
 import { refuseShim } from '../errors.js'
+import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 
 /** The one reason `nodeModule` gives for every member it wraps generically -- exported so a member's GENERATED named-export stand-in (A287, generated/*.ts) throws the identical error a bundler's default-export interop already would, instead of a second, driftable copy of this wording. */
@@ -17,5 +18,5 @@ export function nodeModuleRefusal (name: string, prop: string): ReturnType<typeo
 
 /** `classify` replaces the generic refusal for a module whose gaps have a reason of their own (tty, http2). */
 export function nodeModule<T extends object> (name: string, known: T, classify: (prop: string) => Error = (prop) => nodeModuleRefusal(name, prop)): T {
-  return refusingProxy(known, classify)
+  return refusingProxy(known, classify, REFUSED_NAMES[name] ?? [])
 }

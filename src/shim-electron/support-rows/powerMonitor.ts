@@ -3,14 +3,16 @@
 import { LISTEN, of, type SupportRow } from '../support-row.ts'
 
 /** The `about` of the export's module in `support.json`. */
-export const ABOUT = 'A page is not told about power'
+export const ABOUT = 'Sleep, idle time and the battery, as a page can tell them'
 
 /** The rows of its members. */
 export const MEMBERS: readonly SupportRow[] = [
-  ...of('powerMonitor')('partial', LISTEN, 'A listener is kept and never called: a page is not told when the computer sleeps, wakes, locks or changes ' +
-    'its power source.', 'kept and never called', { events: [] }),
-  ...of('powerMonitor')('inert', 'isOnBatteryPower', 'Answers `false`.', 'always false', { returns: false }),
-  ...of('powerMonitor')('inert', 'getSystemIdleTime', 'Answers `0`.', 'always 0', { returns: 0 }),
-  ...of('powerMonitor')('inert', 'getSystemIdleState', 'Answers `active`.', 'always active', { returns: 'active' }),
-  ...of('powerMonitor')('inert', 'getCurrentThermalState', 'Answers `unknown`.', 'always unknown', { returns: 'unknown' })
+  ...of('powerMonitor')('different', LISTEN, '`suspend` and `resume` fire, one after the other once the computer has woken, read from a jump of the clock ' +
+    'past 30 seconds while the page runs. No other event fires, as the rest are macOS and Windows ones or `shutdown`, which a tab is not told of.',
+    'suspend and resume fire after a sleep', { events: ['suspend', 'resume'] }),
+  ...of('powerMonitor')('different', 'isOnBatteryPower', 'Reads the page\'s battery: `false` until it has answered, a moment after the page starts.',
+    'reads the page\'s battery'),
+  ...of('powerMonitor')('different', 'getSystemIdleTime getSystemIdleState', 'Count from the last pointer or key event of the tab\'s page, so the person ' +
+    'working in another program counts as idle. The state is never `locked`.', 'idle time counts input in the app only'),
+  ...of('powerMonitor')('inert', 'getCurrentThermalState', 'Answers `unknown`, as on Linux.', 'always unknown', { returns: 'unknown' })
 ]

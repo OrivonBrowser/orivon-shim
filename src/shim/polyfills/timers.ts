@@ -4,6 +4,7 @@
 
 import { nodeModule } from './module-proxy.js'
 import promises from './timers-promises.js'
+import { addTimerPromises } from '../node-globals/timer-promises.js'
 
 type TimerName = 'setTimeout' | 'clearTimeout' | 'setInterval' | 'clearInterval' | 'setImmediate' | 'clearImmediate'
 
@@ -19,6 +20,9 @@ export const clearInterval = current('clearInterval')
 export const setImmediate = current('setImmediate')
 export const clearImmediate = current('clearImmediate')
 export { promises }
+
+// `util.promisify` of the module's own two answers the `timers/promises` functions, as Node's does.
+addTimerPromises(setTimeout, setImmediate)
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/timers.js'

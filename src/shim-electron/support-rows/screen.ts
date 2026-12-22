@@ -14,7 +14,8 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('screen')('different', 'getCursorScreenPoint', 'Answers where the pointer last moved over the tab\'s page, from the page of a hidden ' +
     'window too, and `{ x: 0, y: 0 }` before it has.',
     'the pointer\'s last place over the page'),
-  ...of('screen')('partial', LISTEN, 'A listener is kept and never called: a page is not told when a display is added, removed or changed.', 'kept ' +
-    'and never called', { events: [] }),
-  ...of('screen')('throws', 'dipToScreenPoint screenToDipPoint dipToScreenRect screenToDipRect', 'Throw an error that names the function.', 'throws by name')
+  ...of('screen')('different', LISTEN, '`display-metrics-changed` fires when the size, scale factor or rotation the page reads changes. A page sees one ' +
+    'display, so `display-added` and `display-removed` never fire.', 'display-metrics-changed fires; one display', { events: ['display-metrics-changed'] }),
+  ...of('screen')('different', 'dipToScreenPoint screenToDipPoint', 'The point times, or divided by, the scale factor of the display.', 'scales the point'),
+  ...of('screen')('inert', 'dipToScreenRect screenToDipRect', 'Read `undefined`, as on Linux: Windows only.', 'undefined, as on Linux')
 ]

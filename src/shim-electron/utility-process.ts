@@ -25,6 +25,7 @@ import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
 import { siteUrl } from './page-hold.js'
 import type { ModuleFactory, RuntimeParts } from './seams.js'
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
 // ---- The seam to the launch
@@ -336,5 +337,5 @@ export function createUtilityProcess (parts: RuntimeParts, launch: () => Utility
 
 /** What this file adds to `electron`: `utilityProcess`. A member of it other than `fork` is a function that throws by its name. */
 export const utilityProcessModule: ModuleFactory = (parts) => ({
-  utilityProcess: refusingProxy(createUtilityProcess(parts), (member) => notConsidered(`utilityProcess.${member}`))
+  utilityProcess: refusingProxy(createUtilityProcess(parts), (member) => notConsidered(`utilityProcess.${member}`), REFUSED_MEMBERS.utilityProcess ?? [])
 })

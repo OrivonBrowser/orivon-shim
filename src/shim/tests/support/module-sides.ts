@@ -2,13 +2,22 @@
 // Node), one scenario run on both sides and the two answers compared. A test file calls `moduleSides()` once at its top.
 
 import NodeModule from 'node:module'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, expect, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import ShimModule from '../../polyfills/module.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
+
+/**
+ * A test of a scenario that names a path or a file URL, held to what Node answers beside it, which the running Node can
+ * answer as Node on Linux does everywhere but on Windows. There its loader answers Windows paths: a drive, backslashes,
+ * `file:///C:/` URLs with the `~` of a short name escaped, a cache keyed by them. The shim's guest is POSIX whatever
+ * the host, so on Windows that comparison has no answer of Node's to hold the shim to, and it is made on Linux and
+ * macOS (as module-resolve.test.ts does for the resolution itself).
+ */
+export const itBesideNode = it.skipIf(process.platform === 'win32')
 
 export interface Mod {
   id: string
@@ -130,7 +139,8 @@ export function moduleSides (): {
   })
 
   function both (tree: Record<string, string>): [Side, Side] {
-    const root = mkdtempSync(join(tmpdir(), 'module-sides-'))
+    // The folder's real path: Node's loader names a file by its real path (a macOS temporary folder is a link, /var to /private/var).
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'module-sides-')))
     roots.push(root)
     for (const [path, text] of Object.entries(tree)) {
       files.set(path, text)

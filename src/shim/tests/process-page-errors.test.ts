@@ -59,6 +59,30 @@ describe('the page\'s errors, as the process\'s', () => {
     expect(seen).toHaveLength(2)
   })
 
+  // What Chromium 151 puts in the window's 'error' event for each.
+  it.each([
+    'ResizeObserver loop completed with undelivered notifications.',
+    'Uncaught Error: thrown in a page Worker'
+  ])('keeps an event that carries no thrown value from the listeners: %s', (message) => {
+    const { process, dispatch } = page()
+    const seen: unknown[] = []
+    process.on('uncaughtException', (error: unknown) => { seen.push(error) })
+    expect(dispatch('error', { error: null, message }).prevented).toBe(false)
+    expect(seen).toEqual([])
+    process.setUncaughtExceptionCaptureCallback((error) => { seen.push(error) })
+    expect(dispatch('error', { error: null, message }).prevented).toBe(false)
+    expect(seen).toEqual([])
+    process.setUncaughtExceptionCaptureCallback(null)
+  })
+
+  it('hands a thrown null to uncaughtException, as Node does', () => {
+    const { process, dispatch } = page()
+    const seen: unknown[] = []
+    process.on('uncaughtException', (error: unknown) => { seen.push(error) })
+    expect(dispatch('error', { error: null, message: 'Uncaught null' }).prevented).toBe(true)
+    expect(seen).toEqual([null])
+  })
+
   it('hands a rejection to unhandledRejection, and its later handling to rejectionHandled', () => {
     const { process, dispatch } = page()
     const seen: unknown[] = []

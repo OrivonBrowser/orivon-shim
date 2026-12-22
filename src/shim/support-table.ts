@@ -57,3 +57,28 @@ export interface SupportTableRow {
   /** The manifest permission a use implies. */
   readonly permission?: string
 }
+
+/**
+ * The table of WASIX, `wasi/support.json`, served as `@orivon/shim/wasi/support.json`: every function a WASIX program
+ * can import, the ones of WASI preview 1 it builds on included. `wasi/wasix-functions.json` lists them by the module
+ * they are imported from, and `wasi/tests/support.test.ts` holds this table to that list and to the host.
+ */
+export interface WasixSupportTable {
+  readonly schema: 1
+  /** The import module of the WASIX version the rows are measured against. */
+  readonly wasix: string
+  readonly groups: readonly WasixSupportGroup[]
+}
+
+export interface WasixSupportGroup {
+  /** The topic: `Files`, `Sockets`. */
+  readonly name: string
+  readonly about: string
+  readonly rows: readonly WasixSupportRow[]
+}
+
+/**
+ * `absent` on an `unsupported` row: the host has no such function, and a program that imports it does not start.
+ * Otherwise the function is there, and answers the error the note names.
+ */
+export type WasixSupportRow = Pick<SupportTableRow, 'level' | 'members' | 'note' | 'report' | 'absent'>

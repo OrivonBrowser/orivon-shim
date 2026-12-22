@@ -28,6 +28,7 @@ import {
   announceLink, dropLink, dropLinksUnder, entryAt, flushTableSync, forgetMissing, hasEntry, keyOf, linkTargetOfSync, makeLinkSync, meetsNewLinkSync,
   moveLinks, sameFile, touchesLinks
 } from './links.js'
+import { isSocketEntrySync } from './socket-entries.js'
 import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestors.js'
 import { entryStatSync } from './entry-kinds.js'
 import { nameIn } from './entry-name.js'
@@ -65,12 +66,13 @@ export function findStatSync (path: PathLike, syscall: string, api: string, foll
       throw error
     }
     const linkTarget = linkTargetOfSync(keyOf(confined), stat)
+    const socket = isSocketEntrySync(confined, stat)
     const group = entryAt(keyOf(confined))?.hard
     markRoot(confined)
-    if (group === undefined) return { stat, identity: confined, linkTarget }
+    if (group === undefined) return { stat, identity: confined, linkTarget, socket }
     const identity = dataKeyOf(group)
-    if (linkTarget !== undefined) return { stat, identity, linkTarget }
-    return { stat: guardedSync(() => syncFs(api).stat(identity), { syscall, path }), identity }
+    if (linkTarget !== undefined) return { stat, identity, linkTarget, socket }
+    return { stat: guardedSync(() => syncFs(api).stat(identity), { syscall, path }), identity, socket }
   }
   const statAt = (at: string): FileStat => guardedSync(() => syncFs(api).stat(at), { syscall, path })
   const first = throughNewLinksSync(path, syscall, api, confined, statAt)
@@ -83,19 +85,20 @@ export function findStatSync (path: PathLike, syscall: string, api: string, foll
     stat = statAt(confined)
   }
   markRoot(confined)
-  rememberStat(confined, stat)
-  return { stat, identity: confined }
+  const socket = isSocketEntrySync(confined, stat)
+  if (!socket) rememberStat(confined, stat)
+  return { stat, identity: confined, socket }
 }
 
 export function doStatSync (path: PathLike): NodeStats {
-  const { stat, identity } = findStatSync(path, 'stat', 'fs.statSync', true)
-  return toNodeStats(stat, identity)
+  const { stat, identity, socket } = findStatSync(path, 'stat', 'fs.statSync', true)
+  return toNodeStats(stat, identity, undefined, socket)
 }
 
 /** doStat's `lstat`, blocking: the last component is not followed, so a link answers as one. */
 export function doLstatSync (path: PathLike): NodeStats {
-  const { stat, identity, linkTarget } = findStatSync(path, 'lstat', 'fs.lstatSync', false)
-  return toNodeStats(stat, identity, linkTarget)
+  const { stat, identity, linkTarget, socket } = findStatSync(path, 'lstat', 'fs.lstatSync', false)
+  return toNodeStats(stat, identity, linkTarget, socket)
 }
 
 /** doUtimes, blocking: the same checks and the same table of times (times.ts). */
@@ -231,14 +234,15 @@ export function doReaddirSync (path: PathLike, options: ReaddirOptions | string 
       const kind = rootStatOfName === undefined ? kindOf(at) : undefined
       // What a stat of this listing or an earlier call has already answered is taken; any other entry is asked when it is looked at.
       const entry = rootStatOfName !== undefined
-        ? direntOf(name, parentPath, rootStatOfName, linkTargetOfSync(keyOf(at), rootStatOfName) !== undefined)
+        ? direntOf(name, parentPath, rootStatOfName, linkTargetOfSync(keyOf(at), rootStatOfName) !== undefined, isSocketEntrySync(at, rootStatOfName))
         : kind !== undefined
           ? direntOf(name, parentPath, { size: 0, isFile: kind === 'file', isDirectory: kind === 'dir', mtimeMs: 0 })
           : lazyDirent(name, parentPath, () => {
             const stat = entryStatSync(() => fs.stat(at), { syscall: 'lstat', path: join(parentPath, name) })
             const link = stat !== undefined && linkTargetOfSync(keyOf(at), stat) !== undefined
-            if (!link) rememberStat(at, stat)
-            return { stat, link }
+            const socket = stat !== undefined && isSocketEntrySync(at, stat)
+            if (!link && !socket) rememberStat(at, stat)
+            return { stat, link, socket }
           })
       return direntNamed(entry, nameIn(name, encodingOf(options)), parentPath)
     })

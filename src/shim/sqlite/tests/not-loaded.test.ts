@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DatabaseSync, StatementSync, constants, backup } from '../index.js'
+import { DatabaseSync, Session, StatementSync, constants, backup } from '../index.js'
 import * as namespace from '../index.js'
 
 describe('before the engine has loaded', () => {
@@ -11,13 +11,15 @@ describe('before the engine has loaded', () => {
 })
 
 describe('the module\'s members', () => {
-  it('the default export is the module and refuses an unbuilt member when called', async () => {
+  it('the default export is the module, and a call with a bad argument is refused as Node refuses it', async () => {
     const { default: sqlite } = await import('../index.js')
     expect(sqlite.DatabaseSync).toBe(DatabaseSync)
     expect(sqlite.StatementSync).toBe(StatementSync)
     expect(sqlite.constants).toBe(constants)
-    expect(() => backup()).toThrow(expect.objectContaining({ name: 'OrivonShimError', reason: 'not-built' }))
-    expect(() => (sqlite as unknown as { Session: () => void }).Session()).toThrow(expect.objectContaining({ name: 'OrivonShimError' }))
+    expect(sqlite.Session).toBe(Session)
+    expect(sqlite.backup).toBe(backup)
+    expect(() => (backup as () => unknown)()).toThrow(expect.objectContaining({ name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE', message: 'The "sourceDb" argument must be an object.' }))
+    expect(() => new (sqlite.Session as new () => unknown)()).toThrow(expect.objectContaining({ code: 'ERR_ILLEGAL_CONSTRUCTOR', message: 'Illegal constructor' }))
   })
 
   it('the namespace, which a bundled require() reads, names every member Node has', () => {

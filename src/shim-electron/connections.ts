@@ -1,8 +1,9 @@
-// The connections the shim's client holds open in one session, which `session.closeAllConnections` closes.
+// The requests the shim's client has in flight in one session, which `session.closeAllConnections` closes.
 //
-// The client opens one connection per request (`client-fetch.ts`) and notes it here from the moment it is asked for
+// Each request of the client (`client-fetch.ts`) is noted here from the moment it is asked for
 // until it is closed, its answer read whole or not. Closing them all fails each request still in flight as Chromium
-// fails one whose connection the session closed (`net::ERR_ABORTED`), before or while its answer comes.
+// fails one whose connection the session closed (`net::ERR_ABORTED`), before or while its answer comes. A connection the
+// agent keeps idle after an answer is its own to close.
 
 export interface Connections {
   /** Notes a connection that `close` closes, and answers what to call once it is closed. */

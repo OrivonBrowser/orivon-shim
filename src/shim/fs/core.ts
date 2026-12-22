@@ -20,9 +20,11 @@
 // picked (shim-electron/picked-paths.ts) is answered first, by the pick's own handle (fs/picked.ts), and
 // never reaches orivon.fs either.
 
+import '../child-signals-install.js'
 import { noteLarge, PAGE_CAP } from './sync-agent.js'
 import { getOrivon } from '../orivon-global.js'
 import { direntNamed, direntOf, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
+import { descriptorPath } from './std-descriptors.js'
 import { checkTimes, dropTimesUnder, keepTimes, moveTimes } from './times.js'
 import { creationMode, keepNewMode } from './modes.js'
 import { flushRecords, loadRecord, loadRecords, setRecord } from './records.js'
@@ -48,6 +50,7 @@ import {
   announceLink, dropLink, dropLinksUnder, entryAt, flushTable, forgetMissing, hasEntry, keyOf, linkTargetOf, makeLink, meetsNewLink, moveLinks,
   sameFile, touchesLinks
 } from './links.js'
+import { isSocketEntry } from './socket-entries.js'
 import { decode, encode, encodingOf } from '../encoding.js'
 import { toBytesJoined } from '../stream-bytes.js'
 import { outOfRangeError } from '../arg-errors.js'
@@ -121,6 +124,7 @@ export function openedHandle (target: number | NodeFileHandle, syscall: string):
  */
 export async function doReadFile (path: PathLike | number | NodeFileHandle, encoding: string | null | undefined, extras: ReadFileExtras = {}): Promise<Uint8Array | string> {
   const { signal } = extras
+  path = descriptorPath(path) ?? path
   if (typeof path === 'number' || path instanceof NodeFileHandle) {
     if (signal?.aborted === true) throw abortError(signal)
     return decodeFile(await readToEnd(openedHandle(path, 'read'), signal), encoding)
@@ -405,8 +409,10 @@ export async function doReaddir (path: PathLike, options: ReaddirOptions | strin
     return await listing.each(names, async (name) => {
       const stat = await statOf(name)
       const link = await isLink(name, stat)
-      if (picked === undefined && ancestor === undefined && !link) rememberStat(join(confined, name), stat)
-      return direntNamed(direntOf(name, parentPath, stat, link), nameIn(name, encodingOf(options)), parentPath)
+      const ofTheApp = picked === undefined && ancestor === undefined
+      const socket = stat !== undefined && ofTheApp && await isSocketEntry(join(confined, name), stat)
+      if (ofTheApp && !link && !socket) rememberStat(join(confined, name), stat)
+      return direntNamed(direntOf(name, parentPath, stat, link, socket), nameIn(name, encodingOf(options)), parentPath)
     })
   }
   return names.map((name) => nameIn(name, encodingOf(options)))
@@ -417,6 +423,8 @@ export interface Found {
   readonly stat: FileStat
   readonly identity: string
   readonly linkTarget?: string | undefined
+  /** A local server's socket entry (socket-entries.ts). */
+  readonly socket?: boolean
 }
 
 /** `lstat`'s answer for `confined`: a name of a hard link answers its data file, and a symbolic link with two names answers as the link, counted with the other. */
@@ -445,7 +453,8 @@ export async function findStat (path: PathLike, syscall: string, follows: boolea
   await loadRecord(keyOf(confined))
   if (!follows) {
     markRoot(confined)
-    return await nameStat(confined, stat, await linkTargetOf(keyOf(confined), stat), statAt)
+    const socket = await isSocketEntry(confined, stat)
+    return { ...await nameStat(confined, stat, await linkTargetOf(keyOf(confined), stat), statAt), socket }
   }
   if (await meetsNewLink(keyOf(confined), stat)) {
     // The empty file is a link another realm made: follow it now that the table names it.
@@ -455,8 +464,9 @@ export async function findStat (path: PathLike, syscall: string, follows: boolea
     await loadRecord(keyOf(confined))
   }
   markRoot(confined)
-  rememberStat(confined, stat)
-  return { stat, identity: confined }
+  const socket = await isSocketEntry(confined, stat)
+  if (!socket) rememberStat(confined, stat)
+  return { stat, identity: confined, socket }
 }
 
 /**
@@ -464,8 +474,8 @@ export async function findStat (path: PathLike, syscall: string, follows: boolea
  * component alone: a link answers as one (`isSymbolicLink()`, its target's length as the size), any other entry as `stat` does.
  */
 export async function doStat (path: PathLike, syscall: 'stat' | 'lstat' = 'stat'): Promise<NodeStats> {
-  const { stat, identity, linkTarget } = await findStat(path, syscall, syscall === 'stat')
-  return toNodeStats(stat, identity, linkTarget)
+  const { stat, identity, linkTarget, socket } = await findStat(path, syscall, syscall === 'stat')
+  return toNodeStats(stat, identity, linkTarget, socket)
 }
 
 /**

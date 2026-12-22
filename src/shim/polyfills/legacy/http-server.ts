@@ -10,6 +10,7 @@ import { Server, _connectionListener } from '../../http/server.js'
 import { ServerResponse } from '../../http/server-response.js'
 import { kIncomingMessage, kServerResponse } from '../../http/server-symbols.js'
 import { STATUS_CODES } from '../../http/status-codes.js'
+import { REFUSED_NAMES } from '../../refused-names.generated.js'
 import { refusingProxy } from '../../unimplemented.js'
 import { otherHttpServerMember } from './refusals.js'
 
@@ -182,4 +183,4 @@ export * from './generated/http-server.js'
 
 export default refusingProxy({
   STATUS_CODES, Server, ServerResponse, _connectionListener, setupConnectionsTracking, storeHTTPOptions, kServerResponse, httpServerPreClose, kConnectionsCheckingInterval
-}, otherHttpServerMember)
+}, otherHttpServerMember, REFUSED_NAMES._http_server ?? [])

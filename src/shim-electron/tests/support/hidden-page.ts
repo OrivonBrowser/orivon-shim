@@ -93,9 +93,14 @@ export function frameOf (tab: HeldPage, id: number, mark: string = FRAME_MARK): 
  */
 export async function loadFrame (site: Site, tab: HeldPage, id: number, html: string, mark: string = FRAME_MARK): Promise<HeldPage> {
   await until(`the frame of window ${String(id)}`, () => frameOf(tab, id, mark) !== null)
-  const element = frameOf(tab, id, mark)
+  const element = frameOf(tab, id, mark) as Element
+  return await joinFrame(site, tab, element, element.getAttribute('src') ?? '', html)
+}
+
+/** A document of the frame `element`, at `url`, as a browser gives it one: the first of the frame, or one after a navigation. */
+export async function joinFrame (site: Site, tab: HeldPage, element: Element, url: string, html: string): Promise<HeldPage> {
   const files = { ...site.files, [site.config.runtime]: runtimeScript(site) }
-  const frame = await openPage({ html, files, url: element?.getAttribute('src') ?? '', log: site.log })
+  const frame = await openPage({ html, files, url, log: site.log })
   site.pages.push(frame)
   const frameView = frame.view
   Object.defineProperty(frameView, 'parent', { configurable: true, value: tab.global })

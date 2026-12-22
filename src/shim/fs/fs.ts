@@ -123,6 +123,7 @@ import {
 import { abortError, getOptions, isDescriptor, mkdirOptions, removalOptions, validateFunction } from './arguments.js'
 import { openRequest } from './flags.js'
 import { syncFsHasOpen } from './sync-orivon.js'
+import { descriptorPath } from './std-descriptors.js'
 import { prepareWriteFile, readDescriptorSync, readFlaggedSync, writeDescriptorSync, writeFilePrepared, writePathSync } from './write-file.js'
 import { copyFileMode, validatedPath } from './copy-arguments.js'
 import { doCp, type CpOptions } from './cp.js'
@@ -178,6 +179,7 @@ import { pathText, toLinkedConfinedPath, type PathLike, throughNewLinksSync } fr
 import { isRootPath, rootIsDirectoryError } from './root.js'
 import { readdirRecursiveCallback, readdirRecursiveSync, wantsRecursive } from './readdir-recursive.js'
 import { guardedSync, readWholeSync, retriedSync } from './sync-orivon.js'
+import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 import { otherFsMember } from './unsupported.js'
 import { toNodeError } from '../node-errors.js'
@@ -305,7 +307,9 @@ export function readFile (path: PathLike | number, ...args: readonly unknown[]):
 }
 
 export function readFileSync (path: PathLike | number, options?: ReadFileOptions | string | null): Uint8Array | string {
-  if (typeof path === 'number') return decodeFile(readDescriptorSync(path), encodingOf(options))
+  const descriptor = typeof path === 'number' ? path : descriptorPath(path)
+  if (descriptor !== undefined) return decodeFile(readDescriptorSync(descriptor), encodingOf(options))
+  path = path as PathLike
   const flag = typeof options === 'object' && options !== null ? options.flag : undefined
   if (flag !== undefined && flag !== 'r' && syncFsHasOpen()) return decodeFile(readFlaggedSync(path, flag), encodingOf(options))
   // Still the one call with no async core to share: ADR-0016's synchronous
@@ -831,7 +835,7 @@ const fsMembers = refusingProxy({
   writeSync,
   writev,
   writevSync
-}, otherFsMember)
+}, otherFsMember, REFUSED_NAMES.fs ?? [])
 
 // A `Utf8Stream` calls the members of `fs` as they are when it is made, those of a branch that adds one included.
 useFsMembers(() => fsMembers as unknown as Partial<Utf8StreamMembers>)

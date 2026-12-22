@@ -125,12 +125,45 @@ describe('the members of the console module', () => {
     const real = (nodeConsole as unknown as { context: (name: string) => unknown }).context('name') as Record<string, unknown>
     expect(Object.keys(made)).toEqual(Object.keys(real))
     expect(Object.keys(made)).toHaveLength(22)
-    expect(Object.getPrototypeOf(made)).toBe(Object.prototype)
-    for (const key of Object.keys(real)) expect((made[key] as unknown as { name: string }).name).toBe((real[key] as { name: string }).name)
+    // V8's context has a prototype of its own, empty, over `Object.prototype`.
+    expect(Object.getPrototypeOf(real)).not.toBe(Object.prototype)
+    expect(Object.getPrototypeOf(made)).not.toBe(Object.prototype)
+    expect(Object.getPrototypeOf(Object.getPrototypeOf(made))).toBe(Object.prototype)
+    for (const key of Object.keys(real)) expect([key, (made[key] as unknown as { name: string, length: number }).name, (made[key] as unknown as { length: number }).length]).toEqual([key, (real[key] as { name: string }).name, (real[key] as { length: number }).length])
     made.log('a', 1)
     made.dirXml('x')
     made.timeStamp('s')
     expect(seen).toEqual([['log', 'a', 1], ['dirxml', 'x'], ['timeStamp', 's']])
+  })
+
+  it('makes that context as V8 makes one: an own empty prototype, and members that are methods of length 1 with no prototype, spelled `dirXml`', () => {
+    vi.stubGlobal('console', {})
+    const made = consoleNamespace.context('name') as Record<string, unknown>
+    const real = (nodeConsole as unknown as { context: (name: string) => Record<string, unknown> }).context('name')
+    const shapeOf = (context: Record<string, unknown>): unknown => {
+      const proto = Object.getPrototypeOf(context) as object
+      return [
+        Reflect.ownKeys(context), Reflect.ownKeys(proto), Object.getPrototypeOf(proto) === Object.prototype, proto === Object.prototype, Object.isExtensible(context),
+        Reflect.ownKeys(context).map((key) => {
+          const method = context[key as string] as Function
+          const descriptor = Object.getOwnPropertyDescriptor(context, key)!
+          return [key, method.name, method.length, Object.prototype.hasOwnProperty.call(method, 'prototype'), descriptor.writable, descriptor.enumerable, descriptor.configurable]
+        })
+      ]
+    }
+    expect(shapeOf(made)).toEqual(shapeOf(real))
+    expect(Reflect.ownKeys(made)).toEqual(CONTEXT_MEMBER_NAMES)
+    expect('dirxml' in made).toBe(false)
+  })
+
+  it('forwards every argument a member of that context is given, and none when it is given none', () => {
+    const seen: unknown[][] = []
+    vi.stubGlobal('console', { log: (...args: unknown[]) => { seen.push(args) }, dirxml: (...args: unknown[]) => { seen.push(['dirxml', ...args]) } })
+    const made = consoleNamespace.context('name') as Record<string, (...args: unknown[]) => unknown>
+    made.log!()
+    made.log!('a', 'b', 'c')
+    made.dirXml!(1, 2)
+    expect(seen).toEqual([[], ['a', 'b', 'c'], ['dirxml', 1, 2]])
   })
 
   it('answers a page console\'s own context as it is, and that context has Node\'s 22 members in Node\'s order, each of Node\'s name and length, as Chromium\'s does', () => {

@@ -67,7 +67,7 @@ describe('a row of a member no file built', () => {
   })
 
   it('an object that refuses unknown members itself keeps a refusal that gives a reason of its own, and takes the row\'s where it only says nobody considered the member', () => {
-    const own = refusingProxy({}, (member) => member === 'openPath' ? refuse('tools.openPath', 'ambient-fs', 'tools.openPath reaches a host path') : notConsidered(`tools.${member}`))
+    const own = refusingProxy({}, (member) => member === 'openPath' ? refuse('tools.openPath', 'ambient-fs', 'tools.openPath reaches a host path') : notConsidered(`tools.${member}`), ['openPath', 'open'])
     const electron = compose([() => ({ tools: own })], [row('tools.openPath', 'throws'), row('tools.open', 'throws'), row('tools.load', 'rejects')])
     expect(thrown(() => electron.tools.openPath())).toMatchObject({ reason: 'ambient-fs', api: 'tools.openPath' })
     expect(thrown(() => electron.tools.open())).toMatchObject({ reason: 'desktop-shell', api: 'tools.open' })
@@ -131,10 +131,10 @@ describe('where a row\'s member is installed', () => {
 })
 
 describe('an export no file builds and a row names a member of', () => {
-  it('is made from its rows: the named members do as their rows say, any other throws by name', () => {
+  it('is made from its rows: the named members do as their rows say, a name Electron does not have is undefined', () => {
     const electron = compose([], [row('crashReporter.start', 'inert'), row('crashReporter.getUploadedReports', 'inert', { returns: [] })])
     expect([electron.crashReporter.start({ submitURL: 'https://example.com' }), electron.crashReporter.getUploadedReports()]).toEqual([undefined, []])
-    expect(thrown(() => electron.crashReporter.somethingElse())).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'crashReporter.somethingElse' })
+    expect(electron.crashReporter.somethingElse).toBeUndefined()
   })
 
   it('is an emitter when a row names its `on`: a listener for any event is kept, and none is ever called', () => {

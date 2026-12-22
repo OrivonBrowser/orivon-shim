@@ -525,15 +525,11 @@ describe('fs.open / fs.promises.open', () => {
     expect(openCalls).toEqual([{ path: 'piece-0', flags: 'r+' }])
   })
 
-  // Every member Node has is built or refuses by name; `unbuiltMember` is a name Node has none of, which stands in
-  // here for a member no one has built.
-  it('fs.promises\'s other members are named, not silently absent (A135) -- reading one is safe (A169), only calling it refuses', async () => {
+  // Every member Node has is built; a name Node has none of reads as on Node's module.
+  it('a name Node\'s fs.promises lacks is undefined, not a stand-in', async () => {
     installFakeOrivon()
     const fs = await import('../fs.js')
-    const { OrivonShimError } = await import('../../errors.js')
-    const promisesRec = fs.promises as unknown as Record<string, () => unknown>
-    expect(() => promisesRec.unbuiltMember).not.toThrow()
-    expect(() => promisesRec.unbuiltMember!()).toThrow(OrivonShimError)
+    expect((fs.promises as unknown as Record<string, unknown>).unbuiltMember).toBeUndefined()
   })
 })
 
@@ -586,22 +582,17 @@ describe('mkdir / readdir / stat / rm / rename', () => {
   })
 })
 
-// A135: every fs member this module does not build used to be silently
-// absent -- `fs.link` read off the default export (a bundled CJS
-// `require('fs')`'s own shape) threw a bare "link is not a function".
-describe('fs\'s other members -- named refusal instead of absence (A135), reading one is safe (A169)', () => {
-  it('reading an unbuilt member does not throw; calling it names it, reason unimplemented -- nothing has decided whether this will be built', async () => {
+// A library that walks `fs` asks names Node has none of (`fs._stat`); a function there would be called.
+describe('a name Node\'s fs lacks reads as on Node\'s', () => {
+  it('is undefined, is not `in`, and is not a key', async () => {
     installFakeOrivon()
-    const fs = (await import('../fs.js')).default as unknown as Record<string, () => unknown>
-    expect(() => fs.unbuiltMember).not.toThrow()
-    expect(() => fs.unbuiltMember!()).toThrow(/fs\.unbuiltMember/)
-    try {
-      fs.unbuiltMember!()
-    } catch (error) {
-      const { OrivonShimError } = await import('../../errors.js')
-      expect(error).toBeInstanceOf(OrivonShimError)
-      expect((error as InstanceType<typeof OrivonShimError>).reason).toBe('unimplemented')
+    const fs = (await import('../fs.js')).default as unknown as Record<string, unknown>
+    for (const name of ['unbuiltMember', '_stat']) {
+      expect(fs[name]).toBeUndefined()
+      expect(name in fs).toBe(false)
+      expect(Object.keys(fs)).not.toContain(name)
     }
+    expect('link' in fs).toBe(true)
   })
 
   // The chown family is built (fs/ownership.ts, fs/tests/ownership.test.ts): no POSIX owner exists to set, so each
@@ -623,17 +614,6 @@ describe('fs\'s other members -- named refusal instead of absence (A135), readin
   // fs/tests/streams.test.ts) -- see this file's own default export for why
   // they no longer route through otherFsMember.
 
-  // A169's actual point: a library that merely probes an unbuilt member --
-  // `typeof`, optional chaining, destructuring -- must never crash at
-  // import just because it checked before calling.
-  it('typeof, optional chaining and destructuring over an unbuilt member never throw', async () => {
-    installFakeOrivon()
-    const fs = (await import('../fs.js')).default as unknown as Record<string, unknown>
-    expect(typeof fs.unbuiltMember).toBe('function')
-    expect(() => fs.unbuiltMember ?? undefined).not.toThrow()
-    expect(() => { const { unbuiltMember } = fs as { unbuiltMember?: unknown }; return unbuiltMember }).not.toThrow()
-  })
-
   it('still serves every real, already-built member unchanged through the same default export', async () => {
     installFakeOrivon()
     const fs = await import('../fs.js')
@@ -641,12 +621,4 @@ describe('fs\'s other members -- named refusal instead of absence (A135), readin
     expect(typeof fs.default.open).toBe('function')
     expect(typeof fs.default.statSync).toBe('function')
   })
-
-  it('lets `in` report an unbuilt member as truthfully absent', async () => {
-    installFakeOrivon()
-    const fs = (await import('../fs.js')).default as unknown as Record<string, unknown>
-    expect('unbuiltMember' in fs).toBe(false)
-    expect('link' in fs).toBe(true)
-  })
-
 })

@@ -2,6 +2,68 @@
   "electron": "44.9.3",
   "platform": "linux",
   "facts": {
+    "contents-events": {
+      "load": [
+        [
+          "did-start-loading"
+        ],
+        [
+          "did-start-navigation",
+          "<address>",
+          false
+        ],
+        [
+          "did-frame-navigate",
+          "<address>",
+          "OK"
+        ],
+        [
+          "did-navigate",
+          "<address>",
+          200
+        ],
+        [
+          "page-title-updated",
+          "first",
+          true
+        ],
+        [
+          "dom-ready"
+        ],
+        [
+          "did-finish-load"
+        ],
+        [
+          "did-stop-loading"
+        ]
+      ],
+      "inPage": [
+        "did-start-loading",
+        "did-start-navigation",
+        "did-navigate-in-page",
+        "did-stop-loading"
+      ],
+      "console": [
+        [
+          "warning",
+          2,
+          "%cElectron Security Warning (Insecure Content-Security-Policy) font-weight: bold; This renderer process has either no Content Security\n  Policy set or a policy with \"unsafe-eval\" enabled. This exposes users of\n  this app to unnecessary security risks.\n\nFor more information and help, consult\nhttps://electronjs.org/docs/tutorial/security.\nThis warning will not show up\nonce the app is packaged."
+        ],
+        [
+          "warning",
+          2,
+          "w 2"
+        ]
+      ],
+      "entry": {
+        "keys": [
+          "pageState",
+          "title",
+          "url"
+        ],
+        "title": "first"
+      }
+    },
     "linux-names": {
       "types": {
         "clipboard.readHTML": "undefined",
@@ -87,6 +149,3965 @@
       ],
       "pasteDenied": false,
       "pasteAllowed": false
+    },
+    "menu-bar": {
+      "windows": {
+        "plain": {
+          "content": 572,
+          "size": 600,
+          "visible": true,
+          "auto": false
+        },
+        "frameless": {
+          "content": 600,
+          "size": 600,
+          "visible": false,
+          "auto": false
+        },
+        "hiddenTitle": {
+          "content": 600,
+          "size": 600,
+          "visible": false,
+          "auto": false
+        },
+        "autoHide": {
+          "content": 600,
+          "size": 600,
+          "visible": false,
+          "auto": true
+        }
+      },
+      "roleClicks": [
+        "help"
+      ],
+      "radioAfterTwoClicks": true,
+      "radioSetFalse": true
+    },
+    "menu-keys": {
+      "order": [
+        "before-input-event",
+        "page k",
+        "Ctrl+K"
+      ],
+      "pagePrevented": "-   \"plain text\" sel 0",
+      "pageStopped": "Ctrl+K   \"plain text\" sel 0",
+      "beforeInputPrevented": "-   \"plain text\" sel 0",
+      "editable": {
+        "Delete": "-   \"helo\" sel 0",
+        "Backspace": "-   \"hllo\" sel 0",
+        "A": "A   \"heallo\" sel 0",
+        "Left": "-   \"hello\" sel 0",
+        "Ctrl+A": "-   \"hello\" sel 5",
+        "Ctrl+K": "Ctrl+K   \"hello\" sel 0",
+        "Enter": "Enter   \"hello\" sel 0",
+        "Tab": "-   \"hello\" focus moved sel 0"
+      },
+      "field": {
+        "i Enter": "Enter   \"hello\" sel 0",
+        "i Tab": "-   \"hello\" focus moved sel 0",
+        "i Shift+Tab": "-   \"hello\" focus moved sel 0",
+        "i Shift+Left": "-   \"hello\" sel 1",
+        "i Ctrl+Delete": "-   \"he\" sel 0",
+        "i PageDown": "PageDown   \"hello\" sel 0",
+        "i Ctrl+Y": "Ctrl+Y   \"hello\" sel 0",
+        "i Ctrl+V": "-   \"hello\" sel 0",
+        "i Shift+Insert": "-   \"hello\" sel 0",
+        "i F2": "-   \"hello\" sel 0",
+        "i F3": "-   \"hello\" sel 5",
+        "i F4": "-   \"\" sel 0",
+        "i F9": "F10   \"hello\" sel 0",
+        "t Enter": "Enter   \"he\\nllo\" sel 0",
+        "t Tab": "-   \"hello\" focus moved sel 0",
+        "t Shift+Tab": "-   \"hello\" focus moved sel 0",
+        "t Shift+Left": "-   \"hello\" sel 1",
+        "t Ctrl+Delete": "-   \"he\" sel 0",
+        "t PageDown": "-   \"hello\" sel 0",
+        "t Ctrl+Y": "Ctrl+Y   \"hello\" sel 0",
+        "t Ctrl+V": "-   \"hello\" sel 0",
+        "t Shift+Insert": "-   \"hello\" sel 0",
+        "t F2": "-   \"hello\" sel 0",
+        "t F3": "-   \"hello\" sel 5",
+        "t F4": "-   \"\" sel 0",
+        "t F9": "F10   \"hello\" sel 0"
+      },
+      "plain": {
+        "Ctrl+Z": "Ctrl+Z",
+        "Ctrl+Y": "Ctrl+Y",
+        "Ctrl+V": "-",
+        "Shift+Tab": "-",
+        "Shift+Left": "Shift+Left",
+        "PageDown": "PageDown",
+        "Shift+Insert": "-",
+        "F2": "-",
+        "F3": "-",
+        "Enter": "Enter"
+      },
+      "visible": {
+        "autoHideAtCreation": [
+          false,
+          true
+        ],
+        "autoHideThenShown": [
+          true,
+          true
+        ],
+        "autoHideThenHidden": [
+          false,
+          true
+        ],
+        "hiddenThenAutoHideOff": [
+          false,
+          false
+        ],
+        "autoHideOff": [
+          false,
+          false
+        ],
+        "autoHideOnWhileShown": [
+          false,
+          true
+        ],
+        "setMenuNull": [
+          false,
+          true
+        ],
+        "noApplicationMenu": [
+          false,
+          false
+        ]
+      }
+    },
+    "menu-template": {
+      "orders": {
+        "before": [
+          "3",
+          "1",
+          "2"
+        ],
+        "after": [
+          "3",
+          "1",
+          "2"
+        ],
+        "groups": [
+          "3",
+          "4",
+          "-",
+          "1",
+          "-",
+          "2"
+        ],
+        "groupsAfter": [
+          "2",
+          "-",
+          "1",
+          "-",
+          "3"
+        ],
+        "merged": [
+          "1",
+          "2",
+          "-",
+          "3"
+        ],
+        "cycle": [
+          "2",
+          "1"
+        ],
+        "separators": [
+          "a",
+          "-",
+          "b"
+        ],
+        "hidden": [
+          "a",
+          "-",
+          "h",
+          "-",
+          "b"
+        ],
+        "submenu": [
+          [
+            "s",
+            [
+              "1",
+              "2"
+            ]
+          ]
+        ]
+      },
+      "throws": {
+        "setApplicationMenu": "TypeError: Invalid menu",
+        "popup": "TypeError: Options must be an object",
+        "insertPast": "RangeError: Position 5 cannot be greater than the total MenuItem count",
+        "insertBefore": "RangeError: Position -1 cannot be less than 0",
+        "noLabel": "TypeError: Invalid template for MenuItem: must have at least one of label, role or type"
+      }
+    },
+    "menus": {
+      "defaultMenu": [
+        {
+          "label": "File",
+          "type": "submenu",
+          "role": "filemenu",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": [
+            {
+              "label": "Quit",
+              "type": "normal",
+              "role": "quit",
+              "accelerator": "CommandOrControl+Q",
+              "roleAccelerator": "CommandOrControl+Q",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            }
+          ]
+        },
+        {
+          "label": "Edit",
+          "type": "submenu",
+          "role": "editmenu",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": [
+            {
+              "label": "Undo",
+              "type": "normal",
+              "role": "undo",
+              "accelerator": "CommandOrControl+Z",
+              "roleAccelerator": "CommandOrControl+Z",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Redo",
+              "type": "normal",
+              "role": "redo",
+              "accelerator": "Shift+CommandOrControl+Z",
+              "roleAccelerator": "Shift+CommandOrControl+Z",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Cut",
+              "type": "normal",
+              "role": "cut",
+              "accelerator": "CommandOrControl+X",
+              "roleAccelerator": "CommandOrControl+X",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Copy",
+              "type": "normal",
+              "role": "copy",
+              "accelerator": "CommandOrControl+C",
+              "roleAccelerator": "CommandOrControl+C",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Paste",
+              "type": "normal",
+              "role": "paste",
+              "accelerator": "CommandOrControl+V",
+              "roleAccelerator": "CommandOrControl+V",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Delete",
+              "type": "normal",
+              "role": "delete",
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Select All",
+              "type": "normal",
+              "role": "selectall",
+              "accelerator": "CommandOrControl+A",
+              "roleAccelerator": "CommandOrControl+A",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            }
+          ]
+        },
+        {
+          "label": "View",
+          "type": "submenu",
+          "role": "viewmenu",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": [
+            {
+              "label": "Reload",
+              "type": "normal",
+              "role": "reload",
+              "accelerator": "CmdOrCtrl+R",
+              "roleAccelerator": "CmdOrCtrl+R",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Force Reload",
+              "type": "normal",
+              "role": "forcereload",
+              "accelerator": "Shift+CmdOrCtrl+R",
+              "roleAccelerator": "Shift+CmdOrCtrl+R",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Toggle Developer Tools",
+              "type": "normal",
+              "role": "toggledevtools",
+              "accelerator": "Ctrl+Shift+I",
+              "roleAccelerator": "Ctrl+Shift+I",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Actual Size",
+              "type": "normal",
+              "role": "resetzoom",
+              "accelerator": "CommandOrControl+0",
+              "roleAccelerator": "CommandOrControl+0",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Zoom In",
+              "type": "normal",
+              "role": "zoomin",
+              "accelerator": "CommandOrControl+Plus",
+              "roleAccelerator": "CommandOrControl+Plus",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Zoom Out",
+              "type": "normal",
+              "role": "zoomout",
+              "accelerator": "CommandOrControl+-",
+              "roleAccelerator": "CommandOrControl+-",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Toggle Full Screen",
+              "type": "normal",
+              "role": "togglefullscreen",
+              "accelerator": "F11",
+              "roleAccelerator": "F11",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            }
+          ]
+        },
+        {
+          "label": "Window",
+          "type": "submenu",
+          "role": "windowmenu",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": [
+            {
+              "label": "Minimize",
+              "type": "normal",
+              "role": "minimize",
+              "accelerator": "CommandOrControl+M",
+              "roleAccelerator": "CommandOrControl+M",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Zoom",
+              "type": "normal",
+              "role": "zoom",
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Close",
+              "type": "normal",
+              "role": "close",
+              "accelerator": "CommandOrControl+W",
+              "roleAccelerator": "CommandOrControl+W",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            }
+          ]
+        }
+      ],
+      "byRole": {
+        "undo": {
+          "label": "Undo",
+          "type": "normal",
+          "role": "undo",
+          "accelerator": "CommandOrControl+Z",
+          "roleAccelerator": "CommandOrControl+Z",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "redo": {
+          "label": "Redo",
+          "type": "normal",
+          "role": "redo",
+          "accelerator": "Shift+CommandOrControl+Z",
+          "roleAccelerator": "Shift+CommandOrControl+Z",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "cut": {
+          "label": "Cut",
+          "type": "normal",
+          "role": "cut",
+          "accelerator": "CommandOrControl+X",
+          "roleAccelerator": "CommandOrControl+X",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "copy": {
+          "label": "Copy",
+          "type": "normal",
+          "role": "copy",
+          "accelerator": "CommandOrControl+C",
+          "roleAccelerator": "CommandOrControl+C",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "paste": {
+          "label": "Paste",
+          "type": "normal",
+          "role": "paste",
+          "accelerator": "CommandOrControl+V",
+          "roleAccelerator": "CommandOrControl+V",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "pasteAndMatchStyle": {
+          "label": "Paste and Match Style",
+          "type": "normal",
+          "role": "pasteandmatchstyle",
+          "accelerator": "Shift+CommandOrControl+V",
+          "roleAccelerator": "Shift+CommandOrControl+V",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "delete": {
+          "label": "Delete",
+          "type": "normal",
+          "role": "delete",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "selectAll": {
+          "label": "Select All",
+          "type": "normal",
+          "role": "selectall",
+          "accelerator": "CommandOrControl+A",
+          "roleAccelerator": "CommandOrControl+A",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "reload": {
+          "label": "Reload",
+          "type": "normal",
+          "role": "reload",
+          "accelerator": "CmdOrCtrl+R",
+          "roleAccelerator": "CmdOrCtrl+R",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "forceReload": {
+          "label": "Force Reload",
+          "type": "normal",
+          "role": "forcereload",
+          "accelerator": "Shift+CmdOrCtrl+R",
+          "roleAccelerator": "Shift+CmdOrCtrl+R",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "toggleDevTools": {
+          "label": "Toggle Developer Tools",
+          "type": "normal",
+          "role": "toggledevtools",
+          "accelerator": "Ctrl+Shift+I",
+          "roleAccelerator": "Ctrl+Shift+I",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "resetZoom": {
+          "label": "Actual Size",
+          "type": "normal",
+          "role": "resetzoom",
+          "accelerator": "CommandOrControl+0",
+          "roleAccelerator": "CommandOrControl+0",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "zoomIn": {
+          "label": "Zoom In",
+          "type": "normal",
+          "role": "zoomin",
+          "accelerator": "CommandOrControl+Plus",
+          "roleAccelerator": "CommandOrControl+Plus",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "zoomOut": {
+          "label": "Zoom Out",
+          "type": "normal",
+          "role": "zoomout",
+          "accelerator": "CommandOrControl+-",
+          "roleAccelerator": "CommandOrControl+-",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "togglefullscreen": {
+          "label": "Toggle Full Screen",
+          "type": "normal",
+          "role": "togglefullscreen",
+          "accelerator": "F11",
+          "roleAccelerator": "F11",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "minimize": {
+          "label": "Minimize",
+          "type": "normal",
+          "role": "minimize",
+          "accelerator": "CommandOrControl+M",
+          "roleAccelerator": "CommandOrControl+M",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "close": {
+          "label": "Close",
+          "type": "normal",
+          "role": "close",
+          "accelerator": "CommandOrControl+W",
+          "roleAccelerator": "CommandOrControl+W",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "quit": {
+          "label": "Quit",
+          "type": "normal",
+          "role": "quit",
+          "accelerator": "CommandOrControl+Q",
+          "roleAccelerator": "CommandOrControl+Q",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "about": {
+          "label": "About",
+          "type": "normal",
+          "role": "about",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "toggleSpellChecker": {
+          "label": "Check Spelling While Typing",
+          "type": "checkbox",
+          "role": "togglespellchecker",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "zoom": {
+          "label": "Zoom",
+          "type": "normal",
+          "role": "zoom",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "front": {
+          "label": "Bring All to Front",
+          "type": "normal",
+          "role": "front",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "hide": {
+          "label": "Hide Electron",
+          "type": "normal",
+          "role": "hide",
+          "accelerator": "Command+H",
+          "roleAccelerator": "Command+H",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "services": {
+          "label": "Services",
+          "type": "normal",
+          "role": "services",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "fileMenu": {
+          "label": "File",
+          "type": "submenu",
+          "role": "filemenu",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": [
+            {
+              "label": "Quit",
+              "type": "normal",
+              "role": "quit",
+              "accelerator": "CommandOrControl+Q",
+              "roleAccelerator": "CommandOrControl+Q",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            }
+          ]
+        },
+        "editMenu": {
+          "label": "Edit",
+          "type": "submenu",
+          "role": "editmenu",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": [
+            {
+              "label": "Undo",
+              "type": "normal",
+              "role": "undo",
+              "accelerator": "CommandOrControl+Z",
+              "roleAccelerator": "CommandOrControl+Z",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Redo",
+              "type": "normal",
+              "role": "redo",
+              "accelerator": "Shift+CommandOrControl+Z",
+              "roleAccelerator": "Shift+CommandOrControl+Z",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Cut",
+              "type": "normal",
+              "role": "cut",
+              "accelerator": "CommandOrControl+X",
+              "roleAccelerator": "CommandOrControl+X",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Copy",
+              "type": "normal",
+              "role": "copy",
+              "accelerator": "CommandOrControl+C",
+              "roleAccelerator": "CommandOrControl+C",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Paste",
+              "type": "normal",
+              "role": "paste",
+              "accelerator": "CommandOrControl+V",
+              "roleAccelerator": "CommandOrControl+V",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Delete",
+              "type": "normal",
+              "role": "delete",
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Select All",
+              "type": "normal",
+              "role": "selectall",
+              "accelerator": "CommandOrControl+A",
+              "roleAccelerator": "CommandOrControl+A",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            }
+          ]
+        },
+        "viewMenu": {
+          "label": "View",
+          "type": "submenu",
+          "role": "viewmenu",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": [
+            {
+              "label": "Reload",
+              "type": "normal",
+              "role": "reload",
+              "accelerator": "CmdOrCtrl+R",
+              "roleAccelerator": "CmdOrCtrl+R",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Force Reload",
+              "type": "normal",
+              "role": "forcereload",
+              "accelerator": "Shift+CmdOrCtrl+R",
+              "roleAccelerator": "Shift+CmdOrCtrl+R",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Toggle Developer Tools",
+              "type": "normal",
+              "role": "toggledevtools",
+              "accelerator": "Ctrl+Shift+I",
+              "roleAccelerator": "Ctrl+Shift+I",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Actual Size",
+              "type": "normal",
+              "role": "resetzoom",
+              "accelerator": "CommandOrControl+0",
+              "roleAccelerator": "CommandOrControl+0",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Zoom In",
+              "type": "normal",
+              "role": "zoomin",
+              "accelerator": "CommandOrControl+Plus",
+              "roleAccelerator": "CommandOrControl+Plus",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Zoom Out",
+              "type": "normal",
+              "role": "zoomout",
+              "accelerator": "CommandOrControl+-",
+              "roleAccelerator": "CommandOrControl+-",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Toggle Full Screen",
+              "type": "normal",
+              "role": "togglefullscreen",
+              "accelerator": "F11",
+              "roleAccelerator": "F11",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            }
+          ]
+        },
+        "windowMenu": {
+          "label": "Window",
+          "type": "submenu",
+          "role": "windowmenu",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": [
+            {
+              "label": "Minimize",
+              "type": "normal",
+              "role": "minimize",
+              "accelerator": "CommandOrControl+M",
+              "roleAccelerator": "CommandOrControl+M",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Zoom",
+              "type": "normal",
+              "role": "zoom",
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Close",
+              "type": "normal",
+              "role": "close",
+              "accelerator": "CommandOrControl+W",
+              "roleAccelerator": "CommandOrControl+W",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            }
+          ]
+        },
+        "appMenu": {
+          "label": "Electron",
+          "type": "submenu",
+          "role": "appmenu",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": [
+            {
+              "label": "About",
+              "type": "normal",
+              "role": "about",
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Services",
+              "type": "normal",
+              "role": "services",
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Hide Electron",
+              "type": "normal",
+              "role": "hide",
+              "accelerator": "Command+H",
+              "roleAccelerator": "Command+H",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Hide Others",
+              "type": "normal",
+              "role": "hideothers",
+              "accelerator": "Command+Alt+H",
+              "roleAccelerator": "Command+Alt+H",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Show All",
+              "type": "normal",
+              "role": "unhide",
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Quit",
+              "type": "normal",
+              "role": "quit",
+              "accelerator": "CommandOrControl+Q",
+              "roleAccelerator": "CommandOrControl+Q",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            }
+          ]
+        },
+        "help": {
+          "label": "Help",
+          "type": "normal",
+          "role": "help",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "window": {
+          "label": "Window",
+          "type": "normal",
+          "role": "window",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "recentDocuments": {
+          "label": "Open Recent",
+          "type": "normal",
+          "role": "recentdocuments",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "shareMenu": {
+          "label": "Share",
+          "type": "submenu",
+          "role": "sharemenu",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": []
+        }
+      },
+      "radios": {
+        "checkedAtFirst": [
+          false,
+          false,
+          false,
+          false,
+          true
+        ],
+        "afterSet": [
+          false,
+          true,
+          false,
+          false,
+          true
+        ]
+      },
+      "clicks": [
+        [
+          true,
+          true,
+          "object",
+          []
+        ]
+      ],
+      "bar": {
+        "before": {
+          "inner": [
+            800,
+            600
+          ],
+          "outer": [
+            800,
+            600
+          ],
+          "visible": true,
+          "auto": false
+        },
+        "withMenu": {
+          "inner": [
+            800,
+            572
+          ],
+          "outer": [
+            800,
+            600
+          ],
+          "visible": true,
+          "auto": false
+        },
+        "hidden": {
+          "inner": [
+            800,
+            600
+          ],
+          "outer": [
+            800,
+            600
+          ],
+          "visible": false,
+          "auto": false
+        },
+        "autoHide": {
+          "inner": [
+            800,
+            572
+          ],
+          "outer": [
+            800,
+            600
+          ],
+          "visible": true,
+          "auto": true
+        }
+      },
+      "popupOrder": [
+        "menu-will-show",
+        "popup returned",
+        "menu-will-close",
+        "callback",
+        "closePopup returned"
+      ]
+    },
+    "clipboard-items": {
+      "text": {
+        "read": "one",
+        "items": [
+          [
+            "text/plain"
+          ]
+        ],
+        "has": true,
+        "hasHtml": false
+      },
+      "rich": {
+        "items": [
+          [
+            "image/png",
+            "text/html",
+            "text/plain"
+          ]
+        ],
+        "text": "two",
+        "html": {
+          "type": "text/html",
+          "text": true
+        },
+        "missing": "rejects Error: The type 'text/rtf' was not found in the ClipboardItem"
+      },
+      "custom": {
+        "items": [
+          [
+            "web application/x-own"
+          ]
+        ],
+        "has": true,
+        "text": ""
+      },
+      "cleared": {
+        "text": "",
+        "items": [
+          []
+        ]
+      },
+      "item": {
+        "types": [
+          "text/plain"
+        ],
+        "got": [
+          "Blob",
+          "text/plain",
+          "x"
+        ],
+        "empty": "rejects TypeError: Failed to construct 'ClipboardItem': at least one MIME type is required.",
+        "number": [
+          "text/plain"
+        ]
+      },
+      "write": {
+        "nothing": "resolves",
+        "notAnItem": "rejects TypeError: clipboard.write expects an array of ClipboardItem",
+        "notAnArray": "rejects TypeError: clipboard.write expects an array of ClipboardItem"
+      },
+      "selection": "function"
+    },
+    "native-image": {
+      "empty": {
+        "isEmpty": true,
+        "size": "0x0",
+        "factors": [],
+        "aspect": 1,
+        "png": 0,
+        "jpeg": 0,
+        "bitmap": 0,
+        "dataURL": "data:image/png;base64,",
+        "resized": "empty",
+        "cropped": "empty"
+      },
+      "pixels": {
+        "bitmap": "0000ffff0064008000000000ffffffff",
+        "factors": [
+          1
+        ],
+        "pngBitmap": "0000ffff0064008000000000ffffffff",
+        "dataURL": "data:image/png;base64,",
+        "fromBitmap": "0a141e80ffffffff",
+        "fromBitmapThroughPng": "0a141e80ffffffff",
+        "grey16": "121212ff808080ff",
+        "grey1": "ffffffff000000ffffffffff",
+        "paletteWithAlpha": "0f0a05803c3228ff",
+        "greyTransparent": "00000000090909ff",
+        "jpegStart": "ffd8ff"
+      },
+      "refused": {
+        "text": "empty",
+        "gif": "empty",
+        "svg": "empty",
+        "noData": "empty",
+        "missingPath": "empty",
+        "rawBuffer": "2x2",
+        "shortBitmap": "invalid buffer size",
+        "bitmapWithoutSize": "width is required",
+        "bufferNotBuffer": "buffer must be a node Buffer"
+      },
+      "path": {
+        "size": "2x2",
+        "factors": [
+          1,
+          2
+        ],
+        "size2": "2x2",
+        "onlySize": "2x2",
+        "onlyFactors": [
+          2
+        ],
+        "relative": "2x2"
+      },
+      "scale": {
+        "size": "2x2",
+        "factors": [
+          2
+        ],
+        "bitmap": 64,
+        "bitmapAt2": 64,
+        "bitmapAt1": 64,
+        "pngSize": "4x4",
+        "pngAt2": "4x4",
+        "addedOnly": {
+          "empty": false,
+          "size": "2x2",
+          "factors": [
+            2
+          ]
+        },
+        "added": {
+          "size": "3x1",
+          "factors": [
+            2,
+            1
+          ],
+          "at2": "2x2"
+        }
+      },
+      "resize": {
+        "width": "4x2",
+        "height": "4x2",
+        "both": "3x3",
+        "none": "8x4",
+        "zero": "0x0",
+        "negative": "0x0",
+        "fraction": "8x4",
+        "oddWidth": "3x2"
+      },
+      "crop": {
+        "inside": "3x2",
+        "over": "2x2",
+        "outside": "empty",
+        "negative": "2x2",
+        "nothing": "empty",
+        "aspect": 2
+      },
+      "exifTurn": "16x8",
+      "template": [
+        false,
+        false,
+        false
+      ],
+      "handle": "answers function",
+      "named": {
+        "type": "function",
+        "empty": true
+      },
+      "menuSymbol": "function",
+      "fileIcon": {
+        "undefined": "32x32",
+        "small": "16x16",
+        "normal": "32x32",
+        "large": "48x48",
+        "missing": "32x32"
+      }
+    },
+    "system": {
+      "basic": {
+        "before": false,
+        "after": true,
+        "backend": "basic_text",
+        "text": {
+          "value": "djEwj2Uq+u5hVZmSb6hBb/wGRg=="
+        },
+        "empty": {
+          "value": ""
+        },
+        "back": {
+          "value": "a secret é"
+        },
+        "notEncrypted": {
+          "threw": "Error while decrypting the ciphertext provided to safeStorage.decryptString. Ciphertext does not appear to be encrypted."
+        },
+        "notBuffer": {
+          "threw": "Expected the first argument of decryptString() to be a buffer"
+        }
+      },
+      "storage": {
+        "before": false,
+        "backend": "gnome_libsecret",
+        "after": false,
+        "plain": {
+          "threw": "Error while encrypting the text provided to safeStorage.encryptString. Encryption is not available."
+        },
+        "empty": {
+          "threw": "Error while encrypting the text provided to safeStorage.encryptString. Encryption is not available."
+        },
+        "notEncrypted": {
+          "threw": "Error while decrypting the ciphertext provided to safeStorage.decryptString. Decryption is not available."
+        },
+        "emptyBytes": {
+          "threw": "Error while decrypting the ciphertext provided to safeStorage.decryptString. Decryption is not available."
+        },
+        "notBuffer": {
+          "threw": "Error while decrypting the ciphertext provided to safeStorage.decryptString. Decryption is not available."
+        }
+      },
+      "openPathMissing": "",
+      "openExternalBad": {},
+      "trashMissing": {
+        "rejected": "Failed to move item to trash"
+      },
+      "renderer": {
+        "main": [
+          "undefined",
+          3,
+          "fact"
+        ],
+        "noArgs": 7,
+        "closure": "threw Error",
+        "usage": [
+          "images",
+          "scripts",
+          "cssStyleSheets",
+          "xslStyleSheets",
+          "fonts",
+          "other"
+        ],
+        "usageEntry": [
+          "count",
+          "size",
+          "liveSize"
+        ],
+        "cleared": "undefined",
+        "provider": "undefined"
+      },
+      "theme": {
+        "system": [
+          "system",
+          false,
+          false
+        ],
+        "updated": 2,
+        "dark": [
+          true,
+          true,
+          1
+        ],
+        "invalid": {
+          "threw": "Error processing argument at index 0, conversion failure from sepia"
+        }
+      },
+      "idle": {
+        "time": "number",
+        "state": "active",
+        "zero": {
+          "threw": "Invalid idle threshold, must be greater than 0"
+        },
+        "battery": "boolean",
+        "thermal": {
+          "value": "unknown"
+        }
+      },
+      "screenPoint": {
+        "x": 3,
+        "y": 4
+      },
+      "gpuBasic": {
+        "rejected": "GPU access not allowed. Reason: GPU access is disabled due to frequent crashes."
+      },
+      "gpuComplete": {
+        "rejected": "GPU access not allowed. Reason: GPU access is disabled due to frequent crashes."
+      },
+      "gpuBad": {
+        "rejected": "Invalid info type. Use 'basic' or 'complete'"
+      }
+    },
+    "requests": {
+      "schemes": {
+        "privilegedAfterReady": {
+          "threw": "protocol.registerSchemesAsPrivileged should be called before app is ready"
+        },
+        "handle": {
+          "returned": null
+        },
+        "handleTwice": {
+          "threw": "Failed to register protocol: app"
+        },
+        "registerTaken": {
+          "returned": false
+        },
+        "registerFresh": {
+          "returned": true
+        },
+        "registerAgain": {
+          "returned": false
+        },
+        "handled": [
+          true,
+          true,
+          false
+        ],
+        "registered": [
+          true,
+          true
+        ],
+        "intercept": {
+          "returned": true
+        },
+        "intercepted": [
+          true,
+          true
+        ],
+        "unintercept": {
+          "returned": true
+        },
+        "uninterceptAgain": {
+          "returned": false
+        },
+        "unhandleUnknown": {
+          "threw": "Failed to unhandle protocol: none"
+        },
+        "unregisterUnknown": {
+          "returned": false
+        },
+        "fetched": {
+          "app": {
+            "status": 200,
+            "type": "text/html",
+            "text": "<p>one"
+          },
+          "str": {
+            "status": 200,
+            "type": "text/plain",
+            "text": "hello"
+          },
+          "err": {
+            "rejected": "net::ERR_FILE_NOT_FOUND"
+          },
+          "status": {
+            "status": 404,
+            "type": null,
+            "text": "no"
+          }
+        },
+        "handlerRequest": {
+          "url": "seen://Host/a?b=1#c",
+          "method": "GET",
+          "referrer": "",
+          "headers": []
+        }
+      },
+      "net": {
+        "plain": {
+          "events": [
+            "finish",
+            "close",
+            "response",
+            "end"
+          ],
+          "status": 200,
+          "headers": {
+            "age": "1",
+            "connection": "keep-alive",
+            "content-type": "text/plain",
+            "date": "date",
+            "keep-alive": "timeout=5",
+            "transfer-encoding": "chunked",
+            "x-a": "1, 2",
+            "set-cookie": [
+              "a=1",
+              "b=2"
+            ]
+          },
+          "data": {
+            "headers": {
+              "host": "127.0.0.1:34857",
+              "connection": "keep-alive",
+              "sec-fetch-site": "same-origin",
+              "sec-fetch-mode": "no-cors",
+              "sec-fetch-dest": "empty",
+              "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.167 Electron/44.9.3 Safari/537.36",
+              "accept-encoding": "gzip, deflate, br, zstd",
+              "accept-language": "en-GB"
+            },
+            "body": "",
+            "method": "GET"
+          }
+        },
+        "post": {
+          "events": [
+            "finish",
+            "close",
+            "response",
+            "end"
+          ],
+          "status": 200,
+          "headers": {
+            "age": "1",
+            "connection": "keep-alive",
+            "content-type": "text/plain",
+            "date": "date",
+            "keep-alive": "timeout=5",
+            "transfer-encoding": "chunked",
+            "x-a": "1, 2",
+            "set-cookie": [
+              "a=1",
+              "b=2"
+            ]
+          },
+          "data": {
+            "headers": {
+              "host": "127.0.0.1:34857",
+              "connection": "keep-alive",
+              "content-length": "6",
+              "x-b": "b",
+              "sec-fetch-site": "none",
+              "sec-fetch-mode": "no-cors",
+              "sec-fetch-dest": "empty",
+              "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.167 Electron/44.9.3 Safari/537.36",
+              "accept-encoding": "gzip, deflate, br, zstd",
+              "accept-language": "en-GB"
+            },
+            "body": "onetwo",
+            "method": "POST"
+          }
+        },
+        "chunked": {
+          "events": [
+            "finish",
+            "close",
+            "response",
+            "end"
+          ],
+          "status": 200,
+          "headers": {
+            "age": "1",
+            "connection": "keep-alive",
+            "content-type": "text/plain",
+            "date": "date",
+            "keep-alive": "timeout=5",
+            "transfer-encoding": "chunked",
+            "x-a": "1, 2",
+            "set-cookie": [
+              "a=1",
+              "b=2"
+            ]
+          },
+          "data": {
+            "headers": {
+              "host": "127.0.0.1:34857",
+              "connection": "keep-alive",
+              "transfer-encoding": "chunked",
+              "sec-fetch-site": "none",
+              "sec-fetch-mode": "no-cors",
+              "sec-fetch-dest": "empty",
+              "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.167 Electron/44.9.3 Safari/537.36",
+              "accept-encoding": "gzip, deflate, br, zstd",
+              "accept-language": "en-GB"
+            },
+            "body": "onetwo",
+            "method": "POST"
+          }
+        },
+        "follow": {
+          "events": [
+            "finish",
+            "close",
+            "redirect 302 GET",
+            "response",
+            "end"
+          ],
+          "status": 200,
+          "headers": {
+            "age": "1",
+            "connection": "keep-alive",
+            "content-type": "text/plain",
+            "date": "date",
+            "keep-alive": "timeout=5",
+            "transfer-encoding": "chunked",
+            "x-a": "1, 2",
+            "set-cookie": [
+              "a=1",
+              "b=2"
+            ]
+          },
+          "data": {
+            "headers": {
+              "host": "127.0.0.1:34857",
+              "connection": "keep-alive",
+              "sec-fetch-site": "same-origin",
+              "sec-fetch-mode": "no-cors",
+              "sec-fetch-dest": "empty",
+              "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.167 Electron/44.9.3 Safari/537.36",
+              "accept-encoding": "gzip, deflate, br, zstd",
+              "accept-language": "en-GB"
+            },
+            "body": "",
+            "method": "GET"
+          }
+        },
+        "error": {
+          "events": [
+            "finish",
+            "close",
+            "error Attempted to redirect, but redirect policy was 'error'"
+          ],
+          "data": ""
+        },
+        "manualNotFollowed": {
+          "events": [
+            "finish",
+            "close",
+            "redirect 302 GET",
+            "error Redirect was cancelled"
+          ],
+          "data": ""
+        },
+        "refused": {
+          "events": [
+            "finish",
+            "close",
+            "error net::ERR_UNSAFE_PORT"
+          ],
+          "data": ""
+        },
+        "aborted": {
+          "events": [
+            "finish",
+            "abort",
+            "close"
+          ],
+          "data": ""
+        },
+        "resolveHost": {
+          "localhost": {
+            "endpoints": [
+              {
+                "address": "::1",
+                "family": "ipv6"
+              },
+              {
+                "address": "127.0.0.1",
+                "family": "ipv4"
+              }
+            ]
+          },
+          "literal": {
+            "endpoints": [
+              {
+                "address": "127.0.0.1",
+                "family": "ipv4"
+              }
+            ]
+          },
+          "missing": {
+            "rejected": "net::ERR_NAME_NOT_RESOLVED"
+          }
+        },
+        "badRequest": {
+          "noUrl": {
+            "returned": {
+              "_events": {},
+              "_writableState": {
+                "highWaterMark": 65536,
+                "length": 0,
+                "corked": 0,
+                "writelen": 0,
+                "bufferedIndex": 0,
+                "pendingcb": 0
+              },
+              "_started": false,
+              "_firstWrite": false,
+              "_aborted": false,
+              "_urlLoaderOptions": {
+                "method": "GET",
+                "url": "http://localhost/",
+                "headers": {},
+                "body": null,
+                "allowNonHttpProtocols": false
+              },
+              "_redirectPolicy": "follow"
+            }
+          },
+          "badProtocol": {
+            "threw": "ClientRequest only supports http: and https: protocols"
+          }
+        }
+      },
+      "elements": {
+        "notFoundImage": "error",
+        "errorImage": "error"
+      }
+    },
+    "session": {
+      "afterClear": {
+        "session": null,
+        "local": null
+      },
+      "blob": {
+        "events": [
+          "updated:progressing"
+        ],
+        "contents": "webContents",
+        "first": {
+          "state": "progressing",
+          "filename": "note.txt",
+          "mime": "text/plain",
+          "total": 5,
+          "received": 0,
+          "disposition": "",
+          "savePath": "",
+          "gesture": false,
+          "url": "blob:",
+          "chain": 1,
+          "paused": false,
+          "canResume": false,
+          "percent": 0
+        },
+        "done": "completed",
+        "last": {
+          "state": "completed",
+          "filename": "note.txt",
+          "mime": "text/plain",
+          "total": 5,
+          "received": 5,
+          "disposition": "",
+          "savePath": "one.txt",
+          "gesture": false,
+          "url": "blob:",
+          "chain": 1,
+          "paused": false,
+          "canResume": false,
+          "percent": 100
+        }
+      },
+      "fromContents": {
+        "events": [
+          "updated:progressing"
+        ],
+        "contents": "webContents",
+        "first": {
+          "state": "progressing",
+          "filename": "download.txt",
+          "mime": "text/plain",
+          "total": 0,
+          "received": 0,
+          "disposition": "",
+          "savePath": "",
+          "gesture": false,
+          "url": "data:",
+          "chain": 1,
+          "paused": false,
+          "canResume": false,
+          "percent": -1
+        },
+        "done": "completed",
+        "last": {
+          "state": "completed",
+          "filename": "download.txt",
+          "mime": "text/plain",
+          "total": 2,
+          "received": 2,
+          "disposition": "",
+          "savePath": "two.txt",
+          "gesture": false,
+          "url": "data:",
+          "chain": 1,
+          "paused": false,
+          "canResume": false,
+          "percent": 100
+        }
+      },
+      "fromSession": {
+        "events": [
+          "updated:progressing"
+        ],
+        "contents": "null",
+        "first": {
+          "state": "progressing",
+          "filename": "download.txt",
+          "mime": "text/plain",
+          "total": 0,
+          "received": 0,
+          "disposition": "",
+          "savePath": "",
+          "gesture": false,
+          "url": "data:",
+          "chain": 1,
+          "paused": false,
+          "canResume": false,
+          "percent": -1
+        },
+        "done": "completed",
+        "last": {
+          "state": "completed",
+          "filename": "download.txt",
+          "mime": "text/plain",
+          "total": 2,
+          "received": 2,
+          "disposition": "",
+          "savePath": "three.txt",
+          "gesture": false,
+          "url": "data:",
+          "chain": 1,
+          "paused": false,
+          "canResume": false,
+          "percent": 100
+        }
+      },
+      "prevented": {
+        "events": [],
+        "contents": "webContents",
+        "first": {
+          "state": "progressing",
+          "filename": "no.txt",
+          "mime": "text/plain",
+          "total": 5,
+          "received": 0,
+          "disposition": "",
+          "savePath": "",
+          "gesture": false,
+          "url": "blob:",
+          "chain": 1,
+          "paused": false,
+          "canResume": false,
+          "percent": 0
+        },
+        "done": "cancelled",
+        "last": {
+          "state": "cancelled",
+          "filename": "no.txt",
+          "mime": "text/plain",
+          "total": 5,
+          "received": 0,
+          "disposition": "",
+          "savePath": "four.txt",
+          "gesture": false,
+          "url": "blob:",
+          "chain": 1,
+          "paused": false,
+          "canResume": false,
+          "percent": 0
+        }
+      },
+      "cancelled": {
+        "events": [],
+        "contents": "webContents",
+        "first": {
+          "state": "progressing",
+          "filename": "c.txt",
+          "mime": "text/plain",
+          "total": 5,
+          "received": 0,
+          "disposition": "",
+          "savePath": "",
+          "gesture": false,
+          "url": "blob:",
+          "chain": 1,
+          "paused": false,
+          "canResume": false,
+          "percent": 0
+        },
+        "done": "cancelled",
+        "last": {
+          "state": "cancelled",
+          "filename": "c.txt",
+          "mime": "text/plain",
+          "total": 5,
+          "received": 0,
+          "disposition": "",
+          "savePath": "five.txt",
+          "gesture": false,
+          "url": "blob:",
+          "chain": 1,
+          "paused": false,
+          "canResume": false,
+          "percent": 0
+        }
+      },
+      "fromPath": {
+        "empty": {
+          "error": "An empty path was specified"
+        },
+        "relative": {
+          "error": "An absolute path was not provided"
+        },
+        "absolute": {
+          "persistent": true,
+          "storagePath": "path"
+        },
+        "same": false,
+        "memory": null
+      },
+      "setProxy": {
+        "empty": {
+          "value": "undefined"
+        },
+        "direct": {
+          "value": "undefined"
+        },
+        "system": {
+          "value": "undefined"
+        }
+      }
+    },
+    "lifecycle": {
+      "windowClosed": [
+        "close",
+        "close() returned",
+        "closed",
+        "window-all-closed"
+      ],
+      "windowDestroyed": [
+        "closed",
+        "window-all-closed",
+        "destroy() returned"
+      ],
+      "appQuit": [
+        "before-quit",
+        "close",
+        "close",
+        "quit() returned",
+        "closed",
+        "closed",
+        "will-quit"
+      ],
+      "quitWithCloseRefused": [
+        "before-quit",
+        "close",
+        "refused"
+      ],
+      "quitRefused": [
+        "before-quit"
+      ],
+      "lock": [
+        false,
+        true,
+        true,
+        true,
+        false
+      ]
+    },
+    "exports-classes": {
+      "shareMenu": "object",
+      "shareMenuPopup": "undefined",
+      "touchBar": "object",
+      "touchBarItems": {
+        "TouchBarButton": "function",
+        "TouchBarColorPicker": "function",
+        "TouchBarGroup": "function",
+        "TouchBarLabel": "function",
+        "TouchBarOtherItemsProxy": "function",
+        "TouchBarPopover": "function",
+        "TouchBarScrubber": "function",
+        "TouchBarSegmentedControl": "function",
+        "TouchBarSlider": "function",
+        "TouchBarSpacer": "function"
+      },
+      "setTouchBar": "undefined",
+      "imageView": "object",
+      "netLogCurrentlyLogging": false,
+      "accent": 0,
+      "accentFormat": false,
+      "systemPreferencesOn": "function",
+      "inAppPurchaseOn": "function",
+      "pushOn": "function",
+      "autoResize": {
+        "none": {
+          "from": [
+            400,
+            300
+          ],
+          "to": [
+            500,
+            360
+          ],
+          "bounds": {
+            "x": 10,
+            "y": 20,
+            "width": 100,
+            "height": 100
+          }
+        },
+        "size": {
+          "from": [
+            400,
+            300
+          ],
+          "to": [
+            500,
+            360
+          ],
+          "bounds": {
+            "x": 10,
+            "y": 20,
+            "width": 200,
+            "height": 160
+          }
+        },
+        "widthOnly": {
+          "from": [
+            400,
+            300
+          ],
+          "to": [
+            500,
+            360
+          ],
+          "bounds": {
+            "x": 10,
+            "y": 20,
+            "width": 200,
+            "height": 100
+          }
+        },
+        "horizontal": {
+          "from": [
+            400,
+            300
+          ],
+          "to": [
+            500,
+            360
+          ],
+          "bounds": {
+            "x": 13,
+            "y": 20,
+            "width": 125,
+            "height": 100
+          }
+        },
+        "vertical": {
+          "from": [
+            400,
+            300
+          ],
+          "to": [
+            500,
+            360
+          ],
+          "bounds": {
+            "x": 10,
+            "y": 24,
+            "width": 100,
+            "height": 120
+          }
+        }
+      }
+    },
+    "exports-names": {
+      "types": {
+        "app": {
+          "configureHostResolver": "function",
+          "configureWebAuthn": "undefined",
+          "getAccessibilitySupportFeatures": "function",
+          "getApplicationInfoForProtocol": "function",
+          "getApplicationNameForProtocol": "function",
+          "getCurrentActivityType": "undefined",
+          "getJumpListSettings": "undefined",
+          "importCertificate": "function",
+          "invalidateCurrentActivity": "undefined",
+          "isActive": "undefined",
+          "isHidden": "undefined",
+          "isInApplicationsFolder": "undefined",
+          "isSecureKeyboardEntryEnabled": "undefined",
+          "moveToApplicationsFolder": "undefined",
+          "resignCurrentActivity": "undefined",
+          "resolveProxy": "function",
+          "setAccessibilitySupportEnabled": "function",
+          "setAccessibilitySupportFeatures": "function",
+          "setActivationPolicy": "undefined",
+          "setClientCertRequestPasswordHandler": "function",
+          "setJumpList": "undefined",
+          "setProxy": "function",
+          "setSecureKeyboardEntryEnabled": "undefined",
+          "setToastActivatorCLSID": "undefined",
+          "setUserActivity": "undefined",
+          "showEmojiPanel": "undefined",
+          "startAccessingSecurityScopedResource": "undefined",
+          "startAppShimServer": "undefined",
+          "stopAppShimServer": "undefined",
+          "updateCurrentActivity": "undefined"
+        },
+        "BrowserWindowStatic": {
+          "fromBrowserView": "function"
+        },
+        "window": {
+          "addBrowserView": "function",
+          "addTabbedWindow": "undefined",
+          "blurWebView": "function",
+          "capturePage": "function",
+          "closeFilePreview": "function",
+          "focusOnWebView": "function",
+          "getAccentColor": "undefined",
+          "getBackgroundColor": "function",
+          "getMediaSourceId": "function",
+          "getNativeWindowHandle": "function",
+          "getRepresentedFilename": "function",
+          "getWindowButtonPosition": "undefined",
+          "hookWindowMessage": "undefined",
+          "invalidateShadow": "undefined",
+          "isHiddenInMissionControl": "undefined",
+          "isNormal": "function",
+          "isSnapped": "undefined",
+          "isWindowMessageHooked": "undefined",
+          "mergeAllWindows": "undefined",
+          "moveTabToNewWindow": "undefined",
+          "previewFile": "function",
+          "removeBrowserView": "function",
+          "selectNextTab": "undefined",
+          "selectPreviousTab": "undefined",
+          "setAccentColor": "undefined",
+          "setBrowserView": "function",
+          "setHiddenInMissionControl": "undefined",
+          "setShape": "function",
+          "setTopBrowserView": "function",
+          "setWindowButtonPosition": "undefined",
+          "showAllTabs": "undefined",
+          "showDefinitionForSelection": "function",
+          "toggleTabBar": "undefined",
+          "unhookAllWindowMessages": "undefined",
+          "unhookWindowMessage": "undefined"
+        },
+        "webContents": {
+          "addWorkSpace": "function",
+          "adjustSelection": "function",
+          "beginFrameSubscription": "function",
+          "capturePage": "function",
+          "centerSelection": "function",
+          "clone": "function",
+          "copyImageAt": "function",
+          "copyVideoFrameAt": "function",
+          "disableDeviceEmulation": "function",
+          "downloadURL": "function",
+          "enableDeviceEmulation": "function",
+          "endFrameSubscription": "function",
+          "executeJavaScriptInIsolatedWorld": "function",
+          "findInPage": "function",
+          "forcefullyCrashRenderer": "function",
+          "getAllSharedWorkers": "function",
+          "getBackgroundThrottling": "function",
+          "getDevToolsTitle": "function",
+          "getFrameRate": "function",
+          "getMediaSourceId": "function",
+          "getOrCreateDevToolsTargetId": "function",
+          "getOSProcessId": "function",
+          "getPrintersAsync": "function",
+          "getProcessId": "function",
+          "getType": "function",
+          "getWebRTCIPHandlingPolicy": "function",
+          "getWebRTCUDPPortRange": "function",
+          "getZoomMode": "function",
+          "insertText": "function",
+          "inspectElement": "function",
+          "inspectServiceWorker": "function",
+          "inspectSharedWorker": "function",
+          "inspectSharedWorkerById": "function",
+          "invalidate": "function",
+          "isCaretBrowsingEnabled": "function",
+          "isPainting": "function",
+          "isWaitingForResponse": "function",
+          "print": "function",
+          "printToPDF": "function",
+          "reloadIgnoringCache": "function",
+          "removeWorkSpace": "function",
+          "replace": "function",
+          "replaceMisspelling": "function",
+          "savePage": "function",
+          "saveVideoFrameAs": "function",
+          "scrollToBottom": "function",
+          "scrollToTop": "function",
+          "sendInputEvent": "function",
+          "sendToFrame": "function",
+          "setCaretBrowsingEnabled": "function",
+          "setDevToolsTitle": "function",
+          "setDevToolsWebContents": "function",
+          "setVisualZoomLevelLimits": "function",
+          "setWebRTCUDPPortRange": "function",
+          "setZoomMode": "function",
+          "showDefinitionForSelection": "function",
+          "startDrag": "function",
+          "startPainting": "function",
+          "stopFindInPage": "function",
+          "stopPainting": "function",
+          "takeHeapSnapshot": "function"
+        },
+        "session": {
+          "clearSharedDictionaryCache": "function",
+          "clearSharedDictionaryCacheForIsolationKey": "function",
+          "forceReloadProxyConfig": "function",
+          "getBlobData": "function",
+          "getCacheSize": "function",
+          "getSharedDictionaryInfo": "function",
+          "getSharedDictionaryUsageInfo": "function",
+          "listWordsInSpellCheckerDictionary": "function",
+          "loadExtension": "function",
+          "resolveHost": "function",
+          "resolveProxy": "function"
+        }
+      },
+      "exports": {
+        "BrowserView": {
+          "type": "function",
+          "members": [
+            "getBounds",
+            "ownerWindow",
+            "setAutoResize",
+            "setBackgroundColor",
+            "setBounds",
+            "webContents",
+            "webContentsView"
+          ]
+        },
+        "ClipboardItem": {
+          "type": "function",
+          "members": [
+            "getType",
+            "types"
+          ]
+        },
+        "contentTracing": {
+          "type": "object",
+          "members": [
+            "enableHeapProfiling",
+            "getCategories",
+            "getTraceBufferUsage",
+            "startRecording",
+            "stopRecording"
+          ]
+        },
+        "ImageView": {
+          "type": "function",
+          "members": [
+            "addChildView",
+            "children",
+            "getBounds",
+            "getVisible",
+            "removeChildView",
+            "setBackgroundBlur",
+            "setBackgroundColor",
+            "setBorderRadius",
+            "setBounds",
+            "setImage",
+            "setLayout",
+            "setVisible"
+          ]
+        },
+        "inAppPurchase": {
+          "type": "object",
+          "members": []
+        },
+        "IpcMainServiceWorker": {
+          "type": "undefined",
+          "members": []
+        },
+        "netLog": {
+          "type": "object",
+          "members": [
+            "currentlyLogging",
+            "startLogging",
+            "stopLogging"
+          ]
+        },
+        "Notification": {
+          "type": "function",
+          "members": [
+            "actions",
+            "body",
+            "close",
+            "closeButtonText",
+            "groupId",
+            "groupTitle",
+            "hasReply",
+            "id",
+            "replyPlaceholder",
+            "show",
+            "silent",
+            "sound",
+            "subtitle",
+            "timeoutType",
+            "title",
+            "toastXml",
+            "urgency"
+          ]
+        },
+        "parentPort": {
+          "type": "undefined",
+          "members": []
+        },
+        "pushNotifications": {
+          "type": "object",
+          "members": []
+        },
+        "sharedTexture": {
+          "type": "object",
+          "members": [
+            "importSharedTexture",
+            "sendSharedTexture",
+            "subtle"
+          ]
+        },
+        "ShareMenu": {
+          "type": "function",
+          "members": [
+            "closePopup",
+            "popup"
+          ]
+        },
+        "systemPreferences": {
+          "type": "object",
+          "members": [
+            "getAccentColor",
+            "getAnimationSettings"
+          ]
+        },
+        "TouchBar": {
+          "type": "function",
+          "members": [
+            "escapeItem"
+          ]
+        },
+        "webFrameMain": {
+          "type": "object",
+          "members": [
+            "fromFrameToken",
+            "fromId"
+          ]
+        },
+        "WebSocket": {
+          "type": "undefined",
+          "members": []
+        },
+        "webUtils": {
+          "type": "undefined",
+          "members": []
+        }
+      },
+      "answers": {
+        "app.isActive": {
+          "undefined": true
+        },
+        "app.isHidden": {
+          "undefined": true
+        },
+        "app.isInApplicationsFolder": {
+          "undefined": true
+        },
+        "app.getApplicationNameForProtocol": {
+          "value": ""
+        },
+        "app.getApplicationInfoForProtocol": {
+          "threw": "Error: Unable to retrieve installation path to app"
+        },
+        "app.resolveProxy": {
+          "value": "DIRECT"
+        },
+        "app.getAccessibilitySupportFeatures": {
+          "value": []
+        },
+        "app.importCertificate": "function",
+        "window.getBackgroundColor": {
+          "value": "#FFFFFF"
+        },
+        "window.isNormal": {
+          "value": true
+        },
+        "window.isSnapped": {
+          "undefined": true
+        },
+        "window.getMediaSourceId": {
+          "value": "window:N:N"
+        },
+        "window.getNativeWindowHandle": {
+          "value": {
+            "buffer": 4
+          }
+        },
+        "window.getAccentColor": {
+          "undefined": true
+        },
+        "window.getRepresentedFilename": {
+          "value": ""
+        },
+        "window.isHiddenInMissionControl": {
+          "undefined": true
+        },
+        "window.isWindowMessageHooked": {
+          "undefined": true
+        },
+        "window.getWindowButtonPosition": {
+          "undefined": true
+        },
+        "webContents.getType": {
+          "value": "window"
+        },
+        "webContents.getZoomMode": {
+          "value": "default"
+        },
+        "webContents.getFrameRate": {
+          "value": 0
+        },
+        "webContents.getBackgroundThrottling": {
+          "value": true
+        },
+        "webContents.getWebRTCIPHandlingPolicy": {
+          "value": "default"
+        },
+        "webContents.getWebRTCUDPPortRange": {
+          "value": {
+            "min": 0,
+            "max": 0
+          }
+        },
+        "webContents.isCaretBrowsingEnabled": {
+          "value": false
+        },
+        "webContents.isPainting": {
+          "value": false
+        },
+        "webContents.isWaitingForResponse": {
+          "value": false
+        },
+        "webContents.getOSProcessId": {
+          "value": "number"
+        },
+        "webContents.getProcessId": {
+          "value": "number"
+        },
+        "webContents.getDevToolsTitle": {
+          "value": "Developer Tools"
+        },
+        "webContents.getMediaSourceId": {
+          "value": "xoIkBNzdJGFtNFBNCNsNVg=="
+        },
+        "session.getCacheSize": {
+          "value": "number"
+        },
+        "session.resolveProxy": {
+          "value": "DIRECT"
+        },
+        "session.getSharedDictionaryInfo": {
+          "value": []
+        },
+        "session.getSharedDictionaryUsageInfo": {
+          "value": []
+        },
+        "session.listWordsInSpellCheckerDictionary": {
+          "value": []
+        },
+        "session.getBlobData": {
+          "threw": "Error: Could not get blob data handle"
+        },
+        "session.forceReloadProxyConfig": {
+          "undefined": true
+        }
+      },
+      "systemPreferences": {
+        "animation": {
+          "value": {
+            "shouldRenderRichAnimation": true,
+            "scrollAnimationsEnabledBySystem": true,
+            "prefersReducedMotion": false
+          }
+        },
+        "accent": {
+          "value": "string"
+        },
+        "color": {
+          "undefined": true
+        },
+        "mediaStatus": {
+          "undefined": true
+        },
+        "dark": {
+          "undefined": true
+        },
+        "userDefault": {
+          "undefined": true
+        },
+        "swipe": {
+          "undefined": true
+        },
+        "askAccess": {
+          "value": "undefined"
+        },
+        "trusted": {
+          "undefined": true
+        }
+      },
+      "browserView": {
+        "isBrowserView": "browserView",
+        "before": [],
+        "getBefore": null,
+        "two": [
+          "a",
+          "b"
+        ],
+        "getTwo": {
+          "threw": "Error: This BrowserWindow has multiple BrowserViews - use getBrowserViews() instead"
+        },
+        "topA": [
+          "b",
+          "a"
+        ],
+        "fromView": true,
+        "removed": [
+          "b"
+        ],
+        "fromRemoved": null,
+        "set": [
+          "a"
+        ],
+        "getSet": true,
+        "cleared": [],
+        "getCleared": null,
+        "bounds": {
+          "x": 10,
+          "y": 20,
+          "width": 100,
+          "height": 100
+        },
+        "resized": {
+          "x": 10,
+          "y": 20,
+          "width": 150,
+          "height": 168
+        },
+        "proportional": {
+          "x": 20,
+          "y": 20,
+          "width": 300,
+          "height": 323
+        },
+        "fromViewStatic": {
+          "value": false
+        },
+        "all": {
+          "undefined": true
+        }
+      }
+    },
+    "exports-page": {
+      "find": [
+        {
+          "id": 1,
+          "got": [
+            {
+              "requestId": 1,
+              "matches": 6,
+              "selectionArea": "rect",
+              "activeMatchOrdinal": 1,
+              "finalUpdate": true
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "got": [
+            {
+              "requestId": 2,
+              "matches": 6,
+              "selectionArea": "rect",
+              "activeMatchOrdinal": 2,
+              "finalUpdate": true
+            }
+          ]
+        },
+        {
+          "id": 3,
+          "got": [
+            {
+              "requestId": 3,
+              "matches": 6,
+              "selectionArea": "rect",
+              "activeMatchOrdinal": 3,
+              "finalUpdate": true
+            }
+          ]
+        },
+        {
+          "id": 4,
+          "got": [
+            {
+              "requestId": 4,
+              "matches": 6,
+              "selectionArea": "rect",
+              "activeMatchOrdinal": 2,
+              "finalUpdate": true
+            }
+          ]
+        },
+        {
+          "id": 5,
+          "got": [
+            {
+              "requestId": 5,
+              "matches": 3,
+              "selectionArea": "rect",
+              "activeMatchOrdinal": 2,
+              "finalUpdate": true
+            }
+          ]
+        },
+        {
+          "id": 6,
+          "got": [
+            {
+              "requestId": 6,
+              "matches": 0,
+              "selectionArea": "rect",
+              "activeMatchOrdinal": 0,
+              "finalUpdate": true
+            }
+          ]
+        },
+        {
+          "id": 7,
+          "got": [
+            {
+              "requestId": 7,
+              "matches": 0,
+              "selectionArea": "rect",
+              "activeMatchOrdinal": 0,
+              "finalUpdate": true
+            }
+          ]
+        },
+        {
+          "id": 8,
+          "got": [
+            {
+              "requestId": 8,
+              "matches": 2,
+              "selectionArea": "rect",
+              "activeMatchOrdinal": 1,
+              "finalUpdate": true
+            }
+          ]
+        }
+      ],
+      "findEmpty": "TypeError: Must provide a non-empty search content",
+      "insert": {
+        "promise": true,
+        "answered": null,
+        "value": "aXYbc",
+        "events": [
+          [
+            "beforeinput",
+            true,
+            null,
+            null,
+            "insertText",
+            "XY",
+            null,
+            0,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "t"
+          ],
+          [
+            "input",
+            true,
+            null,
+            null,
+            "insertText",
+            "XY",
+            null,
+            0,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "t"
+          ]
+        ]
+      },
+      "keys": [
+        [
+          "keydown",
+          true,
+          "a",
+          "KeyA",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "keypress",
+          true,
+          "a",
+          "KeyA",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "beforeinput",
+          true,
+          null,
+          null,
+          "insertText",
+          "a",
+          null,
+          0,
+          null,
+          null,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "input",
+          true,
+          null,
+          null,
+          "insertText",
+          "a",
+          null,
+          0,
+          null,
+          null,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "keyup",
+          true,
+          "a",
+          "KeyA",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ]
+      ],
+      "keyDownOnly": [
+        [
+          "keydown",
+          true,
+          "b",
+          "KeyB",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ]
+      ],
+      "keyDownValue": "",
+      "shifted": [
+        [
+          "keydown",
+          true,
+          "A",
+          "KeyA",
+          null,
+          null,
+          null,
+          0,
+          true,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "keypress",
+          true,
+          "A",
+          "KeyA",
+          null,
+          null,
+          null,
+          0,
+          true,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "beforeinput",
+          true,
+          null,
+          null,
+          "insertText",
+          "A",
+          null,
+          0,
+          null,
+          null,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "input",
+          true,
+          null,
+          null,
+          "insertText",
+          "A",
+          null,
+          0,
+          null,
+          null,
+          null,
+          null,
+          null,
+          "i"
+        ]
+      ],
+      "enter": [
+        [
+          "keydown",
+          true,
+          "Enter",
+          "Enter",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "b"
+        ],
+        [
+          "keypress",
+          true,
+          "Enter",
+          "Enter",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "b"
+        ],
+        [
+          "click",
+          true,
+          null,
+          null,
+          null,
+          null,
+          0,
+          0,
+          false,
+          false,
+          null,
+          0,
+          0,
+          "b"
+        ],
+        [
+          "keyup",
+          true,
+          "Enter",
+          "Enter",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "b"
+        ]
+      ],
+      "named": [
+        [
+          "keydown",
+          true,
+          "ArrowUp",
+          "ArrowUp",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "keydown",
+          true,
+          "Escape",
+          "Escape",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "keydown",
+          true,
+          "Backspace",
+          "Backspace",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "beforeinput",
+          true,
+          null,
+          null,
+          "deleteContentBackward",
+          null,
+          null,
+          0,
+          null,
+          null,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "keydown",
+          true,
+          "Delete",
+          "Delete",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "beforeinput",
+          true,
+          null,
+          null,
+          "deleteContentForward",
+          null,
+          null,
+          0,
+          null,
+          null,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "keydown",
+          true,
+          "Tab",
+          "Tab",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "keydown",
+          true,
+          "F5",
+          "F5",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "f"
+        ],
+        [
+          "keydown",
+          true,
+          " ",
+          "Space",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "f"
+        ],
+        [
+          "keydown",
+          true,
+          "PageDown",
+          "PageDown",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "f"
+        ],
+        [
+          "keydown",
+          true,
+          "Enter",
+          "Enter",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "f"
+        ],
+        [
+          "keydown",
+          true,
+          "+",
+          "Equal",
+          null,
+          null,
+          null,
+          0,
+          true,
+          false,
+          null,
+          null,
+          null,
+          "f"
+        ],
+        [
+          "keydown",
+          true,
+          "1",
+          "Digit1",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "f"
+        ]
+      ],
+      "button": {
+        "x": 449,
+        "y": 53
+      },
+      "click": [
+        [
+          "mousedown",
+          true,
+          null,
+          null,
+          null,
+          null,
+          0,
+          1,
+          false,
+          false,
+          null,
+          449,
+          53,
+          "b"
+        ],
+        [
+          "mouseup",
+          true,
+          null,
+          null,
+          null,
+          null,
+          0,
+          1,
+          false,
+          false,
+          null,
+          449,
+          53,
+          "b"
+        ],
+        [
+          "click",
+          true,
+          null,
+          null,
+          null,
+          null,
+          0,
+          1,
+          false,
+          false,
+          null,
+          449,
+          53,
+          "b"
+        ]
+      ],
+      "rightClick": [
+        [
+          "mousedown",
+          true,
+          null,
+          null,
+          null,
+          null,
+          2,
+          1,
+          false,
+          false,
+          null,
+          449,
+          53,
+          "b"
+        ],
+        [
+          "contextmenu",
+          true,
+          null,
+          null,
+          null,
+          null,
+          2,
+          0,
+          false,
+          false,
+          null,
+          449,
+          53,
+          "b"
+        ],
+        [
+          "mouseup",
+          true,
+          null,
+          null,
+          null,
+          null,
+          2,
+          1,
+          false,
+          false,
+          null,
+          449,
+          53,
+          "b"
+        ]
+      ],
+      "doubleClick": [
+        [
+          "mousedown",
+          true,
+          null,
+          null,
+          null,
+          null,
+          0,
+          2,
+          false,
+          false,
+          null,
+          449,
+          53,
+          "b"
+        ],
+        [
+          "mouseup",
+          true,
+          null,
+          null,
+          null,
+          null,
+          0,
+          2,
+          false,
+          false,
+          null,
+          449,
+          53,
+          "b"
+        ],
+        [
+          "click",
+          true,
+          null,
+          null,
+          null,
+          null,
+          0,
+          2,
+          false,
+          false,
+          null,
+          449,
+          53,
+          "b"
+        ],
+        [
+          "dblclick",
+          true,
+          null,
+          null,
+          null,
+          null,
+          0,
+          2,
+          false,
+          false,
+          null,
+          449,
+          53,
+          "b"
+        ]
+      ],
+      "wheel": [
+        [
+          "wheel",
+          true,
+          null,
+          null,
+          null,
+          null,
+          0,
+          0,
+          false,
+          false,
+          120,
+          50,
+          50,
+          "i"
+        ]
+      ],
+      "wheelScrolled": true,
+      "move": [
+        [
+          "mousemove",
+          true,
+          null,
+          null,
+          null,
+          null,
+          0,
+          0,
+          false,
+          false,
+          null,
+          30,
+          30,
+          ""
+        ]
+      ],
+      "bottom": true,
+      "top": 0,
+      "webUtils": {
+        "picked": true,
+        "sliced": {
+          "value": ""
+        },
+        "constructed": {
+          "value": ""
+        },
+        "blob": {
+          "value": ""
+        },
+        "string": {
+          "threw": "TypeError: getPathForFile expected to receive a File object but one was not provided"
+        },
+        "nothing": {
+          "threw": "TypeError: getPathForFile expected to receive a File object but one was not provided"
+        }
+      },
+      "zoomMode": "default",
+      "printers": 1
+    },
+    "notification": {
+      "supported": true,
+      "defaults": {
+        "title": "",
+        "subtitle": "",
+        "body": "",
+        "silent": false,
+        "hasReply": false,
+        "timeoutType": "",
+        "urgency": "",
+        "actions": [],
+        "replyPlaceholder": "",
+        "closeButtonText": "",
+        "sound": "",
+        "toastXml": "",
+        "groupId": "",
+        "groupTitle": ""
+      },
+      "given": {
+        "title": "t",
+        "subtitle": "s",
+        "body": "b",
+        "silent": true,
+        "hasReply": true,
+        "timeoutType": "never",
+        "urgency": "critical",
+        "actions": [
+          {
+            "text": "A",
+            "type": "button"
+          }
+        ],
+        "replyPlaceholder": "r",
+        "closeButtonText": "c",
+        "sound": "",
+        "toastXml": "",
+        "groupId": "",
+        "groupTitle": ""
+      },
+      "idType": "string",
+      "idLength": 36,
+      "static": {
+        "getHistory": "function",
+        "handleActivation": "undefined",
+        "remove": "function",
+        "removeAll": "function",
+        "removeGroup": "function"
+      },
+      "badOptions": "ok",
+      "show": [
+        {
+          "name": "show",
+          "args": [],
+          "keys": []
+        }
+      ],
+      "showTwice": [
+        {
+          "name": "show",
+          "args": [],
+          "keys": []
+        },
+        {
+          "name": "show",
+          "args": [],
+          "keys": []
+        }
+      ],
+      "closeShown": [
+        {
+          "name": "show",
+          "args": [],
+          "keys": []
+        }
+      ],
+      "closeUnshown": [],
+      "closeTwice": [
+        {
+          "name": "show",
+          "args": [],
+          "keys": []
+        }
+      ],
+      "click": [
+        {
+          "name": "show",
+          "args": [],
+          "keys": []
+        },
+        {
+          "name": "click",
+          "args": [],
+          "keys": []
+        }
+      ],
+      "dismiss": [
+        {
+          "name": "show",
+          "args": [],
+          "keys": []
+        },
+        {
+          "name": "close",
+          "args": [],
+          "keys": []
+        }
+      ],
+      "action": [
+        {
+          "name": "show",
+          "args": [],
+          "keys": []
+        },
+        {
+          "name": "action",
+          "args": [
+            0,
+            -1
+          ],
+          "keys": [
+            "actionIndex",
+            "selectionIndex"
+          ]
+        }
+      ],
+      "sent": [
+        "notify plain default",
+        "notify twice default",
+        "close 2",
+        "notify twice default",
+        "notify closing default",
+        "close 4",
+        "notify again default",
+        "close 5",
+        "notify click default",
+        "notify dismiss default",
+        "notify action default,0,1"
+      ]
+    },
+    "served-documents": {
+      "first": {
+        "rejected": null,
+        "url": "app://-/index.html",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/index.html"
+          ],
+          [
+            "did-navigate",
+            "app://-/index.html",
+            200,
+            "OK"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "page": {
+        "href": "app://-/index.html",
+        "origin": "app://-",
+        "protocol": "app:",
+        "host": "-",
+        "pathname": "/index.html",
+        "documentURL": "app://-/index.html",
+        "baseURI": "app://-/index.html",
+        "inline": true,
+        "classic": "app://-/classic.js",
+        "module": "app://-/module.js"
+      },
+      "kept": {
+        "cookie": "",
+        "idb": true
+      },
+      "reloaded": {
+        "rejected": null,
+        "url": "app://-/index.html",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/index.html"
+          ],
+          [
+            "did-navigate",
+            "app://-/index.html",
+            200,
+            "OK"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "after": {
+        "stored": "v",
+        "cookie": ""
+      },
+      "link": {
+        "rejected": null,
+        "url": "app://-/next",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/next"
+          ],
+          [
+            "will-navigate",
+            "app://-/next"
+          ],
+          [
+            "did-navigate",
+            "app://-/next",
+            200,
+            "OK"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "location": {
+        "rejected": null,
+        "url": "app://-/index.html",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/index.html"
+          ],
+          [
+            "will-navigate",
+            "app://-/index.html"
+          ],
+          [
+            "did-navigate",
+            "app://-/index.html",
+            200,
+            "OK"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "pushed": {
+        "rejected": null,
+        "url": "app://-/pushed",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/pushed"
+          ],
+          [
+            "did-navigate-in-page",
+            "app://-/pushed"
+          ]
+        ]
+      },
+      "missing": {
+        "rejected": null,
+        "url": "app://-/missing",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/missing"
+          ],
+          [
+            "did-navigate",
+            "app://-/missing",
+            404,
+            "Not Found"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "unknown": {
+        "rejected": null,
+        "url": "app://-/nothing",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/nothing"
+          ],
+          [
+            "did-navigate",
+            "app://-/nothing",
+            404,
+            "Not Found"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "fails": {
+        "rejected": null,
+        "url": "app://-/fails",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/fails"
+          ],
+          [
+            "did-navigate",
+            "app://-/fails",
+            500,
+            "Internal Server Error"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "throws": {
+        "rejected": "ERR_UNEXPECTED (-9) loading 'app://-/throws'",
+        "url": "app://-/throws",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/throws"
+          ],
+          [
+            "did-fail-load",
+            -9,
+            "ERR_UNEXPECTED",
+            "app://-/throws"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "errored": {
+        "rejected": "ERR_FAILED (-2) loading 'app://-/errored'",
+        "url": "app://-/errored",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/errored"
+          ],
+          [
+            "did-fail-load",
+            -2,
+            "ERR_FAILED",
+            "app://-/errored"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "redirect": {
+        "rejected": null,
+        "url": "app://-/next",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/redirect"
+          ],
+          [
+            "did-navigate",
+            "app://-/next",
+            200,
+            "OK"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "unhandled": {
+        "rejected": "ERR_FAILED (-2) loading 'other://-/x'",
+        "url": "app://-/next",
+        "events": [
+          [
+            "did-start-navigation",
+            "other://-/x"
+          ]
+        ]
+      }
     }
   }
 }

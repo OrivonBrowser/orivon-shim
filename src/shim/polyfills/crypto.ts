@@ -1,7 +1,7 @@
 // `crypto` module target (module-map.ts): crypto-browserify, plus webcrypto and
 // subtle (webcrypto/), getRandomValues and randomUUID, which crypto-browserify predates, and a
-// pbkdf2 that reaches SubtleCrypto without `process.browser`, and a Sign and a
-// Verify that refuse `dsaEncoding: 'ieee-p1363'` by name (crypto-signature.ts), and KeyObject with the three
+// pbkdf2 that reaches SubtleCrypto without `process.browser`, and Sign and Verify
+// over the one-shot signatures (crypto-signature.ts), and KeyObject with the three
 // create*Key functions, which the package's sign, verify, RSA, cipher and HMAC functions accept (crypto-key-args.ts), and the
 // four generateKey* functions (crypto-keygen.ts), and the one-shot sign, verify and diffieHellman (crypto-sign-oneshot.ts,
 // crypto-key-agreement.ts), the four prime functions (crypto-prime.ts), and the key derivation functions hkdf, scrypt and
@@ -11,6 +11,7 @@
 
 import cryptoBrowserify from 'crypto-browserify'
 import { getCipherInfo } from './crypto-cipher-info.js'
+import { getCiphers } from './crypto-ciphers.js'
 import { Certificate } from './crypto-certificate.js'
 import { constants } from './crypto-constants.js'
 import { createECDH, ECDH, getCurves } from './crypto-ecdh.js'
@@ -32,12 +33,13 @@ import { sign, verify } from './crypto-sign-oneshot.js'
 import { nodeModule } from './module-proxy.js'
 import { pbkdf2, pbkdf2Sync } from './pbkdf2-native.js'
 import { registerPart } from './process-slots.js'
+import { randomFill, randomFillSync } from './crypto-random-fill.js'
 import { randomInt } from './random-int.js'
 
 export const {
-  randomBytes, randomFill, randomFillSync,
-  getCiphers, createDiffieHellman, createDiffieHellmanGroup, getDiffieHellman,
-  Cipheriv, Decipheriv, DiffieHellman, DiffieHellmanGroup
+  randomBytes,
+  createDiffieHellman, createDiffieHellmanGroup, getDiffieHellman,
+  DiffieHellman, DiffieHellmanGroup
 } = cryptoBrowserify
 
 export { createSign, createVerify, Sign, Verify, pbkdf2, pbkdf2Sync, randomInt }
@@ -46,16 +48,22 @@ export { createHash, createHmac, getHashes, Hash, Hmac, constants }
 // Keys (crypto-key-object.ts), and the functions that take one as their key (crypto-key-args.ts).
 export { KeyObject, createSecretKey, createPublicKey, createPrivateKey }
 export { createCipheriv, createDecipheriv, publicEncrypt, privateEncrypt, publicDecrypt, privateDecrypt }
+// Node's classes, which also build a cipher when called.
+export const Cipheriv = createCipheriv
+export const Decipheriv = createDecipheriv
 // Key generation (crypto-keygen.ts).
 export { generateKey, generateKeySync, generateKeyPair, generateKeyPairSync }
 // The one-shot signatures (crypto-sign-oneshot.ts) and the key agreement of two KeyObjects (crypto-key-agreement.ts).
 export { sign, verify, diffieHellman }
 
+// Random filling (crypto-random-fill.ts).
+export { randomFill, randomFillSync }
+
 // The one-shot, comparison, ECDH and OpenSSL-state members, each in a file of its own (crypto-*.ts).
 export { timingSafeEqual }
 export { hash }
 export { ECDH, createECDH, getCurves }
-export { getCipherInfo }
+export { getCipherInfo, getCiphers }
 export { getFips, setFips, setEngine, secureHeapUsed }
 // Primes (crypto-prime.ts).
 export { checkPrime, checkPrimeSync, generatePrime, generatePrimeSync }
@@ -83,12 +91,13 @@ export default nodeModule('crypto', {
   sign, verify, diffieHellman,
   createHash, getHashes, Hash, Hmac, pbkdf2Sync, constants,
   KeyObject, createSecretKey, createPublicKey, createPrivateKey,
-  createHmac, createCipheriv, createDecipheriv, publicEncrypt, privateEncrypt, publicDecrypt, privateDecrypt,
+  createHmac, createCipheriv, createDecipheriv, Cipheriv, Decipheriv, publicEncrypt, privateEncrypt, publicDecrypt, privateDecrypt,
   generateKey, generateKeySync, generateKeyPair, generateKeyPairSync,
   timingSafeEqual,
+  randomFill, randomFillSync,
   hash,
   ECDH, createECDH, getCurves,
-  getCipherInfo,
+  getCipherInfo, getCiphers,
   getFips, setFips, setEngine, secureHeapUsed,
   checkPrime, checkPrimeSync, generatePrime, generatePrimeSync,
   argon2, argon2Sync, hkdf, hkdfSync, scrypt, scryptSync,

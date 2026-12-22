@@ -38,12 +38,15 @@ export interface ResolveFs {
   readonly readText: (path: string) => string | undefined
   /** The path with its links followed, or the path itself where it has none to follow. */
   readonly realpath: (path: string) => string
+  /** Whether a failure of the calls above says there is no folder of the app's own to search at all, not that one path is missing. */
+  readonly noFolder?: (error: unknown) => boolean
 }
 
 /** A `package.json` as Node reads it: only the fields resolution looks at, each only when it has the type Node accepts. */
 export interface PackageConfig {
   readonly name?: string
   readonly main?: string
+  readonly type?: 'commonjs' | 'module'
   readonly imports?: unknown
   readonly exports?: unknown
   readonly exists: boolean
@@ -128,6 +131,7 @@ export function readPackage (fs: ResolveFs, jsonPath: string, context?: ReadCont
   return {
     ...(typeof fields.name === 'string' ? { name: fields.name } : {}),
     ...(typeof fields.main === 'string' ? { main: fields.main } : {}),
+    ...(fields.type === 'commonjs' || fields.type === 'module' ? { type: fields.type } : {}),
     ...(imports !== undefined ? { imports } : {}),
     ...(exports !== undefined ? { exports } : {}),
     exists: true,
@@ -159,7 +163,7 @@ export function getNearestParentPackageJSON (fs: ResolveFs, checkPath: string): 
 
 /** Node's `getPackageScopeConfig(resolved)`: the `package.json` that governs a URL, or the path of the last one looked for when there is none. */
 export function getPackageScopeConfig (fs: ResolveFs, resolved: string | URL): PackageConfig {
-  let packageJsonUrl = new URL('./package.json', resolved)
+  let packageJsonUrl = parseUrl('./package.json', resolved)
   for (;;) {
     if (packageJsonUrl.pathname.endsWith('node_modules/package.json')) break
     const path = fileURLToPath(packageJsonUrl)

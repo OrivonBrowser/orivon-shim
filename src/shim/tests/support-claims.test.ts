@@ -11,6 +11,9 @@ import { EventEmitter as NodeEmitter, once } from 'node:events'
 import { connect, createServer as createRealServer, type Server as RealServer } from 'node:net'
 import { format as nodeFormat, inspect as nodeInspect, isDeepStrictEqual as nodeIsDeepStrictEqual, types as nodeTypes } from 'node:util'
 import { fileURLToPath, fileURLToPath as nodeFileURLToPath, pathToFileURL as nodePathToFileURL } from 'node:url'
+import nodeReadline from 'node:readline'
+import nodeReadlinePromises from 'node:readline/promises'
+import { PassThrough } from 'node:stream'
 import nodeAssert from 'node:assert'
 import nodeStream from 'node:stream'
 import nodeOs from 'node:os'
@@ -20,6 +23,7 @@ import { StringDecoder as NodeStringDecoder } from 'node:string_decoder'
 import { setTimeout as nodeSleep } from 'node:timers/promises'
 import { createSecretKey as nodeCreateSecretKey, getHashes as nodeGetHashes, KeyObject as NodeKeyObject, randomFillSync as nodeRandomFillSync } from 'node:crypto'
 import { constants as nodeBufferConstants, kStringMaxLength as nodeBufferKStringMaxLength } from 'node:buffer'
+import * as nodeSqlite from 'node:sqlite'
 import esbuild from 'esbuild'
 import { BroadcastChannel as NodeBroadcastChannel } from 'node:worker_threads'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -70,6 +74,36 @@ function serializerRowNote (): string {
   return v8RowNote('serialize')
 }
 
+/** The rows of a Node module in `support.json`, each with the level and the note it holds. */
+function moduleRows (name: string): Array<{ level: string, members: string[], note: string, report: string }> {
+  const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ runtime: string, name: string, rows: Array<{ level: string, members: string[], note: string, report: string }> }> }
+  return table.modules.find((module) => module.runtime === 'node' && module.name === name)?.rows ?? []
+}
+
+/**
+ * What a terminal interface asks of its input and of `process` on Ctrl+Z with no `'SIGTSTP'` listener, with a
+ * `process.kill` that records its calls: the real one would stop the process that runs this test.
+ */
+async function ctrlZWithNoListener (readline: typeof nodeReadline): Promise<{ raw: boolean[], killed: unknown[][], sigcont: number }> {
+  const input = new PassThrough()
+  const raw: boolean[] = []
+  Object.assign(input, { setRawMode (mode: boolean) { raw.push(mode); return input } })
+  const killed: unknown[][] = []
+  const realKill = process.kill
+  const listenersBefore = process.listeners('SIGCONT')
+  process.kill = ((...args: unknown[]) => { killed.push(args); return true }) as typeof process.kill
+  try {
+    const rl = readline.createInterface({ input, output: new PassThrough(), terminal: true })
+    input.write('ab\x1a')
+    await sleep(10)
+    const added = process.listeners('SIGCONT').filter((listener) => !listenersBefore.includes(listener))
+    const answer = { raw: [...raw], killed: killed.map((call) => [...call]), sigcont: added.length }
+    for (const listener of added) process.off('SIGCONT', listener as () => void)
+    rl.close()
+    return answer
+  } finally { process.kill = realKill }
+}
+
 const closed: RealServer[] = []
 afterEach(async () => {
   await stopServers()
@@ -77,28 +111,38 @@ afterEach(async () => {
 })
 
 describe('net.Server#close() and the port', () => {
-  it('frees the port at once and closes every socket it accepted, so listen, close, listen works', async () => {
+  it('stops accepting and leaves open connections alone, as in Node, and closes at once a connection made while one is open', async () => {
     const port = await freePort()
     const create = createServerFactory(listenViaRealSocket())
     const first = create()
-    const accepted: unknown[] = []
+    const accepted: Array<{ destroy: () => void }> = []
     first.on('connection', (socket) => accepted.push(socket))
     await new Promise<void>((resolve) => first.listen(port, resolve))
 
     const client = connect(port, '127.0.0.1')
     await once(client, 'connect')
     while (accepted.length === 0) await sleep(5)
-    await new Promise<void>((resolve) => first.close(() => resolve()))
-    await once(client, 'close')
-    expect(client.destroyed).toBe(true)
+    let closedAt = 0
+    const closing = new Promise<void>((resolve) => first.close(() => { closedAt = 1; resolve() }))
+    await sleep(40)
+    expect(client.destroyed).toBe(false)
+    expect(closedAt).toBe(0)
 
+    const late = connect(port, '127.0.0.1')
+    late.on('error', () => {})
+    late.resume()
+    await once(late, 'close')
+    expect(accepted).toHaveLength(1)
+
+    client.destroy()
+    await closing
     const second = create()
     await new Promise<void>((resolve) => second.listen(port, resolve))
     expect((second.address() as { port: number }).port).toBe(port)
     await new Promise<void>((resolve) => second.close(() => resolve()))
   })
 
-  it("keeps Node's own server open for its accepted sockets, which is the difference the row names", async () => {
+  it("keeps Node's own server open for its accepted sockets", async () => {
     const real = createRealServer()
     closed.push(real)
     await new Promise<void>((resolve) => real.listen(0, '127.0.0.1', resolve))
@@ -260,10 +304,13 @@ describe('where a member works but not as Node does', () => {
     expect(readable.closed).toBe(false)
   })
 
-  it('stream\'s classes word a few refusals as Node 18 did, where Node 24 words them otherwise', () => {
+  it('stream\'s classes word a few refusals as Node 18 did, where Node 24 words them otherwise, and a chunk is no longer one of them', () => {
     const refusal = (kit: typeof nodeStream): string => { try { new kit.Writable({ write (_c, _e, done) { done() } }).write(5 as never); return '' } catch (error) { return (error as Error).message } }
     expect(refusal(nodeStream)).toMatch(/Buffer, TypedArray, or DataView/)
-    expect(refusal(pageStream)).toMatch(/Buffer or Uint8Array/)
+    expect(refusal(pageStream)).toBe(refusal(nodeStream))
+    // What stays Node 18's: the callback `map` is given.
+    const mapRefusal = (kit: typeof nodeStream): string => { try { (kit.Readable.from([1]) as unknown as { map: (fn: unknown) => unknown }).map('x'); return '' } catch (error) { return (error as Error).message } }
+    expect(mapRefusal(nodeStream)).not.toBe(mapRefusal(pageStream))
   })
 
   it('EventEmitter words the error of an unheard \'error\' event with util.inspect, which writes a settled Promise otherwise than Node, and its row says so', async () => {
@@ -325,7 +372,7 @@ describe('where a member works but not as Node does', () => {
     }
   })
 
-  it('events.once does not hear an abort of its signal that an earlier listener stopped with stopImmediatePropagation, on any emitter, nor an event on an EventTarget so stopped, where Node does', async () => {
+  it('events.once hears an abort of its signal, and an event on an EventTarget, that an earlier listener stopped with stopImmediatePropagation, as Node does', async () => {
     const { once: shimOnce, EventEmitter: ShimEmitter } = await import('../polyfills/events.js')
     const stopped = async (wait: (target: EventTarget) => Promise<unknown>): Promise<'resolved' | 'rejected' | 'pending'> => {
       const target = new EventTarget()
@@ -334,7 +381,7 @@ describe('where a member works but not as Node does', () => {
       target.dispatchEvent(new Event('x'))
       return await outcome
     }
-    expect(await stopped(async (target) => await shimOnce(target as never, 'x'))).toBe('pending')
+    expect(await stopped(async (target) => await shimOnce(target as never, 'x'))).toBe('resolved')
     expect(await stopped(async (target) => await once(target, 'x'))).toBe('resolved')
     const signalStopped = async (wait: (emitter: unknown, signal: AbortSignal) => Promise<unknown>, emitter: unknown): Promise<'resolved' | 'rejected' | 'pending'> => {
       const controller = new AbortController()
@@ -345,35 +392,32 @@ describe('where a member works but not as Node does', () => {
     }
     const shimWait = async (emitter: unknown, signal: AbortSignal): Promise<unknown> => await shimOnce(emitter as never, 'y', { signal })
     const nodeWait = async (emitter: unknown, signal: AbortSignal): Promise<unknown> => await once(emitter as never, 'y', { signal })
-    expect(await signalStopped(shimWait, new EventTarget())).toBe('pending')
+    expect(await signalStopped(shimWait, new EventTarget())).toBe('rejected')
     expect(await signalStopped(nodeWait, new EventTarget())).toBe('rejected')
-    expect(await signalStopped(shimWait, new (ShimEmitter as never as new () => object)())).toBe('pending')
+    expect(await signalStopped(shimWait, new (ShimEmitter as never as new () => object)())).toBe('rejected')
     expect(await signalStopped(nodeWait, new NodeEmitter())).toBe('rejected')
-    expect(eventEmitterRowNote()).toContain('whatever the emitter')
   })
 
-  it('string_decoder strips a byte order mark and keeps the name ucs2', async () => {
+  it('string_decoder keeps a byte order mark and names ucs2 as Node does', async () => {
     const shim = await import('../polyfills/string-decoder.js')
-    const bytes = Buffer.from([0xEF, 0xBB, 0xBF, 0x61])
-    expect(new shim.StringDecoder('utf8').write(bytes)).toBe('a')
-    expect(new NodeStringDecoder('utf8').write(bytes)).toBe('\ufeffa')
-    expect(new shim.StringDecoder('ucs2').encoding).toBe('ucs2')
-    expect((new NodeStringDecoder('ucs2') as unknown as { encoding: string }).encoding).toBe('utf16le')
+    const bytes = Uint8Array.of(0xEF, 0xBB, 0xBF, 0x61)
+    expect(new shim.StringDecoder('utf8').write(bytes)).toBe(new NodeStringDecoder('utf8').write(bytes))
+    expect(new shim.StringDecoder('ucs2').encoding).toBe((new NodeStringDecoder('ucs2') as unknown as { encoding: string }).encoding)
   })
 
-  it('stream\'s setEncoding of UTF-16LE text turns a lone high surrogate at the end into U+FFFD, and joins a surrogate pair split across three chunks, where Node keeps the surrogate and delivers two strings', async () => {
+  it('stream\'s setEncoding of UTF-16LE and UTF-8 text answers as Node does for a byte order mark, a lone surrogate, an odd last byte and a split pair', async () => {
     // One program on the page's Readable (bundled for a page, so it decodes through the shim's string_decoder) and on Node's.
     const program = `async (Readable, Buffer, cases) => {
       const result = {}
       for (const [name, chunks] of Object.entries(cases)) {
         const readable = new Readable({ read () {} })
-        readable.setEncoding('utf16le')
+        readable.setEncoding(name.startsWith('utf8') ? 'utf8' : 'ucs2')
         const parts = []
         const done = new Promise((resolve) => { readable.on('data', (part) => { parts.push(part) }); readable.on('end', resolve) })
         for (const chunk of chunks) readable.push(Buffer.from(chunk))
         readable.push(null)
         await done
-        result[name] = parts
+        result[name] = [readable.readableEncoding, ...parts]
       }
       return result
     }`
@@ -382,7 +426,10 @@ describe('where a member works but not as Node does', () => {
       loneHighSurrogate: [[0x3d, 0xd8]],
       pairInOneChunk: [[0x3d, 0xd8, 0x00, 0xde]],
       pairSplitAfterItsHighHalf: [[0x3d, 0xd8], [0x00], [0xde]],
-      pairSplitInsideItsHighHalf: [[0x3d], [0xd8, 0x00], [0xde]]
+      pairSplitInsideItsHighHalf: [[0x3d], [0xd8, 0x00], [0xde]],
+      oddLastByte: [[0x61, 0x00, 0x62]],
+      utf16Mark: [[0xff, 0xfe, 0x61, 0x00]],
+      utf8Mark: [[0xef, 0xbb], [0xbf, 0x61]]
     }
     const built = await esbuild.build({
       stdin: { contents: `import { Buffer } from 'buffer'\nimport { Readable } from 'stream'\nglobalThis.__utf16Claim = (${program})(Readable, Buffer, ${JSON.stringify(cases)})`, resolveDir: process.cwd(), sourcefile: 'utf16-claim.js', loader: 'js' },
@@ -399,15 +446,7 @@ describe('where a member works but not as Node does', () => {
     new Function(output.text)()
     const onPage = await (globalThis as unknown as { __utf16Claim: Promise<Record<string, string[]>> }).__utf16Claim
     const onNode = await (0, eval)(program)(nodeStream.Readable, Buffer, cases) as Record<string, string[]>
-    expect(onNode.loneHighSurrogate).toEqual(['\ud83d'])
-    expect(onPage.loneHighSurrogate).toEqual(['\ufffd'])
-    expect(onNode.pairSplitInsideItsHighHalf).toEqual(['\ud83d', '\ude00'])
-    expect(onPage.pairSplitInsideItsHighHalf).toEqual(['\u{1f600}'])
-    // Where the chunks split the pair in other places Node, too, delivers it as one character.
-    expect(onNode.pairInOneChunk).toEqual(['\u{1f600}'])
-    expect(onPage.pairInOneChunk).toEqual(['\u{1f600}'])
-    expect(onNode.pairSplitAfterItsHighHalf).toEqual(['\u{1f600}'])
-    expect(onPage.pairSplitAfterItsHighHalf).toEqual(['\u{1f600}'])
+    expect(onPage).toEqual(onNode)
   }, 60_000)
 
   it('assert fails a non-string match and two different URLs as Node does, and words an unreadable falsy ok as Node does', async () => {
@@ -511,7 +550,12 @@ describe('where a member works but not as Node does', () => {
 
   it('os answers placeholders and module lists what is mapped', async () => {
     const os = await import('../polyfills/os.js')
-    expect([os.platform(), os.arch(), os.freemem(), os.loadavg(), os.networkInterfaces(), os.uptime()]).toEqual(['linux', 'x64', Number.MAX_VALUE, [], {}, 0])
+    expect([os.platform(), os.arch(), os.loadavg(), Object.keys(os.networkInterfaces())]).toEqual(['linux', 'x64', [0, 0, 0], ['lo']])
+    const up = os.uptime()
+    expect(up).toBeGreaterThan(0)
+    expect(os.uptime()).toBeGreaterThanOrEqual(up)
+    expect(os.freemem()).toBeLessThanOrEqual(os.totalmem())
+    expect(os.totalmem()).toBeLessThanOrEqual(Number.MAX_SAFE_INTEGER)
     expect([os.version(), os.machine(), os.userInfo().username, os.userInfo().uid]).toEqual(['#1 SMP PREEMPT_DYNAMIC', 'x86_64', 'user', 1000])
     expect(os.version()).not.toBe(nodeOs.version())
     // A pid no process has: Node asks the system and throws, the shim answers the normal priority, and setPriority keeps nothing.
@@ -535,6 +579,30 @@ describe('where a member works but not as Node does', () => {
     expect(() => new (def.ChildProcess as new () => unknown)()).toThrow(TypeError)
   })
 
+  it('readline: Ctrl+Z in a terminal interface with no SIGTSTP listener stops Node on Linux and macOS and changes nothing on a page, and the rows of Interface and createInterface in readline and readline/promises say so', async () => {
+    const shimReadline = (await import('../polyfills/readline.js')).default as unknown as typeof nodeReadline
+    const shimPromises = (await import('../polyfills/readline-promises.js')).default
+    // Node leaves raw mode, stops its process and waits for SIGCONT on Linux and macOS, and does nothing on Windows.
+    const stops = process.platform !== 'win32'
+    const modules: Array<[string, typeof nodeReadline, typeof nodeReadline]> = [
+      ['readline', nodeReadline, shimReadline],
+      ['readline/promises', nodeReadlinePromises as unknown as typeof nodeReadline, shimPromises as unknown as typeof nodeReadline]
+    ]
+    for (const [name, node, shim] of modules) {
+      const real = await ctrlZWithNoListener(node)
+      expect([name, real]).toEqual([name, stops ? { raw: [true, false], killed: [[process.pid, 'SIGTSTP']], sigcont: 1 } : { raw: [true], killed: [], sigcont: 0 }])
+      expect([name, await ctrlZWithNoListener(shim)]).toEqual([name, { raw: [true], killed: [], sigcont: 0 }])
+      const rows = moduleRows(name)
+      const different = rows.find((row) => row.members.includes('Interface'))
+      expect([name, different?.level, [...(different?.members ?? [])].sort()]).toEqual([name, 'different', ['Interface', 'createInterface']])
+      for (const words of ['Ctrl+Z', 'no `SIGTSTP` listener', 'as Node does on Windows', 'Linux and macOS', '`SIGCONT`']) expect([name, different?.note.includes(words), words]).toEqual([name, true, words])
+      expect([name, different?.report]).toEqual([name, 'ctrl-z with no SIGTSTP listener changes nothing'])
+    }
+    // The rest of the two modules is Node's, so no other row says otherwise.
+    expect(moduleRows('readline').filter((row) => row.level !== 'full').map((row) => row.members)).toEqual([['Interface', 'createInterface']])
+    expect(moduleRows('readline/promises').filter((row) => row.level === 'full').map((row) => row.members)).toEqual([['Readline']])
+  })
+
   it('process.exit emits exit with the code and then throws on a page, where Node ends with that code; reallyExit and abort throw without the event', async () => {
     const { def } = await loadSurface('process')
     const seen: unknown[] = []
@@ -553,8 +621,8 @@ describe('where a member works but not as Node does', () => {
     expect(seen).toEqual([3])
   })
 
-  it('worker_threads.BroadcastChannel is the platform\'s, so it has no ref or unref where Node\'s has both, and its row says so', async () => {
-    // A page's own channel, which has neither method. The shim's is made over whatever the platform has, so it adds none.
+  it('worker_threads.BroadcastChannel is the platform\'s, with ref and unref that answer the channel as Node\'s do, and its row says they change nothing', async () => {
+    // A page's own channel, which has neither method: the module's loading adds both to it.
     class PageBroadcastChannel extends EventTarget {
       constructor (readonly name: string) { super() }
       postMessage (): void {}
@@ -565,9 +633,9 @@ describe('where a member works but not as Node does', () => {
     try {
       const shim = await import('../polyfills/worker-threads.js')
       const channel = new shim.BroadcastChannel('claims') as unknown as { ref?: unknown, unref?: unknown }
-      expect([typeof channel.ref, typeof channel.unref]).toEqual(['undefined', 'undefined'])
+      expect([(channel.ref as () => unknown).call(channel) === channel, (channel.unref as () => unknown).call(channel) === channel]).toEqual([true, true])
       // Whatever the platform's channel reaches, this one reaches: it is a subclass, so it is no narrower than the platform's.
-      expect(Object.getPrototypeOf(shim.BroadcastChannel)).toBe(PageBroadcastChannel)
+      expect(shim.BroadcastChannel.prototype).toBeInstanceOf(PageBroadcastChannel)
     } finally {
       vi.unstubAllGlobals()
       vi.resetModules()
@@ -927,31 +995,28 @@ describe('domain follows what async_hooks reports, and a page reports less than 
       ;(async () => { await null; log('await carried', domain.active === d) })()
     })`
 
-  it('a promise continuation and an await carry the domain in Node, and in a page they do not', async () => {
+  it('a then carries the domain as in Node, and an await no build rewrote does not', async () => {
     const node = domainInNode(PROMISES)
     const page = await domainInShim(PROMISES)
     expect([...node.log].sort()).toEqual(['await carried true', 'then carried true'])
-    expect([...page.log].sort()).toEqual(['await carried false', 'then carried false'])
+    expect([...page.log].sort()).toEqual(['await carried false', 'then carried true'])
   })
 
-  it('an error thrown from a timer\'s callback is thrown at whoever runs the timer, and no domain hears it', async () => {
-    // The page's timers over a function the test runs by hand: what the callback throws leaves it, where Node hands it to process._fatalException.
+  it('an error thrown from a timer\'s callback reaches the domain it was set in, as in Node', async () => {
+    // The page's timers over a function the test runs by hand.
     const callbacks: Array<() => void> = []
     const heard: string[] = []
-    const thrown = await withDomainPage(async (page) => {
+    await withDomainPage(async (page) => {
       const domain = (await import('../polyfills/domain.js')).default
       const d = domain.create()
       d.on('error', (e: Error) => heard.push(e.message))
       d.run(() => { globalThis.setTimeout(() => { throw new Error('from a timer') }, 1) })
-      let error: unknown
-      try { callbacks.at(-1)?.() } catch (e) { error = e }
+      callbacks.at(-1)?.()
       expect(page.crashes).toEqual([])
-      return (error as Error | undefined)?.message
     }, 0, { setTimeout: (callback: () => void) => callbacks.push(callback), clearTimeout: () => {} })
-    expect(thrown).toBe('from a timer')
-    expect(heard).toEqual([])
     const node = domainInNode("const d = domain.create(); d.on('error', (e) => log('heard', e.message)); d.run(() => { setTimeout(() => { throw new Error('from a timer') }, 1) })")
     expect(node.log).toEqual(['heard from a timer'])
+    expect(heard).toEqual(['from a timer'])
   })
 })
 
@@ -966,39 +1031,18 @@ describe('repl runs in the page\'s realm, and says so', () => {
     expect((await replInShim(session)).out).toBe((await replInNode(session)).out)
   })
 
-  it('with useGlobal, a second let of a name is refused by Node only', async () => {
-    const session = lines(['let twice = 1', 'let twice = 3', 'twice'], { useGlobal: true })
-    expect((await replInNode(session)).out).toContain('already been declared')
-    expect((await replInShim(session)).out).toBe('> undefined\n> undefined\n> 1\n> ')
+  it('with useGlobal, a second let of a name is refused, as in Node', async () => {
+    // A name for each side: Node's session declares its own in this realm for good.
+    const session = (name: string): ReturnType<typeof lines> => lines([`let ${name} = 1`, `let ${name} = 3`, name], { useGlobal: true })
+    expect((await replInNode(session('twiceInNode'))).out).toContain("Identifier 'twiceInNode' has already been declared")
+    expect((await replInShim(session('twiceInPage'))).out).toContain("Identifier 'twiceInPage' has already been declared")
   })
 
-  it('a strict var prints its value in the page only', async () => {
-    const session = async (context: ReplContext): Promise<void> => { await lines(['var strictKept = 7'], { replMode: context.repl.REPL_MODE_STRICT })(context) }
-    expect((await replInNode(session)).out).toBe('> undefined\n> ')
-    expect((await replInShim(session)).out).toBe('> 7\n> ')
-  })
-
-  it('global is not the globalThis of the code in the page', async () => {
-    const session = lines(['global === globalThis'])
-    expect((await replInNode(session)).out).toBe('> true\n> ')
-    expect((await replInShim(session)).out).toBe('> false\n> ')
-  })
-
-  it('an error a timer throws is printed by Node only', async () => {
-    const page: unknown[] = []
-    const take = (error: unknown): void => { page.push(error) }
-    const session = lines(['setTimeout(() => { throw new Error("from a timer") }, 0), 1', '2'])
-    expect((await replInNode(session)).out).toContain('Uncaught Error: from a timer')
-    const others = process.listeners('uncaughtException')
-    process.removeAllListeners('uncaughtException')
-    process.on('uncaughtException', take)
-    try {
-      expect((await replInShim(session)).out).toBe('> 1\n> 2\n> ')
-    } finally {
-      process.removeListener('uncaughtException', take)
-      for (const listener of others) process.on('uncaughtException', listener)
-    }
-    expect(page).toHaveLength(1)
+  it('a strict var prints no value, and global is the globalThis of the code, as in Node', async () => {
+    const strict = async (context: ReplContext): Promise<void> => { await lines(['var strictKept = 7'], { replMode: context.repl.REPL_MODE_STRICT })(context) }
+    expect((await replInShim(strict)).out).toBe((await replInNode(strict)).out)
+    const global = lines(['global === globalThis'])
+    expect((await replInShim(global)).out).toBe((await replInNode(global)).out)
   })
 })
 
@@ -1319,5 +1363,50 @@ describe('what a vm context reads from the page, and where its import() goes', (
       expect(text, place).toContain('`new WebAssembly.Module` still compiles')
       expect(text, place).toContain('Node throws a `CompileError`')
     }
+  })
+})
+
+describe('node:sqlite constructors', () => {
+  // The three constructors are bound functions (sqlite/shape.ts). V8 prints a bound function without a name and takes
+  // `instanceof` from its target, so both differ from Node's native constructors, which the rows of the three name.
+  type Constructor = (new (...args: never[]) => object) & { prototype: object }
+  type Side = { DatabaseSync: Constructor & (new (path: string) => { prepare (sql: string): object, createSession (): object }), StatementSync: Constructor, Session: Constructor }
+  // Both come from the module registry as it stands: an earlier case of this file resets it, and an engine loaded
+  // into the registry before the reset is not the one a module imported after it reads.
+  const sides = async (): Promise<Array<[string, Side]>> => {
+    const { loadTestEngine } = await import('../sqlite/tests/support/engine.js')
+    await loadTestEngine()
+    return [['this module', await import('../sqlite/index.js') as unknown as Side], ['node:sqlite', nodeSqlite as unknown as Side]]
+  }
+
+  it('each prints as a native function, with no name where Node prints it', async () => {
+    const [[, mine], [, node]] = await sides() as [[string, Side], [string, Side]]
+    for (const name of ['DatabaseSync', 'StatementSync', 'Session'] as const) {
+      expect(String(node[name])).toBe(`function ${name}() { [native code] }`)
+      expect(String(mine[name])).toBe('function () { [native code] }')
+      expect(mine[name].name).toBe(name)
+    }
+  })
+
+  it('`instanceof` reads the prototype each had when the module loaded, where Node reads the current one', async () => {
+    const results: Record<string, boolean[]> = {}
+    for (const [label, side] of await sides()) {
+      const database = new side.DatabaseSync(':memory:')
+      const made: Record<string, object> = { DatabaseSync: database, StatementSync: database.prepare('select 1'), Session: database.createSession() }
+      results[label] = []
+      for (const name of ['DatabaseSync', 'StatementSync', 'Session'] as const) {
+        const constructor = side[name]
+        const kept = constructor.prototype
+        const before = made[name] instanceof constructor
+        constructor.prototype = {}
+        try {
+          results[label]!.push(before, made[name] instanceof constructor)
+        } finally {
+          constructor.prototype = kept
+        }
+      }
+    }
+    expect(results['node:sqlite']).toEqual([true, false, true, false, true, false])
+    expect(results['this module']).toEqual([true, true, true, true, true, true])
   })
 })

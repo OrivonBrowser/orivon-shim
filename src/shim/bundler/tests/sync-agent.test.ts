@@ -47,7 +47,7 @@ describe('a program that names one', () => {
     ['always', "const Database = require('better-sqlite3')\nglobalThis.out = typeof Database\n"]
   ])('is held by a top-level await in an ES module (%s)', async (need, source) => {
     const built = await build({ 'app.js': source }, 'esm')
-    expect(built.text).toContain(`begin("${need}")`)
+    expect(built.text).toContain(`begin("${need}", false)`)
     expect(built.text).toContain('await held')
     expect(built.text).toContain('Symbol.for("orivon.shim.sync-script")] = import.meta.url')
     expect(built.emitted).toBe(true)
@@ -78,5 +78,30 @@ describe('a program that names one', () => {
   it('runs a classic script once the helper can be asked, and at once where the site holds no large file', async () => {
     expect(await run("require('child_process').execSync\nglobalThis.out = 1\n")).toEqual({ now: undefined, later: 1 })
     expect(await run("require('fs').readFileSync\nglobalThis.out = 1\n")).toEqual({ now: 1, later: 1 })
+  }, 60_000)
+})
+
+const WAITS = "import { Worker } from 'node:worker_threads'\nglobalThis.out = [typeof Worker, Atomics.wait]\n"
+
+describe('a program that waits and starts threads', () => {
+  it.each(['esm', 'iife'] as const)('is held until the spare thread is up, with no file and no warning (%s)', async (format) => {
+    const built = await build({ 'app.js': WAITS }, format)
+    expect(built.text).toContain('orivon.shim.spare-ready')
+    expect(built.text).toMatch(HOLD)
+    expect(built.emitted).toBe(false)
+    expect(built.warnings).toEqual([])
+  }, 60_000)
+
+  it('is found across the files of the program', async () => {
+    const built = await build({ 'app.js': "import './sleep.js'\nimport 'worker_threads'\n", 'sleep.js': "export const sleep = (a) => Atomics.wait(a, 0, 0, 1)\n" }, 'iife')
+    expect(built.text).toContain('orivon.shim.spare-ready')
+  }, 60_000)
+
+  it.each([
+    ['only waits', "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1)\n"],
+    ['only starts threads', "import { Worker } from 'worker_threads'\nglobalThis.out = typeof Worker\n"],
+    ['waits without blocking', "import 'worker_threads'\nAtomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0)\n"]
+  ])('is not held where it %s', async (_name, source) => {
+    expect((await build({ 'app.js': source }, 'iife')).text).not.toContain('orivon.shim.spare-ready')
   }, 60_000)
 })
