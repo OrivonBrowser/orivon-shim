@@ -1,7 +1,7 @@
 // What keeps a forked child alive, as Node's event loop decides it: a Node
 // child ends on its own once nothing is pending, with no timer, request or
 // handle left and its IPC channel closed. Each source takes a reference while
-// it is pending; when the count reaches zero, `onIdle` runs a turn later if
+// it is pending; when the count reaches zero, `onIdle` runs two turns later if
 // nothing took a new one meanwhile.
 
 export class Liveness {
@@ -24,12 +24,16 @@ export class Liveness {
 
   get idle (): boolean { return this.#refs === 0 }
 
+  // Two turns: Chromium reports a rejection nothing handled between one timer and the next, and a child that ended
+  // after one would exit 0 where Node exits 1.
   #check (): void {
     if (this.#refs !== 0 || this.#checking) return
     this.#checking = true
     this.#later(() => {
-      this.#checking = false
-      if (this.#refs === 0) this.#onIdle()
+      this.#later(() => {
+        this.#checking = false
+        if (this.#refs === 0) this.#onIdle()
+      })
     })
   }
 }

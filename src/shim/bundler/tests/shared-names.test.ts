@@ -402,7 +402,7 @@ describe('a module of the runtime, in a shared bundle', () => {
     expect([...text.matchAll(/^ {2}\/\/ (orivon-shim-[a-z-]+:\S+)$/gm)].map((match) => match[1]).sort()).toEqual([
       // The program's name, which a single entry is given (program-identity.ts).
       'orivon-shim-entry:only',
-      'orivon-shim-free:process', 'orivon-shim-shared:events', 'orivon-shim-shared:path', 'orivon-shim-shared:process', 'orivon-shim-shared:string_decoder'
+      'orivon-shim-free:process', 'orivon-shim-no-context:orivon-shim-context', 'orivon-shim-shared:events', 'orivon-shim-shared:path', 'orivon-shim-shared:process', 'orivon-shim-shared:string_decoder'
     ])
     const ran = run([[text, 'iife']])
     expect(ran.status, ran.stderr).toBe(0)

@@ -9,6 +9,7 @@
 import { Buffer } from 'buffer'
 import { lineSink } from '../wasi/stdio.js'
 import type { ChildProcess } from './child.js'
+import { PARENT_PID } from './parent-pid.js'
 import type { SpawnOptions } from './spawn.js'
 
 /** spawn.ts's own spawn(), passed in rather than imported: spawn.ts is this file's one caller (launch()'s own runSpawnSync closure), and importing spawn() here would cycle back to spawn.ts for no reason -- a type-only import does not. */
@@ -19,6 +20,7 @@ export interface SpawnSyncRequest {
   readonly command: string
   readonly args: readonly string[]
   readonly cwd?: string
+  readonly ppid?: number
   readonly env: Readonly<Record<string, string>>
   readonly timeout?: number
   readonly killSignal?: string | number
@@ -96,6 +98,7 @@ export async function runSpawnSync (
     ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
     env: request.env,
     stdio,
+    ...(request.ppid === undefined ? {} : { [PARENT_PID]: request.ppid }),
     ...(request.killSignal === undefined ? {} : { killSignal: request.killSignal })
   }
   let child: ChildProcess

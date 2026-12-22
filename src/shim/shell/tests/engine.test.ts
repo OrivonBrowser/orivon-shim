@@ -6,7 +6,7 @@
 
 import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
-import { GENERATED_MODULE, LICENCE_FILE, PACKAGES, writeShellEngine } from '../../../../scripts/build-shell-engine.js'
+import { GENERATED_MODULE, INLINED, LICENCE_FILE, PACKAGES, writeShellEngine } from '../../../../scripts/build-shell-engine.js'
 import { UTILITIES } from '../../child-process/shell.js'
 import { getCommandNames } from '../engine.generated.mjs'
 
@@ -24,6 +24,7 @@ it('names each package it holds, and carries each one\'s licence', () => {
     expect(header).toContain(`${name} ${version}`)
     expect(licences).toContain(`${name} ${version}\n`)
   }
+  for (const { name, version } of INLINED) expect(licences).toContain(`${name} ${version}\n`)
 })
 
 it('holds the utilities `spawn` takes by name', () => {

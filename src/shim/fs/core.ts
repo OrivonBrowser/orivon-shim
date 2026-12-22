@@ -34,6 +34,7 @@ import { followRemoval, followRename } from './open-paths.js'
 import { isKeptLink } from './open-links.js'
 import { pageHooks } from './page-hooks.js'
 import type { FileStat } from '../../contracts/handles.js'
+import { systemEntry } from '../system-programs.js'
 import { asyncHandleOf, NodeFileHandle, openHandle } from './handle.js'
 import { announce, announceWrite, watchersExist } from './notices.js'
 import { markRoot } from './root-index.js'
@@ -65,6 +66,7 @@ import { dirname, join } from 'path/posix'
 import {
   pickedMkdir, pickedReaddir, pickedReadFile, pickedRename, pickedRm, pickedRmdir, pickedStat, pickedTarget, pickedWriteFile, READ_CHUNK
 } from './picked.js'
+import { systemAccess, systemBytes, systemFound, systemListing, systemMkdir, systemRealpath } from './system-bin.js'
 
 export interface ReadFileOptions { encoding?: string | null, flag?: string | number, signal?: AbortSignal }
 export interface WriteFileOptions { encoding?: string | null, flag?: string | number, mode?: string | number, signal?: AbortSignal, flush?: boolean }
@@ -144,6 +146,8 @@ export async function doReadFile (path: PathLike | number | NodeFileHandle, enco
       await handle.close().catch(() => {})
     }
   }
+  const installed = systemBytes(path)
+  if (installed !== undefined) return decodeFile(installed, encoding)
   const picked = pickedTarget(path, 'open')
   if (picked !== undefined) {
     const bytes = await pickedReadFile(picked)
@@ -323,6 +327,7 @@ export async function firstFolderMade (text: string, exists: (spelling: string) 
  */
 export async function doMkdir (path: PathLike, opts: MkdirOptions | undefined, call: FsCall = { syscall: 'mkdir', path }): Promise<string | undefined> {
   const recursive = opts?.recursive === true
+  if (systemMkdir(path, opts)) return undefined
   const picked = pickedTarget(path, 'mkdir')
   if (picked !== undefined) {
     const first = recursive
@@ -380,6 +385,8 @@ async function folderOrFileExists (spelling: string): Promise<boolean> {
 export async function doReaddir (path: PathLike, options: ReaddirOptions & { withFileTypes: true }, syscall?: string): Promise<readonly NodeDirent[]>
 export async function doReaddir (path: PathLike, options: ReaddirOptions | string | null | undefined, syscall?: string): Promise<ReadonlyArray<string | Uint8Array | NodeDirent>>
 export async function doReaddir (path: PathLike, options: ReaddirOptions | string | null | undefined, syscall = 'scandir'): Promise<ReadonlyArray<string | Uint8Array | NodeDirent>> {
+  const installed = systemListing(path, options, syscall)
+  if (installed !== undefined) return installed
   const picked = pickedTarget(path, syscall)
   const listing = createListing()
   let confined = ''
@@ -477,6 +484,8 @@ async function nameStat (path: PathLike, syscall: string, confined: string, stat
 export async function findStat (path: PathLike, syscall: string, follows: boolean): Promise<Found> {
   const picked = pickedTarget(path, syscall)
   if (picked !== undefined) return { stat: await pickedStat(picked), identity: picked.path }
+  const installed = systemFound(path, syscall)
+  if (installed !== undefined) return installed
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) return { stat: ancestorStat(), identity: ancestor.path }
   let confined = await confine(path, syscall, follows)
@@ -674,6 +683,8 @@ export async function doRealpath (path: PathLike): Promise<string> {
     await pickedStat(picked)
     return picked.path
   }
+  const installed = systemRealpath(path)
+  if (installed !== undefined) return installed
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) return ancestor.path
   const confined = await confine(path, 'lstat', 'names')
@@ -730,7 +741,8 @@ export async function doUnlink (path: PathLike): Promise<void> {
  * fails on -- is the only thing this can honestly answer for any mode.
  * Not owner-reviewed: README.md's Design notes, "fs.access's mode".
  */
-export async function doAccess (path: PathLike, syscall = 'access'): Promise<void> {
+export async function doAccess (path: PathLike, syscall = 'access', mode?: unknown): Promise<void> {
+  if (systemAccess(path, syscall, mode)) return
   const picked = pickedTarget(path, syscall)
   if (picked !== undefined) { await pickedStat(picked); return }
   if (ancestorOf(pathText(path)) !== undefined) return
@@ -742,7 +754,7 @@ export async function doAccess (path: PathLike, syscall = 'access'): Promise<voi
 /** The target of the link at `path`, or `undefined` when the path exists and is not one. Picks, the root and the directories above it exist and hold none. */
 async function linkTargetAt (path: PathLike, text: string): Promise<string | undefined> {
   try {
-    if (pickedTarget(path, 'readlink') !== undefined || ancestorOf(text) !== undefined) {
+    if (pickedTarget(path, 'readlink') !== undefined || ancestorOf(text) !== undefined || systemEntry(text) !== undefined) {
       await doAccess(path, 'readlink')
       return undefined
     }

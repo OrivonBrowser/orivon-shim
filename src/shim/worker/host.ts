@@ -24,6 +24,7 @@ import { loadProgram } from '../child-process/program.js'
 import { spawn } from '../child-process/spawn.js'
 import { runSpawnSync, type SpawnSyncRequest } from '../child-process/spawn-sync.js'
 import { setOrivon } from '../orivon-global.js'
+import { childThreads } from './hosted-workers.js'
 import { createChildWorker } from './launch.js'
 import { serveOrivon } from './orivon-server.js'
 import { toWireError } from './protocol.js'
@@ -135,7 +136,8 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
   // but nothing more is ever posted back to a port nobody reads any more.
   let orphaned = false
   let disposed = false
-  const disposeOnce = (): void => { if (disposed) return; disposed = true; void server.dispose() }
+  const threads = start.type === 'fork' ? childThreads() : undefined
+  const disposeOnce = (): void => { if (disposed) return; disposed = true; threads?.end(); void server.dispose() }
 
   // A child sends its next chunk of a stream only once it is acked
   // (../worker/parent.ts's OutputAcks) -- the page's own OutputStream is what
@@ -208,7 +210,10 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
   // agree on.
   port.addEventListener('close', disconnect)
 
-  worker.postMessage({ ...base, ...(input === undefined ? {} : { stdinPipe: input.buffer }), orivon: orivonChannel.port2 } as ToWorker, [orivonChannel.port2, ...extra])
+  worker.postMessage(
+    { ...base, ...(input === undefined ? {} : { stdinPipe: input.buffer }), orivon: orivonChannel.port2, ...(threads === undefined ? {} : { threadMaker: threads.port }) } as ToWorker,
+    [orivonChannel.port2, ...(threads === undefined ? [] : [threads.port]), ...extra]
+  )
 
   // Replays whatever the page sent (or the close it sent no message for)
   // while the Worker above did not exist yet -- this file's own header.

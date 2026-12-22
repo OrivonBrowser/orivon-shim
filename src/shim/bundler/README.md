@@ -74,11 +74,13 @@ imports and reads which names the program's own files and packages use (`sync-ag
 on large files holds only where the site is known to hold one. An ES module entry waits with a top-level `await`, a
 classic script runs from a callback, and either still hears `DOMContentLoaded` and `load`. A program that names none is
 built as without this. A program that both calls `Atomics.wait` and imports `worker_threads`, in the same files or
-across them, is held the same way until a spare thread is up, since a page that waits cannot start one
+across them, is held the same way until the Worker that makes its threads is up, since a page that waits cannot start one
 ([`../worker/README.md`](../worker/README.md)); `inject` puts the page's own `Atomics.wait` where a bundle names it.
 The plugin writes the helper's file beside the bundle and warns where the app's manifest does not
-list it. A file that names
-`loadEnvFile` is given `fs` and `util` (`named-features.ts`).
+list it. A file of the program that names
+`loadEnvFile` is given `fs` and `util` (`named-features.ts`). A program that names a synchronous child also gets
+`orivon-shim-sync-run.js` written beside its bundle, the module the helper loads to run `spawnSync`, `execSync` and
+`execFileSync`; the manifest lists it too.
 
 A file that names a member Node has on a global and a page lacks is given it ([`../node-globals/`](../node-globals/)):
 `named-features.ts` imports the file that adds it, and `global-bindings.ts`, in a file that names `brotli`, binds
@@ -140,20 +142,23 @@ its own `onLoad` lists its plugin **before** `orivonShimPlugin()`: listed after,
 changes. Its callback then has the file, and what the shim would have changed in it is not changed. For one of the
 package's own files the notice goes with the file.
 
-## A Node program gets the Node build of a package
+## Browser builds in a program written for Node
 
-A package with a Node build and a browser build (`axios`, `node-fetch` 2, `agentkeepalive`, `ws`, `debug`, `uuid`)
-ignores the program's `agent`, or cannot serve, in its browser build, so under `platform: 'browser'` a proxy the
-program configured would be passed by without a word. A build made with `platform: 'node'` takes the Node builds, and
-is how a Node program is built. A `platform: 'browser'` build (esbuild's default) is moved to `'node'`, its format
-kept, when it is a Node program's ([`program-platform.ts`](program-platform.ts)): `program: 'node'` or `role: 'main'`
-or `'process'` says so, and with neither option the files the entry points reach by a path, outside `node_modules`,
-say so, by importing `child_process`, `cluster`, `dgram` or an agent package, by naming an agent or a server beside an
-import of `http`, `https`, `net`, `tls` or `ws`, or by a `node` hashbang. Any other build is a page's and keeps its
-browser builds, as `program: 'page'` and `role: 'page'` or `'preload'` do. A program that shows none of those signs,
-such as one that gives `axios` its own `proxy` option and no agent, is built with `platform: 'node'` or
-`program: 'node'`. In every build `unicorn-magic` gives its Node export, whose browser export lacks the `toPath` that
-`execa` imports.
+With `builds` left out, a page bundle whose own files import a system built-in (`fs`, `net`, `readline`,
+`child_process` and the like) and that holds a package's `browser` build warns once, naming those packages
+([`browser-builds.ts`](browser-builds.ts)). `builds: 'node'` takes their Node builds; setting either value ends the warning.
+
+## A forked module is bundled for the child
+
+A `fork` of a file the build can read, and a `spawn` or `execFile` of `process.execPath` (or `node`) with such a file first in its arguments (a literal path, `__dirname` or `import.meta.dirname` joins, `require.resolve`,
+`new URL(..., import.meta.url)`, or a constant holding one) is built as an ES module under `orivon-child/` beside the
+output ([`child-modules.ts`](child-modules.ts)); list each in the manifest's `assets` (the `children` option gives
+them). `forks` names the files a program forks by a path it makes as it runs, and `forks: false` leaves every child to
+a build tool that bundles them itself. A build with `dirname` (an Electron app's) makes none.
+
+## Which build of a package a bundle takes
+
+The plugin's `builds` option is `'browser'` by default, so a `platform: 'browser'` build takes a package's browser build, and `builds: 'node'` (what a page with Node integration, or a Node program built for the browser, needs, and what `role: 'main'` and `'process'` mean) takes its Node build, as `platform: 'node'` does. In a browser build `axios`, `node-fetch` 2 and `agentkeepalive` ignore the program's `agent`, `ws` cannot serve and `pino` has no `pino.destination`; `unicorn-magic` gives its Node export in every build, since its browser export lacks the `toPath` that `execa` imports.
 
 ## Options
 
@@ -178,10 +183,12 @@ for (const { kind, name, file, line } of standIns) console.warn(`${file}:${line}
 |---|---|---|
 | `modules` | `'bundled'`, `'shared'` | `'bundled'`: the shim's modules are in the bundle |
 | `role` | `'page'`, `'main'`, `'preload'`, `'process'` | `'page'`; read only with `modules: 'shared'` |
-| `dirname` | `'main-folder'`, `'source-folder'` | `__dirname` and `__filename` stay the free names esbuild leaves |
+| `dirname` | `'main-folder'`, `'source-folder'` | `__dirname` and `__filename` are the file's place below the app's folder under `/orivon/app`; a CommonJS output, and any but an ES module for `platform: 'node'`, keeps the free names |
 | `appRoot` | a folder | the build's working folder; read only with `dirname: 'source-folder'` |
 | `standIns` | an array the plugin fills | a package's unmapped builtin fails the build |
 | `asyncContext` | `'auto'` (the default when `modules` is `'bundled'`; `true` is the default when `'shared'`, since one bundle cannot see what another imports): an app that asks for `async_hooks`, `domain` or `node:test` has its async functions rewritten, so a store follows an `await` ([`../async-context/`](../async-context/README.md)); `true` rewrites any app, `false` none. The build prints a warning for each file and function it could not, and none is rewritten without `bundle: true` | `'auto'` |
+| `builds` | `'node'`, `'browser'` | `'node'` under `role: 'main'` and `'process'`, `'browser'` otherwise |
+| `forks`, `children` | a list of files or `false`; an array the plugin fills | every `fork` the build can read is bundled |
 
 **`modules: 'shared'`: the bundle holds no builtin and no `electron`.** Every row of the table, and
 `@electron/remote/main`, resolves to a stub whose whole body is
@@ -298,6 +305,28 @@ The step reads the text with comments and strings blanked ([`source-mask.ts`](so
 takes a file only when it changes it, so a port's own `onLoad` listed after the plugin does not get a file the step
 changed. A build with one entry point names it through esbuild's `inject` and leaves the entry file alone; with
 several, each entry file is one the step changes.
+
+### `require` beside calling it
+
+esbuild answers a `require` of a string and throws for everything else. The plugin
+([`require-members.ts`](require-members.ts), [`../polyfills/bundle-require.ts`](../polyfills/bundle-require.ts)) gives a
+CommonJS file with no `require` of its own the rest of Node's:
+
+- `require.resolve` of one string is the path of the file below `/orivon/app`, and the bundle carries that file, so
+  `require` of the answer is the bundled module. `fork`, `new Worker` and `fs.readFile` of it need the site to serve
+  that file.
+- A request made at run time, `require.resolve` of one, `resolve.paths`, `cache` and `extensions` are `module`'s own
+  over the site's files. A file it loads must be in the site, listed in the manifest's assets, with the `package.json`
+  files that say how it resolves. A `require` esbuild bundles itself, such as `'./locales/' + name + '.js'`, stays
+  esbuild's and needs the extension.
+- Where a file of the program reads `require.cache`, each CommonJS file the bundle holds is a module of that cache:
+  `delete` then `require` runs it again. A `.json` file stays as it was first read. A `require.extensions` handler sees
+  only the files loaded from the site at run time, since a bundled file was compiled by the build.
+- `import.meta.resolve` of a builtin or a package the build finds answers as Node does.
+
+A build whose files use none of this holds none of it. A library that finds its caller from an error's stack
+(`import-fresh`, `caller-path`) reads the bundle's own address, and `proxyquire` needs the `dirname` option for its
+`__filename`.
 
 ### The shared runtime
 

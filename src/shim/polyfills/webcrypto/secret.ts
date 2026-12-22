@@ -1,6 +1,7 @@
 // What the secret keys computed here share: making one, reading one in from bytes or a JWK with Node's checks
 // (lib/internal/crypto/{aes,mac,chacha20_poly1305}.js, MIT), and writing one out.
 
+import { codedError } from '../../node-errors.js'
 import { cannotExport, cannotImport, dataError } from './errors.js'
 import type { KeyRecord, NormalizedAlgorithm, ShimKeyFormat } from './registry.js'
 import { checkUsages } from './usages.js'
@@ -51,7 +52,7 @@ export function secretFrom (spec: SecretImport, format: ShimKeyFormat, keyData: 
   if (usages.length > 0 && jwk.use !== undefined && jwk.use !== spec.use) throw dataError('Invalid JWK "use" Parameter')
   checkKeyOps(jwk.key_ops, usages)
   if (jwk.ext === false && extractable) throw dataError('JWK "ext" Parameter and extractable mismatch')
-  if (typeof jwk.k !== 'string') throw dataError('Invalid keyData')
+  if (typeof jwk.k !== 'string') throw dataError('Invalid keyData', codedError(TypeError, 'ERR_CRYPTO_INVALID_JWK', 'Invalid JWK secret key format'))
   const bytes = fromBase64Url(jwk.k)
   const expected = spec.alg(bytes.length)
   if (jwk.alg !== undefined && expected !== undefined && jwk.alg !== expected) throw dataError('JWK "alg" does not match the requested algorithm')

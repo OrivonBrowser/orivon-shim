@@ -578,6 +578,7 @@ function tlsDefaultExport (): typeof tlsExports {
   })
   // A minified bundle drops function names; Node's stay (its getCiphers has none).
   for (const name of ['connect', 'createServer', 'checkServerIdentity', 'convertALPNProtocols', 'createSecureContext', 'getCACertificates', 'setDefaultCACertificates'] as const) {
+    // orivon:locked-global -- the name of a function of the tls object, which is no page global
     Object.defineProperty(exported[name], 'name', { value: name, configurable: true })
   }
   // orivon:locked-global -- the property of the tls object that Node defines as an accessor that cannot be redefined or deleted; the object is no page global

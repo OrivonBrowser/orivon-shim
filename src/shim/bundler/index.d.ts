@@ -47,14 +47,6 @@ export declare function browserRule(info: PackageInfo, wanted: string): string |
  * or TypeScript with no `enum`, JSX or parameter property; the answer goes under the same loader.
  */
 export declare function carryContext(source: string, file: string): string;
-export declare function carryMapped(source: string, options: {
-    readonly carrier: string;
-    readonly scripts?: 'require';
-    readonly mappings?: string | undefined;
-}): {
-    readonly code: string;
-    readonly mappings: string;
-} | undefined;
 /** Which code of a built Electron app a bundle holds: the page's own scripts, the main process, the preload, or a utility process. */
 export type BundleRole = 'page' | 'main' | 'preload' | 'process';
 /** One import of a package that `standIns` answered with a module that throws when required. */
@@ -68,15 +60,14 @@ export interface StandIn {
     /** The line of `file` that first names it, from 1; 0 where it was not found. */
     readonly line: number;
 }
-/** Each option but `asyncContext` is off where it is left out; README.md says what each is for, and what the plugin does with none. */
+/** Each option but `asyncContext` is off where it is left out (README.md, "Options"). */
 export interface ShimPluginOptions {
     /**
-     * `'node'`: the program is a Node one, so a package with a Node build and a browser build gives the Node one,
-     * whatever `platform` says. `'page'`: the browser one where `platform` is `'browser'`. Left out, `role: 'main'` and
-     * `'process'` are `'node'`, `'page'` and `'preload'` are `'page'`, and with no `role` the build's own files say
-     * (program-platform.ts). `platform: 'node'` is always a Node program's.
+     * `'node'`: a package with a Node build and a browser build gives the Node one, whatever `platform` says, as a page
+     * with Node integration takes it. `'browser'`: the browser one where `platform` is `'browser'`. Left out, it is
+     * `'node'` under `role: 'main'` and `'process'` and `'browser'` otherwise; `platform: 'node'` always takes Node's.
      */
-    readonly program?: 'node' | 'page';
+    readonly builds?: 'node' | 'browser';
     /**
      * `'bundled'`, the default: the shim's modules are in the bundle. `'shared'`: the bundle holds none of them. Each
      * built-in and `electron` is a stub that reads the module from the one runtime a built Electron app loads first
@@ -102,11 +93,22 @@ export interface ShimPluginOptions {
     readonly standIns?: StandIn[];
     /**
      * Whether the app's async functions are rewritten so that `AsyncLocalStorage`'s store and the ids of async_hooks
-     * follow an `await`. `'auto'`, the default under `modules: 'bundled'`: when the app's own code asks for
-     * `async_hooks`, `domain` or `node:test`. `true`, the default under `modules: 'shared'`, where each bundle is built
-     * alone and cannot know whether another asks, rewrites whatever the app imports. `false` rewrites nothing.
+     * follow an `await`. `'auto'`, the default: when the app's own code asks for `async_hooks`, `domain` or `node:test`.
+     * `true` rewrites whatever the app imports: a bundle whose context module another bundle of the program asks for.
+     * `false` rewrites nothing.
      */
     readonly asyncContext?: boolean | 'auto';
+    /**
+     * A `fork` of a file the build can read is bundled beside the output, under `orivon-child/`, for the site to list in
+     * its manifest (child-modules.ts). `false` leaves every child to the build that uses the plugin, where it bundles them
+     * itself; a list names, against the app's folder, the files a program forks by a path it makes only as it runs.
+     */
+    readonly forks?: false | readonly string[];
+    /** Given a list, the plugin fills it with each child bundle it wrote: its name below the output, and its path. */
+    readonly children?: Array<{
+        readonly name: string;
+        readonly path: string;
+    }> | undefined;
 }
 export declare function orivonShimPlugin(options?: ShimPluginOptions): Plugin;
 export {};

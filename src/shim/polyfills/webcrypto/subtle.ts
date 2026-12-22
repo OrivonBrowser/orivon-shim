@@ -9,10 +9,12 @@ import { ecdsaSha3 } from './ecdsa-sha3.js'
 import { cannotExport, dataError, invalidAccessError, notSupportedError } from './errors.js'
 import { importNormalized, nonEmpty, wrapShim } from './import.js'
 import { isSha3 } from './kdf-sha3.js'
-import { materialOf, shimEntry } from './keys.js'
+import { hasUsage as has, keyFacts, materialOf, shimEntry } from './keys.js'
 import { normalizeAlgorithm, type TableOperation } from './normalize.js'
+import { asNode, failed, ivRefused } from './platform-errors.js'
 import { platform, platformExport, platformGenerate, platformKey, platformUnwrapBytes, platformWrapBytes } from './platform.js'
 import { publicKeyOf } from './public-key.js'
+import { saltLengthWithin } from './rsa-sha3.js'
 import { findAlgorithm, type KeyPairRecords, type KeyRecord, type NormalizedAlgorithm, type ShimKeyFormat } from './registry.js'
 import { supports } from './supports.js'
 import { getKeyLength } from './key-length.js'
@@ -23,8 +25,6 @@ const prefixOf = (method: string): string => `Failed to execute '${method}' on '
 
 const exact = (data: Uint8Array): ArrayBuffer => data.byteOffset === 0 && data.byteLength === data.buffer.byteLength ? data.buffer as ArrayBuffer : new Uint8Array(data).buffer
 
-const has = (key: CryptoKey, usage: string): boolean => (key.usages as string[]).includes(usage)
-
 function isPair (value: KeyRecord | KeyPairRecords): value is KeyPairRecords {
   return 'publicKey' in value
 }
@@ -33,7 +33,7 @@ function isPair (value: KeyRecord | KeyPairRecords): value is KeyPairRecords {
 async function signVerify (given: unknown, key: CryptoKey, data: Uint8Array, signature?: Uint8Array): Promise<ArrayBuffer | boolean> {
   const usage = signature === undefined ? 'sign' : 'verify'
   const algorithm = normalizeAlgorithm(given, usage)
-  if (!has(key, usage) || algorithm.name !== key.algorithm.name) throw invalidAccessError(`Unable to use this key to ${usage}`)
+  if (!has(key, usage) || algorithm.name !== keyFacts(key).algorithm.name) throw invalidAccessError(`Unable to use this key to ${usage}`)
   const entry = shimEntry(key)
   if (entry?.implementation !== undefined) {
     const { implementation, record } = entry
@@ -46,13 +46,30 @@ async function signVerify (given: unknown, key: CryptoKey, data: Uint8Array, sig
   }
   if (algorithm.name === 'ECDSA' && isSha3(algorithm)) return ecdsaSha3(algorithm, key, data, signature)
   const real = await platformKey(key, entry)
-  if (signature === undefined) return await platform().sign(algorithm, real, data as Uint8Array<ArrayBuffer>)
-  return await platform().verify(algorithm, real, signature as Uint8Array<ArrayBuffer>, data as Uint8Array<ArrayBuffer>)
+  // Chromium answers false for a salt the modulus has no room for, where Node rejects.
+  if (algorithm.name === 'RSA-PSS') {
+    const { modulusLength, hash } = keyFacts(real).algorithm as unknown as RsaHashedKeyAlgorithm
+    saltLengthWithin(algorithm.saltLength as number, modulusLength, DIGEST_BYTES[hash.name] as number)
+  }
+  const asked = { operation: usage, algorithm } as const
+  if (signature === undefined) return await asNode(asked, async () => await platform().sign(algorithm, real, data as Uint8Array<ArrayBuffer>))
+  return await asNode(asked, async () => await platform().verify(algorithm, real, signature as Uint8Array<ArrayBuffer>, data as Uint8Array<ArrayBuffer>))
+}
+
+const DIGEST_BYTES: Readonly<Record<string, number>> = { 'SHA-1': 20, 'SHA-256': 32, 'SHA-384': 48, 'SHA-512': 64 }
+
+/** Node's limits on a GCM IV, which Chromium does not have: 12 to 128 bytes. */
+function checkGcmIv (algorithm: NormalizedAlgorithm): void {
+  if (algorithm.name !== 'AES-GCM') return
+  const { length } = algorithm.iv as Uint8Array
+  if (length < 12) throw ivRefused()
+  if (length > 128) throw failed(new Error('invalid iv length'))
 }
 
 async function cipherOrWrap (decrypt: boolean, algorithm: NormalizedAlgorithm, key: CryptoKey, data: Uint8Array, usage: 'encrypt' | 'decrypt' | 'wrapKey' | 'unwrapKey'): Promise<Uint8Array> {
-  if (key.algorithm.name !== algorithm.name || !has(key, usage)) throw invalidAccessError('The requested operation is not valid for the provided key')
+  if (keyFacts(key).algorithm.name !== algorithm.name || !has(key, usage)) throw invalidAccessError('The requested operation is not valid for the provided key')
   maxLength(data, 'data')
+  checkGcmIv(algorithm)
   const entry = shimEntry(key)
   const wrapping = usage === 'wrapKey' || usage === 'unwrapKey'
   if (entry?.implementation !== undefined) {
@@ -65,41 +82,43 @@ async function cipherOrWrap (decrypt: boolean, algorithm: NormalizedAlgorithm, k
   const real = await platformKey(key, entry)
   if (wrapping) return await (decrypt ? platformUnwrapBytes : platformWrapBytes)(data, real, algorithm)
   const bytes = data as Uint8Array<ArrayBuffer>
-  return new Uint8Array(await (decrypt ? platform().decrypt(algorithm, real, bytes) : platform().encrypt(algorithm, real, bytes)))
+  const asked = { operation: decrypt ? 'decrypt' : 'encrypt', algorithm, data } as const
+  return new Uint8Array(await asNode(asked, async () => await (decrypt ? platform().decrypt(algorithm, real, bytes) : platform().encrypt(algorithm, real, bytes))))
 }
 
 async function exportAs (format: ShimKeyFormat, key: CryptoKey): Promise<ArrayBuffer | JsonWebKey> {
-  const { name } = key.algorithm
+  const { algorithm, extractable, type } = keyFacts(key)
+  const { name } = algorithm
   try {
-    normalizeAlgorithm(key.algorithm, 'exportKey')
+    normalizeAlgorithm(algorithm, 'exportKey')
   } catch {
     throw notSupportedError(`${name} key export is not supported`)
   }
-  if (!key.extractable) throw new DOMException('key is not extractable', 'InvalidAccessException')
+  if (!extractable) throw new DOMException('key is not extractable', 'InvalidAccessException')
   const entry = shimEntry(key)
   if (entry?.implementation === undefined) return await platformExport(format, await platformKey(key, entry))
   if (entry.implementation.exportKey === undefined) throw notSupportedError(`${name} key export is not supported`)
   const out = await entry.implementation.exportKey(format, entry.record)
-  if (out === undefined) throw cannotExport(name, key.type, format)
+  if (out === undefined) throw cannotExport(name, type, format)
   return out instanceof Uint8Array ? exact(out) : out as JsonWebKey
 }
 
 function encapsulation (given: unknown, key: CryptoKey, usage: string, side: 'encapsulate' | 'decapsulate'): void {
   const algorithm = normalizeAlgorithm(given, side)
-  if (algorithm.name !== key.algorithm.name) throw invalidAccessError('key algorithm mismatch')
+  if (algorithm.name !== keyFacts(key).algorithm.name) throw invalidAccessError('key algorithm mismatch')
   if (!has(key, usage)) throw invalidAccessError(`${side === 'encapsulate' ? 'encapsulation' : 'decapsulation'}Key does not have ${usage} usage`)
 }
 
 async function encapsulated (key: CryptoKey): Promise<{ sharedKey: Uint8Array, ciphertext: Uint8Array }> {
   const entry = shimEntry(key)
   if (entry?.implementation?.encapsulateBits === undefined) throw notSupportedError('Unrecognized algorithm name')
-  return await entry.implementation.encapsulateBits({ name: key.algorithm.name }, entry.record)
+  return await entry.implementation.encapsulateBits({ name: entry.record.algorithm.name }, entry.record)
 }
 
 async function decapsulated (key: CryptoKey, ciphertext: Uint8Array): Promise<Uint8Array> {
   const entry = shimEntry(key)
   if (entry?.implementation?.decapsulateBits === undefined) throw notSupportedError('Unrecognized algorithm name')
-  return await entry.implementation.decapsulateBits({ name: key.algorithm.name }, entry.record, ciphertext)
+  return await entry.implementation.decapsulateBits({ name: entry.record.algorithm.name }, entry.record, ciphertext)
 }
 
 const TOKEN = Symbol('subtle')
@@ -149,7 +168,7 @@ export class SubtleCrypto {
         ? { publicKey: wrapShim(made.publicKey, implementation), privateKey: wrapShim(made.privateKey, implementation) }
         : wrapShim(made, implementation)
     }
-    const owned = 'privateKey' in result ? result.privateKey : result
+    const owned = keyFacts('privateKey' in result ? result.privateKey : result)
     nonEmpty(owned.type, owned.usages, 'creating a key')
     return result
   }
@@ -268,7 +287,7 @@ export class SubtleCrypto {
     const bits = length === null ? null : wrapped(32, length, at(prefix, '3rd'))
     const normalized = normalizeAlgorithm(given, 'deriveBits')
     if (!has(key, 'deriveBits')) throw invalidAccessError('baseKey does not have deriveBits usage')
-    if (key.algorithm.name !== normalized.name) throw invalidAccessError('Key algorithm mismatch')
+    if (keyFacts(key).algorithm.name !== normalized.name) throw invalidAccessError('Key algorithm mismatch')
     return exact(await deriveRaw(normalized, key, bits, 'deriveBits'))
   }
 
@@ -283,7 +302,7 @@ export class SubtleCrypto {
     const normalized = normalizeAlgorithm(given, 'deriveBits')
     const target = normalizeAlgorithm(derived, 'importKey')
     if (!has(key, 'deriveKey')) throw invalidAccessError('baseKey does not have deriveKey usage')
-    if (key.algorithm.name !== normalized.name) throw invalidAccessError('Key algorithm mismatch')
+    if (keyFacts(key).algorithm.name !== normalized.name) throw invalidAccessError('Key algorithm mismatch')
     const bits = await deriveRaw(normalized, key, getKeyLength(normalizeAlgorithm(derivedKeyAlgorithm, 'get key length')), 'deriveKey')
     return await importNormalized('raw-secret', bits, target, Boolean(extractable), wanted)
   }
@@ -294,8 +313,9 @@ export class SubtleCrypto {
     requiredArguments(arguments.length, 2, prefix)
     const held = cryptoKey(key, at(prefix, '1st'))
     const wanted = keyUsages(usages, at(prefix, '2nd'))
-    if (held.type !== 'private') {
-      if (held.type === 'secret') throw notSupportedError('key must be a private key')
+    const { type } = keyFacts(held)
+    if (type !== 'private') {
+      if (type === 'secret') throw notSupportedError('key must be a private key')
       throw invalidAccessError('key must be a private key')
     }
     const entry = shimEntry(held)

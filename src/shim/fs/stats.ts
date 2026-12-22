@@ -8,6 +8,7 @@ import type { FileStat } from '../../contracts/handles.js'
 import { modeOf } from './modes.js'
 import { linkCount } from './links.js'
 import { keptTimes } from './times.js'
+import { systemMode } from '../system-programs.js'
 
 interface StatsFields<Value extends number | bigint> {
   readonly dev: Value
@@ -218,7 +219,7 @@ export function toNodeStats (stat: FileStat, identity = '', linkTarget?: string,
   const times = keptTimes(identity, stat)
   return new NewStats(
     1,
-    socket ? S_IFSOCK | 0o755 : link ? S_IFLNK | 0o777 : (stat.isDirectory ? S_IFDIR : S_IFREG) | modeOf(identity, stat.isDirectory),
+    systemMode(identity) ?? (socket ? S_IFSOCK | 0o755 : link ? S_IFLNK | 0o777 : (stat.isDirectory ? S_IFDIR : S_IFREG) | modeOf(identity, stat.isDirectory)),
     linkCount(identity),
     OWNER,
     OWNER,

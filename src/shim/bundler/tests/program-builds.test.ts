@@ -53,53 +53,30 @@ async function built (entry: string, options: ShimPluginOptions = {}, more: esbu
 const all = (kind: 'node' | 'browser'): Record<string, string> => Object.fromEntries(PACKAGES.map((name) => [name, `${name}:${kind}`]))
 
 describe('which build a package gives', () => {
-  it("a page's own bundle keeps the browser builds", async () => {
-    expect(await built("const { join } = require('path'); void join")).toEqual(all('browser'))
-    // An http import alone is what a browser polyfill's user writes too.
-    expect(await built("require('url'); if (globalThis.never) require('http').get('http://example/')")).toEqual(all('browser'))
-    // Words in a comment or a string are not the program's.
-    expect(await built("// require('child_process')\nglobalThis.note = \"new http.Agent() and require('dgram')\"")).toEqual(all('browser'))
+  it("a page's own bundle keeps the browser builds, whatever its files import", async () => {
+    expect(await built("require('path')")).toEqual(all('browser'))
+    expect(await built("globalThis.never && require('node:child_process')")).toEqual(all('browser'))
   })
 
-  it.each([
-    ['passes an agent', "const https = require('https'); globalThis.never && new https.Agent()"],
-    ['takes an agent from a package', "globalThis.never && require('my-proxy-agent')"],
-    ['names an httpsAgent', 'globalThis.never && ({ httpsAgent: null })'],
-    ['runs a child', "globalThis.never && require('node:child_process')"],
-    ['serves', "globalThis.never && require('http').createServer()"],
-    ['is a script run by node', '#!/usr/bin/env node']
-  ])('a program that %s gets the Node builds', async (_, entry) => {
-    file('node_modules/my-proxy-agent/index.js', 'module.exports = 1\n')
-    file('node_modules/my-proxy-agent/package.json', '{"name":"my-proxy-agent"}')
-    expect(await built(entry.startsWith('#!') ? `${entry}\n` : entry)).toEqual(all('node'))
-  })
-
-  it("finds it in a file the entry reaches by a path, not in a package's", async () => {
-    file('app/lib/net.ts', "import { Agent } from 'node:https'\nexport const agent = () => new Agent({ agent: 1 })\n")
-    expect(await built("require('./lib/net')")).toEqual(all('node'))
-    file('node_modules/quiet/package.json', '{"name":"quiet"}')
-    file('node_modules/quiet/index.js', "if (globalThis.never) require('child_process')\n")
-    expect(await built("require('quiet')")).toEqual(all('browser'))
-  })
-
-  it('takes what the options say over what the files say', async () => {
-    expect(await built("require('path')", { program: 'node' })).toEqual(all('node'))
+  it("takes the Node builds where builds or role says it is a Node program", async () => {
+    expect(await built("require('path')", { builds: 'node' })).toEqual(all('node'))
     expect(await built("require('path')", { role: 'main' })).toEqual(all('node'))
-    expect(await built("globalThis.never && require('dgram')", { program: 'page' })).toEqual(all('browser'))
-    expect(await built("globalThis.never && require('dgram')", { role: 'page' })).toEqual(all('browser'))
+    expect(await built("require('path')", { role: 'process' })).toEqual(all('node'))
+    expect(await built("require('path')", { role: 'main', builds: 'browser' })).toEqual(all('browser'))
+    expect(await built("require('path')", { role: 'page' })).toEqual(all('browser'))
   })
 
   it('keeps the format the build asked for', async () => {
-    file('app/main.js', "import 'node:child_process'\nexport const answer = 1\n")
+    file('app/main.js', "export const answer = 1\n")
     const result = await esbuild.build({
-      entryPoints: ['app/main.js'], absWorkingDir: root, bundle: true, format: 'esm', write: false, logLevel: 'silent', plugins: [orivonShimPlugin()]
+      entryPoints: ['app/main.js'], absWorkingDir: root, bundle: true, format: 'esm', write: false, logLevel: 'silent', plugins: [orivonShimPlugin({ builds: 'node' })]
     })
     expect(result.outputFiles?.[0]?.text).toContain('export {')
   })
 
   it("gives a page unicorn-magic's whole Node export, which execa asks for toPath", async () => {
     file('app/main.js', "import { toPath } from 'unicorn-magic'\nglobalThis.out = toPath('/a')\n")
-    const result = await esbuild.build({ entryPoints: ['app/main.js'], absWorkingDir: root, bundle: true, platform: 'browser', write: false, logLevel: 'silent', plugins: [orivonShimPlugin({ program: 'page' })] })
+    const result = await esbuild.build({ entryPoints: ['app/main.js'], absWorkingDir: root, bundle: true, platform: 'browser', write: false, logLevel: 'silent', plugins: [orivonShimPlugin()] })
     expect(result.errors).toEqual([])
     expect(result.outputFiles?.[0]?.text).not.toContain('delay')
   })

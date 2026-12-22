@@ -10,9 +10,21 @@
       "rows": [
         {
           "level": "full",
-          "members": ["close", "fsync", "ftruncate", "rename", "unlink", "read", "write"],
+          "members": [
+            "close", "fsync", "ftruncate", "rename", "unlink", "read", "write", "read", "write"
+          ],
           "note": "",
           "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": [
+            "accessSync", "existsSync", "mkdirSync", "mkdtempSync", "readlinkSync", "realpathSync",
+            "renameSync", "rmdirSync", "unlinkSync"
+          ],
+          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. The limits of the callback form apply too. The programs the shim runs (the shell's utilities, `sh`, `bash`, `env` and `node`) are found, read only, in `/bin`, `/usr/bin` and `/usr/local/bin`, without a call to `orivon.fs`.",
+          "report": "waits for the call budget, holding the page",
           "absent": false
         },
         {
@@ -66,19 +78,9 @@
         },
         {
           "level": "different",
-          "members": ["writev"],
+          "members": ["writev", "writev"],
           "note": "The buffers are joined into one write, so they are held in memory a second time.",
           "report": "the buffers are joined into one write",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": [
-            "accessSync", "existsSync", "mkdirSync", "mkdtempSync", "readlinkSync", "realpathSync",
-            "renameSync", "rmdirSync", "unlinkSync"
-          ],
-          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. The limits of the callback form apply too.",
-          "report": "waits for the call budget, holding the page",
           "absent": false
         },
         {
@@ -1269,16 +1271,9 @@
         },
         {
           "level": "full",
-          "members": ["randomInt", "randomFill", "randomFillSync"],
+          "members": ["randomInt", "randomFill", "randomFillSync", "getCiphers", "getCipherInfo"],
           "note": "",
           "report": "",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["getCiphers"],
-          "note": "The 58 of Node's 134 names that `createCipheriv` takes: AES in CBC, CCM, CFB, CTR, ECB, GCM, OCB, OFB and key wrap, triple DES in CBC and ECB, ChaCha20 and ChaCha20-Poly1305. ARIA, Camellia, SM4, XTS, the AES-CBC-HMAC pairs, triple DES in CFB and OFB and its key wrap are not listed and not taken.",
-          "report": "lists only the ciphers that work here",
           "absent": false
         },
         {
@@ -1312,8 +1307,8 @@
         {
           "level": "security",
           "members": ["Cipheriv", "Decipheriv", "createCipheriv", "createDecipheriv"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. The ciphers `getCiphers` lists, and `des-cbc` and `des-ecb`, which Node refuses. ChaCha20, ChaCha20-Poly1305, AES-CCM, AES-OCB and key wrap give Node's bytes, chunking and errors, except that `setAAD` on ChaCha20-Poly1305 after data is refused. AES and triple DES in the other modes throw errors without Node's codes, and AES-GCM ignores `authTagLength`: its tag is 16 bytes, and a shorter one does not verify.",
-          "report": "not constant-time: {0} runs as JavaScript",
+          "note": "OpenSSL 3.5.4's own ciphers, compiled to WebAssembly in the page: do not assume constant-time behaviour with a secret key. Every cipher `getCiphers` lists, with Node's bytes, chunking and errors. The AES-CBC-HMAC ciphers take whole blocks and no padding, as without TLS records they do in Node.",
+          "report": "not constant-time: {0} runs as WebAssembly",
           "absent": false
         },
         {
@@ -1350,7 +1345,7 @@
         {
           "level": "different",
           "members": ["subtle", "webcrypto"],
-          "note": "`subtle` takes Node's algorithms with Node's argument checks and errors. Chromium computes SHA-1 and SHA-2, RSA, ECDSA, ECDH, Ed25519, X25519, AES-128 and AES-256, HMAC, HKDF and PBKDF2. SHA-3 (alone and with HMAC, HKDF, PBKDF2, RSA and ECDSA), cSHAKE, KMAC, Argon2, ChaCha20-Poly1305, AES-OCB, AES-192, Ed448, X448, ML-DSA and ML-KEM run as JavaScript in the page: slower, and not constant-time with a secret key. A key that JavaScript computes with cannot be cloned, posted or stored in IndexedDB (`DataCloneError`), where Node clones it. These are not the page's global `crypto`, which stays Chromium's own: `KeyObject.from` takes a key of this `subtle`, not one of the page's. `subtle` needs a secure context.",
+          "note": "`subtle` takes Node's algorithms with Node's argument checks and errors. Chromium computes SHA-1 and SHA-2, RSA, ECDSA, ECDH, Ed25519, X25519, AES-128 and AES-256, HMAC, HKDF and PBKDF2. SHA-3 (alone and with HMAC, HKDF, PBKDF2, RSA and ECDSA), cSHAKE, KMAC, Argon2, ChaCha20-Poly1305, AES-OCB, AES-192, Ed448, X448, ML-DSA and ML-KEM run as JavaScript in the page: slower, and not constant-time with a secret key. A key that JavaScript computes with, and a `KeyObject.toCryptoKey` key of any algorithm, cannot be cloned, posted or stored in IndexedDB (`DataCloneError`), where Node clones it. An error is Node's in its name, message and `cause.code`; the `cause` of a failure inside Chromium has its words, not OpenSSL's. Chromium generates RSA keys with a public exponent of 3 or 65537 only, a modulus of a multiple of 8 bits up to 8192, and refuses a JWK number with a leading zero byte, all of which Node takes. These are not the page's global `crypto`, which stays Chromium's own: `KeyObject.from` takes a key of this `subtle`, not one of the page's. `subtle` needs a secure context.",
           "report": "some algorithms run as JavaScript, not constant-time",
           "absent": false
         },
@@ -1371,7 +1366,7 @@
         {
           "level": "security",
           "members": ["KeyObject", "createSecretKey", "createPublicKey", "createPrivateKey"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL: keys sit in page memory and nothing is constant-time. Secret, RSA, RSA-PSS, EC (P-256, P-384, P-521, secp256k1), Ed25519, X25519, Ed448, X448, ML-DSA, ML-KEM and SLH-DSA keys are read and written as PEM, DER (PKCS#1, PKCS#8, SEC1, SPKI) and, where Node has one, JWK (with `AKP` for ML-DSA), byte for byte as Node writes them, and a public key can come from an X.509 certificate. Other key types and curves (DSA, DH, P-224, Brainpool) are refused by name. `KeyObject.from`, `createPublicKey` and `toCryptoKey` work with keys of `crypto.webcrypto.subtle`; a key of the page's own `crypto.subtle` is refused. A protected private key is read with a PBES2 or traditional PEM passphrase under AES-CBC or 3DES-CBC and written under those ciphers only. The error of a key that fails to decode has Node's code and message but not OpenSSL's full error stack. A `KeyObject` is accepted wherever Node takes one in `createSign`, `createVerify`, `publicEncrypt`, `publicDecrypt`, `privateEncrypt`, `privateDecrypt`, `createCipheriv`, `createDecipheriv` and `createHmac`. A `KeyObject` does not survive `structuredClone` or `postMessage`: it arrives as an empty object, where Node's arrives as a working key of the same type. Send `key.export()` and read it back with `createSecretKey`, `createPublicKey` or `createPrivateKey`.",
+          "note": "Runs as JavaScript in the page, not as OpenSSL: keys sit in page memory and nothing is constant-time. Secret, RSA, RSA-PSS, EC (P-256, P-384, P-521, secp256k1), Ed25519, X25519, Ed448, X448, ML-DSA, ML-KEM and SLH-DSA keys are read and written as PEM, DER (PKCS#1, PKCS#8, SEC1, SPKI) and, where Node has one, JWK (with `AKP` for ML-DSA), byte for byte as Node writes them, and a public key can come from an X.509 certificate. Other key types and curves (DSA, DH, P-224, Brainpool) are refused by name. `KeyObject.from`, `createPublicKey` and `toCryptoKey` work with keys of `crypto.webcrypto.subtle`; a key of the page's own `crypto.subtle` is refused. A protected private key is read with a PBES2 or traditional PEM passphrase under AES-CBC or 3DES-CBC and written under those ciphers only. The error of a key that fails to decode has Node's code and message but not OpenSSL's full error stack. A `KeyObject` is accepted wherever Node takes one in `createSign`, `createVerify`, `publicEncrypt`, `publicDecrypt`, `privateEncrypt`, `privateDecrypt`, `createCipheriv`, `createDecipheriv` and `createHmac`. A `KeyObject` sent to a thread, in `workerData` or a message of this package's `worker_threads`, arrives as a working key, as in Node. The platform's `structuredClone`, a bare `postMessage` and a `BroadcastChannel` give an empty object, where Node gives the key: send `key.export()` there and read it back.",
           "report": "not constant-time: keys are handled as JavaScript",
           "absent": false
         },
@@ -1450,13 +1445,6 @@
           "members": ["getCurves"],
           "note": "Lists the 6 curves `createECDH` has, sorted as Node sorts its own list of 82.",
           "report": "lists 6 curves, where Node lists 82",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["getCipherInfo"],
-          "note": "Node's answer, by name or number and with the `keyLength` and `ivLength` options, for every cipher `createCipheriv` takes. Any other cipher gives `undefined`, where Node answers for about 130.",
-          "report": "undefined for ciphers createCipheriv does not take",
           "absent": false
         },
         {
@@ -2572,7 +2560,7 @@
         {
           "level": "different",
           "members": ["pid", "ppid", "execArgv", "execPath", "env"],
-          "note": "`pid` is a number chosen at random for each tab, between 1000 and 4001000 (a forked child's is the one its parent holds, a thread's its parent's), `ppid` 1 (the parent's in a forked child), `execArgv` empty, `execPath` `'/usr/local/bin/node'`, which names Node though no file is there. `env` holds what a Linux login has: `HOME`, `USERPROFILE`, `APPDATA`, `TMPDIR`, `TMP`, `TEMP`, `PATH`, `USER`, `LOGNAME`, `SHELL`, `LANG` and `PWD`, and nothing of this device's.",
+          "note": "`pid` is a number chosen at random for each tab, between 1000 and 4001000 (a forked child's is the one its parent holds, a thread's its parent's), `ppid` 1 (the parent's in a forked child), `execArgv` empty, `execPath` `'/usr/local/bin/node'`, which names Node though no file is there. `env` holds what a Linux login has: `HOME`, `USERPROFILE`, `APPDATA`, `TMPDIR`, `TMP`, `TEMP`, `PATH`, `USER`, `LOGNAME`, `SHELL`, `LANG` and `PWD`, and nothing of this device's. `PATH` is `/usr/local/bin:/usr/bin:/bin` and `SHELL` `/bin/sh`, whose programs `fs` finds; `platform` is `linux` on every device, so there is no `ComSpec`, `PATHEXT` or `cmd.exe`.",
           "report": "answers a fixed value, not this device",
           "absent": false
         },
@@ -2812,7 +2800,7 @@
         {
           "level": "partial",
           "members": ["fork"],
-          "note": "The module runs in a Web Worker with a Node-shaped `process`. orivon-sdk bundles it for Orivon, serves it at the address the fork writes and lists it in the manifest's assets. A site built without orivon-sdk needs an ES module already bundled for the browser, served at its path on the site and listed in the manifest's assets. `execArgv` is accepted and no flag has an effect, `execPath` may only name Node, `stdio` takes modes, descriptors and streams but nothing past stderr, `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` (or `SIGINT`, `SIGHUP`, `SIGQUIT`, `SIGUSR2`) reaches a child that listens for it, when the child's bundle imports `fs`, `net`, `http` or `child_process` or the child host runs this runtime; any other signal, or a child with no listener, ends at once. Where the site's manifest sets `crossOriginIsolated`, the child reads stdin synchronously (`readFileSync(0)`), `stdin.write` answers false while it is behind, and `'inherit'` gives it this process's own input; a child run by the site's child host reads synchronously from the browser release that carries this shim, with no backpressure. Without shared memory, input comes as messages.",
+          "note": "The module runs in a Web Worker with a Node-shaped `process`. The plugin bundles a module whose path the build can read, under `orivon-child/`, and the site lists it in its manifest's assets. A path made only as the program runs is named in the plugin's `forks` option. `forks: false` leaves the bundling to a tool that already does it. Without the plugin, the site serves an ES module already bundled for the browser at its path. `execArgv` is accepted and only `--expose-gc` has an effect (a `gc()` that returns at once), `execPath` may only name Node, `stdio` takes modes, descriptors and streams but nothing past stderr, `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` (or `SIGINT`, `SIGHUP`, `SIGQUIT`, `SIGUSR2`) reaches a child that listens for it, whatever its bundle imports (a child bundled by another tool and run by a child host with an older runtime needs an import of `fs`, `net`, `http` or `child_process`); any other signal, or a child with no listener, ends at once. Where the site's manifest sets `crossOriginIsolated`, the child reads stdin synchronously (`readFileSync(0)`), `stdin.write` answers false while it is behind, and `'inherit'` gives it this process's own input; a child run by the site's child host reads synchronously from the browser release that carries this shim, with no backpressure. Without shared memory, input comes as messages. Where the site is cross-origin isolated, a thread the child starts runs even while the child waits for it in `Atomics.wait` (`synckit`), except in a child the browser runs for the app with an older shim. A forked child ends when nothing holds it, as in Node: a child it started, a referenced port, socket, server or watcher, a timer, a file call in flight or standard input being read holds it. A child it starts is a Web Worker inside it, so one it `unref`s, `detached` or not, ends with it, where Node's detached child lives on. A server or a socket given to `send` is not sent: the message arrives without it.",
           "report": "runs in a Web Worker, not in a process of its own",
           "absent": false
         },
@@ -2826,22 +2814,22 @@
         {
           "level": "different",
           "members": ["spawn", "execFile"],
-          "note": "Run `node` and WebAssembly programs the site ships; a program that is not installed is `ENOENT` and a native one `ENOEXEC`. `node` (`process.execPath`, `node.exe`, `/usr/bin/env node`) runs a script the site serves as `fork` does, and `-e`, `-p`, `-` and a file the program wrote in the site's folder in the site's `orivon-node.js` (one of `shimAssets()`, listed in the manifest's assets; `-e`, `-p` and stdin need `'unsafe-eval'`), where a file's further `require`s need a cross-origin isolated site. `stdio` takes modes, descriptors and streams, nothing past stderr; `shell`, `sh -c` and a utility such as `ls` that the site ships no program for run in the shell `exec` uses; `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` reaches a child that listens for it, on the terms of `fork`. In a cross-origin isolated site the child reads its stdin synchronously and `stdin.write` answers false while it is behind; a child run by the site's child host does the first from the browser release that carries this shim, and never the second. Without shared memory input comes as messages.",
-          "report": "runs node and WebAssembly, not installed programs",
+          "note": "Run `node` and WebAssembly programs the site ships; a program that is not installed is `ENOENT` and a native one `ENOEXEC`. `node` (`process.execPath`, `node.exe`, `/usr/bin/env node`) runs a script the site serves as `fork` does, and `-e`, `-p`, `-` and a file the program wrote in the site's folder in the site's `orivon-node.js` (one of `shimAssets()`, listed in the manifest's assets; `-e`, `-p` and stdin need `'unsafe-eval'`), where a file's further `require`s need a cross-origin isolated site. `stdio` takes modes, descriptors and streams, nothing past stderr; `shell`, `sh -c` and a utility such as `ls` that the site ships no program for run in the shell `exec` uses; A script started by its path, or found on `PATH` in the site's folder, runs by its `#!` line (`node`, `sh`, `bash` or a utility; an interpreter that is not installed is `ENOENT`), and needs no executable bit. `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` reaches a child that listens for it, on the terms of `fork`. In a cross-origin isolated site the child reads its stdin synchronously and `stdin.write` answers false while it is behind; a child run by the site's child host does the first from the browser release that carries this shim, and never the second. Without shared memory input comes as messages. `node`'s flags are read as Node 24 reads them: `-e`, `-p`, `-c`, `-v`, `-r`, `--import`, `--input-type`, `--env-file`, `--env-file-if-exists`, `--title`, `--expose-gc` (a `gc()` that returns at once) and `NODE_OPTIONS` act; every other flag Node knows, such as `--max-old-space-size`, `--conditions`, `--unhandled-rejections` or `--no-warnings`, is accepted and does nothing; a flag it does not know, and `--run`, `--test` or `--help`, ends it with status 9 as a bad option.",
+          "report": "runs node, WebAssembly and a shell, not installed programs",
           "absent": false
         },
         {
           "level": "different",
           "members": ["exec"],
-          "note": "The line runs in a shell written in JavaScript, over the site's files, with `sh`'s builtins and the usual utilities (`ls`, `grep`, `sed`, `awk`, `find`, `xargs`, `tar`, `gzip` and the rest); `node` and the site's own programs run from it, and a program that is not there answers 127 as `/bin/sh` does. No operating-system program exists, so `git`, `curl` and the like are not found. A utility's own error words differ from GNU's in places, and a failed `cd` or `<` answers status 1 where `sh` answers 2. A pipeline passes a stage's whole output to the next, so `tail -f x | grep y` shows nothing until it ends, and a line with a function, `eval` or a command named by a variable delivers its output when it ends.",
+          "note": "The line runs in a shell written in JavaScript, over the site's files, with `sh`'s builtins and the usual utilities (`ls`, `grep`, `sed`, `awk`, `find`, `xargs`, `tar`, `gzip` and the rest); `node` and the site's own programs run from it, and a program that is not there answers 127 as `/bin/sh` does. No operating-system program exists, so `git`, `curl` and the like are not found. `&`, `$!`, `wait`, `jobs`, `kill` and `trap` work, with made-up process ids. `options.shell` is `sh`, `bash` or `dash`, and any other program is `ENOENT`. A utility refuses an option it does not have; its own words differ from GNU's in places, and `tar` reads no `.bz2` or `.xz`. `awk` has no `system()` and no `print` into a command. A hard link (`ln` without `-s`) fails where the folder holds none. In a pipeline whose left side does not end, `sort`, `awk`, `wc` and `while read` still take all of their input first. `child.kill()` ends the shell and its jobs at once without running a `trap`, `'exit'` comes only when jobs writing to the pipes have ended, a `&` inside `eval`, `source`, `$( )`, a redirected group or the left side of a pipe runs in turn, and a line with a function, `eval` or a command named by a variable delivers its output when it ends.",
           "report": "a shell written in JavaScript; no installed programs",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["spawnSync", "execSync", "execFileSync"],
-          "note": "Works only in a Worker of a site whose manifest sets `crossOriginIsolated`.",
-          "report": "works only in a cross-origin isolated Worker",
+          "note": "The child is one `spawn` can run: the shell and its utilities, `node`, or a program of the site. The page waits for it, so a long command freezes the page, which the browser may offer to close; `exec` does not. Its output arrives when it ends, and it cannot hear from the page that waits for it. The manifest's assets list `orivon-shim-sync-agent.js` and `orivon-shim-sync-run.js`; in a Worker the manifest sets `crossOriginIsolated` instead.",
+          "report": "the page waits while the child runs",
           "absent": false
         },
         {
@@ -2902,7 +2890,7 @@
         {
           "level": "different",
           "members": ["BroadcastChannel"],
-          "note": "The platform's, with a refusal of a value that holds an uncloneable object as Node's does. A message reaches every tab and worker of the same origin that opened the name, where Node's reaches the threads of one process (the reason `locks` is different). `ref()` and `unref()` answer the channel and change nothing: a page has no process for an open channel to keep from ending.",
+          "note": "The platform's, with a refusal of a value that holds an uncloneable object as Node's does. A message reaches every tab and worker of the same origin that opened the name, where Node's reaches the threads of one process (the reason `locks` is different). `ref()` and `unref()` are Node's, and an open, referenced channel keeps a thread running.",
           "report": "reaches every tab of the origin",
           "absent": false
         },
@@ -2923,7 +2911,7 @@
         {
           "level": "security",
           "members": ["Worker"],
-          "note": "`eval: true` runs the string with the engine's `eval` in the thread, so it needs your site to allow `'unsafe-eval'`, which weakens its own content security policy; where the site does not, the thread ends with the engine's `EvalError`. A thread may start threads of its own, and they end with it. A string run with `eval: true`, and a dependency's run-time `require` in a thread, can require `worker_threads`, `child_process`, `wasi` and `module`, as Node's can. A `data:` URL as the script is refused by name, where Node runs it as a module: pass a path, or the code as a string with `eval: true`. `execArgv` is checked against Node's flag names, but no flag has an effect. `resourceLimits` is reported and never enforced, so a thread over it is not stopped and `ERR_WORKER_OUT_OF_MEMORY` never comes. A thread's `fs` reads of descriptor 0 give the process's own input, as in Node, in a cross-origin isolated site; without shared memory they give what its `process.stdin` holds. `getHeapStatistics` and `cpuUsage` are estimates, `getHeapSnapshot`, `startCpuProfile` and `startHeapProfile` refuse by name, and `worker.performance` and `worker[Symbol.asyncDispose]` are absent. A message a thread posts just before it ends can arrive after `'exit'`.",
+          "note": "`eval: true` runs the string with the engine's `eval` in the thread, so it needs your site to allow `'unsafe-eval'`, which weakens its own content security policy; where the site does not, the thread ends with the engine's `EvalError`. A thread may start threads of its own, and they end with it. A string run with `eval: true`, and a dependency's run-time `require` in a thread, can require `worker_threads`, `child_process`, `wasi` and `module`, as Node's can. A `data:` URL as the script is refused by name, where Node runs it as a module: pass a path, or the code as a string with `eval: true`. `execArgv` is checked against Node's flag names, but no flag has an effect. `resourceLimits` is reported and never enforced, so a thread over it is not stopped and `ERR_WORKER_OUT_OF_MEMORY` never comes. A thread's `fs` reads of descriptor 0 give the process's own input, as in Node, in a cross-origin isolated site; without shared memory they give what its `process.stdin` holds. `getHeapStatistics` and `cpuUsage` are estimates, `getHeapSnapshot`, `startCpuProfile` and `startHeapProfile` refuse by name, and `worker.performance` and `worker[Symbol.asyncDispose]` are absent.",
           "report": "eval needs 'unsafe-eval', which weakens the site's policy",
           "absent": false
         },
@@ -3094,8 +3082,8 @@
         {
           "level": "different",
           "members": ["setFlagsFromString", "setHeapSnapshotNearHeapLimit"],
-          "note": "Validates its argument as Node does and sets nothing: a page cannot set the engine's flags or write a heap snapshot.",
-          "report": "checks its argument and sets nothing",
+          "note": "Validates its argument as Node does and sets nothing, as a page cannot set the engine's flags or write a heap snapshot; `--expose-gc` gives the realm a `gc()` that returns at once, which the current global shows too.",
+          "report": "sets no engine flag",
           "absent": false
         },
         {
@@ -3143,7 +3131,7 @@
         {
           "level": "different",
           "members": ["createRequire"],
-          "note": "Takes a file URL, a file URL string, an absolute path or a folder, and refuses anything else with Node's error. It also takes an `https:` or `http:` address, by its path below `/orivon/app`, which is where a bundle's `import.meta.url` points and which Node refuses. The `require` it returns loads the site's own CommonJS files, Node's modules and `.node` addons as their WebAssembly builds, and finds a package by `_resolveFilename`. In a bundle built through the plugin, a call of `createRequire(import.meta.url)` with one string is bundled, so it finds a package or a file beside the source; one the build cannot resolve stays a call at run time, and like a request built at run time finds only what something wrote to the app's folder.",
+          "note": "Takes a file URL, a file URL string, an absolute path or a folder, and refuses anything else with Node's error. It also takes an `https:` or `http:` address, by its path below `/orivon/app`, which is where a bundle's `import.meta.url` points and which Node refuses. The `require` it returns loads the site's own CommonJS files, Node's modules and `.node` addons as their WebAssembly builds, and finds a package by `_resolveFilename`. In a bundle built through the plugin, a call of `createRequire(import.meta.url)` with one string is bundled, so it finds a package or a file beside the source; one the build cannot resolve stays a call at run time, and like a request built at run time finds only what something wrote to the app's folder. A bundled CommonJS file has the same `require` for a request made at run time, `require.resolve`, `resolve.paths`, `cache` and `extensions` (bundler/README.md).",
           "report": "also takes an https: address",
           "absent": false
         },
@@ -3365,20 +3353,20 @@
       "about": "Node's test runner, for an app's own tests",
       "rows": [
         {
-          "level": "partial",
+          "level": "different",
           "members": [
             "test", "it", "describe", "suite", "before", "after", "beforeEach", "afterEach", "skip", "todo",
             "only", "assert"
           ],
-          "note": "Subtests, hooks, `skip`, `todo`, `only`, timeouts, `concurrency`, `t.plan`, `t.assert` and `assert.register` run and report Node's events, with `spec` on `process.stdout`. A test's location is the line in the page's script (the bundle, when the app is bundled) that declared it, and `spec` and the diagnostics print it as the script's URL where Node prints a path. An exception thrown from a timer, `setImmediate` or `process.nextTick` of a running test fails that test, and so does a promise it leaves unhandled, with Node's failure types `uncaughtException` and `unhandledRejection`; one that belongs to a test that has ended is a diagnostic of the run. A page reports a timer's throw once the callback has returned, so one from a timer the shim wrapped is charged to the test that scheduled it, as in Node; any other error the page reports, and every rejection (a native promise keeps no link to the test that made it), is charged to the test that is running then, and is a diagnostic naming none when several tests run at once. The runner leaves the page's `error` and `unhandledrejection` events as they are, so the console and the app's own handlers still see the error (it is one listener among the page's; one from `setImmediate` or `process.nextTick` reaches the runner's `process` listener alone, as the shim delivers it). It listens from the first test to the end of the run, so an error that comes after it reaches the page alone. A page has no command line, so none is read: the options are those `createHarness` takes, `node:test` itself uses the defaults, and `--test-update-snapshots` is read from `process.execArgv` as the `snapshot` row says. Nothing is covered. `process.argv` is empty, so the root has no location and `spec` lists the failed tests with the summary; there is no `exit` event and no exit code beyond `process.exitCode = 1`; the page's `process` never emits `beforeExit`, so a run ends one timer tick after every declared test has settled, and a test declared by a later timer is not part of it. A test declared after an `await` inside a test or suite body belongs to the root, since a page has no context that follows an `await`.",
-          "report": "a flag is not read, a run ends when its tests have settled",
+          "note": "Subtests, hooks, `skip`, `todo`, `only`, timeouts, `concurrency`, `t.plan`, `t.assert` and `assert.register` run and report Node's events, with `spec` on `process.stdout`. A test's location is the line in the page's script (the bundle, when the app is bundled) that declared it, and `spec` and the diagnostics print it as the script's URL where Node prints a path. An exception thrown from a timer, `setImmediate` or `process.nextTick` of a running test fails that test, and so does a promise it leaves unhandled, with Node's failure types `uncaughtException` and `unhandledRejection`; one that belongs to a test that has ended is a diagnostic of the run. A page reports a timer's throw once the callback has returned, so one from a timer the shim wrapped is charged to the test that scheduled it, as in Node; any other error the page reports, and every rejection (a native promise keeps no link to the test that made it), is charged to the test that is running then, and is a diagnostic naming none when several tests run at once. The runner leaves the page's `error` and `unhandledrejection` events as they are, so the console and the app's own handlers still see the error (it is one listener among the page's; one from `setImmediate` or `process.nextTick` reaches the runner's `process` listener alone, as the shim delivers it). It listens from the first test to the end of the run, so an error that comes after it reaches the page alone. The `--test-*` flags are read from `process.execArgv` and `NODE_OPTIONS`. Nothing is covered. `process.argv` is empty, so the root has no location and `spec` lists the failed tests with the summary; there is no `exit` event and no exit code beyond `process.exitCode = 1`. The page's `process` never emits `beforeExit`, so a run ends once every declared test has settled and no timer or handle is left; a `fetch` or a promise that never settles does not hold it, where Node cancels what a settled loop left pending. In an app built through the plugin, a test declared after an `await` belongs to the test it was declared in, in a file loaded at run time too. A test whose promise never settles is waited for, where Node cancels it once nothing else is pending.",
+          "report": "flags come from execArgv and NODE_OPTIONS; no exit event",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["mock"],
-          "note": "`mock.fn`, `method`, `getter`, `setter`, `property`, `reset` and `restoreAll` record calls and restore as Node's do, `t.mock` is reset when its test ends, and `mock.timers` (`enable`, `tick`, `runAll`, `setTime`, `reset`) moves a clock under `setTimeout`, `setInterval`, `setImmediate` and `Date` and the matching members of `timers` and `timers/promises`. The module's own `mock` is reset when the run ends, which Node's never is (its process exits there, and a page keeps running), so a timer or a method a test left mocked, by an assertion that threw before its `reset()`, is the page's own again. `mock.module` refuses by name: it hooks the module loader, and a page has none.",
-          "report": "mock.module refuses by name",
+          "note": "`mock.fn`, `method`, `getter`, `setter`, `property`, `reset` and `restoreAll` record calls and restore as Node's do, `t.mock` is reset when its test ends, and `mock.timers` (`enable`, `tick`, `runAll`, `setTime`, `reset`) moves a clock under `setTimeout`, `setInterval`, `setImmediate` and `Date` and the matching members of `timers` and `timers/promises`. The module's own `mock` is reset when the run ends, which Node's never is (its process exits there, and a page keeps running), so a timer or a method a test left mocked, by an assertion that threw before its `reset()`, is the page's own again. `mock.module` is there under `--experimental-test-module-mocks` and replaces what is loaded at run time (`require`, `import()` of a file), not an `import` the bundle already linked.",
+          "report": "mock.module replaces run-time loads only",
           "absent": false
         },
         {
@@ -3389,10 +3377,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["run"],
-          "note": "Refuses by name: it starts a process per test file, and a page has none.",
-          "report": "starts a process per file: refused",
+          "note": "Runs each file in a `worker_threads` thread, which needs `'unsafe-eval'`, and reports Node's events; `isolation: 'none'` imports the files into the page. What a file prints comes back as `test:stdout` and `test:stderr`. Of `execArgv`, the `--test-*` flags and `--import` act and other runtime flags do nothing. In an app built through the plugin, the files a run loads carry async context too. A test whose promise never settles is not cancelled when nothing else is pending, as Node cancels it (a page cannot tell that nothing can settle it): the run waits, so give it `timeout`. `watch` and `coverage` throw by name.",
+          "report": "a thread per file; watch and coverage refused",
           "absent": false
         }
       ]
@@ -3684,13 +3672,6 @@
           "members": ["start", "REPLServer"],
           "note": "Node's lib/repl.js over the page's readline.Interface, so the prompt, the multi-line buffer and what makes an input unfinished, _ and _error, the dot commands (.break, .clear, .exit, .help, .save, .load, .editor), the editor mode, tab completion of commands, globals, properties, require and import paths, the history file, defineCommand, a custom eval and writer and top-level await are measured equal in a scripted session beside Node. What differs: code runs in the page's own realm through vm, so a context is a scope in front of that realm; with useGlobal a let, const or class is kept as a property of the global object, so a const can be assigned to, and in strict mode it does not reach the next line; an error thrown by a timer, and an unhandled rejection, are printed when the value carries a stack that names the line (an Error does), and any other rejected value is left to the page; a syntax error is printed without the line and caret Node puts above it; a stack frame reads Proxy.eval (REPL1:1:1) where Node's reads REPL1:1:1; the inspector is absent, so there is no preview of an input and no names of the global lexical scope in a completion; breakEvalOnSigint is accepted and cannot interrupt a script; util.types.isProxy cannot tell a proxy, so completion can run a getter behind one; a REPL takes the streams it is given and never process.stdin. The text a value prints as is the page's util.inspect's, so a Promise prints `<pending>` and a Proxy as the object it stands for.",
           "report": "runs in the page's realm",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["writer"],
-          "note": "Prints with the page's `util.inspect`, with `showProxy` as Node's does, so it prints as Node's does except where `inspect` cannot read what the engine reads: a Promise prints `<pending>` where Node prints its value, and a Proxy prints as the object it stands for, since `util.types.isProxy` cannot tell one.",
-          "report": "a Promise or a Proxy prints differently",
           "absent": false
         }
       ]

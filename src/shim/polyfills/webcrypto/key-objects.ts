@@ -7,7 +7,7 @@ import { createPrivateKey, createPublicKey, createSecretKey, registerCryptoKeyBr
 import { implementationFor } from './dispatch.js'
 import { dataError, notSupportedError, syntaxError } from './errors.js'
 import { nonEmpty, wrapShim } from './import.js'
-import { materialOf, shimEntry, shimKey, type Material } from './keys.js'
+import { keyFacts, materialOf, shimEntry, shimKey, type Material } from './keys.js'
 import { normalizeAlgorithm } from './normalize.js'
 import { privateKeyObject } from './public-key.js'
 import type { KeyRecord, NormalizedAlgorithm, ShimKeyType } from './registry.js'
@@ -34,8 +34,9 @@ function keyObjectFrom (key: CryptoKey): KeyObject {
   }
   const material = entry?.pending?.material ?? materialOf(key)
   if (material === undefined) throw notSupportedError('KeyObject.from needs a key made by crypto.webcrypto.subtle, not by the page\'s own crypto.subtle')
-  if (key.type === 'secret') return createSecretKey(Buffer.from(material.data as Uint8Array))
-  return key.type === 'public' ? publicKeyObject(material) : privateKeyObject(material)
+  const { type } = keyFacts(key)
+  if (type === 'secret') return createSecretKey(Buffer.from(material.data as Uint8Array))
+  return type === 'public' ? publicKeyObject(material) : privateKeyObject(material)
 }
 
 const CIPHER: readonly KeyUsage[] = ['encrypt', 'decrypt', 'wrapKey', 'unwrapKey']
@@ -70,7 +71,8 @@ function described (key: KeyObject, wanted: NormalizedAlgorithm, material: Mater
     }
     if (name === 'HMAC') {
       if (bits === 0) throw dataError('Zero-length key is not supported')
-      return { name, hash: wanted.hash, length: (wanted.length as number | undefined) ?? bits }
+      if (wanted.length !== undefined && wanted.length !== bits) throw dataError('Invalid key length')
+      return { name, hash: wanted.hash, length: bits }
     }
     if (name === 'HKDF' || name === 'PBKDF2') return { name }
     throw dataError('Invalid key type')

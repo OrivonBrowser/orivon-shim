@@ -1,22 +1,24 @@
-// `crypto.getCipherInfo` (polyfills/crypto-cipher-info.ts): for each cipher name `createCipheriv` takes, and each number
-// of such a cipher, Node's answer, and Node's checks of the arguments and of the `keyLength` and `ivLength` options. A
-// cipher the page does not have is `undefined`, where Node answers.
+// `crypto.getCipherInfo` (polyfills/crypto-cipher-info.ts): for every cipher name and number Node knows, Node's answer,
+// and Node's checks of the arguments and of the `keyLength` and `ivLength` options.
 
-import { getCipherInfo as nodeGetCipherInfo } from 'node:crypto'
+import * as nodeCrypto from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import crypto, { getCipherInfo } from '../crypto.js'
 import { outcomeOf } from './support/crypto-outcome.js'
 
 type Info = (...args: unknown[]) => unknown
 const shimInfo = getCipherInfo as unknown as Info
-const realInfo = nodeGetCipherInfo as unknown as Info
+const realInfo = nodeCrypto.getCipherInfo as unknown as Info
 
-// The names the page's createCipheriv takes.
-const NAMES = (crypto as unknown as { getCiphers: () => string[] }).getCiphers()
+// The names createCipheriv takes, and the ciphers OpenSSL knows and Node does not set up.
+const SERVED = (crypto as unknown as { getCiphers: () => string[] }).getCiphers()
+const LEGACY = ['des', 'des-cbc', 'des-ecb', 'desx-cbc', 'bf', 'bf-cbc', 'cast5-cbc', 'rc2-cbc', 'rc4', 'rc4-40', 'idea-cbc', 'seed-cbc', 'rc4-hmac-md5']
+const OTHER_NAMES = ['2.16.840.1.101.3.4.1.2', '2.16.840.1.101.3.4.1.6', '1.3.14.3.2.7', 'blowfish', 'cast', 'des-ede-ecb']
+const NAMES = [...SERVED, ...LEGACY, ...OTHER_NAMES]
 
 describe('crypto.getCipherInfo', () => {
   it('answers for every cipher the page has as Node does, by name in any case and by number', () => {
-    expect(NAMES).toHaveLength(58)
+    expect(SERVED).toEqual(nodeCrypto.getCiphers())
     for (const name of NAMES) {
       const real = realInfo(name) as { nid: number }
       expect(real, name).toBeDefined()
@@ -27,12 +29,13 @@ describe('crypto.getCipherInfo', () => {
     }
   })
 
-  it('is undefined for a name or number the page has no cipher for, where Node knows ciphers', () => {
-    for (const name of ['aes-128-xts', 'aria-128-gcm', 'camellia-128-cbc', 'sm4-cbc', 'nope', '', '419', 'des-ede3-ecb']) {
+  it('answers for every number as Node does, and is undefined for a name or number Node has no cipher for', () => {
+    for (let nid = -1; nid < 2000; nid++) expect(outcomeOf(() => shimInfo(nid)), String(nid)).toEqual(outcomeOf(() => realInfo(nid)))
+    for (const name of ['nope', '', '419', 'aes-128-cbc-cts', 'aes-128-siv', 'camellia-128-gcm', 'sha256']) {
       expect(shimInfo(name), name).toBeUndefined()
+      expect(realInfo(name), name).toBeUndefined()
     }
-    for (const nid of [0, 1, -1, 9999999, 913]) expect(shimInfo(nid), String(nid)).toBeUndefined()
-    expect(realInfo('aes-128-xts')).toBeDefined()
+    expect(shimInfo(9999999)).toBeUndefined()
   })
 
   it('gives Node\'s answer for the keyLength and ivLength options, a vector of any length for GCM, and refuses a size the cipher does not take', () => {
@@ -67,7 +70,7 @@ describe('crypto.getCipherInfo', () => {
   })
 
   it('has Node\'s length and is the same function by name and by default export', () => {
-    expect(getCipherInfo.length).toBe(nodeGetCipherInfo.length)
+    expect(getCipherInfo.length).toBe(nodeCrypto.getCipherInfo.length)
     expect(crypto.getCipherInfo).toBe(getCipherInfo)
   })
 
