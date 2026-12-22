@@ -6,7 +6,11 @@ import runtime from './runtime.generated.json'
 
 let runtimeUrl: string | undefined
 
+/** The runtime's address, for a realm that starts a child Worker of this one's (thread-maker.ts). */
+export function childWorkerUrl (): string {
+  return (runtimeUrl ??= URL.createObjectURL(new Blob([runtime.source], { type: 'text/javascript' })))
+}
+
 export function createChildWorker (name: string): Worker {
-  runtimeUrl ??= URL.createObjectURL(new Blob([runtime.source], { type: 'text/javascript' }))
-  return new Worker(runtimeUrl, { type: 'module', name })
+  return new Worker(childWorkerUrl(), { type: 'module', name })
 }
