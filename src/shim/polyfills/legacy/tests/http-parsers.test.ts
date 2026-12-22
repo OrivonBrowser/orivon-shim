@@ -9,11 +9,12 @@ const node = createRequire(import.meta.url)('node:_http_common') as typeof shim
 
 type Common = Pick<typeof shim, 'parsers' | 'freeParser' | 'HTTPParser'>
 
-async function message (common: Common, type: 'REQUEST' | 'RESPONSE', input: string): Promise<unknown> {
+async function message (common: Common, type: 'REQUEST' | 'RESPONSE', input: string, joinDuplicateHeaders: boolean | null = null): Promise<unknown> {
   const parser = common.parsers.alloc() as any
   parser.initialize(common.HTTPParser[type], {})
   const socket: Record<string, unknown> = { readable: true, paused: 0, pause () {}, resume () {} }
   parser.socket = socket
+  parser.joinDuplicateHeaders = joinDuplicateHeaders
   socket.parser = parser
   const seen: unknown[] = []
   let done!: Promise<unknown>
@@ -46,6 +47,17 @@ describe('_http_common parsers', () => {
       ['RESPONSE', 'HTTP/1.0 201 Made Here\r\nSet-Cookie: a\r\nSet-Cookie: b\r\nContent-Length: 2\r\n\r\nok']
     ]
     for (const [type, input] of cases) expect(await message(shim, type, input)).toEqual(await message(node, type, input))
+  })
+
+  it('combines repeated headers of a response and of a request as Node does, with joinDuplicateHeaders and without', async () => {
+    const lines = ['Content-Type', 'User-Agent', 'Age', 'Server', 'ETag', 'Host', 'Cookie', 'Set-Cookie', 'X-A']
+      .map((name) => `${name}: 1\r\n${name}: 2\r\n`).join('')
+    for (const join of [false, true]) {
+      for (const [type, start] of [['REQUEST', 'GET / HTTP/1.1'], ['RESPONSE', 'HTTP/1.1 200 OK']] as const) {
+        const input = `${start}\r\n${lines}Content-Length: 0\r\n\r\n`
+        expect(await message(shim, type, input, join)).toEqual(await message(node, type, input, join))
+      }
+    }
   })
 
   it('hands a freed parser out again, and drops one past its max', () => {

@@ -98,6 +98,7 @@ export class ClientRequest extends OutgoingMessage {
   declare maxHeadersCount: number | null
   declare maxHeaderSize: number | undefined
   declare insecureHTTPParser: boolean | undefined
+  declare joinDuplicateHeaders: boolean
   declare upgradeOrConnect: boolean
   declare _ended: boolean
   /** Node's: the listener that forwards a socket's 'timeout', while one is set. */
@@ -167,6 +168,7 @@ export class ClientRequest extends OutgoingMessage {
     if (joinDuplicateHeaders !== undefined && typeof joinDuplicateHeaders !== 'boolean') throw invalidOption('joinDuplicateHeaders', 'of type boolean', joinDuplicateHeaders)
     this.maxHeaderSize = maxHeaderSize as number | undefined
     this.insecureHTTPParser = insecureHTTPParser
+    this.joinDuplicateHeaders = joinDuplicateHeaders === true
     this[kUniqueHeaders] = parseUniqueHeadersOption(merged.uniqueHeaders)
 
     this.path = (merged.path as string | undefined) || '/'

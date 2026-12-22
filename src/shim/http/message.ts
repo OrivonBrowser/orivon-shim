@@ -38,6 +38,8 @@ export class IncomingMessage extends Readable {
   /** The net.Socket (a TLSSocket for https) this response arrived over. */
   socket: ResponseSocket | null
   req: unknown = null
+  /** Node sets it on a message whose server or request asked for it: its trailers join as its headers did. */
+  declare joinDuplicateHeaders?: boolean | null
   /** Set by the first `_read()`; the server dumps a body nobody consumed once its response is done. */
   _consuming = false
   /** How the server asks for more bytes when the reader wants them; absent, the socket is resumed. */
@@ -82,8 +84,8 @@ export class IncomingMessage extends Readable {
     this.rawHeaders = head.rawHeaders
   }
 
-  _setTrailers (lines: readonly string[]): void {
-    const { headers, rawHeaders } = combineHeaders(lines)
+  _setTrailers (pairs: readonly string[]): void {
+    const { headers, rawHeaders } = combineHeaders(pairs, this.joinDuplicateHeaders === true)
     this.trailers = headers as Record<string, string>
     this.rawTrailers = rawHeaders
   }

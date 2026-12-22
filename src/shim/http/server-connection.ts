@@ -32,6 +32,7 @@ export interface HttpServerHost extends EventEmitter {
   requestTimeout: number
   requireHostHeader: boolean
   maxHeaderSize: number
+  joinDuplicateHeaders?: boolean | undefined
   readonly requestClasses: { readonly IncomingMessage: typeof IncomingMessage, readonly ServerResponse: typeof ServerResponse }
   readonly [kUniqueHeaders]: ReadonlySet<string> | null
   readonly stopping: boolean
@@ -46,11 +47,14 @@ type Timer = ReturnType<typeof setTimeout>
 
 function keepsConnectionAlive (head: ParsedRequestHead): boolean {
   const connection = String(head.headers.connection ?? '')
-  return head.httpVersion === '1.0' ? CONNECTION_KEEP_ALIVE.test(connection) && !CONNECTION_CLOSE.test(connection) : !CONNECTION_CLOSE.test(connection)
+  // As llhttp reads it: only 1.1 keeps a connection that does not ask.
+  return head.httpVersion !== '1.1' ? CONNECTION_KEEP_ALIVE.test(connection) && !CONNECTION_CLOSE.test(connection) : !CONNECTION_CLOSE.test(connection)
 }
 
 function refusalFor (code: string | undefined): string {
-  const status = code === 'HPE_HEADER_OVERFLOW' ? '431 Request Header Fields Too Large' : code === 'ERR_HTTP_REQUEST_TIMEOUT' ? '408 Request Timeout' : '400 Bad Request'
+  const status = code === 'HPE_HEADER_OVERFLOW'
+    ? '431 Request Header Fields Too Large'
+    : code === 'HPE_CHUNK_EXTENSIONS_OVERFLOW' ? '413 Payload Too Large' : code === 'ERR_HTTP_REQUEST_TIMEOUT' ? '408 Request Timeout' : '400 Bad Request'
   return `HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`
 }
 
@@ -142,7 +146,7 @@ export class HttpConnection {
         const req = this.req
         if (req !== null && !req.destroyed && !req._pushBody(chunk)) this.socket.pause()
       },
-      onTrailers: (lines) => this.req?._setTrailers(lines),
+      onTrailers: (pairs) => this.req?._setTrailers(pairs),
       onComplete: () => {
         this.requestDone = true
         this.stopTimer('requestTimer')
@@ -151,7 +155,7 @@ export class HttpConnection {
       onError: (error) => this.clientError(error),
       isUpgrade: (head) => this.isUpgrade(head),
       onUpgrade: (head, rest) => this.onUpgrade(head, rest)
-    }, { maxHeaderSize: this.host.maxHeaderSize })
+    }, { maxHeaderSize: this.host.maxHeaderSize, joinDuplicateHeaders: this.host.joinDuplicateHeaders })
   }
 
   private isUpgrade (head: ParsedRequestHead): boolean {
@@ -163,6 +167,7 @@ export class HttpConnection {
     this.stopTimer('headersTimer')
     const { IncomingMessage: RequestClass, ServerResponse: ResponseClass } = this.host.requestClasses
     const req = new RequestClass(this.socket)
+    req.joinDuplicateHeaders = this.host.joinDuplicateHeaders === true
     req._setRequestHead(head)
     req._onRead = this.resumeUnlessFull
     const res = new ResponseClass(req)

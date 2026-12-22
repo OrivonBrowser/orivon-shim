@@ -2,8 +2,8 @@
 
 **What lives here.** The binding object Node's `_http_common` exports as `HTTPParser`, for a program that drives a parser
 itself (an interceptor, a proxy, a mock server): llhttp 9.3.0, the parser Node 24.11.1 embeds, compiled to WebAssembly
-with wasi-sdk. Durable: WebAssembly and plain JavaScript, no Electron API. `http`'s own client and server do not use it;
-they read with [`../http/`](../http/)'s parsers.
+with wasi-sdk. Durable: WebAssembly and plain JavaScript, no Electron API. `http`'s own client and server read their
+messages with it too ([`../http/parser.ts`](../http/parser.ts)).
 
 | File | Holds |
 |---|---|

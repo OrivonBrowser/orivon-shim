@@ -6,7 +6,6 @@ import { HTTPParser } from '../../llhttp/http-parser.js'
 import { ALL_METHODS } from '../../llhttp/methods.js'
 import { IncomingMessage } from '../../http/message.js'
 import { combineHeaders } from '../../http/parser.js'
-import { DISCRETE_HEADERS } from '../../http/request-parser.js'
 import { kIncomingMessage } from '../../http/server-symbols.js'
 import { readStart, readStop } from './http-incoming.js'
 import { kSkipPendingData } from './http-common-symbols.js'
@@ -23,13 +22,6 @@ interface Parser extends HTTPParser {
   maxHeaderPairs: number
   joinDuplicateHeaders: boolean | null
   onIncoming: ((incoming: IncomingMessage, shouldKeepAlive: boolean) => number) | null
-}
-
-/** Name and value pairs into a message's `headers` and `rawHeaders`, a request's single-valued names keeping the first. */
-function combined (pairs: readonly string[], request: boolean): { headers: Record<string, string | string[]>, rawHeaders: string[] } {
-  const lines: string[] = []
-  for (let i = 0; i + 1 < pairs.length; i += 2) lines.push(`${pairs[i]!}: ${pairs[i + 1]!}`)
-  return combineHeaders(lines, request ? { discrete: DISCRETE_HEADERS, cookieJoin: '; ' } : {})
 }
 
 function parserOnHeaders (this: Parser, headers: string[], url: string): void {
@@ -58,7 +50,7 @@ function parserOnHeadersComplete (
   const request = typeof method === 'number'
   const head = {
     httpVersion: `${String(versionMajor)}.${String(versionMinor)}`,
-    ...combined(headers.slice(0, count), request)
+    ...combineHeaders(headers.slice(0, count), incoming.joinDuplicateHeaders === true)
   }
   if (request) {
     incoming._setRequestHead({ ...head, method: ALL_METHODS[method] ?? '', url })
@@ -82,9 +74,7 @@ function parserOnMessageComplete (this: Parser): void {
   if (stream !== null && stream[kSkipPendingData] !== true) {
     stream.complete = true
     if (this._headers.length > 0) {
-      const lines: string[] = []
-      for (let i = 0; i + 1 < this._headers.length; i += 2) lines.push(`${this._headers[i]!}: ${this._headers[i + 1]!}`)
-      stream._setTrailers(lines)
+      stream._setTrailers(this._headers)
       this._headers = []
       this._url = ''
     }
