@@ -82,6 +82,8 @@ interface State {
   readonly preload: string | undefined
   /** `false` where the app turned the same-origin policy off for the page. */
   readonly webSecurity: boolean
+  /** The options the window was constructed with, for what reads one of its own (`windowOptions`). */
+  readonly options: object
   shown: boolean
   destroyed: boolean
   /** `backgroundColor`, or what `setBackgroundColor` was last given. */
@@ -96,6 +98,11 @@ interface State {
 
 // Under a symbol, for the reason `web-contents.ts` gives.
 const STATE = Symbol('orivon.electron.browserWindow')
+
+/** The options `window` was constructed with; `undefined` for what is no window of a model here. */
+export function windowOptions (window: unknown): object | undefined {
+  return (window as { [STATE]?: State } | null | undefined)?.[STATE]?.options
+}
 
 const whole = (value: unknown): number => typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : 0
 
@@ -237,6 +244,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
         seat,
         preload: typeof preload === 'string' ? preload : undefined,
         webSecurity,
+        options: given,
         shown: given.show !== false,
         destroyed: false,
         color: undefined,

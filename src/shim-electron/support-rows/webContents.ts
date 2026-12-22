@@ -90,9 +90,10 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('webContents')('partial', 'debugger.sendCommand', DEBUGGER, 'only width and height of setDeviceMetricsOverride, on a view'),
   ...each('webContents')('different', 'isFocused', 'Answers whether the page\'s document has the focus, as `BrowserWindow.isFocused` does: a window and its ' +
     'page are one here.', 'reads the page\'s focus'),
-  ...each('webContents')('inert', 'setBackgroundThrottling setIgnoreMenuShortcuts setFrameRate setImageAnimationPolicy ' +
+  ...each('webContents')('inert', 'setBackgroundThrottling setFrameRate setImageAnimationPolicy ' +
     'setWebRTCIPHandlingPolicy stop',
     'Do nothing: a page cannot throttle, stop or close its tab.', 'does nothing'),
+  ...each('webContents')('works', 'setIgnoreMenuShortcuts', '', ''),
   ...each('webContents')('different', 'canGoBack canGoForward canGoToOffset navigationHistory.canGoBack navigationHistory.canGoForward ' +
     'navigationHistory.canGoToOffset', HISTORY_LIST + ' Answer whether it has an entry to go back to, forward to, or by that offset.',
     'reads the site\'s entries in the tab\'s history'),

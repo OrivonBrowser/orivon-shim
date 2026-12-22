@@ -244,8 +244,19 @@ change made in Settings shows at the next start; `removeAsDefaultProtocolClient`
 a link sent while there is none waits, held for the page, until the app adds one
 ([`ADR-0072`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0072-a-link-scheme-an-app-declares-opens-in-the-app-the-person-chooses.md)).
 
-**A `Menu` keeps its structure and is never shown; a `Tray` shows no icon (`menu.ts`, `tray.ts`).** An app reads its
-application menu back and sets `enabled` and `checked` on the items, so the structure is real, and nothing draws it.
+**Menus are drawn in the page (`menu.ts`, `menu-host.ts`); a `Tray` shows no icon (`tray.ts`).** `menu.ts` holds what a
+menu is and what a click on an item does, with no DOM; `menu-roles.ts` the labels, accelerators and actions of the
+roles, as recorded from Electron; `menu-host.ts` what shows one: the bar, `popup`, the accelerators (`menu-keys.ts`,
+`accelerators.ts`) and the menu members of a window and of `app`. `menu-draw.ts` draws in the page layer and never
+takes the focus, so an edit role acts on what the person had selected. The roles call public members of `webContents`,
+the window and `app`, so each does what that member does.
+
+The bar is drawn only for a menu the app set: Electron draws its default menu for an app that sets none, which here
+would change the page of an app that never asked for a menu. It takes room as Electron's does (`page-room.ts`). A
+tab's viewport cannot be made smaller, so while the document does not scroll its root is the box under the bar, which
+also holds the fixed and absolute elements, and once it scrolls it is pushed down instead; `vh` lengths are written to
+subtract the bar. A page framed by the shim could be given a smaller frame, which would be exact.
+
 What a member of `electron` does where no file builds it (nothing, a rejection, a throw) is one table,
 `support-rows.ts`: `inert.ts` gives each such member to its module, class or instance, makes the export whose own row
 says every function of it throws (`globalShortcut`), and `support.json` is written from the same rows.

@@ -16,8 +16,8 @@ export const ABOUT = 'The tab, and the hidden pages beside it'
 /** The row of the export itself. */
 export const OWN: readonly SupportRow[] = [
   ...of('')('partial', 'BrowserWindow',
-    'The first window constructed is the tab: its size, frame and other options are not applied, but for `show`, `backgroundColor` and ' +
-    '`webPreferences.webSecurity`, `session` and `partition`. A later window throws an error that names it, unless `orivon.json` lists a page for ' +
+    'The first window constructed is the tab: its size, frame and other options are not applied, but for `show`, `backgroundColor`, ' +
+    '`webPreferences.webSecurity`, `session` and `partition`, and `autoHideMenuBar`, `frame` and `titleBarStyle`, which its menu bar reads. A later window throws an error that names it, unless `orivon.json` lists a page for ' +
     'it: that page runs hidden beside the tab. `webPreferences.session`, or else `partition`, puts the window in that session. With ' +
     '`webSecurity: false` the window\'s page reads other sites\' answers, as in Electron: its `fetch`, and its asynchronous `XMLHttpRequest`, send a ' +
     'request to another origin through the shim\'s `http` or `https`, which needs the network permission of the host and carries the cookies of the ' +
@@ -57,15 +57,19 @@ export const MEMBERS: readonly SupportRow[] = [
     `content size, which holds the window's views. ${VIEW_SHOWN}`, 'holds views; the first window\'s are drawn over the tab'),
   ...each('BrowserWindow')('throws', 'setContentView', 'Throws an error that names it: a window\'s content is its page, the tab\'s or a hidden ' +
     'one, and views are added to its `contentView`.', 'throws: add views to contentView'),
+  ...each('BrowserWindow')('different', 'setMenu removeMenu setMenuBarVisibility isMenuBarVisible setAutoHideMenuBar isMenuBarAutoHide ' +
+    'menuBarVisible autoHideMenuBar', 'The menu bar of the first window is drawn in the page, as `Menu`\'s row says, for a menu the app set: ' +
+    '`setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` shows it over the page on Alt. A frameless ' +
+    'window, or one with a `titleBarStyle`, has none. A hidden window keeps what it is told and draws nothing.', 'a menu bar drawn in the page'),
   ...each('BrowserWindow')('inert',
     'hide showInactive blur center maximize unmaximize minimize restore moveTop moveAbove flashFrame setSize setContentSize setBounds setContentBounds ' +
     'setPosition setMinimumSize setMaximumSize setResizable setMovable setMinimizable setMaximizable setFullScreenable setClosable setFocusable setEnabled ' +
-    'setAlwaysOnTop setSkipTaskbar setIcon setOverlayIcon setProgressBar setMenu removeMenu setMenuBarVisibility ' +
-    'setAutoHideMenuBar setAspectRatio setOpacity setHasShadow setIgnoreMouseEvents setContentProtection setVisibleOnAllWorkspaces setSheetOffset ' +
+    'setAlwaysOnTop setSkipTaskbar setIcon setOverlayIcon setProgressBar ' +
+    'setAspectRatio setOpacity setHasShadow setIgnoreMouseEvents setContentProtection setVisibleOnAllWorkspaces setSheetOffset ' +
     'setRepresentedFilename setDocumentEdited setParentWindow setVibrancy setBackgroundMaterial setTitleBarOverlay setWindowButtonVisibility setTouchBar ' +
     'setAppDetails setThumbnailClip setThumbnailToolTip setAutoHideCursor',
     `Do nothing: ${NO_WINDOW}, so a page cannot size, move, stack, hide or decorate it.`, 'does nothing: the browser owns the window'),
-  ...each('BrowserWindow')('inert', 'isMinimized isAlwaysOnTop isModal isMenuBarVisible isMenuBarAutoHide ' +
+  ...each('BrowserWindow')('inert', 'isMinimized isAlwaysOnTop isModal ' +
     'isDocumentEdited isVisibleOnAllWorkspaces isContentProtected isTabletMode hasShadow setThumbarButtons',
     'Answer `false`, as a plain tab would. A page cannot tell a minimized window from a hidden tab: `isVisible()` says that.', 'always false', { returns: false }),
   ...each('BrowserWindow')('inert', 'isResizable isMovable isMinimizable isMaximizable isFullScreenable isClosable isFocusable isEnabled', 'Answer ' +
