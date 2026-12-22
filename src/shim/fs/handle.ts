@@ -17,6 +17,7 @@
 // FileHandle#createReadStream/createWriteStream make the stream classes of streams.ts over the handle itself, which they
 // keep open until they end (hold/release below), as Node's do.
 
+import { noteLarge, PAGE_CAP } from './sync-agent.js'
 import { Buffer } from 'buffer'
 import { EventEmitter } from 'events'
 import type { FileHandle } from '../../contracts/handles.js'
@@ -296,7 +297,10 @@ export class NodeFileHandle extends EventEmitter {
       if (this.isRoot) rootWriteError()
       const { bytes } = request
       const data = request.offset === 0 && request.length === bytes.length ? bytes : bytes.subarray(request.offset, request.offset + request.length)
-      const bytesWritten = await guarded(async () => await this.cursor.run(request.position, async (at) => await this.handle.write({ position: at, data })), { syscall: 'write' })
+      const bytesWritten = await guarded(async () => await this.cursor.run(request.position, async (at) => await this.handle.write({ position: at, data }).then((written) => {
+        if (at + written > PAGE_CAP) noteLarge()
+        return written
+      })), { syscall: 'write' })
       if (this.synchronous) await this.sync()
       announce(this.identity, 'change')
       return { __proto__: null, bytesWritten, buffer: request.given }
