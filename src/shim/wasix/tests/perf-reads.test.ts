@@ -8,9 +8,9 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { FileHandle, FileStat } from '../../../contracts/handles.js'
 import { RegularFile } from '../kernel/vfs/file.js'
-import { answered, Freshness, freshnessOf, MAX_AGE_MS } from '../kernel/vfs/fresh.js'
+import { answered, Freshness, MAX_AGE_MS } from '../kernel/vfs/fresh.js'
 import { Nodes } from '../kernel/vfs/nodes.js'
-import type { Call, Kernel } from '../kernel/types.js'
+import type { Call } from '../kernel/types.js'
 import { fixture } from './support/fixture.js'
 import { buildGuest } from './support/guest-bundle.mjs'
 import { InputQueue, runProgram } from './support/run-program.js'
@@ -78,13 +78,79 @@ describe('a regular file read a little at a time', () => {
   })
 })
 
+describe('a read or a stat that is on its way', () => {
+  const stat = { size: 4, isFile: true, isDirectory: false, mtimeMs: 1 }
+  /** A file whose store hears news while it answers, as one thread's message does beside another's read. */
+  function busy (): { file: RegularFile, asked: () => number } {
+    let asked = 0
+    const fresh = new Freshness()
+    const handle = {
+      read: async () => { asked++; fresh.heard(); return new TextEncoder().encode('abcd') },
+      stat: async () => { asked++; fresh.heard(); return stat }
+    } as unknown as FileHandle
+    return { file: new RegularFile(handle, new Nodes().of('data'), 0, 2n, fresh), asked: () => asked }
+  }
+
+  it('keeps nothing of an answer that news overtook', async () => {
+    const { file, asked } = busy()
+    await file.readAt(0, 2)
+    await file.readAt(0, 2)
+    await file.stat()
+    await file.stat()
+    expect(asked()).toBe(4)
+  })
+
+  it('lets what opening saw grow old, so that a program watching a file by the clock sees it change', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] })
+    let stats = 0
+    const handle = { stat: async () => { stats++; return stat } } as unknown as FileHandle
+    const fresh = new Freshness()
+    const file = new RegularFile(handle, new Nodes().of('data'), 0, 2n, fresh, { stat, stamp: fresh.stamp(0) })
+    await file.stat()
+    expect(stats).toBe(0)
+    vi.advanceTimersByTime(MAX_AGE_MS)
+    await file.stat()
+    expect(stats).toBe(1)
+  })
+})
+
+describe('two files read in turn', () => {
+  it('move about their own size, not a read ahead for each step', async () => {
+    const fresh = new Freshness()
+    let moved = 0
+    const open = (): RegularFile => {
+      const content = new Uint8Array(1 << 19)
+      const handle = {
+        read: async ({ position, length }: { position: number, length: number }) => {
+          const part = content.slice(position, position + length)
+          moved += part.length
+          return part
+        }
+      } as unknown as FileHandle
+      return new RegularFile(handle, new Nodes().of('data'), 0, 2n, fresh)
+    }
+    const [a, b] = [open(), open()]
+    while ((await a.read(undefined, 1024)).length > 0) await b.read(undefined, 1024)
+    expect(moved).toBeLessThan((1 << 20) + (1 << 18))
+  })
+
+  it('reads ahead again once a file is left in peace', async () => {
+    const one = counted(200_000)
+    await one.file.read(undefined, 10)
+    one.fresh.heard()
+    await one.file.read(undefined, 10)
+    await one.file.read(undefined, 10)
+    await one.file.read(undefined, 10)
+    expect(one.reads).toEqual([1 << 16, 10, 1 << 16])
+  })
+})
+
 describe('what counts as news', () => {
-  const kernel = {} as Kernel
-  const call = (kind: string): Call => ({ kernel, process: { fds: { get: () => ({ file: { kind } }) } } }) as unknown as Call
+  const call = (kind: string): Call => ({ process: { fds: { get: () => ({ file: { kind } }) } } }) as unknown as Call
   const heardBy = (name: string, kind: string, errno = 0): boolean => {
-    const fresh = freshnessOf(kernel)
+    const fresh = new Freshness()
     const stamp = fresh.stamp(0)
-    answered(call(kind), name, [3], errno)
+    answered(fresh, call(kind), name, [3], errno)
     return !fresh.holds(stamp, 0)
   }
 

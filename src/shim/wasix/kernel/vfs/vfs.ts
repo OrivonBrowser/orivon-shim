@@ -12,6 +12,7 @@ import { DirectoryFile, type ListingEntry } from './directory.js'
 import { fail, isErrno } from './errno.js'
 import { FILES_DEVICE, Filetypes, type FullFilestat } from './filestat.js'
 import { fileStatOf } from './file.js'
+import { Freshness } from './fresh.js'
 import { ask, statIfPresent } from './host.js'
 import { linkAt, linksOver, loadLinks, targetOf } from './links.js'
 import { MemoryFs } from './memory.js'
@@ -63,6 +64,7 @@ const utf8 = new TextEncoder()
 export class Vfs {
   readonly fs: WasiFs
   readonly nodes = new Nodes()
+  readonly fresh = new Freshness()
   readonly rootNames: RootNames
   readonly directories = new Set<DirectoryFile>()
   readonly #memory = new Map(MEMORY_MOUNTS.map((mount) => [mount, new MemoryFs()]))

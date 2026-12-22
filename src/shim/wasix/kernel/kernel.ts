@@ -15,7 +15,8 @@ import { LEAVE_MS, LIMITS, REWAKE_MS } from './limits.js'
 import { createMemory, KernelProcess, KernelThread } from './process.js'
 import { findProgram } from './programs/index.js'
 import { providers } from './providers.js'
-import { answered, freshnessOf } from './vfs/fresh.js'
+import { answered } from './vfs/fresh.js'
+import { vfsFor } from './vfs/index.js'
 import { deliver, SIGABRT, SIGCHLD, SIGKILL } from './signals.js'
 import { InputStream, OutputStream } from './stream.js'
 import { WorkerPool } from './workers.js'
@@ -213,7 +214,7 @@ class FamilyKernel implements RunningKernel {
       this.options.trace?.(describe(thread, pending, result))
       // A thread that ended meanwhile has been answered by its end.
       if (result !== NEVER && !thread.ended) {
-        answered(this.#callOf(thread), pending.name, pending.args, result)
+        answered(vfsFor(this).fresh, this.#callOf(thread), pending.name, pending.args, result)
         thread.channel.answer(result)
       }
     }
@@ -366,7 +367,7 @@ class FamilyKernel implements RunningKernel {
 
   sendSignal (process: Process, signal: number, thread?: Thread): void {
     // A signal is news a program may act on without asking for anything.
-    freshnessOf(this).heard()
+    vfsFor(this).fresh.heard()
     deliver(this, process, signal, thread)
   }
 

@@ -19,7 +19,8 @@ export function fileStatOf (node: Node | undefined, ino: bigint, stat: FileStat,
 
 /**
  * How much a read that goes on from the last one asks for, so that a program reading a line at a time does not cross to the
- * store for each. A read answering less than this was at the end of the file.
+ * store for each. A read answering less than this was at the end of the file. Where what was read ahead grew old unread
+ * (two files read in turn), only what is wanted is asked for, until a read is left in peace again.
  */
 export const READ_AHEAD = 1 << 16
 
@@ -28,6 +29,12 @@ interface Ahead {
   readonly data: Uint8Array
   /** True where `data` ends at the end of the file. */
   readonly ended: boolean
+  readonly stamp: Stamp
+}
+
+/** A stat as it was answered, for as long as its stamp holds. */
+export interface Seen {
+  readonly stat: FileStat
   readonly stamp: Stamp
 }
 
@@ -41,14 +48,16 @@ export class RegularFile extends Positioned {
   /** Where the last read ended: a read from there goes on. */
   #next = 0
   /** The last stat of the handle; what opening saw answers the `fstat` that follows it. */
-  #seen: { readonly stat: FileStat, readonly stamp: Stamp } | undefined
+  #seen: Seen | undefined
+  /** The stamp of the last read of the store. */
+  #last: Stamp | undefined
 
-  constructor (handle: FileHandle, node: Node, flags: number, rightsBase: bigint, fresh: Freshness, seen?: FileStat) {
+  constructor (handle: FileHandle, node: Node, flags: number, rightsBase: bigint, fresh: Freshness, seen?: Seen) {
     super(flags, rightsBase)
     this.#handle = handle
     this.node = node
     this.#fresh = fresh
-    this.#seen = seen === undefined ? undefined : { stat: seen, stamp: fresh.stamp(node.changes) }
+    this.#seen = seen
   }
 
   protected async fetch (offset: number, max: number): Promise<Uint8Array> {
@@ -57,11 +66,13 @@ export class RegularFile extends Positioned {
       this.#next = offset + held.length
       return held
     }
-    const length = offset === this.#next && max < READ_AHEAD ? READ_AHEAD : max
-    const changes = this.node.changes
+    const undisturbed = this.#last === undefined || this.#fresh.unbroken(this.#last, this.node.changes)
+    const length = offset === this.#next && undisturbed && max < READ_AHEAD ? READ_AHEAD : max
+    const left = this.#fresh.stamp(this.node.changes)
     const data = await ask(async () => await this.#handle.read({ position: offset, length }))
-    this.#fresh.heard()
-    this.#ahead = length > READ_AHEAD ? undefined : { start: offset, data, ended: data.length < length, stamp: this.#fresh.stamp(changes) }
+    const stamp = this.#fresh.arrived(left)
+    this.#last = stamp
+    this.#ahead = length > READ_AHEAD ? undefined : { start: offset, data, ended: data.length < length, stamp }
     const answer = data.subarray(0, max)
     this.#next = offset + answer.length
     return answer
@@ -104,10 +115,9 @@ export class RegularFile extends Positioned {
   async #hostStat (): Promise<FileStat> {
     const seen = this.#seen
     if (seen !== undefined && this.#fresh.holds(seen.stamp, this.node.changes)) return seen.stat
-    const changes = this.node.changes
+    const left = this.#fresh.stamp(this.node.changes)
     const stat = await this.current()
-    this.#fresh.heard()
-    this.#seen = { stat, stamp: this.#fresh.stamp(changes) }
+    this.#seen = { stat, stamp: this.#fresh.arrived(left) }
     return stat
   }
 

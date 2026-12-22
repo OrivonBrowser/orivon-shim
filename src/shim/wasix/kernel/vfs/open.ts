@@ -8,8 +8,7 @@ import type { Call, OpenFile } from '../types.js'
 import { DeviceFile } from './devices.js'
 import { DIRECTORY_RIGHTS } from './directory.js'
 import { fail, isErrno } from './errno.js'
-import { BytesFile, RegularFile } from './file.js'
-import { freshnessOf } from './fresh.js'
+import { BytesFile, RegularFile, type Seen } from './file.js'
 import { ask, openHandleAt, statIfPresent } from './host.js'
 import { targetOf } from './links.js'
 import { intoExpected } from './names.js'
@@ -31,6 +30,8 @@ export async function openPath (vfs: Vfs, call: Call, request: OpenRequest): Pro
   const follow = request.follow && !exclusive
   return await vfs.at(request.base, request.path, follow, async (found) => {
     const file = await openFound(vfs, call, request, found, follow)
+    // A regular file told the others as it was opened; anything else that is there is news as well.
+    if (file !== undefined && !(file instanceof RegularFile)) vfs.fresh.heard()
     return file ?? await openPath(vfs, call, request)
   })
 }
@@ -147,28 +148,29 @@ async function openFound (vfs: Vfs, call: Call, request: OpenRequest, found: Fou
   }
 
   if (trunc && !existed) vfs.nodes.of(key).changes++
-  let seen: FileStat | undefined
+  let seen: Seen | undefined
   if (existed) {
-    seen = await ask(async () => await handle.stat())
-    if (seen.isDirectory) {
+    const left = vfs.fresh.stamp(vfs.nodes.find(key)?.changes ?? 0)
+    const stat = await ask(async () => await handle.stat())
+    if (stat.isDirectory) {
       await handle.close()
       return directory()
     }
-    if (follow && await targetOf(key, seen) !== undefined) {
+    if (follow && await targetOf(key, stat) !== undefined) {
       await handle.close()
       return undefined
     }
     if (trunc) {
       await ask(async () => { await handle.truncate(0) })
       vfs.nodes.of(key).changes++
-      seen = undefined
+    } else {
+      seen = { stat, stamp: vfs.fresh.arrived(left) }
     }
     vfs.rootNames.meet(key)
   }
-  const fresh = freshnessOf(call.kernel)
-  // What opening found is news to the other open files, and what this one holds starts here.
-  fresh.heard()
-  return new RegularFile(handle, vfs.nodes.of(key), fdflags, rights, fresh, seen)
+  // What opening found is news to the other open files.
+  if (seen === undefined) vfs.fresh.heard()
+  return new RegularFile(handle, vfs.nodes.of(key), fdflags, rights, vfs.fresh, seen)
 }
 
 /** `/dev/tty`: the terminal where the program has one, and otherwise its output, so what it writes there is seen. */
