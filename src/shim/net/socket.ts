@@ -391,7 +391,7 @@ export class Socket extends Duplex {
       // A 'data' listener that threw had the chunk: Node goes on reading, and so does this.
       let more = true
       const onRead = this.onRead
-      fromEventLoop(() => { more = onRead === undefined ? this.push(value) : onRead.deliver(value) }, this.made)
+      fromEventLoop(() => { more = onRead === undefined ? this.push(value) : onRead.deliver(this, value) }, this.made)
       // A callback that threw had its piece: the reading goes on unless it answered `false`.
       if (more) {
         this.wantsRead = true
@@ -413,7 +413,7 @@ export class Socket extends Duplex {
     const onRead = this.onRead
     if (onRead?.stopped === true) {
       onRead.stopped = false
-      if (onRead.waiting) fromEventLoop(() => { onRead.deliver() }, this.made)
+      if (onRead.waiting) fromEventLoop(() => { onRead.deliver(this) }, this.made)
       this.wantsRead = true
       this.maybePump()
     }
@@ -614,7 +614,7 @@ export class Socket extends Duplex {
   get localFamily (): 'IPv4' | 'IPv6' | undefined { return familyOf(this.localAddress) }
   /** As Node's: what was sent and what still waits. */
   get bytesWritten (): number { return this.written + this.writableLength }
-  get pending (): boolean { return this.handle === null || this.connecting }
+  get pending (): boolean { return this.handle === null || this.connecting || this.destroyed }
 
   get readyState (): 'opening' | 'open' | 'readOnly' | 'writeOnly' | 'closed' {
     if (this.connecting) return 'opening'

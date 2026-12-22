@@ -52,7 +52,7 @@ async function reconnects (net: Net): Promise<unknown[]> {
   for (let round = 0; round < 3; round += 1) {
     socket.connect(port, '127.0.0.1')
     await closed(socket)
-    log.push('close', socket.destroyed, socket.bytesRead)
+    log.push('close', socket.destroyed, socket.pending, socket.bytesRead)
   }
   server.close()
   return log
@@ -101,7 +101,8 @@ async function readsIntoABuffer (net: Net): Promise<unknown[]> {
     host: '127.0.0.1',
     onread: {
       buffer,
-      callback: (length: number, into: Uint8Array) => {
+      callback: function (this: unknown, length: number, into: Uint8Array) {
+        if (this !== socket) log.push('another this')
         text += Buffer.from(into.subarray(0, length)).toString()
         calls += 1
         if (calls > 1) return true
@@ -128,6 +129,7 @@ async function refusedArguments (net: Net): Promise<unknown[]> {
     thrown(() => server.listen({})),
     thrown(() => server.listen({ host: 'localhost' })),
     thrown(() => server.listen({ port: false } as never)),
+    thrown(() => server.listen(false as never)),
     thrown(() => server.listen({ port: 0, signal: 'no' } as never))
   ]
 }

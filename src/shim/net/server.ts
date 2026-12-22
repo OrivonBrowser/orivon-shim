@@ -121,6 +121,9 @@ function parseListenArgs (args: readonly unknown[]): ParsedListen {
     throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'options' is invalid. Received ${inspectValue(first)}`)
   }
   if (isPipeName(first)) return { port: 0, host: undefined, path: first, exclusive: false, callback }
+  if (typeof first === 'boolean' || typeof first === 'symbol' || typeof first === 'bigint') {
+    throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'options' is invalid. Received ${inspectValue({ port: first })}`)
+  }
   return {
     port: first === undefined || first === null ? 0 : validatePort(first),
     host: named(second),

@@ -1,5 +1,5 @@
 // `new net.Socket({ onread: { buffer, callback } })`: what the socket reads is copied into the program's buffer and
-// given to `callback(nread, buffer)`, in pieces no longer than the buffer, with no 'data' event. A callback that answers
+// given to `callback(nread, buffer)` with the socket as `this`, in pieces no longer than the buffer, with no 'data' event. A callback that answers
 // `false` stops the reading until `resume()`.
 
 export interface OnReadOption {
@@ -25,7 +25,7 @@ export class OnRead {
   get waiting (): boolean { return this.rest !== undefined }
 
   /** Gives `chunk`, or what an earlier call left, to the callback; answers whether to read on. */
-  deliver (chunk?: Uint8Array): boolean {
+  deliver (socket: object, chunk?: Uint8Array): boolean {
     let data = chunk ?? this.rest
     this.rest = undefined
     while (data !== undefined && data.length > 0) {
@@ -35,7 +35,7 @@ export class OnRead {
       const length = Math.min(into.length, data.length)
       into.set(data.subarray(0, length))
       data = data.length > length ? data.subarray(length) : undefined
-      if (callback(length, into) === false) this.stopped = true
+      if (callback.call(socket, length, into) === false) this.stopped = true
     }
     return !this.stopped
   }
