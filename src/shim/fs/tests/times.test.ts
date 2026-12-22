@@ -436,16 +436,17 @@ describe('the times of a picked path', () => {
 })
 
 describe('the table of times', () => {
-  it('holds what a stat needs and nothing else: a host that reports another size or modification time drops the entry', async () => {
+  it('holds what a stat needs and nothing else: a host that reports another size or modification time forgets the times', async () => {
     const { keepTimes, keptTimes, dropTimesUnder, moveTimes } = await import('../times.js')
     const host = { size: 3, isFile: true, isDirectory: false, mtimeMs: 1000 }
     keepTimes('a/b', host, 5, 6, 'utime')
     expect(keptTimes('a/b', host)).toMatchObject({ atimeMs: 5000, mtimeMs: 6000, birthtimeMs: 1000 })
     expect(keptTimes('./a/b/', host)).toMatchObject({ atimeMs: 5000 })
-    expect(keptTimes('a/b', { ...host, size: 4 })).toBeUndefined()
-    expect(keptTimes('a/b', host)).toBeUndefined()
+    // Written since: the times are the host's again and the birth time stays.
+    expect(keptTimes('a/b', { ...host, size: 4 })).toMatchObject({ atimeMs: 1000, mtimeMs: 1000, birthtimeMs: 1000 })
+    expect(keptTimes('a/b', host)).toMatchObject({ atimeMs: 1000, mtimeMs: 1000 })
     keepTimes('a/b', host, 5, 6, 'utime')
-    expect(keptTimes('a/b', { ...host, mtimeMs: 1001 })).toBeUndefined()
+    expect(keptTimes('a/b', { ...host, mtimeMs: 1001 })).toMatchObject({ atimeMs: 1001, mtimeMs: 1001, birthtimeMs: 1000 })
     keepTimes('a/b', host, 5, 6, 'utime')
     keepTimes('a/c', host, 7, 8, 'utime')
     moveTimes('a', 'z')
@@ -465,13 +466,12 @@ describe('the table of times', () => {
     expect(keptTimes('', host)).toBeUndefined()
   })
 
-  it('forgets the oldest of the 100000 files it holds when another comes', async () => {
+  it('holds every file it is told of: the store keeps them on disk, so none is dropped', async () => {
     const { keepTimes, keptTimes } = await import('../times.js')
     const host = { size: 3, isFile: true, isDirectory: false, mtimeMs: 1000 }
-    for (let index = 0; index < 100_001; index++) keepTimes(`many/${String(index)}`, host, 5, 6, 'utime')
-    expect(keptTimes('many/0', host)).toBeUndefined()
-    expect(keptTimes('many/1', host)).toMatchObject({ atimeMs: 5000 })
-    expect(keptTimes('many/100000', host)).toMatchObject({ atimeMs: 5000 })
+    for (let index = 0; index < 2000; index++) keepTimes(`many/${String(index)}`, host, 5, 6, 'utime')
+    expect(keptTimes('many/0', host)).toMatchObject({ atimeMs: 5000 })
+    expect(keptTimes('many/1999', host)).toMatchObject({ atimeMs: 5000 })
   })
 
   it.skipIf(!HOST_IS_LINUX)('reads a time in seconds as the host holds it: whole microseconds, as libuv cuts it', async () => {

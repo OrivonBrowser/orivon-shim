@@ -1,4 +1,5 @@
-// The entry files of the symbolic links the shim keeps (links.ts): one small file per link, in a folder at the app's root,
+// The files of the store the shim keeps for what orivon.fs does not: symbolic links (links.ts) and the times and modes of
+// files (records.ts). A record file is `m<name>` and holds `{"version":1,"path":"<key>",...}`. Each link is one small file, in a folder at the app's root,
 // so a realm (the page, a Worker) that makes or removes a link touches only that link's file and never rewrites another
 // realm's. An entry is `{"version":1,"path":"<the link's key>","target":"<target as written>"}`, named by link-entry-name.ts
 // from its key. Where two keys share a name the next free `<name>-<n>` is used, and `path` says whose each file is.
@@ -28,6 +29,53 @@ export interface LinkEntry {
 const MAX_SERIES = 1024
 
 const ENTRY_NAME = /^[0-9a-f]{16}(-[1-9][0-9]*)?$/
+const RECORD_NAME = /^m[0-9a-f]{16}$/
+
+export function isRecordName (name: string): boolean {
+  return RECORD_NAME.test(name)
+}
+
+/** The times `utimes` set, and what the host reported then: they hold only while it still does. */
+export interface KeptTimes {
+  readonly atimeMs: number
+  readonly mtimeMs: number
+  readonly size: number
+  readonly hostMtimeMs: number
+}
+
+/** What the store keeps of one path: its mode, when it was born, when it last changed, and the times set on it. */
+export interface FileRecord {
+  readonly mode?: number
+  readonly birthtimeMs?: number
+  readonly ctimeMs?: number
+  readonly times?: KeptTimes
+}
+
+export function encodeRecord (path: string, record: FileRecord): Uint8Array {
+  return new TextEncoder().encode(JSON.stringify({ version: 1, path, ...record }))
+}
+
+const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+
+/** The record a file holds, or `undefined` for one that is not (yet) whole. */
+export function parseRecord (bytes: Uint8Array): { readonly path: string, readonly record: FileRecord } | undefined {
+  try {
+    const { version, path, mode, birthtimeMs, ctimeMs, times } = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, any>
+    if (version !== 1 || typeof path !== 'string' || path === '') return undefined
+    const set = typeof times === 'object' && times !== null && ['atimeMs', 'mtimeMs', 'size', 'hostMtimeMs'].every((field) => isNumber(times[field]))
+    return {
+      path,
+      record: {
+        ...(isNumber(mode) ? { mode } : {}),
+        ...(isNumber(birthtimeMs) ? { birthtimeMs } : {}),
+        ...(isNumber(ctimeMs) ? { ctimeMs } : {}),
+        ...(set ? { times: times as KeptTimes } : {})
+      }
+    }
+  } catch {
+    return undefined
+  }
+}
 
 /** A file of the folder that is one of ours: anything else in it is left alone. */
 export function isEntryName (name: string): boolean {
@@ -81,10 +129,10 @@ const asked = async <T>(run: () => Promise<T>): Promise<T> => await fsQueue(asyn
 
 // ---- Asynchronous ---------------------------------------------------------------------------------------------------
 
-/** The entry files in the folder: none when it is not there yet. */
-export async function listEntries (): Promise<string[]> {
+/** The files in the folder, entries and records: none when it is not there yet. */
+export async function listStore (): Promise<readonly string[]> {
   try {
-    return (await asked(async () => await getOrivon().fs.readdir(LINK_DIR))).filter(isEntryName)
+    return await asked(async () => await getOrivon().fs.readdir(LINK_DIR))
   } catch (error) {
     if (isMissing(error)) return []
     throw storeError(error)
@@ -184,9 +232,9 @@ export async function removeEntry (name: string, key: string): Promise<void> {
 
 // ---- Synchronous, over the synchronous twin -------------------------------------------------------------------------
 
-export function listEntriesSync (twin: SyncOrivonFs): string[] {
+export function listStoreSync (twin: SyncOrivonFs): readonly string[] {
   try {
-    return retriedSync(() => twin.readdir(LINK_DIR)).filter(isEntryName)
+    return retriedSync(() => twin.readdir(LINK_DIR))
   } catch (error) {
     if (isMissing(error)) return []
     throw storeError(error)
@@ -287,6 +335,70 @@ export function createEntrySync (twin: SyncOrivonFs, key: string, target: string
 export function removeEntrySync (twin: SyncOrivonFs, name: string, key: string): void {
   try {
     if (readRawSync(twin, name)?.path !== key) return
+    retriedSync(() => { twin.rm(pathOf(name)) })
+  } catch (error) {
+    if (!isMissing(error)) throw storeError(error)
+  }
+}
+
+// ---- Records ----------------------------------------------------------------------------------------------------------
+
+export async function readRecordFile (name: string): Promise<{ readonly path: string, readonly record: FileRecord } | undefined> {
+  try {
+    return parseRecord(await asked(async () => await getOrivon().fs.readFile(pathOf(name))))
+  } catch (error) {
+    if (isMissing(error)) return undefined
+    throw storeError(error)
+  }
+}
+
+export function readRecordFileSync (twin: SyncOrivonFs, name: string): { readonly path: string, readonly record: FileRecord } | undefined {
+  try {
+    return parseRecord(retriedSync(() => twin.readFile(pathOf(name))))
+  } catch (error) {
+    if (isMissing(error)) return undefined
+    throw storeError(error)
+  }
+}
+
+export async function writeRecordFile (name: string, data: Uint8Array): Promise<void> {
+  const write = async (): Promise<void> => { await asked(async () => { await getOrivon().fs.writeFile(pathOf(name), data) }) }
+  try {
+    await write().catch(async (error: unknown) => {
+      if (!isMissing(error)) throw error
+      await asked(async () => { await getOrivon().fs.mkdir(LINK_DIR, { recursive: true }) })
+      await write()
+    })
+  } catch (error) {
+    throw storeError(error)
+  }
+}
+
+export function writeRecordFileSync (twin: SyncOrivonFs, name: string, data: Uint8Array): void {
+  const write = (): void => { retriedSync(() => { twin.writeFile(pathOf(name), data) }) }
+  try {
+    try {
+      write()
+    } catch (error) {
+      if (!isMissing(error)) throw error
+      retriedSync(() => { twin.mkdir(LINK_DIR, { recursive: true }) })
+      write()
+    }
+  } catch (error) {
+    throw storeError(error)
+  }
+}
+
+export async function removeRecordFile (name: string): Promise<void> {
+  try {
+    await asked(async () => { await getOrivon().fs.rm(pathOf(name)) })
+  } catch (error) {
+    if (!isMissing(error)) throw storeError(error)
+  }
+}
+
+export function removeRecordFileSync (twin: SyncOrivonFs, name: string): void {
+  try {
     retriedSync(() => { twin.rm(pathOf(name)) })
   } catch (error) {
     if (!isMissing(error)) throw storeError(error)

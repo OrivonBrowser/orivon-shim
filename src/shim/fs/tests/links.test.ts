@@ -27,6 +27,7 @@ beforeAll(async () => {
 
 afterEach(async () => {
   delete (globalThis as GlobalWithOrivon).orivon
+  vi.unstubAllGlobals()
   vi.doUnmock('../link-entry-name.js')
   vi.resetModules()
   await disk?.cleanup()
@@ -593,6 +594,9 @@ describe('removing, renaming and replacing', () => {
   })
 })
 
+/** No channel between the realms, as before a notice has arrived: what a realm learns is what it reads. */
+function notTold (): void { vi.stubGlobal('BroadcastChannel', undefined) }
+
 describe('realms', () => {
   it('a fresh realm sees the links the entry files hold', async () => {
     const { fs, disk: made } = await load()
@@ -607,6 +611,7 @@ describe('realms', () => {
   })
 
   it('a link made after a realm loaded its links is seen once a stat meets its empty file', async () => {
+    notTold()
     const { fs, calls } = await load()
     await fs.promises.writeFile('target.txt', 'late')
     await fs.promises.stat('target.txt')
@@ -620,6 +625,7 @@ describe('realms', () => {
   })
 
   it('stat follows a link another realm made, once it meets the empty file', async () => {
+    notTold()
     const { fs } = await load()
     await fs.promises.writeFile('target.txt', 'late')
     await fs.promises.stat('target.txt')
@@ -855,6 +861,7 @@ describe('the entry files', () => {
 
 describe('reading only what is needed', () => {
   it('lists the folder once and reads each entry once, and a reread reads only the entries it has not read', async () => {
+    notTold()
     const { fs, calls } = await load()
     await fs.promises.writeFile('t', 'x')
     await fs.promises.symlink('t', 'l1')

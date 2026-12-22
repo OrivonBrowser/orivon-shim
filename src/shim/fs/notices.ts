@@ -14,14 +14,21 @@
 import { CREATE_IN_PLACE } from './flags.js'
 import { PICKED_ROOT } from '../../shim-electron/picked-paths.js'
 import { queueFromEventLoop } from '../uncaught.js'
+import type { FileRecord } from './link-store.js'
 
 export type WatchKind = 'rename' | 'change'
 export type NoticeListener = (path: string, kind: WatchKind) => void
+
+/** A change to the store (link-store.ts) as another realm takes it: a link made or removed (`target` null), or a record. */
+export type StoreChange =
+  | { readonly kind: 'link', readonly name: string, readonly path: string, readonly target: string | null }
+  | { readonly kind: 'record', readonly path: string, readonly record: FileRecord | null }
 
 type Message =
   | { readonly t: 'fs', readonly path: string, readonly kind: WatchKind }
   | { readonly t: 'hello' }
   | { readonly t: 'watching', readonly from: string, readonly count: number }
+  | { readonly t: 'store', readonly change: StoreChange }
 
 const CHANNEL_NAME = 'orivon.fs.watch'
 const contextId = Math.random().toString(36).slice(2)
@@ -33,6 +40,7 @@ const LAPSE_MS = 3 * HEARTBEAT_MS
 const SETTLE_MS = HEARTBEAT_MS + 1_000
 
 const local = new Set<NoticeListener>()
+const storeListeners = new Set<(change: StoreChange) => void>()
 const remote = new Map<string, { readonly count: number, readonly at: number }>()
 let channel: BroadcastChannel | undefined
 let attempted = false
@@ -81,6 +89,7 @@ function open (): BroadcastChannel | undefined {
   opened.onmessage = (event: MessageEvent<Message>) => {
     const message = event.data
     if (message.t === 'fs') dispatch(message.path, message.kind)
+    else if (message.t === 'store') { for (const listener of storeListeners) listener(message.change) }
     else if (message.t === 'hello') { if (local.size > 0) tellCount() }
     else if (message.count === 0) remote.delete(message.from)
     else remote.set(message.from, { count: message.count, at: Date.now() })
@@ -100,6 +109,20 @@ export function subscribe (listener: NoticeListener): () => void {
     local.delete(listener)
     tellCount()
   }
+}
+
+/** Opens the channel, so that what another realm changes in the store from now on is heard. */
+export function listenStore (): void {
+  open()
+}
+
+export function onStore (listener: (change: StoreChange) => void): void {
+  storeListeners.add(listener)
+}
+
+/** Tells every other realm of a change to the store, whether or not one watches. */
+export function announceStore (change: StoreChange): void {
+  open()?.postMessage({ t: 'store', change } satisfies Message)
 }
 
 /** True when some context is known to be watching, so a creating write is worth an existence check. */

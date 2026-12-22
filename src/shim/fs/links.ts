@@ -11,11 +11,14 @@
 // it has not read.
 
 import { normalize } from 'path/posix'
+import { announceStore, listenStore, onStore } from './notices.js'
+import { noteListed } from './records.js'
+import { keyOf, under } from './store-keys.js'
 import type { FileStat } from '../../contracts/handles.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { fsError } from './errors.js'
 import {
-  createEntry, createEntrySync, listEntries, listEntriesSync, readEntry, readEntrySync, removeEntry, removeEntrySync,
+  createEntry, createEntrySync, isEntryName, listStore, listStoreSync, readEntry, readEntrySync, removeEntry, removeEntrySync,
   type LinkEntry
 } from './link-store.js'
 import { syncFs, trySyncFs, type SyncOrivonFs } from './sync-orivon.js'
@@ -44,11 +47,6 @@ const seenPlain = new Set<string>()
 let writing: Promise<unknown> = Promise.resolve()
 let rereading: Promise<void> | undefined
 
-/** `folder` itself, or a path inside it. */
-function under (key: string, folder: string): boolean {
-  return key === folder || key.startsWith(`${folder}/`)
-}
-
 function applyChange (links: Map<string, string>, change: Change): void {
   if (change.kind === 'set') {
     links.set(change.key, change.target)
@@ -58,6 +56,24 @@ function applyChange (links: Map<string, string>, change: Change): void {
     for (const key of [...links.keys()]) if (under(key, change.key)) links.delete(key)
   }
 }
+
+export { keyOf }
+
+// A link another realm made or removed is taken as it is told; this realm's own unwritten changes stay on top.
+onStore((change) => {
+  if (change.kind !== 'link') return
+  if (change.target !== null) {
+    entryNames.set(change.name, change.path)
+    entries.set(change.path, change.target)
+  } else if (entryNames.get(change.name) === change.path) {
+    entryNames.delete(change.name)
+    entries.delete(change.path)
+  } else {
+    return
+  }
+  for (const own of pending) applyChange(entries, own)
+  seenPlain.clear()
+})
 
 function commit (change: Change): void {
   applyChange(entries, change)
@@ -91,15 +107,19 @@ function learn (found: readonly Found[], leaving?: (key: string) => boolean): vo
 
 /** The entry files in the folder this realm has not read, read. One that is gone, or not yet written whole, is not among them. */
 async function readNew (): Promise<Found[]> {
-  const fresh = (await listEntries()).filter((name) => !entryNames.has(name))
+  const names = await listStore()
+  noteListed(names)
+  const fresh = names.filter((name) => isEntryName(name) && !entryNames.has(name))
   const read = await Promise.all(fresh.map(async (name) => ({ name, entry: await readEntry(name) })))
   return read.flatMap(({ name, entry }) => (entry === undefined ? [] : [{ name, entry }]))
 }
 
 function readNewSync (twin: SyncOrivonFs): Found[] {
   const found: Found[] = []
-  for (const name of listEntriesSync(twin)) {
-    if (entryNames.has(name)) continue
+  const names = listStoreSync(twin)
+  noteListed(names)
+  for (const name of names) {
+    if (!isEntryName(name) || entryNames.has(name)) continue
     const entry = readEntrySync(twin, name)
     if (entry !== undefined) found.push({ name, entry })
   }
@@ -109,6 +129,7 @@ function readNewSync (twin: SyncOrivonFs): Found[] {
 /** Lists the folder once, at this realm's first path call, and reads what is in it. */
 export async function loadTable (): Promise<void> {
   if (loaded) return
+  listenStore()
   loading ??= readNew().then(
     (found) => {
       learn(found)
@@ -128,6 +149,7 @@ export function loadTableSync (): void {
   if (loaded) return
   const twin = trySyncFs()
   if (twin === undefined) return
+  listenStore()
   learn(readNewSync(twin))
   loaded = true
 }
@@ -171,30 +193,37 @@ function filesOf (matches: (key: string) => boolean): Array<readonly [string, st
 const matchesChange = (change: Change & { readonly kind: 'drop' | 'dropUnder' }): ((key: string) => boolean) =>
   change.kind === 'drop' ? (key) => key === change.key : (key) => under(key, change.key)
 
+function told (name: string, key: string, target: string): void {
+  entryNames.set(name, key)
+  announceStore({ kind: 'link', name, path: key, target })
+}
+
 /** Makes one change on the entry files. A `dropUnder` first learns of the entries other realms made under the folder since this one looked, so they go too. */
 async function applyOp (op: Change): Promise<void> {
   if (op.kind === 'set') {
     const made = await createEntry(op.key, op.target, false)
-    if (made !== 'taken') entryNames.set(made.name, op.key)
+    if (made !== 'taken') told(made.name, op.key, op.target)
     return
   }
   if (op.kind === 'dropUnder') learn(await readNew(), (key) => under(key, op.key))
   for (const [name, key] of filesOf(matchesChange(op))) {
     await removeEntry(name, key)
     entryNames.delete(name)
+    announceStore({ kind: 'link', name, path: key, target: null })
   }
 }
 
 function applyOpSync (twin: SyncOrivonFs, op: Change): void {
   if (op.kind === 'set') {
     const made = createEntrySync(twin, op.key, op.target, false)
-    if (made !== 'taken') entryNames.set(made.name, op.key)
+    if (made !== 'taken') told(made.name, op.key, op.target)
     return
   }
   if (op.kind === 'dropUnder') learn(readNewSync(twin), (key) => under(key, op.key))
   for (const [name, key] of filesOf(matchesChange(op))) {
     removeEntrySync(twin, name, key)
     entryNames.delete(name)
+    announceStore({ kind: 'link', name, path: key, target: null })
   }
 }
 
@@ -262,7 +291,7 @@ export async function makeLink (key: string, target: string): Promise<boolean> {
     }
     const made = await createEntry(key, target, true)
     if (made === 'taken') return false
-    entryNames.set(made.name, key)
+    told(made.name, key, target)
     entries.set(key, target)
     seenPlain.clear()
     return true
@@ -279,18 +308,13 @@ export function makeLinkSync (api: string, key: string, target: string): boolean
   }
   const made = createEntrySync(twin, key, target, true)
   if (made === 'taken') return false
-  entryNames.set(made.name, key)
+  told(made.name, key, target)
   entries.set(key, target)
   seenPlain.clear()
   return true
 }
 
 // ---- Changes ------------------------------------------------------------------------------------------------------
-
-/** `confined` as the entries name it: no `./`, no trailing slash, and not the root. */
-export function keyOf (confined: string): string {
-  return normalize(confined).replace(/^\.\//, '').replace(/(.)\/+$/, '$1')
-}
 
 export function linkAt (key: string): string | undefined {
   return entries.get(key)
@@ -370,6 +394,24 @@ export async function meetsNewLink (key: string, stat: FileStat): Promise<boolea
 export function meetsNewLinkSync (key: string, stat: FileStat): boolean {
   if (!isEmptyFile(stat) || entries.has(key) || seenPlain.has(key)) return false
   return linkTargetOfSync(key, stat) !== undefined
+}
+
+/**
+ * Reads the folder again, once for each path until the links change, for an outcome a link this realm does not know yet
+ * would explain (no bytes read, `ENOTDIR`): whether it now holds any.
+ */
+export async function learnLinks (key: string): Promise<boolean> {
+  if (seenPlain.has(key)) return false
+  await reread()
+  remember(key)
+  return entries.size > 0
+}
+
+export function learnLinksSync (key: string): boolean {
+  if (seenPlain.has(key)) return false
+  rereadSync()
+  remember(key)
+  return entries.size > 0
 }
 
 /** A path's file is gone: its entry need not be kept. */

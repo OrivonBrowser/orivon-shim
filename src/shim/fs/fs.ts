@@ -179,7 +179,7 @@ import {
 import type { NodeDirent } from './stats.js'
 import { Buffer } from 'buffer'
 import { encodingOf } from '../encoding.js'
-import { pathText, toLinkedConfinedPath, type PathLike } from './paths.js'
+import { pathText, toLinkedConfinedPath, type PathLike, throughNewLinksSync } from './paths.js'
 import { isRootPath, rootIsDirectoryError } from './root.js'
 import { guardedSync, retriedSync } from './sync-orivon.js'
 import { refusingProxy } from '../unimplemented.js'
@@ -316,7 +316,8 @@ export function readFileSync (path: PathLike, options?: ReadFileOptions | string
   // orivon.fs call underneath it is not.
   const confined = toLinkedConfinedPath(path, 'open')
   if (isRootPath(confined)) rootIsDirectoryError('read')
-  const bytes = guardedSync(() => getOrivon().fs.readFileSync(confined), { syscall: 'open', path })
+  const { value: bytes } = throughNewLinksSync(path, 'open', 'fs.readFileSync', confined,
+    (at) => guardedSync(() => getOrivon().fs.readFileSync(at), { syscall: 'open', path }), (read) => read.length === 0)
   return decodeFile(bytes, encodingOf(options))
 }
 
