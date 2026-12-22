@@ -7,6 +7,7 @@
 
 import type { CallBody, HandleDescriptor, Request, ServerMessage } from './orivon-server.js'
 import type { WireError } from './protocol.js'
+import { kHandleRef, trackHandle } from '../net/handle-ref.js'
 import { SPAWN_SYNC, SYNCHRONOUS, awaitReply, createChannelBuffer, decodeReply, hasSharedMemory } from './sync-channel.js'
 
 interface Pending { resolve: (value: unknown) => void, reject: (error: unknown) => void }
@@ -82,9 +83,10 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
       handle[method] = async (...args: unknown[]) => await call({ handle: descriptor.__orivonHandle, method, args })
     }
     for (const [name, id] of Object.entries(descriptor.pumped)) handle[name] = pumpedStream(id)
-    activity?.ref()
+    const reference = trackHandle(activity)
+    Object.assign(handle, { [kHandleRef]: reference.set })
     handle.closed = new Promise<void>((resolve, reject) => { closedHandles.set(descriptor.__orivonHandle, { resolve, reject }) })
-      .finally(() => { activity?.unref() })
+      .finally(reference.release)
     ;(handle.closed as Promise<void>).catch(() => {})
     return handle
   }

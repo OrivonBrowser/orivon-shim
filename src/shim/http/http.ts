@@ -13,7 +13,7 @@ import { getOrivon } from '../orivon-global.js'
 import { ClientRequest, createHttpModule } from './client.js'
 import { IncomingMessage } from './message.js'
 import { otherHttpMember } from './unsupported.js'
-import { Server, createServer } from './server.js'
+import { Server, createServer, _connectionListener } from './server.js'
 import { ServerResponse } from './server-response.js'
 import { OutgoingMessage } from './outgoing-message.js'
 import { validateHeaderName, validateHeaderValue } from './header-validation.js'
@@ -27,7 +27,7 @@ import { CloseEvent, MessageEvent } from './websocket-events.js'
 import { invalidArgType, outOfRangeError } from '../arg-errors.js'
 
 export { ClientRequest, IncomingMessage }
-export { STATUS_CODES, METHODS, createServer, Server, ServerResponse, OutgoingMessage, validateHeaderName, validateHeaderValue, maxHeaderSize, Agent, globalAgent }
+export { STATUS_CODES, METHODS, createServer, Server, ServerResponse, OutgoingMessage, validateHeaderName, validateHeaderValue, maxHeaderSize, Agent, globalAgent, _connectionListener }
 
 const { request, get } = createHttpModule({
   connect: (opts) => getOrivon().net.connect(opts),
@@ -58,7 +58,7 @@ export * from './generated/http.js'
 // `websocketMask` and `websocketUnmask` are the exception: `ws` takes a native masking path when
 // either is there, and the Node this shim reports has neither, so each reads `undefined`.
 export default refusingProxy({
-  request, get, createServer, Server, ServerResponse, OutgoingMessage, IncomingMessage, ClientRequest,
+  request, get, createServer, _connectionListener, Server, ServerResponse, OutgoingMessage, IncomingMessage, ClientRequest,
   validateHeaderName, validateHeaderValue, maxHeaderSize, STATUS_CODES, METHODS, Agent, globalAgent,
   WebSocket, CloseEvent, MessageEvent, setMaxIdleHTTPParsers,
   websocketMask: undefined, websocketUnmask: undefined

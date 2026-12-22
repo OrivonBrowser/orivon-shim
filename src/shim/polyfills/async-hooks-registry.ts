@@ -11,64 +11,59 @@
 //    error in a later tick (uncaught.ts), the remaining hooks are still told, and the operation goes on.
 //  - `destroy` reaches the hooks in a microtask after the call that queued it, where Node's arrives from the
 //    event loop's next phase. Both are asynchronous, after the callback that ended the resource.
-//  - Nothing here reaches the engine: a native promise, an `await` and every I/O resource are never reported.
+//  - Nothing here reaches the engine. An `await` of a transformed function and a `then` are reported (carrier.ts);
+//    a promise made any other way and every I/O resource are not.
 
+import { carrier } from '../async-context/carrier.js'
+import type { Frame, Stores } from '../async-context/carrier.js'
 import { codedError } from '../node-errors.js'
 import { throwUncaught } from '../uncaught.js'
 
-/**
- * The table of `AsyncLocalStorage` stores a callback sees, keyed by the storage. Every resource made in one scope holds
- * the same table: `run` and `enterWith` make a new one, and only `disable` changes one that exists, for all of them.
- */
-export type Stores = Map<object, unknown>
+export type { Frame, Stores }
 
-/** What a callback runs in. `asyncId` and `triggerId` are Node's `executionAsyncId()` and `triggerAsyncId()`. */
-export interface Frame {
-  readonly stores: Stores
-  readonly asyncId: number
-  readonly triggerId: number
-  readonly resource: object
-}
-
-/** The id of the code that runs when nothing else does, as Node's is 1 for the entry script. */
-const TOP_ASYNC_ID = 1
-
-let frame: Frame = { stores: new Map(), asyncId: TOP_ASYNC_ID, triggerId: 0, resource: {} }
-let lastAsyncId = TOP_ASYNC_ID
+let lastAsyncId = carrier.current().asyncId
 
 /** The context the running code is in. */
-export function currentFrame (): Frame { return frame }
+export function currentFrame (): Frame { return carrier.current() }
 
 /** The next async id; the first an app can take is 2, as in Node's entry script. */
 export function newAsyncId (): number { return ++lastAsyncId }
 
-/** Replaces the table of stores of the running context, for the rest of the scope it is in. */
-export function setStores (stores: Stores): void { frame = { ...frame, stores } }
+/** Replaces the table of stores of the running context, for the rest of the scope it is in: `enterWith`. */
+export function setStores (stores: Stores): void { carrier.enter({ ...carrier.current(), stores }) }
 
-/** Runs `fn` in `next` and puts back the context that was there, whatever `fn` does. */
-export function runInFrame<R> (next: Frame, fn: () => R): R {
-  const saved = frame
-  frame = next
+/**
+ * Runs `fn` with `store` as the store of `key`, then puts `prior` back: `AsyncLocalStorage#run`. What `fn` entered for
+ * another storage stays, as in Node.
+ */
+export function runWithStore<R> (key: object, store: unknown, prior: unknown, fn: () => R): R {
+  const saved = carrier.current()
+  const made: Frame = { ...saved, stores: new Map(saved.stores).set(key, store) }
+  carrier.put(made)
   try {
     return fn()
   } finally {
-    frame = saved
+    const now = carrier.current()
+    carrier.put(now === made ? saved : { ...now, stores: new Map(now.stores).set(key, prior) })
   }
 }
+
+/** Runs `fn` in `next` and puts back the context that was there, whatever `fn` does. */
+export function runInFrame<R> (next: Frame, fn: () => R): R { return carrier.within(next, fn) }
 
 /**
  * Runs `fn` as the code of the resource `asyncId`: the context is its own, the enabled hooks hear `before` first and
  * `after` last, and the context that was there is put back. Node's emitBefore, the callback and emitAfter.
  */
 export function runInScope<R> (stores: Stores, asyncId: number, triggerId: number, resource: object, fn: () => R): R {
-  const saved = frame
-  frame = { stores, asyncId, triggerId, resource }
+  const saved = carrier.current()
+  carrier.put({ stores, asyncId, triggerId, resource })
   try {
     tell('before', asyncId)
     return fn()
   } finally {
     tell('after', asyncId)
-    frame = saved
+    carrier.put(saved)
   }
 }
 
@@ -221,26 +216,29 @@ export function emitDestroy (asyncId: number): void {
   queuedDestroys.push(asyncId)
   if (flushQueued) return
   flushQueued = true
-  void Promise.resolve().then(() => {
-    flushQueued = false
-    for (const id of queuedDestroys.splice(0)) tell('destroy', id)
+  // Untracked: a patched `then` would report a resource of its own for this, and its destroy would queue the next one.
+  untracked(() => {
+    void Promise.resolve().then(() => {
+      flushQueued = false
+      for (const id of queuedDestroys.splice(0)) tell('destroy', id)
+    })
   })
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // Work the registry must not see
 
-let untrackedDepth = 0
-
 /** Runs `fn` with the timer wrappers passing everything straight through: what it schedules is the shim's own, never a resource to report. */
-export function untracked<R> (fn: () => R): R {
-  untrackedDepth++
-  try {
-    return fn()
-  } finally {
-    untrackedDepth--
-  }
-}
+export function untracked<R> (fn: () => R): R { return carrier.untracked(fn) }
 
 /** False inside `untracked`. */
-export function isTracked (): boolean { return untrackedDepth === 0 }
+export function isTracked (): boolean { return carrier.tracked() }
+
+carrier.bridge = {
+  enabled: hooksEnabled,
+  newId: newAsyncId,
+  init: emitInit,
+  before: (asyncId) => { tell('before', asyncId) },
+  after: (asyncId) => { tell('after', asyncId) },
+  destroy: emitDestroy
+}

@@ -157,13 +157,12 @@ Where Node's own check aborts its process (an `hkdf` length of 2^32 bytes or mor
 are OpenSSL's, in its order, since Node words a refusal after what OpenSSL says. The tests in `tests/crypto-hkdf.test.ts`,
 `crypto-scrypt.test.ts` and `crypto-argon2.test.ts` run Node's `node:crypto` beside each call.
 
-**`tty` and `http2` load and refuse by name.** An app has no terminal, so
+**`tty` loads and refuses by name.** An app has no terminal, so
 `tty.isatty()` is false for every descriptor and the stream classes throw what Node throws for a descriptor that is
-no terminal (the next paragraph); `http2` carries Node's real
+no terminal (the next paragraph). `http2` is Node's own
+module over the shim's sockets ([`../http2/`](../http2/README.md)), with Node's real
 `constants` ([`http2-constants.generated.json`](http2-constants.generated.json), a snapshot of
-one Node version), which `http2-wrapper` and `undici` destructure as they evaluate; every
-function that needs a session refuses as *not-built*, since `orivon.net` carries no HTTP/2
-session, and a client falls back to HTTP/1.1 on the error.
+one Node version).
 
 **`tty` has Node's classes, and `process.stdout`, `stderr` and `stdin` become the page's own streams when `stream` loads.**
 [`tty.ts`](tty.ts)'s `ReadStream` and `WriteStream` are function constructors over `stream.Duplex`, with the prototype
@@ -174,6 +173,9 @@ terminal. They extend `Duplex`, not Node's `net.Socket`: importing `tty` alone t
 [`process-slots.ts`](process-slots.ts): `stream.ts` registers its `Writable` and `Readable` under `Symbol.for('orivon.process.stream')`
 and `util.ts` its `format` under `Symbol.for('orivon.process.util')`. A page that never loads `stream` keeps small stand-in objects, and
 one that loads it later gets the same objects turned into streams in place.
+
+**`perf_hooks`' `PerformanceObserver` also delivers Node's `http2` entries** ([`perf-entries.ts`](perf-entries.ts)): it
+is the platform's class extended, installed on the global too, since in Node the two are one.
 
 **`http2`'s SETTINGS functions are Node's own** ([`http2-settings.ts`](http2-settings.ts)):
 `getDefaultSettings`, `getPackedSettings` and `getUnpackedSettings` only read and write the payload of a

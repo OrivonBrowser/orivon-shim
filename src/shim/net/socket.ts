@@ -30,7 +30,9 @@ import { blockListOption, ipBlocked, isBlocked, type AddressScreen } from './blo
 import { refusedConnect } from './refused.js'
 import { connectPort, normalizeConnectArgs, type ConnectTarget } from './args.js'
 import { ConnectAbandoned, ConnectFailure, dialResolved, planConnect, type ConnectContext, type LookupPlan } from './connect-lookup.js'
-import { fromEventLoop } from '../uncaught.js'
+import { frameHere, fromEventLoop } from '../uncaught.js'
+import { connectLocal } from './local/endpoints.js'
+import { holdHandle } from './handle-ref.js'
 
 export type NetDialFn = (opts: ConnectOptions) => Promise<TcpSocket>
 
@@ -74,6 +76,8 @@ export class Socket extends Duplex {
 
   protected readonly dial: NetDialFn
   private handle: TcpSocket | null = null
+  /** The context the handle was made in: what the socket reads and tells runs there, whoever asked for it. */
+  private made: object | undefined
   private reader: ReadableStreamDefaultReader<Uint8Array> | null = null
   private writer: WritableStreamDefaultWriter<Uint8Array> | null = null
   private connectPromise: Promise<TcpSocket> | null = null
@@ -85,6 +89,9 @@ export class Socket extends Duplex {
   private idleTimer: ReturnType<typeof globalThis.setTimeout> | undefined
   private hadError = false
   private resetOnDestroy = false
+  /** Connected by a local path: no address at either end, and no reset. */
+  private isLocal = false
+  private refed = true
   private pendingNoDelay: boolean | undefined
   private pendingKeepAlive: { enable: boolean, initialDelay: number } | undefined
 
@@ -110,7 +117,11 @@ export class Socket extends Duplex {
   connect (...args: readonly unknown[]): this {
     const { options, callback } = normalizeConnectArgs(args)
     if (this.destroyed) throw socketClosedError()
-    if (typeof options.path === 'string') return this.refusePath(options.path, callback)
+    // Node takes any truthy `path` as a local endpoint.
+    if (options.path !== undefined && options.path !== null && options.path !== '') {
+      if (typeof options.path !== 'string') throw codedError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "options.path" property must be of type string. Received type ${typeof options.path} (${String(options.path)})`)
+      return this.connectPath(options.path, callback)
+    }
     const port = connectPort(options)
     const host = typeof options.host === 'string' && options.host !== '' ? options.host : 'localhost'
     if (this.connecting || this.handle !== null) {
@@ -132,6 +143,21 @@ export class Socket extends Duplex {
     const promise = plan === undefined
       ? this.dialHost(host, port, abandon.signal, screen)
       : dialResolved(this.connectContext(host, port, options.port, abandon.signal, screen), plan)
+    this.settle(promise, host, port)
+    return this
+  }
+
+  /** Dials by `start` alone, for a socket whose connection is not a `host` and `port` to dial. */
+  protected dialThrough (start: (signal: AbortSignal) => Promise<TcpSocket>, host: string, port: number): void {
+    this.connecting = true
+    this.refreshIdleTimer()
+    const abandon = new AbortController()
+    this.dialAbort = abandon
+    this.settle(start(abandon.signal), host, port)
+  }
+
+  /** What happens to the socket when the dial in `promise` answers. */
+  private settle (promise: Promise<TcpSocket>, host: string, port: number): void {
     this.connectPromise = promise
     // Two-argument then(): a throw from a 'connect' listener is the app's own
     // uncaught exception (../uncaught.ts), never caught here to destroy the socket.
@@ -151,7 +177,6 @@ export class Socket extends Duplex {
         else this.failDial(error, host, port)
       })
     })
-    return this
   }
 
   /**
@@ -226,14 +251,31 @@ export class Socket extends Duplex {
     return refusedConnect(error, host, port, false) ?? toNodeError(error, { syscall: 'connect', address: host, port })
   }
 
-  private refusePath (path: string, callback: (() => void) | undefined): this {
+  /** A Unix socket or pipe name: a server this app holds (local/endpoints.ts). A TLS socket refuses it. */
+  protected connectPath (path: string, callback: (() => void) | undefined): this {
+    if (this.connecting || this.handle !== null) {
+      this.destroy(systemError('EISCONN', 'connect', { address: path }))
+      return this
+    }
     if (callback !== undefined) this.once('connect', callback)
     this.connecting = true
-    queueMicrotask(() => {
+    this.isLocal = true
+    this.refreshIdleTimer()
+    const abandon = new AbortController()
+    this.dialAbort = abandon
+    const promise = connectLocal(path, abandon.signal)
+    this.connectPromise = promise
+    promise.then((handle) => {
+      this.dialAbort = undefined
+      if (this.destroyed) { handle.close().catch(() => {}); return }
+      this.attachHandle(handle)
       this.connecting = false
-      this.destroy(refuseShim('net.Socket#connect(path)', 'not-applicable',
-        `connecting to the local IPC endpoint '${path}' (a Unix domain socket or named pipe) is not available: ` +
-        'orivon.net reaches TCP and UDP peers only, and a host filesystem endpoint has no capability to grant.'))
+      this.refreshIdleTimer()
+      fromEventLoop(() => { this.onConnected() })
+    }, (error: unknown) => {
+      this.dialAbort = undefined
+      this.connecting = false
+      fromEventLoop(() => { this.destroy(error as Error) })
     })
     return this
   }
@@ -241,6 +283,7 @@ export class Socket extends Duplex {
   /** The one place a resolved TcpSocket becomes this instance's live handle, for connect() and fromAccepted() alike. */
   protected attachHandle (handle: TcpSocket): void {
     this.handle = handle
+    this.made = frameHere()
     this.remoteAddress = handle.remoteAddress
     this.remotePort = handle.remotePort
     this.localAddress = handle.localAddress
@@ -251,8 +294,12 @@ export class Socket extends Duplex {
     // A reset or revocation rejects `closed` as well as the streams; the
     // streams are what report it, so this copy must not go unhandled.
     handle.closed.catch(() => {})
+    if (!this.refed) holdHandle(handle, false)
     if (this.pendingNoDelay !== undefined) this.setNoDelay(this.pendingNoDelay)
     if (this.pendingKeepAlive !== undefined) this.setKeepAlive(this.pendingKeepAlive.enable, this.pendingKeepAlive.initialDelay)
+    // Node starts reading a connected socket whether or not anything consumes it, so a peer that ends one with
+    // nothing sent ends and closes it.
+    if (!this.isPaused()) this.read(0)
     this.maybePump()
   }
 
@@ -263,6 +310,7 @@ export class Socket extends Duplex {
    */
   static fromAccepted (handle: TcpSocket, opts: SocketOptions = {}): Socket {
     const socket = new Socket(opts)
+    socket.isLocal = handle.remoteAddress === undefined
     socket.attachHandle(handle)
     return socket
   }
@@ -278,21 +326,22 @@ export class Socket extends Duplex {
     this.pumping = true
     this.reader.read().then(({ done, value }) => {
       this.pumping = false
-      if (done) { fromEventLoop(() => { this.push(null) }); return }
+      // As Node, the end is read at once when nothing is buffered, so it is seen by a socket nothing consumes.
+      if (done) { fromEventLoop(() => { this.push(null); if (this.readableLength === 0) this.read(0) }, this.made); return }
       this.bytesRead += value.length
       this.refreshIdleTimer()
       // true: still below the high-water mark, pull the next chunk now.
       // false: wait for _read(), which fires once a consumer drains.
       // A 'data' listener that threw had the chunk: Node goes on reading, and so does this.
       let more = true
-      fromEventLoop(() => { more = this.push(value) })
+      fromEventLoop(() => { more = this.push(value) }, this.made)
       if (more) {
         this.wantsRead = true
         this.maybePump()
       }
     }, (error: unknown) => {
       this.pumping = false
-      fromEventLoop(() => { this.destroy(toNodeError(error, { syscall: 'read' })) })
+      fromEventLoop(() => { this.destroy(toNodeError(error, { syscall: 'read' })) }, this.made)
     })
   }
 
@@ -380,6 +429,8 @@ export class Socket extends Duplex {
       this.idleTimer = undefined
       this.emit('timeout')
     }, msecs)
+    // As Node's, the idle timer holds nothing: the socket does.
+    ;(this.idleTimer as { unref?: () => void }).unref?.()
   }
 
   private clearIdleTimer (): void {
@@ -400,12 +451,19 @@ export class Socket extends Duplex {
     return this
   }
 
-  /** Real Node's event-loop keep-alive controls: no libuv handle exists here, so both are no-ops returning `this`, exactly Node's contract. */
-  ref (): this { return this }
-  unref (): this { return this }
+  /** Whether the socket keeps a forked child or a thread running (handle-ref.ts), asked before or after it connects. */
+  ref (): this { return this.holds(true) }
+  unref (): this { return this.holds(false) }
+
+  private holds (held: boolean): this {
+    this.refed = held
+    if (this.handle !== null) holdHandle(this.handle, held)
+    return this
+  }
 
   /** Sends an RST instead of a FIN, once connected. */
   resetAndDestroy (): this {
+    if (this.isLocal) throw codedError(TypeError, 'ERR_INVALID_HANDLE_TYPE', 'This handle type cannot be sent')
     if (this.handle !== null) {
       this.resetOnDestroy = true
       this.destroy()
@@ -454,11 +512,15 @@ export function socketOptionsFrom (options: ConnectTarget, dial: NetDialFn): Soc
 
 /** net.connect()/net.createConnection(): construct a Socket and connect it in one call, with Node's overloads, its `timeout` option and its `blockList`. */
 export function createConnectFactory (dial: NetDialFn): (...args: readonly unknown[]) => Socket {
-  return function connect (...args: readonly unknown[]): Socket {
+  const made = function connect (...args: readonly unknown[]): Socket {
     const { options, callback } = normalizeConnectArgs(args)
     // Not part of `socketOptionsFrom`: a TLS socket is built from the same options and takes no list, as in Node.
     const socket = new Socket({ ...socketOptionsFrom(options, dial), blockList: options.blockList })
     if (typeof options.timeout === 'number') socket.setTimeout(options.timeout)
     return socket.connect(options, callback)
   }
+  return Object.defineProperty(made, 'name', { value: 'connect' })
 }
+
+// Node's name, whatever a bundler calls the class beside another module's.
+Object.defineProperty(Socket, 'name', { value: 'Socket' })

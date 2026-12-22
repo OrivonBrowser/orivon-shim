@@ -78,7 +78,7 @@ describe('the notices of the third-party code the package ships', () => {
 
   it('reproduces the text of every LICENSE, COPYING and NOTICE file below src/', () => {
     const licenceFiles = sources.filter((path) => /^(LICEN[CS]E|COPYING|NOTICE)([-.]|$)/i.test(path.split('/').pop()!))
-    expect(licenceFiles).toEqual(['src/shim/brotli/LICENSE-brotli.txt', 'src/shim/zstd/LICENSE.zstd'])
+    expect(licenceFiles).toEqual(['src/shim/brotli/LICENSE-brotli.txt', 'src/shim/http2/LICENSE.nghttp2', 'src/shim/tls-engine/LICENSE.openssl', 'src/shim/zstd/LICENSE.zstd'])
     for (const path of licenceFiles) {
       const text = squash(readFileSync(join(ROOT, path), 'utf8'))
       expect(squash(notice), `${path} is not reproduced in NOTICE`).toContain(text)
@@ -112,7 +112,7 @@ describe('the notices of the third-party code the package ships', () => {
       expect(section.covers.length, section.title).toBeGreaterThan(0)
       for (const cover of section.covers) expect(existsSync(join(ROOT, cover)), `${section.title} covers ${cover}, which the package does not hold`).toBe(true)
       expect(section.body, section.title).toMatch(/Copyright/)
-      expect(section.body, section.title).toMatch(/Permission is hereby granted|Redistribution and use|Copying and\s+distribution of this file/)
+      expect(section.body, section.title).toMatch(/Permission is hereby granted|Redistribution and use|Copying and\s+distribution of this file|Apache License\s+Version 2\.0/)
     }
   })
 
