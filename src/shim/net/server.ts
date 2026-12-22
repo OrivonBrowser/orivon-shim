@@ -332,6 +332,7 @@ export class Server extends EventEmitter implements ListenerOwner {
       this.emitCloseIfDrained()
     }
     socket.once('close', gone)
+    // orivon:locked-global -- a mark on a socket object, which is no page global
     Object.defineProperty(socket, kRelease, { value: gone, configurable: true })
     if (this.socketOptions.pauseOnConnect === true) socket.pause()
     this.emit('connection', socket)

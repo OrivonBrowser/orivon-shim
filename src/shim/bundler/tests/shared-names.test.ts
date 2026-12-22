@@ -88,30 +88,27 @@ describe('a name the shim refuses, imported by name in a shared bundle', () => {
 
   it('lets a main that promisifies one at its top load, and the call rejects by name', async () => {
     const source = [
-      "import { _forkChild as connect } from 'child_process'",
+      "import { TouchBar as connect } from 'electron'",
       "import { promisify } from 'util'",
       'const connectAsync = promisify(connect)',
       'globalThis.out = { loaded: typeof connectAsync }',
-      'connectAsync("https://example.org").then(() => { globalThis.out.called = "resolved" }, (error) => { globalThis.out.called = [error.name, error.api, error.reason] })'
+      'connectAsync("https://example.org").then(() => { globalThis.out.called = "resolved" }, (error) => { globalThis.out.called = [error.name, error.api] })'
     ].join('\n')
-    for (const out of await sharedOut('promisified', source)) {
-      expect(out).toEqual({ loaded: 'function', called: ['OrivonShimError', 'child_process._forkChild', 'unimplemented'] })
-    }
+    const carried = run([[await bundle('promisified-carried', { 'main.js': source }, 'main.js', undefined), 'iife']])
+    expect(carried.out).toMatchObject({ loaded: 'function', called: ['ElectronShimError', expect.stringContaining('TouchBar')] })
+    for (const out of await sharedOut('promisified', source)) expect(out).toEqual(carried.out)
   }, 60_000)
 
   it('throws by name where it is called, and is the function the module object answers', async () => {
     const source = [
-      "import { _forkChild as connect, _forkChild as create } from 'node:child_process'",
-      "import childProcess from 'child_process'",
+      "import { TouchBar as connect, TouchBar as create } from 'electron'",
+      "import * as electron from 'electron'",
       'const caught = (run) => { try { run(); return "no throw" } catch (error) { return [error.name, error.api] } }',
-      'globalThis.out = { sync: caught(() => connect("https://example.org")), create: caught(() => create()), made: caught(() => new create()), name: connect.name, same: connect === childProcess._forkChild }'
+      'globalThis.out = { sync: caught(() => connect("https://example.org")), made: caught(() => new create()), same: connect === create && connect === electron.TouchBar }'
     ].join('\n')
-    for (const out of await sharedOut('refused-called', source)) {
-      expect(out).toEqual({
-        sync: ['OrivonShimError', 'child_process._forkChild'], create: ['OrivonShimError', 'child_process._forkChild'], made: ['OrivonShimError', 'child_process._forkChild'],
-        name: '_forkChild', same: true
-      })
-    }
+    const carried = run([[await bundle('refused-called-carried', { 'main.js': source }, 'main.js', undefined), 'iife']])
+    expect(carried.out).toMatchObject({ made: ['ElectronShimError', expect.stringContaining('TouchBar')], same: true })
+    for (const out of await sharedOut('refused-called', source)) expect(out).toEqual(carried.out)
   }, 60_000)
 
   it('is read from a module of ECMAScript and of CommonJS alike, and from a file Node would load as a module', async () => {
@@ -172,7 +169,8 @@ describe('shared-names.generated.json', () => {
     const fresh = `{\n  "read": ${table(read)},\n  "none": ${table(none)}\n}\n`
     if (process.env.ORIVON_WRITE_SHARED_NAMES === '1') writeFileSync(GENERATED, fresh)
     expect(readFileSync(GENERATED, 'utf8'), 'stale: rerun with ORIVON_WRITE_SHARED_NAMES=1').toBe(fresh)
-    expect(JSON.parse(fresh)).toMatchObject({ read: { child_process: expect.arrayContaining(['_forkChild']) } })
+    // Every name Node's modules have is owned by its module object or built, so none is left to read by name.
+    expect(JSON.parse(fresh).read).toEqual({})
     // Every `zlib` member is Node's: the module object owns each (`constants` and `crc32` among them), so none is listed as a name to read or one with no value.
     expect(JSON.parse(fresh).read).not.toHaveProperty('zlib')
     expect(JSON.parse(fresh).none).not.toHaveProperty('zlib')

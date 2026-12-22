@@ -69,6 +69,7 @@ function holdWhilePending (target: object | undefined, names: readonly string[],
       // The caller's own promise: what rejects with nothing handling it is still reported.
       return result.then((value) => { release(); return value }, (error: unknown) => { release(); throw error })
     }
+    // orivon:locked-global -- a method of the Worker's own SubtleCrypto or body prototype, put back as writable and configurable as it was
     Object.defineProperty(members, name, { value: held, configurable: true, writable: true })
   }
 }
