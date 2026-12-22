@@ -3,8 +3,9 @@
 // The first window an app constructs is the tab. It wraps the tab's own `webContents`, which exists from the start
 // whether or not main ever constructs a window, and its load lets the tab's page go. What it answers about itself
 // comes from the document: its size is the page's, its title the document's, and it is focused when the document
-// is. Closing it gives `close` and `closed` as Electron does, and quits the app where nothing listens for
-// `window-all-closed` (`app-quit.ts`); the tab stays, under a screen that says so.
+// is. Closing it gives `close` and `closed` as Electron does, and leaves the tab blank under the other windows
+// (`first-window.ts`). The last window to close quits the app where nothing listens for `window-all-closed`
+// (`app-quit.ts`); the tab stays, under a screen that says so.
 //
 // The first window's page is the tab's own unless the app has more pages than one: the build lists more than one that is
 // not hidden, or the first load asks for another page than the tab's, for `about:blank` or a `data:` address, or for
@@ -38,6 +39,7 @@ import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
 import { STATE, createBaseWindow, readSettings, type BaseWindow, type State } from './base-window.js'
 import { keepPictureOptions } from './contents-picture-options.js'
+import { blankFirstPage } from './first-window.js'
 import { createFullScreen } from './full-screen.js'
 import type { LayerTheme } from './page-layer.js'
 import { WindowStack, type Area, type PaintedWindow, type Rectangle } from './window-stack.js'
@@ -116,6 +118,8 @@ const pageHasNode = (preferences: WindowOptions['webPreferences']): boolean =>
 
 /** Where the windows are painted, for what the shim draws over one: a menu, a message box. */
 export interface WindowPlaces {
+  /** `true` once the first window has closed, and the tab's page with it. */
+  readonly tabClosed: () => boolean
   /** The painted window that has the focus; `undefined` while the first window has it. */
   readonly active: () => object | undefined
   /** The box of a painted window's page in the tab; `null` while the window is not on screen. */
@@ -186,7 +190,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     realm: () => env.global,
     host: () => env.page,
     whenHost: () => tabHost,
-    window: () => windows[0],
+    window: () => windows.find((each) => each.id === 1),
     accept: (address, options) => {
       if (!framesFirst(address)) return
       const window = windows[0] as BrowserWindow
@@ -356,6 +360,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       for (let at = waiting.length - 1; at >= 0; at--) if (waiting[at]?.owner === window as unknown) waiting.splice(at, 1)
       if (window instanceof BrowserWindow) destroyContents(window.webContents)
     },
+    closingTab: (window) => closeTab(window),
     // Only a `BrowserWindow` was announced as created.
     closed: (window) => { if (window instanceof BrowserWindow) env.app.windowClosed(window) }
   })
@@ -374,6 +379,25 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     return document?.querySelector?.<HTMLLinkElement>('link[rel~="icon" i]')?.href
   }
 
+  /** Whether the app said how large its window is or where it stands. */
+  const unplaced = (given: Record<string, unknown>): boolean => ['width', 'height', 'x', 'y', 'center'].every((name) => given[name] === undefined)
+
+  /** `true` once the first window has closed: the tab's page is blank and every window left is painted. */
+  let tabClosed = false
+
+  /** A splash screen, as its options tell it: one with no frame of a window's, or never shown. */
+  const splash = (window: BaseWindow): boolean => {
+    const given = window[STATE].options as { frame?: unknown, transparent?: unknown }
+    return given.frame === false || given.transparent === true
+  }
+
+  /** The first window goes: before its page does, the tab is left blank; after it, the other windows have the tab. */
+  const closeTab = (window: BaseWindow): (() => void) => {
+    tabClosed = true
+    blankFirstPage(env.global, window[STATE].seat?.realm(), appName())
+    return () => { stack.closeTab(splash(window)) }
+  }
+
   /** Makes a later window's painted half, over what its options say. */
   const painted = (window: BaseWindow): PaintedWindow => {
     const state = window[STATE]
@@ -384,9 +408,12 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       title: () => window.getTitle(),
       icon: () => iconOf(window),
       close: () => { window.close() },
+      unplaced: unplaced(given),
       frameless: given.frame === false || (given.titleBarStyle !== undefined && given.titleBarStyle !== 'default')
     }, readSettings(given), state.shown, parentFor(given.parent))
     state.painted = made
+    // A window opened on a tab nothing else is in is shown as the tab's own page was: filling it.
+    if (tabClosed && windows.every((each) => each === window || each[STATE].painted === undefined)) made.fill()
     if (given.fullscreen === true || given.kiosk === true) made.setFullScreen(true)
     // As a new window of a desktop does, a shown one takes the focus, once its maker has its listeners.
     if (state.shown) env.task(() => { if (!made.destroyed && made.visible) stack.focus(made) })
@@ -515,7 +542,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       if (this[STATE].destroyed) return
       const event = electronEvent()
       this.emit('close', event)
-      if (!event.defaultPrevented && this[ASK_PAGE]()) this.destroy()
+      if (!event.defaultPrevented && this[ASK_PAGE]()) this.closed()
     }
 
     /** Whether the page lets the window go. One that asks to stay is overruled by `preventDefault()` on `will-prevent-unload`, as in Electron. */
@@ -584,7 +611,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
   /** Where the page of `window` stands in the tab; `undefined` for a later window painted nowhere. */
   const areaOf = (window: BaseWindow): Area | undefined => {
     const { id, [STATE]: state } = window
-    if (id === 1) {
+    if (id === 1 && !state.destroyed) {
       const view = env.global as { innerWidth?: number, innerHeight?: number }
       return { x: 0, y: 0, width: view.innerWidth ?? 0, height: view.innerHeight ?? 0, shown: true, z: 2147483000, opacity: 1, inert: stack.blocked('tab') }
     }
@@ -721,6 +748,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     return painted?.visible === true && !painted.minimized ? painted : undefined
   }
   PLACES.set(model, {
+    tabClosed: () => tabClosed,
     active: () => stack.active?.source.window,
     place: (window) => onScreen(window)?.local() ?? null,
     realm: (window) => {

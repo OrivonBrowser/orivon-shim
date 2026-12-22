@@ -38,9 +38,13 @@ const COVER = 'all: initial; position: fixed; inset: 0; z-index: 2147483647; dis
 const LINE = 'all: initial; color: CanvasText; font: 16px/1.4 system-ui, sans-serif; text-align: center;'
 const BUTTON = 'all: revert; font: 14px system-ui, sans-serif; padding: 6px 16px;'
 
+export function clearQuit (document: Document): void {
+  document.querySelector('[data-orivon-electron-quit]')?.remove()
+}
+
 /** Covers the document with the screen, in place of what one drawn before showed. */
 export function drawQuit (document: Document, screen: QuitScreen): void {
-  document.querySelector('[data-orivon-electron-quit]')?.remove()
+  clearQuit(document)
   const cover = document.createElement('div')
   cover.setAttribute('data-orivon-electron-quit', '')
   cover.setAttribute('role', 'status')
