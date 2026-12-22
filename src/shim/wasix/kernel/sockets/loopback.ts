@@ -9,8 +9,8 @@ import type { Endpoint } from './address.js'
 const HELD_BYTES = 65_536
 
 /**
- * One way of the pair. A peer that stopped reading is found out as on a real socket: the write that reaches it then is
- * taken and lost, and the one after it fails.
+ * One way of the pair. A peer that stopped reading is found out as on a real socket: the write that reaches it then has
+ * been taken from the program and fails only afterwards, so the next one reports it.
  */
 function direction (): { readonly readable: ReadableStream<Uint8Array>, readonly writable: WritableStream<Uint8Array> } {
   const strategy = (): ByteLengthQueuingStrategy => new ByteLengthQueuingStrategy({ highWaterMark: HELD_BYTES })
@@ -18,7 +18,6 @@ function direction (): { readonly readable: ReadableStream<Uint8Array>, readonly
   const into = through.writable.getWriter()
   const out = through.readable.getReader()
   let gone = false
-  let lost = false
   const readable = new ReadableStream<Uint8Array>({
     pull: async (controller) => {
       const { done, value } = await out.read()
@@ -40,8 +39,7 @@ function direction (): { readonly readable: ReadableStream<Uint8Array>, readonly
           if (!gone) throw error
         }
       }
-      if (lost) throw Object.assign(new Error('reset'), { code: 'reset' })
-      lost = true
+      throw Object.assign(new Error('reset'), { code: 'reset' })
     },
     close: async () => { await into.close().catch(() => {}) },
     abort: async (reason) => { await into.abort(reason).catch(() => {}) }

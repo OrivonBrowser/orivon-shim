@@ -52,6 +52,13 @@ describe('a stream within one program', () => {
     expect(asked).toEqual(['listen'])
   })
 
+  it('waits for all it asked, loses one write to a peer that left, shares a UDP port and refuses a broadcast connect', async () => {
+    expect(await lines(['edges'])).toEqual([
+      'waitall: 6', 'first write after close: 1', 'second write fails: 1', 'bind one: 0', 'bind two: 0',
+      'broadcast connect: Network unreachable'
+    ])
+  })
+
   it('works over IPv6 loopback', async () => {
     expect(await lines(['v6'])).toEqual(['bind: 0', 'listen: 0', 'connect: 0', 'send: 3', 'recv: 3'])
   })

@@ -45,6 +45,7 @@ export class UdpSocket extends Socket {
   #releaseHold: (() => void) | undefined
   #withdraw: (() => void) | undefined
   #binding: Promise<void> | undefined
+  #readShut = false
 
   constructor (net: FamilyNet, family: 4 | 6 | 'unix', options?: SocketOptions) {
     super(net, family, options)
@@ -193,8 +194,9 @@ export class UdpSocket extends Socket {
   async recv (call: Call, max: number, flags: ReceiveFlags): Promise<Received> {
     this.errorIfReleased()
     if (this.#binding !== undefined) await this.#binding
-    await this.waitFor(call, () => this.#queue.length > 0 || this.pending !== 0 ? true : undefined, { dontWait: flags.dontWait, timeoutMs: this.options.milliseconds(Option.RECV_TIMEOUT) })
+    await this.waitFor(call, () => this.#queue.length > 0 || this.pending !== 0 || this.#readShut ? true : undefined, { dontWait: flags.dontWait, timeoutMs: this.options.milliseconds(Option.RECV_TIMEOUT) })
     const next = this.#queue[0]
+    if (next === undefined && this.#readShut) return { data: new Uint8Array(0), from: this.#peer }
     if (next === undefined) return failWith(this.takeError())
     if (flags.peek !== true) {
       this.#queue.shift()
@@ -236,8 +238,11 @@ export class UdpSocket extends Socket {
     return data.length
   }
 
-  override shutdown (_read: boolean, _write: boolean): void {
+  override shutdown (read: boolean, _write: boolean): void {
     if (this.#peer === undefined) fail('NOTCONN')
+    if (!read) return
+    this.#readShut = true
+    this.newInput()
   }
 
   readiness (): Readiness {
@@ -245,7 +250,7 @@ export class UdpSocket extends Socket {
     return {
       inputEdge: this.inputEdge,
       outputEdge: this.outputEdge,
-      readable: first !== undefined || this.pending !== 0,
+      readable: first !== undefined || this.pending !== 0 || this.#readShut,
       writable: this.#inFlight < SEND_WINDOW,
       hangup: false,
       error: this.pending,
