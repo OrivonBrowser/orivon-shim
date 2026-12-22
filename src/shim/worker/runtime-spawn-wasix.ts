@@ -1,0 +1,78 @@
+// Inside the Worker: runs a WASIX program on a kernel of its own (../wasix/), its files and sockets the page's orivon,
+// the files the site serves its programs, and its input and output the page's ChildProcess streams.
+
+import type { WasiFs } from '../wasi/context.js'
+import type { SocketNet } from '../wasi-p2/addresses.js'
+import { InputQueue } from '../wasix/kernel/input.js'
+import { createKernel, type RunningKernel } from '../wasix/kernel/kernel.js'
+import { createGuestWorker } from '../wasix/kernel/launch.js'
+import { programOf } from '../wasix/kernel/programs/index.js'
+import { signalName } from '../wasix/signal-names.js'
+import { createOrivonClient } from './orivon-client.js'
+import { OutputAcks, type ParentChannel } from './parent.js'
+import type { SpawnProgram, SpawnStart, StreamName } from './protocol.js'
+
+const NOT_ISOLATED = 'a program with threads shares memory between them, which needs the site to be cross-origin isolated: declare "crossOriginIsolated": true in the app\'s manifest'
+
+/** The bytes at `path` on the site's own origin, or undefined where it serves none. */
+function siteFiles (origin: string): (path: string) => Promise<Uint8Array | undefined> {
+  return async (path) => {
+    const url = new URL(path, origin)
+    // `//host/x` would name another origin.
+    if (url.origin !== origin) return undefined
+    const response = await fetch(url).catch(() => undefined)
+    return response?.ok === true ? new Uint8Array(await response.arrayBuffer()) : undefined
+  }
+}
+
+export async function runThreaded (start: SpawnStart, program: Extract<SpawnProgram, { kind: 'threaded' }>, parent: ParentChannel, wasm: typeof WebAssembly): Promise<void> {
+  const fail = (message: string): void => { parent.post({ type: 'failed', error: { name: 'Error', message, code: 'ENOEXEC' } }) }
+  if (typeof SharedArrayBuffer === 'undefined' || (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated === false) {
+    fail(NOT_ISOLATED)
+    return
+  }
+  const stdin = new InputQueue()
+  const acks = new OutputAcks()
+  let kernel: RunningKernel | undefined
+  parent.onMessage((message) => {
+    if (message.type === 'stdin') stdin.push(message.data)
+    else if (message.type === 'stdin-end') stdin.end()
+    else if (message.type === 'ack') acks.ack(message.stream)
+    else if (message.type === 'signal') {
+      const first = kernel?.processes.values().next().value
+      if (first !== undefined) kernel?.sendSignal(first, message.signal)
+    }
+  })
+  // A copy crosses, never `data` itself: the guest's memory is shared and cannot be transferred.
+  const sink = (stream: StreamName) => async (data: Uint8Array): Promise<void> => {
+    const acked = acks.wait(stream)
+    const copy = data.slice()
+    parent.post({ type: 'output', stream, data: copy }, [copy.buffer])
+    await acked
+  }
+  const orivon = createOrivonClient(start.orivon)
+  try {
+    kernel = createKernel({
+      fs: orivon.fs as WasiFs,
+      net: orivon.net as SocketNet | undefined,
+      createWorker: createGuestWorker,
+      fetchFile: siteFiles(self.location.origin),
+      input: stdin,
+      output: sink('stdout'),
+      errors: sink('stderr'),
+      terminal: start.terminal,
+      pid: start.pid ?? 1,
+      wasm
+    })
+    const loaded = await programOf(kernel, program.path, program.bytes)
+    kernel.run(loaded, start.args, Object.entries(start.env).map(([key, value]) => `${key}=${value}`), start.preopens['.'] ?? '/')
+  } catch (error) {
+    kernel?.close()
+    fail(`the program cannot be started: ${String((error as Error)?.message ?? error)}`)
+    return
+  }
+  parent.post({ type: 'started' })
+  const status = await kernel.ended
+  if ('code' in status) parent.post({ type: 'exit', code: status.code, signal: null })
+  else parent.post({ type: 'exit', code: null, signal: signalName(status.signal) })
+}
