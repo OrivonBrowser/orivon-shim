@@ -8,6 +8,7 @@ import { closuresFunctions } from '../guest/local/closures.js'
 import { contextsFunctions } from '../guest/local/contexts.js'
 import type { Guest } from '../guest/types.js'
 import { functionType, imports, load, Op, store, writeModule } from '../guest/wasm-writer.js'
+import type { FunctionType } from '../module-info.js'
 
 const NOTSUP = 58
 const INVAL = 28
@@ -42,7 +43,8 @@ function fakeGuest (dynamic: boolean) {
     const made = new wasm.Instance(new wasm.Module(bytes as unknown as ArrayBuffer), { env: { memory } })
     table.set(slot, made.exports.f as never)
   }
-  return { guest, memory, table, stackPointer, put }
+  const declare = (...types: FunctionType[]): void => { (guest.run.info.types as FunctionType[]).push(...types) }
+  return { guest, memory, table, stackPointer, put, declare }
 }
 
 const functions = (guest: Guest): Record<string, Fn> => ({ ...closuresFunctions(guest) }) as unknown as Record<string, Fn>
@@ -99,11 +101,11 @@ describe('closures', () => {
   })
 
   it('are told apart from a function of another type that takes as many values', () => {
-    const { guest, memory, put } = fakeGuest(true)
+    const { guest, memory, put, declare } = fakeGuest(true)
     const call = functions(guest)
     put(1, ['i32'], ['i32'], [Op.LOCAL_GET, 0])
     put(2, ['i64'], ['i64'], [Op.LOCAL_GET, 0])
-    guest.run.info.types.push(...[['i32'], ['i64']].map(([kind]) => ({ parameters: [kind as 'i32'], results: [kind as 'i32'] })))
+    declare({ parameters: ['i32'], results: ['i32'] }, { parameters: ['i64'], results: ['i64'] })
     const typeOf = (slot: number): number => {
       expect(call.reflect_signature!(slot, 500, 4, 504, 4, 508)).toBe(0)
       return bytes(memory, 500, 1)[0]!
@@ -114,9 +116,9 @@ describe('closures', () => {
 
 describe('a switch asked for while a signal handler runs', () => {
   it('is refused, since that handler was entered from JavaScript', () => {
-    const { guest, put, memory } = fakeGuest(false)
+    const { guest, put, memory, declare } = fakeGuest(false)
     put(1, [], [], [])
-    guest.run.info.types.push({ parameters: [], results: [] })
+    declare({ parameters: [], results: [] })
     let asked: number | undefined
     let switching: Fn
     guest.onSignals = () => { asked = switching(1n) }

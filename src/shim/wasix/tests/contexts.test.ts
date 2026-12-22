@@ -26,6 +26,14 @@ describe('contexts', () => {
     expect(await run(name)).toEqual({ code: 0, signal: null, stdout, stderr: '' })
   })
 
+  // The build without exceptions keeps a setjmp's frames in the free part of the running context's stack.
+  it('jumps inside a context and refuses a fork there, in the build with fork', async () => {
+    const forking = fixture('contexts', 'asyncify')
+    const output = async (name: string): Promise<string> => (await runProgram(forking, { guestSource, args: ['contexts.wasm', name] })).stdout
+    expect(await output('longjmp')).toBe('set jumped \n')
+    expect(await output('forks')).toBe('fork in a context: -1 1\n\n')
+  })
+
   it('answers each mistake with the errno Wasmer answers', async () => {
     expect((await run('errors')).stdout).toBe([
       'switch to itself 0', 'switch to none -1 28', 'destroy main -1 28', 'destroy none 0', 'destroy 0, again 0',
