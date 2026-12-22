@@ -2497,8 +2497,9 @@ var shimTsconfigRaw = {
   compilerOptions: { strict: true, target: "ES2023", verbatimModuleSyntax: true }
 };
 var NOTICE = "/*! @orivon/shim, MIT License. Copyright (c) 2026 Davide Martinico. The full licence text: https://github.com/OrivonBrowser/orivon-shim/blob/main/LICENSE */";
+var OWN_LEGAL_COMMENT = /^\s*(?:\/\*!|\/\/!)|@license\b|@preserve\b/m;
 function withNotice(contents) {
-  return `${contents}
+  return OWN_LEGAL_COMMENT.test(contents) ? contents : `${contents}
 ${NOTICE}
 `;
 }
