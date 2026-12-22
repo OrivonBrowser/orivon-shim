@@ -43,7 +43,7 @@ import {
   assertRootOpenAllowed, isRootPath, rootDirectoryHandle, rootDirectoryHandleSync, rootReadError, rootTruncateError, rootWriteError
 } from './root.js'
 import { besidePageFile } from './page-files.js'
-import { guardedSync, syncFsForFiles, syncFsHasOpen, syncFsWithOpen, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
+import { guardedSync, syncFsForFiles, syncFsWithOpen, trySyncFs, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
 import { closeBlockingSide, handleOverBlocking, openBlockingSide, openFiles, readable, takeDescriptor, type OpenFile } from './open-files.js'
 import { toFsError } from './errors.js'
 import { standardSides } from './std-descriptors.js'
@@ -881,9 +881,9 @@ function initialCursorSync (handle: SyncFileHandleWire, flags: string): number {
   return handle.stat().size
 }
 
-/** The root's blocking side, where the channel can hold a file open. */
+/** The root's blocking side, where there is a blocking channel: the root is held by nothing, so a page's needs no helper. */
 function blockingSideOfRoot (): SyncFileHandleWire | undefined {
-  return syncFsHasOpen() ? rootDirectoryHandleSync() : undefined
+  return trySyncFs() === undefined ? undefined : rootDirectoryHandleSync()
 }
 
 /** A file of the table seen by the synchronous family. It keeps no state of its own. */
