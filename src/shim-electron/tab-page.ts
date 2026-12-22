@@ -36,6 +36,8 @@ export interface FramedSeatOptions {
   /** The pages the build lists that this window may show. */
   readonly pages: ReadonlyArray<{ readonly path: string }>
   readonly window: () => Emitter | undefined
+  /** Called with each element made to hold a page, and with `undefined` as it goes. */
+  readonly framed?: ((element: HTMLElement | undefined) => void) | undefined
   /** Has the documents of `element` join through `join`; `path` names the page expected there. Answers what forgets it. */
   readonly register: (element: object, path: () => string | undefined, join: (frame: FrameJoin) => void) => () => void
   /** A listed page that loaded and never joined. */
@@ -174,6 +176,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     made.setAttribute(FRAME_SIZE_ATTRIBUTE, full ? 'full' : `${String(whole(width, FRAME_SIZE.width))}x${String(whole(height, FRAME_SIZE.height))}`)
     if (zoom !== 1) zoomFrame(made, zoom)
     if (color !== undefined) paintFrame(made, color)
+    options.framed?.(made)
   }
 
   const discard = (): void => {
@@ -182,6 +185,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     element?.remove()
     element = undefined
     shown = undefined
+    options.framed?.(undefined)
   }
 
   const keep = (made: HTMLElement): void => {
@@ -239,8 +243,8 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     const paths = options.pages.map((listed) => listed.path).join(', ')
     throw refuse('BrowserWindow.loadURL', 'desktop-shell', full
       ? `window ${String(options.id)} cannot load '${url}': that is none of the pages this app lists (${paths}). A page is shown when the build lists it, in orivon.json.`
-      : `window ${String(options.id)} cannot load '${url}': that is none of the pages this app lists for its later windows (${paths}). ` +
-        'The first window is the tab and has the first listed page; a later one runs hidden, in a listed page of its own.')
+      : `window ${String(options.id)} cannot load '${url}': ${paths === '' ? 'this app lists no page for its later windows' : `that is none of the pages this app lists for its later windows (${paths})`}. ` +
+        'The first window is the tab and has the first listed page; a later one needs a page of its own, listed hidden in orivon.json\'s "electron" pages.')
   }
 
   /** The handler's document, in a frame that first loads an empty document of its own (`served-page.ts`). */

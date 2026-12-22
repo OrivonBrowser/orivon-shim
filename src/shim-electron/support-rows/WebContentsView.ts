@@ -8,7 +8,7 @@ export const ABOUT = 'A page in a frame of the tab'
 
 /** The row of the export itself. */
 export const OWN: readonly SupportRow[] = [
-  ...of('')('partial', 'WebContentsView',
+  ...of('')('different', 'WebContentsView',
     'A page in a frame of the tab, not a page of its own, with the members of `View`. Its first load opens it: a page `orivon.json` lists, ' +
     'which has its own runtime and modules as a later window\'s page has; `about:blank`; or a `data:` address of HTML, written into the frame so ' +
     'main scripts it with `executeJavaScript`. A written page has the Web3site\'s address and origin, and its `window.top` and `window.parent` are ' +
@@ -20,9 +20,10 @@ export const OWN: readonly SupportRow[] = [
     '`User-Agent` of the session (the browser\'s own until `setUserAgent`), `Accept: */*`, `Accept-Encoding: identity` and the headers the page ' +
     'set, and no `Referer`, `Sec-Fetch-*`, `Accept-Language` or client hints unless a hook adds them. Of `webPreferences` only `session`, ' +
     '`partition` and `webSecurity` are read: `offscreen`, `sandbox`, `contextIsolation` and `backgroundThrottling` are not. A page of another site ' +
-    'is refused with an error that names it: the Web3site frames only its own pages, and the tab could not script another site\'s. ' +
+    'is a `<webview>`, shown where `orivon.json` lists its origin under `web.embed`, with no Node, no preload and no script from main; else it ' +
+    'is refused with an error that names the line to add. ' +
     `${VIEW_SHOWN} The \`webContents\` option throws.`,
-    'a frame of the tab; a data: page has the tab\'s address')
+    'a frame of the tab, or a webview for another site')
 ]
 
 /** The rows of its members. */

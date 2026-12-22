@@ -83,7 +83,8 @@ export function createElectronRuntime (seed: RuntimeSeed, factories: RuntimeFact
     app: app.app,
     ipcMain: ipc.ipcMain,
     ipcRenderer: windows.ipcRenderer,
-    BrowserWindow: windows.BrowserWindow
+    BrowserWindow: windows.BrowserWindow,
+    ...(windows.BaseWindow === undefined ? {} : { BaseWindow: windows.BaseWindow })
   }
   for (const module of factories.modules) Object.assign(members, module(parts))
 

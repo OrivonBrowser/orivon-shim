@@ -262,7 +262,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     const host = seat.host()
     if (host !== undefined && !host.held) void host.whenDomReady().then(open)
     // A handler set before the frame of a later window exists takes effect as the frame joins, ahead of the frame's scripts.
-    if (seat.foreign) void seat.whenHost().then(() => { watchOpens(state); state.audio.moved() })
+    if (seat.foreign) void seat.whenHost().then(() => { watchOpens(state); state.audio.moved() }, () => {})
   }
 
   // What puts the page's listeners in place as a listener for one of its events comes and goes (`web-contents-events.ts`).

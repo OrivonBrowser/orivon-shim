@@ -109,12 +109,13 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('session')('different', 'getCacheSize getSharedDictionaryInfo getSharedDictionaryUsageInfo listWordsInSpellCheckerDictionary', 'Answer `0` and empty lists: what the browser keeps is not told to a page.', 'answers empty'),
   ...each('session')('different', 'resolveProxy', 'Answers `DIRECT`: a page does not know the route its requests take.', 'always DIRECT'),
   ...each('session')('works', 'getBlobData', 'Rejects as Electron does for an unknown identifier: no request body of the app\'s is a blob here.', ''),
-  ...each('session')('different', 'loadExtension extensions getExtension getAllExtensions removeExtension', 'Loads an extension of the app\'s ' +
+  ...each('session')('different', 'extensions getExtension getAllExtensions removeExtension', 'Answer for the extensions `loadExtension` loaded into the app\'s own pages.', 'extensions run in the app\'s own pages only'),
+  ...each('session')('partial', 'loadExtension', 'Loads an extension of the app\'s ' +
     'own files into the app\'s own pages, with Electron\'s manifest checks and messages. Content scripts run at their `run_at` in a scope of ' +
     'their own, but the page\'s `window` is the same object, so what one writes there the page reads; a frame takes them once it has loaded. ' +
     'The background runs in a hidden frame with `chrome.runtime`, `storage.local`, `tabs` and `scripting`; module service workers, module ' +
     'scripts and `import()` run. A version 2 extension\'s `chrome.webRequest` hears the requests the app\'s `webRequest` hears, and a version ' +
-    '3 service worker\'s hears none, as in Electron. A `<webview>` of another site takes no content script, and a `devtools_page` waits for ' +
-    'developer tools, which are the browser\'s.',
+    '3 service worker\'s hears none, as in Electron. A `<webview>` of another site takes no content script, a `devtools_page` waits for ' +
+    'developer tools, which are the browser\'s, and `chrome.webRequest` does not hear the loads of elements.',
     'extensions run in the app\'s own pages only')
 ]

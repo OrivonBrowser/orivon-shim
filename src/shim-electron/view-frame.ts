@@ -27,6 +27,8 @@ import { matchPage, type PageWindow } from './window-load.js'
 
 /** The attribute a view's frame carries, its value the id of the view's `webContents`. */
 export const VIEW_MARK = 'data-orivon-electron-view'
+/** The attribute of the element that paints a view with no page. */
+export const VIEW_PAINT_MARK = 'data-orivon-electron-view-paint'
 
 /** How long a frame that draws no frames is waited for before its page counts as painted, as the page host waits. */
 const NO_FRAME_MS = 100
@@ -108,6 +110,24 @@ export interface FramePlace {
   readonly order: number
   readonly background: string | undefined
   readonly radius: number
+  /** The z-index, where the view is in a painted window. */
+  readonly z?: number
+  readonly opacity?: number
+  /** A modal window over the view's window takes its pointer and keys. */
+  readonly inert?: boolean
+  /** What lies outside the window, cut off: top, right, bottom and left. */
+  readonly clip?: readonly [number, number, number, number] | undefined
+}
+
+/** How much of `box` lies outside `window`, on each side; `undefined` where none does. */
+export function clipTo (box: { x: number, y: number, width: number, height: number }, window: { x: number, y: number, width: number, height: number }): [number, number, number, number] | undefined {
+  const sides: [number, number, number, number] = [
+    Math.max(0, window.y - box.y),
+    Math.max(0, box.x + box.width - window.x - window.width),
+    Math.max(0, box.y + box.height - window.y - window.height),
+    Math.max(0, window.x - box.x)
+  ]
+  return sides.some((side) => side > 0) ? sides : undefined
 }
 
 const pixels = (value: number): string => `${String(Math.max(0, Math.round(value)))}px`
@@ -116,6 +136,7 @@ const pixels = (value: number): string => `${String(Math.max(0, Math.round(value
 export function placeFrame (element: HTMLElement, place: FramePlace): void {
   const declarations: Record<string, string> = {
     all: 'initial',
+    ...(element.nodeName === 'WEBVIEW' ? { display: 'flex' } : element.nodeName === 'DIV' ? { display: 'block' } : {}),
     position: 'fixed',
     left: `${String(Math.round(place.x))}px`,
     top: `${String(Math.round(place.y))}px`,
@@ -123,11 +144,14 @@ export function placeFrame (element: HTMLElement, place: FramePlace): void {
     height: pixels(place.height),
     border: '0',
     'border-radius': pixels(place.radius),
-    'z-index': String(2147483000 + place.order),
+    'z-index': String(place.z ?? 2147483000 + place.order),
     visibility: place.shown ? 'visible' : 'hidden',
     'pointer-events': place.shown ? 'auto' : 'none'
   }
   if (place.background !== undefined) declarations['background-color'] = place.background
+  if (place.opacity !== undefined && place.opacity !== 1) declarations.opacity = String(place.opacity)
+  if (place.clip !== undefined) declarations['clip-path'] = `inset(${place.clip.map(pixels).join(' ')})`
+  element.toggleAttribute?.('inert', place.inert === true)
   element.style.cssText = Object.entries(declarations).map(([name, value]) => `${name}: ${value} !important;`).join(' ')
   if (place.shown) {
     element.removeAttribute('aria-hidden')

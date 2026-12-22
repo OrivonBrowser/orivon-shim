@@ -95,9 +95,9 @@ answers, and the rule by which a path names a listed file. The launch and the Wo
 `src/shim/child-process/`, because they run the Node layer, which this folder cannot import; the runtime script
 (`src/shim/bundler/shared-runtime.ts`) registers the launch as it composes the runtime (`registerUtilityLaunch`).
 
-**A window after the first runs hidden, with a runtime of its own.** The tab is the first window. A later one loads a
-page the build lists hidden, and `hidden-frame.ts` adds that page to the tab's document as an `<iframe>` that is laid
-out and never painted. As in Electron, where each window is a renderer with a Node environment of its own, the boot in
+**A window after the first is painted inside the tab, with a runtime of its own.** The tab is the first window. A later
+one loads a page the build lists hidden, and `hidden-frame.ts` adds that page to the tab's document as an `<iframe>` that
+is laid out and, until the window is shown, never painted. As in Electron, where each window is a renderer with a Node environment of its own, the boot in
 the frame's page loads the runtime script there: its first module (`src/shim/bundler/frame-globals.ts`) gives the frame
 Node's globals of its own (`process`, whose `env` begins as a copy of the tab's, `Buffer`, the timer functions
 (`setTimeout`, `setInterval`, `setImmediate` and their clear functions), and `global`, the frame's window) and the tab's `orivon`, and the runtime it composes there answers
@@ -117,6 +117,15 @@ original does (the browser takes a call's `signal` by its own realm's class, so 
 function or another object is a stand-in of the receiver's realm whose calls reach the original, each argument and
 answer crossing in turn.
 
+**What is painted (`base-window.ts`, `window-stack.ts`, `window-frame.ts`).** A later window is painted while it is
+shown, inside the tab and never as a tab of the browser's: a tab cannot be sized, placed, hidden or stacked, and
+`window.open` needs a click. Its chrome is a box of its own under the page's frame, since moving an `iframe` reloads it:
+the frame stays where it was made, `frame-box.ts` places it, and stacking is `z-index` alone, a band for each window
+(chrome, page, then its views), above the first window's views. `window-stack.ts` holds the geometry, the order, the
+focus, `parent` and `modal`, and what a pointer does; a window with `show: false` that is never shown is painted
+nowhere and takes no pointer. A window whose first address is refused is not painted either: it has no page to show.
+Bounds are the window's without its title bar, which stands above them.
+
 **The first window's page is the tab's, or a frame over it (`tab-page.ts`, `shown-page.ts`, `window-load.ts`).** With one
 page, main and the page share the tab's document. Where the build lists more than one page that is not hidden, sets
 `pageFrames`, or the first load asks for another page, main keeps the tab's realm with no page and each page of the
@@ -133,8 +142,8 @@ the windows' and in the session its `webPreferences` name, and a window's `conte
 window's own `webContents`. A view's first load opens its frame. A page the build lists loads there with its boot and
 joins through `adopt`, as a later window's does, with a runtime of its own; `about:blank` is the frame's empty document;
 a `data:` address of HTML is written into that empty document, with `baseURLForDataURL` as its `<base>`, so main
-scripts it as Electron's main scripts any view. Any other address is refused by name: the site's policy frames only
-its own pages, and the tab could not script a page of another site if it did. A page with no boot has no Node, as a
+scripts it as Electron's main scripts any view. A page of another site is a `<webview>` under `web.embed`
+(`shown-page.ts`), and any other address is refused by name. A page with no boot has no Node, as a
 sandboxed view has none; before it is written the window model hands it to `openToOtherOrigins` with the origin the page
 has in Electron (`null`, or the origin of `baseURLForDataURL`), so its `fetch` and `XMLHttpRequest` reach other
 origins through the shim's client in the view's session, with its cookies and hooks, and read another origin's answer
