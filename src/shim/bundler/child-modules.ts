@@ -178,6 +178,13 @@ export function forkTargets (source: string, file: string, root: string): ForkTa
 
 interface Child { readonly path: string, readonly file: string, guessed: boolean, held?: boolean }
 
+/** A file the `forks` option names: a path below the app's folder, or a file of a package as `require` finds it from there. */
+function listedFile (name: string, root: string): string {
+  const path = resolve(root, name)
+  if (fileAt(path) !== undefined || /^\.{0,2}\//.test(name)) return path
+  try { return createRequire(join(root, 'package.json')).resolve(name) } catch { return path }
+}
+
 /** Where a bundle is, asked for through a module of its own: `import.meta` in a CommonJS file would make esbuild read it as an ES module. */
 const BASE = 'orivon-output-address'
 
@@ -207,7 +214,7 @@ export function registerChildModules (build: PluginBuild, options: ShimPluginOpt
   const shared = options.shared
   const children = shared?.found ?? new Map<string, Child>()
   const from = shared?.from ?? ''
-  const listed = (options.forks || []).map((name) => resolve(root, name))
+  const listed = (options.forks || []).map((name) => listedFile(name, root))
   const add = (path: string, guessed = false, held = false): Child | undefined => {
     const file = fileAt(path)
     if (file === undefined || !/\.[cm]?[jt]sx?$/.test(file)) return undefined

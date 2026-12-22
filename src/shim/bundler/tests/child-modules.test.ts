@@ -67,6 +67,10 @@ describe('fork of a file the build can read', () => {
     expect((await built({ forks: ['src/workers/late.js'] })).names).toContain('orivon-child/src/workers/late.mjs')
   })
 
+  it('takes a file of a package in the forks option, as require finds it', async () => {
+    expect((await built({ forks: ['checker/spawned.js'] })).names).toContain('orivon-child/node_modules/checker/spawned.mjs')
+  })
+
   it('builds no child where the build makes its own', async () => {
     expect((await built({ forks: false })).names).toEqual([])
   })

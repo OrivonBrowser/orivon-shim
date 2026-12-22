@@ -3,11 +3,13 @@
 // writes it beside a bundle that names one of the three (bundler/sync-agent.ts), so it is the site's version of the
 // shim, not the browser's.
 
+import { addServedAddresses } from '../polyfills/page-file-url.js'
 import { encodeReply } from '../worker/sync-channel.js'
 import { spawn } from './spawn.js'
 import { runSpawnSync, type SpawnSyncRequest } from './spawn-sync.js'
 
 /** The child's whole result, as `decodeReply` reads it on the page. */
 export async function run (request: SpawnSyncRequest): Promise<Uint8Array> {
+  addServedAddresses(request.served ?? [])
   return encodeReply(await runSpawnSync(spawn, request))
 }
