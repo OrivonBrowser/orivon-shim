@@ -55,7 +55,18 @@ export interface SocketOptions {
   blockList?: unknown
   /** Node's `onread`: what is read goes to a callback and buffer of the program's (onread.ts). */
   onread?: unknown
+  /** stream.Duplex's own: `highWaterMark` sets both sides and wins over the other two. */
+  highWaterMark?: number
+  readableHighWaterMark?: number
+  writableHighWaterMark?: number
   [kDial]?: NetDialFn
+}
+
+const MARKS = ['highWaterMark', 'readableHighWaterMark', 'writableHighWaterMark'] as const
+
+function marksOf (options: object): Pick<SocketOptions, typeof MARKS[number]> {
+  const given = options as Record<string, unknown>
+  return Object.fromEntries(MARKS.flatMap((name) => typeof given[name] === 'number' ? [[name, given[name]]] : []))
 }
 
 /** How long a destroyed socket waits for the handle to take what was written before it. */
@@ -122,7 +133,7 @@ class NetSocket extends adoptable(Duplex) {
   constructor (options: SocketOptions & { fd?: unknown } = {}) {
     // `writable: false` and `readable: false` are stream.Duplex's own: a side ended from the start.
     const { writable, readable } = options as { writable?: boolean, readable?: boolean }
-    super({ allowHalfOpen: options.allowHalfOpen ?? false, autoDestroy: true, emitClose: true, ...(writable === false ? { writable } : {}), ...(readable === false ? { readable } : {}) })
+    super({ allowHalfOpen: options.allowHalfOpen ?? false, autoDestroy: true, emitClose: true, ...marksOf(options), ...(writable === false ? { writable } : {}), ...(readable === false ? { readable } : {}) })
     if (options.fd !== undefined) {
       throw refuseShim('net.Socket({ fd })', 'not-applicable',
         'wrapping an existing file descriptor is not available: a renderer holds no OS descriptors, only orivon.net handles.')
@@ -734,7 +745,7 @@ export function socketOptionsFrom (options: ConnectTarget, dial: NetDialFn): Soc
   if (options.keepAlive === true) picked.keepAlive = true
   if (typeof options.keepAliveInitialDelay === 'number') picked.keepAliveInitialDelay = options.keepAliveInitialDelay
   if (options.onread !== undefined) picked.onread = options.onread
-  return picked
+  return Object.assign(picked, marksOf(options))
 }
 
 /** net.connect()/net.createConnection(): construct a Socket and connect it in one call, with Node's overloads, its `timeout` option and its `blockList`. */

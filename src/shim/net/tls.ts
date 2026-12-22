@@ -137,7 +137,8 @@ class NodeTLSSocket extends Socket {
     // The dial reaches the socket only once connect() runs it, after super() has returned.
     const self: { socket?: TLSSocket } = {}
     const brokerDial = secureDial((given[kDial] as SecureDialFn | undefined) ?? ((opts) => getOrivon().net.connectSecure(opts)), plan ?? planTls({ ...given, socket: undefined }, 'tls.connect'), state, () => self.socket?.tlsOptions.servername ?? given.servername)
-    super(socketOptionsFrom(given, async (opts) => {
+    // Node's TLSSocket takes `highWaterMark` alone of the three.
+    super(socketOptionsFrom({ ...given, readableHighWaterMark: undefined, writableHighWaterMark: undefined }, async (opts) => {
       const own = self.socket!
       // A listener added right after connect() asks for what only the engine reports: the route is decided once, when
       // the code that called connect() has run, and before any dial waits its turn.
