@@ -63,12 +63,20 @@ function carried (code: string, file: string, maps: boolean): string | undefined
   return maps ? withMap(code, done.code, done.insertions, file) : done.code
 }
 
+/** The files another plugin handed to `carryContext`: the warning at the end of a build leaves them out. */
+const handedOver = new Set<string>()
+
+const realPath = (file: string): string => {
+  try { return realpathSync(file) } catch { return file }
+}
+
 /**
  * The same step for a file another esbuild plugin loaded, which this plugin's pass never sees: hand it what that
  * plugin is about to return, as JavaScript or as TypeScript with no `enum`, JSX or parameter property. It answers the
  * text to return in its place, under the same loader, or `source` itself where there is nothing to carry.
  */
 export function carryContext (source: string, file: string): string {
+  handedOver.add(realPath(file))
   if (!mayCarry(source)) return source
   let read = source
   if (/\.[cm]?ts$/.test(file)) read = loadAmaro().transformSync(source, { mode: 'strip-only' }).code
@@ -123,7 +131,7 @@ export function registerContext (build: PluginBuild, asked: boolean | 'auto', pa
         continue // Not a file of the disk: a module of a plugin's own namespace.
       }
       if (real.startsWith(packageSources) || !/\bawait\b/.test(source) || source.includes('$os$')) continue
-      if (!seen.has(real) || unread.has(real)) missed.push(input)
+      if ((!seen.has(real) && !handedOver.has(real)) || unread.has(real)) missed.push(input)
     }
     if (missed.length === 0) return undefined
     return { warnings: [{ text: `AsyncLocalStorage does not follow an await in these files, which another plugin loaded or the shim could not parse (hand them to carryContext from @orivon/shim/plugin): ${missed.sort().join(', ')}` }] }

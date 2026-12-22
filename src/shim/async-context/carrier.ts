@@ -280,7 +280,9 @@ function create (): Carrier {
       if (users++ > 0) return
       for (const { target, name, wrap } of replacements()) {
         const holder = target as Record<string, unknown>
-        const original = holder[name] as Callable
+        const original = holder[name] as Callable | undefined
+        // A build lowered below ES2018 has no async generators of the engine's own to replace the methods of.
+        if (typeof original !== 'function') continue
         const wrapper = wrap(original, () => carrier.active && hidden === 0)
         Object.defineProperty(wrapper, 'name', { value: original.name, configurable: true })
         Object.defineProperty(wrapper, 'length', { value: original.length, configurable: true })

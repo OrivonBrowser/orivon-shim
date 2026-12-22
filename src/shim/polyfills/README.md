@@ -228,8 +228,9 @@ Node does and keep no priority. `os.constants` and `os.devNull` are Node 24's Li
 [`async-hooks.ts`](async-hooks.ts) holds `AsyncLocalStorage` and the ids of the running code,
 [`async-resource.ts`](async-resource.ts) `AsyncResource`, [`async-hooks-registry.ts`](async-hooks-registry.ts) the
 enabled hooks, the id counter, the context a callback runs in and the functions that tell the hooks, and
-[`async-hooks-timers.ts`](async-hooks-timers.ts) the wrappers of the page's timer functions. A page has no
-per-continuation context, so there is one table of current stores. `AsyncLocalStorage#run` and `enterWith` follow
+[`async-hooks-timers.ts`](async-hooks-timers.ts) the wrappers of the page's timer functions. No engine carries a
+context across an `await`; the running frame is one variable ([`../async-context/`](../async-context/README.md)).
+`AsyncLocalStorage#run` and `enterWith` follow
 Node 24's rules over it (`disable` empties the table of the scope it is called in, for every callback scheduled
 there); `AsyncResource` captures the table when it is made and restores it in `runInAsyncScope` and `bind`, which answers
 Node's function: with a `thisArg` a bound `runInAsyncScope`, and an `asyncResource` accessor that warns DEP0172 once. Neither

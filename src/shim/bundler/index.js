@@ -372,21 +372,24 @@ function shiftMappings(mappings, text, insertions) {
 }
 function ownMappings(text, insertions) {
   const lines = byLine(text, insertions);
+  const sources = text.split("\n");
   let sourceLine = 0;
   let sourceColumn = 0;
   return lines.map((here, n) => {
     let generated = 0;
     let added = 0;
-    let out = "";
-    for (const [at, length] of [[0, 0], ...here]) {
-      added += length;
+    let next = 0;
+    const out = [];
+    for (const token of sources[n].matchAll(/[\p{ID_Continue}$]+|\S/gu)) {
+      const at = token.index;
+      while (next < here.length && here[next][0] <= at) added += here[next++][1];
       const mapped = at + added;
-      out += `${out === "" ? "" : ","}${encode(mapped - generated)}A${encode(n - sourceLine)}${encode(at - sourceColumn)}`;
+      out.push(`${encode(mapped - generated)}A${encode(n - sourceLine)}${encode(at - sourceColumn)}`);
       generated = mapped;
       sourceLine = n;
       sourceColumn = at;
     }
-    return out;
+    return out.join(",");
   }).join(";");
 }
 
@@ -425,7 +428,16 @@ function carried(code, file, maps) {
   if (done === void 0) return void 0;
   return maps ? withMap(code, done.code, done.insertions, file) : done.code;
 }
+var handedOver = /* @__PURE__ */ new Set();
+var realPath = (file) => {
+  try {
+    return realpathSync2(file);
+  } catch {
+    return file;
+  }
+};
 function carryContext(source, file) {
+  handedOver.add(realPath(file));
   if (!mayCarry(source)) return source;
   let read = source;
   if (/\.[cm]?ts$/.test(file)) read = loadAmaro().transformSync(source, { mode: "strip-only" }).code;
@@ -466,7 +478,7 @@ function registerContext(build, asked, packageSources, shimNames, isShimPlugin) 
         continue;
       }
       if (real.startsWith(packageSources) || !/\bawait\b/.test(source) || source.includes("$os$")) continue;
-      if (!seen.has(real) || unread.has(real)) missed.push(input);
+      if (!seen.has(real) && !handedOver.has(real) || unread.has(real)) missed.push(input);
     }
     if (missed.length === 0) return void 0;
     return { warnings: [{ text: `AsyncLocalStorage does not follow an await in these files, which another plugin loaded or the shim could not parse (hand them to carryContext from @orivon/shim/plugin): ${missed.sort().join(", ")}` }] };
