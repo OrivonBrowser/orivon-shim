@@ -310,6 +310,7 @@ export function readFile (path: PathLike | number, ...args: readonly unknown[]):
 export function readFileSync (path: PathLike | number, options?: ReadFileOptions | string | null): Uint8Array | string {
   const descriptor = typeof path === 'number' ? path : descriptorPath(path)
   if (descriptor !== undefined) return decodeFile(readDescriptorSync(descriptor), encodingOf(options))
+  path = path as PathLike
   const flag = typeof options === 'object' && options !== null ? options.flag : undefined
   if (flag !== undefined && flag !== 'r' && syncFsHasOpen()) return decodeFile(readFlaggedSync(path, flag), encodingOf(options))
   // Still the one call with no async core to share: ADR-0016's synchronous
