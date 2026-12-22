@@ -66,7 +66,13 @@ import { shimAssets } from '@orivon/shim'
 for (const { name, path } of shimAssets()) copyFileSync(path, join(outDir, name))
 ```
 The site's manifest lists each in `assets`. `orivon-shim-sync-agent.js` is the helper for synchronous file calls past the
-page's cap ([`../fs/README.md`](../fs/README.md), "Large files on the page"). A file of the program that names
+page's cap ([`../fs/README.md`](../fs/README.md), "Large files on the page"). The helper needs a turn of the event loop to
+start, which a program's first lines do not give, so the plugin holds an entry of a page until it answers: it follows the entry's
+imports and reads which names the program's own files and packages use (`sync-agent.ts`, `SYNC_NAMES`). A synchronous child or database holds every load; a call
+on large files holds only where the site is known to hold one. An ES module entry waits with a top-level `await`, a
+classic script runs from a callback, and either still hears `DOMContentLoaded` and `load`. A program that names none is
+built as without this. The plugin writes the helper's file beside the bundle and warns where the app's manifest does not
+list it. A file of the program that names
 `loadEnvFile` is given `fs` and `util` (`named-features.ts`).
 
 

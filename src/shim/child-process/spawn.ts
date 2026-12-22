@@ -11,6 +11,7 @@ import { abortError, codedError } from '../node-errors.js'
 import { getOrivon } from '../orivon-global.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { createChildWorker } from '../worker/launch.js'
+import type { HostedWorker } from '../worker/hosted-workers.js'
 import { serveOrivon } from '../worker/orivon-server.js'
 import type { ToWorker } from '../worker/protocol.js'
 import type { HostStart } from '../worker/host-protocol.js'
@@ -130,7 +131,9 @@ export function applyLifetime (child: ChildProcess, options: SpawnOptions): void
  * host (a thread) say so; every other caller takes the default.
  * `createWorker` makes the same-process Worker: one of the shared runtime
  * by default, and a caller whose child starts from a script of its own
- * (utility.ts) passes its own.
+ * (utility.ts) passes its own. A Worker that another realm makes for this one
+ * serves the child's orivon.* there (worker/hosted-workers.ts), and needs
+ * `immediate`: the request leaves in the same task as the call.
  */
 export async function launchChild (
   child: ChildProcess,
@@ -139,24 +142,27 @@ export async function launchChild (
   localStart: () => Promise<Omit<ToWorker, 'orivon'>> | Omit<ToWorker, 'orivon'>,
   extraTransfer: readonly Transferable[] = [],
   viaHost = true,
-  createWorker: (name: string) => Worker = createChildWorker
+  createWorker: (name: string) => Worker | HostedWorker = createChildWorker,
+  immediate = false
 ): Promise<void> {
   if (child.stopped) return
   if (viaHost && hasChildHost()) {
+    child.input.useMessages()
     child.attach(createRemoteWorker(hostStart), { dispose: async () => {} })
     return
   }
 
   let base: Omit<ToWorker, 'orivon'>
   try {
-    base = await localStart()
+    const made = localStart()
+    base = immediate && !(made instanceof Promise) ? made : await made
   } catch (error) {
     child.fail(error as Error)
     return
   }
   if (child.stopped) return
 
-  let worker: Worker
+  let worker: Worker | HostedWorker
   let server: ReturnType<typeof serveOrivon>
   const channel = new MessageChannel()
   try {
@@ -166,15 +172,23 @@ export async function launchChild (
     // every other child goes through -- never a synchronous call from the
     // thread that serves it (worker/README.md's rule; only the Worker that
     // asked blocks, over the sync channel).
-    server = serveOrivon(
-      channel.port1, getOrivon(),
-      async (payload, registerChild) => await runSpawnSync(spawn, payload as SpawnSyncRequest, registerChild)
-    )
+    server = 'serve' in worker
+      ? worker.serve(channel.port1)
+      : serveOrivon(
+        channel.port1, getOrivon(),
+        async (payload, registerChild) => await runSpawnSync(spawn, payload as SpawnSyncRequest, registerChild)
+      )
   } catch (error) {
     // A page whose CSP refuses the Worker, or that has no orivon: a spawn failure, reported as one.
     child.fail(Object.assign(new Error(`the child cannot start: ${String((error as Error)?.message ?? error)}`), { code: 'ENOEXEC', errno: -8 }))
     return
   }
+  // Only the shared runtime reads the pipe; a thread's own start already names what its descriptor 0 reads (thread.ts).
+  let stdinPipe: SharedArrayBuffer | undefined
+  if (createWorker === createChildWorker && (base as ToWorker).type !== 'thread') stdinPipe = child.input.share()
+  else child.input.useMessages()
+  if (stdinPipe !== undefined) base = { ...base, stdinPipe } as typeof base
+
   try {
     worker.postMessage({ ...base, orivon: channel.port2 } as ToWorker, [channel.port2, ...extraTransfer])
   } catch (error) {

@@ -34,6 +34,8 @@ export interface ThreadIdBlock {
 export interface ThreadIdSource {
   readonly idBlock?: ThreadIdBlock
   readonly idCounter?: SharedArrayBuffer
+  /** The root makes the threads this thread starts (hosted-workers.ts). */
+  readonly hostsThreads?: boolean
 }
 
 export interface ThreadAllocation extends ThreadIdSource {
@@ -64,6 +66,8 @@ export interface ThreadHub {
   portOf (id: number): MessagePort | undefined
   /** Messages a thread posted up its control port that the hub did not answer itself. */
   onControl (handler: (id: number, message: unknown) => void): void
+  /** A thread whose root makes its threads has this: it asks for one, `link` being the thread's end of what carries it. */
+  requestWorker?: (name: string, link: MessagePort) => void
   /** Holds `stop` until the realm ends, which stops every thread it started; the returned function lets go. */
   adopt (stop: () => void): () => void
 }
@@ -214,9 +218,13 @@ class LinkHub implements ThreadHub {
   /** `[next, end)` ranges still to number from, the first in use. */
   readonly #blocks: Array<{ next: number, end: number }> = []
   #asked = false
+  requestWorker?: (name: string, link: MessagePort) => void
 
   constructor (control: MessagePort | undefined, source: ThreadIdSource) {
     this.#control = control
+    if (control !== undefined && source.hostsThreads === true) {
+      this.requestWorker = (name, link) => { control.postMessage({ type: 'thread-worker', name, link }, [link]) }
+    }
     if (source.idBlock !== undefined) this.#blocks.push({ ...source.idBlock })
     if (source.idCounter !== undefined) this.#counter = new Int32Array(source.idCounter)
     // A start with neither (one made by hand) numbers from a counter of its own.

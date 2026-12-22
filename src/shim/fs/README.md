@@ -113,19 +113,21 @@ function is written twice, once per execution model. `realpathSync`/`realpath`/`
 answer entirely locally, over a `stat` to confirm existence: `orivon.fs` never reports a symlink as
 its own kind, and the shim's own links are already followed by `paths.ts`'s confinement step, so the real path
 of anything this shim can stat is its confined path under the virtual root.
-`openSync`/`readSync`/`writeSync`/`fstatSync`/`closeSync` keep their own fd table, separate from
-`fs.open`'s: not because the broker could not address the same handle either way (it can,
-`worker/orivon-server.ts` keeps one generic handle table regardless of which side asked for it),
-but because the two client-side wrappers this shim builds over it never expose a synchronous and
-an asynchronous face of the SAME handle (`handle.ts`'s `openByFdSync` doc comment has the detail).
-An fd real only in the other family fails `EBADF`, naming which family actually holds it, rather
-than reading as though it had never been opened at all.
-`closeSync` is the one call that takes a descriptor of either table. A descriptor from `fs.open` or `fs.promises.open` has no blocking
-close to make, so `closeSync` takes it out of the table at once (any later call on it is `EBADF`) and closes its handle behind every
-call already started on it (the handle's own `close`, which waits for the claims below), which is how a write begun before the close is on
-disk when the handle goes. It needs no synchronous channel, so it works on the page and in a Worker. A close that fails cannot be thrown by a call that has
-returned, so it is the process's uncaught exception, as `fs.close` with no callback raises it. A descriptor from `openSync` closes over
-the synchronous twin as before, in a Worker only.
+**One table of open files** ([`open-files.ts`](open-files.ts)). A descriptor means one open file, with one cursor, to the callback,
+promise and `*Sync` calls. A file has a callback side (a `FileHandle`) and, where a blocking channel can hold one, a blocking side
+(`SyncFileHandleWire`). Both are opened when the file is opened, never later by path, since a path can have been renamed or removed by
+then: `fs.open` in a Worker with the twin opens the file twice (the second time without truncating), and `openSync` opens the
+blocking side alone, which the callback calls then run as they are made and answer on the event loop. `blockingOpener` is the one
+place that says what opens a blocking side. A `*Sync` call on a descriptor with no blocking side (a page, a picked file) is refused
+by name; `fchmodSync` and `fchownSync` need only that the descriptor is open. A descriptor's blocking side that the browser refused
+to open (a limit on open handles) keeps that error for the `*Sync` call that needs it.
+`closeSync` closes a blocking side at once and the callback side behind every call already started on it (the handle's own `close`,
+which waits for the claims below), which is how a write begun before the close is on disk when the handle goes. A close that fails
+there cannot be thrown by a call that has returned, so it is the process's uncaught exception, as `fs.close` with no callback raises
+it. Without a blocking side `closeSync` needs no synchronous channel, so it works on the page too.
+**Descriptors 0, 1 and 2** ([`std-descriptors.ts`](std-descriptors.ts)) are `process.stdin`, `process.stdout` and `process.stderr`
+on the same table, a character device each, on the page and in a Worker. A synchronous read of stdin that has nothing yet is
+`EAGAIN`, a callback read waits, and `fsync` and `ftruncate` of the three are `EINVAL`.
 Elsewhere -- the page, or a Worker with no `SharedArrayBuffer` -- every one of these calls throws
 the same named refusal it always has ([`unsupported.ts`](unsupported.ts)).
 
@@ -133,7 +135,7 @@ the same named refusal it always has ([`unsupported.ts`](unsupported.ts)).
 bytes, not its elements) are joined into one buffer and written by `NodeFileHandle#write`, the path `fs.write` takes, so a missing,
 `null` or non-number `position` writes at the descriptor's cursor and moves it, and one positional write reaches the broker where Node
 makes one `writev`. `FileHandle#writev` is that call resolving `{ bytesWritten, buffers }`, and `fs.writevSync` is the same bytes over
-`writeSync`, so it works where `writeSync` works and is `EBADF` where no descriptor can exist. Node's checks come first, in its words (a
+`writeSync`, so it works where `writeSync` works. Node's checks come first, in its words (a
 descriptor that is a number, `buffers` an array of views, the callback named `cb`), and a descriptor that is not open is `EBADF`
 naming `write`.
 
@@ -258,6 +260,10 @@ caller's `readlink(path).catch(() => null)` is how a write helper learns that a 
 from the table of picks alone (`picked.ts`'s `pickedPresenceSync`: a pick's own paths are `EINVAL`, a stale pick or another name in a picked file's
 folder is `ENOENT`) and is `ENOSYS` for anything deeper in a picked folder, as every `*Sync` call on a pick is.
 
+**`writeFile` beyond a path and its bytes** ([`write-file.ts`](write-file.ts)). A descriptor or a `FileHandle` as the target, an
+iterable as the data (the promise form), `signal` and `flush` go through a handle; the plain form stays one whole-file write. The
+host's whole-file write makes missing folders, so a nested path's folder is asked for first and a missing one is `ENOENT`.
+
 **`FileHandle#readFile` reads over `read`, and `appendFile` is `writeFile`** (`handle.ts`). `readFile` is the handle's own positional
 `read` in megabyte pieces from the local cursor until a read returns nothing, so it starts where the handle is, moves the position,
 and works for an app file and a picked one alike, with no second read path. A short answer from the broker is not the end of the
@@ -328,15 +334,15 @@ one Node 24 throws.
 - *`chown`, `lchown`, `fchown`, their `*Sync` forms and `fs.promises.chown` and `lchown`* ([`ownership.ts`](ownership.ts)): the
   path or descriptor must exist and nothing is set, as the `chmod` family above, since the app's files belong to the one user the app
   runs as. `uid` and `gid` are integers from -1 up to 2^32 - 1. `lchownSync` and `chownSync` check with `existsSync`, so they work
-  on a page; `fchown` and `fchownSync` look the descriptor up in the table its `open` family fills, so `fchownSync` is a Worker's call.
+  on a page; `fchown` and `fchownSync` look the descriptor up in the table, so they take any open one.
 - *`link`, `linkSync` and `fs.promises.link`* ([`hard-links.ts`](hard-links.ts)): `orivon.fs` has no second name for a file, so after Node's checks
   (the source exists, the destination is free and its folder exists) the call fails `EPERM` with `syscall: 'link'` and both paths, as
   on a volume that has no hard links, and makes nothing. A library that falls back to a copy on `EPERM` (graceful-fs, fs-extra) does.
 - *`truncate`, `truncateSync`, `ftruncateSync` and `fs.promises.truncate`* ([`truncate.ts`](truncate.ts)): `truncate` opens the file for
   writing, truncates the handle and closes it. `truncateSync` in a Worker does the same over the twin's handle; on a page, which has no
   `open`, it reads the file and writes it again, and a file or a length over the 2 MiB a page's synchronous call may carry fails
-  with the error every call over the synchronous channel's cap gets. `ftruncateSync`, `fsyncSync`, `fdatasyncSync` ([`durability.ts`](durability.ts)) work on a descriptor
-  `openSync` made, so only in a Worker; `fdatasync` asks the async handle to sync.
+  with the error every call over the synchronous channel's cap gets. `ftruncateSync`, `fsyncSync`, `fdatasyncSync` ([`durability.ts`](durability.ts)) work on a descriptor with a
+  blocking side, so only in a Worker (and `fsyncSync` of 0, 1 or 2 is `EINVAL`); `fdatasync` asks the async handle to sync.
 - *`exists`* ([`exists.ts`](exists.ts)) is Node's deprecated callback form over `access`: the callback gets one argument, the answer,
   and an argument that is no path answers `false`. It carries `util.promisify.custom`, so `promisify(fs.exists)` resolves the answer.
 - *`statfs`, `statfsSync` and `fs.promises.statfs`* ([`statfs.ts`](statfs.ts)) answer fixed figures for any path that exists: a block size
@@ -418,7 +424,8 @@ refused as an unknown encoding, which is what Node 24 does. `mkdir` with `recurs
 asking which of the path's own spellings, cut at each separator, is missing: one `stat` per level before the folder is made, which
 `orivon.fs.mkdir` has no way to report itself. `rm` and `rmdir` look at the path first, as Node does, so a missing path and a folder
 without `recursive` fail with Node's errors. `flags.ts` takes the `O_*` bits it can honour (`O_SYNC` and `O_DSYNC` sync after every write,
-`O_DIRECTORY` wants a folder, four more change nothing here) and refuses the others by name.
+`O_DIRECTORY` wants a folder, four more change nothing here), answers `O_DIRECT` with `EINVAL` from the open, as a file system without direct I/O does, and
+refuses the others by name.
 
 **`fs.watchFile` polls with `stat`, as Node's does** ([`watch-file.ts`](watch-file.ts)). It is libuv's `uv_fs_poll` told in
 JavaScript: the first `stat` is made at once, the next an `interval` after it began (5007 ms unless given, less the time the
@@ -442,11 +449,7 @@ path outside the app's files, rejects with the error `readFile` gives, where Nod
 **`fs.Utf8Stream` is Node 24.11.1's class** ([`utf8-stream.ts`](utf8-stream.ts)), written out line for line, over the `fs` members
 it calls (`open`, `openSync`, `write`, `writeSync`, `fsync`, `fsyncSync`, `close`, `mkdir`, `mkdirSync`), taken from this package's
 `fs` when a stream is made and replaceable by `options.fs`. A `dest` is opened with `open`, or with `openSync` when `sync` is true,
-and a descriptor is one of those two tables' (1 and 2 are in neither, so a write to them fails `EBADF`, and closing them is skipped,
-as Node skips it). `sync: true` therefore works in a Worker of a cross-origin isolated site only, as `openSync` and `writeSync` do. A
-synchronous stream's descriptor lives in the table `fs.close` does not read, so the stream closes it with `closeSync` when
-`fs.close` says `EBADF`, one tick later; its `fsync` before the close fails the same way, which the class ignores, as it ignores
-an `fsync` error there. `fsync: true` and a synchronous `flushSync` call `fs.fsyncSync`. What Node 24.11.1 does wrong is kept:
+and descriptors 1 and 2 are `process.stdout` and `process.stderr` (closing them is skipped, as Node skips it). `sync: true` therefore works in a Worker of a cross-origin isolated site only, as `openSync` and `writeSync` do. `fsync: true` and a synchronous `flushSync` call `fs.fsyncSync`. What Node 24.11.1 does wrong is kept:
 `contentMode: 'buffer'` loses its first chunk and then stops with a `TypeError`, and `periodicFlush` flushes with a null callback,
 which throws on every beat; both are the version's own, and the tests run Node's class beside this one to hold them equal.
 
@@ -472,7 +475,11 @@ page cannot wait. Three routes get past it, all while the page does not return t
   `orivon` and `process` a forked child has. A new request is a new `op` there and in `sync-agent.ts`.
 - **A posted write**, before the helper is up: `orivon.fs.writeFile` of a temporary name, seen by `stat`, then renamed.
 
-The helper starts as `fs` loads in a page with a child host and ends on `pagehide`. Starting it takes a turn of the
-event loop: `orivon-node-shim/sync-ready` (`sync-ready.ts`) is what a program imports to have one before its first
-line. It keeps its files in `.orivon-shim-sync/` in the site's folder, and removes the folders whose helper is gone.
+The helper is forked at the first call that could need it and ends on `pagehide`, so a page that never needs it forks
+nothing. Starting it takes a turn of the event loop, so the plugin holds a page's entry until it answers where a first
+call would need it ([`sync-hold.ts`](sync-hold.ts), [`../bundler/README.md`](../bundler/README.md)): always for a
+synchronous child or database, and for large-file calls where the empty file `.orivon-shim-sync/large` says the site
+holds a file over 2 MiB. Any realm's read or write of one writes it. So the first synchronous read of a large file the
+site never read or wrote through this package fails, and the next load has the helper. A bundle built without the
+plugin imports `orivon-node-shim/sync-ready` (`sync-ready.ts`) for the same wait. It keeps its files in `.orivon-shim-sync/` in the site's folder, and removes the folders whose helper is gone.
 

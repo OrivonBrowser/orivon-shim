@@ -239,6 +239,18 @@ file's own unit tests (`tests/host.test.ts`) run a `MessagePort` pair under -- o
 `addEventListener` ever fires it; `.onclose = ...` is silently never called. `addEventListener`
 is what both agree on, so that is the only form used here.
 
+**A blocked thread reads its ports through shared memory** (`port-mailbox.ts`). A web port delivers only by
+event, so where the site is cross-origin isolated and `worker_threads` is loaded, a port that leaves its realm takes
+two growable `SharedArrayBuffer`s with it, one for each direction. The sender files each message (in V8's serialized
+form, or as a record that only the web port carries) and then posts on the web port; `takeMessage()` takes records from
+the memory, and the web message is dropped if its record was taken. The web message names its record only once a
+receiver that knows the memory has taken the port; until then it is the value itself, so anything else that holds the
+port reads it as before. What a wrapper had queued and posts again as it hands its port on is counted, never filed.
+
+**A thread's own threads are made by the root** where the site is isolated (`hosted-workers.ts`): a Web Worker starts
+only through its maker's event loop, which a thread that then waits never turns. The root also serves that thread's
+`orivon.*`. A root offers this in the thread's start (`hostsThreads`); without it a thread makes its Workers itself.
+
 **A `NodeMessagePort` owns the queue of what has reached it and nobody has read** (`node-port.ts`).
 A started port delivers from the queue, one message to a task so what a listener awaits has run
 before the next one is called (every task of a realm rings one platform channel the realm keeps, `nextTask`, and the
@@ -298,3 +310,17 @@ A web channel cannot carry an `AbortSignal`. A signal `util.transferableAbortSig
 own, into which the source posts its abort and reason; the receiving end makes a signal from it, marked in turn.
 `node-port.ts`, `thread-messages.ts` and `../child-process/thread.ts` pass every message and transfer list through it.
 The platform's `structuredClone` and the page's own `postMessage` do not.
+
+## A child's stdin
+
+A web message reaches a thread only between turns, so a child blocked in `readFileSync(0)` would never see one. In a
+cross-origin isolated app a child's input is a ring in shared memory (`stdin-pipe.ts`), 64 KiB as a pipe holds:
+
+- **One writer:** the parent (`../child-process/child-input.ts`), or the child host for a child it runs, since a
+  `SharedArrayBuffer` cannot cross to it from the page. `write` calls back once the bytes are in the ring, so the
+  parent's stream answers false while the child is behind. The host's children get no such backpressure.
+- **Several readers, one position:** `process.stdin` (`stdin-stream.ts`) takes from the ring only when it is read, and
+  synchronous reads take what the stream already holds first. A child given `stdin: 'inherit'`, and every thread, gets
+  the same buffer as its descriptor 0 and takes from the same position.
+- **Without shared memory** input crosses as `stdin` and `stdin-end` messages, and a synchronous read with nothing
+  arrived is `EAGAIN`.

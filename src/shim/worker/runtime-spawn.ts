@@ -13,6 +13,7 @@ import { InputStream, OutputStream } from '../wasi-p2/io.js'
 import { type Instantiate, instantiateComponent } from '../wasi-p2/run.js'
 import { createOrivonClient } from './orivon-client.js'
 import { OutputAcks, type ParentChannel } from './parent.js'
+import { PipeReader } from './stdin-pipe.js'
 import type { SpawnProgram, SpawnStart, StreamName } from './protocol.js'
 
 /** stdin as the program reads it: chunks from the page, until it ends the stream. */
@@ -46,11 +47,12 @@ export type LoadComponent = (glue: string) => Promise<Instantiate>
 const importComponent: LoadComponent = async (glue) => ((await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ glue)) as { instantiate: Instantiate }).instantiate
 
 export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: typeof WebAssembly = WebAssembly, loadComponent: LoadComponent = importComponent): Promise<void> {
-  const stdin = new StdinQueue()
+  const queued = new StdinQueue()
+  const stdin: StdinSource = start.stdinPipe === undefined ? queued : new PipeReader(start.stdinPipe)
   const acks = new OutputAcks()
   parent.onMessage((message) => {
-    if (message.type === 'stdin') stdin.push(message.data)
-    else if (message.type === 'stdin-end') stdin.end()
+    if (message.type === 'stdin') queued.push(message.data)
+    else if (message.type === 'stdin-end') queued.end()
     else if (message.type === 'ack') acks.ack(message.stream)
   })
   // A copy crosses, never `data` itself: the host still reads `data.length` for nwritten.
@@ -82,7 +84,7 @@ export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: 
 }
 
 interface ChildIo {
-  readonly stdin: StdinQueue
+  readonly stdin: StdinSource
   readonly stdout: (data: Uint8Array) => Promise<void>
   readonly stderr: (data: Uint8Array) => Promise<void>
 }
