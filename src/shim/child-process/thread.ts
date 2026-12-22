@@ -20,7 +20,7 @@ import { refuseUncloneable } from '../uncloneable.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { refuseUntransferable } from '../untransferable.js'
 import { createWarnOnce } from '../warn-once.js'
-import { transferredAway, unwrapPorts, wrapPort } from '../worker/node-port.js'
+import { createPortMail, setPortMail, transferredAway, unwrapTransferred, wrapPort } from '../worker/node-port.js'
 import { mapDeep, unwrapPortsDeep } from '../worker/deep-ports.js'
 import { FORK_LIVENESS_SYMBOL } from '../worker/symbols.js'
 import { snapshotEnvironmentData } from '../worker/environment-data.js'
@@ -208,7 +208,7 @@ export class Worker extends EventEmitter {
     // A marked object is refused on the value the program gave: the port unwrapping below copies a container that holds a port, and a copy carries no mark.
     refuseUncloneable(options.workerData)
     const workerData = unwrapPortsDeep(options.workerData)
-    const transferList = (options.transferList ?? []).map(unwrapPorts) as Transferable[]
+    const transferList = (options.transferList ?? []).map(unwrapTransferred) as Transferable[]
     refuseUntransferable(transferList)
     assertCloneable(workerData, transferList)
     transferredAway(options.transferList ?? [])
@@ -253,6 +253,8 @@ export class Worker extends EventEmitter {
     if (options.stderr !== true) child.stderr?.on('data', (chunk: Uint8Array) => { parentProcess?.stderr.write(chunk) })
 
     const portChannel = new MessageChannel()
+    const mail = createPortMail()
+    if (mail !== undefined) setPortMail(portChannel.port1, mail[0])
     this.#port = wrapPort(portChannel.port1)
     this.#port.on('message', (value: unknown) => { this.emit('message', value) })
     this.#port.on('messageerror', (value: unknown) => { this.emit('messageerror', value) })
@@ -282,6 +284,7 @@ export class Worker extends EventEmitter {
       resourceLimits: settledResourceLimits(options.resourceLimits),
       environmentData,
       parentPort: portChannel.port2,
+      ...(mail !== undefined ? { parentMail: mail[1] } : {}),
       stdin: options.stdin === true,
       stdout: options.stdout === true,
       stderr: options.stderr === true,
