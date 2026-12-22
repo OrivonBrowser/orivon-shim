@@ -69,8 +69,8 @@ export interface PageSeat {
   crash?: (() => void) | undefined
   /** Reloads the page's document, leaving the app as it is. */
   reload?: (() => void) | undefined
-  /** Calls `listener` as the page leaves for a document no load asked for. */
-  onLeave?: ((listener: () => void) => void) | undefined
+  /** Calls `listener` as the page leaves for a document no load asked for, with its address where the seat knows it. */
+  onLeave?: ((listener: (to?: string) => void) => void) | undefined
   /** Zooms the page by laying it out smaller and drawing it larger. */
   zoom?: ((factor: number) => void) | undefined
   /** Paints behind the page, for a window's `backgroundColor`. */
@@ -392,7 +392,16 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     if (name !== 'address') fire(contents, name, ...args)
   })
 
-  seat.onLeave?.(() => {
+  /** Says that the load of `url` did not happen; `ended`: the page Electron shows in its place finishes loading as any other. */
+  const gaveUp = (url: string, error: unknown, ended: boolean): void => {
+    env.task(() => {
+      if (closed) return
+      failedLoad(contents, url, frame, env.report, error)
+      if (ended) for (const event of ['dom-ready', 'did-finish-load', 'did-stop-loading']) fire(contents, event)
+    })
+  }
+
+  seat.onLeave?.((to) => {
     if (closed) return
     turn++
     target.leave?.()
@@ -410,8 +419,10 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
       await carry(own, undefined, true)
     }).catch((error: unknown) => {
       if (own.aborted) return
+      failed = true
       loading = false
       env.report(error)
+      gaveUp(to ?? address, error, true)
     })
   })
 
@@ -508,15 +519,7 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
           throw error
         }
       })
-      void run.catch((error: unknown) => {
-        env.task(() => {
-          if (closed) return
-          failedLoad(contents, url, frame, env.report, error)
-          if (!ended) return
-          // The page Electron shows in the place of one that failed finishes loading as any other.
-          for (const event of ['dom-ready', 'did-finish-load', 'did-stop-loading']) fire(contents, event)
-        })
-      })
+      void run.catch((error: unknown) => { gaveUp(url, error, ended) })
       return await run
     },
     close: () => {

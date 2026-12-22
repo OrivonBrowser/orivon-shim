@@ -123,7 +123,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   let settle = { resolve: (_host: PageHost): void => {}, reject: (_error: unknown): void => {} }
   let joined: Promise<PageHost>
   const moves: Array<() => void> = []
-  const leaving: Array<() => void> = []
+  const leaving: Array<(to?: string) => void> = []
   const heard: ShownListener[] = []
 
   const expectDocument = (): void => {
@@ -139,18 +139,18 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   }
 
   /** The page's document is going without a load asking for it. */
-  const left = (): void => {
+  const left = (to?: string): void => {
     if (closed || expected) return
     stopMirror()
     expectDocument()
-    for (const listener of leaving) listener()
+    for (const listener of leaving) listener(to)
   }
 
   const seated = (global: RealmGlobal, host: PageHost): void => {
     expected = false
     current = { global, host }
     if (shown === undefined) guardMessages(global)
-    ;(global as { addEventListener?: (type: string, listener: () => void) => void }).addEventListener?.('pagehide', left)
+    ;(global as { addEventListener?: (type: string, listener: () => void) => void }).addEventListener?.('pagehide', () => { left() })
     if (full && element !== undefined) stopMirror = mirrorPage(tab, element, global)
     settle.resolve(host)
     moved()
@@ -161,7 +161,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   /** The served page goes to `url`: a navigation of its own, a form it posts, or a reload. */
   const leave = (url: string, posted?: PostedForm): void => {
     if (closed) return
-    left()
+    left(url)
     try { open(url, posted === undefined ? read(url) : { kind: 'served', url, posted }) } catch (error) { settle.reject(error) }
   }
 

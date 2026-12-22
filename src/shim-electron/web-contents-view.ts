@@ -315,7 +315,7 @@ export function createViews (deps: ViewDeps): Views {
     /** What the page showing was loaded with. */
     let last: { readonly address: string, readonly options: unknown } | undefined
     const moves: Array<() => void> = []
-    const leaving: Array<() => void> = []
+    const leaving: Array<(to?: string) => void> = []
     const heard: ShownListener[] = []
     const expect = (): void => {
       host = undefined
@@ -351,7 +351,7 @@ export function createViews (deps: ViewDeps): Views {
     const leave = (address: string, posted?: PostedForm, options?: unknown): void => {
       if (view.webContents.isDestroyed()) return
       expect()
-      for (const listener of leaving) listener()
+      for (const listener of leaving) listener(address)
       try {
         if (posted !== undefined) throw refuse('webContents.loadURL', 'desktop-shell', `the page of a view posts a form to '${address}', and a view shows no page a handler answers.`)
         open(address, options)
