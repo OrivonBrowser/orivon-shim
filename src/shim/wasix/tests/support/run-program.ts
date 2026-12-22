@@ -67,11 +67,11 @@ function realNet (): SocketNet {
   const reporting = <T extends { readonly localAddress: string }>(handle: T, scope: string | undefined): T =>
     scope === 'network' ? Object.assign(Object.create(handle) as T, { localAddress: '0.0.0.0' }) : handle
   return {
-    connect: connectViaRealSocket(),
-    listen: async (opts) => reporting(await listen(opts), opts.scope),
-    udpBind: async (opts) => reporting(await udpBind(opts), opts.scope),
-    lookup: async ({ hostname }) => (await lookup(hostname, { all: true })).map(({ address, family }) => ({ address, family: family as 4 | 6 }))
-  } as SocketNet
+    connect: connectViaRealSocket() as unknown as SocketNet['connect'],
+    listen: async ({ port, scope = 'local' }) => reporting(await listen({ port, scope }), scope),
+    udpBind: async ({ port, scope = 'local' }) => reporting(await udpBind({ port, scope }), scope),
+    lookup: async ({ hostname }) => (await lookup(hostname, { all: true })).map(({ address, family }) => ({ address, family: family === 6 ? 'IPv6' as const : 'IPv4' as const }))
+  }
 }
 
 export interface RunOptions {
