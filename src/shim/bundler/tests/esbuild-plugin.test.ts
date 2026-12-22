@@ -145,8 +145,8 @@ describe('orivonShimPlugin', () => {
     expect(inputs.some((input) => input.endsWith('@sqlite.org/sqlite-wasm/dist/index.mjs'))).toBe(true)
     expect(inputs.some((input) => input.endsWith('sqlite-wasm/dist/node.mjs'))).toBe(false)
     const assets = shimAssets()
-    expect(assets.map((asset) => asset.name)).toEqual(['sqlite3.wasm'])
-    expect(existsSync(assets[0]?.path ?? '')).toBe(true)
+    expect(assets.map((asset) => asset.name)).toEqual(['sqlite3.wasm', 'orivon-node.js', 'orivon-shim-sync-agent.js'])
+    expect(assets.every((asset) => existsSync(asset.path))).toBe(true)
   })
 
   it('loads under plain node from another directory', () => {
@@ -207,7 +207,7 @@ describe('installed as a dependency', () => {
     for (const expected of ['node_modules/@orivon/shim/src/shim/fs/fs.ts', 'node_modules/@orivon/shim/src/shim/sqlite/index.ts', 'node_modules/@sqlite.org/sqlite-wasm/dist/index.mjs', 'node_modules/crypto-browserify/index.js']) {
       expect(slashed, expected).toContain(expected)
     }
-    expect(assets.map((asset) => asset.name)).toEqual(['sqlite3.wasm'])
+    expect(assets.map((asset) => asset.name)).toEqual(['sqlite3.wasm', 'orivon-node.js', 'orivon-shim-sync-agent.js'])
     expect(realpathSync(assets[0]?.path ?? '')).toBe(realpathSync(join(modules, '@sqlite.org', 'sqlite-wasm', 'dist', 'sqlite3.wasm')))
     // The shim's crypto answers, so crypto-browserify kept its browser field: the packages it stands on were found beside the shim.
     const hashed = spawnNode(join(consumer, 'out', 'hash.mjs'))

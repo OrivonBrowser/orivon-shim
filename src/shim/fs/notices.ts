@@ -14,6 +14,9 @@
 import { CREATE_IN_PLACE } from './flags.js'
 import { PICKED_ROOT } from '../../shim-electron/picked-paths.js'
 import { queueFromEventLoop } from '../uncaught.js'
+import { forgetKinds, rememberKind } from './kind-cache.js'
+import { forgetRoot, markRoot } from './root-index.js'
+import { SHIM_FOLDERS } from './shim-folders.js'
 
 export type WatchKind = 'rename' | 'change'
 export type NoticeListener = (path: string, kind: WatchKind) => void
@@ -108,9 +111,15 @@ export function watchersExist (): boolean {
   return local.size > 0 || remoteWatching()
 }
 
-export function announce (path: string, kind: WatchKind): void {
+/** `gone` says the change took `path` away (a removal, the source of a rename); the root's index follows either way. */
+export function announce (path: string, kind: WatchKind, gone = false): void {
   if (path.startsWith(`${PICKED_ROOT}/`)) return // fs.watch refuses a picked path, so nobody can be told of a change to one
   const normalized = normalizeNoticePath(path)
+  if (SHIM_FOLDERS.has(normalized.split('/')[0] ?? '')) return // the shim's own files are nobody's to watch
+  if (gone) {
+    forgetRoot(normalized)
+    forgetKinds(normalized)
+  } else markRoot(normalized)
   dispatch(normalized, kind)
   const opened = open()
   // Another context needs the notice only if it watches, and a context hears of one by its count.
@@ -119,6 +128,7 @@ export function announce (path: string, kind: WatchKind): void {
 
 /** A write that created its file reads 'rename' then 'change', as inotify's create and modify do; a rewrite is 'change' alone. `existed` is unknown-true when nobody watched at the time. */
 export function announceWrite (path: string, existed: boolean): void {
+  if (!path.startsWith(`${PICKED_ROOT}/`)) rememberKind(path, 'file')
   if (!existed) announce(path, 'rename')
   announce(path, 'change')
 }

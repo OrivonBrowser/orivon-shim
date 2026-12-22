@@ -64,7 +64,7 @@ SEC1, SPKI, JWK), read by the structure of the bytes as OpenSSL's decoders do, s
 `DEK-Info` PEM) for AES-CBC and 3DES-CBC. [`crypto-asn1.ts`](crypto-asn1.ts) is the small DER and PEM codec and
 [`crypto-curves.ts`](crypto-curves.ts) the `bigint` curve arithmetic that derives a public key from a private one;
 neither depends on `asn1.js` or `elliptic`, which `crypto-browserify` carries (`crypto-ecdh.ts` below is the one file of this package that imports `elliptic`).
-[`crypto-key-args.ts`](crypto-key-args.ts) turns a `KeyObject` in the key position of `createSign`, `createVerify`,
+[`crypto-key-args.ts`](crypto-key-args.ts) turns a `KeyObject` in the key position of
 `publicEncrypt`, `publicDecrypt`, `privateEncrypt`, `privateDecrypt`, `createCipheriv`, `createDecipheriv` and
 `createHmac` into the PEM or bytes `crypto-browserify` reads. What the page cannot do is refused by name: DSA, DH and other curves are key
 types this build has no arithmetic for. A `CryptoKey` of `crypto.webcrypto.subtle` passes to and from a `KeyObject`
@@ -103,7 +103,13 @@ name SHAKE, MD4, MDC2 and Whirlpool. A failure OpenSSL reports is a `JobFailure`
 ([`crypto-sign-failure.ts`](crypto-sign-failure.ts)): thrown with its `code` when the call returns its result, and handed to the callback without one
 when there is a callback, as Node's jobs do; the callback runs after the call has returned, on the page's own thread. RSA PKCS#1 v1.5 and Ed25519
 signatures are Node's bytes; an ECDSA nonce and a PSS salt are drawn from the platform's random source, so those signatures differ from one call to the next.
-`createSign` and `createVerify` stay `crypto-browserify`'s, with the limits [`../support.json`](../support.json) states.
+`createSign` and `createVerify` ([`crypto-signature.ts`](crypto-signature.ts)) feed a running digest and hand it to the
+same arithmetic, so the data is never held whole.
+
+**ChaCha20, ChaCha20-Poly1305, AES-CCM, AES-OCB and AES key wrap are this package's own ciphers** ([`crypto-ciphers.ts`](crypto-ciphers.ts):
+the names, Node's argument checks and errors and the `Transform`; [`crypto-cipher-engines.ts`](crypto-cipher-engines.ts): the
+modes, over `@noble/ciphers`). Each engine gives and fails as OpenSSL's does: CCM takes its message in one `update` and checks
+the tag there, OCB gives whole blocks, a key wrap wraps each `update` by itself. Every other cipher name stays `crypto-browserify`'s.
 
 **`Certificate`, `encapsulate` and `decapsulate` are Node's calls over the keys' arithmetic.** [`crypto-certificate.ts`](crypto-certificate.ts)
 reads a SPKAC as OpenSSL's `NETSCAPE_SPKI_b64_decode` does (its base64 reader, then the `SEQUENCE` of key, challenge, signature algorithm and
@@ -558,9 +564,7 @@ Node are the ones the `console` rows of [`../support.json`](../support.json) sta
 event is written for `count` and `time`. [`console.ts`](console.ts) sets `Console` on the page's console when it loads.
 [`timers-promises.ts`](timers-promises.ts) is `lib/timers/promises.js` over the page's timer functions, which it reads from
 `globalThis` at call time so a wrapper installed on `setTimeout`, `setInterval` or `setImmediate` after load still sees every
-call; [`abort-error.ts`](abort-error.ts) is Node's `AbortError`. Its differences from Node are the two its rows state: an earlier
-listener of the signal's `abort` event that calls `stopImmediatePropagation()` stops the abort, because a script cannot register
-the listener as Node does, and `ref: false` unrefs a handle that holds nothing open on a page. `setInterval` is an async
+call; [`abort-error.ts`](abort-error.ts) is Node's `AbortError`. Its difference from Node is the one its rows state: `ref: false` unrefs a handle that holds nothing open on a page. `setInterval` is an async
 generator, which gives Node's queueing and its count of missed ticks without code of its own. The tests run Node's own `Console`
 and `timers/promises` beside the shim (`tests/console-class.test.ts`, `tests/timers-promises.test.ts`) and compare output, errors
 and call order.
@@ -625,11 +629,12 @@ queue, watermarks, close events and `signal`), `addAbortListener` ([`events-abor
 `EventEmitterAsyncResource` ([`events-async-resource.ts`](events-async-resource.ts), built on first read over the shim's
 `AsyncResource`), and the statics the emitter reads as it runs: `errorMonitor`, the `captureRejections` accessor on the
 function (Node's, over the prototype's `kCapture`), `captureRejectionSymbol` and `usingDomains`. The argument errors are
-Node's, from [`events-validate.ts`](events-validate.ts). Three things a page cannot do, and what is done instead: a
+Node's, from [`events-validate.ts`](events-validate.ts). The `abort` listeners of `addAbortListener`, of `on`'s and `once`'s
+`signal`, of `util.aborted` and of `timers/promises` run even when an earlier listener calls `stopImmediatePropagation()`,
+as Node's do ([`events-resist.ts`](events-resist.ts): the method is wrapped once, when the first such listener is added).
+Two things a page cannot do, and what is done instead: a
 platform `EventTarget` keeps its listeners out of reach, so `getEventListeners` answers `[]` for one and `setMaxListeners`
-keeps the count under Node's own symbol without ever warning; the listener of `addAbortListener`, of `on`'s `signal`
-and of `once`'s `signal` (on any emitter) is an ordinary `abort` listener, and `once`'s on an `EventTarget` an ordinary event listener,
-which an earlier listener's `stopImmediatePropagation()` can stop, and a `once` so stopped never settles; and
+keeps the count under Node's own symbol without ever warning; and
 `EventEmitterAsyncResource` has the shim's async ids. [`tests/events-statics.test.ts`](tests/events-statics.test.ts) runs
 each beside `node:events`.
 **`zlib`'s classes are Node's, over the libraries Node is built with.** [`zlib-base.ts`](zlib-base.ts) is Node's

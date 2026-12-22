@@ -19,14 +19,17 @@ import { mkdtempDisposable } from './disposable.js'
 import { watchPromise } from './watch.js'
 import {
   doAccess, doAppendFile, doMkdir, doReaddir, doReadFile, doReadlink, doRealpath, doRename, doRm, doRmdir, doStat,
-  doSymlink, doUnlink, doUtimes, doWriteFile,
+  doSymlink, doUnlink, doUtimes,
   type MkdirOptions, type ReaddirOptions, type ReadFileOptions, type RmdirOptions, type RmOptions, type WriteFileOptions
 } from './core.js'
+import { readdirRecursivePromise, wantsRecursive } from './readdir-recursive.js'
 import { statsFor, wantsBigInt, type NodeBigIntStats, type NodeDirent, type NodeStats, type StatOptions } from './stats.js'
 import { FS_CONSTANTS } from './constants.js'
+import { prepareWriteFile, writeFilePrepared } from './write-file.js'
 import { encodingOf } from '../encoding.js'
 import { pathText, type PathLike } from './paths.js'
 import { checkedTimes } from './timestamp.js'
+import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 import { refuseShim } from '../errors.js'
 import { Buffer } from 'buffer'
@@ -39,8 +42,8 @@ async function readFile (path: PathLike | NodeFileHandle, options?: ReadFileOpti
   return await doReadFile(path, given.encoding, { flag: given.flag === '' ? 'r' : given.flag, signal: given.signal })
 }
 
-async function writeFile (path: PathLike, data: unknown, options?: WriteFileOptions | string): Promise<void> {
-  await doWriteFile(path, data, options)
+async function writeFile (path: PathLike | NodeFileHandle, data: unknown, options?: WriteFileOptions | string): Promise<void> {
+  await writeFilePrepared(path, data, prepareWriteFile(path, data, options, true))
 }
 
 async function appendFile (path: PathLike | NodeFileHandle, data: unknown, options?: WriteFileOptions | string | null): Promise<void> {
@@ -73,6 +76,7 @@ async function readdir (path: PathLike, options: ReaddirOptions & { withFileType
 async function readdir (path: PathLike, options: ReaddirOptions & { encoding: 'buffer' }): Promise<readonly Uint8Array[]>
 async function readdir (path: PathLike, options?: ReaddirOptions | string | null): Promise<readonly string[]>
 async function readdir (path: PathLike, options?: ReaddirOptions | string | null): Promise<ReadonlyArray<string | Uint8Array | NodeDirent>> {
+  if (wantsRecursive(options, false)) return await readdirRecursivePromise(path, options)
   return await doReaddir(path, options)
 }
 
@@ -231,7 +235,7 @@ const promises = refusingProxy({
   utimes,
   watch: watchPromise,
   writeFile
-}, otherFsPromisesMember)
+}, otherFsPromisesMember, REFUSED_NAMES['fs/promises'] ?? [])
 
 // The `fs/promises` module target (module-map.ts) is this file itself: the
 // same object as fs.promises, as default export and as named members.

@@ -94,6 +94,7 @@ function imports (): WebAssembly.Imports {
   }
 }
 
+/** The module's bytes: the generated file's base64 text, decoded and inflated. */
 function moduleBytes (): Uint8Array<ArrayBuffer> {
   const text = atob(LLHTTP_ENGINE_DEFLATED_BASE64)
   const deflated = new Uint8Array(text.length)

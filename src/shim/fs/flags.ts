@@ -9,7 +9,7 @@
 // inside the root transparently and denies one that would leave it, a file open never blocks, no file here is a
 // terminal, and no access time is kept apart from the modification time. O_SYNC and O_DSYNC are carried to the handle,
 // which syncs after every write, and O_DIRECTORY makes the open fail ENOTDIR on anything that is not a folder
-// (handle.ts). O_DIRECT is refused: it asks for aligned, unbuffered I/O that no call here can promise.
+// (handle.ts). O_DIRECT is EINVAL from the open: it asks for aligned, unbuffered I/O that no call here can promise.
 
 import { FS_CONSTANTS as C } from './constants.js'
 import { fsError } from './paths.js'
@@ -36,6 +36,8 @@ export interface OpenRequest {
   readonly synchronous: boolean
   /** O_DIRECTORY: the open fails ENOTDIR unless the path is a folder. */
   readonly directory: boolean
+  /** O_DIRECT: the open fails EINVAL (handle.ts words it with the path). */
+  readonly direct?: true
 }
 
 export function openRequest (flags: string | number | null | undefined): OpenRequest {
@@ -46,7 +48,7 @@ export function openRequest (flags: string | number | null | undefined): OpenReq
   }
   if (typeof flags !== 'number') throw invalidValue('flags', flags)
   if (!Number.isInteger(flags) || flags < 0) refuse('flags must be a non-negative integer')
-  if ((flags & C.O_DIRECT) !== 0) refuse('O_DIRECT is not supported: no call here can promise aligned, unbuffered I/O')
+  if ((flags & C.O_DIRECT) !== 0) return { ...openRequest(flags & ~C.O_DIRECT), direct: true }
   const syncBits = flags & C.O_SYNC
   if (syncBits !== 0 && syncBits !== C.O_DSYNC && syncBits !== C.O_SYNC) refuse(`flag bits ${syncBits} are not supported`)
   if ((flags & ~KNOWN_BITS) !== 0) refuse(`flag bits ${flags & ~KNOWN_BITS} are not supported`)

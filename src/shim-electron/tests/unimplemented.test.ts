@@ -14,18 +14,18 @@ describe('notConsidered', () => {
 
 describe('refusingProxy', () => {
   it('serves every property already on the wrapped object unchanged', () => {
-    const wrapped = refusingProxy({ known: () => 'ok' }, (prop) => notConsidered(prop))
+    const wrapped = refusingProxy({ known: () => 'ok' }, (prop) => notConsidered(prop), [])
     expect(wrapped.known()).toBe('ok')
   })
 
   it('does not throw reading a property not on the wrapped object -- A169: only calling it does', () => {
-    const wrapped = refusingProxy({}, (prop) => notConsidered(`x.${prop}`)) as Record<string, unknown>
+    const wrapped = refusingProxy({}, (prop) => notConsidered(`x.${prop}`), ['missing']) as Record<string, unknown>
     expect(() => wrapped.missing).not.toThrow()
     expect('missing' in wrapped).toBe(false)
   })
 
   it('throws the classified error, not a bare TypeError, when a property not on the wrapped object is called', () => {
-    const wrapped = refusingProxy({}, (prop) => notConsidered(`x.${prop}`)) as unknown as Record<string, () => unknown>
+    const wrapped = refusingProxy({}, (prop) => notConsidered(`x.${prop}`), ['missing']) as unknown as Record<string, () => unknown>
     expect(() => wrapped.missing!()).toThrow(ElectronShimError)
     try {
       wrapped.missing!()
@@ -36,7 +36,7 @@ describe('refusingProxy', () => {
   })
 
   it('reads as a plain CommonJS module: no __esModule marker and no then, so a compiled default import takes the module itself', () => {
-    const wrapped = refusingProxy({ request: () => 'ok' }, (prop) => notConsidered(`x.${prop}`)) as Record<string, unknown>
+    const wrapped = refusingProxy({ request: () => 'ok' }, (prop) => notConsidered(`x.${prop}`), ['missing']) as Record<string, unknown>
     expect(wrapped['__esModule']).toBeUndefined()
     expect(wrapped['then']).toBeUndefined()
     // TypeScript's esModuleInterop helper: `mod && mod.__esModule ? mod : { default: mod }`.
@@ -44,8 +44,14 @@ describe('refusingProxy', () => {
     expect((interop(wrapped).default['request'] as () => string)()).toBe('ok')
   })
 
+  it('reads undefined for a name that is neither on the object nor refused', () => {
+    const wrapped = refusingProxy({}, (prop) => notConsidered(`x.${prop}`), ['missing']) as Record<string, unknown>
+    expect(wrapped['_private']).toBeUndefined()
+    expect(Object.keys(wrapped)).toEqual([])
+  })
+
   it('lets a symbol property fall through instead of throwing', () => {
-    const wrapped = refusingProxy({}, () => notConsidered('x')) as Record<symbol, unknown>
+    const wrapped = refusingProxy({}, () => notConsidered('x'), ['missing']) as Record<symbol, unknown>
     expect(wrapped[Symbol.iterator]).toBeUndefined()
   })
 
@@ -55,7 +61,7 @@ describe('refusingProxy', () => {
   // plain TypeError rather than any ElectronShimError, so a passing test
   // cannot be satisfied by classify secretly still routing through refuse().
   it('throws exactly what classify returns, not an ElectronShimError manufactured from it', () => {
-    const wrapped = refusingProxy({}, (prop) => new TypeError(`unrelated: ${prop}`)) as unknown as Record<string, () => unknown>
+    const wrapped = refusingProxy({}, (prop) => new TypeError(`unrelated: ${prop}`), ['missing']) as unknown as Record<string, () => unknown>
     expect(() => wrapped.missing!()).toThrow(TypeError)
     try {
       wrapped.missing!()

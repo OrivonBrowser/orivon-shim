@@ -10,8 +10,8 @@
 // answered locally: stat/access succeed, `mkdir -p` is a no-op, open('r')
 // gives a directory fd whose fsync succeeds (@seald-io/nedb fsyncs its
 // parent directory, '.', after every crash-safe rename), and a read or write
-// of it as a file is EISDIR. readdir is the one it cannot answer: listing
-// the root needs the broker, which refuses it. README.md's Design notes has
+// of it as a file is EISDIR. readdir is answered from the shim's own index of
+// the root's names (root-index.ts, root-list.ts). README.md's Design notes has
 // the detail.
 
 import { normalize } from 'path/posix'
@@ -32,11 +32,6 @@ export function rootStat (): FileStat { return ROOT_STAT }
 
 /** readFile/writeFile/appendFile/readFileSync on the root: a directory is not a file, as in Node. */
 export function rootIsDirectoryError (syscall: string): never { throw fsError('EISDIR', 'illegal operation on a directory', syscall) }
-
-/** The one root call with no local answer: listing it needs the broker, which refuses the root. `syscall` is the call that asked (`scandir` for `readdir`, `opendir`). */
-export function rootReaddirError (syscall = 'scandir'): never {
-  throw fsError('EACCES', "permission denied (orivon.fs cannot list the app's root directory itself; list a folder inside it)", syscall)
-}
 
 /** rm/rmdir/unlink/rename of the root: it is where the app's files live, and nothing may remove or move it. */
 export function rootNotRemovableError (syscall: string): never {

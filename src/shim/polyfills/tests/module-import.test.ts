@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { importInShim, importSides } from '../../tests/support/import-sides.js'
+import { importFromBundle } from '../module-import.js'
 
 const { compare } = importSides()
 
@@ -204,5 +205,56 @@ describe('what stays the engine\'s', () => {
 
   it('tries the engine for a path or a bare name that is none of the app\'s files, and reports Node\'s error when it fails too', async () => {
     for (const specifier of ['/assets/x.js', 'from-an-import-map']) await expect(importInShim(specifier)).rejects.toMatchObject({ code: 'ERR_MODULE_NOT_FOUND' })
+  })
+})
+
+describe('a scheme the loader does not serve', () => {
+  it('is left to the engine\'s own import(), from the bundle', async () => {
+    const asked: string[] = []
+    const native = async (specifier: string): Promise<unknown> => { asked.push(specifier); return { default: 'the engine' } }
+    for (const specifier of ['ipfs://bafy/x.js', 'web3://name.eth/x.js']) await expect(importFromBundle(native, specifier)).resolves.toEqual({ default: 'the engine' })
+    expect(asked).toEqual(['ipfs://bafy/x.js', 'web3://name.eth/x.js'])
+  })
+})
+
+describe('an import() on its way', () => {
+  it('holds a forked child until its refusal has been heard', async () => {
+    const held = Symbol.for('orivon.worker.fork-liveness')
+    let refs = 0
+    ;(globalThis as Record<symbol, unknown>)[held] = { ref: () => { refs += 1 }, unref: () => { refs -= 1 } }
+    try {
+      let refuse!: (error: Error) => void
+      const loading = importFromBundle(async () => await new Promise((_resolve, reject) => { refuse = reject }), './nothing.js')
+      const refused = expect(loading).rejects.toThrow('not there')
+      expect(refs).toBe(1)
+      refuse(new Error('not there'))
+      await refused
+      expect(refs).toBe(1)
+      await new Promise((resolve) => { setTimeout(resolve, 5) })
+      expect(refs).toBe(0)
+    } finally {
+      delete (globalThis as Record<symbol, unknown>)[held]
+    }
+  })
+})
+
+describe('register with a module already registered, and with a port', () => {
+  it('runs initialize of the one instance again, and gives it data the engine cannot transfer', async () => {
+    await compare({
+      files: { 'twice.mjs': 'let runs = 0\nexport async function initialize (data) { runs += 1; data.port.postMessage(runs) }' },
+      body: `const { MessageChannel } = await imp('node:worker_threads')
+        const seen = []
+        const ports = []
+        for (let i = 0; i < 2; i++) {
+          const { port1, port2 } = new MessageChannel()
+          ports.push(port1)
+          port1.on('message', (run) => { seen.push(run) })
+          register(at('twice.mjs'), { data: { port: port2 }, transferList: [port2] })
+        }
+        await imp('node:os')
+        while (seen.length < 2) await new Promise((resolve) => setTimeout(resolve, 5))
+        for (const port of ports) port.close()
+        return seen.sort()`
+    })
   })
 })

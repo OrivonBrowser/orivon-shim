@@ -18,4 +18,4 @@
 // READMEs) forbids this direction -- src/shim-electron/'s list forbids the
 // reverse (importing src/shim/ back), which this does not do.
 
-export { refusingProxy } from '../shim-electron/unimplemented.js'
+export { refusingProxy, type RefusedNames } from '../shim-electron/unimplemented.js'

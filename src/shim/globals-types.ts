@@ -306,6 +306,7 @@ export interface ShimProcess extends ProcessControlMembers, ProcessIdentityMembe
   readonly uptime: () => number
   readonly memoryUsage: (() => Record<'rss' | 'heapTotal' | 'heapUsed' | 'external' | 'arrayBuffers', number>) & { rss: () => number }
   readonly umask: (mask?: number) => number
+  readonly execve: (execPath: string, args?: readonly string[], env?: Readonly<Record<string, string>>) => never
   /** Emits 'exit' once, as Node does, then `reallyExit`: on a page that throws, as an app tab cannot end its own process. */
   readonly exit: (code?: number) => never
 }

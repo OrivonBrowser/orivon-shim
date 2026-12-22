@@ -1,7 +1,7 @@
-// `events.addAbortListener`. The listener is a plain `abort` listener of the platform's AbortSignal: Node adds it with
-// an internal option that keeps it from `stopImmediatePropagation()` of an earlier listener, and the platform has no
-// such option.
+// `events.addAbortListener`. The listener is one that an earlier listener's `stopImmediatePropagation()` does not stop
+// (events-resist.ts), as Node's is.
 
+import { addResistingListener } from './events-resist.js'
 import { invalidArgType, validateAbortSignal, validateFunction } from './events-validate.js'
 
 /** `Symbol.dispose` where the realm has it, else a symbol nothing looks for. */
@@ -19,8 +19,7 @@ export function addAbortListener (signal: AbortSignal | undefined, listener: () 
   if (signal.aborted) {
     queueMicrotask(() => { listener() })
   } else {
-    signal.addEventListener('abort', listener, { once: true })
-    removeEventListener = () => { signal.removeEventListener('abort', listener) }
+    removeEventListener = addResistingListener(signal, 'abort', listener)
   }
   return {
     __proto__: null,

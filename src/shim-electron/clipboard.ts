@@ -3,6 +3,7 @@
 // through `navigator.clipboard`, and can read nothing at all without a
 // grant. See README.md's Design notes for what `readText` answers and why.
 
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
 export interface ElectronClipboard {
@@ -49,5 +50,5 @@ export function createClipboard (deps: ClipboardDeps): ElectronClipboard {
       return pasted
     }
   }
-  return refusingProxy(known, (prop) => notConsidered(`clipboard.${prop}`))
+  return refusingProxy(known, (prop) => notConsidered(`clipboard.${prop}`), REFUSED_MEMBERS.clipboard ?? [])
 }

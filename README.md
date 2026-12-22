@@ -192,10 +192,10 @@ test run) or its command, then review the diff; never edit it by hand:
 
 | Switch or command | Rewrites |
 |---|---|
-| `ORIVON_WRITE_PLUGIN_JS=1` | `src/shim/bundler/index.js` and `index.d.ts`, the package's entry, from `esbuild-plugin.ts`, `plugin-options.ts` and `load-env.ts` |
+| `ORIVON_WRITE_PLUGIN_JS=1` | `src/shim/bundler/index.js` and `index.d.ts`, the package's entry, from `esbuild-plugin.ts` and the files it imports from its folder |
 | `ORIVON_WRITE_ALIAS_TABLE=1` | `src/shim/bundler/alias-table.generated.json`, from `module-map.ts` |
 | `ORIVON_WRITE_SHARED_NAMES=1` | `src/shim/bundler/shared-names.generated.json`, the names an `import` of a shared module is given, from the modules' own exports and `node-builtin-exports.generated.json` |
-| `ORIVON_WRITE_SHIM_REFUSALS=1` | each `generated/` folder's refusal stand-ins |
+| `ORIVON_WRITE_SHIM_REFUSALS=1` | each `generated/` folder's refusal stand-ins; with `src/shim/tests/refused-names.test.ts`, the names each refusing proxy answers (`src/shim/refused-names.generated.ts`, `src/shim-electron/generated/refused-members.ts`) |
 | `ORIVON_WRITE_NODE_BUILTIN_EXPORTS=1` | `src/shim/node-builtin-exports.generated.json` |
 | `ORIVON_WRITE_PROCESS_IDENTITY=1` | `src/shim/process-identity.generated.json`, what Node says of its own build (`process.release`, `versions`, `config`, `features`, `moduleLoadList`, the flags of `allowedNodeEnvironmentFlags`), recorded from the Node that runs the test |
 | `ORIVON_WRITE_ZSTD_ENGINE=1` | `src/shim/zstd/engine-wasm.generated.ts` and `LICENSE.zstd` beside it: the zstd library compiled to WebAssembly by `scripts/build-zstd-engine.ts` (`WASI_SDK_PATH` names a wasi-sdk) |
