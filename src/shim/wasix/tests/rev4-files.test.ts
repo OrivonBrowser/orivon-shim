@@ -335,7 +335,8 @@ describe('what the calls on an open file report', () => {
     })
     const { call, view, start } = callWith(fs, (vfs) => vfs.openDirectory('/d'))
     await start()
-    expect(await fileDescriptorCalls['fd_readdir']?.(call, 3, 1024, 4096, 0n, 0)).toBe(0)
+    const readdir = fileDescriptorCalls['fd_readdir'] as unknown as (...args: unknown[]) => Promise<number>
+    expect(await readdir(call, 3, 1024, 4096, 0n, 0)).toBe(0)
     const names = new TextDecoder().decode(new Uint8Array(view.buffer, 1024, view.getUint32(0, true)))
     expect(names).toContain('out')
   })
