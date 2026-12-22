@@ -97,3 +97,12 @@ describe('loadAcorn', () => {
     expect(loadAcorn().parse('a', { ecmaVersion: 'latest' }).body).toHaveLength(1)
   })
 })
+
+describe('afterPrologue over a long run of comments', () => {
+  it('reads them once', () => {
+    const comments = `//${'*///'.repeat(6_250)}\n${'/**/'.repeat(6_250)}`
+    const started = Date.now()
+    expect(afterPrologue(`${comments}x`, 'y;')).toBe(`${comments}y;x`)
+    expect(Date.now() - started).toBeLessThan(1000)
+  })
+})

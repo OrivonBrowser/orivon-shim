@@ -24,7 +24,7 @@ export interface SourceStep {
 const SOURCE_LOADERS: Readonly<Record<string, Loader>> = { '.js': 'js', '.cjs': 'js', '.mjs': 'js', '.jsx': 'jsx', '.ts': 'ts', '.cts': 'ts', '.mts': 'ts', '.tsx': 'tsx' }
 
 /** A hashbang, then comments and blank space, then a `'use strict'` directive: what code added on a file's first statement must come after for the directive to stay one. */
-const PROLOGUE = /^(?:#![^\n]*\n)?(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:(['"])use strict\1;?)?/
+const PROLOGUE = /^(?:#![^\n]*\n)?(?:\s|\/\/[^\n]*\n|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/)*(?:(['"])use strict\1;?)?/
 
 /** `source` with `code` placed after its prologue, on the line the module's code starts on, so no line of the file moves. */
 export function afterPrologue (source: string, code: string): string {

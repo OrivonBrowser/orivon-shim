@@ -151,11 +151,14 @@ export function parseModule (source: string): Program {
   return Parser.parse(source, { ...OPTIONS, sourceType: 'module' })
 }
 
+// A block comment is spelled so that it ends at its first close: a lazy one can also span the next comment, and a run of
+// comments before a mismatch then takes exponential time.
+
 /** `export default` as far as the keyword `default`, whatever space and comments lie between. */
-const EXPORT_DEFAULT = /^export(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*default/
+export const EXPORT_DEFAULT = /^export(?:\s|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/|\/\/[^\n]*\n)*default/
 
 /** A function declaration as far as the `(` of its parameters: a comment between may hold one too. */
-const PARAMETERS = /(?:async|function|\*|\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*(?=\()/y
+export const PARAMETERS = /(?:async|function|\*|\s|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/|\/\/[^\n]*\n)*(?=\()/y
 
 /** The module rewritten. Throws acorn's `SyntaxError` for a text that is not an ES module. */
 export function transformModule (source: string): TransformedModule {

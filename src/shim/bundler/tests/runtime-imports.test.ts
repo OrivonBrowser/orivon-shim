@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { orivonShimPlugin } from '../esbuild-plugin.js'
-import { runtimeImportStep } from '../runtime-imports.js'
+import { OPENING, runtimeImportStep } from '../runtime-imports.js'
 
 const step = runtimeImportStep({ resolve: async (name: string) => ({ errors: name === './missing' ? [{}] : [], external: false }), initialOptions: {}, esbuild } as never, () => false)
 
@@ -209,5 +209,14 @@ module.exports = Promise.all([load('./dep.mjs'), lazy(), indirect('./dep.mjs'), 
   it('keeps the lines of a template that holds one', async () => {
     const source = "const f = new Function(`\n  return import('./x')\n`)\nthrow 1"
     expect((await rewritten(source)).split('\n')).toHaveLength(source.split('\n').length)
+  })
+})
+
+describe('a long run of comments between import and what is not its arguments', () => {
+  it('is read once', () => {
+    const started = Date.now()
+    OPENING.lastIndex = 0
+    expect(OPENING.exec(`import${'/**/'.repeat(12_500)}x`)).toBeNull()
+    expect(Date.now() - started).toBeLessThan(1000)
   })
 })

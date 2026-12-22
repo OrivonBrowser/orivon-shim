@@ -83,7 +83,7 @@ function argument (source: string, mask: string, from: number): string {
 
 /** What `expression` of a constant in `source` is, where it names one. */
 function constant (source: string, mask: string, name: string): string | undefined {
-  const found = new RegExp(`\\b(?:const|let|var)\\s+${name.replace(/\$/g, '\\$')}\\s*(?::[^=\\n]*)?=\\s*`).exec(mask)
+  const found = new RegExp(`\\b(?:const|let|var)\\s+${name.replace(/[\\$]/g, '\\$&')}\\s*(?::[^=\\n]*)?=\\s*`).exec(mask)
   if (found === null) return undefined
   const from = found.index + found[0].length
   const end = source.indexOf('\n', from)
