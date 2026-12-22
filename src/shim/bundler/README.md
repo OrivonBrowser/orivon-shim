@@ -164,6 +164,8 @@ for (const { kind, name, file, line } of standIns) console.warn(`${file}:${line}
 | `dirname` | `'main-folder'`, `'source-folder'` | `__dirname` and `__filename` stay the free names esbuild leaves |
 | `appRoot` | a folder | the build's working folder; read only with `dirname: 'source-folder'` |
 | `standIns` | an array the plugin fills | a package's unmapped builtin fails the build |
+| `builds` | `'node'`, `'browser'` | `'node'` under `role: 'main'` and `'process'`, `'browser'` otherwise |
+| `forks`, `children` | a list of files or `false`; an array the plugin fills | every `fork` the build can read is bundled |
 
 **`modules: 'shared'`: the bundle holds no builtin and no `electron`.** Every row of the table, and
 `@electron/remote/main`, resolves to a stub whose whole body is
