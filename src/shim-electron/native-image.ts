@@ -216,6 +216,8 @@ export class NativeImage {
   }
 
   setTemplateImage (_option: boolean): void {}
+  /** macOS only: Linux has the name, which throws. */
+  getNativeHandle (): never { throw new Error('Not implemented') }
   isTemplateImage (): boolean { return false }
 }
 
@@ -228,6 +230,8 @@ export interface NativeImageModule {
   createFromNamedImage: (name: string, options?: unknown) => NativeImage
   /** Windows and macOS only: Linux has none. */
   createThumbnailFromPath: undefined
+  /** macOS only: elsewhere an empty image. */
+  createMenuSymbol: (name: string) => NativeImage
 }
 
 const imageOf = (pixels: Pixels | null, scale: unknown = 1): NativeImage => new NativeImage(pixels === null ? [] : [{ ...pixels, scale: positive(scale, 1) }])
@@ -263,6 +267,7 @@ export function createNativeImage (deps: NativeImageDeps): NativeImageModule {
     },
     // Linux has no named system images: Electron answers an empty one.
     createFromNamedImage: () => new NativeImage(),
-    createThumbnailFromPath: undefined
+    createThumbnailFromPath: undefined,
+    createMenuSymbol: () => new NativeImage()
   }
 }

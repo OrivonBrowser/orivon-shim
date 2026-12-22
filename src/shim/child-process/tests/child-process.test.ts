@@ -108,6 +108,15 @@ describe.skipIf(!hasJspi)('spawn', () => {
     expect(child.kill()).toBe(false)
   })
 
+  // execa waits for 'spawn' and 'exit' both: a time limit shorter than the start of the child left it waiting forever.
+  it('tells of the spawn before the exit of a child killed before it ran anything, as Node does', async () => {
+    const child = spawn('/bin/echo')
+    const order = events(child)
+    expect(child.kill()).toBe(true)
+    child.stdout?.resume()
+    expect(await order).toEqual(['spawn', 'exit null SIGTERM', 'close null SIGTERM'])
+  })
+
   it('answers kill(0) with whether the child runs, and emits exit only after kill() returns, as Node does', async () => {
     const child = spawn('/bin/echo')
     await new Promise((resolve) => child.once('spawn', resolve))
@@ -132,8 +141,8 @@ describe.skipIf(!hasJspi)('spawn', () => {
       const order = events(child)
       await new Promise((resolve) => child.once('spawn', resolve))
       const pid = child.pid as number
-      // A child takes a number after its parent's own.
-      expect(pid).toBeGreaterThan(page.pid)
+      // A child takes a number after that of the realm that starts it, which is not `page` here.
+      expect(pid).toBeGreaterThan(process.pid)
       expect(page.kill(pid, 0)).toBe(true)
       expect(page._kill(pid, 0)).toBe(0)
       expect(page.kill(pid, 'SIGKILL')).toBe(true)

@@ -6,6 +6,8 @@
 
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
+import { elementFrameId, frameToken, ownFrames } from './frame-ids.js'
+import { collectCallStack } from './js-call-stack.js'
 import type { IpcMainLike, RealmGlobal } from './seams.js'
 
 /** What a main frame asks of its `webContents`. */
@@ -19,6 +21,10 @@ export interface FrameOwner {
   readonly ipc: () => IpcMainLike
   readonly execute: (code: string) => Promise<unknown>
   readonly reload: () => void
+  /** `copyVideoFrameAt` or `saveVideoFrameAs` of the `webContents`, at a point of `document` where one is given. */
+  readonly videoFrame: (member: 'copyVideoFrameAt' | 'saveVideoFrameAs', x: number, y: number, document?: Document) => void
+  /** A PDF of the page, or of `frame` of it (`contents-pictures.ts`). */
+  readonly print: (options: unknown, frame?: () => RealmGlobal | undefined) => Promise<unknown>
 }
 
 export interface WebFrameMain {
@@ -42,10 +48,14 @@ export interface WebFrameMain {
   reload: () => boolean
   send: (channel: string, ...args: unknown[]) => void
   postMessage: (channel: string, message: unknown, transfer?: readonly unknown[]) => void
+  copyVideoFrameAt: (x: number, y: number) => void
+  saveVideoFrameAs: (x: number, y: number) => void
+  printToPDF: (options?: unknown) => Promise<unknown>
+  collectJavaScriptCallStack: () => Promise<string>
 }
 
 /** The elements of a page's frames that are the app's own, not the shim's hidden windows and views. */
-export const OWN_FRAMES = 'iframe:not([data-orivon-electron-window]):not([data-orivon-electron-view]), frame'
+export const OWN_FRAMES = 'iframe:not([data-orivon-electron-window]):not([data-orivon-electron-view]):not([data-orivon-electron-guest]):not([data-orivon-electron-print]), frame'
 
 interface FrameElement {
   readonly contentWindow?: (RealmGlobal & { readonly name?: string }) | null
@@ -74,7 +84,7 @@ function realmOf (element: FrameElement): RealmGlobal | undefined {
 
 export function createMainFrame (owner: FrameOwner): WebFrameMain {
   const children = new WeakMap<object, WebFrameMain>()
-  let made = 0
+  ownFrames(owner)
 
   const childFrames = (of: WebFrameMain, realm: RealmGlobal | undefined): WebFrameMain[] => elementsIn(realm).map((element) => {
     let frame = children.get(element)
@@ -88,7 +98,7 @@ export function createMainFrame (owner: FrameOwner): WebFrameMain {
   const subtree = (frame: WebFrameMain): WebFrameMain[] => [frame, ...frame.frames.flatMap(subtree)]
 
   const child = (element: FrameElement, parent: WebFrameMain): WebFrameMain => {
-    const id = owner.id * 1000 + ++made
+    const id = elementFrameId(owner, element)
     const ipc = Object.assign(new EventEmitter(), { handle: () => {}, handleOnce: () => {}, removeHandler: () => {} }) as unknown as IpcMainLike
     const realm = (): RealmGlobal | undefined => realmOf(element)
     const url = (): string => realm()?.location?.href ?? String(element.src ?? '')
@@ -101,7 +111,7 @@ export function createMainFrame (owner: FrameOwner): WebFrameMain {
       processId: owner.id,
       osProcessId: owner.id,
       frameTreeNodeId: id,
-      frameToken: `orivon-frame-${String(id)}`,
+      frameToken: frameToken(id),
       get visibilityState () { return realm()?.document?.visibilityState ?? 'hidden' },
       get detached () { return gone() },
       parent,
@@ -121,7 +131,12 @@ export function createMainFrame (owner: FrameOwner): WebFrameMain {
         return location !== undefined
       },
       send: () => {},
-      postMessage: () => {}
+      postMessage: () => {},
+      // The point is in the frame's own viewport; a frame of another origin has no document to read.
+      copyVideoFrameAt: (x, y) => { const document = realm()?.document; if (document !== undefined) owner.videoFrame('copyVideoFrameAt', x, y, document) },
+      saveVideoFrameAs: (x, y) => { const document = realm()?.document; if (document !== undefined) owner.videoFrame('saveVideoFrameAs', x, y, document) },
+      collectJavaScriptCallStack: async () => await collectCallStack(realm(), gone),
+      printToPDF: async (options) => await owner.print(options, realm),
     }
     return frame
   }
@@ -134,7 +149,7 @@ export function createMainFrame (owner: FrameOwner): WebFrameMain {
     processId: owner.id,
     osProcessId: owner.id,
     frameTreeNodeId: owner.id,
-    frameToken: `orivon-frame-${String(owner.id)}`,
+    frameToken: frameToken(owner.id),
     get visibilityState () { return owner.page()?.document?.visibilityState ?? 'hidden' },
     detached: false,
     parent: null,
@@ -146,7 +161,11 @@ export function createMainFrame (owner: FrameOwner): WebFrameMain {
     executeJavaScript: async (code) => await owner.execute(String(code)),
     reload: () => { owner.reload(); return true },
     send: (channel, ...args) => { owner.send(channel, ...args) },
-    postMessage: (channel, message, transfer) => { owner.postMessage(channel, message, transfer) }
+    postMessage: (channel, message, transfer) => { owner.postMessage(channel, message, transfer) },
+    copyVideoFrameAt: (x, y) => { owner.videoFrame('copyVideoFrameAt', x, y) },
+    saveVideoFrameAs: (x, y) => { owner.videoFrame('saveVideoFrameAs', x, y) },
+    collectJavaScriptCallStack: async () => await collectCallStack(owner.page(), () => owner.destroyed()),
+    printToPDF: async (options) => await owner.print(options),
   }
   return main
 }

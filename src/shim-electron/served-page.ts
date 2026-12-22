@@ -18,6 +18,8 @@
 //
 // A document that is not the app's own (`answer-source.ts`) is never written so: `apart` says what the tab shows instead.
 
+import type { ResourceType } from './web-request-filter.js'
+import { guardMessages } from './apart-messages.js'
 import { loadBundle, createPageHost, freshScript } from './page-hold.js'
 import { createLinker, moduleToolkit, type Linker, type Toolkit } from './esm-link.js'
 import { sourceOf } from './answer-source.js'
@@ -60,6 +62,13 @@ const STATUS_TEXT: Readonly<Record<number, string>> = {
 }
 const RESOURCES = 'img[src], img[srcset], source[src], source[srcset], video[src], video[poster], audio[src], track[src], input[type=image][src], link[href]'
 
+/** The kind of request an element of a served document makes, as a `webRequest` filter names it. */
+function kindOf (element: Element): ResourceType {
+  const tag = element.localName
+  if (tag === 'link') return /(^|\s)stylesheet(\s|$)/i.test(element.getAttribute('rel') ?? '') ? 'stylesheet' : 'image'
+  return tag === 'video' || tag === 'audio' || tag === 'source' || tag === 'track' ? 'media' : 'image'
+}
+
 /** What Electron's `loadURL` rejects with, and what `did-fail-load` is told. */
 function loadError (url: string, error: unknown): Error {
   const name = /net::(ERR_\w+)/.exec((error as { message?: string } | null)?.message ?? '')?.[1] ?? 'ERR_UNEXPECTED'
@@ -98,7 +107,7 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
   const load = async (address: string, schemes: SchemeTable, posted?: PostedForm): Promise<ServedDocument> => {
     const url = new URL(address)
     let answer: Response
-    try { answer = await schemes.serve(new Request(address, posted)) } catch (error) { throw loadError(address, error) }
+    try { answer = await schemes.serve(new Request(address, posted), 'mainFrame') } catch (error) { throw loadError(address, error) }
     const source = sourceOf(address, answer)
     const at = new URL(answer.url === '' ? address : answer.url)
     const said = { url: at.href, status: answer.status, statusText: answer.statusText === '' ? STATUS_TEXT[answer.status] ?? '' : answer.statusText }
@@ -125,13 +134,13 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
     }
 
     /** What an address of the document names: a file of the site with the same bytes, or bytes the handler made. */
-    const resolve = async (value: string, base: URL): Promise<{ path: string } | { bytes: Uint8Array, type: string } | undefined> => {
+    const resolve = async (value: string, base: URL, type: ResourceType): Promise<{ path: string } | { bytes: Uint8Array, type: string } | undefined> => {
       let to: URL
       try { to = new URL(value, base) } catch { return undefined }
       if (!schemes.handles(to)) return undefined
       // A page apart from the app reads what it is given here, so it is given its own address's alone.
       if (!source.own && (to.protocol !== at.protocol || to.host !== at.host)) return undefined
-      const given = await schemes.serve(new Request(to.href))
+      const given = await schemes.serve(new Request(to.href), type)
       if (!given.ok) return undefined
       const bytes = new Uint8Array(await given.arrayBuffer())
       // A frame apart from the app is given the bytes: it may not read the site's files.
@@ -141,8 +150,8 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
       }
       return { bytes, type: given.headers.get('content-type') ?? typeOfPath(to.pathname) }
     }
-    const addressOf = async (value: string, base: URL): Promise<string> => {
-      const found = await resolve(value, base).catch(() => undefined)
+    const addressOf = async (value: string, base: URL, type: ResourceType = 'image'): Promise<string> => {
+      const found = await resolve(value, base, type).catch(() => undefined)
       if (found === undefined) return value
       return 'path' in found ? found.path : dataUrl(found.bytes, found.type)
     }
@@ -167,12 +176,12 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
         if (name === 'srcset') {
           const parts = await Promise.all(value.split(',').map(async (part) => {
             const [one = '', ...rest] = part.trim().split(/\s+/)
-            return [await addressOf(one, base), ...rest].join(' ')
+            return [await addressOf(one, base, kindOf(element)), ...rest].join(' ')
           }))
           element.setAttribute(name, parts.join(', '))
           continue
         }
-        const found = await resolve(value, base).catch(() => undefined)
+        const found = await resolve(value, base, name === 'poster' ? 'image' : kindOf(element)).catch(() => undefined)
         if (found === undefined) continue
         if ('path' in found) element.setAttribute(name, found.path)
         else if (tag === 'link' && /(^|\s)stylesheet(\s|$)/i.test(element.getAttribute('rel') ?? '')) {
@@ -193,7 +202,7 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
       const view = frame as unknown as { eval: (code: string) => unknown }
       const toolkit = moduleToolkit((frame as unknown as RealmGlobal)[RUNTIME_GLOBAL]?.runtime?.require('module'))
       const native = (address: string): Promise<Record<string, unknown>> =>
-        (view.eval('(function (address) { return import(address) })') as (address: string) => Promise<Record<string, unknown>>)(address)
+        (view.eval('(function (address) { return import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ address) })') as (address: string) => Promise<Record<string, unknown>>)(address)
       const made = toolkit === undefined ? undefined : {
         toolkit,
         linker: createLinker(toolkit, {
@@ -202,11 +211,11 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
           outside: async (url) => {
             const to = new URL(url)
             if (!schemes.handles(to)) return await native(url)
-            const found = await resolve(url, to).catch(() => undefined)
+            const found = await resolve(url, to, 'script').catch(() => undefined)
             return found !== undefined && 'path' in found ? await native(found.path) : undefined
           },
           read: async (url) => {
-            const given = await schemes.serve(new Request(url))
+            const given = await schemes.serve(new Request(url), 'script')
             return given.ok ? await given.text() : undefined
           }
         })
@@ -262,7 +271,7 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
           await insert()
           return
         }
-        const found = await resolve(src, base)
+        const found = await resolve(src, base, 'script')
         if (found === undefined) {
           fire('error')
         } else if ('path' in found) {
@@ -282,9 +291,9 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
     const own = (to: URL): boolean => to.origin === site && !to.pathname.startsWith('/orivon') && !(excluded !== '/' && to.pathname.startsWith(excluded))
     const mapped: SchemeTable = {
       handles: (to) => own(to) || schemes.handles(to),
-      serve: async (request) => {
+      serve: async (request, type, trip) => {
         const to = new URL(request.url)
-        return await schemes.serve(own(to) ? new Request(toApp(to.href), request) : request)
+        return await schemes.serve(own(to) ? new Request(toApp(to.href), request) : request, type, trip)
       },
       onFirst: schemes.onFirst
     }
@@ -293,6 +302,7 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
       const frame = element.contentWindow as unknown as PageWindow & Record<PropertyKey, unknown>
       const document = frame.document as Document
       document.open()
+      guardMessages(frame)
       frame.history?.replaceState(null, '', toSite(at))
       const NativeXhr = (frame as unknown as SchemeRealm).XMLHttpRequest
       openToSchemes(frame as unknown as SchemeRealm, mapped, {
@@ -308,7 +318,7 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
           return asked.status !== 200
         },
         find: async (to) => {
-          const found = await resolve(toApp(to.href), at)
+          const found = await resolve(toApp(to.href), at, 'script')
           if (found === undefined) return undefined
           return 'path' in found ? { path: site + found.path } : { text: new TextDecoder().decode(found.bytes) }
         }

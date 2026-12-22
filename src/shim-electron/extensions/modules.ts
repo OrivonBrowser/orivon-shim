@@ -22,7 +22,7 @@ export function extensionLinker (env: ExtensionEnv, loaded: Loaded, evaluate: (c
     ...(refuse === undefined ? {} : { refuse }),
     outside: (url) => url.startsWith(loaded.extension.url)
       ? undefined
-      : (evaluate('(function (address) { return import(address) })') as (address: string) => Promise<Record<string, unknown>>)(url)
+      : (evaluate('(function (address) { return import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ address) })') as (address: string) => Promise<Record<string, unknown>>)(url)
   })
 }
 

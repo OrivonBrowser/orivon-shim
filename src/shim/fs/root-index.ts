@@ -7,9 +7,9 @@
 // write it again when they next make it. Where the synchronous channel is there and there is no document (a Worker, which
 // may never return to its event loop) the mark is written before the call returns; a page writes it behind the call.
 
-import { getOrivon } from '../orivon-global.js'
-import { fsQueue, retryLimited } from '../limit-retry.js'
-import { ROOT_INDEX_DIR, SHIM_FOLDERS } from './shim-folders.js'
+import { retryLimited, storeQueue } from '../limit-retry.js'
+import { storeFs } from './link-store.js'
+import { isShimFolder, ROOT_INDEX_DIR } from './shim-folders.js'
 import { trySyncFs } from './sync-orivon.js'
 
 const CHANNEL_NAME = 'orivon.fs.root'
@@ -27,7 +27,7 @@ export function knownRootNames (): readonly string[] { return [...known] }
 function firstName (confined: string): { readonly name: string, readonly whole: boolean } | undefined {
   const parts = confined.split('/').filter((part) => part !== '' && part !== '.')
   const name = parts[0]
-  if (name === undefined || name === '..' || confined.startsWith('/') || SHIM_FOLDERS.has(name)) return undefined
+  if (name === undefined || name === '..' || confined.startsWith('/') || isShimFolder(name)) return undefined
   return { name, whole: parts.length === 1 }
 }
 
@@ -50,7 +50,7 @@ function queue (run: () => Promise<void>): void {
   pending = pending.then(run).catch(() => {})
 }
 
-const asked = async (run: () => Promise<unknown>): Promise<unknown> => await fsQueue(async () => await retryLimited(run))
+const asked = async (run: () => Promise<unknown>): Promise<unknown> => await storeQueue(async () => await retryLimited(run))
 
 const markPath = (name: string): string => `${ROOT_INDEX_DIR}/${name}`
 
@@ -73,7 +73,7 @@ export function markRoot (confined: string): void {
   }
   queue(async () => {
     try {
-      const fs = getOrivon().fs
+      const fs = storeFs()
       await asked(async () => { await fs.mkdir(ROOT_INDEX_DIR, { recursive: true }) })
       await asked(async () => { await fs.writeFile(markPath(name), EMPTY) })
     } catch {
@@ -93,7 +93,7 @@ export function dropRootName (name: string): void {
     // Not there, or refused: asked again behind the call.
   }
   queue(async () => {
-    try { await asked(async () => { await getOrivon().fs.rm(markPath(name)) }) } catch { /* never marked */ }
+    try { await asked(async () => { await storeFs().rm(markPath(name)) }) } catch { /* never marked */ }
   })
 }
 

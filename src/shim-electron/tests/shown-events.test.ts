@@ -14,7 +14,7 @@ const DONE = 'https://app.example/callback?code=1'
 /** A `<webview>` element as much as a shown page reads it. */
 function shown (): { element: EventTarget, page: ReturnType<typeof openShownPage>, say: (type: string, detail?: object) => void, at: { url: string } } {
   const at = { url: AUTH }
-  const element = Object.assign(new EventTarget(), { setAttribute: () => {}, getURL: () => at.url, getTitle: () => '' })
+  const element = Object.assign(new EventTarget(), { setAttribute: () => {}, getURL: () => at.url, getTitle: () => '', loadURL: async () => {} })
   const tab = { document: { createElement: () => element, documentElement: { appendChild: () => {} } } } as unknown as RealmGlobal
   const page = openShownPage(tab, AUTH, () => {})
   return { element, page, at, say: (type, detail = {}) => { element.dispatchEvent(Object.assign(new Event(type), detail)) } }

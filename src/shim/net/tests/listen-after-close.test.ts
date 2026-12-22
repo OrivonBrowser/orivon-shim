@@ -268,7 +268,8 @@ describe('dgram: bind, close, bind on one port', () => {
     await vi.waitFor(() => expect(seen).toContain('u2 message ping'))
 
     expect(seen).toEqual(['u1 close', 'u1 close-callback', 'u2 listening', 'u2 bind-callback', 'u2 message ping'])
-    expect(broker.log).toEqual(['udp bind 6881', 'udp bound 6881', 'udp close 6881', 'udp released 6881', 'udp bind 6881', 'udp bound 6881'])
+    // The address is looked up before the bind, as in Node, so the first never reached the broker.
+    expect(broker.log).toEqual(['udp bind 6881', 'udp bound 6881'])
   })
 
   it('ends with the second socket bound when the first was bound and its handle is still closing', async () => {

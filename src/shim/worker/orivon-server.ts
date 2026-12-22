@@ -411,7 +411,10 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
     else if ('abandon' in request) abandoning.get(request.abandon)?.abort()
     else if ('syncBuffer' in request) replies = channelOf(request.syncBuffer)
     else if ('syncMore' in request) replies?.more()
-    else void call(request)
+    // A thread's file is opened through the page's blocking `fs` where the page may wait on the thread: a file opened
+    // the other way needs the event loop for every later write and close, which a waiting page holds (`thread-stream`
+    // ends its thread from the program's `exit`, and waits for the file to close).
+    else if (!(queue !== undefined && 'path' in request && request.path[0] === 'fs' && request.path[1] === 'open' && answerNow(request))) void call(request)
   }
 
   // ---- while the page waits (page-wait.ts) ----------------------------

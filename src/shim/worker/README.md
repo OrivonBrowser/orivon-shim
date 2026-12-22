@@ -1,7 +1,7 @@
 # `src/shim/worker/`: children in Web Workers
 
 **What lives here.** What a child needs to run in a Web Worker: the Worker's runtime
-(`runtime.ts`, with `runtime-spawn.ts` for a WASI program or a WASI 0.2 component,
+(`runtime.ts`, with `runtime-spawn.ts` for a WASI program, a WASIX program or a WASI 0.2 component,
 `runtime-fork.ts` for an app module, and `runtime-thread.ts` for one run as a `worker_threads`
 thread, sharing `runtime-fork.ts`'s `setupChildProcess` for the Node process a child gets), the
 thread hub that numbers and registers the threads of one process (`thread-hub.ts`), the
@@ -45,7 +45,7 @@ thread started by a thread. A wait with no time limit throws where no thread cou
 A `notify` that changes no value is not seen.
 
 **What it depends on.** [`../../contracts/`](../../contracts/) (types), [`../wasi/`](../wasi/),
-[`../wasi-p2/`](../wasi-p2/), [`../child-process/program.ts`](../child-process/program.ts) (for
+[`../wasi-p2/`](../wasi-p2/), [`../wasix/`](../wasix/), [`../child-process/program.ts`](../child-process/program.ts) (for
 `host.ts`'s own spawn loading), `../globals.ts`, `../virtual-root.ts`, `../untransferable.ts` (`node-port.ts`'s refusal of a marked object in a transfer list), and the `buffer` and
 `stream` polyfills. Loading a program reaches a bare `import ... from 'path'`
 (`../fs/paths.ts`, `../wasi/fds.ts`), which `host.ts` bundles into a real preload script, not
@@ -143,7 +143,9 @@ fetch, `orivon.*` call or open handle is pending, it emits
 the unwrapped `setTimeout` that `trackScope` returns.
 
 **What holds a forked child or a thread** is one count, its `Liveness`, published under `FORK_LIVENESS_SYMBOL`.
-It takes a reference for a pending timer, immediate or `fetch`; an `orivon.*` call in flight; a socket or server until
+It takes a reference for a pending timer, immediate or `fetch`; a pending read of a body `fetch` answered
+(its reader, iteration, `pipeTo`, and what `tee` or `pipeThrough` make of it), never a body nobody reads; a WebCrypto
+call, a WebAssembly compile or a body read by `text()` and the like; an `orivon.*` call in flight; a socket or server until
 it closes or is unref'd (`../net/handle-ref.ts`, an open file holding nothing, as in Node); a referenced message port
 or `BroadcastChannel`; a `Worker`; the IPC channel while something listens on it; standard input while it is read; a
 watcher; and a `ChildProcess` (`../child-process/child-hold.ts`). The child ends two turns after the count reaches
@@ -366,6 +368,7 @@ cross-origin isolated app a child's input is a ring in shared memory (`stdin-pip
   parent's stream answers false while the child is behind. The host's children get no such backpressure.
 - **Several readers, one position:** `process.stdin` (`stdin-stream.ts`) takes from the ring only when it is read, and
   synchronous reads take what the stream already holds first. A child given `stdin: 'inherit'`, and every thread, gets
-  the same buffer as its descriptor 0 and takes from the same position.
+  the same buffer as its descriptor 0 and takes from the same position. A WASI program reads it through `PipeReader`, a
+  WASIX one through `wasix-input.ts`, which takes nothing ahead of the program.
 - **Without shared memory** input crosses as `stdin` and `stdin-end` messages, and a synchronous read with nothing
   arrived is `EAGAIN`.

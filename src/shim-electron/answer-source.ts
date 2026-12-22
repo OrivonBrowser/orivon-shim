@@ -55,3 +55,23 @@ const INERT = /^(image\/(?!svg)|video\/|audio\/|font\/|application\/pdf\s*(;|$))
 
 /** Whether `type` is of content that can be no document with an origin to use. An answer of no type is read by its bytes, so it is not. */
 export const inertType = (type: string | null): boolean => type !== null && INERT.test(type.trim())
+
+/** A type that is the browser's to read as what the element asked for, and shows as text or saves where it is opened. */
+const PLAIN = /^(text\/(css|plain|(java|ecma)script)|application\/((java|ecma)script|json|octet-stream|wasm))$/
+
+/**
+ * What an element is given of an answer that is not the app's own: never a document at an address of the app's origin,
+ * whoever then opens that address. A document (`frame`, and a drawing, which is one) goes as `data:`, whose origin is
+ * nobody's; anything else as a `Blob` of a type that is no document, for the caller to make a `blob:` of.
+ */
+export async function givenApart (answer: Response, frame: boolean): Promise<string | Blob> {
+  const type = (answer.headers.get('content-type') ?? '').trim()
+  const kind = type.replace(/\s*;.*$/s, '').toLowerCase()
+  const bytes = new Uint8Array(await answer.arrayBuffer())
+  if (inertType(type) || (!frame && kind !== 'image/svg+xml')) return new Blob([bytes], { type: inertType(type) || PLAIN.test(kind) ? type : 'application/octet-stream' })
+  // With no type a browser reads the bytes: a document begins with a tag.
+  const read = /^[\w.+-]+\/[\w.+-]+$/.test(kind) ? type : /^(\xef\xbb\xbf)?\s*</.test(String.fromCharCode(...bytes.subarray(0, 64))) ? 'text/html' : 'text/plain'
+  let text = ''
+  for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000))
+  return `data:${read.replace(/[^\w.+\-/;= ]/g, '')};base64,${btoa(text)}`
+}

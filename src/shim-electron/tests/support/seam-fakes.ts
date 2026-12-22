@@ -181,6 +181,7 @@ export const fakeIpcBus: CreateIpcBus = (env) => {
           opened = true
           for (const deliver of queued.splice(0)) deliver()
         },
+        relay: () => {},
         reset: () => {
           ipcRenderer.removeAllListeners()
           opened = false

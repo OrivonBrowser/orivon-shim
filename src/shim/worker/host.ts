@@ -101,7 +101,15 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
       port.close()
       return
     }
-    base = { type: 'spawn', program, args: start.args, env: start.env, preopens: start.preopens }
+    base = {
+      type: 'spawn',
+      program,
+      args: start.args,
+      env: start.env,
+      preopens: start.preopens,
+      ...(start.pid === undefined ? {} : { pid: start.pid }),
+      ...(start.terminal === undefined ? {} : { terminal: start.terminal })
+    }
   } else {
     // A forked module must be on the host's own origin -- the page already
     // refuses this before ever reaching here (fork.ts's own moduleUrl()), but
@@ -150,10 +158,13 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
   const ackOutput = (stream: StreamName): void => { worker.postMessage({ type: 'ack', stream }) }
 
   worker.onmessage = (event: MessageEvent<FromWorker>) => {
-    const terminal = event.data.type === 'exit' || event.data.type === 'crash'
+    // A child that left children running is served until it says they are gone.
+    const { type } = event.data
+    const terminal = (type === 'exit' && event.data.orphans !== true) || type === 'crash' || type === 'gone'
     if (terminal) disposeOnce()
     if (orphaned) {
       if (event.data.type === 'output') ackOutput(event.data.stream)
+      if (event.data.type === 'pipe' && event.data.data !== undefined) worker.postMessage({ type: 'pipe-ack', fd: event.data.fd, bytes: event.data.data.length })
       // Nobody reads this port any more, but it must still be freed --
       // shim finding 16: an orphaned child that never gets here otherwise
       // leaks its port pair for as long as the page's own connection lives.

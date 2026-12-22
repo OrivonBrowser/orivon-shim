@@ -8,6 +8,8 @@
 // What other files add to `electron` (`session`, `webFrame`) is read off the realm's `electron` module, which the
 // env answers, at each use: a part imports no other file's exports.
 
+import { refuseDestroyed } from './destroyed.js'
+import type { BundleRef } from './boot-contract.js'
 import { documentStarting } from './document-starting.js'
 import { cookieAccess } from './session-cookies.js'
 import { runEditCommand, type EditCommand } from './edit-commands.js'
@@ -21,10 +23,14 @@ import { createDebugger, type ElectronDebugger } from './web-contents-debugger.j
 import { createPageAudio, type PageAudio } from './page-audio.js'
 import type { CreateWindowModel, EventName, IpcMainLike, IpcSide, Listener, RealmGlobal, WebContentsLike } from './seams.js'
 import { unimplementedMember } from './unimplemented.js'
+import { keepBrowserOpen, OWN_TARGETS, type PageOpens } from './window-open.js'
 import { APP_ADDRESS, createPageLoad, fileAddress, type LoadFileOptions, type PageLoad, type PageSeat, type PageWindow } from './window-load.js'
 
 /** What the window model's factory is given. */
-export type WindowEnv = Parameters<CreateWindowModel>[0]
+export type WindowEnv = Parameters<CreateWindowModel>[0] & {
+  /** Makes a window of the app for a page of its own that a page opens (`window-open.ts`); `undefined` for any other address. */
+  readonly openPage?: PageOpens['open']
+}
 
 type OpenHandler = Parameters<WebContentsLike['setWindowOpenHandler']>[0]
 /** What the handler is asked about, without the page that asks: `watchOpens` adds that as `referrer`. */
@@ -32,6 +38,7 @@ type OpenRequest = Parameters<OpenHandler>[0]
 
 interface State {
   readonly env: WindowEnv
+  readonly contents: WebContents
   readonly seat: PageSeat
   readonly side: IpcSide
   readonly load: PageLoad
@@ -56,6 +63,10 @@ interface State {
   readonly leave: () => void
   /** `debugger`, made at the first read. */
   debug: ReturnType<typeof createDebugger> | undefined
+  /** What the page of a `<webview>` runs before its scripts, in the place of the window's preload. */
+  preloads: readonly BundleRef[] | undefined
+  /** `true`: the page's scripts have nothing of Node and no `orivon`. */
+  bare?: boolean | undefined
   /** The session the window's `webPreferences` names: `session` itself, or the `partition` it names; neither for the default one. */
   chosen: SessionChoice
 }
@@ -106,8 +117,6 @@ function throughWebFrame<T> (state: State, use: (webFrame: WebFrameLike) => T): 
   }
 }
 
-/** The targets with which `window.open` replaces the page it is called in, and asks for no window. */
-const OWN_TARGETS = new Set(['_self', '_top', '_parent'])
 /** The features with which `window.open` asks for a window of its own, where a browser would otherwise open a tab. */
 const POPUP_FEATURE = /(^|,)\s*(popup|width|height|left|top|innerwidth|innerheight|screenx|screeny)\s*(=|,|$)/i
 
@@ -122,36 +131,44 @@ interface ClickLike {
 /**
  * Puts the windows the page asks for to the handler main set: a `window.open` that names no target of the page's
  * own, and a click on a link whose target is `_blank` that the page's own listeners let through. `deny` opens
- * nothing (`window.open` answers `null`, the click is cancelled). `allow` leaves the window to the browser, which
- * opens a tab or refuses a popup by its own rule: there is no `BrowserWindow` to make for it. With no handler, and
- * for a window the handler itself opens while it is being asked (`shell.openExternal(url)`, then `deny`), the
- * browser is asked directly. Installed once per realm, on the first handler.
+ * nothing (`window.open` answers `null`, the click is cancelled). `allow`, as no handler does, opens a page of the
+ * app's own in a `BrowserWindow` (`window-open.ts`) and leaves any other address to the browser, which opens a tab or
+ * refuses a popup by its own rule. For a window the handler itself opens while it is being asked
+ * (`shell.openExternal(url)`, then `deny`), the browser is asked directly. Installed once per realm: as the page
+ * starts where the app has a boot, else on the first handler.
  */
 function watchOpens (state: State): void {
   const page = state.seat.realm() as PageWindow | undefined
-  if (state.opener === undefined || page === undefined || state.watched === page) return
+  if ((state.opener === undefined && state.env.openPage === undefined) || page === undefined || state.watched === page) return
   state.watched = page
   let asking = false
-  const allowed = (request: OpenRequest): boolean => {
+  /** What becomes of a window asked for: `null` is denied, `undefined` is the browser's, and `view` is the `window` of one the app made. */
+  const decide = (request: OpenRequest): { readonly view: object | null } | null | undefined => {
+    if (asking) return undefined
     const handler = state.opener
-    if (handler === undefined || asking) return true
-    asking = true
-    try {
-      const details = { ...request, referrer: { url: state.url(), policy: 'strict-origin-when-cross-origin' } }
-      const action = (handler(details) as { action?: unknown } | null | undefined)?.action
-      if (action === 'allow' || action === 'deny') return action === 'allow'
-      console.error("webContents.setWindowOpenHandler: the handler must answer an object whose 'action' is 'allow' or 'deny'. The window was denied.")
-      return false
-    } catch (error) {
-      state.env.report(error)
-      return false
-    } finally {
-      asking = false
+    const referrer = { url: state.url(), policy: 'strict-origin-when-cross-origin' }
+    let answer: { action?: unknown } | null | undefined
+    if (handler !== undefined) {
+      asking = true
+      try {
+        answer = handler({ ...request, referrer } as OpenRequest) as typeof answer
+        if (answer?.action !== 'allow') {
+          if (answer?.action !== 'deny') console.error("webContents.setWindowOpenHandler: the handler must answer an object whose 'action' is 'allow' or 'deny'. The window was denied.")
+          return null
+        }
+      } catch (error) {
+        state.env.report(error)
+        return null
+      } finally {
+        asking = false
+      }
     }
+    return state.env.openPage?.(state.contents, page, { ...request, referrer, answer: answer as object | undefined })
   }
 
   const own = page.open
   if (typeof own === 'function') {
+    keepBrowserOpen(page, own)
     // A plain assignment: the page may replace it, as it may the browser's own.
     page.open = function (...args: unknown[]): unknown {
       const [url, target, features] = args
@@ -168,7 +185,8 @@ function watchOpens (state: State): void {
         features: asked,
         disposition: POPUP_FEATURE.test(asked) ? 'new-window' : 'foreground-tab'
       }
-      return allowed(request) ? own.apply(page, args) : null
+      const decided = decide(request)
+      return decided === null ? null : decided === undefined ? own.apply(page, args) : decided.view
     }
   }
 
@@ -178,12 +196,18 @@ function watchOpens (state: State): void {
     const from = (event.composedPath?.()[0] ?? event.target) as { closest?: (selector: string) => { href?: unknown, target?: unknown } | null } | null
     const link = from?.closest?.('a[href], area[href]')
     if (link === null || link === undefined || String(link.target).toLowerCase() !== '_blank') return
-    if (!allowed({ url: String(link.href), frameName: '', features: '', disposition: 'foreground-tab' })) event.preventDefault()
+    if (decide({ url: String(link.href), frameName: '', features: '', disposition: 'foreground-tab' }) !== undefined) event.preventDefault()
   })
 }
 
 /** A session's member for a download one of its pages asks for (`session.ts`). */
 const DOWNLOAD_FOR = Symbol.for('orivon.electron.sessionDownloadFor')
+/** A `webContents`'s member that hears of a listener that came or went (`contents-pictures.ts`). */
+const PAINT_HEARD = Symbol.for('orivon.electron.paintHeard')
+/** A `webContents`'s member that makes a PDF of its page, or of a frame of it (`contents-pictures.ts`). */
+const PRINT_PDF = Symbol.for('orivon.electron.printPdf')
+/** A session's member for the bundles of its preload scripts (`session.ts`). */
+const PRELOADS = Symbol.for('orivon.electron.sessionPreloads')
 
 export class WebContents extends EventEmitter implements WebContentsLike {
   /** 1 for the tab's, counting up. */
@@ -209,7 +233,9 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       postMessage: (channel, message, transfer) => { this.postMessage(channel, message, transfer) },
       ipc: () => this.ipc,
       execute: async (code) => await this.executeJavaScript(code),
-      reload: () => { this.reload() }
+      reload: () => { this.reload() },
+      videoFrame: (member, x, y, document) => { (this as unknown as Record<typeof member, (x: number, y: number, document?: Document) => void>)[member](x, y, document) },
+      print: async (options, frame) => await (this as unknown as { [PRINT_PDF]: (...args: unknown[]) => Promise<unknown> })[PRINT_PDF](options, frame)
     })
     // The page of a later window is in another realm, which the bus asks for each time a message crosses.
     const side = env.ipc.join(this, () => seat.foreign ? seat.realm() : env.global)
@@ -223,6 +249,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     const leave = (): void => { opened = false; side.reset() }
     const state: State = {
       env,
+      contents: this,
       leave,
       seat,
       side,
@@ -230,7 +257,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       history: createPageHistory(() => seat.realm()),
       audio: createPageAudio(() => seat.realm()),
       events: undefined,
-      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open, leave, starting: () => { state.debug?.newDocument(); documentStarting(env.app, this) }, before: () => cookieAccess((this.session as { cookies?: unknown } | undefined)?.cookies)?.loading(), ready: () => { state.events?.loaded() } }),
+      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open, leave, starting: () => { state.debug?.newDocument(); watchOpens(state); documentStarting(env.app, this) }, before: () => cookieAccess((this.session as { cookies?: unknown } | undefined)?.cookies)?.loading(), ready: () => { state.events?.loaded() }, preloads: () => [...(this.session as { [PRELOADS]?: () => readonly BundleRef[] } | undefined)?.[PRELOADS]?.() ?? [], ...state.preloads ?? []], windowPreload: () => state.preloads === undefined, bare: () => state.bare === true }),
       styles: new Map(),
       opener: undefined,
       watched: undefined,
@@ -239,6 +266,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       noSession: undefined,
       destroyed: false,
       debug: undefined,
+      preloads: undefined,
       chosen: {}
     }
     this[STATE] = state
@@ -315,7 +343,6 @@ export class WebContents extends EventEmitter implements WebContentsLike {
    * reads `baseURLForDataURL` of the options (`view-frame.ts`); no other option is read.
    */
   loadURL (url: string, options?: unknown): Promise<void> {
-    if (this[STATE].destroyed) return Promise.reject(destroyedError('webContents.loadURL'))
     return this[STATE].load.load(String(url), options)
   }
 
@@ -324,14 +351,12 @@ export class WebContents extends EventEmitter implements WebContentsLike {
    * The app path is what `app.getAppPath()` answers, so the address agrees with one the app builds from it itself.
    */
   loadFile (path: string, options?: unknown): Promise<void> {
-    const { env, load, destroyed } = this[STATE]
-    if (destroyed) return Promise.reject(destroyedError('webContents.loadFile'))
+    const { env, load } = this[STATE]
     return load.load(fileAddress(env.app.app.getAppPath(), String(path), (options ?? {}) as LoadFileOptions))
   }
 
   /** A download of `url` in the window's session, as a click on a download link of the page makes one. */
   downloadURL (url: string, options?: { readonly headers?: Record<string, string> }): void {
-    if (this[STATE].destroyed) throw destroyedError('webContents.downloadURL')
     const session = this.session as { [DOWNLOAD_FOR]?: (url: string, contents: WebContents, options?: object) => void }
     session[DOWNLOAD_FOR]?.(String(url), this, options)
   }
@@ -342,7 +367,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   /** As `isLoading`: the page is one frame, the main one. */
   isLoadingMainFrame (): boolean { return this.isLoading() }
 
-  /** `true` once a view's `webContents` was closed. Every other page lives as long as the tab does. */
+  /** `true` once a view's `webContents` was closed, or a window's window destroyed. */
   isDestroyed (): boolean { return this[STATE].destroyed }
 
   /**
@@ -353,15 +378,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   close (_options?: unknown): void {
     const state = this[STATE]
     if (state.seat.close === undefined || state.destroyed) return
-    state.destroyed = true
-    state.events?.stop()
-    state.seat.close()
-    try {
-      state.debug?.closed()
-      this.emit('destroyed')
-    } catch (error) {
-      state.env.report(error)
-    }
+    destroyContents(this)
   }
 
   /** The page's DevTools protocol, as far as a page in a tab carries it out (`web-contents-debugger.ts`). */
@@ -379,7 +396,6 @@ export class WebContents extends EventEmitter implements WebContentsLike {
    */
   async executeJavaScript (code: string, _userGesture?: boolean): Promise<unknown> {
     const { env, seat, load } = this[STATE]
-    if (this[STATE].destroyed) throw destroyedError('webContents.executeJavaScript')
     await new Promise<void>((resolve) => { env.task(resolve) })
     // After a load that failed with no page there, no load is coming to wait for.
     const stuck = (): boolean => load.failed && !load.loading && seat.host()?.held !== false
@@ -510,12 +526,25 @@ function edit (contents: WebContents, command: EditCommand): void { runEditComma
 function heard<T extends WebContents> (contents: T): T {
   // The emitter may be called before the constructor has made the state.
   contents[STATE]?.events?.sync()
+  ;(contents as { [PAINT_HEARD]?: () => void })[PAINT_HEARD]?.()
   return contents
 }
 
-/** What a closed view's `webContents` refuses with. */
-function destroyedError (api: string): Error {
-  return refuse(api, 'invalid-usage', 'this webContents was closed: its page is gone. A view that needs a page again is made anew.')
+/** `contents` goes, with its view or its window: its page's frame where it has one of its own, then `destroyed`. */
+export function destroyContents (contents: WebContents): void {
+  const state = contents[STATE]
+  if (state.destroyed) return
+  state.destroyed = true
+  state.events?.stop()
+  state.seat.close?.()
+  try {
+    state.debug?.closed()
+    // `close()` again stays a call that does nothing.
+    refuseDestroyed(contents, ['close'])
+    contents.emit('destroyed')
+  } catch (error) {
+    state.env.report(error)
+  }
 }
 
 /** Ends the document of `contents`'s page, as a crash does; `false` for the tab's own page, which only loses its messages. */
@@ -531,6 +560,9 @@ export function dropDocument (contents: WebContents): boolean {
 export function chooseSession (contents: WebContents, preferences: SessionChoice | null | undefined): void {
   contents[STATE].chosen = { session: preferences?.session, partition: preferences?.partition }
 }
+
+/** Has the page of `contents` run `bundles` before its scripts, and not the preload of the app's windows: a `<webview>`'s guest. A `bare` one's scripts have nothing of Node and no `orivon`. */
+export function choosePreloads (contents: WebContents, bundles: readonly BundleRef[], bare: boolean): void { Object.assign(contents[STATE], { preloads: bundles, bare }) }
 
 /** A `webContents`'s end of the IPC bus: its `ipcRenderer` is what the code of its page gets. */
 export function sideOf (contents: WebContents): IpcSide { return contents[STATE].side }

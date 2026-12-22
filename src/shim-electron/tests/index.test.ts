@@ -93,19 +93,15 @@ describe('the electron module entry point', () => {
     expect(mod.remote).toBe(mod.default)
   })
 
-  it('BrowserWindow is the window model\'s: the first one constructed is the tab, and a second has no page to show', async () => {
+  it('BrowserWindow is the window model\'s: the first one constructed is the tab, and a second shows no page the app does not list', async () => {
     vi.stubGlobal('orivon', fakeOrivon())
     const mod = await import('../index.js')
     const window = new mod.BrowserWindow({ show: false })
     expect(mod.BrowserWindow.getAllWindows()).toEqual([window])
     expect(mod.webContents.getAllWebContents()).toEqual([window.webContents])
-    expect(() => new mod.BrowserWindow()).toThrow(mod.ElectronShimError)
-    try {
-      // eslint-disable-next-line no-new
-      new mod.BrowserWindow({ title: 'second' })
-    } catch (error) {
-      expect((error as { reason?: string }).reason).toBe('desktop-shell')
-    }
+    const second = new mod.BrowserWindow({ title: 'second' })
+    await expect(second.loadFile('other.html')).rejects.toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell' })
+    second.destroy()
   })
 
   it('Menu and Tray are built when reached through the composed module', async () => {
@@ -147,14 +143,15 @@ describe('powerSaveBlocker and ipcRenderer.sendSync', () => {
 })
 
 describe('clipboard and shell', () => {
-  it('are built, not whole-module refusals: writeText, openExternal and openPath exist, and the rest of clipboard refuses by name', async () => {
+  it('are built, not whole-module refusals: writeText, openExternal and openPath exist, and a name Electron does not have is undefined', async () => {
     vi.stubGlobal('orivon', fakeOrivon())
     const mod = await import('../index.js')
     await expect(mod.clipboard.readText()).resolves.toBe('')
     await expect(mod.clipboard.writeText('x')).resolves.toBeUndefined()
     await expect(mod.shell.openExternal('not a url')).rejects.toThrow(mod.ElectronShimError)
     await expect(mod.shell.openPath('/orivon/app/none')).resolves.toBe('Failed to open path')
-    expect(() => (mod.clipboard as unknown as Record<string, () => void>).writeBookmark!()).toThrow(mod.ElectronShimError)
+    // Electron 44 has no `writeBookmark` (`scripts/data/electron-members.json`): the name reads `undefined`, as there.
+    expect((mod.clipboard as unknown as Record<string, unknown>).writeBookmark).toBeUndefined()
   })
 })
 

@@ -46,7 +46,12 @@ export function renameOpenFiles (from: string, to: string): void {
 
 let nextDescriptor = 4
 
-export function takeDescriptor (): number { return nextDescriptor++ }
+/** A file the program opens never takes a number a pipe past stderr holds (../child-process/extra-pipe.ts). */
+export function takeDescriptor (): number {
+  const pipes = (globalThis as unknown as Record<symbol, Map<number, unknown> | undefined>)[Symbol.for('orivon.process.pipes')]
+  while (pipes?.has(nextDescriptor) === true) nextDescriptor++
+  return nextDescriptor++
+}
 
 /**
  * What opens a file's blocking side, or `undefined` where no channel can hold a file open for a blocked thread. A page's

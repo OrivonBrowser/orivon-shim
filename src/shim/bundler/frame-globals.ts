@@ -11,9 +11,14 @@
 // crossing of the two realms (`src/shim-electron/realm-crossing.ts`), so what it answers is the frame's own: its bytes
 // and its errors are the frame's, as what one window of Electron receives is its own.
 //
+// The page of a `<webview>` that asked for no Node has none of them (`RuntimeGlobal.bare`): they are taken off the frame
+// once its preload has run. The shim's own modules there go on with the `orivon` they had, and a bundle of the app's
+// binds `process` and `Buffer` for itself.
+//
 // In the tab, in a Worker, and in a frame that already has a `process`, it does nothing.
 
 import bufferPackage from 'buffer/'
+import { setOrivon } from '../orivon-global.js'
 import { installNodeBuffer } from '../polyfills/buffer-node.js'
 import { tabOf } from '../../shim-electron/hidden-frame.js'
 import { crossingOf } from '../../shim-electron/realm-crossing.js'
@@ -33,6 +38,10 @@ export function giveFrameGlobals (frame: RealmGlobal): void {
   const own = frame.process as unknown as { env: ShimProcess['env'] }
   own.env = { ...tab.process?.env }
   if (frame.orivon === undefined && tab.orivon !== undefined) frame.orivon = crossingOf(frame, tab).here(tab.orivon) as NonNullable<RealmGlobal['orivon']>
+  frame[RUNTIME_GLOBAL].bare = () => {
+    if (frame.orivon !== undefined) setOrivon(frame.orivon)
+    for (const name of ['orivon', 'process', 'Buffer', 'global', 'setImmediate', 'clearImmediate', 'require', 'module']) Reflect.deleteProperty(frame, name)
+  }
 }
 
 giveFrameGlobals(globalThis as unknown as RealmGlobal)

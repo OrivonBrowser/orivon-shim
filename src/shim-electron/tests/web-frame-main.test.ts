@@ -16,7 +16,9 @@ function make () {
     postMessage: vi.fn(),
     ipc: () => ({}) as IpcMainLike,
     execute: vi.fn(async () => 'ran'),
-    reload: vi.fn()
+    reload: vi.fn(),
+    videoFrame: vi.fn(),
+    print: vi.fn(async (_options: unknown, frame?: () => RealmGlobal | undefined) => frame === undefined ? 'page' : frame())
   }
   const main = createMainFrame(owner)
   return { view, document: view.document as unknown as Document, owner, main }
@@ -30,6 +32,13 @@ describe('the main frame', () => {
     expect(owner.send).toHaveBeenCalledWith('a', 1)
     await expect(main.executeJavaScript('1')).resolves.toBe('ran')
     expect(main.reload()).toBe(true)
+  })
+
+  it('prints its own page, and a frame of it that frame\'s', async () => {
+    const { document, main } = make()
+    document.body.innerHTML = '<iframe></iframe><iframe data-orivon-electron-print></iframe>'
+    expect(main.frames).toHaveLength(1)
+    expect([await main.printToPDF({}), await main.frames[0]?.printToPDF({})]).toEqual(['page', document.querySelector('iframe')?.contentWindow])
   })
 
   it('has one frame object for each iframe of the page, and none for the shim\'s own', () => {

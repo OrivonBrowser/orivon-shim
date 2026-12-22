@@ -42,6 +42,11 @@ export function changeMode (identity: string, stat: { isDirectory: boolean, mtim
   setRecord(key, { ...record, mode: bits, birthtimeMs: record?.birthtimeMs ?? stat.mtimeMs, ctimeMs: Date.now() })
 }
 
+/** `access`'s R_OK, W_OK and X_OK, as Node answers a normal user that owns the file: by the owner bits of its mode. */
+export function permits (wanted: number, identity: string, directory: boolean): boolean {
+  return (wanted & ~(modeOf(identity, directory) >> 6)) === 0
+}
+
 /** The mode `stat` answers for `identity`. */
 export function modeOf (identity: string, directory: boolean): number {
   return (identity === '' ? undefined : recordOf(keyOf(identity))?.mode) ?? (directory ? FOLDER_MODE : FILE_MODE)

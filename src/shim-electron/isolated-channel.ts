@@ -6,12 +6,14 @@
 /** On the runtime script's tag in the document of an isolated frame: what its agent starts with (`AgentOptions`, as JSON). */
 export const ISOLATED_ATTRIBUTE = 'data-orivon-electron-isolated'
 
-/** The one message to the tab's window, which brings the port. */
+/** The one message to the tab's window, which brings the port: under this name it holds the `key` its agent was started with. */
 export const HELLO = 'orivon.electron.isolated'
 
 export interface AgentOptions {
-  /** Whether the document has a `<base>`, so that a link to a fragment has to be followed by hand. */
-  readonly based: boolean
+  /** What the agent says its first word with: a document the frame went to by itself does not know it, and gets no port. */
+  readonly key: string
+  /** Whether the page has a `require`, for `ipcRenderer` alone (`isolated-ipc.ts`). */
+  readonly node: boolean
 }
 
 /** A request of the page, for the tab to send. */
@@ -37,22 +39,29 @@ export type AskedAnswer = { readonly native: true } | {
   readonly body: ReadableStream<Uint8Array> | null
 }
 
+/** From the page's `ipcRenderer`, heard only of a page that was given one. `post` comes with the ports it moves; `invoke` waits for an `answer`. */
+export type FromRenderer =
+  | { readonly say: 'send' | 'post', readonly channel: string, readonly args: readonly unknown[] }
+  | { readonly say: 'invoke', readonly id: number, readonly channel: string, readonly args: readonly unknown[] }
+
 /** From the page. `ask` waits for the tab's `answer` of the same id; `stop` ends a request that is under way. */
 export type FromFrame =
   | { readonly say: 'dom' | 'painted' | 'loaded' | 'close' | 'printed' }
-  | { readonly say: 'title', readonly title: string, readonly icon: string | undefined }
+  | { readonly say: 'title', readonly title: string, readonly icon: string | undefined, readonly theme: string | undefined }
   | { readonly say: 'hash', readonly hash: string }
   | { readonly say: 'open', readonly url: string, readonly name: string, readonly features: string }
   | { readonly say: 'go', readonly url: string }
   | { readonly say: 'ask', readonly id: number, readonly script: string }
   | { readonly say: 'ask', readonly id: number, readonly request: AskedRequest }
   | { readonly say: 'stop', readonly id: number }
+  | FromRenderer
   | { readonly say: 'answer', readonly id: number, readonly value?: unknown, readonly error?: unknown }
 
-/** From the tab. */
+/** From the tab. `message` is one of `webContents.send`, or of `webContents.postMessage` with the ports it moves. */
 export type FromTab =
   | { readonly say: 'run', readonly id: number, readonly code: string }
   | { readonly say: 'style', readonly key: number, readonly css: string }
   | { readonly say: 'unstyle', readonly key: number }
   | { readonly say: 'print' | 'focus' }
+  | { readonly say: 'message', readonly channel: string, readonly args: readonly unknown[] }
   | { readonly say: 'answer', readonly id: number, readonly value?: unknown, readonly error?: unknown }

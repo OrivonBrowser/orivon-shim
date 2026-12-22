@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { createRealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { hasJspi, jspiWebAssembly } from '../../wasi/tests/support/jspi.js'
-import { KNOWN_FAILURES, type Program, programs } from '../../wasi/tests/support/testsuite.js'
+import { P2_KNOWN_FAILURES, type Program, programs } from '../../wasi/tests/support/testsuite.js'
 import { componentImports } from '../imports.js'
 import { InputStream, OutputStream } from '../io.js'
 import { runComponent } from '../run.js'
@@ -63,7 +63,7 @@ describe.skipIf(SUITE === undefined || JCO_DIR === undefined || !hasJspi)('wasi-
   beforeAll(async () => { jco = await loadJco() })
 
   for (const program of SUITE === undefined ? [] : programs(SUITE)) {
-    const test = KNOWN_FAILURES[program.name] === undefined && ADAPTER_FAILURES[program.name] === undefined ? it : it.fails
+    const test = P2_KNOWN_FAILURES[program.name] === undefined && ADAPTER_FAILURES[program.name] === undefined ? it : it.fails
     test(program.name, async () => {
       const { code, stdout } = await run(program)
       expect(code).toBe((program.spec.exit_code ?? 0) === 0 ? 0 : 1)

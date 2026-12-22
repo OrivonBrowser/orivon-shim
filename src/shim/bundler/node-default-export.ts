@@ -1,0 +1,73 @@
+// A package may give Node a CommonJS file and everything else an ES module with no default export: `rxjs`. In Node,
+// `import Rx from 'rxjs'` is then the object of all its names; esbuild, building for a page, takes the ES module and
+// fails the build. Such an import is given that module with its own namespace as the default, so the bundle still
+// holds one copy of the package, whichever way each file imports it.
+// Like the plugin, this file is erasable TypeScript that imports only `node:` modules.
+
+import { existsSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+import type { PluginBuild } from 'esbuild'
+import { maskSource } from './source-mask.ts'
+
+const NAMESPACE = 'orivon-node-default'
+const MARK = 'orivon-node-default'
+
+/** The folder's nearest package.json, as parsed. */
+function manifestAbove (file: string): { type?: string, exports?: unknown } | undefined {
+  for (let dir = dirname(file); ; dir = dirname(dir)) {
+    const manifest = join(dir, 'package.json')
+    if (existsSync(manifest)) return JSON.parse(readFileSync(manifest, 'utf8')) as { type?: string, exports?: unknown }
+    if (dirname(dir) === dir) return undefined
+  }
+}
+
+/** Whether the package the file is in has a `node` condition: its manifest may lie above one that only says `type`. */
+function hasNodeCondition (file: string): boolean {
+  for (let dir = dirname(file); ; dir = dirname(dir)) {
+    const manifest = join(dir, 'package.json')
+    if (existsSync(manifest)) {
+      const { exports } = JSON.parse(readFileSync(manifest, 'utf8')) as { exports?: unknown }
+      if (exports !== undefined) return JSON.stringify(exports).includes('"node"')
+    }
+    if (dirname(dir) === dir || /[\\/]node_modules[\\/](?:@[^\\/]+[\\/])?[^\\/]+$/.test(dir)) return false
+  }
+}
+
+function isEsm (file: string): boolean {
+  return file.endsWith('.mjs') || (file.endsWith('.js') && manifestAbove(file)?.type === 'module')
+}
+
+/**
+ * Whether the file the page's build takes is written as an ES module and exports no default. Its text is what says so:
+ * such a build often has `.js` files and no `type`, which Node would read as CommonJS.
+ */
+function isEsmWithoutDefault (file: string): boolean {
+  const mask = maskSource(readFileSync(file, 'utf8'))
+  return /^\s*export\b/m.test(mask) && !/\bexport\s+default\b|\bas\s+default\b|\bexport\s*\{[^}]*\bdefault\b(?!\s+as\b)/.test(mask)
+}
+
+/** The CommonJS file Node gives the package, where it is one. */
+function commonjsInNode (specifier: string, importer: string): boolean {
+  try {
+    const file = createRequire(importer).resolve(specifier)
+    return /\.c?js$/.test(file) && !isEsm(file)
+  } catch {
+    return false
+  }
+}
+
+export function registerNodeDefaultExport (build: PluginBuild): void {
+  build.onResolve({ filter: /^[^./]/ }, async (args) => {
+    if ((args.kind !== 'import-statement' && args.kind !== 'dynamic-import') || args.pluginData === MARK || args.importer === '' || args.path.startsWith('node:')) return undefined
+    const resolved = await build.resolve(args.path, { kind: args.kind, resolveDir: args.resolveDir, importer: args.importer, pluginData: MARK })
+    if (resolved.errors.length > 0 || resolved.external || resolved.namespace !== 'file' || !/\.m?js$/.test(resolved.path)) return undefined
+    if (!hasNodeCondition(resolved.path) || !isEsmWithoutDefault(resolved.path) || !commonjsInNode(args.path, args.importer)) return undefined
+    return { path: `${resolved.path}?default.mjs`, namespace: NAMESPACE, pluginData: resolved.path, sideEffects: resolved.sideEffects }
+  })
+  build.onLoad({ filter: /.*/, namespace: NAMESPACE }, (args) => {
+    const file = args.pluginData as string
+    const real = JSON.stringify(file)
+    return { contents: `import * as namespace from ${real}\nexport * from ${real}\nexport default namespace\n`, loader: 'js', resolveDir: dirname(file) }
+  })
+}

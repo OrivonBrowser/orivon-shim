@@ -30,7 +30,8 @@ export const MEMBERS: readonly SupportRow[] = [
     'asks for a name; what is written is saved to Downloads'),
   ...of('dialog')('different', 'showMessageBox',
     'A box the page draws over itself, with the type\'s icon, the title, message, detail, buttons, checkbox and `icon`, closed by its ' +
-    '`signal`, one at a time for each parent window. It is drawn in the tab, not in a window of the system.', 'a box drawn in the page'),
+    '`signal`, one at a time for each parent window. It is drawn in the tab, not in a window of the system: over the tab\'s page, or over the later window it was ' +
+    'given, which alone it holds.', 'a box drawn in the page'),
   ...of('dialog')('different', 'showMessageBoxSync',
     'The browser\'s own boxes, which stop the page: `alert` for one button, `confirm` for two with their labels named in the text, and ' +
     '`prompt` listing the buttons by number for three or more. There is no icon, and the browser may offer the person to stop further ' +

@@ -172,7 +172,7 @@ describe('shared-names.generated.json', () => {
     const fresh = `{\n  "read": ${table(read)},\n  "none": ${table(none)}\n}\n`
     if (process.env.ORIVON_WRITE_SHARED_NAMES === '1') writeFileSync(GENERATED, fresh)
     expect(readFileSync(GENERATED, 'utf8'), 'stale: rerun with ORIVON_WRITE_SHARED_NAMES=1').toBe(fresh)
-    // Every export of Node is on its module object, so there is no name an import has to read through a stand-in.
+    // Every name Node's modules have is owned by its module object or built, so none is left to read by name.
     expect(JSON.parse(fresh).read).toEqual({})
     // Every `zlib` member is Node's: the module object owns each (`constants` and `crc32` among them), so none is listed as a name to read or one with no value.
     expect(JSON.parse(fresh).read).not.toHaveProperty('zlib')
@@ -402,7 +402,7 @@ describe('a module of the runtime, in a shared bundle', () => {
     expect([...text.matchAll(/^ {2}\/\/ (orivon-shim-[a-z-]+:\S+)$/gm)].map((match) => match[1]).sort()).toEqual([
       // The program's name, which a single entry is given (program-identity.ts).
       'orivon-shim-entry:only',
-      'orivon-shim-free:process', 'orivon-shim-no-context:orivon-shim-context', 'orivon-shim-shared:events', 'orivon-shim-shared:path', 'orivon-shim-shared:process', 'orivon-shim-shared:string_decoder'
+      'orivon-shim-free:process', 'orivon-shim-shared:events', 'orivon-shim-shared:path', 'orivon-shim-shared:process', 'orivon-shim-shared:string_decoder'
     ])
     const ran = run([[text, 'iife']])
     expect(ran.status, ran.stderr).toBe(0)

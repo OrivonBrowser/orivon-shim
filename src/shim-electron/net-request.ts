@@ -8,6 +8,7 @@
 
 import { clientFetch, type NodeLayer } from './client-fetch.js'
 import type { MainNetwork } from './net.js'
+import { DISCONNECTED, emulated } from './net-emulation.js'
 import { cookieAccess } from './session-cookies.js'
 import { netError, type AnswerHead } from './web-request.js'
 
@@ -78,7 +79,7 @@ const REDIRECT_REFUSED = "Attempted to redirect, but redirect policy was 'error'
 
 const classes = new WeakMap<Streams['Writable'], { Request: any, Message: any }>()
 
-function classesOf (streams: Streams): { Request: any, Message: any } {
+export function classesOf (streams: Streams): { Request: any, Message: any } {
   let made = classes.get(streams.Writable)
   if (made !== undefined) return made
 
@@ -218,6 +219,7 @@ function classesOf (streams: Streams): { Request: any, Message: any } {
         if (credentials !== undefined) headers.set('authorization', credentials)
         let head: AnswerHead | undefined
         const request = new Request(this.#url.href, { method: this.#method, headers, signal: this.#stop.signal, ...(body === undefined ? {} : { body: new Uint8Array(body) }) })
+        await emulated(network.emulation?.(), body, async () => undefined, () => new Error(DISCONNECTED))
         let answer: Response
         if (options.bypassCustomProtocolHandlers !== true && table?.handles(this.#url) === true) answer = await table.serve(request)
         else {

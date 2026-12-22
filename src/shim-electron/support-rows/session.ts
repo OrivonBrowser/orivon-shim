@@ -11,7 +11,9 @@ const HOOKED = 'Once a listener is set, a request for another origin than the si
   'script of the page\'s own file that the build holds. An image, stylesheet or medium in the page\'s own file is asked for by the browser as it ' +
   'reads the file: only `onBeforeRequest` hears it, and a cancelled one is taken off the page, already fetched. A frame of another site is ' +
   'loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. ' +
-  'Never shown: one to the site\'s own origin, a navigation, a stylesheet\'s `url()` and a WebSocket. The filter\'s `urls`, `excludeUrls` and ' +
+  'A request of a page for a scheme the app serves is shown around its handler: `fetch`, `XMLHttpRequest`, the elements the shim loads and ' +
+  'a document the handler serves (`mainFrame`). ' +
+  'Never shown: one to the site\'s own origin that no handler answers, a navigation of the web, a stylesheet\'s `url()` and a WebSocket. The filter\'s `urls`, `excludeUrls` and ' +
   '`types` apply; the details are Electron\'s, without `frame` and `ip`.'
 
 /** The `about` of the export's module in `support.json`. */
@@ -97,7 +99,7 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('session')('different', 'webRequest.onResponseStarted', HOOKED, 'called for other origins only'),
   ...each('session')('different', 'webRequest.onBeforeRedirect', `${HOOKED} A \`redirectURL\` of \`onBeforeRequest\` is one too, a 307 Internal ` +
     'Redirect.', 'called for other origins only'),
-  ...each('session')('different', 'webRequest.onCompleted', `${HOOKED} It is called once the body has been read whole.`,
+  ...each('session')('different', 'webRequest.onCompleted', `${HOOKED} It is called once the body has been read whole; for a scheme the app serves, as the answer is handed over.`,
     'called for other origins only'),
   ...each('session')('different', 'webRequest.onErrorOccurred', `${HOOKED} \`error\` is Chromium's name for why: \`net::ERR_BLOCKED_BY_CLIENT\` ` +
     'for a request a hook cancelled, `net::ERR_ACCESS_DENIED` for a host the site was not granted.', 'called for other origins only'),
@@ -105,14 +107,14 @@ export const MEMBERS: readonly SupportRow[] = [
     'setUSBProtectedClassesHandler',
     'The handler is never called: permissions are the ones the person granted the site, and the browser checks certificates itself.', 'never called: ' +
     'the person grants permissions'),
-  ...each('session')('inert', 'setSpellCheckerLanguages setSpellCheckerEnabled flushStorageData preconnect', 'Do nothing: spell ' +
+  ...each('session')('inert', 'setSpellCheckerLanguages flushStorageData preconnect', 'Do nothing: spell ' +
     'checking and storage are the browser\'s.', 'does nothing'),
   ...each('session')('inert', 'getSpellCheckerLanguages', 'Answers an empty list.', 'always empty', { returns: [] }),
   ...each('session')('works', 'isPersistent', '', ''),
   ...each('session')('different', 'getStoragePath storagePath', 'The folder of the session in the app\'s private files, or `null` for one kept ' +
     'in memory.', 'a folder of the private files'),
   ...each('session')('different', 'clearSharedDictionaryCache clearSharedDictionaryCacheForIsolationKey', 'Resolve: there is no dictionary of the app\'s to clear.', 'resolves; nothing to clear'),
-  ...each('session')('different', 'getCacheSize getSharedDictionaryInfo getSharedDictionaryUsageInfo listWordsInSpellCheckerDictionary', 'Answer `0` and empty lists: what the browser keeps is not told to a page.', 'answers empty'),
+  ...each('session')('different', 'getCacheSize getSharedDictionaryInfo getSharedDictionaryUsageInfo', 'Answer `0` and empty lists: what the browser keeps is not told to a page.', 'answers empty'),
   ...each('session')('different', 'resolveProxy', 'Answers `DIRECT`: a page does not know the route its requests take.', 'always DIRECT'),
   ...each('session')('works', 'getBlobData', 'Rejects as Electron does for an unknown identifier: no request body of the app\'s is a blob here.', ''),
   ...each('session')('different', 'extensions getExtension getAllExtensions removeExtension', 'Answer for the extensions `loadExtension` loaded into the app\'s own pages.', 'extensions run in the app\'s own pages only'),
@@ -123,5 +125,41 @@ export const MEMBERS: readonly SupportRow[] = [
     'scripts and `import()` run. A version 2 extension\'s `chrome.webRequest` hears the requests the app\'s `webRequest` hears, and a version ' +
     '3 service worker\'s hears none, as in Electron. A `<webview>` of another site takes no content script, a `devtools_page` waits for ' +
     'developer tools, which are the browser\'s, and `chrome.webRequest` does not hear the loads of elements.',
-    'extensions run in the app\'s own pages only')
+    'extensions run in the app\'s own pages only'),
+  ...each('session')('partial', 'registerPreloadScript', 'A `frame` script runs in every window and view page of the session before the window\'s own ' +
+    'preload, in the order registered. Its file is one the build bundled, listed by its path as the app\'s processes are; another path is refused ' +
+    'by name, since a tab bundles nothing at run time. A `service-worker` script is refused: the browser loads a worker\'s script itself and ' +
+    'it never passes through the shim, and the shim starts no worker for a scheme the app serves with `allowServiceWorkers`.',
+    'frame scripts the build listed; no service-worker scripts'),
+  ...each('session')('different', 'unregisterPreloadScript getPreloadScripts setPreloads getPreloads', 'As Electron\'s, over the session\'s list; ' +
+    '`setPreloads` replaces the `frame` scripts, and refuses a path as `registerPreloadScript` does.', 'the session\'s preload list'),
+  ...each('session')('different', 'addWordToSpellCheckerDictionary removeWordFromSpellCheckerDictionary listWordsInSpellCheckerDictionary',
+    'The words of a persistent session are kept in the app\'s private files and listed back after a restart; a session kept in memory takes ' +
+    'none, as in Electron. The browser\'s spell checker learns none of them.', 'kept; the browser learns no word'),
+  ...each('session')('different', 'isSpellCheckerEnabled setSpellCheckerEnabled spellCheckerEnabled', 'Keep and answer what was set, `true` at ' +
+    'first. The browser checks spelling whatever it is.', 'kept; the browser checks spelling'),
+  ...each('session')('different', 'availableSpellCheckerLanguages', 'Reads an empty list: a page cannot list the browser\'s languages.', 'always empty'),
+  ...each('session')('different', 'setSpellCheckerDictionaryDownloadURL setCodeCachePath', 'Check the address or the absolute path as Electron does ' +
+    'and do nothing: the browser owns its dictionaries and its code cache.', 'does nothing'),
+  ...each('session')('inert', 'allowNTLMCredentialsForDomains setSSLConfig', 'Do nothing: sign-in to a server and TLS versions are the ' +
+    'browser\'s, for its own requests and the shim\'s.', 'does nothing: the browser\'s'),
+  ...each('session')('different', 'enableNetworkEmulation disableNetworkEmulation', 'Hold for `net`, the session\'s `fetch`, and `fetch`, ' +
+    '`XMLHttpRequest` and new `WebSocket`s of its pages: `offline` fails them, `latency` delays them, the throughputs pace their bodies (a ' +
+    '`WebSocket`\'s and an `XMLHttpRequest`\'s answer are not paced). Node\'s `http` and `navigator.onLine` do not change, as in Electron. ' +
+    'What the browser loads by itself (images, scripts, styles, frames) is not held back.', 'not what the browser loads by itself'),
+  ...each('session')('different', 'createInterruptedDownload', 'As Electron\'s: `will-download` fires with an `interrupted` item (no `webContents`) ' +
+    'whose `resume()` sends `Range` and `If-Range` and writes onto the file at `path`; an answer of 200, a shorter file or no `eTag` or ' +
+    '`lastModified` starts it again. The request is the page\'s or the session\'s, not the browser\'s download, and the file is the app\'s own: ' +
+    'it is not handed to the person\'s downloads.', 'resumes into the app\'s own file'),
+  ...each('session')('different', 'netLog', 'A `netLog` of the session, as the module\'s; its rows say what it records.', 'see netLog'),
+  ...each('session')('different', 'serviceWorkers serviceWorkers.getAllRunning serviceWorkers.getInfoFromVersionID serviceWorkers.getFromVersionID ' +
+    'serviceWorkers.getWorkerFromVersionID serviceWorkers.startWorkerForScope', 'The service workers of the site, read off `navigator.serviceWorker`, ' +
+    'the same for every session. A worker counts as running from when it is seen until it is redundant, whether or not the browser has stopped it ' +
+    'for idleness, and its version id is this run\'s; one registered before the app first reads `serviceWorkers` is listed a moment after. A ' +
+    '`ServiceWorkerMain` has `scope`, `scriptURL`, `versionId`, `isDestroyed`, `startTask`, `send` and `ipc`: `send` and `ipc` talk to a ' +
+    'preload script of the worker, which a tab runs none of, and `startTask` keeps no worker alive (the browser wakes it for the next event).',
+    'the site\'s service workers; idle ones count as running'),
+  ...each('session')('partial', 'serviceWorkers.on', '`registration-completed` fires as a page\'s `register` resolves and ' +
+    '`running-status-changed` as a worker appears (`starting`, `running`) or turns redundant (`stopping`, `stopped`). `console-message` never ' +
+    'fires: the browser shows a page nothing a worker logs.', 'no console-message')
 ]

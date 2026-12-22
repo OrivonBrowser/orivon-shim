@@ -104,12 +104,14 @@ const RUNNER = `
   globalThis.nodeRequire = createRequire(import.meta.url)
   vm.runInThisContext(prelude)
   delete globalThis.nodeRequire
+  // The host's own: a bundle may leave the shim's timers on the global, which do not turn a bare Node's loop.
+  const nextTask = globalThis.setImmediate
   for (const { file, format } of bundles) {
     if (format === 'esm') await import(pathToFileURL(file).href)
     else vm.runInThisContext(readFileSync(file, 'utf8'), { filename: file })
   }
   // What a bundle started and did not wait for (a dynamic import) has settled by the next task.
-  await new Promise((resolve) => { setImmediate(resolve) })
+  await new Promise((resolve) => { nextTask(resolve) })
   const runtime = globalThis.__orivonElectron?.runtime
   process.stdout.write(JSON.stringify({ out: globalThis.out, asked: runtime?.asked, defined: runtime?.defined }))
 `

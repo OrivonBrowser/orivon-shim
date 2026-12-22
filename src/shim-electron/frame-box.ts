@@ -7,6 +7,8 @@ export const FRAME_SIZE_ATTRIBUTE = 'data-orivon-electron-size'
 export const SIZE_ATTRIBUTE_NAME = FRAME_SIZE_ATTRIBUTE
 /** Where a painted window's page stands (`window-stack.ts`): `x,y,width,height,z,opacity,clickThrough`. */
 export const PLACE_ATTRIBUTE = 'data-orivon-electron-place'
+/** The `clip-path` of a frame laid over a `<webview>` of a page (`webview-guests.ts`). */
+export const CLIP_ATTRIBUTE = 'data-orivon-electron-clip'
 const ZOOM_ATTRIBUTE = 'data-orivon-electron-zoom'
 const COLOR_ATTRIBUTE = 'data-orivon-electron-color'
 
@@ -49,6 +51,8 @@ export function layFrame (element: HTMLElement): void {
       'pointer-events': through === 1 ? 'none' : 'auto'
     })
   }
+  const clip = element.getAttribute(CLIP_ATTRIBUTE)
+  if (clip !== null) declarations['clip-path'] = clip
   const color = element.getAttribute(COLOR_ATTRIBUTE)
   if (color !== null) declarations['background-color'] = color
   element.style.cssText = Object.entries(declarations).map(([name, value]) => `${name}: ${value} !important;`).join(' ')

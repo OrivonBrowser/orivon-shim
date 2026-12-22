@@ -15,8 +15,9 @@ const scope = globalThis as unknown as ForkScope & {
   onmessage: ((event: MessageEvent<ToWorker>) => void) | null
 }
 const handlers: Array<(message: ToWorker) => void> = []
+const post = scope.postMessage.bind(scope)
 const parent: ParentChannel = {
-  post: (message, transfer = []) => { scope.postMessage(message, transfer) },
+  post: (message, transfer = []) => { post(message, transfer) },
   onMessage: (handler) => { handlers.push(handler) }
 }
 
@@ -36,8 +37,18 @@ function failedToStart (error: unknown): void {
   scope.close()
 }
 
+/**
+ * A thread and a forked child of Node have no global `postMessage`: a package that looks for one to tell a web Worker
+ * from a Node child (`workerpool`) takes the Node path.
+ */
+function asNodesChild (): void {
+  // orivon:locked-global -- the child's own Worker scope, never a page global
+  Object.defineProperty(scope, 'postMessage', { configurable: true, writable: true, value: undefined })
+}
+
 scope.onmessage = (event) => {
   const message = event.data
+  if (message.type === 'fork' || message.type === 'thread') asNodesChild()
   if (message.type === 'spawn') void runSpawn(message, parent).finally(() => { scope.close() })
   else if (message.type === 'fork') void runFork(message, parent, scope, async (url) => await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ url)).catch(failedToStart)
   else if (message.type === 'thread') void runThread(message, parent, scope, async (url) => await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ url), loadThreadBuiltins).catch(failedToStart)

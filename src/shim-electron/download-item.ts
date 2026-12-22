@@ -11,9 +11,11 @@ export type DownloadState = 'progressing' | 'completed' | 'cancelled' | 'interru
 /** The members of `fs.promises` a download writes with. */
 export interface DownloadFs {
   mkdir: (path: string, options: { recursive: true }) => Promise<unknown>
-  open: (path: string, flags: 'w') => Promise<{ write: (data: Uint8Array) => Promise<unknown>, close: () => Promise<void> }>
+  open: (path: string, flags: 'w' | 'a') => Promise<{ write: (data: Uint8Array) => Promise<unknown>, close: () => Promise<void> }>
   rename: (from: string, to: string) => Promise<void>
   rm: (path: string, options: { force: true }) => Promise<void>
+  stat: (path: string) => Promise<{ readonly size: number }>
+  truncate: (path: string, length: number) => Promise<void>
 }
 
 export interface DownloadRequest {
@@ -68,9 +70,9 @@ export function downloadName (url: string, disposition: string, suggested: strin
 }
 
 // Under a symbol: `this` may be a wrapper of the item, and a listing shows none of it.
-const STATE = Symbol('orivon.electron.download')
+export const STATE = Symbol('orivon.electron.download')
 
-interface State {
+export interface State {
   url: string
   chain: string[]
   filename: string
@@ -84,6 +86,7 @@ interface State {
   started: number
   ended: number
   gesture: boolean
+  initiator: string
   state: DownloadState
   paused: boolean
   savePath: string
@@ -91,6 +94,8 @@ interface State {
   stop: AbortController
   /** Ends the wait of a paused download. */
   wake: () => void
+  /** Set while the download is interrupted and can be taken up again (`interrupted-download.ts`). */
+  again?: { resume: () => void, cancel: () => void } | undefined
 }
 
 export class DownloadItem extends EventEmitter {
@@ -111,6 +116,8 @@ export class DownloadItem extends EventEmitter {
   getURLChain (): string[] { return [...this[STATE].chain] }
   getFilename (): string { return this[STATE].filename }
   getMimeType (): string { return this[STATE].mime }
+  /** The origin of the page whose link asked for it; `''` for a download main asked for. */
+  getInitiatorOrigin (): string { return this[STATE].initiator }
   getContentDisposition (): string { return this[STATE].disposition }
   getETag (): string { return this[STATE].etag }
   getLastModifiedTime (): string { return this[STATE].modified }
@@ -129,15 +136,17 @@ export class DownloadItem extends EventEmitter {
   getState (): DownloadState { return this[STATE].state }
   isPaused (): boolean { return this[STATE].paused }
   pause (): void { if (this[STATE].state === 'progressing') this[STATE].paused = true }
-  /** `true` for a paused download, whose connection is kept. A download that failed starts over only by being asked for again. */
-  canResume (): boolean { return this[STATE].paused && this[STATE].state === 'progressing' }
+  /** `true` for a paused download, whose connection is kept, and an interrupted one that can be asked for again. */
+  canResume (): boolean { return (this[STATE].paused && this[STATE].state === 'progressing') || this[STATE].again !== undefined }
   resume (): void {
+    if (this[STATE].again !== undefined) { this[STATE].again.resume(); return }
     this[STATE].paused = false
     this[STATE].wake()
   }
 
   cancel (): void {
     const state = this[STATE]
+    if (state.again !== undefined) { state.again.cancel(); return }
     if (state.state !== 'progressing') return
     state.state = 'cancelled'
     state.paused = false
@@ -147,7 +156,7 @@ export class DownloadItem extends EventEmitter {
 }
 
 /** The bytes of an answer, part by part. */
-async function * partsOf (response: Response, signal: AbortSignal): AsyncGenerator<Uint8Array> {
+export async function * partsOf (response: Response, signal: AbortSignal): AsyncGenerator<Uint8Array> {
   const reader = response.body?.getReader()
   if (reader === undefined) {
     const whole = new Uint8Array(await response.arrayBuffer())
@@ -207,7 +216,7 @@ async function carryOut (deps: DownloadDeps, request: DownloadRequest, item: Dow
 }
 
 /** The event object of an Electron listener. */
-function event (): { defaultPrevented: boolean, preventDefault: () => void } {
+export function event (): { defaultPrevented: boolean, preventDefault: () => void } {
   const made = { defaultPrevented: false, preventDefault () { made.defaultPrevented = true } }
   return made
 }
@@ -239,6 +248,7 @@ export async function download (deps: DownloadDeps, session: EventEmitter, conte
     started: clock() / 1000,
     ended: 0,
     gesture: request.userGesture,
+    initiator: request.userGesture ? request.document()?.location?.origin ?? '' : '',
     state: 'progressing',
     paused: false,
     savePath: '',

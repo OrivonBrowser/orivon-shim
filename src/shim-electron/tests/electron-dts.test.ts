@@ -33,8 +33,10 @@ describe('the runtime against the excerpt', () => {
   it('has each export of Electron, of the kind the file declares, and no name besides Orivon\'s two and `@electron/remote`\'s four', () => {
     const { electron } = realPage()
     expect(Object.keys(electron).sort()).toEqual([...NAMES, ...BESIDES].sort())
+    // What Electron's main reads as `undefined`, as the support rows say.
+    const inert = ['parentPort', 'IpcMainServiceWorker']
     for (const { name, type } of DATA.exports) {
-      expect(typeof electron[name], name).toBe(type === 'module' ? 'object' : 'function')
+      expect(typeof electron[name], name).toBe(inert.includes(name) ? 'undefined' : type === 'module' ? 'object' : 'function')
     }
   })
 

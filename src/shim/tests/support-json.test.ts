@@ -55,8 +55,8 @@ function tableProblems (value: SupportTable): string[] {
     const where = `${module.runtime} ${module.name}`
     if (module.runtime !== 'node' && module.runtime !== 'electron') problems.push(`${where}: runtime`)
     if (!isText(module.name) || !isText(module.about) || !isAscii(module.about)) problems.push(`${where}: name and about`)
-    if (module.runtime === 'electron' && module.name !== 'electron' && !module.name.startsWith('electron.') && module.name !== '@electron/remote/main') {
-      problems.push(`${where}: an electron module is electron, electron.<export> or @electron/remote/main`)
+    if (module.runtime === 'electron' && module.name !== 'electron' && !module.name.startsWith('electron.') && module.name !== '@electron/remote/main' && module.name !== 'webview') {
+      problems.push(`${where}: an electron module is electron, electron.<export>, webview or @electron/remote/main`)
     }
     if (seen.has(where)) problems.push(`${where}: listed twice`)
     seen.add(where)
@@ -115,7 +115,7 @@ describe('support.json', () => {
       'node fs: report line',
       'node fs: absent on a row that is not unsupported',
       'node fs: report line',
-      'electron app: an electron module is electron, electron.<export> or @electron/remote/main'
+      'electron app: an electron module is electron, electron.<export>, webview or @electron/remote/main'
     ])
   })
 })
@@ -158,8 +158,8 @@ describe('the row of crypto.KeyObject', () => {
 describe('the row of child_process.fork', () => {
   const row = table.modules.find((module) => module.runtime === 'node' && module.name === 'child_process')?.rows.find((r) => r.members.includes('fork'))
 
-  it('stays partial', () => {
-    expect(row?.level).toBe('partial')
+  it('is different: the module runs as in Node, in a Web Worker', () => {
+    expect(row?.level).toBe('different')
   })
 
   it('says which modules the plugin bundles, and what a path made at run time needs', () => {
@@ -168,7 +168,7 @@ describe('the row of child_process.fork', () => {
     expect(row?.note).toContain('`forks: false` leaves the bundling to a tool that already does it')
   })
 
-  it('reports what is partial, not what the plugin already does', () => {
+  it('reports what is different, not what the plugin already does', () => {
     expect(row?.report).toMatch(/Web Worker/)
     expect(row?.report).not.toMatch(/bundled|listed|manifest/)
   })

@@ -5,7 +5,7 @@
 // holds the shim's log, outcomes and files to Node's. Loadable by Node as it is: type annotations only.
 
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 
 export interface SnapshotApi {
   test: any
@@ -72,14 +72,14 @@ export function reduceOutcomes (events: Array<{ type: string, data: any }>): unk
     })
 }
 
-/** Every file under `dir` except the entry file, by its path from `dir`, with what is in it. */
+/** Every file under `dir` except the entry file, by its path from `dir` written with '/' as Node on Linux wrote the fixtures, with what is in it. */
 export function listFiles (dir: string): Record<string, string> {
   const files: Record<string, string> = {}
   const walk = (folder: string): void => {
     for (const entry of readdirSync(folder).sort()) {
       const full = join(folder, entry)
       if (statSync(full).isDirectory()) walk(full)
-      else if (relative(dir, full) !== ENTRY_FILE) files[relative(dir, full)] = readFileSync(full, 'utf8')
+      else if (relative(dir, full) !== ENTRY_FILE) files[relative(dir, full).split(sep).join('/')] = readFileSync(full, 'utf8')
     }
   }
   walk(dir)

@@ -58,8 +58,8 @@ async function serve (http: any, writes: readonly string[], options: object = {}
   client.destroy()
   socket.destroy()
   await settle()
-  // Node reads every pipelined request at once and this server one at a time, so requests and their ends interleave
-  // differently: each kind is compared in its own order.
+  // A request's end comes a tick later on one than on the other, so requests and their ends may interleave differently:
+  // each kind is compared in its own order.
   const kind = (event: unknown): string => String((event as unknown[])[0])
   events.sort((a, b) => kind(a).localeCompare(kind(b)))
   return { events, reply: reply.replace(/\r\n(Keep-Alive): [^\r]*/g, '') }

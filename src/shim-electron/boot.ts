@@ -150,6 +150,12 @@ function releaseLinks (global: RealmGlobal, page: PageHost): void {
 function heldUntil (host: PageHost, ready: Promise<void>): PageHost {
   return {
     get held () { return host.held },
+    set preloads (given) { host.preloads = given },
+    get preloads () { return host.preloads },
+    set windowPreload (given) { host.windowPreload = given },
+    get windowPreload () { return host.windowPreload },
+    set bare (given) { host.bare = given },
+    get bare () { return host.bare },
     release: () => { void ready.then(() => { host.release() }) },
     whenDomReady: () => host.whenDomReady(),
     whenPainted: () => host.whenPainted(),

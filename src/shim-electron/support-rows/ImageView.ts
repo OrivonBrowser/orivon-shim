@@ -7,10 +7,12 @@ export const ABOUT = 'A view that shows an image'
 
 /** The row of the export itself. */
 export const OWN: readonly SupportRow[] = [
-  ...of('')('partial', 'ImageView', 'A `View` that draws no image.', 'draws no image')
+  ...of('')('different', 'ImageView', 'A `View` that draws the image given to `setImage`: at its own size in points, in the middle of the view and ' +
+    'cut off at its edges, as Electron does.', 'drawn over the tab\'s page')
 ]
 
 /** The rows of its members. */
 export const MEMBERS: readonly SupportRow[] = [
-  ...each('ImageView')('partial', 'setImage', 'Keeps nothing and draws nothing.', 'draws no image')
+  ...each('ImageView')('different', 'setImage', 'Draws the `nativeImage`, at the representation nearest the display\'s scale, when it is set and ' +
+    'whenever the view moves or resizes. An empty image draws nothing.', 'drawn by the page')
 ]

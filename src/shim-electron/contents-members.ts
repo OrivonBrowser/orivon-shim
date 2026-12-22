@@ -5,6 +5,8 @@
 
 import { handToBrowser } from './downloads-out.js'
 import { addContentsLife } from './contents-life.js'
+import { addContentsPictures } from './contents-pictures.js'
+import { addContentsProperties } from './contents-properties.js'
 import { createFinder, type FindRealm, type Finder, type FindOptions } from './find-in-page.js'
 import { createInputSender, insertInto, type InputEvent, type InputRealm, type InputSender } from './input-events.js'
 import { createReader, type ReadAddress } from './page-read.js'
@@ -47,6 +49,8 @@ export interface ContentsMemberDeps {
   readonly readFile: (path: string) => Uint8Array | undefined
   readonly task: (run: () => void) => void
   readonly report: (error: unknown) => void
+  /** Bytes as the app's Node layer gives them: a `Buffer` where there is one. */
+  readonly bytes: (data: Uint8Array) => unknown
   /** Ends a page's document (`contents-life.ts`). */
   readonly drop: (contents: object) => boolean
 }
@@ -109,15 +113,15 @@ export function addContentsMembers (given: ContentsMemberDeps): void {
     network: contents.session?.fetch?.bind(contents.session)
   })
 
-  const pictureOf = async (contents: ContentsShape, x: number, y: number, kind: PictureKind): Promise<Uint8Array | null> => {
-    const document = documentOf(contents)
+  const pictureOf = async (contents: ContentsShape, x: number, y: number, kind: PictureKind, inFrame?: Document): Promise<Uint8Array | null> => {
+    const document = inFrame ?? documentOf(contents)
     return document === undefined ? null : await pictureAt(document, x, y, kind, readerOf(contents))
   }
 
   /** Puts the picture on the app's clipboard, which writes the system's at once, or at the next click where the browser asks for one. */
-  const copyPicture = (contents: ContentsShape, x: number, y: number, kind: PictureKind): void => {
+  const copyPicture = (contents: ContentsShape, x: number, y: number, kind: PictureKind, inFrame?: Document): void => {
     void (async () => {
-      const bytes = await pictureOf(contents, x, y, kind)
+      const bytes = await pictureOf(contents, x, y, kind, inFrame)
       if (bytes === null) return
       const module = current.electron() as { clipboard?: { writeImage: (image: unknown) => void }, nativeImage?: { createFromBuffer: (bytes: Uint8Array) => unknown } }
       const image = module.nativeImage?.createFromBuffer(bytes)
@@ -193,11 +197,11 @@ export function addContentsMembers (given: ContentsMemberDeps): void {
       const images = (current.electron() as { nativeImage: { createFromPath: (path: string) => DragImage } }).nativeImage
       startDrag(item, { readFile: current.readFile, imageAt: (path) => images.createFromPath(path) })
     },
-    saveVideoFrameAs (this: ContentsShape, x: number, y: number) {
-      void pictureOf(this, x, y, 'video').then((bytes) => { if (bytes !== null) save(new Blob([bytes as BlobPart], { type: 'image/png' }), 'frame.png') }).catch(current.report)
+    saveVideoFrameAs (this: ContentsShape, x: number, y: number, inFrame?: Document) {
+      void pictureOf(this, x, y, 'video', inFrame).then((bytes) => { if (bytes !== null) save(new Blob([bytes as BlobPart], { type: 'image/png' }), 'frame.png') }).catch(current.report)
     },
     copyImageAt (this: ContentsShape, x: number, y: number) { copyPicture(this, x, y, 'image') },
-    copyVideoFrameAt (this: ContentsShape, x: number, y: number) { copyPicture(this, x, y, 'video') },
+    copyVideoFrameAt (this: ContentsShape, x: number, y: number, inFrame?: Document) { copyPicture(this, x, y, 'video', inFrame) },
     sendToFrame (this: ContentsShape, frame: number | readonly number[], channel: string, ...args: unknown[]) {
       const id = Array.isArray(frame) ? frame[1] : frame
       const main = this.mainFrame?.routingId
@@ -215,7 +219,6 @@ export function addContentsMembers (given: ContentsMemberDeps): void {
     getOrCreateDevToolsTargetId (this: ContentsShape) { return String(this.id).padStart(32, '0') },
     getAllSharedWorkers () { return [] },
     getBackgroundThrottling () { return true },
-    getFrameRate () { return 0 },
     getPrintersAsync () { return Promise.resolve([]) },
     getWebRTCIPHandlingPolicy () { return 'default' },
     getWebRTCUDPPortRange () { return { min: 0, max: 0 } },
@@ -225,9 +228,10 @@ export function addContentsMembers (given: ContentsMemberDeps): void {
     getDevToolsTitle (this: ContentsShape) { return state(this).devToolsTitle },
     setDevToolsTitle (this: ContentsShape, title: string) { state(this).devToolsTitle = String(title) },
     isCaretBrowsingEnabled (this: ContentsShape) { return state(this).caret },
-    setCaretBrowsingEnabled (this: ContentsShape, enabled: boolean) { state(this).caret = enabled === true },
-    isPainting () { return false }
+    setCaretBrowsingEnabled (this: ContentsShape, enabled: boolean) { state(this).caret = enabled === true }
   }
+  addContentsPictures(prototype, () => ({ ...current, readerOf }))
   for (const [name, member] of Object.entries(members)) if (!(name in prototype)) prototype[name] = member
+  addContentsProperties(prototype, (contents) => current.realmOf(contents))
   addContentsLife(prototype, () => current)
 }

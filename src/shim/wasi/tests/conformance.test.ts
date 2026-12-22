@@ -8,22 +8,32 @@
 //   git clone --depth 1 -b prod/testsuite-base https://github.com/WebAssembly/wasi-testsuite <dir>
 //   ORIVON_WASI_TESTSUITE=<dir> npx vitest run src/shim/wasi/tests/conformance.test.ts
 //
-// Last run against 609c446139956ff30239f87cb18af1dc6128bed2: 63 of 72 pass, in each mode.
+// Last run against 609c446139956ff30239f87cb18af1dc6128bed2: 70 of 72 pass, in each mode.
 
 import { readFileSync } from 'node:fs'
 import { cp } from 'node:fs/promises'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createRealDiskFs } from '../../tests/support/real-disk-fs.js'
-import { createWasiHost } from '../host.js'
-import { bindInstanceMemory, runCommand, suspendingImports } from '../instantiate.js'
-import { WasiExit } from '../termination.js'
+import type { WasiHost } from '../host.js'
 import { hasJspi, jspiWebAssembly } from './support/jspi.js'
 import { KNOWN_FAILURES, type Program, programs } from './support/testsuite.js'
 
 const SUITE = process.env.ORIVON_WASI_TESTSUITE
+/** The host and what it shares with it, loaded afresh: the links of one program's files are not the next one's. */
+async function freshHost () {
+  vi.resetModules()
+  const [host, instantiate, termination] = await Promise.all([
+    import('../host.js'), import('../instantiate.js'), import('../termination.js')
+  ])
+  return { ...host, ...instantiate, ...termination }
+}
+
+type Fresh = Awaited<ReturnType<typeof freshHost>>
+
 /** `_start` called directly on the synchronous imports, as an addon's exports are. */
-function runSynchronously (instance: WebAssembly.Instance, host: ReturnType<typeof createWasiHost>): number {
+function runSynchronously (fresh: Fresh, instance: WebAssembly.Instance, host: WasiHost): number {
+  const { bindInstanceMemory, WasiExit } = fresh
   bindInstanceMemory(instance, host)
   try {
     (instance.exports._start as () => void)()
@@ -36,6 +46,10 @@ function runSynchronously (instance: WebAssembly.Instance, host: ReturnType<type
 
 async function run (program: Program, mode: 'jspi' | 'sync'): Promise<{ code: number, stdout: string }> {
   const disk = await createRealDiskFs()
+  const fresh = await freshHost()
+  const { createWasiHost, runCommand, suspendingImports } = fresh
+  // The synchronous twin is where the shim looks for it in a Worker: the link store uses it under the synchronous driver.
+  vi.stubGlobal('orivon', { ...disk.orivon, [Symbol.for('orivon.synchronous')]: { fs: disk.syncFs } })
   try {
     if (program.spec.root !== undefined) await cp(join(program.dir, program.spec.root), disk.root, { recursive: true })
     let stdout = ''
@@ -55,7 +69,7 @@ async function run (program: Program, mode: 'jspi' | 'sync'): Promise<{ code: nu
     if (mode === 'sync') {
       try {
         const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), { wasi_snapshot_preview1: host.syncFunctions } as WebAssembly.Imports)
-        return { code: runSynchronously(instance, host), stdout }
+        return { code: runSynchronously(fresh, instance, host), stdout }
       } finally {
         await host.finish()
       }
@@ -64,6 +78,7 @@ async function run (program: Program, mode: 'jspi' | 'sync'): Promise<{ code: nu
     const instance = new jspiWebAssembly.Instance(module, { wasi_snapshot_preview1: suspendingImports(host, jspiWebAssembly) } as WebAssembly.Imports)
     return { code: await runCommand(instance, host, jspiWebAssembly), stdout }
   } finally {
+    vi.unstubAllGlobals()
     await disk.cleanup()
   }
 }

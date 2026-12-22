@@ -6,7 +6,8 @@
 // microtask and before every other call that could see it. README.md, "Descriptors on the page".
 
 import type { FileHandle } from '../../contracts/handles.js'
-import { onPageHiding, PAGE_CAP, askAgent, noteLarge, postAgent, readyAgent, startSyncAgent } from './sync-agent.js'
+import { onPageHiding, PAGE_CAP, askAgent, noteLarge, postAgent, readyAgent, startSyncAgent, writeLarge } from './sync-agent.js'
+import { heldBytes } from './held-writes.js'
 import { callDeadline, refuseLate } from '../worker/call-deadline.js'
 import type { SyncFileHandleWire, SyncOrivonFs } from './sync-orivon.js'
 import { pageHooks } from './page-hooks.js'
@@ -306,11 +307,17 @@ function flush (shared: Shared): void {
   shared.dirty = false
   if (shared.gone || shared.whole === undefined) return
   try {
-    pageHooks.write(channel, shared.path, shared.whole.data.subarray(0, shared.whole.length))
+    pageHooks.write(largeChannel(), shared.path, shared.whole.data.subarray(0, shared.whole.length))
     shared.checked = -1
   } catch (error) {
     for (const file of shared.files) file.error ??= error
   }
+}
+
+/** The channel, with a whole file past its cap written as `writeFileSync` writes one. */
+function largeChannel (): SyncOrivonFs {
+  const under = channel
+  return { ...under, writeFile: (path, data) => { if (data.length > PAGE_CAP) writeLarge(under, path, data); else under.writeFile(path, data) } }
 }
 
 function changed (shared: Shared): void {
@@ -326,8 +333,9 @@ function changed (shared: Shared): void {
 /** The bytes of the file, read again in a new task unless the page holds writes of its own or the file has no path left. */
 function whole (shared: Shared): Bytes {
   if (shared.whole !== undefined && (shared.dirty || shared.gone || shared.checked === task())) return shared.whole
-  if (channel.stat(shared.path).size > PAGE_CAP) throw tooLarge()
-  const data = channel.readFile(shared.path).slice()
+  const stat = channel.stat(shared.path)
+  const data = stat.size > PAGE_CAP ? heldBytes(shared.path, stat) : channel.readFile(shared.path).slice()
+  if (data === undefined) throw tooLarge()
   shared.whole = { data, length: data.length }
   shared.size = data.length
   shared.checked = task()
@@ -420,8 +428,8 @@ function writeAt (file: OpenPageFile, position: number, data: Uint8Array): numbe
   if (shared.mode === 'path') {
     const held = whole(shared)
     const at = appends ? held.length : position
-    if (at + data.length > PAGE_CAP) throw tooLarge()
-    place(held, at, data, PAGE_CAP)
+    // Past the cap the whole file is held and written as one large write, which needs no helper.
+    place(held, at, data, Number.MAX_SAFE_INTEGER)
     shared.size = held.length
     changed(shared)
     return data.length
@@ -466,7 +474,6 @@ function truncate (file: OpenPageFile, length: number): void {
   const { shared } = file
   if (shared.dir || !writable(file.flags)) throw failure('invalid', 'invalid argument', 'EINVAL')
   if (shared.mode === 'path') {
-    if (length > PAGE_CAP) throw tooLarge()
     const held = whole(shared)
     const data = new Uint8Array(length)
     data.set(held.data.subarray(0, Math.min(length, held.length)))

@@ -20,6 +20,7 @@ import { registerChildModules } from './child-modules.ts'
 import { NODE_EXPORT_EVERYWHERE, nodeExportOf, takesNodeBuilds, useNodeBuilds } from './program-platform.ts'
 import { requireMembersStep } from './require-members.ts'
 import { registerRequireEsm } from './require-esm.ts'
+import { registerNodeDefaultExport } from './node-default-export.ts'
 import { registerSourcePass } from './source-pass.ts'
 import { registerSyncHold } from './sync-agent.ts'
 
@@ -463,6 +464,8 @@ export interface ShimPluginOptions {
    * itself; a list names, against the app's folder, the files a program forks by a path it makes only as it runs.
    */
   readonly forks?: false | readonly string[]
+  /** Set by the plugin on the build of a child, never by its caller. */
+  readonly shared?: { readonly found: Map<string, { readonly path: string, readonly file: string, guessed: boolean, held?: boolean }>, readonly from: string }
   /** Given a list, the plugin fills it with each child bundle it wrote: its name below the output, and its path. */
   readonly children?: Array<{ readonly name: string, readonly path: string }> | undefined
 }
@@ -478,6 +481,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
         return file === undefined ? undefined : { path: file }
       })
       registerRequireEsm(build)
+      registerNodeDefaultExport(build)
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))
       const context = registerContext(build, options.asyncContext ?? (options.modules === 'shared' ? true : 'auto'), PACKAGE_SOURCES, specifiers, (plugin) => plugin.name === 'orivon-shim')
       const optional = registerOptions(build, options, isShimTree, PACKAGE_SOURCES, TABLE.virtualRoot)

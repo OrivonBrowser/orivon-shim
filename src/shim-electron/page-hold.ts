@@ -40,7 +40,7 @@
 
 import type { BootConfig, BundleRef } from './boot-contract.js'
 import { clearDrawing, drawBackground, drawError } from './error-overlay.js'
-import { HELD_KIND_ATTRIBUTE, HELD_SCRIPT_TYPE, type CreatePageHost, type PageHost, type RealmGlobal, type RuntimeSeed } from './seams.js'
+import { HELD_KIND_ATTRIBUTE, HELD_SCRIPT_TYPE, RUNTIME_GLOBAL, type CreatePageHost, type PageHost, type RealmGlobal, type RuntimeSeed } from './seams.js'
 
 type HostEnv = Omit<RuntimeSeed, 'page'>
 /** The realm's `globalThis` as the window it is: where the load events are dispatched, and whose classes make them. */
@@ -292,7 +292,14 @@ function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: 
 
   const steps: Array<() => void | Promise<void>> = [
     () => { clearDrawing(document) },
-    async () => { if (env.config.preload !== null) await loadBundle(env.global, env.config.preload) },
+    async () => {
+      // One that does not load is reported, and the next runs, as Electron goes on after a `preload-error`.
+      for (const bundle of host.preloads?.() ?? []) {
+        try { await loadBundle(env.global, bundle) } catch (error) { env.report(error) }
+      }
+      if (env.config.preload !== null && host.windowPreload !== false) await loadBundle(env.global, env.config.preload)
+      if (host.bare === true) env.global[RUNTIME_GLOBAL]?.bare?.()
+    },
     releaseScripts,
     () => {
       fire(document, new view.Event('DOMContentLoaded', { bubbles: true }))
@@ -323,7 +330,7 @@ function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: 
     for (const open of [dom.open, paintedOnce.open, loaded.open]) open()
   }
 
-  return {
+  const host: PageHost = {
     get held () { return held },
     discard: () => {
       if (!held) return
@@ -350,6 +357,7 @@ function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: 
       if (held) drawError(document, error)
     }
   }
+  return host
 }
 
 export const createPageHost = ((env, scripts: ScriptHost = {}) => {

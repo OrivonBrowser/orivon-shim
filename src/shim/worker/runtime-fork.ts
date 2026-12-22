@@ -8,6 +8,7 @@
 import { rejectionHandler, rejectionMode, type RejectingProcess } from './rejection-mode.js'
 import { Buffer } from 'buffer'
 import { Readable } from 'stream'
+import { PipeEnd, PROCESS_PIPES } from '../child-process/extra-pipe.js'
 import { HandleChannel, sendArguments } from '../child-process/send-handle.js'
 import { installSignals } from '../child-signals.js'
 import { asksForGc, exposeGc } from '../expose-gc.js'
@@ -109,14 +110,24 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
   if (scope.process === undefined) installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, scope)
   const proc = scope.process as BaseProcess
   let exited = false
+  let ending = false
+  // What a 'beforeExit' listener left to run in promises and ticks runs before the child ends, as Node drains them after
+  // the event; what it left pending keeps the child alive, and the event comes again once that is done.
   const liveness: Liveness = new Liveness(() => {
-    if (exited) return
-    const code = proc.exitCode ?? 0
-    proc.emit('beforeExit', code)
-    if (!liveness.idle) return
-    proc._exiting = true
-    proc.emit('exit', code)
-    end(code)
+    if (exited || ending) return
+    ending = true
+    const taken = liveness.taken
+    proc.emit('beforeExit', proc.exitCode ?? 0)
+    later(() => {
+      ending = false
+      if (exited || !liveness.idle) return
+      // Something was waited for and is done since the event: the loop ran again.
+      if (liveness.taken !== taken) { liveness.ref(); liveness.unref(); return }
+      const code = proc.exitCode ?? 0
+      proc._exiting = true
+      proc.emit('exit', code)
+      end(code)
+    })
   }, (run) => { later(run) })
   const later = trackScope(scope as Parameters<typeof trackScope>[0], liveness)
   scope.orivon = createOrivonClient(start.orivon, liveness, start.orivonMail)
@@ -130,8 +141,12 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
   const end = (code: number | null, signal: string | null = null): void => {
     if (exited) return
     exited = true
-    parent.post({ type: 'exit', code, signal })
-    scope.close()
+    const pids = start.type === 'fork' && signal === null
+      ? (scope as unknown as Record<symbol, { abandon?: (done: () => void) => boolean } | undefined>)[Symbol.for('orivon.process.pids')]
+      : undefined
+    const orphans = pids?.abandon?.(() => { parent.post({ type: 'gone' }); scope.close() }) === true
+    parent.post({ type: 'exit', code, signal, ...(orphans ? { orphans } : {}) })
+    if (!orphans) scope.close()
   }
   const write = (stream: StreamName) => (chunk: unknown, encodingOrCallback?: unknown, callback?: unknown): boolean => {
     const bytes = typeof chunk === 'string' ? new TextEncoder().encode(chunk) : new Uint8Array(chunk as ArrayBufferLike)
@@ -295,11 +310,19 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
     proc._disconnect()
   }
 
+  const pipes = new Map((start.pipes ?? []).map((fd) => [fd, new PipeEnd({
+    data: (data) => { parent.post(data === undefined ? { type: 'pipe', fd } : { type: 'pipe', fd, data }) },
+    ack: (bytes) => { parent.post({ type: 'pipe-ack', fd, bytes }) }
+  }, liveness)]))
+  ;(scope as unknown as Record<symbol, unknown>)[PROCESS_PIPES] = pipes
+
   const deliver = (message: ToWorker): void => {
     if (message.type === 'ipc' && passing.receive(message.message, (msg, handle) => { proc.emit('message', msg, handle) })) syncChannel()
     else if (message.type === 'ipc') { proc.emit(isInternalMessage(message.message) ? 'internalMessage' : 'message', message.message); syncChannel() }
     else if (message.type === 'stdin') proc.stdin.push(Buffer.from(message.data))
     else if (message.type === 'stdin-end') proc.stdin.push(null)
+    else if (message.type === 'pipe') pipes.get(message.fd)?.receive(message.data)
+    else if (message.type === 'pipe-ack') pipes.get(message.fd)?.acked(message.bytes)
     else if (message.type === 'disconnect') closeChannel()
   }
   // IPC is held until the module has run, or until it listens for 'message', which a
@@ -312,7 +335,7 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
     for (const message of early ?? []) deliver(message)
   }
   // Input is a pipe the program reads when it likes, so it is never held: a module may await it at its top.
-  parent.onMessage((message) => { if (held === undefined || message.type === 'stdin' || message.type === 'stdin-end') deliver(message); else held.push(message) })
+  parent.onMessage((message) => { if (held === undefined || message.type === 'stdin' || message.type === 'stdin-end' || message.type === 'pipe' || message.type === 'pipe-ack') deliver(message); else held.push(message) })
   for (const method of ['on', 'addListener', 'once', 'prependListener', 'prependOnceListener', 'off', 'removeListener', 'removeAllListeners'] as const) {
     const register = (proc as unknown as Record<string, unknown>)[method] as ((event: string, ...rest: unknown[]) => unknown) | undefined
     if (register === undefined) continue

@@ -23,13 +23,18 @@ import { createConnections, type Connections } from './connections.js'
 import { resolveHost, type Lookup, type ResolvedHost } from './resolve-host.js'
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
+import { readInterrupted, type Interrupted, type InterruptedOptions } from './interrupted-download.js'
 import type { PermissionHandlers } from './permission-handlers.js'
 import type { SessionContents } from './session-pages.js'
+import { createServiceWorkerWatch, type ServiceWorkerWatch } from './session-service-workers.js'
+import { createPreloadScripts, type FindPreload, type PreloadRegistration, type PreloadScript, type PreloadScripts } from './session-preloads.js'
 import { STORAGE_KINDS, type StorageKind } from './session-storage.js'
 import { cookieAccess, createSessionCookies, type CookieStorage, type SessionCookies } from './session-cookies.js'
 import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
+import { createSpellWords, type SpellWords } from './spell-words.js'
 import { createWebRequest, type ElectronWebRequest } from './web-request.js'
+import { disableEmulation, enableEmulation } from './net-emulation.js'
 
 type Fetch = (...args: any[]) => Promise<unknown>
 
@@ -46,6 +51,8 @@ export interface SessionDeps {
    * outlives the page.
    */
   readonly storage?: ((folder: string) => CookieStorage) | undefined
+  /** Where a persistent session keeps the words of its spell checker dictionary, by the same folder. */
+  readonly wordStorage?: ((folder: string) => CookieStorage) | undefined
   /** What the pages of the app do for a session (`session-pages.ts`); a realm with no window model has none. */
   readonly pages?: (() => SessionPagesLike | undefined) | undefined
   /** `app.getPath('sessionData')`, read at each use. */
@@ -54,10 +61,14 @@ export interface SessionDeps {
   readonly ownOrigin?: (() => string | undefined) | undefined
   /** Where an error goes that no caller is left to catch (a throwing `changed` or `webRequest` listener). */
   readonly report?: ((error: unknown) => void) | undefined
+  /** The bundle of a preload script's path (`BootConfig.preloads`); a page with no build has none. */
+  readonly preload?: FindPreload | undefined
   /** Told of every session as it is made, the default one excepted. */
   readonly created?: ((session: ElectronSession) => void) | undefined
   /** Told each time a `webRequest` listener is set in any session. */
   readonly listening?: (() => void) | undefined
+  /** The site's service workers, shared by the sessions; without it none is listed. */
+  readonly serviceWorkers?: (() => ServiceWorkerWatch) | undefined
   /** The realm's `dns`, for `resolveHost`. */
   readonly dns?: (() => Lookup | undefined) | undefined
   /** Where `webRequest` says a filter is written in a deprecated way. */
@@ -70,6 +81,7 @@ export interface SessionDeps {
 export interface SessionPagesLike {
   download: (session: unknown, url: string, contents?: SessionContents, options?: { readonly headers?: Record<string, string> | undefined }) => void
   clear: (session: unknown, kinds: readonly StorageKind[], cookies: boolean) => Promise<void>
+  interrupted: (session: unknown, from: Interrupted) => void
   armPermissions: () => void
 }
 
@@ -106,6 +118,8 @@ export interface ElectronSession extends EventEmitter {
   clearCodeCaches: () => Promise<void>
   /** Downloads `url` in the session, as `webContents.downloadURL` does in its page's. */
   downloadURL: (url: string, options?: { readonly headers?: Record<string, string> }) => void
+  /** Hands `will-download` a download of an earlier run as `interrupted`; `resume()` asks for the rest. */
+  createInterruptedDownload: (options: InterruptedOptions) => void
   setDownloadPath: (path: string) => void
   getDownloadPath: () => string | undefined
   /** `direct` and `system` resolve: the browser's own route is the one in use. A proxy rejects. */
@@ -113,6 +127,14 @@ export interface ElectronSession extends EventEmitter {
   forceReloadProxyConfig: () => Promise<void>
   setPermissionRequestHandler: (handler: PermissionHandlers['request'] | null) => void
   setPermissionCheckHandler: (handler: PermissionHandlers['check'] | null) => void
+  /** Adds a script that runs in each page of the session before the window's preload, and answers its id. */
+  registerPreloadScript: (script: PreloadRegistration) => string
+  unregisterPreloadScript: (id: string) => void
+  getPreloadScripts: () => PreloadScript[]
+  /** Deprecated: replaces the `frame` scripts with these paths. */
+  setPreloads: (preloads: readonly string[]) => void
+  /** Deprecated: the paths of the `frame` scripts. */
+  getPreloads: () => string[]
 }
 
 export interface ProxyConfig {
@@ -142,6 +164,7 @@ const CONNECTIONS = Symbol.for('orivon.electron.sessionConnections')
 const DOWNLOAD_FOR = Symbol.for('orivon.electron.sessionDownloadFor')
 const PARTITION = Symbol.for('orivon.electron.sessionPartition')
 const HANDLERS = Symbol.for('orivon.electron.sessionPermissionHandlers')
+const PRELOADS = Symbol.for('orivon.electron.sessionPreloads')
 
 /** Where a session keeps what is its own: `folder` under `Partitions` or `Sessions`, or `undefined` for the default session. */
 export interface SessionPartition {
@@ -232,7 +255,14 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     readonly path: () => string | null
     downloadPath: string | undefined
     handlers: PermissionHandlers
+    readonly preloads: PreloadScripts
+    /** The words added to the spell checker's dictionary of the session. */
+    readonly words: SpellWords
+    spellCheck: boolean
+    serviceWorkers: unknown
   }
+
+  const workers = deps.serviceWorkers?.() ?? createServiceWorkerWatch({ container: () => undefined, report })
 
   class Session extends EventEmitter implements ElectronSession {
     readonly cookies: SessionCookies
@@ -247,6 +277,7 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
 
     readonly [PARTITION] = (): SessionPartition => this[STATE].partition
     readonly [HANDLERS] = (): PermissionHandlers => this[STATE].handlers
+    readonly [PRELOADS] = () => this[STATE].preloads.bundles()
 
     /**
      * `folder`: where its cookies with an expiry are kept, under the session folder unless it begins with `/`, or
@@ -264,7 +295,7 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
         const root = deps.sessionData?.() ?? ''
         return folder === '' ? root : `${root}/${folder}`
       }
-      this[STATE] = { persistent, fetch: deps.fetchOf(this), userAgent: undefined, partition: { folder: partition, persistent }, path, downloadPath: undefined, handlers: {} }
+      this[STATE] = { persistent, fetch: deps.fetchOf(this), userAgent: undefined, partition: { folder: partition, persistent }, path, downloadPath: undefined, handlers: {}, preloads: createPreloadScripts(deps.preload), words: createSpellWords(folder === undefined ? undefined : deps.wordStorage?.(folder), (error) => { deps.report?.(error) }), spellCheck: true, serviceWorkers: undefined }
     }
 
     get protocol (): unknown { return deps.protocol() }
@@ -272,6 +303,8 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     getUserAgent (): string { return this[STATE].userAgent ?? deps.userAgent() }
     setUserAgent (value: string, _acceptLanguages?: string): void { this[STATE].userAgent = String(value) }
     fetch (...args: unknown[]): Promise<unknown> { return this[STATE].fetch(...args) }
+    enableNetworkEmulation (options: unknown): void { enableEmulation(this, options) }
+    disableNetworkEmulation (): void { disableEmulation(this) }
     async resolveHost (host: string, options?: { readonly queryType?: unknown }): Promise<ResolvedHost> { return await resolveHost(deps.dns?.(), host, options) }
     getStoragePath (): string | null { return this[STATE].path() }
     get storagePath (): string | null { return this[STATE].path() }
@@ -326,6 +359,11 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
       deps.pages?.()?.download(this, String(url), undefined, options)
     }
 
+    createInterruptedDownload (options: InterruptedOptions): void {
+      const from = readInterrupted(options, Date.now())
+      deps.pages?.()?.interrupted(this, from)
+    }
+
     setDownloadPath (path: string): void { this[STATE].downloadPath = String(path) }
     getDownloadPath (): string | undefined { return this[STATE].downloadPath }
 
@@ -338,6 +376,35 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     }
 
     async forceReloadProxyConfig (): Promise<void> {}
+
+    // The arguments are passed on as given: Electron's error for none differs from its error for `undefined`.
+    registerPreloadScript (...given: [PreloadRegistration]): string { return this[STATE].preloads.register(...given) }
+    unregisterPreloadScript (...given: [string]): void { this[STATE].preloads.unregister(...given) }
+    getPreloadScripts (): PreloadScript[] { return this[STATE].preloads.list() }
+    setPreloads (preloads: readonly string[]): void { this[STATE].preloads.set(preloads) }
+    getPreloads (): string[] { return this[STATE].preloads.paths() }
+
+    // The browser checks spelling itself and takes no word from a page, so what is added is kept for the app to read (`spell-words.ts`).
+    addWordToSpellCheckerDictionary (word: string): boolean { return this[STATE].words.add(word) }
+    removeWordFromSpellCheckerDictionary (word: string): boolean { return this[STATE].words.remove(word) }
+    async listWordsInSpellCheckerDictionary (): Promise<string[]> { return await this[STATE].words.list() }
+    isSpellCheckerEnabled (): boolean { return this[STATE].spellCheck }
+    setSpellCheckerEnabled (enabled: boolean): void { this[STATE].spellCheck = enabled === true }
+    get spellCheckerEnabled (): boolean { return this[STATE].spellCheck }
+    set spellCheckerEnabled (enabled: boolean) { this.setSpellCheckerEnabled(enabled) }
+    get availableSpellCheckerLanguages (): string[] { return [] }
+
+    setSpellCheckerDictionaryDownloadURL (url: string): void {
+      if (!URL.canParse(url)) throw new Error('The URL you provided to setSpellCheckerDictionaryDownloadURL is not a valid URL')
+    }
+
+    setCodeCachePath (path: string): void {
+      if (typeof path !== 'string' || !path.startsWith('/')) throw new Error('Absolute path must be provided to store code cache.')
+    }
+
+    get serviceWorkers (): unknown {
+      return this[STATE].serviceWorkers ??= refusing(workers.create(), 'session.serviceWorkers')
+    }
 
     setPermissionRequestHandler (handler: PermissionHandlers['request'] | null): void {
       this[STATE].handlers = { ...this[STATE].handlers, request: handler ?? undefined }

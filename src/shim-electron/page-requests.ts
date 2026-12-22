@@ -14,6 +14,7 @@ import { installSchemeElements, type ElementRealm } from './scheme-elements.js'
 import { openToSchemes, type SchemeRealm } from './scheme-fetch.js'
 import { isOpened, openToOtherOrigins, type OtherOriginsDeps } from './other-origins.js'
 import type { SchemeTable } from './protocol.js'
+import { heardBy } from './scheme-hooks.js'
 import type { RealmGlobal } from './seams.js'
 import { cookieAccess } from './session-cookies.js'
 import type { ResourceType } from './web-request-filter.js'
@@ -50,12 +51,14 @@ export function createPageRequests (deps: PageRequestsDeps): PageRequests {
   let armed = false
 
   const install = (realm: RealmGlobal, contents: PageContents): void => {
-    const table = deps.schemes()
+    const served = deps.schemes()
     const { network, hooks } = ((): { network: PageNetwork['deps'], hooks: PageNetwork['hooks'] } => {
       const all = deps.network(contents)
       return { network: all.deps, hooks: all.hooks }
     })()
     const origin = realm.location?.origin
+    // What the app serves is heard by the session's hooks too, as a request of this page.
+    const table = served === undefined ? undefined : heardBy(served, hooks, contents, origin)
     /** Whether a listener of the page's session hears a request of this kind for `url`, which is another origin's. */
     const heard = (url: URL, type: ResourceType): boolean =>
       (url.protocol === 'http:' || url.protocol === 'https:') && url.origin !== origin && hooks()?.matches(url, type) === true
@@ -80,7 +83,7 @@ export function createPageRequests (deps: PageRequestsDeps): PageRequests {
       goes: async (url, type) => table?.handles(url) === true || !framed(type) ? undefined : await asked(url, type),
       asks: (url, type) => table?.handles(url) === true ? undefined : asked(url, type),
       load: async (url, type) => {
-        if (table?.handles(url) === true) return await table.serve(new Request(url.href))
+        if (table?.handles(url) === true) return await table.serve(new Request(url.href), type)
         const node = network.node()
         if (node === undefined) throw new TypeError('Failed to fetch')
         const rules = hooks()

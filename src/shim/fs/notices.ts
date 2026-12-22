@@ -17,7 +17,7 @@ import { queueFromEventLoop } from '../uncaught.js'
 import { NOTICES } from '../worker/sync-channel.js'
 import { forgetKinds, rememberKind } from './kind-cache.js'
 import { forgetRoot, markRoot } from './root-index.js'
-import { SHIM_FOLDERS } from './shim-folders.js'
+import { isShimFolder } from './shim-folders.js'
 import type { FileRecord } from './link-store.js'
 
 export type WatchKind = 'rename' | 'change'
@@ -141,7 +141,7 @@ export function watchersExist (): boolean {
 export function announce (path: string, kind: WatchKind, gone = false): void {
   if (path.startsWith(`${PICKED_ROOT}/`)) return // a watcher of a picked path looks for itself (watch-picked.ts)
   const normalized = normalizeNoticePath(path)
-  if (SHIM_FOLDERS.has(normalized.split('/')[0] ?? '')) return // the shim's own files are nobody's to watch
+  if (isShimFolder(normalized)) return // the shim's own files are nobody's to watch
   if (gone) {
     forgetRoot(normalized)
     forgetKinds(normalized)

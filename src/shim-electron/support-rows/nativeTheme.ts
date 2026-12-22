@@ -15,6 +15,6 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('nativeTheme')('different', 'shouldUseHighContrastColors shouldUseInvertedColorScheme inForcedColorsMode prefersReducedTransparency',
     'Each reads its own media query of the tab\'s page, from the page of a hidden window too: `prefers-contrast`, `inverted-colors`, ' +
     '`forced-colors` and `prefers-reduced-transparency`.', 'reads the matching media query'),
-  ...of('nativeTheme')('inert', 'shouldDifferentiateWithoutColor', 'Reads `false`.', 'always false', { returns: false }),
+  ...of('nativeTheme')('inert', 'shouldDifferentiateWithoutColor', 'Reads `undefined`, as on Linux: macOS has it.', 'undefined, as on Linux'),
   ...of('nativeTheme')('works', LISTEN, '`updated` fires when one of the answers changes; Electron has no other event.', '', { events: ['updated'] })
 ]

@@ -13,8 +13,8 @@
 // a synchronous channel, so the whole of it is one uninterrupted stretch of this thread, and `runAsking` where it has none.
 
 import type { Orivon } from '../../contracts/capability-api.js'
-import { fsQueue, isLimit, LIMIT_RETRY_DELAYS_MS, retryLimited } from '../limit-retry.js'
-import { getOrivon } from '../orivon-global.js'
+import { isLimit, LIMIT_RETRY_DELAYS_MS, retryLimited, storeQueue } from '../limit-retry.js'
+import { orivonIfAny } from '../orivon-global.js'
 import { CALL_BY, LATE, STORE_CHANGE, type StoreChanger } from '../worker/sync-channel.js'
 import { fsError } from './errors.js'
 import { isExists, isMissing, storeFs, writeAll, writeAllSync, type LinkEntry } from './link-store.js'
@@ -228,7 +228,7 @@ export async function runAsking<T> (steps: Steps<T>): Promise<T> {
     let value: unknown
     try {
       const ask = async (): Promise<unknown> => await step.ask(storeFs())
-      value = await fsQueue(step.once === true ? ask : async () => await retryLimited(ask))
+      value = await storeQueue(step.once === true ? ask : async () => await retryLimited(ask))
     } catch (error) {
       next = steps.throw(error)
       continue
@@ -351,7 +351,7 @@ const UNSURE = Object.assign(new Error('the token has to be proven again'), { co
 /** `run`, whose calls the realm that serves this one refuses once the holder is not sure of the token any more. */
 function inTime<T> (hold: Hold, run: () => T): T {
   if (!hold.sure) throw UNSURE
-  const callBy = (getOrivon() as { [CALL_BY]?: (by: number, run: () => T) => T })[CALL_BY]
+  const callBy = (orivonIfAny() as { [CALL_BY]?: (by: number, run: () => T) => T } | undefined)?.[CALL_BY]
   return callBy === undefined ? run() : callBy(hold.sureUntil, run)
 }
 
@@ -643,7 +643,7 @@ export interface Answer<T = unknown> {
 /** A change as it is asked of another realm: its name in link-changes.ts and its arguments. */
 export type AnyOrder = readonly [string, ...unknown[]]
 
-const changer = (): StoreChanger | undefined => (getOrivon() as { [STORE_CHANGE]?: StoreChanger })[STORE_CHANGE]
+const changer = (): StoreChanger | undefined => (orivonIfAny() as { [STORE_CHANGE]?: StoreChanger } | undefined)?.[STORE_CHANGE]
 
 /** Has the realm that serves this Worker make the change; `undefined` where this realm makes its own. */
 export async function changingThere (order: AnyOrder): Promise<Answer | undefined> {

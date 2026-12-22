@@ -251,7 +251,7 @@ describe('resolved names', () => {
     expect(names.hostFor(address(4_999))).toBe('host-4999.test')
     names.remember('other.test', address(4_999))
     names.remember('host-4999.test', address(4_999))
-    expect(names.hostFor(address(4_999))).toBe(formatAddress(address(4_999)))
+    expect(names.hostFor(address(4_999))).toBe('host-4999.test')
   })
 })
 

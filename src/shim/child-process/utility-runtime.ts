@@ -140,11 +140,12 @@ export async function runUtility (start: UtilityProcessStart, parent: ParentChan
   takeSiteAddress(scope, start.runtime)
   const own = (scope.process as { env?: Record<string, string | undefined> } | undefined)?.env ?? {}
   const env = Object.fromEntries(Object.entries({ ...own, ...start.env }).filter((entry): entry is [string, string] => entry[1] !== undefined))
-  const { proc, liveness, crash } = setupChildProcess(scope, parent, { type: 'fork', argv: start.argv, env, cwd: start.cwd, orivon: start.orivon, ...(start.realms === undefined ? {} : { realms: start.realms }) })
+  const { proc, liveness, crash } = setupChildProcess(scope, parent, { type: 'fork', argv: start.argv, execArgv: start.execArgv, env, cwd: start.cwd, orivon: start.orivon, ...(start.realms === undefined ? {} : { realms: start.realms }) })
   routeConsole(scope.console as Record<string, unknown> | undefined, proc)
   liveness.ref()
 
   const process = proc as unknown as Record<string, unknown>
+  process.execArgv = [...start.execArgv]
   if (start.identity.identify) {
     process.type = 'utility'
     process.versions = { ...proc.versions, electron: start.identity.electron, chrome: start.identity.chrome }

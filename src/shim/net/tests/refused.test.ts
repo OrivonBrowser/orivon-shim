@@ -107,7 +107,7 @@ describe('a bind the browser refuses', () => {
     expect((await refused).code).toBe('EACCES')
     refused = failure(socket)
     socket.bind(6771, 'localhost')
-    expect(await refused).toMatchObject({ code: 'EADDRINUSE', message: 'bind EADDRINUSE localhost:6771' })
+    expect(await refused).toMatchObject({ code: 'EADDRINUSE', message: 'bind EADDRINUSE 127.0.0.1:6771' })
     await new Promise<void>((resolve) => { socket.bind(6771, 'localhost', resolve) })
     expect(socket.address().port).toBe(6771)
   })

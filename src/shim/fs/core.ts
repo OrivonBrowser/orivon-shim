@@ -21,17 +21,18 @@
 // never reaches orivon.fs either.
 
 import '../child-signals-install.js'
-import { noteLarge, PAGE_CAP } from './sync-agent.js'
+import { helperMayBeWaitedFor, largeSeen, PAGE_CAP } from './sync-agent.js'
 import { getOrivon } from '../orivon-global.js'
 import { direntNamed, direntOf, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
 import { descriptorPath } from './std-descriptors.js'
 import { checkTimes, dropTimesUnder, keepTimes, moveTimes } from './times.js'
-import { creationMode, keepNewMode } from './modes.js'
+import { creationMode, keepNewMode, permits } from './modes.js'
 import { flushRecords, loadRecord, loadRecords, setRecord } from './records.js'
 import { touch, touches } from './touch.js'
 import { dataKeyOf } from './store-keys.js'
 import { followRemoval, followRename } from './open-paths.js'
 import { isKeptLink } from './open-links.js'
+import { onWindows } from './host-system.js'
 import { pageHooks } from './page-hooks.js'
 import type { FileStat } from '../../contracts/handles.js'
 import { systemEntry } from '../system-programs.js'
@@ -132,7 +133,9 @@ export async function doReadFile (path: PathLike | number | NodeFileHandle, enco
   path = descriptorPath(path) ?? path
   if (typeof path === 'number' || path instanceof NodeFileHandle) {
     if (signal?.aborted === true) throw abortError(signal)
-    return decodeFile(await readToEnd(openedHandle(path, 'read'), signal), encoding)
+    const read = await readToEnd(openedHandle(path, 'read'), signal)
+    if (read.length > PAGE_CAP) await largeSeen()
+    return decodeFile(read, encoding)
   }
   if (signal?.aborted === true) throw abortError(signal)
   const request = openRequest(extras.flag as string | number | null | undefined)
@@ -158,7 +161,7 @@ export async function doReadFile (path: PathLike | number | NodeFileHandle, enco
   if (isRootPath(confined)) rootIsDirectoryError('read')
   const { value: bytes } = await throughNewLinks(path, 'open', confined,
     async (at) => await guarded(async () => await getOrivon().fs.readFile(at), { syscall: 'open', path }), (read) => read.length === 0)
-  if (bytes.length > PAGE_CAP) noteLarge()
+  if (bytes.length > PAGE_CAP) await largeSeen()
   throwIfAborted(signal)
   assertNoSocket(bytes, path)
   return decodeFile(bytes, encoding)
@@ -181,7 +184,7 @@ export async function doWriteFile (path: PathLike, data: unknown, options: Write
   const call = { syscall: 'open', path }
   await writeByPath(path, confined, bytes, call, async (at) => { await guarded(async () => { await getOrivon().fs.writeFile(at, bytes) }, call) })
   if (made) { keepNewMode(confined, kept); await flushRecords() }
-  if (bytes.length > PAGE_CAP) noteLarge()
+  if (bytes.length > PAGE_CAP) await largeSeen()
   announceWrite(confined, existed)
 }
 
@@ -425,14 +428,18 @@ export async function doReaddir (path: PathLike, options: ReaddirOptions | strin
   if (typeof options === 'object' && options?.withFileTypes === true) {
     const parentPath = typeof path === 'string' ? path : confined
     // A bounded number of entries at a time (entry-kinds.ts): a large folder never meets the origin's call budget in one burst.
-    return await listing.each(names, async (name) => {
+    let large = false
+    const entries = await listing.each(names, async (name) => {
       const stat = await statOf(name)
+      if (stat?.isFile === true && stat.size > PAGE_CAP && picked === undefined) large = true
       const link = await isLink(name, stat)
       const ofTheApp = picked === undefined && ancestor === undefined
       const socket = stat !== undefined && ofTheApp && await isSocketEntry(join(confined, name), stat)
       if (ofTheApp && !link && !socket) rememberStat(join(confined, name), stat)
       return direntNamed(direntOf(name, parentPath, stat, link, socket), nameIn(name, encodingOf(options)), parentPath)
     })
+    if (large) await largeSeen()
+    return entries
   }
   return names.map((name) => nameIn(name, encodingOf(options)))
 }
@@ -510,6 +517,7 @@ export async function findStat (path: PathLike, syscall: string, follows: boolea
  */
 export async function doStat (path: PathLike, syscall: 'stat' | 'lstat' = 'stat'): Promise<NodeStats> {
   const { stat, identity, linkTarget, socket } = await findStat(path, syscall, syscall === 'stat')
+  if (stat.isFile && stat.size > PAGE_CAP) await largeSeen()
   return toNodeStats(stat, identity, linkTarget, socket)
 }
 
@@ -693,6 +701,11 @@ export async function doRealpath (path: PathLike): Promise<string> {
   return join(VIRTUAL_ROOT, found.confined)
 }
 
+/** Windows puts a folder renamed onto a file in the file's place, and the file is lost: Linux's answer is given before the disk is asked. */
+export function assertNoFolderOverFile (source: FileStat | undefined, target: FileStat | undefined, from: PathLike, to: PathLike): void {
+  if (source?.isDirectory === true && target?.isDirectory === false) throw fsError('ENOTDIR', 'not a directory', 'rename', pathText(from), pathText(to))
+}
+
 export async function doRename (from: PathLike, to: PathLike): Promise<void> {
   const pickedFrom = pickedTarget(from, 'rename')
   const pickedTo = pickedTarget(to, 'rename')
@@ -705,6 +718,11 @@ export async function doRename (from: PathLike, to: PathLike): Promise<void> {
   if (isRootPath(source) || isRootPath(target)) rootNotRemovableError('rename')
   pageHooks.removing(target)
   const call = { syscall: 'rename', path: from, dest: to }
+  if (onWindows()) {
+    const { fs } = getOrivon()
+    const [folder, file] = await Promise.all([source, target].map(async (path) => await guarded(async () => await fs.stat(path)).catch(() => undefined)))
+    assertNoFolderOverFile(folder, file, from, to)
+  }
   const moved = await renameOne(source, target, call, async () => { await guarded(async () => { await getOrivon().fs.rename(source, target) }, call) })
   if (!moved) return
   pageHooks.moved(source, target)
@@ -714,6 +732,11 @@ export async function doRename (from: PathLike, to: PathLike): Promise<void> {
   await flushRecords().catch(() => {})
   announce(source, 'rename', true)
   announce(target, 'rename')
+  // A large file put in place by another program is first seen here. Last, so the wait holds back neither what is kept for the file nor its watchers.
+  if (helperMayBeWaitedFor()) {
+    const stat = await getOrivon().fs.stat(target).catch(() => undefined)
+    if (stat?.isFile === true && stat.size > PAGE_CAP) await largeSeen()
+  }
 }
 
 /** Real Node's fs.unlink never takes a `recursive` option -- orivon.fs has no separate unlink primitive, so this rides fs.rm with none given, failing on a directory the same non-recursive way rm's own callers already do. */
@@ -733,13 +756,12 @@ export async function doUnlink (path: PathLike): Promise<void> {
   announce(confined, 'rename', true)
 }
 
+/** The bits of `access`'s mode that ask for a permission: R_OK, W_OK and X_OK. F_OK, and anything else, asks for existence. */
+export const permissionsAsked = (mode: unknown): number => typeof mode === 'number' ? mode & 7 : 0
+
 /**
- * `mode` (F_OK/R_OK/W_OK/X_OK) is accepted but not distinguished: orivon.fs
- * has no POSIX permission bits to check any of R_OK/W_OK/X_OK against
- * (fs/unsupported.ts's chmod/chown reasoning), so existence -- via
- * stat(), the same signal a grant-denied or confinement-denied path already
- * fails on -- is the only thing this can honestly answer for any mode.
- * Not owner-reviewed: README.md's Design notes, "fs.access's mode".
+ * A permission is answered from the mode the shim keeps (modes.ts), which nothing else enforces. A pick and the folders
+ * above the app's own keep none, so for them every mode checks existence.
  */
 export async function doAccess (path: PathLike, syscall = 'access', mode?: unknown): Promise<void> {
   if (systemAccess(path, syscall, mode)) return
@@ -748,7 +770,13 @@ export async function doAccess (path: PathLike, syscall = 'access', mode?: unkno
   if (ancestorOf(pathText(path)) !== undefined) return
   const confined = await confine(path, syscall)
   if (isRootPath(confined)) return
-  await throughNewLinks(path, syscall, confined, async (at) => { if (!isRootPath(at)) await guarded(async () => await getOrivon().fs.stat(at), { syscall, path }) })
+  const wanted = permissionsAsked(mode)
+  if (wanted === 0) {
+    await throughNewLinks(path, syscall, confined, async (at) => { if (!isRootPath(at)) await guarded(async () => await getOrivon().fs.stat(at), { syscall, path }) })
+    return
+  }
+  const { stat, identity } = await findStat(path, syscall, true)
+  if (!permits(wanted, identity, stat.isDirectory)) throw fsError('EACCES', 'permission denied', syscall, pathText(path))
 }
 
 /** The target of the link at `path`, or `undefined` when the path exists and is not one. Picks, the root and the directories above it exist and hold none. */

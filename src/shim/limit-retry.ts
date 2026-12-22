@@ -164,5 +164,11 @@ export function createCallQueue (max: number): <T>(run: () => Promise<T>) => Pro
 /** The asynchronous fs calls of this realm, kept to half the broker's per-origin bound so net calls and other realms keep room. */
 export const fsQueue = createCallQueue(Math.floor(LIMITS.inFlightOperations / 2))
 
+/**
+ * The calls of the store the shim keeps for itself (fs/link-store.ts), beside the others: a file call that holds a place in
+ * `fsQueue` may have to ask the store where its name leads, and would wait for itself if both stood in one line.
+ */
+export const storeQueue = createCallQueue(Math.floor(LIMITS.inFlightOperations / 8))
+
 /** This realm's socket dials (net.Socket#connect), kept to a quarter of the same bound. */
 export const dialQueue = createCallQueue(Math.floor(LIMITS.inFlightOperations / 4))

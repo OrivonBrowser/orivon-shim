@@ -1,0 +1,21 @@
+unlink("f") -> ok
+lstat f: ENOENT
+read(fd, buf, 4) -> ok
+read data
+write(fd, "more", 4) -> ok
+pread(fd, buf, 8, 0) -> ok
+read datamore
+fstat(fd, &s) -> ok
+size 8
+rename("new", "old") -> ok
+read(fd, buf, 3) -> ok
+kept old
+cat old: [new] 3
+rename("a", "b") -> ok
+pwrite(fd, "M", 1, 0) -> ok
+fsync(fd) -> ok
+cat b: [Moved] 5
+lstat a: ENOENT
+rename("d", "e") -> ok
+pwrite(fd, "I", 1, 0) -> ok
+cat e/f: [In] 2

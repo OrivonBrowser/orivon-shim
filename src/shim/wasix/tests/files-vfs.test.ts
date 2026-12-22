@@ -1,0 +1,95 @@
+// The file system over orivon.fs, without a program: what each ordinary step costs in calls, and the links another part
+// of the site made.
+
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
+import { encodeEntry, LINK_DIR } from '../../fs/link-store.js'
+import { entryNameFor } from '../../fs/link-entry-name.js'
+import { Oflags } from '../../wasi/preview1/flags.js'
+import type { Call } from '../kernel/types.js'
+import { openPath } from '../kernel/vfs/open.js'
+import { Vfs } from '../kernel/vfs/vfs.js'
+
+let disk: RealDiskFs | undefined
+
+afterEach(async () => {
+  await disk?.cleanup()
+  disk = undefined
+  vi.resetModules()
+})
+
+const noCall = undefined as unknown as Call
+const READ = 2n
+
+/** A file system over a new folder, with every orivon.fs call and every call on a handle counted by name. */
+async function counted (): Promise<{ vfs: Vfs, calls: string[], disk: RealDiskFs }> {
+  const made = await createRealDiskFs()
+  disk = made
+  const calls: string[] = []
+  const counting = <T extends object>(target: T, prefix: string): T => new Proxy(target, {
+    get: (object, name) => {
+      const member = Reflect.get(object, name) as unknown
+      if (typeof member !== 'function') return member
+      return async (...args: unknown[]) => {
+        calls.push(`${prefix}${String(name)}`)
+        const result = await (member as (...a: unknown[]) => unknown).apply(object, args)
+        return prefix === '' && name === 'open' ? counting(result as object, 'handle.') : result
+      }
+    }
+  })
+  return { vfs: new Vfs(counting(made.orivon.fs, '')), calls, disk: made }
+}
+
+const open = async (vfs: Vfs, path: string, oflags = 0, rights = READ): ReturnType<typeof openPath> =>
+  await openPath(vfs, noCall, { base: '/', path, follow: true, oflags, rights, fdflags: 0 })
+
+describe('the calls a file costs', () => {
+  it('opens, stats, reads and closes a file in four', async () => {
+    const { vfs, calls, disk } = await counted()
+    await writeFile(join(disk.root, 'main.c'), 'int main;')
+    await open(vfs, 'main.c').then(async (file) => { await file.release() })
+    calls.length = 0
+    const file = await open(vfs, 'main.c')
+    await file.stat(noCall)
+    expect(new TextDecoder().decode(await file.read(noCall, 100))).toBe('int main;')
+    await file.release()
+    expect(calls).toEqual(['open', 'handle.stat', 'handle.read', 'handle.close'])
+  })
+
+  it('learns in one that a file is not there, and creates one in one and its mark', async () => {
+    const { vfs, calls, disk } = await counted()
+    await mkdir(join(disk.root, 'include'))
+    await open(vfs, 'warm', Oflags.CREAT | Oflags.EXCL, 64n).then(async (file) => { await file.release() })
+    // The first one in a folder may take a second on Windows, to tell a folder on the way from a file.
+    await expect(open(vfs, 'include/other.h')).rejects.toThrow()
+    calls.length = 0
+    await expect(open(vfs, 'include/absent.h')).rejects.toThrow()
+    expect(calls).toEqual(['open'])
+    calls.length = 0
+    await (await open(vfs, 'sub.o', Oflags.CREAT | Oflags.TRUNC, 64n)).release()
+    // The second and third keep the name for a listing of the root, which orivon.fs does not give. The last looks for a
+    // link another program made at the name that was just emptied.
+    expect(calls.filter((name) => !name.startsWith('handle.'))).toEqual(['open', 'mkdir', 'writeFile', 'readdir'])
+  })
+})
+
+describe('the links of the site', () => {
+  it('follows one another part of the site made, as a file and as a folder on the way', async () => {
+    const { vfs, disk } = await counted()
+    const made = await createRealDiskFs(disk.root)
+    await made.orivon.fs.mkdir(LINK_DIR)
+    await made.orivon.fs.mkdir('real')
+    await made.orivon.fs.writeFile('real/f', new TextEncoder().encode('through'))
+    // A first path reads the links, before the ones below exist.
+    await vfs.stat('/', 'real/f', true)
+    for (const [key, target] of [['to-file', 'real/f'], ['to-folder', '/orivon/app/real']] as const) {
+      await made.orivon.fs.writeFile(`${LINK_DIR}/${entryNameFor(key)}`, encodeEntry({ path: key, target }))
+      await made.orivon.fs.writeFile(key, new Uint8Array())
+    }
+    expect((await vfs.stat('/', 'to-folder/f', true)).size).toBe(7n)
+    expect((await vfs.stat('/', 'to-file', true)).size).toBe(7n)
+    expect((await vfs.stat('/', 'to-file', false)).filetype).toBe(7)
+  })
+})

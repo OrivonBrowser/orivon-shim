@@ -25,6 +25,7 @@ import type { HostStart } from '../worker/host-protocol.js'
 import { ChildProcess, type StdioMode } from './child.js'
 import { answerExit, answerVersion, nodeCommand, nodeForkStart, parseNodeArguments, type ForkRequest, type NodeCommand, type NodeExit, type NodeInvocation } from './node-program.js'
 import { readStdio } from './stdio.js'
+import { leadsGroup } from './pids.js'
 import { loadProgram, spawnError } from './program.js'
 import { shellStart, startShell, utilityStart } from './shell.js'
 import { scriptRun } from './shebang.js'
@@ -53,6 +54,12 @@ export interface SpawnOptions {
   readonly detached?: boolean
   readonly windowsHide?: boolean
   readonly windowsVerbatimArguments?: boolean
+  /**
+   * Not Node's: shows a WASIX program in a terminal of this size, which makes its descriptors 0, 1 and 2 one terminal
+   * (`isatty`, line editing, Ctrl-C, `\n` written as `\r\n`) whose whole output arrives on `stdout`. Write the keys of a
+   * terminal widget to `stdin`, and tell it of a new size with `child.resize(columns, rows)`. Other programs have none.
+   */
+  readonly terminal?: { readonly columns: number, readonly rows: number }
 }
 
 /** Node's `uid` and `gid`: the program's own user is one a child may run as, any other is refused at the call, `EPERM`, as Linux refuses it to an ordinary user. */
@@ -79,6 +86,15 @@ export async function missingDirectory (cwd: string | undefined): Promise<boolea
   }
 }
 
+/** `terminal`, checked: two positive whole numbers. */
+function terminalOption (terminal: SpawnOptions['terminal']): { columns: number, rows: number } | undefined {
+  if (terminal === undefined) return undefined
+  for (const name of ['columns', 'rows'] as const) {
+    if (!Number.isInteger(terminal?.[name]) || terminal[name] <= 0) throw invalidOption(`terminal.${name}`, 'a positive integer', terminal?.[name])
+  }
+  return { columns: terminal.columns, rows: terminal.rows }
+}
+
 /** The environment a child gets: `env` as given, or the page's process.env. */
 export function environmentOf (env: SpawnOptions['env']): Record<string, string> {
   // Through a local, never one optional chain from `globalThis`: a bundler's define of it drops the `?.` (util-debuglog.ts).
@@ -89,6 +105,7 @@ export function environmentOf (env: SpawnOptions['env']): Record<string, string>
 
 /** `signal` and `timeout`, which end a child the same way `kill()` does. */
 export function applyLifetime (child: ChildProcess, options: SpawnOptions): void {
+  if (options.detached === true) leadsGroup(child)
   const killSignal = options.killSignal ?? 'SIGTERM'
   if (options.signal !== undefined) {
     const abort = (): void => {
@@ -234,14 +251,18 @@ async function start (child: ChildProcess, command: string, args: readonly strin
     if (child.stopped) return
     if ('missing' in script) child.fail(spawnError('ENOENT', command, args))
     else if ('shell' in script) await startShell(child, script.shell, cwd, env, startProgram)
-    else await startNode(child, command, args, { args: script.node, env: (each) => ({ ...each }) }, parseNodeArguments(script.node), false, options, cwd)
+    else await startNode(child, command, args, { args: script.node, env: (each) => ({ ...each }) }, parseNodeArguments(script.node), false, [], options, cwd)
     return
+  }
+  const extra = {
+    ...(child.pid === undefined ? {} : { pid: child.pid }),
+    ...(options.terminal === undefined ? {} : { terminal: options.terminal })
   }
   await launchChild(
     child,
     `child_process ${command}`,
-    { type: 'spawn', command, args: child.spawnargs, env, preopens },
-    async () => ({ type: 'spawn', program: await loadProgram(command, args), args: child.spawnargs, env, preopens })
+    { type: 'spawn', command, args: child.spawnargs, env, preopens, ...extra },
+    async () => ({ type: 'spawn', program: await loadProgram(command, args), args: child.spawnargs, env, preopens, ...extra })
   )
 }
 
@@ -264,7 +285,7 @@ async function lacksProgram (command: string, args: readonly string[]): Promise<
 const startProgram: ProgramStarter = (command, args, options) => spawn(command, args, options)
 
 /** `node` as the program: a fork of the script, or of the runner for what has no script of the site. */
-async function startNode (child: ChildProcess, command: string, args: readonly string[], node: NodeCommand, invocation: NodeInvocation, ipc: boolean, options: SpawnOptions, cwd: string): Promise<void> {
+async function startNode (child: ChildProcess, command: string, args: readonly string[], node: NodeCommand, invocation: NodeInvocation, ipc: boolean, pipes: readonly number[], options: SpawnOptions, cwd: string): Promise<void> {
   if (options.cwd !== undefined && await missingDirectory(cwd)) { child.fail(spawnError('ENOENT', command, args)); return }
   if (invocation.version === true && invocation.refusal === undefined) { if (!child.stopped) answerVersion(child); return }
   let request: ForkRequest | NodeExit
@@ -285,7 +306,7 @@ async function startNode (child: ChildProcess, command: string, args: readonly s
     return
   }
   if ('exit' in request) { if (!child.stopped) answerExit(child, '', request.stderr, request.exit); return }
-  const fork = request
+  const fork = { ...request, pipes }
   await launchChild(child, `child_process node ${new URL(fork.url).pathname}`, fork, () => fork)
 }
 
@@ -295,6 +316,7 @@ export function spawn (command: string, argsOrOptions?: readonly string[] | Spaw
   validateArguments(texts)
   validateSpawnOptions(options)
   checkUser(options)
+  const terminal = terminalOption(options.terminal)
   const cwd = childDirectory(options.cwd)
   const stdio = readStdio(options.stdio)
   let shell = shellStart(command, texts, options.shell)
@@ -305,19 +327,23 @@ export function spawn (command: string, argsOrOptions?: readonly string[] | Spaw
   // An IPC channel to a program that is not Node, a descriptor past stderr: Node throws neither at the call, so each is the child's failure.
   const refusal = stdio.ipc && invocation === undefined
     ? refuseShim('child_process.spawn options.stdio', 'not-applicable', "'ipc' connects two Node processes; spawn node, or use fork, for a JavaScript child")
-    : stdio.refusal !== undefined ? refuseShim('child_process.spawn options.stdio', 'not-applicable', stdio.refusal) : undefined
+    : stdio.refusal !== undefined
+      ? refuseShim('child_process.spawn options.stdio', 'not-applicable', stdio.refusal)
+      : stdio.extra.length > 0 && invocation === undefined
+        ? refuseShim('child_process.spawn options.stdio', 'not-applicable', 'a descriptor past stderr is a pipe between two Node processes; spawn node, or use fork, for a JavaScript child')
+        : undefined
   const ipc = stdio.ipc && invocation !== undefined
   const spawnargs = shell !== undefined && options.shell !== undefined && options.shell !== false
     ? [shell.spelled, '-c', shell.script]
     : [options.argv0 ?? command, ...texts]
-  const child = new ChildProcess({ spawnfile: shell === undefined ? command : shell.spelled, spawnargs, stdio: stdio.modes, redirects: stdio.redirects, ipc, serialization: options.serialization ?? 'json' })
+  const child = new ChildProcess({ spawnfile: shell === undefined ? command : shell.spelled, spawnargs, stdio: stdio.modes, redirects: stdio.redirects, extra: invocation === undefined ? [] : stdio.extra, stdioLength: stdio.length, ipc, serialization: options.serialization ?? 'json' })
   if (refusal !== undefined) {
     child.fail(refusal)
     return child
   }
   applyLifetime(child, options)
   if (shell !== undefined) void startShell(child, shell, cwd, environmentOf(options.env), startProgram)
-  else if (node === undefined || invocation === undefined) void start(child, command, texts, options, cwd)
-  else void startNode(child, command, texts, node, invocation, ipc, options, cwd)
+  else if (node === undefined || invocation === undefined) void start(child, command, texts, terminal === undefined ? options : { ...options, terminal }, cwd)
+  else void startNode(child, command, texts, node, invocation, ipc, stdio.extra.map(({ fd }) => fd), options, cwd)
   return child
 }

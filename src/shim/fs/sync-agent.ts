@@ -19,6 +19,7 @@ import { callDeadline } from '../worker/call-deadline.js'
 import type { FromWorker, ToWorker, WorkerLike } from '../worker/protocol.js'
 import { type RealmView, realmToken } from '../worker/realm-views.js'
 import type { SyncOrivonFs } from './sync-orivon.js'
+import { holdWritten } from './held-writes.js'
 
 /** The browser's cap on one synchronous read or write of the page. */
 export const PAGE_CAP = 2 * 1024 * 1024
@@ -222,7 +223,7 @@ export async function askHelperRealms (): Promise<HelperRealms | undefined> {
  * program whose own code names a call that reads such a file also gets the helper now.
  */
 export function noteLarge (): void {
-  if ((globalThis as Record<symbol, unknown>)[Symbol.for('orivon.shim.sync-names')] === true) startSyncAgent()
+  if (namesSync()) startSyncAgent()
   if (noted) return
   noted = true
   void (async () => {
@@ -230,6 +231,38 @@ export function noteLarge (): void {
     await fs.mkdir(FOLDER, { recursive: true })
     await fs.writeFile(`${FOLDER}/large`, new Uint8Array(0))
   })().catch(() => { noted = false })
+}
+
+/** Whether the program's own code names a synchronous call that needs the helper, as the hold before its entry noted. */
+function namesSync (): boolean { return (globalThis as Record<symbol, unknown>)[Symbol.for('orivon.shim.sync-names')] === true }
+
+/** A helper that has been started and cannot be asked yet. */
+export function helperStarting (): boolean { return agent !== undefined && !agent.ready && !agent.dead }
+
+/** Whether an asynchronous call should learn a file's size: a large one would have it wait for a helper. */
+export function helperMayBeWaitedFor (): boolean {
+  if (!namesSync()) return false
+  if (agent !== undefined) return helperStarting()
+  return factory !== undefined || (typeof (globalThis as { document?: unknown }).document !== 'undefined' && hasChildHost())
+}
+
+/**
+ * An asynchronous call met a file over the cap. The helper is started where the program names a call that needs it, and
+ * the answer is what that call waits for before it answers, so that the next synchronous one finds it up: `undefined`
+ * where there is nothing to wait for. It settles by `START_MS` whether or not a helper came.
+ */
+export function largeSeen (): Promise<void> | undefined {
+  noteLarge()
+  return helperStarting() ? agent!.started : undefined
+}
+
+/**
+ * The first synchronous call of a program that names a large-file one starts the helper behind it, so that what another
+ * program or an earlier version put in the site's folder can be read once the page has returned to its event loop.
+ */
+export function startBehind (): void {
+  if (agent !== undefined || !namesSync()) return
+  try { startSyncAgent() } catch (error) { console.error('orivon shim sync helper:', error) }
 }
 
 // What the hold before an entry calls (sync-hold.ts), which imports nothing of the shim: in a built Electron app the
@@ -338,6 +371,13 @@ function postedWrite (twin: SyncOrivonFs, path: string, data: Uint8Array): void 
   twin.rename(part, path)
 }
 
+/** Holds what a posted write put on the disk (held-writes.ts). A refused `stat` only means it is not held. */
+function holdPosted (twin: SyncOrivonFs, path: string, data: Uint8Array): void {
+  let stat
+  try { stat = twin.stat(path) } catch { return }
+  holdWritten(path, data, stat, agent?.started)
+}
+
 function isFolder (twin: SyncOrivonFs, path: string): boolean {
   try {
     return twin.stat(path).isDirectory
@@ -356,8 +396,10 @@ export function writeLarge (twin: SyncOrivonFs, path: string, data: Uint8Array):
   noteLarge()
   startSyncAgent()
   const current = usable()
-  if (current === undefined) postedWrite(twin, path, data)
-  else ask(twin, current, { op: 'write', path, data }, data.length)
+  if (current === undefined) {
+    postedWrite(twin, path, data)
+    holdPosted(twin, path, data)
+  } else ask(twin, current, { op: 'write', path, data }, data.length)
 }
 
 /** Removes a tree the browser will not measure in one call; false where there is no helper to ask. */

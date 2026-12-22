@@ -27,8 +27,9 @@ serve pages or an API to themselves, and a ported one cannot run without `http.c
 connections alive (`keepAlive`, 5 s idle), as Node 24's do. `https`
 connects with `tls.connect`, so what the browser's TLS cannot apply goes to the shim's engine; a proxy tunnel
 ([`proxy-tunnel.ts`](proxy-tunnel.ts)) runs there, and neither it nor a request to an HTTP proxy is ever sent straight
-out. A `socketPath` reaches a server this app listens on at that path, over `http`
-only. A socket the agent reuses runs each response's events in that request's async context.
+out. A connection the browser made resumes no session and reports no `'keylog'` or `'session'` event. A `socketPath`
+reaches a server this app listens on at that path, over `http` or `https`. A socket the agent reuses runs each
+response's events in that request's async context.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
 [`../node-errors.ts`](../node-errors.ts),
@@ -48,16 +49,19 @@ README's "What it must never import".
 | Response: `ServerResponse`, `OutgoingMessage`, `writeHead` (every overload), the header methods, `write`, `end`, `flushHeaders`, `addTrailers`, `writeContinue`, `writeProcessing`, `writeEarlyHints`, `'finish'`, `'close'`, `'drain'` | Framing, `Date`, `Connection` and `Keep-Alive` follow Node's rules. |
 | Options `IncomingMessage`, `ServerResponse`, `keepAliveTimeout`, `headersTimeout`, `requestTimeout`, `timeout`, `requireHostHeader`, `maxHeaderSize`, `noDelay`, `keepAlive` | Applied. |
 | `http.STATUS_CODES`, `METHODS`, `maxHeaderSize`, `validateHeaderName`, `validateHeaderValue` | |
-| **Stored only:** `maxHeadersCount`, `maxRequestsPerSocket`, `connectionsCheckingInterval`, `highWaterMark` and the other options Node lists | No behaviour hangs on them: no header count or per-connection request cap is applied, and the timeouts below run on their own timers instead of a periodic sweep. |
+| `maxHeadersCount`, `maxRequestsPerSocket` (with `'dropRequest'`), `keepAliveTimeoutBuffer`, `rejectNonStandardBodyWrites`, `shouldUpgradeCallback`, `httpAllowHalfOpen` | Applied. |
+| **Stored only:** `connectionsCheckingInterval` | The timeouts below run on their own timers instead of a periodic sweep. |
 | `https.createServer([options][, listener])`, `new https.Server()` | The same server over the shim's own TLS ([`../tls-engine/`](../tls-engine/README.md)): its sockets are `TLSSocket`s, so `req.socket.encrypted` is `true`, and it takes every option and method `tls.Server` does. |
 | `http.setMaxIdleHTTPParsers(max)` | Checks `max` as Node does and changes nothing: there is no pool of parsers. |
 | `http._connectionListener` ([`foreign-server.ts`](foreign-server.ts) for an emitter that is no `http.Server`) | Serves HTTP on any duplex stream for the object it is called on, which is what `mitm` and `httpolyglot` do. A `Server` listens to `'connection'` with it. |
 
 ## Design notes
 
-**A connection answers one request at a time** ([`server-connection.ts`](server-connection.ts)).
-Bytes a pipelining client sends behind a request wait, and the socket is paused once they pass 64
-KiB, until the response has finished. A response that finishes before its request body was read
+**Pipelined requests run side by side** ([`server-connection.ts`](server-connection.ts)), as in Node.
+Each is handed to the app once its head is read, and the answers go out in the order the requests
+came: what a response writes before its turn is held. The socket is not read while what is held, or
+what it has not sent, is over its high-water mark. As in Node, handlers that write nothing hold no
+bytes, so requests nobody answers are not counted by that mark. A response that finishes before its request body was read
 throws the rest of the body away, so the next request is reached; a `Connection: close` response
 does not wait for it.
 
