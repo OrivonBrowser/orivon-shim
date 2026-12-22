@@ -214,6 +214,27 @@ function dirnameStep (build: PluginBuild, mode: NonNullable<ShimPluginOptions['d
   }
 }
 
+/**
+ * With no `dirname` option, `__dirname` and `__filename` are the file's place below the app's folder under the virtual
+ * root, as `import.meta.dirname` and `fork` have them. It runs after the step that reads `fork` and `spawn` targets,
+ * which reads the two names as the source writes them. A CommonJS output, and any but an ES module built for the
+ * `node` platform, keeps the free names, which the Node that runs it answers; an `.mjs` file has none in Node.
+ */
+export function virtualDirnameStep (build: PluginBuild, appRoot: string | undefined, virtualRoot: string): SourceStep {
+  const place = placeIn(build, undefined, appRoot, virtualRoot)
+  const { format, platform } = build.initialOptions
+  const nodeRuns = format === 'cjs' || (platform === 'node' && format !== 'esm')
+  return {
+    wants: (source, file) => !nodeRuns && build.initialOptions.bundle === true && !/\.m[jt]s$/.test(file) && SCOPED.some((name) => source.includes(name)),
+    apply: async (source, file, loader) => {
+      const free = await freeNames(build, source, loader)
+      if (free.length === 0) return undefined
+      const at = place(file)
+      return afterPrologue(source, `var ${free.map((name) => `${name} = ${name === '__dirname' ? at.dirname : at.filename}`).join(', ')};`)
+    }
+  }
+}
+
 // ---- standIns
 
 /** True for a file of an installed package, false for one of the app's own. */

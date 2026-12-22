@@ -35,7 +35,8 @@ import { ThreadEnd } from '../worker/thread-end.js'
 import { threadHub, type ThreadAllocation } from '../worker/thread-hub.js'
 import type { HostStart } from '../worker/host-protocol.js'
 import { ChildProcess } from './child.js'
-import { moduleUrl } from './fork.js'
+import { moduleAddress } from './module-address.js'
+import { inFolder } from './node-program.js'
 import { environmentOf, launchChild, type SpawnOptions } from './spawn.js'
 import { checkExecArgv } from './worker-exec-argv.js'
 import { type ResourceLimits, settledResourceLimits, startingResourceLimits } from './worker-resource-limits.js'
@@ -50,6 +51,15 @@ const SHARE_ENV = Symbol.for('nodejs.worker_threads.SHARE_ENV')
 /** The name a thread has when `name` is not given, and the one a script given as a string runs under. */
 const DEFAULT_THREAD_NAME = 'WorkerThread'
 const EVAL_FILENAME = '[worker eval]'
+
+/** `start` with the text of `file` as the thread's script, where the site's folder holds that file; `start` as it is where not. */
+async function writtenScript<T extends object> (file: string, start: T): Promise<T | (T & { evalSource: string })> {
+  if (!await inFolder(file)) return start
+  const fs = await import('../fs/promises.js')
+  const source = String(await fs.default.readFile(file, 'utf8'))
+  const names = `var __filename = ${JSON.stringify(file)}, __dirname = ${JSON.stringify(file.slice(0, file.lastIndexOf('/')))};`
+  return { ...start, evalSource: `${names}${source.startsWith('#!') ? '//' : ''}${source}` }
+}
 
 /** Node throws `DataCloneError` synchronously from `new Worker()` for anything `workerData`/
  * `transferList` cannot actually carry (a function, a Symbol, ...); this shim's own send happens
@@ -172,6 +182,8 @@ export class Worker extends EventEmitter {
     const origin = globalThis.location?.origin
     let url = ''
     let path = EVAL_FILENAME
+    let file: string | undefined
+    let built = false
     if (options.eval) {
       if (typeof filename !== 'string') {
         throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The property 'options.eval' must be false when 'filename' is not a string. Received ${String(options.eval)}`)
@@ -180,12 +192,12 @@ export class Worker extends EventEmitter {
       if (filename.protocol === 'data:') {
         throw refuseShim('worker_threads.Worker', 'unimplemented', 'a data: URL as the thread\'s script is not supported: pass a module path, or the code as a string with eval: true')
       }
-      url = moduleUrl(filename, origin as string, 'worker_threads.Worker', 'a thread')
+      ;({ url, file, built } = moduleAddress(filename, processDirectory(), origin as string, 'worker_threads.Worker', 'a thread'))
       path = new URL(url).pathname
     } else if (typeof filename !== 'string') {
       throw invalidArgType('filename', 'of type string or an instance of URL', filename)
     } else if (filename.startsWith('/') || /^\.\.?[\\/]/.test(filename)) {
-      url = moduleUrl(filename, origin as string, 'worker_threads.Worker', 'a thread')
+      ;({ url, file, built } = moduleAddress(filename, processDirectory(), origin as string, 'worker_threads.Worker', 'a thread'))
       path = new URL(url).pathname
     } else {
       throw codedError(TypeError, 'ERR_WORKER_PATH', `The worker script or module filename must be an absolute path or a relative path starting with './' or '../'. Received "${filename}"`)
@@ -347,7 +359,11 @@ export class Worker extends EventEmitter {
     let createWorker = request === undefined ? undefined : (workerName: string): globalThis.Worker | LinkedWorker => hostedWorker(request, workerName)
     // On a page that waits, the thread is asked for before `new Worker` returns, of a realm the wait does not hold.
     if (createWorker === undefined && pageWaits()) createWorker = (workerName) => takeThreadWorker(child, workerName)
-    void launchChild(child, label, threadStart as unknown as HostStart, () => threadStart, [portChannel.port2, control.port2, ...transferList], false, createWorker, createWorker !== undefined)
+    // A file the program wrote in the site's folder is run from its text. A page that waits starts its thread before
+    // `new Worker` returns, and reads nothing first.
+    const written = file !== undefined && !built && createWorker === undefined && file.startsWith(`${VIRTUAL_ROOT}/`) ? file : undefined
+    const local = written === undefined ? () => threadStart : async () => await writtenScript(written, threadStart)
+    void launchChild(child, label, threadStart as unknown as HostStart, local, [portChannel.port2, control.port2, ...transferList], false, createWorker, createWorker !== undefined)
   }
 
   /** The thread's id, one counter per process, and -1 once it has exited, as Node's. */
