@@ -12,9 +12,5 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('systemPreferences')('works', 'getAnimationSettings', 'Follows the `prefers-reduced-motion` media query.', ''),
   ...of('systemPreferences')('inert', 'askForMediaAccess canPromptTouchID getColor getEffectiveAppearance getMediaAccessStatus getSystemColor getUserDefault isAeroGlassEnabled isDarkMode isHighContrastColorScheme isSwipeTrackingFromScrollEventsEnabled isTrustedAccessibilityClient postLocalNotification postNotification postWorkspaceNotification promptTouchID registerDefaults removeUserDefault setUserDefault subscribeLocalNotification subscribeNotification subscribeWorkspaceNotification unsubscribeLocalNotification unsubscribeNotification unsubscribeWorkspaceNotification', 'Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.', '', { level: 'full' }),
   ...of('systemPreferences')('inert', 'effectiveAppearance accessibilityDisplayShouldReduceTransparency', 'Reads `undefined`, as on ' +
-    'Linux: macOS has it.', 'undefined, as on Linux', { level: 'full' }),
-  ...of('systemPreferences')('inert', 'effectiveAppearance accessibilityDisplayShouldReduceTransparency', 'Reads `undefined`, as on ' +
-    'Linux: macOS has it.', 'undefined, as on Linux', { level: 'full' }),
-  ...of('systemPreferences')('inert', 'effectiveAppearance accessibilityDisplayShouldReduceTransparency', 'Reads `undefined`, as on ' +
     'Linux: macOS has it.', 'undefined, as on Linux', { level: 'full' })
 ]

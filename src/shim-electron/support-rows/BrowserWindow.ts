@@ -125,17 +125,5 @@ export const MEMBERS: readonly SupportRow[] = [
     'window\'s `is...`, `has...`, `get...` and `set...` methods of the same name do: a later window keeps what it is set to, the first, which ' +
     'is the tab, keeps only what a page can do.', 'as the method of the same name'),
   ...each('BrowserWindow')('inert', 'excludedFromShownWindowsMenu snapped tabbingIdentifier', 'Reads `undefined`: Electron has it on macOS ' +
-    'or Windows only.', '', { level: 'full' }),
-  ...each('BrowserWindow')('different', 'accessibleTitle closable documentEdited focusable fullScreen fullScreenable kiosk maximizable ' +
-    'minimizable movable representedFilename resizable shadow simpleFullScreen title visibleOnAllWorkspaces', 'Read and write what the ' +
-    'window\'s `is...`, `has...`, `get...` and `set...` methods of the same name do: a later window keeps what it is set to, the first, which ' +
-    'is the tab, keeps only what a page can do.', 'as the method of the same name'),
-  ...each('BrowserWindow')('inert', 'excludedFromShownWindowsMenu snapped tabbingIdentifier', 'Reads `undefined`: Electron has it on macOS ' +
-    'or Windows only.', '', { level: 'full' }),
-  ...each('BrowserWindow')('different', 'accessibleTitle closable documentEdited focusable fullScreen fullScreenable kiosk maximizable ' +
-    'minimizable movable representedFilename resizable shadow simpleFullScreen title visibleOnAllWorkspaces', 'Read and write what the ' +
-    'window\'s `is...`, `has...`, `get...` and `set...` methods of the same name do: a later window keeps what it is set to, the first, which ' +
-    'is the tab, keeps only what a page can do.', 'as the method of the same name'),
-  ...each('BrowserWindow')('inert', 'excludedFromShownWindowsMenu snapped tabbingIdentifier', 'Reads `undefined`: Electron has it on macOS ' +
     'or Windows only.', '', { level: 'full' })
 ]

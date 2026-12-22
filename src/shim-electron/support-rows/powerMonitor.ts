@@ -16,9 +16,5 @@ export const MEMBERS: readonly SupportRow[] = [
     'working in another program counts as idle. The state is never `locked`.', 'idle time counts input in the app only'),
   ...of('powerMonitor')('inert', 'getCurrentThermalState', 'Answers `unknown`, as on Linux.', 'always unknown', { returns: 'unknown' }),
   ...of('powerMonitor')('different', 'onBatteryPower', 'Reads the page\'s battery: `false` until it has answered, a moment after the page ' +
-    'starts.', 'from the page\'s battery'),
-  ...of('powerMonitor')('different', 'onBatteryPower', 'Reads the page\'s battery: `false` until it has answered, a moment after the page ' +
-    'starts.', 'from the page\'s battery'),
-  ...of('powerMonitor')('different', 'onBatteryPower', 'Reads the page\'s battery: `false` until it has answered, a moment after the page ' +
     'starts.', 'from the page\'s battery')
 ]

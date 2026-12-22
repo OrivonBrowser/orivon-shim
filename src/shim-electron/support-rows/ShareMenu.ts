@@ -12,7 +12,5 @@ export const OWN: readonly SupportRow[] = [
 
 /** The rows of its members. */
 export const MEMBERS: readonly SupportRow[] = [
-  ...each('ShareMenu')('works', 'popup closePopup', 'Show nothing, as on Linux.', ''),
-  ...each('ShareMenu')('works', 'popup closePopup', 'Show nothing, as on Linux.', ''),
   ...each('ShareMenu')('works', 'popup closePopup', 'Show nothing, as on Linux.', '')
 ]

@@ -14,11 +14,5 @@ export const OWN: readonly SupportRow[] = [
 export const MEMBERS: readonly SupportRow[] = [
   ...each('TouchBar')('works', 'escapeItem', 'Keeps the item given, else `null`, and shows nothing, as on Linux.', ''),
   ...of('TouchBar')('works', 'TouchBarButton TouchBarColorPicker TouchBarGroup TouchBarLabel TouchBarOtherItemsProxy TouchBarPopover ' +
-    'TouchBarScrubber TouchBarSegmentedControl TouchBarSlider TouchBarSpacer', 'Construct and keep their options, and show nothing, as on Linux.', ''),
-  ...each('TouchBar')('works', 'escapeItem', 'Keeps the item given, else `null`, and shows nothing, as on Linux.', ''),
-  ...of('TouchBar')('works', 'TouchBarButton TouchBarColorPicker TouchBarGroup TouchBarLabel TouchBarOtherItemsProxy TouchBarPopover ' +
-    'TouchBarScrubber TouchBarSegmentedControl TouchBarSlider TouchBarSpacer', 'Construct and keep their options, and show nothing, as on Linux.', ''),
-  ...each('TouchBar')('works', 'escapeItem', 'Keeps the item given, else `null`, and shows nothing, as on Linux.', ''),
-  ...of('TouchBar')('works', 'TouchBarButton TouchBarColorPicker TouchBarGroup TouchBarLabel TouchBarOtherItemsProxy TouchBarPopover ' +
     'TouchBarScrubber TouchBarSegmentedControl TouchBarSlider TouchBarSpacer', 'Construct and keep their options, and show nothing, as on Linux.', '')
 ]

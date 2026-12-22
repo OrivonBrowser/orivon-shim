@@ -62,8 +62,6 @@ import * as ImageView from './support-rows/ImageView.ts'
 import * as WebSocket from './support-rows/WebSocket.ts'
 import * as parentPort from './support-rows/parentPort.ts'
 import * as handed from './support-rows/handed.ts'
-import * as handed from './support-rows/handed.ts'
-import * as handed from './support-rows/handed.ts'
 import { ONE_REALM } from './support-rows/shared.ts'
 
 export { LEVEL_OF_BEHAVIOUR, levelOf } from './support-row.ts'
@@ -131,8 +129,6 @@ export const SUPPORT_ROWS: readonly SupportRow[] = [
   ...View.OWN,
   ...BaseWindow.OWN,
   ...globalShortcut.MEMBERS,
-  ...handed.MEMBERS,
-  ...handed.MEMBERS,
   ...handed.MEMBERS,
   ...remote.OWN,
   ...clipboard.OWN,
