@@ -41,9 +41,11 @@ export const MEMBERS: readonly SupportRow[] = [
     'main it answers the page\'s own address until a window loads another.',
     'the address the window was loaded with'),
   ...each('webContents')('different', 'loadURL loadFile',
-    `A load shows a page the build lists, matched by the path the address ends with, or an empty \`about:blank\`, or a \`data:\` HTML document, or ` +
+    `A load shows a page the build lists, matched by the path the address ends with, or writes an \`about:blank\` or \`data:\` HTML document, or ` +
     'shows another site\'s page in a `<webview>` under the `web.embed` grant (with no preload and no Node), and fires the load events; where the ' +
-    'page has no `<webview>` that loads, which is so in Orivon today for a page that starts with the boot, it refuses by name. ' + FRAMED +
+    'page has no `<webview>` that loads, which is so in Orivon today for a page that starts with the boot, it refuses by name. A load asked while ' +
+    'one is under way ends it, and its promise rejects with `ERR_ABORTED` (-3), as in Electron (a change of hash alone waits its turn); after a ' +
+    'load that failed with no page, `executeJavaScript` rejects. ' + FRAMED +
     ' There a load of another page, or the same one again, opens a new document, whose preload and scripts run anew, and only a change of hash keeps ' +
     'it. The tab\'s own page cannot be replaced: a later load there moves it to another path, query or hash under the same scheme and host, with ' +
     '`history.pushState` and a `popstate` event, and rejects for any other address. A page that is not listed is refused by name, except one of a scheme `protocol` serves, whose handler\'s document runs in the frame with the preload and its scripts (see `protocol.handle`). A view\'s first load opens its frame (see `WebContentsView`): a page ' +
@@ -70,10 +72,13 @@ export const MEMBERS: readonly SupportRow[] = [
     '`before-mouse-event`, `input-event` and `context-menu` are heard in the page\'s frames of its own origin too; a frame of another site, or one ' +
     'inside a shadow tree, is not heard. Where this differs: a listener of ' +
     'the page\'s own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` ' +
-    'reports main\'s lines too; `will-prevent-unload` cannot make the page unload; `did-frame-navigate` and `will-frame-navigate` are of the main ' +
+    'reports main\'s lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main ' +
     'frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, ' +
     '`unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the ' +
-    '`select-*` questions, which the browser asks the person itself.',
+    '`select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: ' +
+    '`will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, ' +
+    '`did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` ' +
+    'answers where it is.',
     'devtools, paint and dialog events never fire',
     { events: ['did-start-loading', 'did-start-navigation', 'did-frame-navigate', 'did-navigate', 'dom-ready', 'did-frame-finish-load', 'did-finish-load',
       'did-stop-loading', 'did-fail-load', 'did-fail-provisional-load', 'will-navigate', 'will-frame-navigate', 'did-navigate-in-page', 'page-title-updated',

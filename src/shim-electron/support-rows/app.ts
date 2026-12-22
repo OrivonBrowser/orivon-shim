@@ -61,8 +61,9 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('app')('different', 'getGPUFeatureStatus getAppMetrics', '`getGPUFeatureStatus` answers every feature as `enabled`, and `getAppMetrics` one ' +
     'process, the tab\'s, with no usage measured.', 'answers fixed values'),
   ...of('app')('different', 'quit exit relaunch',
-    'Run as Electron\'s: `quit` asks `before-quit` and each window\'s `close`, which can stop it, then `closed`, `will-quit` and `quit`; `exit` ' +
-    'asks nothing. A tab cannot close itself, so it reloads into a screen that says the app has quit, where nothing of the app runs, with a ' +
+    'Run as Electron\'s: `quit` asks `before-quit`, then each window in turn: its `close`, and the page\'s `beforeunload` (`will-prevent-unload`), ' +
+    'either of which can stop the quit, the windows that had agreed closing all the same; then `closed`, `will-quit` and `quit`. `exit` ' +
+    'asks nothing, ends a quit under way, and `quit` is emitted once. A tab cannot close itself, so it reloads into a screen that says the app has quit, where nothing of the app runs, with a ' +
     'button to open it again; after `relaunch`, it reloads into the app.',
     'the tab shows that the app has quit'),
   ...of('app')('inert', 'setAppUserModelId setLoginItemSettings focus hide show addRecentDocument ' +

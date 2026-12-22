@@ -14,6 +14,7 @@ import { refuse } from './errors.js'
 import { FRAME_SIZE_ATTRIBUTE, layFrame, paintFrame, zoomFrame } from './frame-box.js'
 import { FRAME_MARK, FRAME_SIZE, openHiddenFrame } from './hidden-frame.js'
 import type { Emitter, FrameJoin, PageHost, RealmGlobal } from './seams.js'
+import type { ShownListener } from './shown-events.js'
 import { openShownPage, refuseUnlisted, type ShownPage } from './shown-page.js'
 import { openIsolatedPage, type IsolatedDocument } from './isolated-page.js'
 import { mirrorPage } from './tab-mirror.js'
@@ -114,6 +115,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   let joined: Promise<PageHost>
   const moves: Array<() => void> = []
   const leaving: Array<() => void> = []
+  const heard: ShownListener[] = []
 
   const expectDocument = (): void => {
     current = undefined
@@ -268,7 +270,9 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   const showSite = async (next: Target, url: string): Promise<void> => {
     await refuseUnlisted(options.orivon, url)
     if (closed || target !== next) return
-    seatShown(openShownPage(tab, url, (made) => { dress(made); layFrame(made) }))
+    const page = openShownPage(tab, url, (made) => { dress(made); layFrame(made) })
+    page.listen?.((name, args) => { if (shown === page) for (const listener of heard) listener(name, args) })
+    seatShown(page)
   }
 
   /** A document with an origin of its own. */
@@ -411,6 +415,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     },
     style: (css) => shown?.style?.(css),
     answered: () => status,
+    onShown: (listener) => { heard.push(listener) },
     onMove: (listener) => { moves.push(listener) },
     onLeave: (listener) => { leaving.push(listener) },
     close: () => {

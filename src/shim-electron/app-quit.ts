@@ -9,10 +9,11 @@
 import type { EventEmitter } from './emitter.js'
 import { drawQuit, keepQuit } from './quit-screen.js'
 import type { BrowserWindowLike, RealmGlobal } from './seams.js'
+import { ASK_PAGE, askedByShim } from './unload-ask.js'
 import { electronEvent } from './window-load.js'
 
 /** A window as quitting needs it. */
-export type QuitWindow = BrowserWindowLike & { isDestroyed?: () => boolean, destroy?: () => void }
+export type QuitWindow = BrowserWindowLike & { isDestroyed?: () => boolean, destroy?: () => void, [ASK_PAGE]?: () => boolean }
 
 export interface AppQuitDeps {
   readonly global: RealmGlobal
@@ -121,26 +122,72 @@ export function createAppQuit (deps: AppQuitDeps): AppQuit {
     }, END_AFTER_MS)
   }
 
-  /** `closed`, `will-quit`, `quit`, then the end; `will-quit` may stop it. */
-  const finish = (code: number): void => {
-    for (const window of live()) destroy(window)
-    if (!emit('will-quit')) { quitting = false; return }
+  /** `quit` is said once, whoever ends the app, a listener of it among them. */
+  let saidQuit = false
+  const sayQuit = (code: number): void => {
+    if (saidQuit) return
+    saidQuit = true
     emit('quit', code)
+  }
+  /** `exit` was called: it ends the app, and whatever quit was under way goes no further. */
+  let exited = false
+  /** `false` when the window's page asked to stay and nothing overruled it. */
+  const askPage = (window: QuitWindow): boolean => {
+    try {
+      return window[ASK_PAGE]?.() ?? true
+    } catch (error) {
+      deps.report(error)
+      return true
+    }
+  }
+  const sayClosed = (): void => {
+    if (view.document !== undefined) drawQuit(view.document, { title: `${deps.name()} closed its window.`, button: 'Reload', press: reload })
+  }
+
+  /** `closed`, `will-quit`, `quit`, then the end; `will-quit` may stop it. An `exit` inside any of them ends it there. */
+  const finish = (code: number): void => {
+    if (exited) return
+    for (const window of live()) destroy(window)
+    if (exited) return
+    if (!emit('will-quit')) { quitting = false; return }
+    if (exited) return
+    sayQuit(code)
     end()
+  }
+
+  /**
+   * Each window is asked in turn, `close` and then its page. When one refuses, those that had agreed still go, as
+   * Electron does; they go after the quit is called off, so the app hears them as windows it closed.
+   */
+  const closeAll = (): boolean => {
+    const agreed: QuitWindow[] = []
+    for (const window of live()) {
+      if (window.isDestroyed?.() === true) continue
+      if (!askClose(window) || !askPage(window)) {
+        later(() => { for (const each of agreed) destroy(each) })
+        return false
+      }
+      if (exited) return false
+      agreed.push(window)
+    }
+    return true
   }
 
   const quit = (): void => {
     if (quitting || ended) return
     quitting = true
-    if (!emit('before-quit') || !live().every(askClose)) { quitting = false; return }
+    if (!emit('before-quit')) { quitting = false; return }
+    if (exited) return
+    if (!closeAll()) { if (!exited) quitting = false; return }
     later(() => { finish(0) })
   }
 
   const exit = (code = 0): void => {
-    if (ended) return
+    if (ended || exited) return
+    exited = true
     quitting = true
     for (const window of live()) destroy(window)
-    emit('quit', code)
+    sayQuit(code)
     end()
   }
 
@@ -154,12 +201,13 @@ export function createAppQuit (deps: AppQuitDeps): AppQuit {
     emit('window-all-closed')
     if (!asked) emit('before-quit')
     emit('will-quit')
-    emit('quit', 0)
+    sayQuit(0)
     ended = true
   }
 
   view.addEventListener?.('pagehide', (event: { persisted?: boolean }) => { gone(event.persisted === true) })
   view.addEventListener?.('beforeunload', (event: { preventDefault: () => void, returnValue?: unknown }) => {
+    if (askedByShim(event)) return
     if (ended || quitting || !deps.isReady()) return
     const listens = deps.app().listenerCount('before-quit') > 0 || live().some((window) => window.listenerCount('close') > 0)
     if (!listens) return
@@ -179,7 +227,7 @@ export function createAppQuit (deps: AppQuitDeps): AppQuit {
     windowClosed: (window) => {
       if (quitting || ended) return
       // The first window is the tab, which stays: it shows that the app closed it.
-      if (window.id === 1 && view.document !== undefined) drawQuit(view.document, { title: `${deps.name()} closed its window.`, button: 'Reload', press: reload })
+      if (window.id === 1) sayClosed()
       if (live().length > 0) return
       if (deps.app().listenerCount('window-all-closed') > 0) emit('window-all-closed')
       else quit()

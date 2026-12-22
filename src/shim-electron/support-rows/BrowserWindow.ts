@@ -63,10 +63,11 @@ export const MEMBERS: readonly SupportRow[] = [
     'paints behind the page'),
   ...each('BrowserWindow')('different', 'send loadURL loadFile getURL reload reloadIgnoringCache openDevTools closeDevTools toggleDevTools isDevToolsOpened', 'Forwarded ' +
     'to the window\'s `webContents`, whose rows say what each does.', 'as the same member of webContents'),
-  ...each('BrowserWindow')('different', 'close destroy', '`close` fires (not from `destroy`) and a listener may prevent it, then the window goes, ' +
-    '`closed` fires, `isDestroyed()` answers `true` and `getAllWindows` leaves it out; the page\'s `window.close()` does the same. A later ' +
-    'window\'s children close first. The first window is the tab, which stays: it shows that the app closed its window, and with no other ' +
-    'window left the app gets `window-all-closed`, or quits where nothing listens for it.',
+  ...each('BrowserWindow')('different', 'close destroy', '`close` fires (not from `destroy`) and a listener may prevent it, then the page\'s `beforeunload` runs, and a page that refuses keeps the ' +
+    'window unless `will-prevent-unload` calls `preventDefault()` (a page of another site is not asked); then the window goes, ' +
+    '`closed` fires, `isDestroyed()` answers `true` and `getAllWindows` leaves it out; the page\'s `window.close()` does the same. A later window\'s children close first. The first ' +
+    'window is the tab, which stays: it shows that the app closed its window, and with no other window left the app gets `window-all-closed`, ' +
+    'or quits where nothing listens for it.',
     'the tab stays when the first window closes'),
   ...each('BrowserWindow')('works', 'isDestroyed', '', ''),
   ...each('BrowserWindow')('different', 'contentView getContentView', `A \`WebContentsView\` whose \`webContents\` is the window's, at the window's ` +

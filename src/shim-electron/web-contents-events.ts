@@ -8,6 +8,7 @@
 import { inEveryFrame, type FramePlace } from './page-frames.js'
 import { OWN_FRAMES } from './web-frame-main.js'
 import { APP_ADDRESS, electronEvent, type ElectronEvent, type PageSeat, type PageWindow } from './window-load.js'
+import { askedByShim } from './unload-ask.js'
 
 export interface EventTargets {
   readonly contents: {
@@ -402,6 +403,8 @@ export function createContentsEvents (to: EventTargets): ContentsEvents {
     {
       events: ['will-prevent-unload'],
       attach: (page) => hear(page, 'beforeunload', (event: any) => {
+        // `close()` and `app.quit()` say this one themselves (`unload-ask.ts`).
+        if (askedByShim(event)) return
         if (event.defaultPrevented || (typeof event.returnValue === 'string' && event.returnValue !== '')) fire('will-prevent-unload', {})
       })
     }
