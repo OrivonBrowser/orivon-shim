@@ -34,10 +34,13 @@
 // session's cookies only with `credentials: 'include'`, and where the page keeps web security (`cors`) its answer is
 // read only if its `Access-Control-Allow-Origin`, as the session's hooks left it, allows that origin (and
 // `Access-Control-Allow-Credentials` allows the cookies), else the request fails as the browser's does; a `no-cors`
-// request answers an opaque response. No preflight request is sent: the check is made on the answer.
+// request answers an opaque response. One that is more than a form could send (`cors-preflight.ts`) asks the other origin
+// first with `OPTIONS`, at the address it goes to and at each it is redirected to, and fails unless the answer allows it.
+// The answer to that question is not kept: the next such request asks again.
 
 import { clientFetch, opaqueAnswer, type NodeLayer, type ResponseClasses } from './client-fetch.js'
 import type { Connections } from './connections.js'
+import { allowsOrigin, mayCross } from './cors-preflight.js'
 import type { SchemeTable } from './protocol.js'
 import { otherOriginXhr, type XhrDeps } from './other-origins-xhr.js'
 import type { RealmGlobal } from './seams.js'
@@ -112,14 +115,6 @@ function isOther (realm: PageRealm, url: URL): boolean {
   return (url.protocol === 'http:' || url.protocol === 'https:') && url.origin !== realm.location?.origin
 }
 
-/** Whether an answer whose headers are `headers` lets a page of `origin` read it, as the browser's CORS check says. */
-export function allowsOrigin (headers: Headers, origin: string, credentials: boolean): boolean {
-  const allowed = headers.get('access-control-allow-origin')?.trim()
-  if (allowed === '*') return !credentials
-  if (allowed !== origin) return false
-  return !credentials || headers.get('access-control-allow-credentials')?.trim() === 'true'
-}
-
 /**
  * Gives `realm`, the page of a window without web security, or of a view with no boot, the `fetch` and the `XMLHttpRequest` the comment at the
  * top of this file says. Once per realm.
@@ -161,7 +156,21 @@ export function openToOtherOrigins (realm: PageRealm, given: OtherOriginsDeps): 
     // The header a browser adds for a page of that origin: to another origin, and to its own for a method that may change something.
     const own = origin !== undefined && (!same || (request.method !== 'GET' && request.method !== 'HEAD')) ? new Headers([['origin', origin]]) : undefined
     const connections = deps.connections?.()
-    const answer = await clientFetch({ node, access, userAgent: deps.userAgent(), classes, own, page: true, schemes: deps.schemes?.(), hooks: hooks === undefined ? undefined : { hooks, asker }, connections }, url, request)
+    const common = { node, userAgent: deps.userAgent(), classes, page: true, hooks: hooks === undefined ? undefined : { hooks, asker }, connections }
+    /** Whether the page may send this request, by now a `method`, to `to`. */
+    const crosses = async (to: URL, method: string): Promise<boolean> => {
+      if (origin === undefined || deps.cors !== true || to.origin === origin) return true
+      if (request.mode === 'same-origin') return false
+      if (request.mode === 'no-cors') return true
+      const headers = new Headers(request.headers)
+      // What a redirect to another origin takes off the request (`client-fetch.ts`).
+      if (to.origin !== url.origin) headers.delete('authorization')
+      if (method !== request.method) headers.delete('content-type')
+      return await mayCross({ method, headers, credentials: request.credentials === 'include' }, origin, async (own) =>
+        await clientFetch({ ...common, access: undefined, own }, to, new PageRequest(to.href, { method: 'OPTIONS', redirect: 'manual', credentials: 'omit', signal: request.signal })))
+    }
+    if (!await crosses(url, request.method)) throw new TypeError('Failed to fetch')
+    const answer = await clientFetch({ ...common, access, own, schemes: deps.schemes?.(), redirected: async (_status, method, to) => await crosses(new URL(to), method) }, url, request)
     if (origin === undefined || deps.cors !== true || new URL(answer.url || url.href).origin === origin) return answer
     if (request.mode !== 'no-cors' && allowsOrigin(answer.headers, origin, request.credentials === 'include')) return answer
     await answer.body?.cancel().catch(() => {})

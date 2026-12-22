@@ -18,7 +18,7 @@ import { holdScripts } from './held-script.js'
 import { PAGE_STYLE } from './insert-css.js'
 import { HELLO, ISOLATED_ATTRIBUTE, type AgentOptions, type AskedAnswer, type AskedRequest, type FromFrame, type FromRenderer, type FromTab } from './isolated-channel.js'
 import { opaqueAnswer } from './client-fetch.js'
-import { allowsOrigin } from './other-origins.js'
+import { allowsOrigin, mayCross } from './cors-preflight.js'
 import type { SchemeTable } from './protocol.js'
 import type { IpcSide, RealmGlobal } from './seams.js'
 import type { ShownPage } from './shown-page.js'
@@ -178,8 +178,18 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
     const to = new URL(url)
     const table = frame.schemes?.()
     if (table?.handles(to) !== true) return await page.fetch(request)
+    const own = `${to.protocol}//${to.host}` === given.origin
+    if (!own && request.mode !== 'no-cors') {
+      const may = request.mode !== 'same-origin' && await mayCross({ method: request.method, headers: request.headers, credentials: request.credentials === 'include' }, given.origin, async (headers) => {
+        const question = new Request(url, { method: 'OPTIONS', redirect: 'manual', signal })
+        // A `Request` takes none of these from a page.
+        Object.defineProperty(question, 'headers', { value: headers })
+        return await table.serve(question)
+      })
+      if (!may) throw new TypeError('Failed to fetch')
+    }
     const answer = await table.serve(request)
-    if (`${to.protocol}//${to.host}` === given.origin || (asked.mode !== 'no-cors' && allowsOrigin(answer.headers, given.origin, asked.credentials === 'include'))) return answer
+    if (own || (asked.mode !== 'no-cors' && allowsOrigin(answer.headers, given.origin, asked.credentials === 'include'))) return answer
     await answer.body?.cancel().catch(() => {})
     if (asked.mode === 'no-cors') return opaqueAnswer(globalThis)
     throw new TypeError('Failed to fetch')
