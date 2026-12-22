@@ -5,6 +5,7 @@ import { Buffer } from 'buffer'
 import { AbortError } from '../polyfills/abort-error.js'
 import { codes } from './errors.js'
 import { fromEventLoop } from '../uncaught.js'
+import { LINK_HEADER } from '../http/header-tokens.js'
 
 type Method = (...args: any[]) => any
 const uncurry = (method: Method) => (self: unknown, ...args: unknown[]): any => Reflect.apply(method, self, args)
@@ -109,8 +110,6 @@ export const validateBuffer = hideStackFrames((value: unknown, name: string): vo
 export const validateAbortSignal = hideStackFrames((signal: unknown, name: string): void => {
   if (signal !== undefined && (signal === null || typeof signal !== 'object' || !('aborted' in (signal as object)))) fail(name, 'AbortSignal', signal)
 })
-
-const LINK_HEADER = /^(?:<[^>]*>)(?:\s*;\s*[^;"\s]+(?:=(")?[^;"\s]*\1)?)*$/
 
 export const validateLinkHeaderValue = hideStackFrames((hints: unknown): string => {
   const format = 'must be an array or string of format "</styles.css>; rel=preload; as=style"'

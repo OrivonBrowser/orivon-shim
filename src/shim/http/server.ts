@@ -6,7 +6,7 @@
 // close() is the net.Server's (net/server.ts): it stops accepting and 'close' comes once the last connection has
 // ended. Idle connections are closed straight away, and a request still in flight is answered and then closed.
 
-import { invalidArgType } from '../arg-errors.js'
+import { invalidArgType, outOfRangeError } from '../arg-errors.js'
 import { Server as NetServer, kSecureAccept, kListenKind, kRejection, type NetListenFn, type SecureAcceptFn } from '../net/server.js'
 import { getOrivon } from '../orivon-global.js'
 import { HttpConnection, type HttpServerHost } from './server-connection.js'
@@ -37,6 +37,10 @@ export interface HttpServerOptions {
   requestTimeout?: number
   timeout?: number
   connectionsCheckingInterval?: number
+  keepAliveTimeoutBuffer?: number
+  rejectNonStandardBodyWrites?: boolean
+  shouldUpgradeCallback?: (request: IncomingMessage) => unknown
+  highWaterMark?: number
   requireHostHeader?: boolean
   maxHeaderSize?: number
   joinDuplicateHeaders?: boolean
@@ -52,6 +56,14 @@ export interface HttpServerOptions {
 
 export type RequestListener = (req: IncomingMessage, res: ServerResponse) => void
 
+function wholeNumber (value: unknown, name: string): number | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'number') throw invalidArgType(name, 'of type number', value)
+  if (!Number.isInteger(value)) throw outOfRangeError(name, 'an integer', value)
+  if (value < 0) throw outOfRangeError(name, `>= 0 && <= ${Number.MAX_SAFE_INTEGER}`, value)
+  return value
+}
+
 class HttpServer extends NetServer implements HttpServerHost {
   timeout: number
   keepAliveTimeout: number
@@ -61,7 +73,12 @@ class HttpServer extends NetServer implements HttpServerHost {
   maxHeaderSize: number
   joinDuplicateHeaders: boolean
   insecureHTTPParser: boolean | undefined
-  /** Stored, never read: this server has no periodic sweep to pace, and it applies no header-count or request-count limit. */
+  /** Added to `keepAliveTimeout` before an idle connection is closed, so a client that trusts the advertised time is not cut off. */
+  keepAliveTimeoutBuffer: number
+  rejectNonStandardBodyWrites: boolean
+  shouldUpgradeCallback: (request: IncomingMessage) => unknown
+  httpAllowHalfOpen = false
+  /** Stored, never read: this server has no periodic sweep to pace. */
   connectionsCheckingInterval: number
   maxHeadersCount: number | null = null
   maxRequestsPerSocket = 0
@@ -76,19 +93,27 @@ class HttpServer extends NetServer implements HttpServerHost {
   constructor (options: HttpServerOptions, listener?: RequestListener)
   constructor (optionsOrListener?: HttpServerOptions | RequestListener, maybeListener?: RequestListener) {
     const options: HttpServerOptions = typeof optionsOrListener === 'function' ? {} : optionsOrListener ?? {}
+    if (typeof options !== 'object' || Array.isArray(options)) throw invalidArgType('options', 'of type object', options)
     const listener = typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener
     super(options[kListen] ?? plainListen, {
       allowHalfOpen: true,
       noDelay: options.noDelay ?? true,
+      ...(options.highWaterMark === undefined ? {} : { highWaterMark: options.highWaterMark }),
       ...(options.keepAlive === true ? { keepAlive: true } : {}),
       ...(typeof options.keepAliveInitialDelay === 'number' ? { keepAliveInitialDelay: options.keepAliveInitialDelay } : {}),
       ...(options[kSecureAccept] === undefined ? {} : { [kSecureAccept]: options[kSecureAccept] })
     })
     this.timeout = options.timeout ?? 0
-    this.keepAliveTimeout = options.keepAliveTimeout ?? 5000
-    this.headersTimeout = options.headersTimeout ?? 60000
-    this.requestTimeout = options.requestTimeout ?? 300000
-    this.connectionsCheckingInterval = options.connectionsCheckingInterval ?? 30000
+    this.keepAliveTimeout = wholeNumber(options.keepAliveTimeout, 'keepAliveTimeout') ?? 5000
+    this.keepAliveTimeoutBuffer = wholeNumber(options.keepAliveTimeoutBuffer, 'keepAliveTimeoutBuffer') ?? 1000
+    this.requestTimeout = wholeNumber(options.requestTimeout, 'requestTimeout') ?? 300000
+    this.headersTimeout = wholeNumber(options.headersTimeout, 'headersTimeout') ?? Math.min(60000, this.requestTimeout)
+    if (this.requestTimeout > 0 && this.headersTimeout > this.requestTimeout) throw outOfRangeError('headersTimeout', '<= requestTimeout', this.headersTimeout)
+    this.connectionsCheckingInterval = wholeNumber(options.connectionsCheckingInterval, 'connectionsCheckingInterval') ?? 30000
+    this.rejectNonStandardBodyWrites = options.rejectNonStandardBodyWrites === true
+    const { shouldUpgradeCallback } = options
+    if (shouldUpgradeCallback !== undefined && typeof shouldUpgradeCallback !== 'function') throw invalidArgType('options.shouldUpgradeCallback', 'of type function', shouldUpgradeCallback)
+    this.shouldUpgradeCallback = shouldUpgradeCallback ?? function (this: HttpServer) { return this.listenerCount('upgrade') > 0 }
     this.requireHostHeader = options.requireHostHeader ?? true
     this.maxHeaderSize = options.maxHeaderSize ?? MAX_HEADER_SIZE
     this.joinDuplicateHeaders = options.joinDuplicateHeaders === true

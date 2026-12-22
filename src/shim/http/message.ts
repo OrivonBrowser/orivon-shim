@@ -46,15 +46,22 @@ class HttpIncomingMessage extends adoptable(Readable) {
   /** How the server asks for more bytes when the reader wants them; absent, the socket is resumed. */
   _onRead: (() => void) | undefined
 
-  constructor (socket: ResponseSocket | null = null) {
-    super({ autoDestroy: true, emitClose: true })
-    this.socket = socket
+  constructor (socket?: ResponseSocket | null) {
+    // As much as its socket reads ahead, as Node's.
+    super({ autoDestroy: true, emitClose: true, ...(typeof socket?.readableHighWaterMark === 'number' ? { highWaterMark: socket.readableHighWaterMark } : {}) })
+    this.socket = socket as ResponseSocket | null
+    // As Node's: a body that arrives does not count as read, so one nobody asks for is still dropped once it is answered.
+    ;(this as unknown as { _readableState: { readingMore: boolean } })._readableState.readingMore = true
   }
 
   get connection (): ResponseSocket | null { return this.socket }
+  set connection (socket: ResponseSocket | null) { this.socket = socket }
 
   override _read (): void {
-    this._consuming = true
+    if (!this._consuming) {
+      ;(this as unknown as { _readableState: { readingMore: boolean } })._readableState.readingMore = false
+      this._consuming = true
+    }
     // An upgrade response owns no bytes: its socket now belongs to whoever
     // took the 'upgrade' event, and resuming it here would drop their data.
     if (this._onRead !== undefined) this._onRead()
@@ -110,8 +117,10 @@ class HttpIncomingMessage extends adoptable(Readable) {
     this.push(null)
   }
 
-  setTimeout (msecs: number, callback?: () => void): this {
-    this.socket?.setTimeout?.(msecs, callback)
+  /** Node's: 'timeout' is this message's own event, given the socket on a server. */
+  setTimeout (msecs: number, callback?: (socket?: unknown) => void): this {
+    if (callback) this.on('timeout', callback)
+    this.socket?.setTimeout?.(msecs)
     return this
   }
 
@@ -144,10 +153,12 @@ export const IncomingMessage = callable(HttpIncomingMessage, 'IncomingMessage', 
 export type IncomingMessage = HttpIncomingMessage
 
 function distinct (raw: readonly string[]): Record<string, string[]> {
-  const out: Record<string, string[]> = Object.create(null) as Record<string, string[]>
+  const out: Record<string, string[]> = {}
   for (let i = 0; i + 1 < raw.length; i += 2) {
     const name = (raw[i] ?? '').toLowerCase()
-    ;(out[name] ??= []).push(raw[i + 1] ?? '')
+    if (name === '__proto__') continue
+    if (!Object.hasOwn(out, name)) out[name] = []
+    out[name]!.push(raw[i + 1] ?? '')
   }
   return out
 }

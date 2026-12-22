@@ -1,19 +1,21 @@
 // One accepted connection of an http.Server: it feeds the socket's bytes to a
 // request parser, builds the IncomingMessage and ServerResponse of each
-// request, and keeps the connection to one request at a time.
+// request, and sends the responses in the order their requests came.
 //
-// SEQUENTIAL BY DESIGN. A request is answered before the next one on the same
-// connection is parsed: bytes a pipelining client sent behind a request wait
-// in `backlog` (the socket is paused once that grows) until the response has
-// finished. A response that finishes before its request body was read
-// discards the rest of the body, as Node does, so the next request is reached.
+// PIPELINED REQUESTS RUN SIDE BY SIDE, as Node's do: every request is handed to
+// the server as soon as its head is read. Only the oldest unanswered response
+// has the socket; what the others write is held in their `outputData` until
+// their turn. The socket is not read while what is held, or what the socket
+// itself has not sent, is over its high-water mark, so a client that asks
+// without reading the answers cannot fill the memory. A response that finishes
+// before its request body was read discards the rest of the body.
 //
 // The socket stays in flowing mode for the whole connection, which is how a
 // peer's FIN or reset is noticed while a handler is still working.
 
 import type { EventEmitter } from 'events'
 import { Buffer } from 'buffer'
-import { combineHeaders, concatBytes } from './parser.js'
+import { combineHeaders } from './parser.js'
 import { CONNECTION_CLOSE, CONNECTION_KEEP_ALIVE, CONNECTION_UPGRADE } from './header-tokens.js'
 import { HttpRequestParser, type ParsedRequestHead } from './request-parser.js'
 import { kUniqueHeaders } from './outgoing-options.js'
@@ -40,11 +42,18 @@ export interface HttpServerHost extends EventEmitter {
   readonly stopping: boolean
   /** The server `socket.server` names, where the host only stands in for one. */
   readonly server?: unknown
+  readonly keepAliveTimeoutBuffer?: number
+  readonly maxRequestsPerSocket?: number
+  readonly rejectNonStandardBodyWrites?: boolean
+  readonly httpAllowHalfOpen?: boolean
+  /** Whether a request that asks to upgrade is handed over; absent, an 'upgrade' listener says so. */
+  readonly shouldUpgradeCallback?: (request: IncomingMessage) => unknown
   connectionClosed (connection: HttpConnection): void
 }
 
-/** Bytes held for a pipelined request before the socket is paused. */
-const BACKLOG_LIMIT = 64 * 1024
+/** One request and its response, from the head of the first to the end of the second. */
+interface Exchange { readonly req: IncomingMessage, readonly res: ServerResponse, readonly message: object | undefined }
+type HeldSocket = Socket & { _httpMessage?: ServerResponse | null }
 type Timer = ReturnType<typeof setTimeout>
 
 /** `server.maxHeadersCount` as Node applies it (1000 lines unless set, 0 for no limit): `rawHeaders` keeps every line, and `headers` leaves out those past it. */
@@ -60,6 +69,10 @@ function keepsConnectionAlive (head: ParsedRequestHead): boolean {
   return head.httpVersion !== '1.1' ? CONNECTION_KEEP_ALIVE.test(connection) && !CONNECTION_CLOSE.test(connection) : !CONNECTION_CLOSE.test(connection)
 }
 
+function refuseEncoding (): never {
+  throw codedError(Error, 'ERR_HTTP_SOCKET_ENCODING', 'Changing the socket encoding is not allowed per RFC7230 Section 3.')
+}
+
 function refusalFor (code: string | undefined): string {
   const status = code === 'HPE_HEADER_OVERFLOW'
     ? '431 Request Header Fields Too Large'
@@ -69,23 +82,29 @@ function refusalFor (code: string | undefined): string {
 
 export class HttpConnection {
   private parser: HttpRequestParser | null = null
-  private req: IncomingMessage | null = null
-  private res: ServerResponse | null = null
-  private requestDone = false
-  private responseFinished = false
-  private backlog: Uint8Array[] = []
-  private backlogBytes = 0
-  private hold = false
-  private failed = false
+  /** The requests whose responses have not finished, oldest first. */
+  private readonly exchanges: Exchange[] = []
+  /** The responses waiting for the one before them, oldest first. */
+  private readonly waiting: ServerResponse[] = []
+  /** Bytes the waiting responses hold. */
+  private held = 0
+  /** The request whose body is arriving. */
+  private reading: Exchange | null = null
+  private requests = 0
+  /** Not read, whatever a request's reader asks: too much waits to be sent. */
+  private stopped = false
+  private keepAliveSet = false
+  /** What the parser refused the connection for: it says so again for all that arrives after. */
+  private failure: (Error & { code?: string }) | null = null
+  /** Taken for good: the last response is out, or the server refused what came. */
+  private ending = false
   private upgraded = false
+  private upgradeRequest: IncomingMessage | null = null
   private gone = false
   private headersTimer: Timer | undefined
   private requestTimer: Timer | undefined
-  private keepAliveTimer: Timer | undefined
   /** The context the connection was taken in: every request on it is told there, whichever code reaches its turn. */
   private readonly made = frameHere()
-  /** The message being parsed or answered, a resource of its own made in the connection's context. */
-  private message: object | undefined
 
   constructor (private readonly host: HttpServerHost, readonly socket: Socket) {
     ;(socket as { server?: unknown }).server = host.server ?? host
@@ -94,79 +113,86 @@ export class HttpConnection {
     socket.on('error', this.onError)
     socket.on('timeout', this.onTimeout)
     socket.on('close', this.onClose)
+    socket.on('drain', this.onDrain)
     // A socket handed to `_connectionListener` may be any duplex stream, with no timers of its own.
     if (host.timeout > 0 && typeof socket.setTimeout === 'function') socket.setTimeout(host.timeout)
-    this.startHeadersClock()
+    ;(socket as { setEncoding: unknown }).setEncoding = refuseEncoding
+    this.startRequestClock()
   }
 
   /** Not in the middle of a request, and not waiting to send a response. */
   get idle (): boolean {
-    return !this.gone && !this.upgraded && this.req === null && this.parser?.midMessage !== true && this.backlogBytes === 0
+    return !this.gone && !this.upgraded && this.exchanges.length === 0 && this.parser?.midMessage !== true
   }
 
-  /** Bytes read from the socket that belong to requests after the current one. Read by tests, through `kConnections`. */
-  get heldBytes (): number { return this.backlogBytes }
+  /** Bytes the responses behind the current one hold. Read by tests, through `kConnections`. */
+  get heldBytes (): number { return this.held }
 
   closeIdle (): void { if (this.idle) this.socket.destroy() }
 
   private readonly onData = (chunk: Uint8Array): void => {
-    if (this.gone || this.upgraded || this.failed) return
-    if (this.hold) {
-      this.backlog.push(chunk)
-      this.backlogBytes += chunk.length
-      if (this.backlogFull) this.socket.pause()
+    if (this.gone || this.upgraded || this.ending) return
+    if (this.failure !== null) {
+      this.clientError(Object.assign(codedError(Error, this.failure.code ?? '', this.failure.message), { ...this.failure, rawPacket: Buffer.from(chunk) }))
       return
     }
-    this.feed(chunk)
-  }
-
-  private get backlogFull (): boolean { return this.backlogBytes > BACKLOG_LIMIT }
-
-  /** A reader wants request bytes: read on, unless the bytes held for later requests are already over the cap. */
-  private readonly resumeUnlessFull = (): void => {
-    if (!this.backlogFull) this.socket.resume()
-  }
-
-  /** A request behind another is parsed when that one is answered, from its handler's context: parsed in the connection's. */
-  private feed (chunk: Uint8Array): void {
     inFrame(this.made, () => { this.parse(chunk) })
   }
 
+  /** Too much waits to be sent: what the waiting responses hold, or what the socket was given. */
+  private get behind (): boolean { return this.held > this.socket.writableHighWaterMark }
+
+  private readonly onDrain = (): void => {
+    if (!this.stopped || this.behind) return
+    this.stopped = false
+    this.socket.resume()
+  }
+
+  /** A reader wants request bytes: read on, unless too much waits to be sent. */
+  private readonly resumeUnlessStopped = (): void => {
+    if (!this.stopped) this.socket.resume()
+  }
+
+  /** The whole of `chunk`, however many requests it holds: only what is not read yet can be put off. */
   private parse (chunk: Uint8Array): void {
-    if (this.parser === null) {
-      this.parser = this.newParser()
-      this.startRequestClock()
-    }
-    const parser = this.parser
-    parser.write(chunk)
-    if (this.gone || this.upgraded || this.failed) return
-    if (parser.finished) {
-      const rest = parser.takeRest()
-      this.backlog = rest.length > 0 ? [rest] : []
-      this.backlogBytes = rest.length
+    let rest = chunk
+    while (rest.length > 0) {
+      this.parser ??= this.newParser()
+      const parser = this.parser
+      parser.write(rest)
+      if (this.gone || this.upgraded || this.failure !== null) return
+      if (!parser.finished) {
+        if (parser.midMessage) this.startRequestClock()
+        return
+      }
+      rest = parser.takeRest()
       this.parser = null
-      this.hold = true
       // Node's parser reads on after a request that closes its connection only to refuse what is there, past blank lines.
-      if (this.res?.shouldKeepAlive === false && this.host.insecureHTTPParser !== true && rest.some((byte) => byte !== 13 && byte !== 10)) {
+      if (this.closes && this.host.insecureHTTPParser !== true && rest.some((byte) => byte !== 13 && byte !== 10)) {
         this.clientError(codedError(Error, 'HPE_CLOSED_CONNECTION', 'Parse Error: Data after `Connection: close`'))
         return
       }
       this.settle()
+      if (this.ending) return
     }
   }
+
+  /** The request read last asked for the connection to close. */
+  private closes = false
 
   private newParser (): HttpRequestParser {
     return new HttpRequestParser({
       onHead: (head) => this.onHead(head),
       onBody: (chunk) => {
-        const req = this.req
-        if (req !== null && !req.destroyed && !req._pushBody(chunk)) this.socket.pause()
+        const req = this.reading?.req
+        if (req !== undefined && !req.destroyed && !req._pushBody(chunk)) this.socket.pause()
       },
-      onTrailers: (pairs) => this.req?._setTrailers(pairs),
+      onTrailers: (pairs) => this.reading?.req._setTrailers(pairs),
       onComplete: () => {
-        this.requestDone = true
+        const req = this.reading?.req
+        this.reading = null
         this.stopTimer('requestTimer')
-        this.req?._pushEnd()
+        req?._pushEnd()
       },
       onError: (error) => this.clientError(error),
       isUpgrade: (head) => this.isUpgrade(head),
@@ -174,86 +200,100 @@ export class HttpConnection {
     }, { maxHeaderSize: this.host.maxHeaderSize, joinDuplicateHeaders: this.host.joinDuplicateHeaders, insecure: this.host.insecureHTTPParser })
   }
 
+  private requestOf (head: ParsedRequestHead): IncomingMessage {
+    const req = new this.host.requestClasses.IncomingMessage(this.socket)
+    req.joinDuplicateHeaders = this.host.joinDuplicateHeaders === true
+    setHead(req, head, this.host.maxHeadersCount)
+    return req
+  }
+
   private isUpgrade (head: ParsedRequestHead): boolean {
     if (head.method === 'CONNECT') return true
-    return head.headers.upgrade !== undefined && CONNECTION_UPGRADE.test(String(head.headers.connection ?? '')) && this.host.listenerCount('upgrade') > 0
+    if (head.headers.upgrade === undefined || !CONNECTION_UPGRADE.test(String(head.headers.connection ?? ''))) return false
+    if (this.host.shouldUpgradeCallback === undefined) return this.host.listenerCount('upgrade') > 0
+    this.upgradeRequest = this.requestOf(head)
+    return Boolean(this.host.shouldUpgradeCallback(this.upgradeRequest))
   }
 
   private onHead (head: ParsedRequestHead): void {
     this.stopTimer('headersTimer')
-    const { IncomingMessage: RequestClass, ServerResponse: ResponseClass } = this.host.requestClasses
-    const req = new RequestClass(this.socket)
-    req.joinDuplicateHeaders = this.host.joinDuplicateHeaders === true
-    setHead(req, head, this.host.maxHeadersCount)
-    req._onRead = this.resumeUnlessFull
-    const res = new ResponseClass(req)
-    res[kUniqueHeaders] = this.host[kUniqueHeaders]
+    if (this.keepAliveSet) {
+      this.keepAliveSet = false
+      this.socket.setTimeout(this.host.timeout)
+    }
+    const { host, socket } = this
+    const req = this.upgradeRequest ?? this.requestOf(head)
+    this.upgradeRequest = null
+    req._onRead = this.resumeUnlessStopped
+    if (!this.stopped && (socket.writableNeedDrain || this.held >= socket.writableHighWaterMark)) {
+      this.stopped = true
+      socket.pause()
+    }
+    const res = new host.requestClasses.ServerResponse(req, { highWaterMark: socket.writableHighWaterMark, rejectNonStandardBodyWrites: host.rejectNonStandardBodyWrites === true })
+    res[kUniqueHeaders] = host[kUniqueHeaders]
     res.shouldKeepAlive = keepsConnectionAlive(head)
-    res._keepAliveTimeout = this.host.keepAliveTimeout
-    res.assignSocket(this.socket)
-    res.once('finish', () => this.onResponseFinish(res))
-    gone(this.message)
-    this.message = born('HTTPINCOMINGMESSAGE', { type: 'HTTPINCOMINGMESSAGE', socket: this.socket }, (this.socket as { made?: object }).made)
-    this.req = req
-    this.res = res
-    this.requestDone = false
-    this.responseFinished = false
+    this.closes = !res.shouldKeepAlive
+    res._keepAliveTimeout = host.keepAliveTimeout
+    const most = typeof host.maxRequestsPerSocket === 'number' && host.maxRequestsPerSocket > 0 ? host.maxRequestsPerSocket : 0
+    res._maxRequestsPerSocket = most
+    res._onPendingData = (delta) => { this.held += delta; this.onDrain() }
+    const exchange: Exchange = { req, res, message: born('HTTPINCOMINGMESSAGE', { type: 'HTTPINCOMINGMESSAGE', socket }, (socket as { made?: object }).made) }
+    this.exchanges.push(exchange)
+    this.reading = exchange
+    if ((socket as HeldSocket)._httpMessage) this.waiting.push(res)
+    else res.assignSocket(socket)
+    res.once('finish', () => { this.onResponseFinish(exchange) })
 
-    if (this.host.requireHostHeader && head.httpVersion === '1.1' && head.headers.host === undefined) {
+    const raise = (event: string, ...args: unknown[]): void => { this.raise(exchange.message, event, ...args) }
+    if (head.httpVersion !== '1.1') { raise('request', req, res); return }
+    if (host.requireHostHeader && head.headers.host === undefined) {
       res.writeHead(400, ['Connection', 'close'])
       res.end()
       return
     }
+    if (most > 0) res.maxRequestsOnConnectionReached = most <= ++this.requests
     const expect = head.headers.expect
-    if (expect === undefined || head.httpVersion === '1.0') this.raise('request', req, res)
-    else if (/^100-continue$/i.test(String(expect))) this.answerContinue(req, res)
-    else if (this.host.listenerCount('checkExpectation') > 0) this.raise('checkExpectation', req, res)
+    if (most > 0 && most < this.requests) {
+      raise('dropRequest', req, socket)
+      res.writeHead(503)
+      res.end()
+    } else if (expect === undefined) raise('request', req, res)
+    else if (/(?:^|\W)100-continue(?:$|\W)/i.test(String(expect))) {
+      res._expect_continue = true
+      if (host.listenerCount('checkContinue') > 0) { raise('checkContinue', req, res); return }
+      res.writeContinue()
+      raise('request', req, res)
+    } else if (host.listenerCount('checkExpectation') > 0) raise('checkExpectation', req, res)
     else { res.writeHead(417); res.end() }
   }
 
-  private answerContinue (req: IncomingMessage, res: ServerResponse): void {
-    if (this.host.listenerCount('checkContinue') > 0) { this.raise('checkContinue', req, res); return }
-    res.writeContinue()
-    this.raise('request', req, res)
-  }
-
   /** An app listener that throws is the process's uncaught exception, and leaves this connection parsed as before. */
-  private raise (event: string, ...args: unknown[]): void {
-    callIn(this.message ?? this.made, () => { this.host.emit(event, ...args) })
+  private raise (message: object | undefined, event: string, ...args: unknown[]): void {
+    callIn(message ?? this.made, () => { this.host.emit(event, ...args) })
   }
 
-  private onResponseFinish (res: ServerResponse): void {
-    if (res !== this.res) return
-    this.responseFinished = true
-    if (res._last) { this.hold = true; this.destroySoon(); return }
-    const req = this.req
-    if (req !== null && !this.requestDone && !req._consuming) req.resume()
-    this.settle()
+  /** The oldest response is out: the next one gets the socket, and a connection with none left closes or waits for a request. */
+  private onResponseFinish (exchange: Exchange): void {
+    const { req, res } = exchange
+    const at = this.exchanges.indexOf(exchange)
+    if (at !== -1) this.exchanges.splice(at, 1)
+    gone(exchange.message)
+    if (!req._consuming) req.resume()
+    res.detachSocket()
+    if (res._last) { this.destroySoon(); return }
+    const next = this.waiting.shift()
+    if (next === undefined) this.settle()
+    else if (!this.gone) next.assignSocket(this.socket)
   }
 
-  /** Both halves of the current request are done: close, or go on to the next one. */
+  /** Every request read is answered: close when the server is closing, else wait for the next one as long as Node does. */
   private settle (): void {
-    if (this.req === null || !this.requestDone || !this.responseFinished) return
-    gone(this.message)
-    this.message = undefined
-    const last = this.res?._last === true
-    this.req = null
-    this.res = null
-    this.requestDone = false
-    this.responseFinished = false
-    if (last || this.host.stopping) { this.hold = true; this.destroySoon(); return }
-    this.hold = false
-    const pending = this.takeBacklog()
-    this.socket.resume()
-    if (pending.length > 0) this.feed(pending)
-    else this.armKeepAlive()
-  }
-
-  private takeBacklog (): Uint8Array {
-    const chunks = this.backlog
-    this.backlog = []
-    this.backlogBytes = 0
-    return chunks.length === 1 ? chunks[0] as Uint8Array : chunks.reduce(concatBytes, new Uint8Array(0))
+    if (this.exchanges.length > 0 || this.reading !== null || this.gone || this.upgraded || this.ending) return
+    if (this.host.stopping) { this.destroySoon(); return }
+    const { keepAliveTimeout, keepAliveTimeoutBuffer: buffer } = this.host
+    if (!(keepAliveTimeout > 0) || typeof this.socket.setTimeout !== 'function') return
+    this.socket.setTimeout(keepAliveTimeout + (typeof buffer === 'number' && buffer >= 0 && Number.isFinite(buffer) ? buffer : 1000))
+    this.keepAliveSet = true
   }
 
   private onUpgrade (head: ParsedRequestHead, rest: Uint8Array): void {
@@ -261,55 +301,57 @@ export class HttpConnection {
     this.clearTimers()
     const event = head.method === 'CONNECT' ? 'connect' : 'upgrade'
     const socket = this.socket
-    for (const [name, listener] of [['data', this.onData], ['end', this.onEnd], ['error', this.onError], ['timeout', this.onTimeout]] as const) {
+    for (const [name, listener] of [['data', this.onData], ['end', this.onEnd], ['error', this.onError], ['timeout', this.onTimeout], ['drain', this.onDrain], ['close', this.onClose]] as const) {
       socket.removeListener(name, listener)
     }
+    Reflect.deleteProperty(socket, 'setEncoding')
+    this.host.connectionClosed(this)
     if (typeof socket.setTimeout === 'function') socket.setTimeout(0)
     // Node hands the socket over unread: nothing is delivered until the app attaches a listener or resumes it.
     const state = (socket as unknown as { _readableState?: { flowing: boolean | null } })._readableState
     if (state !== undefined) state.flowing = null
-    const req = new this.host.requestClasses.IncomingMessage(socket)
-    setHead(req, head, this.host.maxHeadersCount)
+    const req = this.upgradeRequest ?? this.requestOf(head)
+    this.upgradeRequest = null
     req.upgrade = true
     req._pushEnd()
-    if (event === 'connect' && this.host.listenerCount('connect') === 0) { socket.destroy(); return }
-    this.raise(event, req, socket, Buffer.from(rest))
+    if (this.host.listenerCount(event) === 0) { socket.destroy(); return }
+    this.raise(undefined, event, req, socket, Buffer.from(rest))
   }
 
+  /** Node's: the app is told and has the socket; nobody listening, the peer is answered unless a response's head went out, and the socket fails with it. */
   private clientError (error: Error & { code?: string }): void {
-    if (this.failed || this.gone) return
-    this.failed = true
-    this.hold = true
+    if (this.gone) return
+    this.failure = error
     this.clearTimers()
-    if (this.host.listenerCount('clientError') > 0) { this.raise('clientError', error, this.socket); return }
-    // Node's test is whether the current response's head went out, not whether the connection ever wrote: a bad request behind a good one is still answered.
-    if (this.res?._headerSent !== true) this.socket.write(refusalFor(error.code))
-    this.destroySoon()
+    this.ignoreErrors()
+    if (this.host.listenerCount('clientError') > 0) { this.raise(undefined, 'clientError', error, this.socket); return }
+    const { socket } = this
+    this.ending = true
+    if (socket.writable && (socket as HeldSocket)._httpMessage?._headerSent !== true) socket.write(refusalFor(error.code))
+    socket.destroy(error)
   }
 
-  /**
-   * The peer's FIN. As Node's server does not keep a half-open connection, a
-   * request still waiting for its response is aborted and the socket ends; a
-   * request cut off part-way gets the clientError treatment instead.
-   */
+  /** The socket's own errors past the first are nobody's: they never reach 'clientError', nor the process. */
+  private ignoreErrors (): void {
+    this.socket.removeListener('error', this.onError)
+    if (this.socket.listenerCount('error') === 0) this.socket.on('error', () => {})
+  }
+
+  /** The peer's FIN: a request cut off part-way is an error, and the socket ends, which aborts what is not answered. */
   private readonly onEnd = (): void => {
-    if (this.gone || this.upgraded || this.failed) return
-    if (this.parser?.midMessage === true) { this.clientError(codedError(Error, 'HPE_INVALID_EOF_STATE', 'Parse Error')); return }
-    this.hold = true
-    if (this.req !== null && !this.responseFinished) this.req.destroy(connResetError('aborted'))
-    this.socket.end()
+    if (this.gone || this.upgraded) return
+    if (this.failure === null && this.parser?.midMessage === true) { this.clientError(codedError(Error, 'HPE_INVALID_EOF_STATE', 'Parse Error')); return }
+    const last = this.exchanges.at(-1)?.res
+    if (this.host.httpAllowHalfOpen === true && last !== undefined) last._last = true
+    else this.socket.end()
   }
 
-  private readonly onError = (error: Error): void => {
-    if (this.host.listenerCount('clientError') > 0) this.raise('clientError', error, this.socket)
-    else this.socket.destroy()
-  }
+  private readonly onError = (error: Error): void => { this.clientError(error) }
 
   /** Node's order: the request while it is still arriving, the response, then the server; nobody handling it closes the socket. */
   private readonly onTimeout = (): void => {
-    const req = this.req
-    const handledByRequest = req !== null && !this.requestDone && req.emit('timeout', this.socket)
-    const handledByResponse = this.res?.emit('timeout', this.socket) === true
+    const handledByRequest = this.reading?.req.emit('timeout', this.socket) === true
+    const handledByResponse = (this.socket as HeldSocket)._httpMessage?.emit('timeout', this.socket) === true
     const handledByServer = this.host.emit('timeout', this.socket)
     if (!handledByRequest && !handledByResponse && !handledByServer) this.socket.destroy()
   }
@@ -317,15 +359,16 @@ export class HttpConnection {
   private readonly onClose = (): void => {
     this.gone = true
     this.clearTimers()
-    this.res?._socketClosed()
-    const req = this.req
-    if (req !== null && !req.complete) req.destroy(connResetError('aborted'))
+    for (const { req, message } of this.exchanges.splice(0)) {
+      req.destroy(connResetError('aborted'))
+      gone(message)
+    }
     this.host.connectionClosed(this)
-    gone(this.message)
   }
 
   /** The end of a connection Node closes once its writes are flushed. */
   private destroySoon (): void {
+    this.ending = true
     this.clearTimers()
     const socket = this.socket
     socket.end(() => socket.destroy())
@@ -337,21 +380,15 @@ export class HttpConnection {
   }
 
   private startRequestClock (): void {
-    this.stopTimer('keepAliveTimer')
-    this.startHeadersClock()
-    if (this.host.requestTimeout > 0) this.requestTimer = setTimeout(() => this.expire(), this.host.requestTimeout)
+    if (this.reading === null) this.startHeadersClock()
+    if (this.requestTimer === undefined && this.host.requestTimeout > 0) this.requestTimer = setTimeout(() => this.expire(), this.host.requestTimeout)
   }
 
   private expire (): void {
     this.clientError(codedError(Error, 'ERR_HTTP_REQUEST_TIMEOUT', 'Request timeout'))
   }
 
-  private armKeepAlive (): void {
-    this.stopTimer('keepAliveTimer')
-    if (this.host.keepAliveTimeout > 0) this.keepAliveTimer = setTimeout(() => this.socket.destroy(), this.host.keepAliveTimeout)
-  }
-
-  private stopTimer (name: 'headersTimer' | 'requestTimer' | 'keepAliveTimer'): void {
+  private stopTimer (name: 'headersTimer' | 'requestTimer'): void {
     clearTimeout(this[name])
     this[name] = undefined
   }
@@ -359,6 +396,5 @@ export class HttpConnection {
   private clearTimers (): void {
     this.stopTimer('headersTimer')
     this.stopTimer('requestTimer')
-    this.stopTimer('keepAliveTimer')
   }
 }
