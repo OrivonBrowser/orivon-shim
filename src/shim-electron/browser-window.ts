@@ -41,6 +41,7 @@ import { createFramedSeat, listedPage, otherSite, written, type FramedSeatOption
 import { WebContents, chooseSession, sideOf, type WindowEnv } from './web-contents.js'
 import { createViews, type ViewLike, type Views } from './web-contents-view.js'
 import { electronEvent, failedLoad, matchPage, type PageSeat, type PageWindow } from './window-load.js'
+import { ASK_PAGE, pageRefuses } from './unload-ask.js'
 
 /** The options a window reads. Every other one is accepted and has no effect: there is no window to shape. */
 interface WindowOptions {
@@ -390,12 +391,21 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     toggleDevTools (): void { this.webContents.toggleDevTools() }
     isDevToolsOpened (): boolean { return this.webContents.isDevToolsOpened() }
 
-    /** `close`, which a listener may prevent, then the window goes and `closed` fires. */
+    /** `close`, which a listener may prevent, then the page's `beforeunload`, then the window goes and `closed` fires. */
     close (): void {
       if (this[STATE].destroyed) return
       const event = electronEvent()
       this.emit('close', event)
-      if (!event.defaultPrevented) this.destroy()
+      if (!event.defaultPrevented && this[ASK_PAGE]()) this.destroy()
+    }
+
+    /** Whether the page lets the window go. One that asks to stay is overruled by `preventDefault()` on `will-prevent-unload`, as in Electron. */
+    [ASK_PAGE] (): boolean {
+      const state = this[STATE]
+      if (state.destroyed || !pageRefuses(state.seat.realm())) return true
+      const event = electronEvent()
+      this.webContents.emit('will-prevent-unload', event)
+      return event.defaultPrevented
     }
 
     /** As `close`, with no `close` event to prevent it. */

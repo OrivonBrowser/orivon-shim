@@ -53,7 +53,8 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('BrowserWindow')('different', 'setBackgroundColor', WINDOW_SHOW, 'paints the page until it runs'),
   ...each('BrowserWindow')('different', 'send loadURL loadFile getURL reload reloadIgnoringCache openDevTools closeDevTools toggleDevTools isDevToolsOpened', 'Forwarded ' +
     'to the window\'s `webContents`, whose rows say what each does.', 'as the same member of webContents'),
-  ...each('BrowserWindow')('different', 'close destroy', '`close` fires (not from `destroy`) and a listener may prevent it, then the window goes, ' +
+  ...each('BrowserWindow')('different', 'close destroy', '`close` fires (not from `destroy`) and a listener may prevent it, then the page\'s `beforeunload` runs, and a page that refuses keeps the ' +
+    'window unless `will-prevent-unload` calls `preventDefault()` (a page of another site is not asked); then the window goes, ' +
     '`closed` fires, `isDestroyed()` answers `true` and `getAllWindows` leaves it out; the page\'s `window.close()` does the same. The first ' +
     'window is the tab, which stays: it shows that the app closed its window, and with no other window left the app gets `window-all-closed`, ' +
     'or quits where nothing listens for it.',

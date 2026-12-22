@@ -7,6 +7,8 @@ import facts from '../../../scripts/data/electron-facts.json' with { type: 'json
 import { keepQuit, takeQuit } from '../quit-screen.js'
 import type { RealmGlobal } from '../seams.js'
 import { createAppCore } from '../app.js'
+import { createAppQuit, type QuitWindow } from '../app-quit.js'
+import { EventEmitter } from '../emitter.js'
 import { realPage } from './support/real-page.js'
 import { fakeEnv, manualTasks } from './support/seam-fakes.js'
 
@@ -32,6 +34,7 @@ function tab (): Tab {
     global: {
       addEventListener: target.addEventListener.bind(target),
       removeEventListener: target.removeEventListener.bind(target),
+      dispatchEvent: target.dispatchEvent.bind(target),
       location: { reload },
       sessionStorage
     } as unknown as Partial<RealmGlobal>,
@@ -201,4 +204,86 @@ describe('the word kept for the next boot', () => {
     expect([takeQuit(view), takeQuit(view)]).toEqual(['A has quit.', undefined])
     expect(keepQuit({ sessionStorage: { setItem: () => { throw new Error('full') } } }, 'A')).toBe(false)
   })
+})
+
+/** A page's `beforeunload` that refuses, on the tab's own page as the window's listeners see it. */
+const refusing = (page: Tab): { asked: () => number } => {
+  let asked = 0
+  page.global.addEventListener?.('beforeunload', (event: Event) => { asked += 1; event.preventDefault() })
+  return { asked: () => asked }
+}
+
+describe('a page that asks to stay', () => {
+  it('keeps its window at close(), which says will-prevent-unload', async () => {
+    const { BrowserWindow, page, log, watch } = await start()
+    const window = new BrowserWindow()
+    watch(window)
+    window.webContents.on('will-prevent-unload', () => { log.push('will-prevent-unload') })
+    const { asked } = refusing(page)
+    window.close()
+    expect([log, window.isDestroyed(), asked()]).toEqual([['close', 'will-prevent-unload'], false, 1])
+  })
+
+  it('goes where preventDefault() on will-prevent-unload overrules it', async () => {
+    const { BrowserWindow, page, watch, log } = await start()
+    const window = new BrowserWindow()
+    watch(window)
+    window.webContents.on('will-prevent-unload', (event: { preventDefault: () => void }) => { event.preventDefault() })
+    refusing(page)
+    window.close()
+    expect([log.slice(0, 2), window.isDestroyed()]).toEqual([['close', 'closed'], true])
+  })
+
+  it('stops app.quit(), with no will-quit and no quit', async () => {
+    const { app, BrowserWindow, page, log, watch } = await start()
+    const window = new BrowserWindow()
+    watch(window)
+    refusing(page)
+    app.quit()
+    await wait(200)
+    expect([log, window.isDestroyed(), page.reload.mock.calls.length]).toEqual([['before-quit', 'close'], false, 0])
+  })
+})
+
+describe('two windows where one refuses', () => {
+  it('closes the one that agreed and keeps the one that refused', async () => {
+    const log: string[] = []
+    const app = new EventEmitter()
+    const made = [1, 2].map((id) => {
+      let destroyed = false
+      const window = Object.assign(new EventEmitter(), { id, isDestroyed: () => destroyed, destroy: () => { destroyed = true; log.push(`closed ${id}`) } })
+      window.on('close', (event: { preventDefault: () => void }) => { log.push(`close ${id}`); if (id === 2) event.preventDefault() })
+      return window
+    })
+    const quitter = createAppQuit({
+      global: {} as unknown as RealmGlobal,
+      app: () => app,
+      windows: () => made as unknown as QuitWindow[],
+      lock: { refused: () => false, takeOver: () => {}, release: () => {} },
+      name: () => 'App',
+      boots: false,
+      isReady: () => true,
+      report: () => {}
+    })
+    app.on('before-quit', () => { log.push('before-quit') }).on('will-quit', () => { log.push('will-quit') })
+    quitter.quit()
+    await wait(50)
+    expect([made.map((window) => window.isDestroyed()), log]).toEqual([[true, false], ['before-quit', 'close 1', 'close 2', 'closed 1']])
+  })
+})
+
+describe('app.exit() inside a quit event', () => {
+  for (const inside of ['quit', 'will-quit', 'closed'] as const) {
+    it(`emits quit once from ${inside}`, async () => {
+      const { app, BrowserWindow, log, watch } = await start()
+      const window = new BrowserWindow()
+      watch(window)
+      if (inside === 'closed') window.on('closed', () => { app.exit(0) })
+      else app.on(inside, () => { app.exit(0) })
+      app.quit()
+      await wait(200)
+      expect(log.filter((name) => name === 'quit')).toHaveLength(1)
+      expect(log.indexOf('will-quit')).toBeLessThan(inside === 'closed' ? 0 : log.indexOf('quit'))
+    })
+  }
 })
