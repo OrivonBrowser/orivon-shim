@@ -416,6 +416,99 @@ static void case_pair_dgram(void) {
   SHOW("rest-gone", read(s[1], buf, 64));
 }
 
+#define PEERS 8
+#define MESSAGE 40000
+
+// An echo server as the event loops of tokio and libuv drive one: non-blocking, edge-triggered, reading and writing until
+// EAGAIN, with more to echo than a socket holds, while another thread talks to every peer at once.
+struct echoed { int fd; size_t held, sent; int over; char data[MESSAGE]; };
+
+static int served[PEERS];
+
+static void* serve(void* arg) {
+  static struct echoed peers[PEERS];
+  int ep = epoll_create1(0), left = PEERS;
+  for (int i = 0; i < PEERS; i++) {
+    peers[i].fd = served[i];
+    nonblock(served[i]);
+    // A tag of 0 would come back as the descriptor: the C library fills its union from the first field that is set.
+    add(ep, EPOLL_CTL_ADD, served[i], EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET, i + 1);
+  }
+  while (left > 0) {
+    struct epoll_event ev[3];
+    int n = epoll_wait(ep, ev, 3, 5000);
+    if (n <= 0) return (void*)1;
+    for (int k = 0; k < n; k++) {
+      struct echoed* p = &peers[ev[k].data.u32 - 1];
+      for (int moved = 1; moved && !p->over;) {
+        moved = 0;
+        if (p->held < MESSAGE) {
+          ssize_t got = read(p->fd, p->data + p->held, MESSAGE - p->held);
+          if (got > 0) p->held += got, moved = 1;
+        }
+        if (p->sent < p->held) {
+          ssize_t put = write(p->fd, p->data + p->sent, p->held - p->sent);
+          if (put > 0) p->sent += put, moved = 1;
+        }
+        if (p->sent == MESSAGE) {
+          epoll_ctl(ep, EPOLL_CTL_DEL, p->fd, 0);
+          close(p->fd);
+          p->over = 1;
+          left--;
+        }
+      }
+    }
+  }
+  return 0;
+}
+
+static void case_echo(void) {
+  static char out[MESSAGE], in[PEERS][MESSAGE];
+  struct pollfd fds[PEERS];
+  size_t got[PEERS] = {0}, put[PEERS] = {0}, total = 0;
+  for (int i = 0; i < MESSAGE; i++) out[i] = (char)(i * 31);
+  for (int i = 0; i < PEERS; i++) {
+    int s[2];
+    socketpair(AF_UNIX, SOCK_STREAM, 0, s);
+    served[i] = s[0];
+    fds[i] = (struct pollfd){.fd = s[1], .events = POLLIN | POLLOUT};
+    nonblock(s[1]);
+  }
+  pthread_t t;
+  pthread_create(&t, 0, serve, 0);
+  while (total < (size_t)PEERS * MESSAGE) {
+    if (poll(fds, PEERS, 5000) <= 0) break;
+    for (int i = 0; i < PEERS; i++) {
+      if (fds[i].revents & POLLOUT) {
+        ssize_t n = write(fds[i].fd, out + put[i], MESSAGE - put[i]);
+        if (n > 0) put[i] += n;
+        if (put[i] == MESSAGE) fds[i].events &= ~POLLOUT;
+      }
+      if (fds[i].revents & POLLIN) {
+        ssize_t n = read(fds[i].fd, in[i] + got[i], MESSAGE - got[i]);
+        if (n > 0) got[i] += n, total += n;
+      }
+      if (got[i] == MESSAGE) fds[i].fd = -1;
+    }
+  }
+  void* failed;
+  pthread_join(t, &failed);
+  int same = 1;
+  for (int i = 0; i < PEERS; i++) same &= memcmp(in[i], out, MESSAGE) == 0;
+  printf("echoed %zu same=%d server=%d\n", total, same, failed == 0);
+}
+
+// The site's input, which arrives while the program waits for it.
+static void case_input(void) {
+  char buf[16];
+  revents("nothing-yet", 0, POLLIN);
+  struct pollfd p = {.fd = 0, .events = POLLIN};
+  SHOW("waited", poll(&p, 1, 5000));
+  SHOW("read", read(0, buf, sizeof buf));
+  SHOW("waited-end", poll(&p, 1, 5000));
+  SHOW("end", read(0, buf, sizeof buf));
+}
+
 int main(int argc, char** argv) {
   setvbuf(stdout, 0, _IOLBF, 0);
   const struct { const char* name; void (*run)(void); } cases[] = {
@@ -423,7 +516,8 @@ int main(int argc, char** argv) {
       {"event", case_event},         {"event-block", case_event_block}, {"poll", case_poll},
       {"clocks", case_clocks},       {"raw", case_raw},             {"epoll", case_epoll},
       {"epoll-posix", case_epoll_posix}, {"epoll-fair", case_epoll_fair}, {"epoll-threads", case_epoll_threads},
-      {"pair", case_pair},           {"pair-dgram", case_pair_dgram}};
+      {"pair", case_pair},           {"pair-dgram", case_pair_dgram}, {"echo", case_echo},
+      {"input", case_input}};
   for (size_t i = 0; i < sizeof cases / sizeof *cases; i++)
     if (argc > 1 && strcmp(argv[1], cases[i].name) == 0) {
       cases[i].run();

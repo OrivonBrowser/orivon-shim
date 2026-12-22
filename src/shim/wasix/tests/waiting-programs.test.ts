@@ -6,7 +6,7 @@ import esbuild from 'esbuild'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { fixture } from './support/fixture.js'
 import { buildGuest } from './support/guest-bundle.mjs'
-import { runProgram } from './support/run-program.js'
+import { InputQueue, runProgram } from './support/run-program.js'
 
 let guestSource = ''
 beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
@@ -168,6 +168,9 @@ const CASES: ReadonlyArray<readonly [name: string, does: string, lines: readonly
     'first 3 0',
     'cut 3 0',
     'rest-gone -1 6'
+  ]],
+  ['echo', 'echoes eight peers at once through an edge-triggered epoll', [
+    'echoed 320000 same=1 server=1'
   ]]
 ]
 
@@ -176,5 +179,15 @@ describe('waiting on the WASIX host', () => {
     const result = await runProgram(program, { guestSource, args: ['waiting.wasm', name] })
     expect(result.stdout.split('\n').slice(0, -1)).toEqual(lines)
     expect(result.code).toBe(0)
+  })
+
+  it('waits for the input of the site in poll', async () => {
+    const stdin = new InputQueue()
+    setTimeout(() => { stdin.push(new TextEncoder().encode('typed')) }, 150)
+    setTimeout(() => { stdin.end() }, 300)
+    const result = await runProgram(program, { guestSource, args: ['waiting.wasm', 'input'], stdin })
+    expect(result.stdout.split('\n').slice(0, -1)).toEqual([
+      'nothing-yet 0 0 in=0 out=0 hup=0 err=0 nval=0', 'waited 1 0', 'read 5 0', 'waited-end 1 0', 'end 0 0'
+    ])
   })
 })
