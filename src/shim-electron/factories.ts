@@ -10,6 +10,8 @@
 
 import { createAppCore } from './app.js'
 import { createWindowModel, viewsOf } from './browser-window.js'
+import { createServedPages } from './served-page.js'
+import { identityStep } from './identity.js'
 import { createClipboard } from './clipboard.js'
 import { createCookieStorage, type CookieFs } from './cookie-storage.js'
 import { contextBridgeModule } from './context-bridge.js'
@@ -213,6 +215,7 @@ const windowModel: CreateWindowModel = (env) => {
   })
   pageRequests.set(env.global, pages)
   const model = createWindowModel(env, {
+    served: createServedPages(env, identityStep),
     pageRealm: (realm, contents) => { pages.add(realm, contents) },
     schemes: () => schemesOf(env.electron),
     openToOtherOrigins: (realm, contents, page) => {

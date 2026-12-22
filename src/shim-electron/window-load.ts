@@ -46,6 +46,8 @@ export interface PageSeat {
   window: () => Emitter | undefined
   /** Called with the address and the options of a first load before any of it is kept. Throws for an address the window has no page for. */
   accept: (address: string, options?: unknown) => void
+  /** The response code and status text of the document a handler served, or `undefined` for another. */
+  answered?: (() => [number, string] | undefined) | undefined
   /** Takes the page away, where its `webContents` can be closed: a view's. */
   close?: (() => void) | undefined
   /** Lays the page out at a size other than its bounds, or back at them: a view's (`webContents.debugger`). */
@@ -70,6 +72,9 @@ export interface PageSeat {
   /** Adds `css` to a page that has no document here (a `<webview>`), and answers what takes it off. */
   style?: ((css: string) => (() => void) | undefined) | undefined
 }
+
+/** A served page's realm answers the address the app knows for a `href` of its own, under this key. */
+export const APP_ADDRESS = Symbol.for('orivon.electron.appAddress')
 
 /** What Electron hands a listener first. */
 export interface ElectronEvent {
@@ -155,9 +160,11 @@ function arrivedAddress (previous: string, entry: string, here: { readonly href:
 }
 
 /** A load that did not happen, as Electron reports one: `ERR_FAILED`. */
-export function failedLoad (contents: Emitter, address: string, frame: LoadTarget['frame'], report: (error: unknown) => void): void {
+export function failedLoad (contents: Emitter, address: string, frame: LoadTarget['frame'], report: (error: unknown) => void, cause?: unknown): void {
+  const { errno, code } = (cause ?? {}) as { errno?: unknown, code?: unknown }
+  const [number, name] = typeof errno === 'number' && typeof code === 'string' ? [errno, code] : [-2, 'ERR_FAILED']
   for (const event of ['did-fail-provisional-load', 'did-fail-load']) {
-    try { contents.emit(event, electronEvent(), -2, 'ERR_FAILED', address, true, frame.processId, frame.routingId) } catch (error) { report(error) }
+    try { contents.emit(event, electronEvent(), number, name, address, true, frame.processId, frame.routingId) } catch (error) { report(error) }
   }
 }
 
@@ -218,8 +225,9 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     } catch (error) { env.report(error) }
   }
   const navigated = (url: string): void => {
-    fire(contents, 'did-frame-navigate', url, ...answered(url), true, frame.processId, frame.routingId)
-    fire(contents, 'did-navigate', url, ...answered(url))
+    const status = seat.answered?.() ?? answered(url)
+    fire(contents, 'did-frame-navigate', url, ...status, true, frame.processId, frame.routingId)
+    fire(contents, 'did-navigate', url, ...status)
   }
   const finish = (): void => {
     fire(contents, 'did-frame-finish-load', true, frame.processId, frame.routingId)
@@ -390,7 +398,7 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     load: async (url, options) => {
       // Asked with nothing in progress, the load begins inside this call: the address is kept, or refused, before it returns.
       const run = queue(async () => { await (first === undefined ? firstLoad(url, options) : laterLoad(url, first.url)) })
-      void run.catch(() => { env.task(() => { failedLoad(contents, url, frame, env.report) }) })
+      void run.catch((error: unknown) => { env.task(() => { failedLoad(contents, url, frame, env.report, error) }) })
       return await run
     }
   }
