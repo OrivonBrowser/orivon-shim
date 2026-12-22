@@ -30,6 +30,10 @@ class HttpsServer extends HttpServer {
     super({ ...options, [kListen]: options[kListen] ?? secure.listen, [kSecureAccept]: secure.accept }, listener)
     this.secure = secure.state
     if (blockList !== undefined) this.blockList = blockList
+    // Node's: a handshake that fails is a client's error, like a request that does not parse.
+    this.on('tlsClientError', (error: Error, socket: { destroy: (error: Error) => void }) => {
+      if (!this.emit('clientError', error, socket)) socket.destroy(error)
+    })
   }
 
   addContext (servername: string, context: unknown): void { this.secure.addContext(servername, context) }

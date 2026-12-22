@@ -43,18 +43,26 @@ class HttpIncomingMessage extends adoptable(Readable) {
   declare joinDuplicateHeaders?: boolean | null
   /** Set by the first `_read()`; the server dumps a body nobody consumed once its response is done. */
   _consuming = false
+  _dumped = false
   /** How the server asks for more bytes when the reader wants them; absent, the socket is resumed. */
   _onRead: (() => void) | undefined
 
-  constructor (socket: ResponseSocket | null = null) {
-    super({ autoDestroy: true, emitClose: true })
-    this.socket = socket
+  constructor (socket?: ResponseSocket | null) {
+    // As much as its socket reads ahead, as Node's.
+    super({ autoDestroy: true, emitClose: true, ...(typeof socket?.readableHighWaterMark === 'number' ? { highWaterMark: socket.readableHighWaterMark } : {}) })
+    this.socket = socket as ResponseSocket | null
+    // As Node's: a body that arrives does not count as read, so one nobody asks for is still dropped once it is answered.
+    ;(this as unknown as { _readableState: { readingMore: boolean } })._readableState.readingMore = true
   }
 
   get connection (): ResponseSocket | null { return this.socket }
+  set connection (socket: ResponseSocket | null) { this.socket = socket }
 
   override _read (): void {
-    this._consuming = true
+    if (!this._consuming) {
+      ;(this as unknown as { _readableState: { readingMore: boolean } })._readableState.readingMore = false
+      this._consuming = true
+    }
     // An upgrade response owns no bytes: its socket now belongs to whoever
     // took the 'upgrade' event, and resuming it here would drop their data.
     if (this._onRead !== undefined) this._onRead()
@@ -102,7 +110,15 @@ class HttpIncomingMessage extends adoptable(Readable) {
 
   /** False once the consumer is behind: the caller pauses the socket until `_read` resumes it. */
   _pushBody (chunk: Uint8Array): boolean {
-    return this.push(chunk)
+    return this._dumped || this.push(chunk)
+  }
+
+  /** Node's: the rest of a body nobody will read is dropped, and told to nobody. */
+  _dump (): void {
+    if (this._dumped) return
+    this._dumped = true
+    this.removeAllListeners('data')
+    this.resume()
   }
 
   _pushEnd (): void {
@@ -110,8 +126,10 @@ class HttpIncomingMessage extends adoptable(Readable) {
     this.push(null)
   }
 
-  setTimeout (msecs: number, callback?: () => void): this {
-    this.socket?.setTimeout?.(msecs, callback)
+  /** Node's: 'timeout' is this message's own event, given the socket on a server. */
+  setTimeout (msecs: number, callback?: (socket?: unknown) => void): this {
+    if (callback) this.on('timeout', callback)
+    this.socket?.setTimeout?.(msecs)
     return this
   }
 
@@ -134,7 +152,7 @@ class HttpIncomingMessage extends adoptable(Readable) {
       this.aborted = true
       this.emit('aborted')
       // With the error, as Node's: the socket reports it, and so the request.
-      if (this.socket !== null && !this.socket.destroyed) this.socket.destroy(error ?? undefined)
+      if (this.socket && !this.socket.destroyed) this.socket.destroy(error ?? undefined)
     }
     // A tick later, as Node's, which waits for its socket first: `closed` is still false right after destroy().
     queueMicrotask(() => { callback(this.listenerCount('error') > 0 ? error : null) })
@@ -144,10 +162,12 @@ export const IncomingMessage = callable(HttpIncomingMessage, 'IncomingMessage', 
 export type IncomingMessage = HttpIncomingMessage
 
 function distinct (raw: readonly string[]): Record<string, string[]> {
-  const out: Record<string, string[]> = Object.create(null) as Record<string, string[]>
+  const out: Record<string, string[]> = {}
   for (let i = 0; i + 1 < raw.length; i += 2) {
     const name = (raw[i] ?? '').toLowerCase()
-    ;(out[name] ??= []).push(raw[i + 1] ?? '')
+    if (name === '__proto__') continue
+    if (!Object.hasOwn(out, name)) out[name] = []
+    out[name]!.push(raw[i + 1] ?? '')
   }
   return out
 }
