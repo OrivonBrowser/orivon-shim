@@ -455,7 +455,7 @@ describe('making a link', () => {
     const { fs } = await load('worker')
     await fs.promises.writeFile('a', 'x')
     fs.linkSync('a', 'b')
-    expect([fs.lstatSync('b').isSymbolicLink(), fs.lstatSync('b').nlink]).toEqual([false, 2])
+    expect([fs.lstatSync('b')?.isSymbolicLink(), fs.lstatSync('b')?.nlink]).toEqual([false, 2])
   })
 })
 

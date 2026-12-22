@@ -14,7 +14,7 @@ describe('fs.watch of a picked folder', () => {
     const { fs } = await loadShim('worker')
     const { registerPickedDirectory } = await import('../../../shim-electron/picked-paths.js')
     const fake = createFakeDirectoryHandle()
-    const folder = registerPickedDirectory(fake.handle, 'docs')
+    const folder = registerPickedDirectory(fake.handle)
     vi.useFakeTimers()
     const events: Array<[string, unknown]> = []
     const watcher = fs.watch(folder, (kind, name) => { events.push([kind, name]) })

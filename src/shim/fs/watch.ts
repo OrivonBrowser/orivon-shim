@@ -108,7 +108,7 @@ function watchedPath (path: PathLike): string {
 }
 
 /** What a watcher of `path` is made with: a picked path is polled, any other is told by the notices. */
-function watchedAt (path: PathLike, options: WatchOptions): [string, WatchOptions, PickedTarget?] {
+function watchedAt (path: PathLike, options: WatchOptions): [string, WatchOptions, (PickedTarget | undefined)?] {
   const text = pathText(path)
   if (resolvePickedPath(text) === undefined) return [watchedPath(path), options]
   if (pickedPresenceSync(path) === 'absent') throw fsError('ENOENT', 'no such file or directory', 'watch', text)
