@@ -18,7 +18,8 @@ export interface FullScreen {
   set (on: boolean): void
 }
 
-export function createFullScreen (page: () => RealmGlobal | undefined): FullScreen {
+/** `page` answers the document shown full screen; `gestures`, the one whose clicks and keys a waiting wish acts on. */
+export function createFullScreen (page: () => RealmGlobal | undefined, gestures: () => RealmGlobal | undefined = page): FullScreen {
   let waiting: (() => void) | undefined
   const forget = (): void => { waiting?.(); waiting = undefined }
   const enter = (document: FullScreenDocument): void => {
@@ -27,8 +28,9 @@ export function createFullScreen (page: () => RealmGlobal | undefined): FullScre
     const later = (): void => {
       if (waiting !== undefined) return
       const act = (): void => { forget(); enter(document) }
-      for (const type of GESTURES) document.addEventListener?.(type, act, true)
-      waiting = () => { for (const type of GESTURES) document.removeEventListener?.(type, act, true) }
+      const heard = (gestures()?.document as unknown as FullScreenDocument | undefined) ?? document
+      for (const type of GESTURES) heard.addEventListener?.(type, act, true)
+      waiting = () => { for (const type of GESTURES) heard.removeEventListener?.(type, act, true) }
     }
     try {
       void Promise.resolve(request.call(document.documentElement)).then(undefined, later)

@@ -113,6 +113,16 @@ original does (the browser takes a call's `signal` by its own realm's class, so 
 function or another object is a stand-in of the receiver's realm whose calls reach the original, each argument and
 answer crossing in turn.
 
+**The first window's page is the tab's, or a frame over it (`tab-page.ts`, `shown-page.ts`, `window-load.ts`).** With one
+page, main and the page share the tab's document. Where the build lists more than one page that is not hidden, sets
+`pageFrames`, or the first load asks for another page, main keeps the tab's realm with no page and each page of the
+window runs in a full-tab frame of the site, joined through `adopt`, with a runtime of its own as a later window's has.
+A load or a navigation of the page's own replaces the frame's document: what the gone page listened with on
+`ipcRenderer` is dropped, and `webContents` fires the load events again. `tab-mirror.ts` carries the frame's title,
+icon, hash and focus to the tab, `frame-box.ts` lays the element out and zooms it, and another site's page is a
+`<webview>` under `web.embed`, with no preload and no Node (`shown-page.ts`). What only a browser shows (navigation of
+the element, layout, focus, history) is not in the unit tests.
+
 **A view's page runs in a frame of the tab too (`web-contents-view.ts`, `view-frame.ts`).** `View` and
 `WebContentsView` are the window model's: a view's `webContents` is a `webContents` as a window's is, numbered after
 the windows' and in the session its `webPreferences` name, and a window's `contentView` is a `WebContentsView` over the

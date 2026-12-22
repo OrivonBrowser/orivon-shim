@@ -158,7 +158,7 @@ function heldUntil (host: PageHost, ready: Promise<void>): PageHost {
  * frame's is the later one its address ends with, as the window model matches a frame to its window.
  */
 function callsRequire (config: BootConfig, global: RealmGlobal, frame: boolean): boolean {
-  const page = frame ? matchPage(global.location?.href ?? '', config.pages.slice(1)) : config.pages[0]
+  const page = frame ? matchPage(global.location?.href ?? '', config.pages) : config.pages[0]
   return page?.require === true
 }
 

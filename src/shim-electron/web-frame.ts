@@ -7,7 +7,9 @@
 // world id. `insertCSS` adds a style the page's own policy does not drop (`insert-css.ts`). Any other member throws by name when called.
 
 import { refuse } from './errors.js'
+import { frameZoom, zoomFrame } from './frame-box.js'
 import { addStyle } from './insert-css.js'
+import { FRAME_MARK } from './hidden-frame.js'
 import type { RealmGlobal } from './seams.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
@@ -35,6 +37,11 @@ export function createWebFrame (page: RealmGlobal): ElectronWebFrame {
   const styles = new Map<string, () => void>()
   let inserted = 0
   let zoom = 1
+  /** The element of the frame a window's page runs in, which the zoom lays out: none for the tab's own page. */
+  const frame = (): HTMLElement | undefined => {
+    const element = (page as { frameElement?: HTMLElement | null }).frameElement
+    return element?.hasAttribute?.(FRAME_MARK) === true ? element : undefined
+  }
 
   const evaluate = async (api: string, code: string): Promise<unknown> => {
     const own = (page as { eval?: (code: string) => unknown }).eval
@@ -51,11 +58,13 @@ export function createWebFrame (page: RealmGlobal): ElectronWebFrame {
     setZoomFactor: (factor) => {
       if (typeof factor !== 'number' || !(factor > 0)) throw refuse('webFrame.setZoomFactor', 'invalid-usage', "'zoomFactor' must be a double greater than 0.0")
       zoom = factor
-      page.document?.documentElement?.style.setProperty('zoom', String(factor))
+      const element = frame()
+      if (element !== undefined) zoomFrame(element, factor)
+      else page.document?.documentElement?.style.setProperty('zoom', String(factor))
     },
-    getZoomFactor: () => zoom,
+    getZoomFactor: () => { const element = frame(); return element === undefined ? zoom : frameZoom(element) },
     setZoomLevel: (level) => { known.setZoomFactor(LEVEL_STEP ** Number(level)) },
-    getZoomLevel: () => Math.log(zoom) / Math.log(LEVEL_STEP),
+    getZoomLevel: () => Math.log(known.getZoomFactor()) / Math.log(LEVEL_STEP),
     executeJavaScript: (code, _userGesture, callback) => answered(evaluate('webFrame.executeJavaScript', code), callback),
     executeJavaScriptInIsolatedWorld: (_worldId, scripts, _userGesture, callback) => answered((async () => {
       let last: unknown

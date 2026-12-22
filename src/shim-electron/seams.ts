@@ -163,6 +163,8 @@ export interface PageHost {
    * `ready-to-show` listener runs before the replayed `load`.
    */
   release (): void
+  /** Ends the hold with nothing run: the first window's page is a frame over this document, which stays as it is. */
+  discard?: (() => void) | undefined
   /** Resolves once the replayed `DOMContentLoaded` has been dispatched (step 4). The same promise on every call. */
   whenDomReady (): Promise<void>
   /** Resolves two animation frames after step 4, or after 100 ms in a tab that draws no frames (step 5). It always resolves. */

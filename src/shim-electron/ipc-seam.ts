@@ -88,6 +88,8 @@ export interface IpcSide {
    * messages are scheduled in the order sent, ahead of anything sent later; nothing is queued from here on.
    */
   open (): void
+  /** The page's document is gone: `ipcRenderer` loses its listeners, and what is sent waits for the next `open()`. */
+  reset (): void
 }
 
 /**

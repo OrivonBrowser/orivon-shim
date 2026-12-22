@@ -192,7 +192,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     this.id = id
     this.mainFrame = { get url () { return url() }, routingId: id, processId: id }
     // The page of a later window is in another realm, which the bus asks for each time a message crosses.
-    const side = env.ipc.join(this, seat.foreign ? () => seat.realm() : undefined)
+    const side = env.ipc.join(this, () => seat.foreign ? seat.realm() : env.global)
     this.ipc = side.ipc
     let opened = false
     const open = (): void => {
@@ -207,7 +207,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       url,
       history: createPageHistory(() => seat.realm()),
       audio: createPageAudio(() => seat.realm()),
-      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open }),
+      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open, leave: () => { opened = false; side.reset() } }),
       styles: new Map(),
       opener: undefined,
       watched: undefined,
@@ -334,7 +334,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   /** Adds `css` to the page, past any policy of its own (`insert-css.ts`), and answers the key that removes it. The options are not read. */
   async insertCSS (css: string, _options?: unknown): Promise<string> {
     const state = this[STATE]
-    const remove = addStyle(state.seat.realm(), String(css))
+    const remove = state.seat.style?.(String(css)) ?? addStyle(state.seat.realm(), String(css))
     if (remove === undefined) throw refuse('webContents.insertCSS', 'invalid-usage', 'this webContents has no page yet to add the style to.')
     const key = `orivon-css-${String(++inserted)}`
     state.styles.set(key, remove)
@@ -394,11 +394,18 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   goToOffset (offset: number): void { this[STATE].history.goToOffset(offset) }
   goToIndex (index: number): void { this[STATE].history.goToIndex(index) }
 
-  /** Reloads the page. For the tab that starts the app over: main runs again. */
-  reload (): void { this[STATE].seat.realm()?.location?.reload() }
+  /** Reloads the page: main goes on running. The tab's own page cannot be reloaded without it, so there the app starts over. */
+  reload (): void {
+    const { seat } = this[STATE]
+    if (seat.reload !== undefined) seat.reload()
+    else seat.realm()?.location?.reload()
+  }
+
+  reloadIgnoringCache (): void { this.reload() }
 
   getZoomFactor (): number {
     const state = this[STATE]
+    if (state.seat.zoom !== undefined) return state.zoom
     return throughWebFrame(state, (webFrame) => Number(webFrame.getZoomFactor())) ?? state.zoom
   }
 
@@ -407,6 +414,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     if (typeof factor !== 'number' || !(factor > 0)) throw refuse('webContents.setZoomFactor', 'invalid-usage', "'zoomFactor' must be a double greater than 0.0")
     const state = this[STATE]
     state.zoom = factor
+    if (state.seat.zoom !== undefined) { state.seat.zoom(factor); return }
     if (throughWebFrame(state, (webFrame) => { webFrame.setZoomFactor(factor); return true }) === true) return
     state.seat.realm()?.document?.documentElement?.style.setProperty('zoom', String(factor))
   }

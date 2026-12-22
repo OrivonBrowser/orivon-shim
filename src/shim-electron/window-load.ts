@@ -1,10 +1,12 @@
 // One load of one window: the addresses it deals in, and the order of its events.
 //
-// A window's `loadURL` fetches nothing. The page is already there, in the tab or in the hidden frame of a later
-// window, held by its page host. A load keeps the address the app gave, lets the page go, and fires Electron's load
-// events around the host's steps in the order `LOAD_EVENTS` of `seams.ts` states. A window that has loaded cannot be
-// given another document, so a later load moves the page inside the one it has: the history takes the new path,
-// query and hash, the page hears `popstate`, and the load events fire again.
+// A window's `loadURL` fetches nothing by itself. The page is in the tab or in a frame, held by its page host. A load
+// keeps the address the app gave, lets the page go, and fires Electron's load events around the host's steps in the
+// order `LOAD_EVENTS` of `seams.ts` states. A page in a frame (`tab-page.ts`) can be given another document, so a later
+// load opens that document and runs the same order again, and a page that leaves by itself (a link, `location.href`,
+// `reload`, the history) is followed the same way. The tab's own page cannot be replaced, so a later load there moves it
+// inside the document it has: the history takes the new path, query and hash, the page hears `popstate`, and the load
+// events fire again.
 
 import { refuse } from './errors.js'
 import type { Emitter, PageHost, RealmGlobal, RuntimeEnv } from './seams.js'
@@ -48,8 +50,25 @@ export interface PageSeat {
   close?: (() => void) | undefined
   /** Lays the page out at a size other than its bounds, or back at them: a view's (`webContents.debugger`). */
   emulate?: ((size: { readonly width: number, readonly height: number } | undefined) => void) | undefined
-  /** Calls `listener` each time the page moves to another realm: the first window's seat (`page-seat.ts`). */
+  /** Calls `listener` each time the page moves to another realm. */
   onMove?: ((listener: () => void) => void) | undefined
+  /**
+   * How a later load reaches `address` from the page showing `from`: another document, or a move within this one.
+   * Throws for an address the seat cannot show. Absent: the page cannot be replaced.
+   */
+  route?: ((address: string, from: string) => 'document' | 'history') | undefined
+  /** Puts the document of `address` in the page's place. */
+  renew?: ((address: string) => void) | undefined
+  /** Reloads the page's document, leaving the app as it is. */
+  reload?: (() => void) | undefined
+  /** Calls `listener` as the page leaves for a document no load asked for. */
+  onLeave?: ((listener: () => void) => void) | undefined
+  /** Zooms the page by laying it out smaller and drawing it larger. */
+  zoom?: ((factor: number) => void) | undefined
+  /** Paints behind the page, for a window's `backgroundColor`. */
+  paint?: ((color: string) => void) | undefined
+  /** Adds `css` to a page that has no document here (a `<webview>`), and answers what takes it off. */
+  style?: ((css: string) => (() => void) | undefined) | undefined
 }
 
 /** What Electron hands a listener first. */
@@ -123,6 +142,18 @@ function relativePath (from: string, to: string): string {
   return [...folder.slice(same).map(() => '..'), ...target.slice(same)].join('/') || './'
 }
 
+/** The address an app knows for a page at `here`, which left the page it knew as `previous` at the address `entry`. */
+function arrivedAddress (previous: string, entry: string, here: { readonly href: string, readonly pathname: string, readonly search: string, readonly hash: string }): string {
+  const from = parsed(entry)
+  const known = parsed(previous)
+  if (from === undefined || known === undefined || known.protocol === 'data:' || known.protocol === 'about:') return here.href
+  const path = relativePath(from.pathname, here.pathname)
+  const to = new URL(path === '' ? known.href : path, known)
+  to.search = here.search
+  to.hash = here.hash
+  return to.href
+}
+
 /** What a load is driven on: one `webContents`, the seat of its page, and its end of the IPC bus. */
 export interface LoadTarget {
   /** The `webContents`: every load event but `ready-to-show` fires on it. */
@@ -132,6 +163,8 @@ export interface LoadTarget {
   readonly frame: { readonly routingId: number, readonly processId: number }
   /** Called as the page reaches `dom-ready`, before the event: `IpcSide.open`. */
   open: () => void
+  /** Called as the page's document goes: what was bound to it is dropped, and what main sends waits for the next. */
+  leave?: (() => void) | undefined
 }
 
 export interface PageLoad {
@@ -142,8 +175,8 @@ export interface PageLoad {
   /**
    * Loads `address`, with the options `loadURL` was given. One load runs at a time: one asked meanwhile waits its
    * turn. It rejects, with nothing kept and no event fired, for a first address the seat does not accept, and for a
-   * later address that is not on the origin of the first. An `about:` or `data:` page has no origin to move in, so
-   * any later address is refused there.
+   * later one the seat has no route to. A seat with no routes keeps one document, so a later address must be on the
+   * origin of the first, and an `about:` or `data:` page, which has no origin to move in, takes none.
    */
   load: (address: string, options?: unknown) => Promise<void>
 }
@@ -195,6 +228,73 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     if (typeof page.PopStateEvent === 'function') page.dispatchEvent?.(new page.PopStateEvent('popstate', { state: null }))
   }
 
+  /** Counts the documents that have gone: a run that sees it change goes on with the next one. */
+  let turn = 0
+  let wake = (): void => {}
+  let gone = new Promise<void>((resolve) => { wake = resolve })
+  /** `ready-to-show` fires once for a window, however many documents it shows. */
+  let painted = false
+  /** The page's own address when its document began. */
+  let entry = ''
+
+  /** Waits for `work`, or for the page to leave. */
+  const unlessGone = async <T>(work: Promise<T>): Promise<T | undefined> => seat.onLeave === undefined ? await work : await Promise.race([work, gone.then(() => undefined)])
+
+  /** Lets the page of the document that is there, or coming, go, and fires its events. */
+  async function carry (given: URL | undefined, byPage: boolean): Promise<void> {
+    for (;;) {
+      const at = turn
+      const page = seat.host() ?? await unlessGone(seat.whenHost())
+      if (page === undefined || turn !== at) { byPage = true; continue }
+      const location = (seat.realm() as PageWindow | undefined)?.location
+      if (byPage && location !== undefined) {
+        address = arrivedAddress(address, entry, location)
+        first = { url: parsed(address), entry: location.href }
+      } else {
+        try { place(given, page.held) } catch (error) { env.report(error) }
+      }
+      entry = first?.entry ?? ''
+      page.release()
+      await unlessGone(page.whenDomReady())
+      if (turn !== at) { byPage = true; continue }
+      target.open()
+      fire(contents, 'dom-ready')
+      await unlessGone(page.whenPainted())
+      if (turn !== at) { byPage = true; continue }
+      if (!painted) {
+        painted = true
+        fire(seat.window(), 'ready-to-show')
+      }
+      await unlessGone(page.whenLoaded())
+      if (turn !== at) { byPage = true; continue }
+      finish()
+      return
+    }
+  }
+
+  const queue = async (begin: () => Promise<void>): Promise<void> => {
+    const run = last === undefined ? begin() : last.then(begin)
+    const settled = run.then(() => {}, () => {})
+    last = settled
+    void settled.then(() => { if (last === settled) last = undefined })
+    return await run
+  }
+
+  seat.onLeave?.(() => {
+    turn++
+    target.leave?.()
+    wake()
+    gone = new Promise<void>((resolve) => { wake = resolve })
+    // A load under way goes on with the document that comes; with none, the page's own leaving is one.
+    if (loading) return
+    loading = true
+    void queue(async () => {
+      await nextTask()
+      fire(contents, 'did-start-loading')
+      await carry(undefined, true)
+    }).catch((error: unknown) => { loading = false; env.report(error) })
+  })
+
   async function firstLoad (url: string, options: unknown): Promise<void> {
     seat.accept(url, options)
     const given = parsed(url)
@@ -203,19 +303,27 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     loading = true
     await nextTask()
     fire(contents, 'did-start-loading')
-    const page = seat.host() ?? await seat.whenHost()
-    try { place(given, page.held) } catch (error) { env.report(error) }
-    page.release()
-    await page.whenDomReady()
-    target.open()
-    fire(contents, 'dom-ready')
-    await page.whenPainted()
-    fire(seat.window(), 'ready-to-show')
-    await page.whenLoaded()
-    finish()
+    await carry(given, false)
+  }
+
+  /** A later load in a frame: the document of `url` takes the page's place. */
+  async function newDocument (url: string): Promise<void> {
+    loading = true
+    await nextTask()
+    fire(contents, 'did-start-loading')
+    address = url
+    const given = parsed(url)
+    first = { url: given, entry: '' }
+    target.leave?.()
+    seat.renew?.(url)
+    await carry(given, false)
   }
 
   async function laterLoad (url: string, from: URL | undefined): Promise<void> {
+    if (seat.route !== undefined && seat.route(url, address) === 'document') {
+      await newDocument(url)
+      return
+    }
     const to = parsed(url)
     if (to === undefined || from === undefined || from.protocol === 'about:' || from.protocol === 'data:' || originOf(to) !== originOf(from)) {
       throw refuse('webContents.loadURL', 'desktop-shell',
@@ -235,14 +343,7 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
   return {
     get address () { return address },
     get loading () { return loading },
-    load: (url, options) => {
-      // Asked with nothing in progress, the load begins inside this call: the address is kept, or refused, before it returns.
-      const begin = async (): Promise<void> => { await (first === undefined ? firstLoad(url, options) : laterLoad(url, first.url)) }
-      const run = last === undefined ? begin() : last.then(begin)
-      const settled = run.then(() => {}, () => {})
-      last = settled
-      void settled.then(() => { if (last === settled) last = undefined })
-      return run
-    }
+    // Asked with nothing in progress, the load begins inside this call: the address is kept, or refused, before it returns.
+    load: (url, options) => queue(async () => { await (first === undefined ? firstLoad(url, options) : laterLoad(url, first.url)) })
   }
 }

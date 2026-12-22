@@ -12,18 +12,34 @@ export interface ReplaceableSeat extends PageSeat {
 export function createReplaceableSeat (first: PageSeat): ReplaceableSeat {
   let seat = first
   const listeners: Array<() => void> = []
+  const leaving: Array<() => void> = []
+  const followed = new WeakSet<PageSeat>()
+  const follow = (): void => {
+    if (followed.has(seat)) return
+    followed.add(seat)
+    seat.onLeave?.(() => { for (const listener of leaving) listener() })
+  }
+  follow()
   return {
     get foreign () { return seat.foreign },
     get close () { return seat.close },
     get emulate () { return seat.emulate },
+    get route () { return seat.route },
+    get renew () { return seat.renew },
+    get reload () { return seat.reload },
+    get zoom () { return seat.zoom },
+    get paint () { return seat.paint },
+    get style () { return seat.style },
     realm: () => seat.realm(),
     host: () => seat.host(),
     whenHost: async () => await seat.whenHost(),
     window: () => seat.window(),
     accept: (address, options) => { seat.accept(address, options) },
     onMove: (listener) => { listeners.push(listener) },
+    onLeave: (listener) => { leaving.push(listener) },
     replace: (next) => {
       seat = next
+      follow()
       for (const listener of listeners) listener()
     }
   }
