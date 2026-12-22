@@ -1826,6 +1826,15 @@ function forkTargets(source, file, root) {
   }
   return found;
 }
+function listedFile(name, root) {
+  const path = resolve4(root, name);
+  if (fileAt(path) !== void 0 || /^\.{0,2}\//.test(name)) return path;
+  try {
+    return createRequire3(join5(root, "package.json")).resolve(name);
+  } catch {
+    return path;
+  }
+}
 var BASE = "orivon-output-address";
 function outputName(path, root) {
   return `${CHILD_FOLDER}/${relative3(root, path).replaceAll("\\", "/").replace(/(?:^|\/)\.\.(?=\/)/g, "/up").replace(/^\//, "").replace(/\.[cm]?[jt]sx?$/, "")}.mjs`;
@@ -1841,7 +1850,7 @@ function registerChildModules(build, options, virtualRoot2, signals, plugin) {
   const shared = options.shared;
   const children = shared?.found ?? /* @__PURE__ */ new Map();
   const from = shared?.from ?? "";
-  const listed2 = (options.forks || []).map((name) => resolve4(root, name));
+  const listed2 = (options.forks || []).map((name) => listedFile(name, root));
   const add = (path, guessed = false, held = false) => {
     const file = fileAt(path);
     if (file === void 0 || !/\.[cm]?[jt]sx?$/.test(file)) return void 0;
