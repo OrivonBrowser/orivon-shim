@@ -41,4 +41,10 @@ other way) or a `node:` module outside `tests/`.
   A thread that only computes is terminated; one that waits in a futex is woken until it has left.
 - **Limits** are in `kernel/limits.ts`. A browser holds only so many shared memories at once, so a program
   that cannot be given one is refused with ENOMEM, and the family goes on.
+- **Signals**: the C library keeps the handlers and masks; the kernel marks a signal pending, ends the wait with
+  INTR and wakes a futex (`kernel/signals.ts`), and the guest runs the handler and decides what goes on
+  (`guest/local/signals.ts`). The site sends one with `child.kill`.
+- **The terminal** a site asks for (`spawn(..., { terminal })`) edits lines and echoes as a Unix one does
+  (`kernel/terminal.ts`).
+- **Limits** are in `kernel/limits.ts`.
 - **Run it in plain Node**: `node scripts/wasix-run.mjs program.wasm` (`ORIVON_WASIX_TRACE=1` prints each call).
