@@ -36,7 +36,8 @@ async function removeStale (own) {
   if (locks === undefined) return
   const held = new Set((await locks.query()).held.map((lock) => lock.name))
   for (const name of await admitted(() => fs().readdir(ROOT))) {
-    if (name !== own && !held.has(LOCK + name)) await admitted(() => fs().rm(`${ROOT}/${name}`, { recursive: true })).catch(() => {})
+    // `large` is no helper's folder: it records that the site holds a file over the page's cap (sync-agent.ts).
+    if (name !== own && name !== 'large' && !held.has(LOCK + name)) await admitted(() => fs().rm(`${ROOT}/${name}`, { recursive: true })).catch(() => {})
   }
 }
 
