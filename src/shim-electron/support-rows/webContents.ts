@@ -4,7 +4,7 @@ import { LISTEN, each, of, type SupportRow } from '../support-row.ts'
 
 const CONTENTS_CODE = '`executeJavaScript` runs the code in the page with the page\'s own `eval`, once it has stopped loading, and answers the value as ' +
   'that page made it, with no copy. In a window\'s page there is one world, so the code sees what the preload and the page defined. A view\'s ' +
-  '`about:blank` or `data:` page is a realm of its own, with no preload, so the code sees only what that page defined (a `data:` page of a window that gives its page Node has its globals too, `loadURL`). `insertCSS` ' +
+  '`about:blank` or `data:` page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` ' +
   'adds a style the page\'s own `<meta>` policy does not drop (a constructed sheet; a `<style>` element for CSS with `@import`), and ' +
   '`removeInsertedCSS` removes it by the key `insertCSS` answered. A page whose own `<meta>` policy leaves `\'unsafe-eval\'` out of ' +
   '`script-src` refuses `eval`, so `executeJavaScript` rejects there with `EvalError` until the policy names it.'
