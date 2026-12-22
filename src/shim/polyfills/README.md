@@ -189,6 +189,10 @@ constants. `graceful-fs` and `random-access-file` read their open flags from it 
 regeneration switch, so `tests/constants.test.ts` holds its names and values to Node's, among them the two cipher-list strings
 (`defaultCoreCipherList` and `defaultCipherList`) to those of Node's own `crypto.constants`.
 
+**An address of the page's own origin is a file of the app** ([`page-file-url.ts`](page-file-url.ts)):
+`fileURLToPath` and `createRequire` read it as the file at its path below `/orivon/app`, and `fork` and `new Worker`
+given that path load the address. It is what a bundle's `import.meta.url` holds.
+
 **`url`'s file URL conversions are Node's own, over the engine's `URL`** ([`url-file.ts`](url-file.ts)):
 `fileURLToPath`, `fileURLToPathBuffer` and `pathToFileURL` are `lib/internal/url.js` and the path escaping of
 `src/node_url.cc`, with `{ windows }` read as Node reads it, drive letters, UNC hosts (shown as `domainToUnicode` shows them),
