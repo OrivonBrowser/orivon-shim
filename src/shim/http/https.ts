@@ -16,6 +16,7 @@ import { kDial, type NetDialFn } from '../net/socket.js'
 import type { ResolvedRequestOptions } from './options.js'
 import { refusingProxy } from '../unimplemented.js'
 import { isIP } from '../net/isip.js'
+import { pinNames } from '../pin-names.js'
 
 export { Server, createServer, Agent, globalAgent }
 
@@ -56,4 +57,11 @@ export * from './generated/https.js'
 
 // A135: anything else read off this default export names the gap instead of
 // reading `undefined` -- see http/unsupported.ts.
-export default refusingProxy({ request, get, Server, createServer, Agent, globalAgent }, otherHttpMember('https'))
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(refusingProxy({ request, get, Server, createServer, Agent, globalAgent }, otherHttpMember('https')), {
+  Agent: 'Agent',
+  Server: 'Server',
+  createServer: 'createServer',
+  get: 'get',
+  request: 'request'
+})
