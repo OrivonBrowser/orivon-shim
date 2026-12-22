@@ -180,6 +180,10 @@ export const fakeIpcBus: CreateIpcBus = (env) => {
         open: () => {
           opened = true
           for (const deliver of queued.splice(0)) deliver()
+        },
+        reset: () => {
+          ipcRenderer.removeAllListeners()
+          opened = false
         }
       }
       return side

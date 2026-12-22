@@ -302,6 +302,10 @@ function joinSide (env: BusEnv, ipcMain: IpcMain, sender: WebContentsLike, realm
       })
       toPage(channel, { args: [message], ports }, NOT_CLONED)
     },
+    reset: () => {
+      ipcRenderer.removeAllListeners()
+      queued ??= []
+    },
     open: () => {
       const deliveries = queued
       queued = null

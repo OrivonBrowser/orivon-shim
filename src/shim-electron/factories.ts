@@ -312,6 +312,7 @@ const windowModel: CreateWindowModel = (env) => {
   sessionPages.set(env.global, of)
   const model = createWindowModel(env, {
     pageRealm: (realm, contents) => { pages.add(realm, contents); of.add(realm, contents) },
+    schemes: () => schemesOf(env.electron),
     openToOtherOrigins: (realm, contents, page) => {
       // A view's written page joins here and nowhere else.
       if (page !== undefined) of.add(realm, contents)

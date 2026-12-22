@@ -156,7 +156,8 @@ describe('session.webRequest, for the requests the shim sends', () => {
     ])
     const tab = electron.BrowserWindow.getAllWindows()[0].webContents
     expect(new Set(heard.map(([, details]) => details.id)).size).toBe(1)
-    expect(heard[0]?.[1]).toMatchObject({ method: 'GET', resourceType: 'xhr', referrer: '', webContentsId: tab.id, webContents: tab, initiatorOrigin: SITE, timestamp: expect.any(Number) })
+    expect(heard[0]?.[1]).toMatchObject({ method: 'GET', resourceType: 'xhr', referrer: '', webContentsId: tab.id, initiatorOrigin: SITE, timestamp: expect.any(Number) })
+    expect(heard[0]?.[1].webContents).toBe(tab)
     expect(heard[4]?.[1]).toMatchObject({ redirectURL: `${other.origin}/landed`, statusCode: 302, statusLine: 'HTTP/1.1 302 Found', fromCache: false, responseHeaders: { location: ['/landed'] } })
     expect(heard[10]?.[1]).toMatchObject({ statusCode: 200, statusLine: 'HTTP/1.1 200 OK', fromCache: false, error: 'net::OK', responseHeaders: { 'content-type': ['text/plain'] } })
   })

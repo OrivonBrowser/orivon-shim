@@ -312,6 +312,12 @@ function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: 
 
   return {
     get held () { return held },
+    discard: () => {
+      if (!held) return
+      held = false
+      clearDrawing(document)
+      letGo()
+    },
     release: () => {
       if (!held) return
       held = false
