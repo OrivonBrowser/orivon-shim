@@ -3,6 +3,8 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { EventEmitter } from 'node:events'
+import { createContext, runInContext } from 'node:vm'
 import * as esbuild from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { orivonShimPlugin, type ShimPluginOptions } from '../esbuild-plugin.js'
@@ -20,6 +22,8 @@ beforeAll(() => {
   file('src/workers/resolved.js', "process.send('resolved')\n")
   file('src/workers/url.mjs', "process.send('url')\n")
   file('src/workers/late.js', "process.send('late')\n")
+  file('src/workers/listens.js', "process.on('SIGTERM', () => {})\n")
+  file('src/plain.js', "import { fork } from 'node:child_process'\nexport const start = () => fork('src/workers/listens.js')\n")
   file('src/main.js', [
     "import { fork } from 'node:child_process'",
     "import path from 'node:path'",
@@ -53,5 +57,19 @@ describe('fork of a file the build can read', () => {
 
   it('builds no child where the build makes its own', async () => {
     expect((await built({ forks: false })).names).toEqual([])
+  })
+})
+
+describe('a child bundle that imports nothing', () => {
+  it('tells its parent which signals it listens for, in a child host whose runtime does not', async () => {
+    const result = await esbuild.build({ entryPoints: ['src/plain.js'], absWorkingDir: root, outdir: 'out', bundle: true, format: 'esm', write: false, logLevel: 'silent', plugins: [orivonShimPlugin()] })
+    const child = result.outputFiles.find((output) => output.path.endsWith('listens.mjs'))?.text ?? ''
+    // What such a runtime gives a forked child: a process with a channel, and the mark of a fork.
+    const sent: unknown[] = []
+    const process = Object.assign(new EventEmitter(), { connected: true, send: (message: unknown) => { sent.push(message) } })
+    const scope = createContext({ process })
+    runInContext('globalThis[Symbol.for("orivon.worker.fork-liveness")] = {}', scope)
+    runInContext(child.replaceAll('import.meta', '({ url: "https://app.test/child.mjs" })'), scope)
+    expect(sent).toEqual([{ cmd: 'NODE_ORIVON_SIGNALS', signal: 'SIGTERM', listening: true }])
   })
 })

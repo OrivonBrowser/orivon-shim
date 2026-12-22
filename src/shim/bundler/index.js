@@ -202,7 +202,7 @@ function forkTargets(source, folder, root) {
 function outputName(path, root) {
   return `${CHILD_FOLDER}/${relative(root, path).replaceAll("\\", "/").replace(/(?:^|\/)\.\.(?=\/)/g, "/up").replace(/^\//, "").replace(/\.[cm]?[jt]sx?$/, "")}.mjs`;
 }
-function registerChildModules(build, options, virtualRoot2, plugin) {
+function registerChildModules(build, options, virtualRoot2, signals, plugin) {
   const given = resolve(options.appRoot ?? build.initialOptions.absWorkingDir ?? process.cwd());
   let root = given;
   try {
@@ -236,7 +236,7 @@ function registerChildModules(build, options, virtualRoot2, plugin) {
       const name = outputName(child.path, root);
       const { entryPoints: _entries, stdin: _stdin, outdir: _outdir, outfile: _outfile, inject: _inject, plugins: _plugins, metafile: _metafile, splitting: _splitting, ...shared } = build.initialOptions;
       const { children: _children, forks: _forks, ...each } = options;
-      const settings = { ...shared, entryPoints: [child.file], outfile: join2(into, name), bundle: true, format: "esm", plugins: plugin({ ...each, builds: "node" }) };
+      const settings = { ...shared, entryPoints: [child.file], outfile: join2(into, name), bundle: true, format: "esm", inject: [signals], plugins: plugin({ ...each, builds: "node" }) };
       const built = await build.esbuild.build(settings);
       result.warnings.push(...built.warnings);
       if (built.outputFiles !== void 0) result.outputFiles?.push(...built.outputFiles);
@@ -1245,7 +1245,7 @@ function orivonShimPlugin(options = {}) {
         skip: options.role === "preload" || options.role === "process",
         isShimTree
       });
-      const forked = options.dirname === void 0 ? [registerChildModules(build, options, TABLE.virtualRoot, (each) => [orivonShimPlugin(each)]).step] : [];
+      const forked = options.dirname === void 0 ? [registerChildModules(build, options, TABLE.virtualRoot, join5(SHIM_DIR2, "child-signals-install.ts"), (each) => [orivonShimPlugin(each)]).step] : [];
       registerSourcePass(build, PACKAGE_SOURCES, [...optional.steps, ...forked, namedFeaturesStep(build, options.modules === "shared", isShimTree)]);
       build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join5(SHIM_DIR2, FEATURE_MODULES[args.path]) } : void 0);
       const packageRows = {};

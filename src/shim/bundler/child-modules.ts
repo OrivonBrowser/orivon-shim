@@ -95,9 +95,11 @@ export interface ChildModules {
 
 /**
  * Registers the building of the children on `build`, and answers the step that finds them. `plugin` makes the plugin
- * each child is built with, which finds that child's own forks.
+ * each child is built with, which finds that child's own forks. `signals` is the file that tells the parent which
+ * signals a child listens for (child-signals-install.ts): every child bundle runs it, whatever it imports, since the
+ * runtime of a child host may have no such half of its own.
  */
-export function registerChildModules (build: PluginBuild, options: ShimPluginOptions, virtualRoot: string, plugin: (options: ShimPluginOptions) => BuildOptions['plugins']): ChildModules {
+export function registerChildModules (build: PluginBuild, options: ShimPluginOptions, virtualRoot: string, signals: string, plugin: (options: ShimPluginOptions) => BuildOptions['plugins']): ChildModules {
   const given = resolve(options.appRoot ?? build.initialOptions.absWorkingDir ?? process.cwd())
   let root = given
   try { root = realpathSync(given) } catch {}
@@ -129,7 +131,7 @@ export function registerChildModules (build: PluginBuild, options: ShimPluginOpt
       const name = outputName(child.path, root)
       const { entryPoints: _entries, stdin: _stdin, outdir: _outdir, outfile: _outfile, inject: _inject, plugins: _plugins, metafile: _metafile, splitting: _splitting, ...shared } = build.initialOptions
       const { children: _children, forks: _forks, ...each } = options
-      const settings = { ...shared, entryPoints: [child.file], outfile: join(into, name), bundle: true, format: 'esm', plugins: plugin({ ...each, builds: 'node' }) } as BuildOptions
+      const settings = { ...shared, entryPoints: [child.file], outfile: join(into, name), bundle: true, format: 'esm', inject: [signals], plugins: plugin({ ...each, builds: 'node' }) } as BuildOptions
       const built = await build.esbuild.build(settings)
       result.warnings.push(...built.warnings)
       if (built.outputFiles !== undefined) result.outputFiles?.push(...built.outputFiles)
