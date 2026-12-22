@@ -156,7 +156,7 @@ output ([`child-modules.ts`](child-modules.ts)); list each in the manifest's `as
 them). `forks` names the files a program forks by a path it makes as it runs, and `forks: false` leaves every child to
 a build tool that bundles them itself. A build with `dirname` (an Electron app's) makes none.
 
-The same holds for the script of a thread: `new Worker` in a file that imports `worker_threads` or `threads`, and, in a file that runs threads or children, a `__dirname` join, `require.resolve('./x')`, `new URL('./x', import.meta.url)` or `fileURLToPath(import.meta.url + '/../x')` naming a script, in the app or in a package (a pool's own worker). A pino transport's literal `target` is bundled too. Each child holds the other scripts found, unrun, so a pool's worker loads the program's handler with `require` or `import()` by its path. A script read this way that does not bundle is a warning, not a failed build.
+The same holds for the script of a thread: `new Worker` in a file that imports `worker_threads` or `threads`, and, in a file that runs threads or children, a `__dirname` join, `require.resolve('./x')`, `new URL('./x', import.meta.url)` or `fileURLToPath(import.meta.url + '/../x')` naming a script, in the app or in a package (a pool's own worker). A pino transport's `target` is bundled too, where it can be read without running the program: a string, a constant holding one, `{ target }` in shorthand, or either side of a condition. Each child holds the other scripts found, unrun, so a pool's worker loads the program's handler with `require` or `import()` by its path. A script read this way that does not bundle is a warning, not a failed build.
 
 ## Which build of a package a bundle takes
 
