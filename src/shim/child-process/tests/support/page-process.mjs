@@ -97,6 +97,7 @@ const twin = {
   rename: (from, to) => call(() => { renameSync(at(from), at(to)) })
 }
 const later = Object.fromEntries(Object.entries(twin).map(([name, run]) => [name, async (...args) => run(...args)]))
+// orivon:locked-global -- a mark on the test double for the orivon object, built here before anything holds it
 const orivon = Object.defineProperty({ version: 0, fs: { ...later, readFileSync: twin.readFile } }, Symbol.for('orivon.synchronous'), { value: { fs: twin } })
 
 const context = createContext({
