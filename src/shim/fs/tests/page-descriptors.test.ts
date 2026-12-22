@@ -140,6 +140,16 @@ describe.each([['with the helper up', true], ['before the helper is up', false]]
     expect(got).toEqual(expected)
   })
 
+  it('keeps both of a write not yet answered and a writeSync behind it', async () => {
+    const { fs } = await load(helper)
+    const fd = fs.openSync('both', 'w')
+    const first = new Promise<void>((resolve, reject) => { fs.write(fd, 'first\n', (error) => { if (error === null) resolve(); else reject(error) }) })
+    fs.writeSync(fd, 'second\n')
+    await first
+    fs.closeSync(fd)
+    expect(onDisk('both')).toBe('first\nsecond\n')
+  })
+
   it('fails ENOENT in a folder that is not there, though the host\'s write would make it', async () => {
     const { fs } = await load(helper)
     const calls = [

@@ -327,7 +327,7 @@ export class NodeFileHandle extends EventEmitter {
       const bytesWritten = await guarded(async () => await this.cursor.run(request.position, async (at) => await this.handle.write({ position: at, data }).then((written) => {
         if (at + written > PAGE_CAP) noteLarge()
         return written
-      })), { syscall: 'write' })
+      }), data.length), { syscall: 'write' })
       if (this.synchronous) await this.sync()
       if (!this.file.device) announce(this.identity, 'change')
       return { __proto__: null, bytesWritten, buffer: request.given }
@@ -1044,6 +1044,7 @@ export function fstatSync (fd: number, options: StatOptions & { bigint: true }):
 export function fstatSync (fd: number, options?: StatOptions): NodeStats
 export function fstatSync (fd: number, options?: StatOptions): NodeStats | NodeBigIntStats {
   const bigint = wantsBigInt(options)
+  assertFd(fd)
   const handle = syncHandleOf(fd, 'fstat')
   return statsFor(handle.stat(), bigint)
 }
