@@ -4,7 +4,7 @@
 /** What `app` has on macOS or Windows and not on Linux. */
 export const APP_ABSENT = [
   'configureWebAuthn', 'getCurrentActivityType', 'getJumpListSettings', 'invalidateCurrentActivity', 'isActive', 'isHidden', 'isInApplicationsFolder',
-  'isSecureKeyboardEntryEnabled', 'moveToApplicationsFolder', 'resignCurrentActivity', 'setActivationPolicy', 'setJumpList',
+  'isSecureKeyboardEntryEnabled', 'moveToApplicationsFolder', 'resignCurrentActivity', 'runningUnderARM64Translation', 'toastActivatorCLSID', 'setActivationPolicy', 'setJumpList',
   'setSecureKeyboardEntryEnabled', 'setToastActivatorCLSID', 'setUserActivity', 'showEmojiPanel', 'startAccessingSecurityScopedResource',
   'startAppShimServer', 'stopAppShimServer', 'updateCurrentActivity'
 ] as const
@@ -14,7 +14,9 @@ interface SessionShape { setProxy?: (config: object) => Promise<void> }
 /** A page cannot know the proxy a request of its takes: `DIRECT`, which is what Electron answers with none set. */
 const resolveProxy = async (): Promise<string> => 'DIRECT'
 
-export function addAppMembers (app: object, defaultSession: () => unknown): void {
+export interface MenuModule { getApplicationMenu: () => unknown, setApplicationMenu: (menu: unknown) => void }
+
+export function addAppMembers (app: object, defaultSession: () => unknown, menu: () => MenuModule): void {
   const members: Record<string, unknown> = {
     getAccessibilitySupportFeatures: () => [],
     getApplicationNameForProtocol: () => '',
@@ -29,6 +31,14 @@ export function addAppMembers (app: object, defaultSession: () => unknown): void
   const holder = app as Record<string, unknown>
   for (const [name, member] of Object.entries(members)) if (!(name in holder)) holder[name] = member
   for (const name of APP_ABSENT) if (!(name in holder)) holder[name] = undefined
+  const accessor = (get: () => unknown, set: (value: unknown) => void): PropertyDescriptor => ({ configurable: true, enumerable: true, get, set })
+  if (!('applicationMenu' in holder)) {
+    Object.defineProperties(holder, {
+      applicationMenu: accessor(() => menu().getApplicationMenu(), (value) => { menu().setApplicationMenu(value) }),
+      // The browser's accessibility support is the person's: nothing tells a page whether it is on.
+      accessibilitySupportEnabled: accessor(() => false, () => {})
+    })
+  }
 }
 
 /** The members a session answers from what the shim holds of it, put where every session of the module finds them. */

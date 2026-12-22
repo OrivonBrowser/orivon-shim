@@ -107,14 +107,14 @@ export const MEMBERS: readonly SupportRow[] = [
     'setUSBProtectedClassesHandler',
     'The handler is never called: permissions are the ones the person granted the site, and the browser checks certificates itself.', 'never called: ' +
     'the person grants permissions'),
-  ...each('session')('inert', 'setSpellCheckerLanguages setSpellCheckerEnabled flushStorageData preconnect', 'Do nothing: spell ' +
+  ...each('session')('inert', 'setSpellCheckerLanguages flushStorageData preconnect', 'Do nothing: spell ' +
     'checking and storage are the browser\'s.', 'does nothing'),
   ...each('session')('inert', 'getSpellCheckerLanguages', 'Answers an empty list.', 'always empty', { returns: [] }),
   ...each('session')('works', 'isPersistent', '', ''),
   ...each('session')('different', 'getStoragePath storagePath', 'The folder of the session in the app\'s private files, or `null` for one kept ' +
     'in memory.', 'a folder of the private files'),
   ...each('session')('different', 'clearSharedDictionaryCache clearSharedDictionaryCacheForIsolationKey', 'Resolve: there is no dictionary of the app\'s to clear.', 'resolves; nothing to clear'),
-  ...each('session')('different', 'getCacheSize getSharedDictionaryInfo getSharedDictionaryUsageInfo listWordsInSpellCheckerDictionary', 'Answer `0` and empty lists: what the browser keeps is not told to a page.', 'answers empty'),
+  ...each('session')('different', 'getCacheSize getSharedDictionaryInfo getSharedDictionaryUsageInfo', 'Answer `0` and empty lists: what the browser keeps is not told to a page.', 'answers empty'),
   ...each('session')('different', 'resolveProxy', 'Answers `DIRECT`: a page does not know the route its requests take.', 'always DIRECT'),
   ...each('session')('works', 'getBlobData', 'Rejects as Electron does for an unknown identifier: no request body of the app\'s is a blob here.', ''),
   ...each('session')('different', 'extensions getExtension getAllExtensions removeExtension', 'Answer for the extensions `loadExtension` loaded into the app\'s own pages.', 'extensions run in the app\'s own pages only'),
@@ -125,5 +125,35 @@ export const MEMBERS: readonly SupportRow[] = [
     'scripts and `import()` run. A version 2 extension\'s `chrome.webRequest` hears the requests the app\'s `webRequest` hears, and a version ' +
     '3 service worker\'s hears none, as in Electron. A `<webview>` of another site takes no content script, a `devtools_page` waits for ' +
     'developer tools, which are the browser\'s, and `chrome.webRequest` does not hear the loads of elements.',
-    'extensions run in the app\'s own pages only')
+    'extensions run in the app\'s own pages only'),
+  ...each('session')('partial', 'registerPreloadScript', 'A `frame` script runs in every window and view page of the session before the window\'s own ' +
+    'preload, in the order registered. Its file is one the build bundled, listed by its path as the app\'s processes are; another path is refused ' +
+    'by name, since a tab bundles nothing at run time. A `service-worker` script is refused: a tab runs no preload in a service worker.',
+    'frame scripts the build listed; no service-worker scripts'),
+  ...each('session')('different', 'unregisterPreloadScript getPreloadScripts setPreloads getPreloads', 'As Electron\'s, over the session\'s list; ' +
+    '`setPreloads` replaces the `frame` scripts, and refuses a path as `registerPreloadScript` does.', 'the session\'s preload list'),
+  ...each('session')('partial', 'addWordToSpellCheckerDictionary removeWordFromSpellCheckerDictionary listWordsInSpellCheckerDictionary',
+    'The words are kept for the run and listed back, and a session kept in memory takes none, as in Electron. The browser\'s spell checker ' +
+    'learns none of them, and the next start has none.', 'kept for the run; the browser learns no word'),
+  ...each('session')('different', 'isSpellCheckerEnabled setSpellCheckerEnabled spellCheckerEnabled', 'Keep and answer what was set, `true` at ' +
+    'first. The browser checks spelling whatever it is.', 'kept; the browser checks spelling'),
+  ...each('session')('different', 'availableSpellCheckerLanguages', 'Reads an empty list: a page cannot list the browser\'s languages.', 'always empty'),
+  ...each('session')('different', 'setSpellCheckerDictionaryDownloadURL setCodeCachePath', 'Check the address or the absolute path as Electron does ' +
+    'and do nothing: the browser owns its dictionaries and its code cache.', 'does nothing'),
+  ...each('session')('inert', 'allowNTLMCredentialsForDomains setSSLConfig', 'Do nothing: sign-in to a server and TLS versions are the ' +
+    'browser\'s, for its own requests and the shim\'s.', 'does nothing: the browser\'s'),
+  ...each('session')('inert', 'disableNetworkEmulation', 'Does nothing: no emulation is ever on.', 'does nothing', { level: 'full' }),
+  ...each('session')('inert', 'enableNetworkEmulation', 'Does nothing: a page cannot take its own network offline or slow it.',
+    'does nothing: no network is emulated', { level: 'unsupported' }),
+  ...each('session')('throws', 'createInterruptedDownload', 'Throws an error that names the function: a download of an earlier run is not ' +
+    'taken up again.', 'throws: downloads are not resumed across runs'),
+  ...each('session')('different', 'netLog', 'A `netLog` of the session, as the module\'s; its rows say what it records.', 'see netLog'),
+  ...each('session')('partial', 'serviceWorkers serviceWorkers.getAllRunning serviceWorkers.getInfoFromVersionID serviceWorkers.getFromVersionID ' +
+    'serviceWorkers.getWorkerFromVersionID', 'The browser tells a page no version of its service workers: ' +
+    '`getAllRunning` answers none even while one runs, a version is unknown (the two `get` calls that throw for it in Electron throw), ' +
+    '`getWorkerFromVersionID` answers `undefined` and `startWorkerForScope` rejects, so no `ServiceWorkerMain` is ever given.',
+    'no service worker is listed or given'),
+  ...each('session')('rejects', 'serviceWorkers.startWorkerForScope', 'Rejects with Electron\'s message: the browser gives a page no hold on a ' +
+    'service worker.', 'rejects: no service worker is given'),
+  ...each('session')('different', 'serviceWorkers.on', 'Listeners are kept; no event fires.', 'no event fires')
 ]

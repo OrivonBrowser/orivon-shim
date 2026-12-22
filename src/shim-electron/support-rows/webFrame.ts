@@ -20,5 +20,14 @@ export const MEMBERS: readonly SupportRow[] = [
     'the browser checks spelling'),
   ...of('webFrame', 'renderer')('different', 'getResourceUsage', 'Sums what the page\'s resource timings list, by kind, not Chromium\'s memory cache.',
     'summed from the resource timings'),
-  ...of('webFrame', 'renderer')('different', 'clearCache', 'Does nothing: a page holds no cache of its own to drop.', 'does nothing')
+  ...of('webFrame', 'renderer')('different', 'clearCache', 'Does nothing: a page holds no cache of its own to drop.', 'does nothing'),
+  ...of('webFrame', 'renderer')('works', 'insertText', '', ''),
+  ...of('webFrame', 'renderer')('different', 'findFrameByName getFrameForSelector firstChild nextSibling parent top', 'Answer the `webFrame` of a frame ' +
+    'of the app\'s page that the page may read; a frame of another origin is not found.', 'frames of the app\'s own origin'),
+  ...of('webFrame', 'renderer')('different', 'opener', 'Reads `null`: a window the page opens is the browser\'s.', 'always null'),
+  ...of('webFrame', 'renderer')('different', 'routingId frameToken findFrameByRoutingId findFrameByToken', 'The ids are the page\'s own: they find a frame ' +
+    'from `webFrame`, and are not the ids main reads from `webFrameMain`.', 'ids do not match main\'s', { level: 'partial' }),
+  ...of('webFrame', 'renderer')('different', 'getWordSuggestions isWordMisspelled', 'Answer no suggestion and `false`, as Electron does with no ' +
+    'dictionary loaded: the browser tells a page nothing of its spell checker.', 'no word is reported misspelled'),
+  ...of('webFrame', 'renderer')('inert', 'setIsolatedWorldInfo', 'Does nothing: there is one world.', 'does nothing')
 ]

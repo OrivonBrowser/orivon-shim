@@ -22,6 +22,7 @@
 // re-exports the other three, so a part imports every name from here.
 
 import type { Orivon } from '../contracts/capability-api.js'
+import type { BundleRef } from './boot-contract.js'
 import type { BrowserWindowLike } from './window-seam.js'
 import { BOOT_GLOBAL, RUNTIME_GLOBAL, type BootFunction, type RuntimeGlobal } from './runtime-seam.js'
 
@@ -147,7 +148,7 @@ export interface PageHost {
    * does nothing. Nothing here throws or rejects: an error goes to `RuntimeEnv.report` and the next step runs.
    *
    * 1. Removes what `showError` and `paint` drew.
-   * 2. Evaluates the preload (`config.preload`; skipped when `null`). It sees `document.readyState === 'loading'`.
+   * 2. Evaluates the scripts of `preloads`, then the preload (`config.preload`; skipped when `null`). It sees `document.readyState === 'loading'`.
    * 3. Releases the held scripts, each as a fresh element in the held tag's place, in the order a parser runs them:
    *    `async` ones first, in no order; then classic scripts that are not `defer`, in document order; then
    *    `readyState` reads `'interactive'` and `readystatechange` is replayed; then `defer` and module scripts, in
@@ -163,6 +164,11 @@ export interface PageHost {
    * `ready-to-show` listener runs before the replayed `load`.
    */
   release (): void
+  /**
+   * The preload scripts of the page's session (`session.registerPreloadScript`), read as the page is let go: step 2
+   * evaluates each, in order, before the window's own preload. Set before `release()`.
+   */
+  preloads?: (() => readonly BundleRef[]) | undefined
   /** Ends the hold with nothing run: the first window's page is a frame over this document, which stays as it is. */
   discard?: (() => void) | undefined
   /** Resolves once the replayed `DOMContentLoaded` has been dispatched (step 4). The same promise on every call. */

@@ -10,6 +10,7 @@ import type { HookTrip } from './web-request.js'
 import type { ResourceType } from './web-request-filter.js'
 import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { markFetched, markServed } from './answer-source.js'
+import { checkSource, sourceHandler, type ProtocolSource } from './protocol-source.js'
 import { CALLBACK_KINDS, fromCallback, type CallbackDeps, type OldHandler } from './protocol-callbacks.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
@@ -18,6 +19,8 @@ export interface ElectronProtocol {
   handle: (scheme: string, handler: unknown) => void
   unhandle: (scheme: string) => void
   isProtocolHandled: (scheme: string) => boolean
+  registerSource: (scheme: string, source: ProtocolSource) => void
+  getSource: (scheme: string) => ProtocolSource | null
   isProtocolRegistered: (scheme: string) => boolean
   isProtocolIntercepted: (scheme: string) => boolean
   unregisterProtocol: (scheme: string) => boolean
@@ -60,7 +63,7 @@ export function schemeTable (protocol: unknown): SchemeTable | undefined {
 }
 
 type Handler = (request: Request) => unknown
-type Entry = { readonly handler: Handler, readonly by: 'handle' | 'register' | 'intercept' }
+type Entry = { readonly handler: Handler, readonly by: 'handle' | 'register' | 'intercept' | 'source', readonly source?: ProtocolSource }
 
 const unconfigured: ProtocolDeps = {
   page: async () => { throw new TypeError('net::ERR_FAILED') },
@@ -162,6 +165,13 @@ export function createProtocol (deps: ProtocolDeps = unconfigured): ElectronProt
     },
     unhandle: (scheme: unknown): void => { if (!handlers.delete(nameOf(scheme))) throw new Error(`Failed to unhandle protocol: ${nameOf(scheme)}`) },
     isProtocolHandled: (scheme: unknown): boolean => handlers.has(nameOf(scheme)),
+    registerSource: (scheme: unknown, source: unknown): void => {
+      const name = nameOf(scheme)
+      checkSource(source)
+      if (handlers.has(name)) throw new Error(`Failed to register protocol: ${name}`)
+      keep(name, { by: 'source', source, handler: sourceHandler(source, deps.fs) })
+    },
+    getSource: (scheme: unknown): ProtocolSource | null => handlers.get(nameOf(scheme))?.source ?? null,
     // True for a scheme of the app's own however it was given, as Electron answers.
     isProtocolRegistered: (scheme: unknown): boolean => handlers.has(nameOf(scheme)) && !BUILT_IN.has(nameOf(scheme)),
     isProtocolIntercepted: (scheme: unknown): boolean => taken(nameOf(scheme), 'intercept') || (BUILT_IN.has(nameOf(scheme)) && handlers.has(nameOf(scheme))),

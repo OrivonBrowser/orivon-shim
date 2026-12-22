@@ -22,6 +22,7 @@ function instanceOf (electron: Electron, owner: string): unknown {
   let instance: unknown
   if (owner === 'webContents' && typeof value?.getAllWebContents === 'function') instance = value.getAllWebContents()[0]
   else if (owner === 'session') instance = value?.defaultSession
+  else if (owner === 'webFrameMain') instance = electron.webContents?.getAllWebContents()[0]?.mainFrame
   else if (owner === 'BrowserWindow' && typeof value?.getAllWindows === 'function') instance = value.getAllWindows()[0] ?? new value()
   else if (owner === 'MenuItem') instance = new value({ label: 'item', submenu: [] })
   else if (typeof value === 'function') {
