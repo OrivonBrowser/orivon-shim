@@ -17,6 +17,7 @@ import { codedError } from '../node-errors.js'
 import { contextOptions, isDontContextify, optionsBag, type ImportCallback } from './vm-options.js'
 import { createContextConsole, createGlobal, createGuard, type LexicalBinding, type ScopeState } from './vm-scope.js'
 import { analyseFunction, analyseScript, frameText, RESERVED_PREFIX, type ScriptAnalysis } from './vm-source.js'
+import { clock, CLOCK, instrument, timing } from './vm-timeout.js'
 
 /** The engine's own `eval`, read as the module loads: the one function a direct eval is made through. */
 const pageEval = globalThis.eval
@@ -109,7 +110,7 @@ export function createContext (object: unknown = {}, options?: unknown): object 
 /** What the evaluator is given and a script's text may name; each parameter's name starts with the reserved prefix. */
 type Evaluator = (guard: object, scope: object, code: string, declarations: string, enter: (mode: number) => void,
   put: (...pairs: unknown[]) => void, lexical: (bindings: Array<[string, () => unknown, (value: unknown) => void]>) => void,
-  importModule: (specifier: unknown, options?: unknown) => Promise<unknown>) => unknown
+  importModule: (specifier: unknown, options?: unknown) => Promise<unknown>, checks: typeof clock) => unknown
 
 let evaluator: Evaluator | undefined
 
@@ -118,8 +119,9 @@ function evaluatorFunction (): Evaluator {
   const p = RESERVED_PREFIX
   // Direct eval inside the two `with` statements: a name the script uses is looked up on the context before anything of the page's.
   evaluator ??= new Function(
-    `return function (${p}Guard, ${p}Scope, ${p}Code, ${p}Decl, ${p}Enter, ${p}Put, ${p}Lex, ${p}Im) {` +
+    `return function (${p}Guard, ${p}Scope, ${p}Code, ${p}Decl, ${p}Enter, ${p}Put, ${p}Lex, ${p}Im, ${p}Checks) {` +
     `with (${p}Guard) { with (${p}Scope) {` +
+    `const ${CLOCK} = ${p}Checks;` +
     `if (${p}Decl) { try { ${p}Enter(1); eval(${p}Decl) } finally { ${p}Enter(0) } }` +
     `${p}Enter(2); return eval(${p}Code)` +
     '} } }'
@@ -166,6 +168,7 @@ function run (record: ContextRecord, text: string, declarations: string, functio
     if (mode === 1) record.hoisting = hoisting
     record.entering = true
   }
+  // A function declaration replaces a property that can be redefined, as the engine's does, and calls no setter of it.
   const put = (...pairs: unknown[]): void => {
     for (let index = 0; index < pairs.length; index += 2) Reflect.set(record.scope, pairs[index] as string, pairs[index + 1], record.scope)
   }
@@ -174,7 +177,7 @@ function run (record: ContextRecord, text: string, declarations: string, functio
   }
   const evaluate = evaluatorFunction()
   try {
-    return evaluate.call(record.thisValue, record.guard, record.scope, text, declarations, enter, put, lexical, importerFor(options))
+    return evaluate.call(record.thisValue, record.guard, record.scope, text, declarations, enter, put, lexical, importerFor(options), clock)
   } finally {
     record.entering = false
     record.hoisting = undefined
@@ -219,7 +222,7 @@ export function functionIn (record: ContextRecord, params: readonly string[], co
   if (analysis === undefined) new Function(...params, code) // eslint-disable-line no-new, @typescript-eslint/no-implied-eval
   else for (const name of analysis.assigned) record.assigned.add(name)
   const text = `(function anonymous(${params.join(',')}\n) {\n${code}\n})`
-  const made = run(record, frameText(text, options, false), '', [], {}) as (...args: unknown[]) => unknown
+  const made = run(record, frameText(timing() ? instrument(text) : text, options, false), '', [], {}) as (...args: unknown[]) => unknown
   if (analysis === undefined || !analysis.usesThis || analysis.strict) return made
   return new Proxy(made, {
     apply (target, thisArg, args) {

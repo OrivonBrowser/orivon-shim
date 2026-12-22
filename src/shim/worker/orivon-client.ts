@@ -5,6 +5,8 @@
 // Where shared memory exists, a synchronous twin of the same shape sits
 // under SYNCHRONOUS: each call blocks until the page answers.
 
+import type { PageMail } from './page-wait.js'
+import { encode, Mailbox, PLATFORM } from './port-mailbox.js'
 import type { CallBody, HandleDescriptor, Request, ServerMessage } from './orivon-server.js'
 import type { WireError } from './protocol.js'
 import { holdHandle, kHandleRef, trackHandle } from '../net/handle-ref.js'
@@ -37,13 +39,19 @@ export interface ClientActivity {
   unref (): void
 }
 
-export function createOrivonClient (port: MessagePort, activity?: ClientActivity): Record<string, unknown> {
+export function createOrivonClient (port: MessagePort, activity?: ClientActivity, mail?: PageMail): Record<string, unknown> {
   const pending = new Map<number, Pending>()
   const closedHandles = new Map<number, { resolve: () => void, reject: (error: unknown) => void }>()
   const streams = new Map<number, ReadableStreamDefaultController<unknown>>()
   let nextId = 1
 
-  const send = (request: Request): void => { port.postMessage(request) }
+  const queue = mail === undefined ? undefined : new Mailbox(mail.requests)
+  /** A request goes in the memory a waiting page reads, with the port saying so; one the memory cannot hold, on the port. */
+  const send = (request: Request): void => {
+    const bytes = queue === undefined ? undefined : encode(request)
+    if (bytes === undefined || queue!.write(PLATFORM, bytes) === undefined) port.postMessage(request)
+    else port.postMessage({ 'orivon.req': true } satisfies Request)
+  }
 
   /** `signal`, the Worker's AbortSignal (it cannot cross the port): its abort is sent as `{ abandon: id }` (ADR-0071). */
   const call = async (body: CallBody, signal?: AbortSignal): Promise<unknown> => {
@@ -114,7 +122,7 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
     }
   }
 
-  let channel: SharedArrayBuffer | undefined
+  let channel: SharedArrayBuffer | undefined = mail?.replies
   const callSync = (body: CallBody): unknown => {
     if (channel === undefined) {
       const created = createChannelBuffer()

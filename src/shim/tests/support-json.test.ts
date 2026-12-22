@@ -162,12 +162,13 @@ describe('the row of child_process.fork', () => {
     expect(row?.level).toBe('partial')
   })
 
-  it('says what orivon-sdk does for the module, and what a site built without it must do', () => {
-    expect(row?.note).toContain('orivon-sdk bundles it for Orivon, serves it at the address the fork writes and lists it in the manifest\'s assets')
-    expect(row?.note).toContain('A site built without orivon-sdk needs an ES module already bundled for the browser, served at its path on the site and listed in the manifest\'s assets')
+  it('says which modules the plugin bundles, and what a path made at run time needs', () => {
+    expect(row?.note).toContain('The plugin bundles a module whose path the build can read, under `orivon-child/`, and the site lists it in its manifest\'s assets')
+    expect(row?.note).toContain('A path made only as the program runs is named in the plugin\'s `forks` option')
+    expect(row?.note).toContain('`forks: false` leaves the bundling to a tool that already does it')
   })
 
-  it('reports what is partial for a site built with orivon-sdk, not what the tool already does', () => {
+  it('reports what is partial, not what the plugin already does', () => {
     expect(row?.report).toMatch(/Web Worker/)
     expect(row?.report).not.toMatch(/bundled|listed|manifest/)
   })

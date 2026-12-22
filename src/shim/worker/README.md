@@ -29,6 +29,18 @@ carried across the page -> host hop: a compiled `WebAssembly.Module` does not su
 whatever started it (ADR-0046's amendment), so `thread.ts`'s `Worker` never asks for a host
 connection at all.
 
+**A page that waits** (`page-wait.ts`, `thread-maker.ts`, `spares.ts`, `spare-slot.ts`, put in place of `Atomics.wait` by
+[`../polyfills/atomics-wait.ts`](../polyfills/atomics-wait.ts)). A page's main thread may not block, so the wait spins and
+the page is stopped, as Node's main thread is. A Web Worker starts only through its maker's event loop, so a
+bundle that both waits and imports `worker_threads` has its threads made by a small Worker of its own (`thread-maker.ts`),
+whose loop nothing holds, and is held until that is up: any number of threads made in one turn, or right after another wait,
+run while the page waits. The page holds each as a `LinkedWorker` (`linked-worker.ts`), which relays to the Web Worker.
+A thread's `orivon.*` calls are served by that same stopped loop, so the thread also files each request in shared memory
+that the spin reads, and `orivon.fs` is answered there from the page's synchronous twin (a file it opens is held by the
+page's blocking side). What has no synchronous form waits for the page: the network, a `FileHandle`'s streams, a file
+opened before the wait, a thread started by a thread. A wait with no time limit throws where no thread could end it.
+A `notify` that changes no value is not seen.
+
 **What it depends on.** [`../../contracts/`](../../contracts/) (types), [`../wasi/`](../wasi/),
 [`../wasi-p2/`](../wasi-p2/), [`../child-process/program.ts`](../child-process/program.ts) (for
 `host.ts`'s own spawn loading), `../globals.ts`, `../virtual-root.ts`, `../untransferable.ts` (`node-port.ts`'s refusal of a marked object in a transfer list), and the `buffer` and
@@ -152,8 +164,12 @@ gives it back.
 on two channels that nothing orders, so the runtime posts an end mark on the public port behind
 what the thread posted (at `parentPort.close()` too) and says so on its `'exit'`; the `Worker`
 delivers up to the mark, then the uncaught error if there was one, then `'exit'`. A runtime that
-announces no mark gets no wait, and an announced mark that never arrives is given up after a
-quiet second. A terminated thread's `Worker` delivers what had arrived and does not wait.
+announces no mark waits only for what was already sent, and an announced mark that never arrives is given up after a
+quiet second. A terminated thread announces none: its `Worker` delivers what was sent before it ended.
+
+**A rejection nobody handled follows `--unhandled-rejections`** (`rejection-mode.ts`), read from a
+child's or a thread's `execArgv` and `NODE_OPTIONS`: `throw` (the default), `strict`, `warn`,
+`warn-with-error-code` and `none`, as Node's.
 
 **A `KeyObject` crosses as its bytes** (`key-transfer.ts`): a structured clone of one is `{}`, so a
 port and `workerData` carry the type and the DER or secret bytes, and `crypto` in the receiving
@@ -336,3 +352,17 @@ A web channel cannot carry an `AbortSignal`. A signal `util.transferableAbortSig
 own, into which the source posts its abort and reason; the receiving end makes a signal from it, marked in turn.
 `node-port.ts`, `thread-messages.ts` and `../child-process/thread.ts` pass every message and transfer list through it.
 The platform's `structuredClone` and the page's own `postMessage` do not.
+
+## A child's stdin
+
+A web message reaches a thread only between turns, so a child blocked in `readFileSync(0)` would never see one. In a
+cross-origin isolated app a child's input is a ring in shared memory (`stdin-pipe.ts`), 64 KiB as a pipe holds:
+
+- **One writer:** the parent (`../child-process/child-input.ts`), or the child host for a child it runs, since a
+  `SharedArrayBuffer` cannot cross to it from the page. `write` calls back once the bytes are in the ring, so the
+  parent's stream answers false while the child is behind. The host's children get no such backpressure.
+- **Several readers, one position:** `process.stdin` (`stdin-stream.ts`) takes from the ring only when it is read, and
+  synchronous reads take what the stream already holds first. A child given `stdin: 'inherit'`, and every thread, gets
+  the same buffer as its descriptor 0 and takes from the same position.
+- **Without shared memory** input crosses as `stdin` and `stdin-end` messages, and a synchronous read with nothing
+  arrived is `EAGAIN`.

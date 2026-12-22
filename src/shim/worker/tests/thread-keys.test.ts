@@ -47,7 +47,7 @@ interface Keys { secret: KeyObject, again: KeyObject, held: Map<string, KeyObjec
 
 function keys (make: { secret: (bytes: Buffer) => unknown, public: (pem: string) => unknown, private: (pem: string) => unknown }): Keys {
   const secret = make.secret(SECRET) as KeyObject
-  const pairs = Object.values(PAIRS).flatMap((pair) => [make.public(pair.publicKey as string), make.private(pair.privateKey as string)]) as KeyObject[]
+  const pairs = Object.values(PAIRS).flatMap((pair) => [make.public(pair.publicKey as unknown as string), make.private(pair.privateKey as unknown as string)]) as KeyObject[]
   return { secret, again: secret, held: new Map([['k', secret]]), pairs }
 }
 

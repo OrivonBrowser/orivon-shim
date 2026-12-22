@@ -173,8 +173,9 @@ describe('AsyncLocalStorage through the timer functions', () => {
   })
 })
 
-describe('AsyncLocalStorage across an await, which the page cannot follow', () => {
-  it('loses the store after await, .then and a promise-returning timer, where Node keeps it', async () => {
+// No build rewrote this file, so its awaits carry nothing: async-context/tests runs the same beside Node with a build.
+describe('AsyncLocalStorage with no build that rewrites an await', () => {
+  it('carries the store into a .then, and loses it after an await, where Node keeps both', async () => {
     const observe = async (Impl: Impl, timers: { setTimeout: (ms: number) => Promise<void>, setImmediate: () => Promise<void> }): Promise<string[]> => {
       const als = make(Impl)
       const seen: string[] = []
@@ -189,7 +190,7 @@ describe('AsyncLocalStorage across an await, which the page cannot follow', () =
     const shim = await observe(SHIM, { setTimeout: async (ms) => { await shimTimersPromises.setTimeout(ms) }, setImmediate: async () => { await shimTimersPromises.setImmediate() } })
     expect(node.every((line) => line.endsWith('=S'))).toBe(true)
     expect(shim.map((line) => line.replace(/=.*/, ''))).toEqual(node.map((line) => line.replace(/=.*/, '')))
-    expect(shim.every((line) => line.endsWith('=undefined'))).toBe(true)
+    expect(shim).toEqual(node.map((line) => line.startsWith('then=') ? line : line.replace(/=.*/, '=undefined')))
   })
 
   it('wraps the timer functions only while a storage holds a store, and lets them go on the last disable()', () => {

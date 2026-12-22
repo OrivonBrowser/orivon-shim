@@ -2,13 +2,14 @@
 // (the checks over http/header-tokens.ts), with `prepareError` and `isLenient`, and its parser: `HTTPParser` over llhttp
 // (../../llhttp/), with `parsers` and `freeParser` (http-parsers.ts).
 
-import { refuseShim, type OrivonShimError } from '../../errors.js'
 import { HTTP_TOKEN, INVALID_HEADER_CONTENT } from '../../http/header-tokens.js'
 import { kIncomingMessage } from '../../http/server-symbols.js'
 import { HTTPParser } from '../../llhttp/http-parser.js'
 import { kSkipPendingData } from './http-common-symbols.js'
 import { freeParser, parsers } from './http-parsers.js'
+import { REFUSED_NAMES } from '../../refused-names.generated.js'
 import { refusingProxy } from '../../unimplemented.js'
+import { otherHttpCommonMember } from './refusals.js'
 
 /** The table Node reads a short token with: one entry per byte, 1 for a character a token may hold. */
 const validTokenChars = new Uint8Array([
@@ -79,10 +80,6 @@ export function isLenient (): boolean {
 
 export { checkInvalidHeaderChar as _checkInvalidHeaderChar, checkIsHttpToken as _checkIsHttpToken, kIncomingMessage, kSkipPendingData, HTTPParser, freeParser, parsers }
 
-export function otherHttpCommonMember (prop: string): OrivonShimError {
-  return refuseShim(`_http_common.${prop}`, 'unimplemented', `_http_common.${prop} is not a member of Node's _http_common this shim has.`)
-}
-
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/http-common.js'
 
@@ -100,4 +97,4 @@ export default refusingProxy({
   isLenient,
   prepareError,
   kSkipPendingData
-}, otherHttpCommonMember)
+}, otherHttpCommonMember, REFUSED_NAMES._http_common ?? [])

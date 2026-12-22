@@ -10,8 +10,9 @@ import { invalidArgType } from '../arg-errors.js'
 import { refuseShim } from '../errors.js'
 import { invalidValue } from '../fs/arguments.js'
 import { codedError } from '../node-errors.js'
-import { compileWrapper, makeRequire, type CjsRequire } from './cjs-loader.js'
-import { observeLoad } from './module-hooks.js'
+import { carried } from './module-carry.js'
+import { compileWrapper, makeRequire, stripBOM, type CjsRequire } from './cjs-loader.js'
+import { compileImports, observeLoad } from './module-hooks.js'
 import { debuglog } from './util.js'
 
 export interface ResolveOptions {
@@ -171,14 +172,32 @@ Object.defineProperty(Module, 'wrapper', {
   }
 })
 
-prototype._compile = function (this: Module, content: string, filename: string, format?: string): unknown {
-  if (format === 'module') {
-    throw refuseShim('module.require', 'not-applicable',
-      `require('${filename}') is an ES module, which a CommonJS require cannot evaluate here: import it`)
+/** `require()` of an ES module: its namespace is the module's `exports`. */
+function requireModule (module: Module, content: string, filename: string): unknown {
+  if (compileImports.requireEsm === undefined) {
+    throw refuseShim('module.require', 'not-applicable', `require('${filename}') is an ES module, which the loader of \`module\` evaluates: nothing here has loaded it`)
   }
   observeLoad(filename, content)
-  const compiled = compileWrapper(filename, content, wrapState.patched ? Module.wrap(content) : undefined)
+  module.exports = compileImports.requireEsm(content, filename)
+  return undefined
+}
+
+prototype._compile = function (this: Module, content: string, filename: string, format?: string): unknown {
+  if (format === 'module') return requireModule(this, content, filename)
+  observeLoad(filename, content)
+  // A text that a replaced `Module.wrap` builds goes to the engine as it is, its `import()` with it.
+  const rewritten = wrapState.patched ? undefined : compileImports.rewrite?.(stripBOM(content))
+  let compiled: (...args: unknown[]) => unknown
+  try {
+    compiled = compileWrapper(filename, carried(rewritten ?? content), wrapState.patched ? Module.wrap(content) : undefined, rewritten === undefined ? [] : ['__ovImport'])
+  } catch (error) {
+    // As in Node, a `.js` file whose package names no type is an ES module when only its syntax says so.
+    if (error instanceof SyntaxError && !filename.endsWith('.cjs') && compileImports.isModule?.(content) === true) return requireModule(this, content, filename)
+    throw error
+  }
   const require: CjsRequire = makeRequire(this, Module)
   const exports = this.exports
-  return Reflect.apply(compiled, exports, [exports, require, this, filename, dirname(filename)])
+  const args = [exports, require, this, filename, dirname(filename)]
+  if (rewritten !== undefined) args.push(compileImports.from?.(filename))
+  return Reflect.apply(compiled, exports, args)
 }

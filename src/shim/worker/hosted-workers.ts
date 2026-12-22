@@ -10,44 +10,19 @@ import { spawn } from '../child-process/spawn.js'
 import { getOrivon } from '../orivon-global.js'
 // Through the folder's name, which the runtime's build resolves to its own launcher (launch-self.ts).
 import { createChildWorker } from '../worker/launch.js'
+import { LinkedWorker, type FromLinked, type ToLinked } from './linked-worker.js'
 import { serveOrivon, type OrivonServer } from './orivon-server.js'
 import { threadHub, type ChildThreads, type ThreadHub } from './thread-hub.js'
 
-type ToRoot =
-  | { readonly type: 'post', readonly message: unknown, readonly transfer: Transferable[] }
-  | { readonly type: 'serve', readonly port: MessagePort }
-  | { readonly type: 'terminate' }
+type ToRoot = ToLinked | { readonly type: 'serve', readonly port: MessagePort }
 
-type FromRoot =
-  | { readonly type: 'message', readonly data: unknown }
-  | { readonly type: 'error', readonly message: string }
+type FromRoot = FromLinked
 
-/** What the thread holds in place of the Web Worker it asked the root for: the `Worker` members a child is run through. */
-export class HostedWorker {
-  onmessage: ((event: MessageEvent) => void) | null = null
-  onerror: ((event: ErrorEvent) => void) | null = null
-  readonly #link: MessagePort
-
-  constructor (link: MessagePort) {
-    this.#link = link
-    link.onmessage = (event: MessageEvent<FromRoot>) => {
-      if (event.data.type === 'message') this.onmessage?.(new MessageEvent('message', { data: event.data.data }))
-      else this.onerror?.({ message: event.data.message, preventDefault: () => {} } as ErrorEvent)
-    }
-    ;(link as { unref?: () => void }).unref?.()
-  }
-
-  postMessage (message: unknown, transfer: Transferable[] = []): void {
-    this.#link.postMessage({ type: 'post', message, transfer } satisfies ToRoot, transfer)
-  }
-
-  terminate (): void {
-    this.#link.postMessage({ type: 'terminate' } satisfies ToRoot)
-  }
-
+/** What the thread holds in place of the Web Worker it asked the root for. */
+export class HostedWorker extends LinkedWorker {
   /** The root serves the thread's orivon.* on `port`: the maker's own loop may be stopped for as long as the thread runs. */
   serve (port: MessagePort): OrivonServer {
-    this.#link.postMessage({ type: 'serve', port } satisfies ToRoot, [port])
+    this.link.postMessage({ type: 'serve', port } satisfies ToRoot, [port])
     return { dispose: async () => {} }
   }
 }

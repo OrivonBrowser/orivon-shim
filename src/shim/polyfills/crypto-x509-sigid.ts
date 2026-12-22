@@ -10,6 +10,7 @@ import { refuseShim } from '../errors.js'
 import { objectIdOf } from './crypto-asn1.js'
 import { type AsymmetricKey, UnrecognisedKeyError, UnsupportedKeyError, decodeAsymmetricDer } from './crypto-key-encoding.js'
 import { decodePoint, curveByOid } from './crypto-curves.js'
+import { CURVE448, isPqKind, publicKeyLength } from './crypto-pq-algorithms.js'
 import { type Element, elementsIn, encodeElement } from './crypto-x509-der.js'
 import { type Certificate } from './crypto-x509-parse.js'
 
@@ -37,17 +38,23 @@ for (const [family, oid] of POST_QUANTUM) SIGNATURE_KEYS[oid] = [family]
 const RSA = '1.2.840.113549.1.1.1'
 const RSA_PSS = '1.2.840.113549.1.1.10'
 const EC = '1.2.840.10045.2.1'
-const ED25519 = '1.3.101.112'
 const SM2_CURVE = '1.2.156.10197.1.301'
 
 /** The key types a SubjectPublicKeyInfo algorithm identifier makes OpenSSL read, where a signature algorithm suits any of them. */
 const KEY_ALGORITHMS: Record<string, string> = {
-  [RSA]: 'rsa', [RSA_PSS]: 'rsa-pss', [ED25519]: 'ed25519', '1.3.101.113': 'ed448', '1.2.840.10040.4.1': 'dsa', '1.3.14.3.2.12': 'dsa'
+  [RSA]: 'rsa', [RSA_PSS]: 'rsa-pss', '1.3.101.112': 'ed25519', '1.3.101.113': 'ed448', '1.2.840.10040.4.1': 'dsa', '1.3.14.3.2.12': 'dsa'
 }
 for (const [family, oid] of POST_QUANTUM) KEY_ALGORITHMS[oid] = family
 
 /** The type of a key this build reads. */
-const READ_TYPES: Record<AsymmetricKey['kind'], string> = { rsa: 'rsa', 'rsa-pss': 'rsa-pss', ec: 'ec', ed25519: 'ed25519', x25519: 'x25519' }
+const readType = (kind: AsymmetricKey['kind']): string => kind
+
+/** The length of the public key of a type whose SubjectPublicKeyInfo holds the key's bytes and no parameters; `undefined` for another type. */
+function bareKeyLength (type: string): number | undefined {
+  if (type === 'ed25519') return 32
+  if (type === 'ed448') return CURVE448.ed448
+  return isPqKind(type) ? publicKeyLength(type) : undefined
+}
 
 const refuse = (what: string): Error => refuseShim('crypto.X509Certificate#checkIssued', 'unimplemented', `crypto.X509Certificate#checkIssued: the issuer holds ${what}, which OpenSSL reads and this build does not, so it does not guess an answer.`)
 
@@ -108,7 +115,7 @@ const PLACEHOLDER_KEY = Uint8Array.of(0x30, 6, 2, 1, 1, 2, 1, 1)
 /**
  * The type of key OpenSSL decodes `spki` into, or `undefined` where it does not decode (`X509_get0_pubkey` is then NULL).
  * It reads what the BIT STRING leaves (its unused bits cleared), an RSA key as `isRsaPublicKey` does, a curve's point in
- * any of its forms, and an Ed25519 key of exactly 32 bytes with no parameters.
+ * any of its forms, and an Ed25519, Ed448, ML-DSA or SLH-DSA key of its exact length with no parameters.
  */
 function decodedType (spki: Element, types: string[]): string | undefined {
   const [algorithm, bitString] = elementsIn(spki.content)
@@ -116,7 +123,8 @@ function decodedType (spki: Element, types: string[]): string | undefined {
   const oid = objectIdOf({ tag: id!.tag, content: id!.content })
   const data = Uint8Array.from(bitString!.content.subarray(1))
   if (data.length > 0) data[data.length - 1]! &= (0xff << bitString!.content[0]!) & 0xff
-  if (oid === ED25519) return parameters === undefined && data.length === 32 ? 'ed25519' : undefined
+  const bare = bareKeyLength(types[0]!)
+  if (bare !== undefined) return parameters === undefined && data.length === bare ? types[0] : undefined
   if (oid === EC) {
     const curve = parameters!.tag === 0x06 ? curveByOid(objectIdOf({ tag: parameters!.tag, content: parameters!.content })) : undefined
     if (curve === undefined) throw refuse(`a ${types[0]!} public key of a curve this build does not hold, or of explicit curve parameters`)
@@ -127,7 +135,7 @@ function decodedType (spki: Element, types: string[]): string | undefined {
   // An RSASSA-PSS key: its parameters are absent or a SEQUENCE, and the ones present are read by the reader this build has.
   if (parameters !== undefined && parameters.tag !== 0x30) return undefined
   const rebuilt = encodeElement(0x30, Buffer.concat([algorithm!.der, encodeElement(0x03, Buffer.concat([Uint8Array.of(0), PLACEHOLDER_KEY]))]))
-  try { const decoded = decodeAsymmetricDer(rebuilt); return 'key' in decoded ? READ_TYPES[decoded.key.kind] : undefined } catch (error) {
+  try { const decoded = decodeAsymmetricDer(rebuilt); return 'key' in decoded ? readType(decoded.key.kind) : undefined } catch (error) {
     if (error instanceof UnrecognisedKeyError) return undefined
     if (error instanceof UnsupportedKeyError) throw refuse(`a ${types[0]!} public key it cannot read (${error.message})`)
     throw error
@@ -142,7 +150,7 @@ export function signatureSuitsKey (certificate: Certificate, issuer: Certificate
   const types = keyTypes(algorithm!).filter((type) => suited.includes(type))
   if (types.length === 0) return false
   const oid = oidOf(algorithm)
-  if (oid !== RSA && oid !== RSA_PSS && oid !== EC && oid !== ED25519) throw refuse(`a ${types[0]!} public key`)
+  if (oid !== RSA && oid !== RSA_PSS && oid !== EC && bareKeyLength(types[0]!) === undefined) throw refuse(`a ${types[0]!} public key`)
   const type = decodedType(issuer.spki, types)
   return type !== undefined && suited.includes(type)
 }

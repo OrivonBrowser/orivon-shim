@@ -30,6 +30,7 @@ import { refusedConnect } from './refused.js'
 import { refuseShim, type OrivonShimError } from '../errors.js'
 import { otherTlsMember } from './module-refusals.js'
 import { fromEventLoop, throwUncaught } from '../uncaught.js'
+import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 import { checkServerIdentity } from './tls-identity.js'
 import { SecureContext, convertALPNProtocols, createSecureContext, getCiphers, tlsExports } from './tls-context.js'
@@ -367,7 +368,7 @@ export function connectTls (options: TlsConnectOptions, callback?: () => void): 
   if (callback !== undefined) socket.once('secureConnect', callback)
   const refusal = socket.planRefusal()
   if (refusal !== undefined) {
-    queueMicrotask(() => socket.destroy(refusal))
+    process.nextTick(() => socket.destroy(refusal))
     return socket
   }
   if (typeof options.timeout === 'number') socket.setTimeout(options.timeout)
@@ -399,6 +400,7 @@ export function secureListener (options: Record<string, unknown>, api: string): 
     return await getOrivon().net.listenSecure({ ...state.broker!, port, scope })
   }
   // Listeners of the same certificate and options may take over each other's kept handle (listener.ts).
+  // orivon:locked-global -- a mark on a local function, which is no page global
   Object.defineProperty(listen, kListenKind, {
     get: () => state.onEngine ? undefined : `tls:${JSON.stringify(state.broker, (_key, value: unknown) => value instanceof Uint8Array ? Array.from(value).join(',') : value)}`
   })
@@ -536,6 +538,7 @@ function tlsDefaultExport (): typeof tlsExports {
   })
   // A minified bundle drops function names; Node's stay (its getCiphers has none).
   for (const name of ['connect', 'createServer', 'checkServerIdentity', 'convertALPNProtocols', 'createSecureContext', 'getCACertificates', 'setDefaultCACertificates'] as const) {
+    // orivon:locked-global -- the name of a function of the tls object, which is no page global
     Object.defineProperty(exported[name], 'name', { value: name, configurable: true })
   }
   // orivon:locked-global -- the property of the tls object that Node defines as an accessor that cannot be redefined or deleted; the object is no page global
@@ -543,4 +546,4 @@ function tlsDefaultExport (): typeof tlsExports {
   return exported
 }
 
-export default /* @__PURE__ */ refusingProxy(/* @__PURE__ */ tlsDefaultExport(), otherTlsMember)
+export default /* @__PURE__ */ refusingProxy(/* @__PURE__ */ tlsDefaultExport(), otherTlsMember, REFUSED_NAMES.tls ?? [])

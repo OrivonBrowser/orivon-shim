@@ -4,14 +4,15 @@
 // since the shim's server holds each timeout on a timer of its own and keeps no list of connections to sweep.
 // `_connectionListener` is `http`'s.
 
-import { refuseShim, type OrivonShimError } from '../../errors.js'
 import { invalidArgType, invalidOption, outOfRangeError } from '../../arg-errors.js'
 import { IncomingMessage } from '../../http/message.js'
 import { Server, _connectionListener } from '../../http/server.js'
 import { ServerResponse } from '../../http/server-response.js'
 import { kIncomingMessage, kServerResponse } from '../../http/server-symbols.js'
 import { STATUS_CODES } from '../../http/status-codes.js'
+import { REFUSED_NAMES } from '../../refused-names.generated.js'
 import { refusingProxy } from '../../unimplemented.js'
+import { otherHttpServerMember } from './refusals.js'
 
 /** The key Node's server keeps the timer that sweeps its connections under; the shim's server never starts one. */
 export const kConnectionsCheckingInterval: unique symbol = Symbol('http.server.connectionsCheckingInterval')
@@ -177,13 +178,9 @@ export function httpServerPreClose (server: HttpServerLike): void {
 
 export { STATUS_CODES, Server, ServerResponse, kServerResponse, _connectionListener }
 
-export function otherHttpServerMember (prop: string): OrivonShimError {
-  return refuseShim(`_http_server.${prop}`, 'unimplemented', `_http_server.${prop} is not a member of Node's _http_server this shim has.`)
-}
-
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/http-server.js'
 
 export default refusingProxy({
   STATUS_CODES, Server, ServerResponse, _connectionListener, setupConnectionsTracking, storeHTTPOptions, kServerResponse, httpServerPreClose, kConnectionsCheckingInterval
-}, otherHttpServerMember)
+}, otherHttpServerMember, REFUSED_NAMES._http_server ?? [])

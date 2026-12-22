@@ -58,8 +58,22 @@ export class ThreadEnd {
   /** Calls `finish` once every message the thread posted has been delivered, as far as that can be known. */
   wait (finish: () => void): void {
     this.#finish = finish
-    if (!this.announced || this.#marked || this.#closed) this.#settle()
-    else this.#arm()
+    if (this.#marked || this.#closed) this.#settle()
+    else if (this.announced) this.#arm()
+    else this.#afterArrived()
+  }
+
+  /**
+   * A thread that was terminated announces nothing, and what it had posted may still be queued behind this task. The
+   * platform delivers messages in the order they were sent, so one sent here arrives after all of them.
+   */
+  #afterArrived (): void {
+    const { port1, port2 } = new MessageChannel()
+    port1.onmessage = () => {
+      port1.close()
+      this.#settle()
+    }
+    port2.postMessage(null)
   }
 
   #isMark (message: unknown): boolean {

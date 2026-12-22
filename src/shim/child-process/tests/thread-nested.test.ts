@@ -142,12 +142,23 @@ describe('a thread that starts a thread', () => {
       // A real thread takes longer to start than the root takes to hand it the ids of its own.
       await new Promise((resolve) => setTimeout(resolve, 5))
       if (left <= 0) return
-      try {
-        const next = inThreadRealm(scope, () => new Worker('/link.js', { workerData: { left: left - 1 } }))
-        next.on('error', (error: unknown) => { stops.push(`left ${left}: error ${String((error as Error)?.stack ?? error)}`) })
-        next.on('exit', (code: number) => { if (ids.length < 41) stops.push(`left ${left}: the next link exited with ${code} at ${ids.length} ids`) })
-      } catch (error) {
-        stops.push(`left ${left}: start threw ${String((error as Error)?.stack ?? error)}`)
+      // A link that has used the slice its parent handed it before the page's block of ids reached it is refused with
+      // ERR_WORKER_INIT_FAILED, as the threadId row says ("the ids do not run out while the page answers"): on a slow
+      // runner the page answers a few links behind. Such a link waits for the page's answer and starts the next then;
+      // any other error, or a page that never answers within 2 s, stops the chain.
+      for (let tries = 0; ; tries += 1) {
+        try {
+          const next = inThreadRealm(scope, () => new Worker('/link.js', { workerData: { left: left - 1 } }))
+          next.on('error', (error: unknown) => { stops.push(`left ${left}: error ${String((error as Error)?.stack ?? error)}`) })
+          next.on('exit', (code: number) => { if (ids.length < 41) stops.push(`left ${left}: the next link exited with ${code} at ${ids.length} ids`) })
+          return
+        } catch (error) {
+          if ((error as { code?: string }).code !== 'ERR_WORKER_INIT_FAILED' || tries === 200) {
+            stops.push(`left ${left}: start threw after ${tries} waits ${String((error as Error)?.stack ?? error)}`)
+            return
+          }
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
       }
     })
     const first = new Worker('/link.js', { workerData: { left: 40 } })

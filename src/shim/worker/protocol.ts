@@ -3,6 +3,7 @@
 // MessagePort that carries the Worker's orivon.* calls to the page
 // (orivon-server.ts, orivon-client.ts).
 
+import type { PageMail } from './page-wait.js'
 import type { PortMail } from './node-port.js'
 import type { ThreadIdBlock } from './thread-hub.js'
 
@@ -19,6 +20,8 @@ export interface SpawnStart {
   readonly args: readonly string[]
   readonly env: Readonly<Record<string, string>>
   readonly preopens: Readonly<Record<string, string>>
+  /** The shared-memory pipe descriptor 0 reads (stdin-pipe.ts), in a cross-origin isolated app; without one, input comes as messages. */
+  readonly stdinPipe?: SharedArrayBuffer
   readonly orivon: MessagePort
 }
 
@@ -31,6 +34,16 @@ export interface ForkStart {
   readonly env: Readonly<Record<string, string>>
   readonly cwd: string
   readonly serialization: 'json' | 'advanced'
+  /** The child's own pid and its parent's, as `child.pid` names it there. Without them the Worker keeps its own. */
+  readonly pid?: number
+  readonly ppid?: number
+  /** What `node` was spawned with: `process.argv0`, `process.execArgv`, `process.title`, and what it says on stderr before the program runs. */
+  readonly argv0?: string
+  readonly execArgv?: readonly string[]
+  readonly title?: string
+  readonly stderr?: string
+  /** The shared-memory pipe descriptor 0 reads (stdin-pipe.ts), in a cross-origin isolated app; without one, input comes as messages. */
+  readonly stdinPipe?: SharedArrayBuffer
   readonly orivon: MessagePort
   /** The child's maker port (child-threads.ts). */
   readonly threadMaker?: MessagePort
@@ -46,6 +59,8 @@ export interface ThreadResourceLimits {
 
 /** Imports an app module as a `worker_threads` thread: Node's `process`, minus IPC, plus `parentPort` and `workerData`. */
 export interface ThreadStart {
+  /** The thread's `execArgv`, the creator's where it was given none. */
+  readonly execArgv?: readonly string[]
   readonly type: 'thread'
   /** Absolute URL of the module; a blob Worker has no base URL of the app's. */
   readonly url: string
@@ -53,7 +68,14 @@ export interface ThreadStart {
   readonly env: Readonly<Record<string, string>>
   readonly cwd: string
   readonly threadId: number
+  /** A thread is its parent's process: the same pid and ppid. */
+  readonly pid?: number
+  readonly ppid?: number
+  /** The shared-memory pipe descriptor 0 reads (stdin-pipe.ts), in a cross-origin isolated app; without one, input comes as messages. */
+  readonly stdinPipe?: SharedArrayBuffer
   readonly orivon: MessagePort
+  /** Memory beside `orivon` for a thread of a page that may wait on it (page-wait.ts). */
+  readonly orivonMail?: PageMail
   /** Whether the matching `Worker` option was set: false routes that stream to the parent's own instead of piping it. */
   readonly stdin: boolean
   readonly stdout: boolean

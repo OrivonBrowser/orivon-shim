@@ -17,6 +17,7 @@ import {
   getDefaultAutoSelectFamily, getDefaultAutoSelectFamilyAttemptTimeout,
   setDefaultAutoSelectFamily, setDefaultAutoSelectFamilyAttemptTimeout
 } from './auto-select-family.js'
+import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 import { otherNetMember } from './module-refusals.js'
 import { _createServerHandle } from './server-handle.js'
@@ -56,5 +57,6 @@ export default refusingProxy(
     getDefaultAutoSelectFamily, setDefaultAutoSelectFamily,
     getDefaultAutoSelectFamilyAttemptTimeout, setDefaultAutoSelectFamilyAttemptTimeout
   },
-  otherNetMember
+  otherNetMember,
+  REFUSED_NAMES.net ?? []
 )

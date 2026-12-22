@@ -1,0 +1,50 @@
+// The Web Worker that makes the threads of a page that waits (page-wait.ts). A Web Worker starts only through the event
+// loop of the realm that made it, which a waiting page never turns. This one's loop is never held, so a thread it makes
+// runs while the page spins, however many the page makes in one turn and however soon after its last wait. It keeps one
+// Worker started ahead, so a new thread has only its own module left to load. The page holds each as a `LinkedWorker`
+// (linked-worker.ts).
+//
+// It is a script of a few lines and not the runtime, which would be read and compiled once more to relay messages.
+
+/** What the page sends it: the runtime's address first, which it answers, then a link for each thread. */
+export type ToThreadMaker = { readonly url: string } | { readonly link: MessagePort }
+
+export const THREAD_MAKER = `
+let url, ahead
+const prepare = () => {
+  const made = {}
+  try {
+    made.worker = new Worker(url, { type: 'module', name: 'WorkerThread' })
+    made.worker.onerror = (event) => { event.preventDefault(); made.failed = event.message || 'its Worker did not start' }
+  } catch (error) {
+    made.failed = String((error && error.message) || error)
+  }
+  return made
+}
+self.onmessage = ({ data }) => {
+  if (data.url !== undefined) {
+    url = data.url
+    ahead = prepare()
+    self.postMessage('ready')
+    return
+  }
+  const { worker, failed } = ahead
+  const { link } = data
+  ahead = prepare()
+  const report = (message) => { link.postMessage({ type: 'error', message }) }
+  if (failed !== undefined) { report(failed); return }
+  worker.onmessage = (event) => { link.postMessage({ type: 'message', data: event.data }, [...event.ports]) }
+  worker.onerror = (event) => { event.preventDefault(); report(event.message) }
+  link.onmessage = (event) => {
+    if (event.data.type === 'post') worker.postMessage(event.data.message, event.data.transfer)
+    else { worker.terminate(); link.close() }
+  }
+}
+`
+
+export function startThreadMaker (runtimeUrl: string): Worker {
+  const address = URL.createObjectURL(new Blob([THREAD_MAKER], { type: 'text/javascript' }))
+  const worker = new Worker(address, { name: 'orivon-thread-maker' })
+  worker.postMessage({ url: runtimeUrl } satisfies ToThreadMaker)
+  return worker
+}

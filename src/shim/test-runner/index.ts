@@ -7,6 +7,7 @@ import { registerBuiltin } from '../polyfills/cjs-builtins.js'
 import { register } from './assert.js'
 import { after, afterEach, before, beforeEach, onDefaultRunEnd, suite, test } from './harness.js'
 import { MockTracker } from './mock.js'
+import { runTestFileInThread } from './file-child.js'
 import { run } from './runner.js'
 import { setDefaultSnapshotSerializers, setResolveSnapshotPath } from './snapshot.js'
 
@@ -56,6 +57,10 @@ Object.defineProperty(test, 'assert', {
   enumerable: true,
   get () { return { __proto__: null, register } }
 })
+
+// What the thread of one file of `run()` calls (runner.ts): not a member of Node's, so neither listed nor named.
+// orivon:locked-global -- the target is the runner's own `test` function, never a page global; the key is a registered symbol
+Object.defineProperty(test, Symbol.for('orivon.test.file'), { value: runTestFileInThread })
 
 registerBuiltin('node:test', test)
 

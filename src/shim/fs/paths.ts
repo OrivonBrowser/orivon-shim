@@ -16,6 +16,8 @@ import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import { syncFs } from './sync-orivon.js'
 import { fsError, pathText, toFsError, type FsCall, type NodeFsError, type PathLike } from './errors.js'
 import { followLinks, hasLinks, loadTable, loadTableSync, namesAnything } from './links.js'
+import { pageHooks } from './page-hooks.js'
+import { systemRefusal } from './system-bin.js'
 
 export { fsError, pathText, type FsCall, type NodeFsError, type PathLike }
 
@@ -77,7 +79,7 @@ function normalized (text: string): string {
 }
 
 function outsideError (syscall: string, text: string): NodeFsError {
-  return fsError('EACCES', `permission denied (outside this app's files, which live under ${VIRTUAL_ROOT})`, syscall, text)
+  return systemRefusal(syscall, text) ?? fsError('EACCES', `permission denied (outside this app's files, which live under ${VIRTUAL_ROOT})`, syscall, text)
 }
 
 /**
@@ -171,6 +173,8 @@ export async function confine (path: PathLike, syscall: string, followLast = tru
     tmpdirReady ??= getOrivon().fs.mkdir(TMPDIR_CONFINED, { recursive: true }).catch(() => { tmpdirReady = undefined })
     await tmpdirReady
   }
+  // A path call of the callback family sees what an open descriptor of the page has written.
+  pageHooks.settle(confined)
   return confined
 }
 

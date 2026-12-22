@@ -2,8 +2,8 @@
 // lib/internal/abort_controller.js, over the platform's `AbortSignal` and `AbortController`.
 //
 // `aborted(signal, resource)` settles when `signal` aborts, as long as `resource` is alive: nothing here holds `resource`
-// but a `WeakRef`, and a listener whose resource was collected is taken off the signal. Node's listener also survives a
-// `stopImmediatePropagation()` of an earlier listener of the same event, which a script cannot arrange.
+// but a `WeakRef`, and a listener whose resource was collected is taken off the signal. The listener runs
+// whatever an earlier listener of the same event stops (events-resist.ts), as Node's does.
 //
 // A transferable signal is one Node can clone through a `MessagePort`. The platform's structured clone cannot carry an
 // `AbortSignal`, so the mark is kept (`../transferable-signal.ts`), and the shim's own `MessagePort`, `Worker` and
@@ -33,16 +33,19 @@
 
 import { invalidArgType } from '../arg-errors.js'
 import { isAbortSignal, isTransferableAbortSignal, markTransferableAbortSignal } from '../transferable-signal.js'
+import { addResistingListener } from './events-resist.js'
 
 const isPrototypeOf = Object.prototype.isPrototypeOf
 
 export { isTransferableAbortSignal }
 
 /** A listener still on its signal when its resource was collected: taken off then. */
-interface Pending { readonly signal: WeakRef<AbortSignal>, readonly listener: (event: Event) => void }
-const forgetPending = new FinalizationRegistry<Pending>(({ signal, listener }) => {
-  signal.deref()?.removeEventListener('abort', listener)
+interface Pending { readonly forget: WeakRef<() => void> }
+const forgetPending = new FinalizationRegistry<Pending>(({ forget }) => {
+  forget.deref()?.()
 })
+/** Keeps a signal's removers as long as the signal, which the registry's weak reference does not. */
+const removers = new WeakMap<AbortSignal, Set<() => void>>()
 
 /**
  * The listener of an `aborted` call, made where `resource` is not in scope: a closure keeps every variable its scope
@@ -56,8 +59,10 @@ function resolveWhileAlive (held: WeakRef<object>, resolve: (event: unknown) => 
 function whenAborted (signal: AbortSignal, resource: object): Promise<void> {
   return new Promise<void>((resolve) => {
     const listener = resolveWhileAlive(new WeakRef(resource), resolve as (event: unknown) => void)
-    signal.addEventListener('abort', listener, { once: true })
-    forgetPending.register(resource, { signal: new WeakRef(signal), listener })
+    const forget = addResistingListener(signal, 'abort', listener)
+    const kept = removers.get(signal) ?? new Set()
+    removers.set(signal, kept.add(forget))
+    forgetPending.register(resource, { forget: new WeakRef(forget) })
   })
 }
 

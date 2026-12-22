@@ -74,7 +74,7 @@ describe.each(make)('address() right after listen, on %s', (_who, create) => {
 
 describe('server.allowHalfOpen', () => {
   it('is the option, false without one, as in Node', () => {
-    expect(new Server(listen).allowHalfOpen).toBe(real.createServer().allowHalfOpen)
-    expect(new Server(listen, { allowHalfOpen: true }).allowHalfOpen).toBe(real.createServer({ allowHalfOpen: true }).allowHalfOpen)
+    expect(new Server(listen).allowHalfOpen).toBe((real.createServer() as { allowHalfOpen?: unknown }).allowHalfOpen)
+    expect(new Server(listen, { allowHalfOpen: true }).allowHalfOpen).toBe((real.createServer({ allowHalfOpen: true }) as { allowHalfOpen?: unknown }).allowHalfOpen)
   })
 })

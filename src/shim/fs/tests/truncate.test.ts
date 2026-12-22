@@ -5,7 +5,7 @@
 
 import nodeFs from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HOST_IS_LINUX } from '../../tests/support/linux-errno.js'
 import { answerOf, loadShim, rejectionOf, shapeOf, thrownBy, unloadShim } from './support/shim-on-disk.js'
 
@@ -207,11 +207,13 @@ describe('truncateSync on the page, where the twin has no handle', () => {
     expect(await disk.readRealFile('a.txt')).toBe('hello world')
   })
 
-  it('refuses a length above the cap on one synchronous call, with the browser\'s code, before it makes a buffer', async () => {
+  it('takes a length above the cap on one synchronous call, and refuses one no buffer holds as out of space', async () => {
     const { fs, disk } = await seeded('page')
-    expect(thrownBy(() => { fs.truncateSync('a.txt', 2 * 1024 * 1024 + 1) })).toMatchObject({ code: 'limit', syscall: 'ftruncate', message: expect.stringContaining('synchronous write size cap') as string })
-    expect(thrownBy(() => { fs.truncateSync('a.txt', 2 ** 40) })).toMatchObject({ code: 'limit' })
-    expect(await disk.readRealFile('a.txt')).toBe('hello world')
+    // The write the browser is posted: here it lands as it is asked, as there is no other thread.
+    vi.spyOn((globalThis as unknown as { orivon: { fs: typeof disk.orivon.fs } }).orivon.fs, 'writeFile').mockImplementation(async (path, data) => { nodeFs.writeFileSync(join(disk.root, path), data as Uint8Array) })
+    fs.truncateSync('a.txt', 2 * 1024 * 1024 + 1)
+    expect((await disk.orivon.fs.stat('a.txt')).size).toBe(2 * 1024 * 1024 + 1)
+    expect(thrownBy(() => { fs.truncateSync('a.txt', 2 ** 40) })).toMatchObject({ code: 'ENOSPC', syscall: 'ftruncate' })
     fs.truncateSync('a.txt', 2 * 1024 * 1024)
     expect((await disk.orivon.fs.stat('a.txt')).size).toBe(2 * 1024 * 1024)
   })
@@ -258,9 +260,12 @@ describe('ftruncateSync on a descriptor from openSync', () => {
     fs.closeSync(fd)
   })
 
-  it('finds no descriptor on the page, where openSync refuses by name', async () => {
-    const { fs } = await seeded('page')
-    expect(thrownBy(() => { fs.ftruncateSync(4, 1) })).toMatchObject({ code: 'EBADF', syscall: 'ftruncate' })
-    expect(thrownBy(() => { fs.openSync('a.txt', 'r+') })).toMatchObject({ code: 'ERR_ORIVON_FS_SYNC_UNSUPPORTED' })
+  it('truncates a descriptor of the page as Node does, the file written back by path', async () => {
+    const { fs, disk } = await seeded('page')
+    expect(thrownBy(() => { fs.ftruncateSync(999, 1) })).toMatchObject({ code: 'EBADF', syscall: 'ftruncate' })
+    const fd = fs.openSync('a.txt', 'r+')
+    fs.ftruncateSync(fd, 2)
+    fs.closeSync(fd)
+    expect(nodeFs.statSync(join(disk.root, 'a.txt')).size).toBe(2)
   })
 })

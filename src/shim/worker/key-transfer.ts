@@ -4,6 +4,7 @@
 // A realm with no `crypto` loaded keeps the plain object, so posting it on carries it whole.
 
 import { isKeyObject, keyReviver } from '../polyfills/key-object-check.js'
+import { mapDeep } from './deep-map.js'
 
 const WIRE = 'orivon:key-object'
 
@@ -46,4 +47,16 @@ export function receivedKey (item: unknown): unknown {
     made.set(item, key)
   }
   return key
+}
+
+/** `message` with every key in it, at any depth, as the wire object it travels as. */
+export function withCarriedKeys (message: unknown): unknown {
+  return mapDeep(message, carriedKey)
+}
+
+/** Puts the keys back into a received `MessageEvent`, for the listeners that run after this one. */
+export function reviveEventKeys (event: Event): void {
+  const data = (event as MessageEvent).data as unknown
+  const revived = mapDeep(data, receivedKey)
+  if (revived !== data) Object.defineProperty(event, 'data', { value: revived, configurable: true })
 }

@@ -14,6 +14,7 @@
 // them through the link to the process's thread hub (thread-hub.ts), and they
 // end with it.
 
+import { loadModule } from './missing-module.js'
 import { Buffer } from 'buffer'
 import { useMaker } from './child-threads.js'
 import type { ParentChannel } from './parent.js'
@@ -130,7 +131,7 @@ export async function runThread (start: ThreadStart, parent: ParentChannel, scop
       try { for (const [name, exports] of Object.entries(await loadBuiltins())) registerBuiltin(name, exports) } finally { globals.deferPorts = false }
     }
     if (start.evalSource !== undefined) runWorkerScript(scope, start.evalSource, start.cwd)
-    else await load(start.url)
+    else await loadModule(start.url, load)
   } catch (error) {
     crash(error)
   }

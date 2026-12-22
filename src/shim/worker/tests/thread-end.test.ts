@@ -91,10 +91,10 @@ describe('waiting for the end mark', () => {
     return { end, delivered, closePort: () => { closed() }, finish: vi.fn<() => void>() }
   }
 
-  it('does not wait for a runtime that announced none, as one older than the token is', () => {
+  it('does not wait the quiet second for a runtime that announced none, only for what was already sent', async () => {
     const { end, finish } = setup()
     end.wait(finish)
-    expect(finish).toHaveBeenCalledOnce()
+    await vi.waitFor(() => { expect(finish).toHaveBeenCalledOnce() }, { timeout: 500 })
   })
 
   it('reports the exit after a quiet second when an announced mark never comes, each message starting the second again', () => {
@@ -111,12 +111,13 @@ describe('waiting for the end mark', () => {
     expect(delivered).toEqual(['late'])
   })
 
-  it('delivers what reached the port and was not read before it finishes, the mark left out', () => {
+  it('delivers what reached the port and was not read before it finishes, the mark left out', async () => {
     const unread: unknown[] = []
     const order: unknown[] = []
     const end = new ThreadEnd({ on: () => {}, takeMessage: () => unread.length === 0 ? undefined : { message: unread.shift() } }, (message) => { order.push(message) })
     unread.push('one', { 'orivon:thread-end': end.token }, 'two')
     end.wait(() => { order.push('exit') })
+    await vi.waitFor(() => { expect(order).toContain('exit') })
     expect(order).toEqual(['one', 'two', 'exit'])
   })
 

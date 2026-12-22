@@ -1,6 +1,5 @@
-// `fs.closeSync` takes a descriptor of either family. One from `fs.open` or `fs.promises.open` has no blocking close to
-// make, so it leaves the table at once and its handle closes behind the calls already started on it; one from
-// `openSync` closes over the synchronous channel, in a Worker, as it always did. This file runs the first on the page
+// `fs.closeSync` takes any descriptor. One with no blocking side (on a page) leaves the table at once and its handle
+// closes behind the calls already started on it; one with a blocking side, in a Worker, closes it at once. This file runs the first on the page
 // and in a Worker, over a real directory (tests/support/real-disk-fs.ts) where the bytes are the proof, and over fake
 // handles where the order of the calls is.
 
@@ -189,12 +188,10 @@ describe('closeSync of a descriptor from openSync', () => {
     expect(await disk.readRealFile('sync.txt')).toBe('from openSync')
   })
 
-  it('leaves the other family\'s calls as they were: fs.close of an openSync descriptor is EBADF naming openSync', async () => {
+  it('is closed by fs.close too, and is EBADF for closeSync afterwards', async () => {
     const { fs } = await load('worker')
     const synchronous = fs.openSync('sync.txt', 'w')
-    const error = await new Promise<Coded>((resolve) => { fs.close(synchronous, (failure) => { resolve(failure as Coded) }) })
-    expect(error).toMatchObject({ code: 'EBADF' })
-    expect(error.message).toMatch(/fs\.openSync/)
-    fs.closeSync(synchronous)
+    expect(await new Promise((resolve) => { fs.close(synchronous, resolve) })).toBeNull()
+    expect(() => { fs.closeSync(synchronous) }).toThrow(expect.objectContaining({ code: 'EBADF', syscall: 'close' }))
   })
 })

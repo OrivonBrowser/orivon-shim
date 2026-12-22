@@ -169,22 +169,6 @@ describe('aborted holds its resource weakly', () => {
   })
 })
 
-describe('what Node\'s listener survives and the shim\'s does not', () => {
-  // Node adds the listener so that `stopImmediatePropagation()` of an earlier listener of the abort event does not stop
-  // it, with an option no script can pass. The row says so; this holds the difference to what the row says.
-  it('is stopped by an earlier listener that stops the event, where Node\'s resolves', async () => {
-    const outcomeOf = async (make: typeof aborted): Promise<string> => {
-      const controller = new AbortController()
-      controller.signal.addEventListener('abort', (event) => { event.stopImmediatePropagation() })
-      const promise = make(controller.signal, {})
-      controller.abort()
-      return await Promise.race([promise.then(() => 'resolved'), sleep(20).then(() => 'pending')])
-    }
-    expect(await outcomeOf(node.aborted)).toBe('resolved')
-    expect(await outcomeOf(aborted)).toBe('pending')
-  })
-})
-
 describe('transferableAbortSignal', () => {
   it('is a member of the module, named and measured as Node\'s function is', () => {
     expect(util.transferableAbortSignal).toBe(transferableAbortSignal)

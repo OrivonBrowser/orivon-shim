@@ -15,7 +15,7 @@ Electron API. [`../polyfills/zlib.ts`](../polyfills/zlib.ts) exports them.
 
 **What it depends on.** [`../polyfills/zlib-base.ts`](../polyfills/zlib-base.ts) (`ZlibBase`, the stream class every
 zlib-style stream stands on, and the callback a handle completes a write with), [`../errors.ts`](../errors.ts),
-[`../node-errors.ts`](../node-errors.ts), [`../arg-errors.ts`](../arg-errors.ts) and `browserify-zlib`, which inflates the
+[`../node-errors.ts`](../node-errors.ts), [`../arg-errors.ts`](../arg-errors.ts) and `pako`, which inflates the
 module. **What it must never import.** `electron`, or [`../../broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker).
 
 ## The engine

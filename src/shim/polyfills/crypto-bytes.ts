@@ -60,8 +60,9 @@ function bufferToText (bytes: Buffer, encoding: unknown): string {
 /** The bytes of a string (in `encoding`; `'buffer'` and no encoding are UTF-8), an `ArrayBuffer` or a view, and the argument error Node throws for anything else. */
 export function bytesOf (value: unknown, name: string, encoding?: unknown): Uint8Array {
   if (typeof value === 'string') return bufferFromText(value, encoding === 'buffer' ? 'utf8' : encoding)
-  if (isAnyArrayBuffer(value)) return new Uint8Array(value as ArrayBufferLike)
+  // A view is asked for first: the ArrayBuffer check of the page answers no by throwing, which costs microseconds a call.
   if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+  if (isAnyArrayBuffer(value)) return new Uint8Array(value as ArrayBufferLike)
   throw invalidArgType(name, 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView', value)
 }
 

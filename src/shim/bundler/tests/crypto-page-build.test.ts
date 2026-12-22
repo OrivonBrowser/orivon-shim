@@ -1,6 +1,7 @@
-// What the table says of the `crypto` a page gets: its hashes, `pbkdf2Sync`, ciphers, signatures, Diffie-Hellman and
-// RSA are JavaScript packages (crypto-browserify's), where Node's are OpenSSL, so they are slower, they differ from
-// Node's where the packages differ from OpenSSL, and what they compute matches Node's where the algorithm decides.
+// What the table says of the `crypto` a page gets: its hashes, `pbkdf2Sync`, signatures, Diffie-Hellman and RSA are
+// JavaScript packages (crypto-browserify's), where Node's are OpenSSL, so they are slower, they differ from Node's where
+// the packages differ from OpenSSL, and what they compute matches Node's where the algorithm decides. Its ciphers are
+// OpenSSL's own, compiled to WebAssembly.
 // The page's build is the one a bundle gets through the plugin, so one program is bundled and run in a fresh Node, which
 // reads the shim's `crypto` and Node's own side by side (`process.getBuiltinModule`, which the plugin leaves alone).
 
@@ -18,6 +19,7 @@ import { orivonShimPlugin } from '../esbuild-plugin.js'
 const PROGRAM = String.raw`
 import { Buffer as PageBuffer } from 'buffer'
 import shim from 'crypto'
+import tls from 'tls'
 globalThis.Buffer = PageBuffer
 const real = process.getBuiltinModule('node:crypto')
 const out = {}
@@ -40,7 +42,7 @@ out.hashMs = { shim: time(() => shim.createHash('sha256').update(big).digest()),
 out.pbkdf2Ms = { shim: time(() => shim.pbkdf2Sync('pw', 'salt', 20000, 32, 'sha256')), real: time(() => real.pbkdf2Sync('pw', 'salt', 20000, 32, 'sha256')) }
 out.pbkdf2 = [hex(shim.pbkdf2Sync('pw', 'salt', 100, 32, 'sha256')), hex(real.pbkdf2Sync('pw', 'salt', 100, 32, 'sha256'))]
 
-// Ciphers: the common ones match Node's; single DES is accepted, where Node refuses it.
+// Ciphers: Node's bytes, and Node's refusal of single DES.
 const key = Buffer.alloc(32, 1)
 const iv = Buffer.alloc(16, 2)
 const seal = (api) => { const cipher = api.createCipheriv('aes-256-cbc', key, iv); return hex(Buffer.concat([cipher.update('hello world'), cipher.final()])) }
@@ -51,18 +53,23 @@ const tripleDes = (api) => { const cipher = api.createCipheriv('des-ede3-cbc', B
 out.tripleDes = [tripleDes(shim), tripleDes(real)]
 const singleDes = (api) => { const cipher = api.createCipheriv('des-cbc', Buffer.alloc(8, 3), Buffer.alloc(8, 4)); return hex(Buffer.concat([cipher.update('hello world'), cipher.final()])) }
 out.singleDes = [attempt(() => singleDes(shim)), attempt(() => singleDes(real))]
-out.unusualCipher = attempt(() => shim.createCipheriv('chacha20-poly1305', Buffer.alloc(32), Buffer.alloc(12), { authTagLength: 16 }).update('x').length)
+const chacha = (api) => { const cipher = api.createCipheriv('chacha20-poly1305', Buffer.alloc(32), Buffer.alloc(12), { authTagLength: 16 }); const body = Buffer.concat([cipher.update('x'), cipher.final()]); return hex(body) + hex(cipher.getAuthTag()) }
+out.chacha = [chacha(shim), chacha(real)]
+const camellia = (api) => { const cipher = api.createCipheriv('camellia-128-cbc', key.subarray(0, 16), iv); return hex(Buffer.concat([cipher.update('hello world'), cipher.final()])) }
+out.camellia = [camellia(shim), camellia(real)]
+out.names = [shim.createCipheriv, shim.createDecipheriv, shim.getCiphers, shim.Cipheriv, shim.Decipheriv].map((made) => made.name)
 
-// Signatures: ECDSA is deterministic here, random in Node; RSA-PSS is refused and ieee-p1363 is refused by name.
+// Signatures: ECDSA nonces are random, as Node's are; RSA-PSS and ieee-p1363 sign and verify across the two sides.
 const { privateKey: ecPrivate, publicKey: ecPublic } = real.generateKeyPairSync('ec', { namedCurve: 'prime256v1', privateKeyEncoding: { type: 'sec1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } })
 const sign = (api) => hex(api.createSign('sha256').update('data').sign(ecPrivate))
 out.ecdsa = { shim: [sign(shim), sign(shim)], real: [sign(real), sign(real)] }
 out.ecdsaVerified = [shim.createVerify('sha256').update('data').verify(ecPublic, Buffer.from(out.ecdsa.real[0], 'hex')), real.createVerify('sha256').update('data').verify(ecPublic, Buffer.from(out.ecdsa.shim[0], 'hex'))]
 const { privateKey: rsaPrivate, publicKey: rsaPublic } = real.generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'pkcs1', format: 'pem' } })
 out.rsaSign = [hex(shim.createSign('sha256').update('data').sign(rsaPrivate)) === hex(real.createSign('sha256').update('data').sign(rsaPrivate)), shim.createVerify('sha256').update('data').verify(rsaPublic, real.createSign('sha256').update('data').sign(rsaPrivate))]
-out.pss = attempt(() => shim.createSign('sha256').update('data').sign({ key: rsaPrivate, padding: real.constants.RSA_PKCS1_PSS_PADDING }).length)
-out.p1363 = { shim: attempt(() => shim.createSign('sha256').update('data').sign({ key: ecPrivate, dsaEncoding: 'ieee-p1363' }).length), real: real.createSign('sha256').update('data').sign({ key: ecPrivate, dsaEncoding: 'ieee-p1363' }).length }
-out.p1363Verify = attempt(() => shim.createVerify('sha256').update('data').verify({ key: ecPublic, dsaEncoding: 'ieee-p1363' }, real.createSign('sha256').update('data').sign({ key: ecPrivate, dsaEncoding: 'ieee-p1363' })))
+const PSS = { key: rsaPrivate, padding: real.constants.RSA_PKCS1_PSS_PADDING }
+out.pss = real.createVerify('sha256').update('data').verify({ ...PSS, key: rsaPublic }, shim.createSign('sha256').update('data').sign(PSS))
+out.p1363 = { shim: shim.createSign('sha256').update('data').sign({ key: ecPrivate, dsaEncoding: 'ieee-p1363' }).length, real: real.createSign('sha256').update('data').sign({ key: ecPrivate, dsaEncoding: 'ieee-p1363' }).length }
+out.p1363Verify = shim.createVerify('sha256').update('data').verify({ key: ecPublic, dsaEncoding: 'ieee-p1363' }, real.createSign('sha256').update('data').sign({ key: ecPrivate, dsaEncoding: 'ieee-p1363' }))
 out.derExplicit = attempt(() => shim.createSign('sha256').update('data').sign({ key: ecPrivate, dsaEncoding: 'der' }).length > 64)
 
 // Diffie-Hellman and ECDH.
@@ -110,7 +117,7 @@ const pair = (name: string): unknown[] => out[name] as unknown[]
 describe('the crypto a page build gets is JavaScript', () => {
   it('is made of the JavaScript packages, not of Node\'s crypto', () => {
     const has = (part: string): boolean => inputs.some((input) => input.includes(`node_modules/${part}`))
-    for (const part of ['sha.js/', 'create-hash/browser.js', 'pbkdf2/lib/sync-browser.js', 'browserify-cipher/', 'browserify-sign/', 'diffie-hellman/', 'public-encrypt/', 'create-ecdh/', 'elliptic/']) {
+    for (const part of ['sha.js/', 'create-hash/browser.js', 'pbkdf2/lib/sync-browser.js', 'browserify-sign/', 'diffie-hellman/', 'public-encrypt/', 'create-ecdh/', 'elliptic/']) {
       expect(has(part), part).toBe(true)
     }
   })
@@ -136,25 +143,25 @@ describe('the crypto a page build gets is JavaScript', () => {
 })
 
 describe('ciphers', () => {
-  it('AES in CBC and GCM and triple DES give Node\'s bytes', () => {
-    for (const name of ['aesCbc', 'aesGcm', 'tripleDes']) expect(pair(name)[0], name).toBe(pair(name)[1])
+  it('AES in CBC and GCM, triple DES, Camellia and ChaCha20-Poly1305 give Node\'s bytes', () => {
+    for (const name of ['aesCbc', 'aesGcm', 'tripleDes', 'camellia', 'chacha']) expect(pair(name)[0], name).toBe(pair(name)[1])
   })
 
-  it('single DES is accepted although Node refuses it', () => {
-    const [shim, real] = pair('singleDes') as [unknown, { threw?: string }]
-    expect(typeof shim).toBe('string')
+  it('keeps Node\'s names for its functions and classes in a bundle that holds tls too', () => {
+    expect(out.names).toEqual(['createCipheriv', 'createDecipheriv', 'getCiphers', 'Cipheriv', 'Decipheriv'])
+  })
+
+  it('refuses single DES as Node does', () => {
+    const [shim, real] = pair('singleDes') as [{ threw?: string }, { threw?: string }]
     expect(real.threw).toMatch(/unsupported/)
-  })
-
-  it('a cipher outside the common ones is not offered', () => {
-    expect(out.unusualCipher).toEqual({ threw: expect.any(String) })
+    expect(shim).toEqual(real)
   })
 })
 
 describe('signatures', () => {
-  it('ECDSA is deterministic, so two signatures of the same data are the same bytes, where Node\'s differ', () => {
+  it('two ECDSA signatures of the same data differ, as Node\'s do', () => {
     const { shim, real } = out.ecdsa as { shim: [string, string], real: [string, string] }
-    expect(shim[0]).toBe(shim[1])
+    expect(shim[0]).not.toBe(shim[1])
     expect(real[0]).not.toBe(real[1])
   })
 
@@ -166,13 +173,13 @@ describe('signatures', () => {
     expect(out.rsaSign).toEqual([true, true])
   })
 
-  it('RSA-PSS is refused, and ieee-p1363 is refused by name where Node\'s signature is the 64 bytes of r and s', () => {
-    expect(out.pss).toEqual({ threw: expect.any(String) })
-    expect(out.p1363).toEqual({ shim: { threw: expect.stringContaining('crypto.Sign#sign does not support dsaEncoding') }, real: 64 })
+  it('signs RSA-PSS and ieee-p1363 as Node verifies them, r and s 64 bytes', () => {
+    expect(out.pss).toBe(true)
+    expect(out.p1363).toEqual({ shim: 64, real: 64 })
   })
 
-  it('refuses ieee-p1363 by name when a signature is verified, and signs DER when the key says dsaEncoding der', () => {
-    expect(out.p1363Verify).toEqual({ threw: expect.stringContaining('crypto.Verify#verify does not support dsaEncoding') })
+  it('verifies Node\'s ieee-p1363, and signs DER when the key says dsaEncoding der', () => {
+    expect(out.p1363Verify).toBe(true)
     expect(out.derExplicit).toBe(true)
   })
 })

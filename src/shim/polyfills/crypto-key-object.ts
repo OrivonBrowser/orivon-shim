@@ -10,6 +10,7 @@ import { receivedText } from '../arg-errors.js'
 import { refuseShim } from '../errors.js'
 import { type AsymmetricKey, UnrecognisedKeyError, UnsupportedKeyError, decodeAsymmetricDer, decodeJwk, encodeJwk, encodePkcs8, encodeRsaPrivate, encodeRsaPublic, encodeSec1, encodeSpki, hasPrivatePart, keyDetails, publicPart, samePublicKey } from './crypto-key-encoding.js'
 import { BadDecryptError, UnknownCipherError, decryptPem, decryptPkcs8, encryptPem, encryptPkcs8 } from './crypto-key-encryption.js'
+import { PqKeyError } from './crypto-pq-encoding.js'
 import { readPemBlocks, toBase64Url, writePem } from './crypto-asn1.js'
 import { markKeyObject, registerKeyReviver } from './key-object-check.js'
 
@@ -61,6 +62,8 @@ function openssl (code: string, hex: string, library: string, reason: string, st
 
 const unsupportedDecoder = (): Error => openssl('ERR_OSSL_UNSUPPORTED', '1E08010C', 'DECODER routines', 'unsupported')
 const badDecrypt = (): Error => openssl('ERR_OSSL_BAD_DECRYPT', '1C800064', 'Provider routines', 'bad decrypt')
+/** An ML key whose two forms disagree, or a private key that is none. */
+const invalidKey = (): Error => openssl('ERR_OSSL_INVALID_KEY', '1C80009E', 'Provider routines', 'invalid key')
 const noPassphrase = (): Error => openssl('ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED', '07880109', 'common libcrypto routines', 'interrupted or cancelled')
 
 const WRONG_TAG = ['error:0688010A:asn1 encoding routines::nested asn1 error', 'error:0688010A:asn1 encoding routines::nested asn1 error', 'error:068000A8:asn1 encoding routines::wrong tag']
@@ -106,6 +109,18 @@ function asymmetricOf (key: unknown): AsymmetricKey {
   return material.key
 }
 
+/** What `KeyObject.from` and `toCryptoKey` need of `subtle`, which [`webcrypto/`](webcrypto/) files as it loads. */
+export interface CryptoKeyBridge {
+  readonly keyObjectFrom: (key: CryptoKey) => KeyObject
+  readonly cryptoKeyFrom: (key: KeyObject, algorithm: unknown, extractable: unknown, keyUsages: unknown) => CryptoKey
+}
+
+let bridge: CryptoKeyBridge | undefined
+
+export function registerCryptoKeyBridge (given: CryptoKeyBridge): void {
+  bridge = given
+}
+
 export class KeyObject {
   constructor (type: unknown, handle: unknown) {
     if (type !== 'secret' && type !== 'public' && type !== 'private') throw invalidValue('type', type)
@@ -116,7 +131,7 @@ export class KeyObject {
 
   static from (key: unknown): KeyObject {
     if (!isCryptoKey(key)) throw wrongType('key', 'an instance of CryptoKey', key)
-    throw refuse('crypto.KeyObject.from', 'it needs the key material of a CryptoKey, which the platform gives only asynchronously through crypto.subtle.exportKey')
+    return (bridge as CryptoKeyBridge).keyObjectFrom(key as CryptoKey)
   }
 
   get type (): 'secret' | 'public' | 'private' { return materialOf(this).type }
@@ -144,7 +159,9 @@ class SecretKeyObject extends KeyObject {
     return format === 'jwk' ? { kty: 'oct', k: toBase64Url(bytes) } : Buffer.from(bytes)
   }
 
-  toCryptoKey (): never { throw refuse('crypto.KeyObject#toCryptoKey', 'it makes a CryptoKey, which the platform imports only asynchronously through crypto.subtle.importKey') }
+  toCryptoKey (algorithm: unknown, extractable: unknown, keyUsages: unknown): CryptoKey {
+    return (bridge as CryptoKeyBridge).cryptoKeyFrom(this, algorithm, extractable, keyUsages)
+  }
 }
 
 class AsymmetricKeyObject extends KeyObject {
@@ -158,7 +175,9 @@ class AsymmetricKeyObject extends KeyObject {
     return (tagged[kAsymmetricKeyDetails] ??= keyDetails(asymmetricOf(this))) as Record<string, unknown>
   }
 
-  toCryptoKey (): never { throw refuse('crypto.KeyObject#toCryptoKey', 'it makes a CryptoKey, which the platform imports only asynchronously through crypto.subtle.importKey') }
+  toCryptoKey (algorithm: unknown, extractable: unknown, keyUsages: unknown): CryptoKey {
+    return (bridge as CryptoKeyBridge).cryptoKeyFrom(this, algorithm, extractable, keyUsages)
+  }
 }
 
 class PublicKeyObject extends AsymmetricKeyObject {
@@ -311,7 +330,7 @@ const JWK_FAILURES = {
   missing: (name: string, value: unknown): Error => wrongType(`key.${name}`, 'of type string', value),
   invalid: (text: string): Error => codedError(TypeError, 'ERR_CRYPTO_INVALID_JWK', text),
   unsupportedValue: (name: string, value: unknown): Error => oneOf(
-    `key.${name}`, name === 'kty' ? "'RSA', 'EC', 'OKP', 'AKP'" : "'P-256', 'secp256k1', 'P-384', 'P-521'", value
+    `key.${name}`, name === 'kty' ? "'RSA', 'EC', 'OKP', 'AKP'" : name === 'alg' ? "'ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87'" : "'P-256', 'secp256k1', 'P-384', 'P-521'", value
   )
 }
 
@@ -320,7 +339,6 @@ function decodeInput (input: KeyInput, forPublic: boolean): AsymmetricKey {
   const { data, format, type, passphrase } = input
   if (format === 'jwk') {
     const jwk = data as Options
-    if (jwk.kty === 'AKP') throw new UnsupportedKeyError('AKP keys')
     return decodeJwk(jwk, !forPublic, JWK_FAILURES)
   }
   if (format === 'pem') return decodeBytes(readPem(data as string | ArrayBuffer | ArrayBufferView, passphrase), passphrase, 'openssl')
@@ -328,6 +346,7 @@ function decodeInput (input: KeyInput, forPublic: boolean): AsymmetricKey {
     // The decoders keep slices of what they read (a seed, a point), so a copy goes in: the key must not follow the caller's buffer.
     return decodeBytes(copyOf(data as ArrayBuffer | ArrayBufferView), passphrase, 'throw', type === 'spki')
   } catch (error) {
+    if (error instanceof PqKeyError && error.failure === 'form') throw unsupportedDecoder()
     if (error instanceof UnrecognisedKeyError) throw failedToRead(error.message === 'ec point' ? ['error:03000072:digital envelope routines::decode error'] : WRONG_TAG)
     throw error
   }
@@ -338,13 +357,17 @@ function readKey (key: unknown, api: string, forPublic: boolean): AsymmetricKey 
   const input = readInput(key, forPublic)
   const { data } = input
   if (isKeyObject(data)) return data
-  if (isCryptoKey(data)) throw refuse(api, 'it reads a CryptoKey, whose key material the platform gives only asynchronously')
+  if (isCryptoKey(data)) {
+    if (!forPublic) throw wrongType('key', 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, or object', data)
+    return KeyObject.from(data)
+  }
   try {
     return decodeInput(input, forPublic)
   } catch (error) {
     if (error instanceof UnsupportedKeyError) throw refuse(api, error.message)
     if (error instanceof BadDecryptError) throw badDecrypt()
     if (error instanceof UnrecognisedKeyError) throw unsupportedDecoder()
+    if (error instanceof PqKeyError) throw error.failure === 'invalid' ? invalidKey() : unsupportedDecoder()
     throw error
   }
 }

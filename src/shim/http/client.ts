@@ -132,7 +132,7 @@ export class ClientRequest extends Writable {
   private watchSignal (signal: AbortSignal | undefined): void {
     if (signal === undefined) return
     const onAbort = (): void => { this.destroy(abortError(signal.reason)) }
-    if (signal.aborted) { queueMicrotask(onAbort); return }
+    if (signal.aborted) { process.nextTick(onAbort); return }
     signal.addEventListener('abort', onAbort, { once: true })
     this.detachSignal = () => signal.removeEventListener('abort', onAbort)
   }

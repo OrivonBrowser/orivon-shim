@@ -125,12 +125,15 @@ import {
 } from './copy.js'
 import { abortError, getOptions, isDescriptor, mkdirOptions, removalOptions, validateFunction } from './arguments.js'
 import { openRequest } from './flags.js'
+import { syncFsHasOpen } from './sync-orivon.js'
+import { descriptorPath } from './std-descriptors.js'
+import { prepareWriteFile, readDescriptorSync, readFlaggedSync, writeDescriptorSync, writeFilePrepared, writePathSync } from './write-file.js'
 import { copyFileMode, validatedPath } from './copy-arguments.js'
 import { doCp, type CpOptions } from './cp.js'
 import { doCopyFileSync } from './copy-sync.js'
 import { doCpSync } from './cp-sync.js'
 import { FS_CONSTANTS } from './constants.js'
-import { getOrivon } from '../orivon-global.js'
+import { systemBytes } from './system-bin.js'
 import {
   appendPrepared,
   decodeFile,
@@ -147,7 +150,6 @@ import {
   doSymlink,
   doUnlink,
   doUtimes,
-  doWriteFile,
   prepareAppend,
   type MkdirOptions,
   type ReadFileOptions,
@@ -159,7 +161,6 @@ import {
 import {
   mkdtempArguments,
   doAccessSync,
-  doAppendFileSync,
   doLstatSync,
   doMkdirSync,
   doMkdtempSync,
@@ -173,7 +174,6 @@ import {
   doSymlinkSync,
   doUnlinkSync,
   doUtimesSync,
-  doWriteFileSync,
   existsSyncCore
 } from './core-sync.js'
 import type { NodeDirent } from './stats.js'
@@ -181,7 +181,9 @@ import { Buffer } from 'buffer'
 import { encodingOf } from '../encoding.js'
 import { pathText, toLinkedConfinedPath, type PathLike } from './paths.js'
 import { isRootPath, rootIsDirectoryError } from './root.js'
-import { guardedSync, retriedSync } from './sync-orivon.js'
+import { readdirRecursiveCallback, readdirRecursiveSync, wantsRecursive } from './readdir-recursive.js'
+import { guardedSync, readWholeSync, retriedSync } from './sync-orivon.js'
+import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 import { otherFsMember } from './unsupported.js'
 import { toNodeError } from '../node-errors.js'
@@ -308,7 +310,14 @@ export function readFile (path: PathLike | number, ...args: readonly unknown[]):
   )
 }
 
-export function readFileSync (path: PathLike, options?: ReadFileOptions | string | null): Uint8Array | string {
+export function readFileSync (path: PathLike | number, options?: ReadFileOptions | string | null): Uint8Array | string {
+  const descriptor = typeof path === 'number' ? path : descriptorPath(path)
+  if (descriptor !== undefined) return decodeFile(readDescriptorSync(descriptor), encodingOf(options))
+  path = path as PathLike
+  const installed = systemBytes(path)
+  if (installed !== undefined) return decodeFile(installed, encodingOf(options))
+  const flag = typeof options === 'object' && options !== null ? options.flag : undefined
+  if (flag !== undefined && flag !== 'r' && syncFsHasOpen()) return decodeFile(readFlaggedSync(path, flag), encodingOf(options))
   // Still the one call with no async core to share: ADR-0016's synchronous
   // exception exists because orivon.fs.readFileSync itself is the only
   // synchronous orivon.fs entry point, so there is no async do*() version
@@ -316,7 +325,7 @@ export function readFileSync (path: PathLike, options?: ReadFileOptions | string
   // orivon.fs call underneath it is not.
   const confined = toLinkedConfinedPath(path, 'open')
   if (isRootPath(confined)) rootIsDirectoryError('read')
-  const bytes = guardedSync(() => getOrivon().fs.readFileSync(confined), { syscall: 'open', path })
+  const bytes = guardedSync(() => readWholeSync(confined), { syscall: 'open', path })
   return decodeFile(bytes, encodingOf(options))
 }
 
@@ -329,7 +338,7 @@ export function readFileSync (path: PathLike, options?: ReadFileOptions | string
  * as Node's own existsSync reports any failure.
  */
 export function existsSync (path: PathLike): boolean {
-  return existsSyncCore(path, (confined) => retriedSync(() => getOrivon().fs.readFileSync(confined)))
+  return existsSyncCore(path, (confined) => retriedSync(() => readWholeSync(confined)))
 }
 
 export interface StatSyncOptions extends StatOptions { throwIfNoEntry?: boolean }
@@ -392,12 +401,14 @@ export function lutimesSync (path: PathLike, atime: unknown, mtime: unknown): vo
   doUtimesSync(path, times.atime, times.mtime, 'lutime')
 }
 
-export function writeFileSync (path: PathLike, data: unknown, options?: WriteFileOptions | string | null): void {
-  doWriteFileSync(path, data, options)
+export function writeFileSync (path: PathLike | number, data: unknown, options?: WriteFileOptions | string | null): void {
+  if (typeof path === 'number') { writeDescriptorSync(path, data, options); return }
+  writePathSync(path, data, options, 'w')
 }
 
-export function appendFileSync (path: PathLike, data: unknown, options?: WriteFileOptions | string | null): void {
-  doAppendFileSync(path, data, options)
+export function appendFileSync (path: PathLike | number, data: unknown, options?: WriteFileOptions | string | null): void {
+  if (typeof path === 'number') { writeDescriptorSync(path, data, options); return }
+  writePathSync(path, data, options, 'a')
 }
 
 /** The folder `mkdir` with `recursive` made first, as Node answers; `undefined` when it made none. */
@@ -408,6 +419,7 @@ export function mkdirSync (path: PathLike, options?: MkdirOptions | number | str
 }
 
 export function readdirSync (path: PathLike, options?: ReaddirOptions | string | null): ReturnType<typeof doReaddirSync> {
+  if (wantsRecursive(options, true)) return readdirRecursiveSync(path, options) as ReturnType<typeof doReaddirSync>
   return doReaddirSync(path, options)
 }
 
@@ -429,8 +441,8 @@ export function unlinkSync (path: PathLike): void {
   doUnlinkSync(path)
 }
 
-export function accessSync (path: PathLike, _mode?: number): void {
-  doAccessSync(path)
+export function accessSync (path: PathLike, mode?: number): void {
+  doAccessSync(path, 'access', 'fs.accessSync', mode)
 }
 
 export function copyFileSync (src: PathLike, dest: PathLike, mode?: number): void {
@@ -460,11 +472,14 @@ export namespace realpathSync {
   }
 }
 
-export function writeFile (path: PathLike, data: unknown, callback: NodeCallback<void>): void
-export function writeFile (path: PathLike, data: unknown, options: WriteFileOptions | string, callback: NodeCallback<void>): void
-export function writeFile (path: PathLike, data: unknown, ...args: readonly unknown[]): void {
+export function writeFile (path: PathLike | number, data: unknown, callback: NodeCallback<void>): void
+export function writeFile (path: PathLike | number, data: unknown, options: WriteFileOptions | string, callback: NodeCallback<void>): void
+export function writeFile (path: PathLike | number, data: unknown, ...args: readonly unknown[]): void {
+  // Node's order: the callback, then the options, the data and the path, all thrown from the call.
   const { options, callback } = splitTail<WriteFileOptions | string>(args)
-  doWriteFile(path, data, options).then(
+  validateFunction(callback, 'cb')
+  const request = prepareWriteFile(path, data, options, false)
+  writeFilePrepared(path, data, request).then(
     () => { fromEventLoop(() => { callback(null) }) },
     (error) => { fromEventLoop(() => { callback(error as Error) }) }
   )
@@ -505,7 +520,8 @@ export function readdir (path: PathLike, callback: NodeCallback<ReaddirEntries>)
 export function readdir (path: PathLike, options: ReaddirOptions | string | null, callback: NodeCallback<ReaddirEntries>): void
 export function readdir (path: PathLike, ...args: readonly unknown[]): void {
   const { options, callback } = splitTail<ReaddirOptions | string | null>(args)
-  doReaddir(path, options).then(
+  const listed = wantsRecursive(options, true) ? readdirRecursiveCallback(path, options) : doReaddir(path, options)
+  listed.then(
     (entries) => { fromEventLoop(() => { callback(null, entries) }) },
     (error) => { fromEventLoop(() => { callback(error as Error) }) }
   )
@@ -602,8 +618,8 @@ export namespace realpath {
 export function access (path: PathLike, callback: NodeCallback<void>): void
 export function access (path: PathLike, mode: number, callback: NodeCallback<void>): void
 export function access (path: PathLike, ...args: readonly unknown[]): void {
-  const { callback } = splitTail<unknown>(args)
-  doAccess(path).then(
+  const { options: mode, callback } = splitTail<unknown>(args)
+  doAccess(path, 'access', mode).then(
     () => { fromEventLoop(() => { callback(null) }) },
     (error) => { fromEventLoop(() => { callback(error as Error) }) }
   )
@@ -828,7 +844,7 @@ const fsMembers = refusingProxy({
   writeSync,
   writev,
   writevSync
-}, otherFsMember)
+}, otherFsMember, REFUSED_NAMES.fs ?? [])
 
 // A `Utf8Stream` calls the members of `fs` as they are when it is made, those of a branch that adds one included.
 useFsMembers(() => fsMembers as unknown as Partial<Utf8StreamMembers>)

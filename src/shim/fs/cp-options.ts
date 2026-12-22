@@ -5,7 +5,7 @@
 import { dirname, isAbsolute, resolve } from 'path/posix'
 import { invalidArgType, invalidOption, outOfRangeError } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
-import { VIRTUAL_ROOT } from '../virtual-root.js'
+import { workingDirectory } from './paths.js'
 
 export interface CpOptions {
   recursive?: boolean
@@ -101,7 +101,7 @@ export function existsError (to: string): Error {
 
 /** `path` as an absolute guest path: a relative one is read against the app's root, not against the directory `process.chdir` set, so a `cp` after a `chdir` compares its two paths from the root (the fs README says so). */
 export function guestResolve (...segments: string[]): string {
-  return resolve(VIRTUAL_ROOT, ...segments)
+  return resolve(workingDirectory(), ...segments)
 }
 
 /** Whether `dest` lies at or inside `src`, comparing the paths' parts as text, as Node does (`isSrcSubdir`). */

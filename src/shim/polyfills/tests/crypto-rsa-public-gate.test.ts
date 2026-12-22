@@ -3,23 +3,17 @@
 // operation with it, and Node answers at once. `createVerify` gives false, `publicEncrypt` and `publicDecrypt` throw
 // `ERR_OSSL_RSA_BAD_E_VALUE` or `ERR_OSSL_RSA_MODULUS_TOO_LARGE`, and `encapsulate` fails here. The gate is held to Node's
 // answer for each key, and to the work done: the package that exponentiates (crypto-browserify's functions) and the page's
-// own `power` count the calls that reach them, so no assertion stands on a clock.
+// own `power`, which signatures use, count the calls that reach them, so no assertion stands on a clock.
 
 import * as nodeCrypto from 'node:crypto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const reached = vi.hoisted(() => ({ publicEncrypt: 0, publicDecrypt: 0, verify: 0, power: 0 }))
+const reached = vi.hoisted(() => ({ publicEncrypt: 0, publicDecrypt: 0, power: 0 }))
 
 vi.mock('crypto-browserify', async (importOriginal) => {
   const { default: real } = await importOriginal<{ default: Record<string, (...args: unknown[]) => unknown> }>()
   const counted = (name: 'publicEncrypt' | 'publicDecrypt') => (...args: unknown[]) => { reached[name]++; return Reflect.apply(real[name]!, real, args) }
-  const createVerify = (algorithm: string): { verify: (...args: unknown[]) => unknown } => {
-    const instance = real.createVerify!(algorithm) as unknown as { verify: (this: unknown, ...args: unknown[]) => unknown }
-    const own = instance.verify
-    instance.verify = function (this: unknown, ...args: unknown[]) { reached.verify++; return Reflect.apply(own, this, args) }
-    return instance
-  }
-  return { default: { ...real, publicEncrypt: counted('publicEncrypt'), publicDecrypt: counted('publicDecrypt'), createVerify } }
+  return { default: { ...real, publicEncrypt: counted('publicEncrypt'), publicDecrypt: counted('publicDecrypt') } }
 })
 
 vi.mock('../crypto-curves.js', async (importOriginal) => {
@@ -33,7 +27,7 @@ type Api = typeof nodeCrypto
 const shim = page as unknown as Api
 const real = nodeCrypto
 
-beforeEach(() => { reached.publicEncrypt = 0; reached.publicDecrypt = 0; reached.verify = 0; reached.power = 0 })
+beforeEach(() => { reached.publicEncrypt = 0; reached.publicDecrypt = 0; reached.power = 0 })
 
 /** A random odd number of exactly `bits` bits, as the base64url text a JWK holds. */
 function randomNumber (bits: number): string {
@@ -88,7 +82,6 @@ describe('a public RSA key OpenSSL runs no operation with', () => {
     it('createVerify answers false, with no exponentiation', () => {
       expect(real.createVerify('sha256').update('x').verify(key(real, jwk), signature)).toBe(false)
       expect(shim.createVerify('sha256').update('x').verify(key(shim, jwk), signature)).toBe(false)
-      expect(reached.verify).toBe(0)
       expect(reached.power).toBe(0)
     })
 
@@ -96,13 +89,11 @@ describe('a public RSA key OpenSSL runs no operation with', () => {
       const pem = key(shim, jwk).export({ type: 'spki', format: 'pem' })
       expect(shim.createVerify('sha256').update('x').verify(pem, signature)).toBe(false)
       expect(shim.createVerify('sha256').update('x').verify({ key: pem }, signature)).toBe(false)
-      expect(reached.verify).toBe(0)
     })
 
     it('createVerify checks the signature argument first, as Node does', () => {
       const failure = (api: Api): unknown => failureOf(() => api.createVerify('sha256').update('x').verify(key(api, jwk), 123 as unknown as Buffer))
       expect(failure(shim)).toEqual(failure(real))
-      expect(reached.verify).toBe(0)
     })
 
     it(`publicEncrypt throws ${error} as Node does, with no exponentiation`, () => {
@@ -146,11 +137,10 @@ describe('a public RSA key OpenSSL runs no operation with', () => {
   })
 
   describe.each(ACCEPTED)('$label, which OpenSSL runs a public operation with', ({ jwk, size }) => {
-    it('still reaches the package and the exponentiation', () => {
+    it('still reaches the exponentiation', () => {
       // The crafted key has no matching private key: the operations run and fail on their padding, as Node's do.
       const signature = Buffer.alloc(size, 1)
       shim.createVerify('sha256').update('x').verify(key(shim, jwk), signature)
-      expect(reached.verify).toBe(1)
       expect(failureOf(() => shim.publicDecrypt(key(shim, jwk), signature))).toHaveProperty('name')
       expect(reached.publicDecrypt).toBe(1)
       shim.publicEncrypt(key(shim, jwk), Buffer.from('x'))
@@ -167,11 +157,10 @@ describe('a public RSA key OpenSSL runs no operation with', () => {
     expect(reached.publicEncrypt).toBe(1)
   })
 
-  it('an EC key goes to the package untouched', () => {
+  it('an EC key is not gated', () => {
     const { publicKey } = real.generateKeyPairSync('ec', { namedCurve: 'P-256' })
     const pem = publicKey.export({ type: 'spki', format: 'pem' })
     const signature = real.createSign('sha256').update('x').sign(real.generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey)
     expect(shim.createVerify('sha256').update('x').verify(pem, signature)).toBe(false)
-    expect(reached.verify).toBe(1)
   })
 })

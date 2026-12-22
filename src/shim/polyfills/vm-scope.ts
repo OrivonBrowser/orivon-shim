@@ -49,7 +49,9 @@ const INTRINSIC_NAMES: ReadonlySet<string> = new Set([
   'SyntaxError', 'TypeError', 'URIError', 'Uint16Array', 'Uint32Array', 'Uint8Array', 'Uint8ClampedArray', 'WeakMap',
   'WeakRef', 'WeakSet', 'WebAssembly', 'console', 'decodeURI', 'decodeURIComponent', 'encodeURI',
   'encodeURIComponent', 'escape', 'eval', 'globalThis', 'isFinite', 'isNaN', 'parseFloat', 'parseInt', 'undefined',
-  'unescape'
+  'unescape',
+  // Only where `--expose-gc` or `v8.setFlagsFromString` gave the page one (../expose-gc.ts), as V8 gives it to new contexts.
+  'gc'
 ])
 
 /** The names a context's global lists beside the sandbox's own: those this page's engine has. */
@@ -88,7 +90,9 @@ function readName (state: ScopeState, name: string, pageEval: unknown): unknown 
   if (name === 'undefined' || name === 'NaN' || name === 'Infinity') return (globalThis as unknown as Record<string, unknown>)[name]
   if (Reflect.has(sandbox, name)) {
     try {
-      return Reflect.get(sandbox, name, sandbox)
+      const value = Reflect.get(sandbox, name, sandbox)
+      // A property that holds the sandbox itself reads as the context's global, as Node answers it (`global` in a REPL).
+      return value === sandbox ? state.thisValue : value
     } catch {
       // A getter that throws reads as a name nothing declared, as the engine's own context answers it.
       throw new ReferenceError(`${name} is not defined`)
