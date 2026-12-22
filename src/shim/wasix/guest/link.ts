@@ -45,7 +45,7 @@ export function createLink (guest: Guest): Link {
     if (!MODULES.has(module)) return unknown(module, name)
     const own = local.get(name)
     // Through reentrant: a stack rewound through a signal handler calls the handler again, not the import's work.
-    if (own !== undefined) return typeof own === 'function' && !direct.has(own as Function) ? reentrant(guest, checked(own)) : own
+    if (own !== undefined) return typeof own === 'function' && !direct.has(own as Function) ? reentrant(guest, checked(own as ImportFunction)) : own
     return Object.hasOwn(SIGNATURES, name) ? reentrant(guest, kernelCall(name as CallName)) : unknown(module, name)
   }
 }

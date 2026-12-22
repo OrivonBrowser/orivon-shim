@@ -34,7 +34,7 @@ other way) or a `node:` module outside `tests/`.
   `closures.ts`, `dynamic-call.ts`). A switch suspends the stack with `WebAssembly.Suspending`; each context
   but the first keeps its C stack in pages the guest grows, 1 MiB for the first 32 and 128 KiB after. A closure
   and the loading of a call's arguments are small modules the guest writes (`guest/trampoline.ts`), so no
-  JavaScript frame stands between them and the program.
+  JavaScript frame stands between them and the program. From a signal handler a switch answers ENOTSUP.
 - **Waiting** in the kernel is one primitive, `call.wait`: a condition variable over `Waitable`s. A signal ends
   any wait with INTR, and the end of the process ends every wait.
 - **Ending** a thread is a wasm trap, never a JavaScript exception: a program's `catch_all` catches the latter.

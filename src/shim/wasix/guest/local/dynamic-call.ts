@@ -14,6 +14,7 @@ import { VALUE_TYPES } from './value-types.js'
 const align = (bytes: number): number => Math.ceil(bytes / 16) * 16
 
 type Call = (slot: number, values: number, results: number) => void
+type CallArguments = [slot: number, values: number, valuesLength: number, results: number, resultsLength: number, strict: number]
 
 /** Zeros for a value the caller did not give, as Wasmer fills in when it is not strict. */
 function readValues (guest: Guest, type: Signature, from: number, length: number, strict: boolean): Uint8Array | number {
@@ -68,7 +69,7 @@ export function dynamicCallFunctions (guest: Guest): { call_dynamic: ImportFunct
     return caller
   }
 
-  const call = (suspend: boolean, slot: number, values: number, valuesLength: number, results: number, resultsLength: number, strict: number): number | Promise<number> => {
+  const call = (suspend: boolean, ...[slot, values, valuesLength, results, resultsLength, strict]: CallArguments): number | Promise<number> => {
     guest.attend()
     const table = tableOf(guest)
     const pointer = stackPointerOf(guest)
@@ -106,14 +107,14 @@ export function dynamicCallFunctions (guest: Guest): { call_dynamic: ImportFunct
     }
   }
 
-  let import_: Function = (...args: Parameters<typeof call>) => call(false, ...args)
+  let import_: Function = (...args: CallArguments) => call(false, ...args)
   if (suspendable) {
-    const ask = (...args: Parameters<typeof call> extends [boolean, ...infer Rest] ? Rest : never): number => {
+    const ask = (...args: CallArguments): number => {
       guest.attend()
       return cannotSuspend(guest) ? call(false, ...args) as number : -1
     }
     import_ = guardedImport(guest.wasm, Array<'i32'>(6).fill('i32'), reentrant(guest, ask as ImportFunction),
-      new (Suspending as NonNullable<typeof Suspending>)((...args: never[]) => call(true, ...args as unknown as [number, number, number, number, number, number])))
+      new (Suspending as NonNullable<typeof Suspending>)((...args: CallArguments) => call(true, ...args)))
     direct.add(import_)
   }
 
