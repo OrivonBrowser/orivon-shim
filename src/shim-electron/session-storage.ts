@@ -7,6 +7,9 @@
 //
 // A partition without `persist:` has a token of this run in its prefix, so it starts empty; what earlier runs left is
 // removed when a run first opens one, except what a page still open holds (the Web Locks say which).
+//
+// Where the origin holds a partition, a page that keeps the bare names is shown them alone (`hidePartitions`): its
+// listings leave the partitions' names out and its `clear` leaves their keys.
 
 /** What every name of a partition's storage begins with. */
 export const PARTITION_ROOT = 'orivon-partition/'
@@ -48,14 +51,21 @@ function keysOf (storage: Storage, prefix: string): string[] {
   return found
 }
 
-/** A `Storage` over the keys of `real` that begin with `prefix`, under their names without it: methods, named properties and listing. */
-export function scopedStorage (real: Storage, prefix: string, prototype: object | null): Storage {
-  const own = (): string[] => keysOf(real, prefix).map((key) => key.slice(prefix.length))
+/** `true` for a name no partition holds. */
+const bare = (name: string): boolean => !name.startsWith(PARTITION_ROOT)
+
+/**
+ * A `Storage` over the keys of `real` that begin with `prefix`, under their names without it: methods, named properties
+ * and listing. `shown` leaves keys out of the listing and of `clear`.
+ */
+export function scopedStorage (real: Storage, prefix: string, prototype: object | null, shown: (key: string) => boolean = () => true): Storage {
+  const held = (): string[] => keysOf(real, prefix).filter(shown)
+  const own = (): string[] => held().map((key) => key.slice(prefix.length))
   const methods: Record<string, unknown> = {
     getItem: (key: unknown) => real.getItem(prefix + String(key)),
     setItem: (key: unknown, value: unknown) => { real.setItem(prefix + String(key), String(value)) },
     removeItem: (key: unknown) => { real.removeItem(prefix + String(key)) },
-    clear: () => { for (const key of keysOf(real, prefix)) real.removeItem(key) },
+    clear: () => { for (const key of held()) real.removeItem(key) },
     key: (index: unknown) => own()[Number(index) >>> 0] ?? null
   }
   const target = Object.create(prototype) as Record<string | symbol, unknown>
@@ -133,15 +143,100 @@ export function scopedCaches (real: CacheStorage, prefix: string, prototype: obj
   }) as CacheStorage
 }
 
+/** The listings of a factory or a cache store as the browser gives them, where `hidePartitions` replaced them. */
+const unhidden = new WeakMap<object, () => Promise<any>>()
+
+const databasesOf = async (factory: IDBFactory | undefined): Promise<IDBDatabaseInfo[]> =>
+  factory?.databases === undefined ? [] : await (unhidden.get(factory) as IDBFactory['databases'] | undefined ?? factory.databases.bind(factory))()
+
+const cacheNamesOf = async (caches: CacheStorage | undefined): Promise<string[]> =>
+  caches === undefined ? [] : await (unhidden.get(caches) as CacheStorage['keys'] | undefined ?? caches.keys.bind(caches))()
+
+/** `true` where the origin holds a partition's database or cache. */
+export async function holdsPartitions (native: NativeStorages): Promise<boolean> {
+  return (await databasesOf(native.indexedDB)).some((info) => !bare(info.name ?? '')) || !(await cacheNamesOf(native.caches)).every(bare)
+}
+
+/** `true` where the origin's `localStorage` holds a partition's key. */
+export function holdsPartitionKeys (native: NativeStorages): boolean {
+  return native.localStorage !== undefined && keysOf(native.localStorage, PARTITION_ROOT).length > 0
+}
+
+/**
+ * Shows a page of the bare names those alone: `localStorage` and `sessionStorage` answer a view of them, `clear` on a
+ * reference taken before leaves the partitions' keys, and `indexedDB.databases`, `caches.keys` and `caches.match`
+ * leave the partitions' out. Answers the view that stands for a storage of the realm.
+ */
+export function hidePartitions (realm: StorageRealm, native: NativeStorages): (area: unknown) => Storage | undefined {
+  const views = new Map<unknown, Storage>()
+  for (const [name, storage] of [['localStorage', native.localStorage], ['sessionStorage', native.sessionStorage]] as const) {
+    if (storage !== undefined) views.set(storage, scopedStorage(storage, '', Object.getPrototypeOf(storage) as object | null, bare))
+  }
+  const local = views.get(native.localStorage)
+  const session = views.get(native.sessionStorage)
+  if (local) Object.defineProperty(realm, 'localStorage', { configurable: true, enumerable: true, get: () => local })
+  if (session) Object.defineProperty(realm, 'sessionStorage', { configurable: true, enumerable: true, get: () => session })
+
+  const prototype = native.localStorage === undefined ? undefined : Object.getPrototypeOf(native.localStorage) as Storage
+  if (prototype !== undefined) {
+    const { clear } = prototype
+    prototype.clear = function (this: Storage): void {
+      if (views.has(this)) views.get(this)!.clear()
+      else clear.call(this)
+    }
+  }
+
+  const { indexedDB, caches } = native
+  if (indexedDB?.databases !== undefined) {
+    const databases = indexedDB.databases.bind(indexedDB)
+    unhidden.set(indexedDB, databases)
+    Object.defineProperty(indexedDB, 'databases', {
+      configurable: true,
+      writable: true,
+      value: async () => (await databases()).filter((info) => bare(info.name ?? ''))
+    })
+  }
+  if (caches !== undefined) {
+    const keys = caches.keys.bind(caches)
+    const match = caches.match?.bind(caches)
+    unhidden.set(caches, keys)
+    const names = async (): Promise<string[]> => (await keys()).filter(bare)
+    Object.defineProperty(caches, 'keys', { configurable: true, writable: true, value: names })
+    Object.defineProperty(caches, 'match', {
+      configurable: true,
+      writable: true,
+      async value (request: RequestInfo | URL, options?: MultiCacheQueryOptions): Promise<Response | undefined> {
+        if (options?.cacheName !== undefined) return await match(request, options)
+        for (const name of await names()) {
+          const found = await (await caches.open(name)).match(request, options)
+          if (found !== undefined) return found
+        }
+        return undefined
+      }
+    })
+  }
+  return (area) => views.get(area)
+}
+
 /**
  * Hears `storage` ahead of the page: an event of another partition's key stops there, and one of this partition's
- * carries the key without the prefix. With no `scope` (the tab's session) every partition's event stops.
+ * carries the key without the prefix. With no `scope` (the tab's session) every partition's event stops, and another
+ * names as its `storageArea` the view `viewOf` answers for it.
  */
-export function filterStorageEvents (realm: StorageRealm, scope?: { readonly prefix: string, readonly storage: Storage | undefined }): void {
-  realm.addEventListener?.('storage', (event: { key: string | null, stopImmediatePropagation: () => void }) => {
+export function filterStorageEvents (
+  realm: StorageRealm,
+  scope?: { readonly prefix: string, readonly storage: Storage | undefined },
+  viewOf?: (area: unknown) => Storage | undefined
+): void {
+  realm.addEventListener?.('storage', (event: { key: string | null, storageArea?: unknown, stopImmediatePropagation: () => void }) => {
     const { key } = event
     if (scope === undefined) {
-      if (key?.startsWith(PARTITION_ROOT) === true) event.stopImmediatePropagation()
+      if (key?.startsWith(PARTITION_ROOT) === true) {
+        event.stopImmediatePropagation()
+        return
+      }
+      const view = viewOf?.(event.storageArea)
+      if (view !== undefined) Object.defineProperty(event, 'storageArea', { configurable: true, get: () => view })
     } else if (key?.startsWith(scope.prefix) === true) {
       Object.defineProperty(event, 'key', { configurable: true, get: () => key.slice(scope.prefix.length) })
       if (scope.storage !== undefined) Object.defineProperty(event, 'storageArea', { configurable: true, get: () => scope.storage })
@@ -180,7 +275,7 @@ const settled = (request: { onsuccess: unknown, onerror: unknown, onblocked?: un
  * service workers and the origin private file system are the tab's, and are left for a partition.
  */
 export async function clearStorage (native: NativeStorages, prefix: string, kinds: readonly StorageKind[]): Promise<void> {
-  const holds = (name: string): boolean => prefix === '' ? !name.startsWith(PARTITION_ROOT) : name.startsWith(prefix)
+  const holds = (name: string): boolean => prefix === '' ? bare(name) : name.startsWith(prefix)
   const wanted = new Set(kinds)
   if (wanted.has('localstorage')) {
     // Electron's takes the DOM storage of both kinds.
@@ -189,11 +284,11 @@ export async function clearStorage (native: NativeStorages, prefix: string, kind
     }
   }
   if (wanted.has('indexdb') && native.indexedDB?.databases !== undefined) {
-    const names = (await native.indexedDB.databases()).map((info) => info.name ?? '').filter(holds)
+    const names = (await databasesOf(native.indexedDB)).map((info) => info.name ?? '').filter(holds)
     await Promise.all(names.map(async (name) => { await settled(native.indexedDB!.deleteDatabase(name)) }))
   }
   if (wanted.has('cachestorage') && native.caches !== undefined) {
-    await Promise.all((await native.caches.keys()).filter(holds).map(async (name) => await native.caches!.delete(name)))
+    await Promise.all((await cacheNamesOf(native.caches)).filter(holds).map(async (name) => await native.caches!.delete(name)))
   }
   if (prefix !== '') return
   if (wanted.has('serviceworkers')) {
@@ -227,8 +322,8 @@ export function createPartitionRun (native: () => NativeStorages, token: () => s
     }
     const { localStorage, indexedDB, caches } = native()
     if (localStorage !== undefined) for (const key of keysOf(localStorage, MEMORY_ROOT)) if (stale(key)) localStorage.removeItem(key)
-    for (const info of await indexedDB?.databases?.() ?? []) if (stale(info.name ?? '')) indexedDB?.deleteDatabase(info.name as string)
-    for (const name of await caches?.keys() ?? []) if (stale(name)) await caches?.delete(name)
+    for (const info of await databasesOf(indexedDB)) if (stale(info.name ?? '')) indexedDB?.deleteDatabase(info.name as string)
+    for (const name of await cacheNamesOf(caches)) if (stale(name)) await caches?.delete(name)
   }
   return {
     prefix: (folder, persistent) => {

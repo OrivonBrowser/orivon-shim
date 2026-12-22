@@ -238,3 +238,47 @@ describe('setProxy and the caches', () => {
     expect(() => session.fromPath('data')).toThrow('absolute path')
   })
 })
+
+describe('the tab\'s listings once the app has a partition', () => {
+  const work = `orivon-partition/p/work/`
+
+  it('leaves its storage as the browser gave it while the origin holds no partition', async () => {
+    const { session, pages, tab } = setUp()
+    const native = [tab.realm.localStorage, tab.realm.indexedDB.databases]
+    pages.add(tab.realm, { id: 1, session: session.defaultSession })
+    await settle()
+    expect([tab.realm.localStorage, tab.realm.indexedDB.databases]).toEqual(native)
+  })
+
+  it('shows the plain names alone, and clear leaves the partitions\' keys, also through a reference taken before', async () => {
+    const { session, pages, tab, contents } = setUp()
+    const real = tab.realm.localStorage as Storage
+    pages.add(tab.realm, { id: 1, session: session.defaultSession })
+    const taken = tab.realm.localStorage as Storage
+    real.setItem(`${work}theirs`, '2')
+    real.setItem(`${work}other`, '3')
+    pages.add(fakePage(real).realm, contents(2, 'persist:work'))
+    const shown = tab.realm.localStorage as Storage
+    expect([shown.length, Object.keys(shown), shown.key(0), shown.key(1)]).toEqual([1, ['saved'], 'saved', null])
+    taken.clear()
+    expect([taken.getItem('saved'), taken.getItem(`${work}theirs`)]).toEqual([null, '2'])
+    shown.setItem('again', '1')
+    shown.clear()
+    expect([shown.length, real.getItem(`${work}other`)]).toEqual([0, '3'])
+  })
+
+  it('hides what an earlier run left from the start, a database alone too', async () => {
+    const stored = setUp()
+    ;(stored.tab.realm.localStorage as Storage).setItem(`${work}k`, 'v')
+    stored.pages.add(stored.tab.realm, { id: 1, session: stored.session.defaultSession })
+    expect(Object.keys(stored.tab.realm.localStorage)).toEqual(['saved'])
+
+    const database = setUp()
+    database.tab.realm.indexedDB = fakeDatabases(['mine', `${work}db`])
+    database.pages.add(database.tab.realm, { id: 1, session: database.session.defaultSession })
+    await settle()
+    await expect((database.tab.realm.indexedDB as IDBFactory).databases()).resolves.toMatchObject([{ name: 'mine' }])
+    await database.pages.clear(database.session.fromPartition('persist:work'), ['indexdb'], false)
+    expect([...(database.tab.realm.indexedDB as unknown as { names: Set<string> }).names]).toEqual(['mine'])
+  })
+})
