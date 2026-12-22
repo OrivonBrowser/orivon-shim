@@ -13,9 +13,10 @@ import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
 import { addStyle } from './insert-css.js'
 import { createNavigationHistory, createPageHistory, type NavigationHistory, type PageHistory } from './navigation-history.js'
+import { createContentsEvents, type ContentsEvents } from './web-contents-events.js'
 import { createDebugger, type ElectronDebugger } from './web-contents-debugger.js'
 import { createPageAudio, type PageAudio } from './page-audio.js'
-import type { CreateWindowModel, IpcMainLike, IpcSide, RealmGlobal, SenderFrame, WebContentsLike } from './seams.js'
+import type { CreateWindowModel, EventName, IpcMainLike, IpcSide, Listener, RealmGlobal, SenderFrame, WebContentsLike } from './seams.js'
 import { unimplementedMember } from './unimplemented.js'
 import { createPageLoad, fileAddress, type LoadFileOptions, type PageLoad, type PageSeat, type PageWindow } from './window-load.js'
 
@@ -38,6 +39,7 @@ interface State {
   /** What `insertCSS` added, by the key it answered. */
   readonly styles: Map<string, () => void>
   readonly audio: PageAudio
+  events: ContentsEvents | undefined
   opener: OpenHandler | undefined
   /** The realm whose `open` and clicks are put to `opener`. */
   watched: RealmGlobal | undefined
@@ -207,7 +209,8 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       url,
       history: createPageHistory(() => seat.realm()),
       audio: createPageAudio(() => seat.realm()),
-      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open }),
+      events: undefined,
+      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open, ready: () => { state.events?.loaded() } }),
       styles: new Map(),
       opener: undefined,
       watched: undefined,
@@ -219,11 +222,22 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       chosen: {}
     }
     this[STATE] = state
+    state.events = createContentsEvents({
+      contents: this,
+      seat,
+      url,
+      frame: () => this.mainFrame,
+      starting: () => state.load.address === '' || state.load.loading,
+      quiet: () => state.load.moving,
+      audible: () => state.audio.isAudible(),
+      report: env.report
+    })
     this.navigationHistory = createNavigationHistory(() => seat.realm(), url)
     seat.onMove?.(() => {
       state.watched = undefined
       watchOpens(state)
       state.audio.moved()
+      state.events?.sync()
     })
     // A page nothing holds loads by itself, whether or not main ever loads a window: what it is sent flows from its own DOM ready.
     const host = seat.host()
@@ -231,6 +245,15 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     // A handler set before the frame of a later window exists takes effect as the frame joins, ahead of the frame's scripts.
     if (seat.foreign) void seat.whenHost().then(() => { watchOpens(state); state.audio.moved() })
   }
+
+  // What puts the page's listeners in place as a listener for one of its events comes and goes (`web-contents-events.ts`).
+  override on (event: EventName, listener: Listener): this { super.on(event, listener); return heard(this) }
+  override addListener (event: EventName, listener: Listener): this { super.addListener(event, listener); return heard(this) }
+  override once (event: EventName, listener: Listener): this { super.once(event, listener); return heard(this) }
+  override prependListener (event: EventName, listener: Listener): this { super.prependListener(event, listener); return heard(this) }
+  override prependOnceListener (event: EventName, listener: Listener): this { super.prependOnceListener(event, listener); return heard(this) }
+  override removeListener (event: EventName, listener: Listener): this { super.removeListener(event, listener); return heard(this) }
+  override removeAllListeners (...which: [event?: EventName]): this { super.removeAllListeners(...which); return heard(this) }
 
   /**
    * The address the window was loaded with, as it was given; `''` before the first load. Once the page runs, its
@@ -300,6 +323,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     const state = this[STATE]
     if (state.seat.close === undefined || state.destroyed) return
     state.destroyed = true
+    state.events?.stop()
     state.seat.close()
     try {
       state.debug?.closed()
@@ -440,6 +464,12 @@ export class WebContents extends EventEmitter implements WebContentsLike {
 }
 
 function edit (contents: WebContents, command: EditCommand): void { runEditCommand(contents[STATE].seat.realm(), command) }
+
+function heard<T extends WebContents> (contents: T): T {
+  // The emitter may be called before the constructor has made the state.
+  contents[STATE]?.events?.sync()
+  return contents
+}
 
 /** What a closed view's `webContents` refuses with. */
 function destroyedError (api: string): Error {
