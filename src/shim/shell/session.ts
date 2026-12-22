@@ -7,9 +7,12 @@ import { resolve } from 'path/posix'
 import fsp from '../fs/promises.js'
 import { loadEngine, type CommandContext, type Engine, type ShellResult } from './engine.js'
 import type { Bash, ShellCommand } from './engine.generated.mjs'
+import { dashEcho, nice, nohup } from './builtins.js'
 import { env } from './env.js'
 import { shellFiles } from './files.js'
 import { notFound, shellWords } from './messages.js'
+import { refusal, statusOf } from './options.js'
+import { sedBackups } from './sed.js'
 import { Jobs, SIGNALS, trap } from './jobs.js'
 import { pipeline, type Io } from './pipe.js'
 import { BACKGROUND, CANNOT_OPEN, LAST_JOB, PIPELINE, REPLACED, RUN, SNAPSHOT, STATUS, endsOpen, rewriteShell, type Job, type Stage, type Tables } from './rewrite.js'
@@ -96,11 +99,20 @@ class Session {
       const status = Number(context.env.get('?') ?? 0)
       return { stdout: '', stderr: '', exitCode: (context.env.get('SHELLOPTS') ?? '').split(':').includes('errexit') ? 0 : status }
     })
+    // A utility spawned with its argument list is GNU's `echo`, which reads none of them.
+    if (request.shell === 'sh' && request.argv === undefined) add('echo', async (args) => dashEcho(args))
+    add('nohup', async (args, context) => await nohup(args, context, environment(context)))
+    add('nice', async (args, context) => await nice(args, context, environment(context)))
     add('uname', async (args) => uname(args))
     add('umask', async (args) => ({ stdout: args.length === 0 ? '0022\n' : '', stderr: '', exitCode: 0 }))
     add('ulimit', async (args) => ({ stdout: args.length < 2 ? 'unlimited\n' : '', stderr: '', exitCode: 0 }))
     add('tar', async (args, context) => await tar(engine, args, context))
     add('node', async (args, context) => await this.program('node', args, context))
+    for (const [name, own] of bundled) {
+      bundled.set(name, { ...own, execute: async (args, context) => refusal(name, args, request.spelled) ?? statusOf(name, await own.execute(args, context)) })
+    }
+    const sed = bundled.get('sed') as ShellCommand
+    bundled.set('sed', { ...sed, execute: async (args, context) => await sed.execute(await sedBackups(args, context), context) })
     this.#shells = new Map(['sh', 'bash'].map((name) => [name, bundled.get(name) as ShellCommand]))
     for (const name of ['sh', 'bash']) add(name, async (args, context) => await this.nested(name, args, context))
     add(PROGRAM, async ([name = '', ...args], context) => await this.program(name, args, context))
@@ -450,7 +462,7 @@ async function interpret (line: Line, io: Io, run: Script): Promise<number> {
 }
 
 /** Names the shell answers to that are not among the engine's commands: builtins of the interpreter and its own. */
-const SHELL_WORDS = ['cd', ':', '.', 'source', 'eval', 'exit', 'export', 'set', 'read', 'shift', 'unset', 'local', 'readonly', 'return', 'break', 'continue', 'trap', 'kill', 'jobs', 'wait', 'exec', 'command', 'type', 'test', '[', '[[', 'true', 'false', 'echo', 'printf', 'pwd', 'uname', 'tar', 'umask', 'ulimit', 'getopts', 'let', 'declare', 'typeset', 'hash', 'mapfile', 'readarray', 'pushd', 'popd', 'dirs', 'shopt', 'builtin']
+const SHELL_WORDS = ['cd', ':', '.', 'source', 'eval', 'exit', 'export', 'set', 'read', 'shift', 'unset', 'local', 'readonly', 'return', 'break', 'continue', 'trap', 'kill', 'jobs', 'wait', 'exec', 'command', 'type', 'test', '[', '[[', 'true', 'false', 'echo', 'printf', 'pwd', 'uname', 'tar', 'nohup', 'nice', 'umask', 'ulimit', 'getopts', 'let', 'declare', 'typeset', 'hash', 'mapfile', 'readarray', 'pushd', 'popd', 'dirs', 'shopt', 'builtin']
 
 /** Runs `request` and answers its exit status; what it wrote has gone to `host.write` by then. */
 export async function runSession (request: ShellRequest, host: ShellHost): Promise<{ code: number | null, signal: NodeJS.Signals | null }> {

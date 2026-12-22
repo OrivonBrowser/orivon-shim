@@ -2,7 +2,7 @@
 // files it leaves. The paths differ (a temporary folder here, the app's root there), so a line prints none of them.
 
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { constants, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -87,6 +87,20 @@ const LINES: readonly string[] = [
   'f() { exec echo in-f; echo no; }; f; echo no', 'set -- echo hi there; exec "$@"; echo never', 'A=1 exec sh -c \'echo $A\'; echo never',
   'exec echo out > o; echo never', 'trap \'echo bye\' EXIT; exec echo gone', 'trap \'echo bye\' EXIT; (exec true); echo still',
   'false || exec false; echo never', 'set -- sh -c \'echo z\'; exec "$@"', 'set -- printf "%s|" a b; exec "$@"',
+  // A utility refuses an option it does not have, in GNU's words and status.
+  'printf \'a\\n\' > f; sed -i.bak s/a/b/ f; cat f f.bak', 'printf \'a\\n\' > f; sed --in-place=.orig s/a/b/ f; cat f f.orig', 'printf \'a\\n\' > f; sed -n -i.o -e p -e p f; cat f f.o',
+  'mkdir -p s/t o; echo x > s/t/u; tar -cf t.tar s; tar -xf t.tar -C o --strip-components=1; ls -R o', 'mkdir s o; echo x > s/a; echo y > s/b; tar -cf t.tar s; tar -xf t.tar -C o --exclude=b; ls -R o', 'mkdir s; echo x > s/a; tar -czf t.tgz s; tar -xzOf t.tgz',
+  'mkdir s; echo x > s/a; tar --create --file=t.tar s; tar --list --file t.tar', 'tar --bogus; echo $?', 'ls --bogus; echo $?',
+  'ls -% 2>/dev/null; echo $?', 'grep -% a </dev/null 2>/dev/null; echo $?', 'sort --bogus </dev/null 2>/dev/null; echo $?',
+  'diff --bogus </dev/null 2>/dev/null; echo $?', 'env --bogus 2>/dev/null; echo $?', 'timeout --bogus 2>/dev/null; echo $?',
+  'chmod --bogus 2>/dev/null; echo $?', 'echo x > f; chmod -w f; echo $?; chmod +w f', 'printf --bogus 2>/dev/null; echo $?',
+  'printf -x 2>/dev/null; echo $?', 'pwd -x 2>/dev/null; echo $?', 'printenv --bogus 2>/dev/null; echo $?',
+  'sleep -x 2>/dev/null; echo $?', 'seq -x 3 2>/dev/null; echo $?', 'seq -1 1',
+  'seq -s , 3; seq -w 8 10', 'tac -x 2>/dev/null; echo $?', 'whoami -x 2>/dev/null; echo $?',
+  'basename -s .c a.c; basename -a x/y z',
+  // `sh`'s `echo` is dash's.
+  'echo "a\\nb"; echo \'x\\ty\'; echo -e z', 'echo -n \'a\\tb\'; echo; echo \'cut\\chere\'; echo after', 'echo \'\\0101\' \'\\\\\' \'\\q\'',
+  'bash -c \'echo "a\\nb"; echo -e "c\\td"\'', '/bin/echo \'a\\nb\'', 'nohup echo hi; nice echo there; nice -n 5 sh -c \'echo $0\'',
   'cd nowhere; echo $?', 'cd nowhere', 'set -e; cd nowhere; echo never', 'cat < nothing; echo $?', 'echo a |', 'echo a &&', 'echo a a | tr " " "\n" | uniq -c'
 ]
 
@@ -180,6 +194,12 @@ describe('exec beside /bin/sh', () => {
     expect(written).toBe('read\n')
   })
 
+  it('unpacks a link in an archive as a link', { timeout: 60_000 }, async () => {
+    symlinkSync('target', join(folder, 'link'))
+    writeFileSync(join(disk.root, 'w', 't.tar'), spawnSync('tar', ['-cf', '-', '-C', folder, 'link']).stdout)
+    expect(await shim('tar -xf t.tar && readlink link')).toEqual({ stdout: 'target\n', stderr: '', code: 0 })
+  })
+
   it.each(LINES)('%j', { timeout: 60_000 }, async (line) => {
     const node = realShell(line, folder)
     const ours = await shim(line)
@@ -187,7 +207,7 @@ describe('exec beside /bin/sh', () => {
     if (OWN_WORDS.has(line)) expect({ ...ours, stderr: '' }).toEqual({ ...expected, stderr: '' })
     else expect(ours, line).toEqual(expected)
     // tar archives carry times, so they are compared by name alone.
-    const listed = (entries: string[]): string[] => entries.map((entry) => entry.replace(/^(.*\.tar)=.*$/, '$1'))
+    const listed = (entries: string[]): string[] => entries.map((entry) => entry.replace(/^(.*\.(?:tar|tgz))=.*$/, '$1'))
     expect(listed(files(disk.root))).toEqual(listed(files(folder)))
   })
 })
