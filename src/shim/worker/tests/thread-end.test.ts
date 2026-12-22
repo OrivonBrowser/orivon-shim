@@ -70,16 +70,16 @@ describe('the order of a Worker\'s last messages and its exit', () => {
     expect(await inShim(body)).toEqual(await inNode(body))
   })
 
-  it('delivers what had arrived before the exit of a terminated thread', async () => {
+  it('reports a terminated thread\'s exit without waiting for a mark', async () => {
     threadModules.set(`${ORIGIN}/app.js`, (scope: ForkScope) => {
       const { parentPort } = (scope as unknown as Record<symbol, WorkerThreadsGlobals>)[WORKER_THREADS_SYMBOL] as WorkerThreadsGlobals
-      for (let at = 0; at < 5; at++) parentPort.postMessage(at)
+      parentPort.postMessage('up')
       parentPort.on('message', () => {})
     })
     const worker = new Worker('/app.js')
     const seen = events(worker as unknown as Watched)
     worker.once('message', () => { void worker.terminate() })
-    expect(await seen).toEqual(['message 0', 'message 1', 'message 2', 'message 3', 'message 4', 'exit 1'])
+    expect(await seen).toEqual(['message up', 'exit 1'])
   })
 })
 
@@ -109,6 +109,15 @@ describe('waiting for the end mark', () => {
     vi.advanceTimersByTime(100)
     expect(finish).toHaveBeenCalledOnce()
     expect(delivered).toEqual(['late'])
+  })
+
+  it('delivers what reached the port and was not read before it finishes, the mark left out', () => {
+    const unread: unknown[] = []
+    const order: unknown[] = []
+    const end = new ThreadEnd({ on: () => {}, takeMessage: () => unread.length === 0 ? undefined : { message: unread.shift() } }, (message) => { order.push(message) })
+    unread.push('one', { 'orivon:thread-end': end.token }, 'two')
+    end.wait(() => { order.push('exit') })
+    expect(order).toEqual(['one', 'two', 'exit'])
   })
 
   it('stops waiting when the port closes, and never delivers the mark', () => {
