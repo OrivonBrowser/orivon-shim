@@ -36,9 +36,24 @@ import { pinNames } from '../pin-names.js'
 export const {
   createHash, getHashes, pbkdf2Sync, randomBytes, randomFill, randomFillSync,
   getCiphers, createDiffieHellman, createDiffieHellmanGroup, getDiffieHellman,
-  constants, Hash, Hmac,
-  Cipheriv, Decipheriv, DiffieHellman, DiffieHellmanGroup
+  constants, Hmac,
+  Cipheriv, Decipheriv
 } = cryptoBrowserify
+
+/**
+ * A function of its own that calls `target` and shares its prototype. crypto-browserify exports one function under
+ * two names (`Hash` and `createHash`), and a function has one `name`, which Node gives each export separately.
+ */
+function ownCopy<F extends object> (target: F): F {
+  const call = target as unknown as (...args: unknown[]) => unknown
+  const copy = function (this: unknown, ...args: unknown[]): unknown { return Reflect.apply(call, this, args) }
+  copy.prototype = (target as { prototype?: unknown }).prototype
+  return copy as unknown as F
+}
+
+export const Hash = ownCopy(cryptoBrowserify.Hash)
+export const DiffieHellman = ownCopy(cryptoBrowserify.DiffieHellman)
+export const DiffieHellmanGroup = ownCopy(cryptoBrowserify.DiffieHellmanGroup)
 
 export { createSign, createVerify, Sign, Verify, pbkdf2, randomInt }
 // Keys (crypto-key-object.ts), and the functions that take one as their key (crypto-key-args.ts).
@@ -92,7 +107,8 @@ export default pinNames(nodeModule('crypto', {
   argon2, argon2Sync, hkdf, hkdfSync, scrypt, scryptSync,
   Certificate,
   encapsulate, decapsulate,
-  X509Certificate
+  X509Certificate,
+  Hash, DiffieHellman, DiffieHellmanGroup
 }), {
   Certificate: 'Certificate',
   'Certificate#exportChallenge': 'exportChallenge',
