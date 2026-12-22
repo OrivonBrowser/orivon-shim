@@ -97,8 +97,8 @@
         },
         {
           "level": "different",
-          "members": ["copyFileSync", "readFileSync"],
-          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper answers only once the page has returned to its event loop, so a program that reads such a file at its very start imports `orivon-node-shim/sync-ready` first. A page outside an app tab has no helper and is refused such a read. The limits of the callback form apply too.",
+          "members": ["copyFileSync"],
+          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper is forked at the first call that needs it and answers once the page has returned to its event loop. The plugin holds the entry of a program that names such a call until it answers, where the site is known to hold a file over 2 MiB (any realm's read or write of one records it); the first such read of a file the site has never read or written through this package is refused for its size (`limit`), and the next load has it. A page outside an app tab has no helper and is refused such a read. The limits of the callback form apply too.",
           "report": "large files need the helper listed in assets",
           "absent": false
         },
@@ -107,6 +107,13 @@
           "members": ["readdirSync"],
           "note": "Lists as `readdir` does, `recursive` and `encoding` among its options. With `withFileTypes` an entry's kind is asked when it is first looked at (or is already known), so it is the kind on the disk then, not at the listing, and an entry gone by then is neither a file nor a folder. A call the origin's budget refuses is waited for: a Worker sleeps and the page's main thread spins, so a large walk takes seconds and holds the page. The site's root folder is listed from the names the shim has seen made or read there, at one `stat` a name, so a file another program put there is listed once something has read it. Works on the page, and in a Worker it needs `crossOriginIsolated`.",
           "report": "a kind is asked when the entry is first looked at",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["readFileSync"],
+          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper is forked at the first call that needs it and answers once the page has returned to its event loop. The plugin holds the entry of a program that names such a call until it answers, where the site is known to hold a file over 2 MiB (any realm's read or write of one records it); the first such read of a file the site has never read or written through this package is refused for its size (`limit`), and the next load has it. A page outside an app tab has no helper and is refused such a read. The limits of the callback form apply too.",
+          "report": "large files need the helper listed in assets",
           "absent": false
         },
         {
@@ -275,7 +282,7 @@
         {
           "level": "different",
           "members": ["truncateSync"],
-          "note": "On the page the file is read, cut or padded with zeros and written back, and a length of 0 writes an empty file. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper answers only once the page has returned to its event loop, so a program that reads such a file at its very start imports `orivon-node-shim/sync-ready` first. A page outside an app tab has no helper and is refused such a read. In a Worker, which needs `crossOriginIsolated`, it truncates the opened file in place. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page.",
+          "note": "On the page the file is read, cut or padded with zeros and written back, and a length of 0 writes an empty file. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper is forked at the first call that needs it and answers once the page has returned to its event loop. The plugin holds the entry of a program that names such a call until it answers, where the site is known to hold a file over 2 MiB (any realm's read or write of one records it); the first such read of a file the site has never read or written through this package is refused for its size (`limit`), and the next load has it. A page outside an app tab has no helper and is refused such a read. In a Worker, which needs `crossOriginIsolated`, it truncates the opened file in place. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page.",
           "report": "large files need the helper listed in assets",
           "absent": false
         },
@@ -331,7 +338,7 @@
         {
           "level": "different",
           "members": ["cpSync"],
-          "note": "`cp` over the synchronous calls. Works on the page, and in a Worker it needs `crossOriginIsolated`. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper answers only once the page has returned to its event loop, so a program that reads such a file at its very start imports `orivon-node-shim/sync-ready` first. A page outside an app tab has no helper and is refused such a read. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`: copy it with `cp`. With `dereference` it follows links as `cp` does, where Node 24.11.1's own `cpSync` refuses a link to a file, and a file kept under `force: false` keeps its own times. The limits of `cp` apply too.",
+          "note": "`cp` over the synchronous calls. Works on the page, and in a Worker it needs `crossOriginIsolated`. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper is forked at the first call that needs it and answers once the page has returned to its event loop. The plugin holds the entry of a program that names such a call until it answers, where the site is known to hold a file over 2 MiB (any realm's read or write of one records it); the first such read of a file the site has never read or written through this package is refused for its size (`limit`), and the next load has it. A page outside an app tab has no helper and is refused such a read. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`: copy it with `cp`. With `dereference` it follows links as `cp` does, where Node 24.11.1's own `cpSync` refuses a link to a file, and a file kept under `force: false` keeps its own times. The limits of `cp` apply too.",
           "report": "large files need the helper listed in assets",
           "absent": false
         },
@@ -2695,13 +2702,6 @@
         },
         {
           "level": "different",
-          "members": ["loadEnvFile"],
-          "note": "Reads the file from the site's folder with the synchronous `fs`, as `readFileSync` does, and parses it with `util.parseEnv`; the plugin adds both modules to a bundle whose code names it. A bundle built without the plugin imports `fs` and `util`, or gets the ENOENT of an unreadable path or a refusal that names the parser (`ERR_ORIVON_PROCESS_NO_PARSER`). A page with no synchronous channel gets the ENOENT.",
-          "report": "reads from the site's own folder",
-          "absent": false
-        },
-        {
-          "level": "different",
           "members": ["binding"],
           "note": "In a bundle whose code calls `process.binding`, it answers the bindings that are data or plain calls: `config`, `constants`, `util`, `os`, `uv`, `natives` (Node's ids, each value a line naming it and not Node's source), `buffer`, `icu`, `tty_wrap`, `zlib`, `cares_wrap`, `spawn_sync` and the synchronous path calls of `fs`, several with fewer members than Node's own object. The bindings that are libuv handles (`tcp_wrap`, `pipe_wrap`, `udp_wrap`, `tls_wrap`, `stream_wrap`, `js_stream`, `process_wrap`, `fs_event_wrap`), `contextify` and `inspector` throw Node's own `No such module`.",
           "report": "no handle bindings, and some members are left out",
@@ -2712,6 +2712,13 @@
           "members": ["getBuiltinModule"],
           "note": "A bundle whose code names it holds every built-in, each evaluated when first asked for. `node:sqlite` is in it where the same file names `node:sqlite`, and opens a database once the app has imported `orivon-node-shim/sqlite-ready`, as with `require`.",
           "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["loadEnvFile"],
+          "note": "Reads the file from the site's folder with the synchronous `fs`, as `readFileSync` does, and parses it with `util.parseEnv`; the plugin adds both modules to a bundle whose own code names it. A bundle built without the plugin imports `fs` and `util`, or gets the ENOENT of an unreadable path or a refusal that names the parser (`ERR_ORIVON_PROCESS_NO_PARSER`). A page with no synchronous channel gets the ENOENT.",
+          "report": "reads from the site's own folder",
           "absent": false
         },
         {

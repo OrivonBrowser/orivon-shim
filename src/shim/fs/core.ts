@@ -20,6 +20,7 @@
 // picked (shim-electron/picked-paths.ts) is answered first, by the pick's own handle (fs/picked.ts), and
 // never reaches orivon.fs either.
 
+import { noteLarge, PAGE_CAP } from './sync-agent.js'
 import { getOrivon } from '../orivon-global.js'
 import { direntNamed, direntOf, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
 import { checkTimes, dropTimesUnder, keepTimes, moveTimes } from './times.js'
@@ -143,6 +144,7 @@ export async function doReadFile (path: PathLike | number | NodeFileHandle, enco
   if (isRootPath(confined)) rootIsDirectoryError('read')
   const { value: bytes } = await throughNewLinks(path, 'open', confined,
     async (at) => await guarded(async () => await getOrivon().fs.readFile(at), { syscall: 'open', path }), (read) => read.length === 0)
+  if (bytes.length > PAGE_CAP) noteLarge()
   throwIfAborted(signal)
   return decodeFile(bytes, encoding)
 }
@@ -163,6 +165,7 @@ export async function doWriteFile (path: PathLike, data: unknown, options: Write
   await assertParentFolder(confined, path)
   await guarded(async () => { await getOrivon().fs.writeFile(confined, bytes) }, { syscall: 'open', path })
   if (made) { keepNewMode(confined, kept); await flushRecords() }
+  if (bytes.length > PAGE_CAP) noteLarge()
   announceWrite(confined, existed)
 }
 
