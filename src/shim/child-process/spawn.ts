@@ -13,6 +13,7 @@ import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { createChildWorker } from '../worker/launch.js'
 import type { HostedWorker } from '../worker/hosted-workers.js'
 import { serveOrivon } from '../worker/orivon-server.js'
+import { createPageMail, pageWaits, type PageMail } from '../worker/page-wait.js'
 import type { ToWorker } from '../worker/protocol.js'
 import type { HostStart } from '../worker/host-protocol.js'
 import { ChildProcess, type StdioMode } from './child.js'
@@ -167,6 +168,7 @@ export async function launchChild (
   let worker: Worker | HostedWorker
   let server: ReturnType<typeof serveOrivon>
   const channel = new MessageChannel()
+  let mail: PageMail | undefined
   try {
     worker = createWorker(name)
     // A Worker's own spawnSync/execSync/execFileSync (SPAWN_SYNC,
@@ -178,7 +180,8 @@ export async function launchChild (
       ? worker.serve(channel.port1)
       : serveOrivon(
         channel.port1, getOrivon(),
-        async (payload, registerChild) => await runSpawnSync(spawn, payload as SpawnSyncRequest, registerChild)
+        async (payload, registerChild) => await runSpawnSync(spawn, payload as SpawnSyncRequest, registerChild),
+        mail = pageWaits() ? createPageMail() : undefined
       )
   } catch (error) {
     // A page whose CSP refuses the Worker, or that has no orivon: a spawn failure, reported as one.
@@ -192,7 +195,7 @@ export async function launchChild (
   if (stdinPipe !== undefined) base = { ...base, stdinPipe } as typeof base
 
   try {
-    worker.postMessage({ ...base, orivon: channel.port2 } as ToWorker, [channel.port2, ...extraTransfer])
+    worker.postMessage({ ...base, orivon: channel.port2, ...(mail === undefined ? {} : { orivonMail: mail }) } as ToWorker, [channel.port2, ...extraTransfer])
   } catch (error) {
     // Neither leaked: nothing else will ever terminate this Worker or dispose this server once
     // `child.fail()` has already reported the start as never having happened.

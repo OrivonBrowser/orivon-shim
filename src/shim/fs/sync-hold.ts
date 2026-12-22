@@ -4,7 +4,7 @@
 // It imports nothing of the shim: in a built Electron app the helper's code is the shared runtime's.
 
 /** `always`: the program names a call that cannot work without the helper. `large`: one that needs it for a file over 2 MiB. */
-export type Need = 'always' | 'large'
+export type Need = 'always' | 'large' | 'none'
 
 /** The empty file that says this site holds a file over the page's cap (sync-agent.ts, `noteLarge`). */
 const LARGE_MARK = '.orivon-shim-sync/large'
@@ -12,6 +12,8 @@ const SLOT = Symbol.for('orivon.shim.sync-ready')
 /** The held program, which the Electron boot awaits before it calls the app ready. */
 const HELD = Symbol.for('orivon.shim.sync-held')
 const NAMES = Symbol.for('orivon.shim.sync-names')
+/** The wait for the spare thread of a program that waits on its threads (worker/spare-slot.ts). */
+const SPARE = Symbol.for('orivon.shim.spare-ready')
 
 type Listening = Pick<EventTarget, 'addEventListener' | 'removeEventListener'>
 interface Realm {
@@ -34,11 +36,15 @@ function marked (): boolean {
   }
 }
 
-/** The wait, or undefined where the program runs at once: a Worker, no large file yet, or no helper in the bundle. */
-function waiting (need: Need): Promise<unknown> | undefined {
-  realm[NAMES] = true
-  if (realm.document === undefined || (need === 'large' && !marked())) return undefined
-  return (realm[SLOT] as (() => Promise<unknown>) | undefined)?.()
+/** The wait, or undefined where the program runs at once: a Worker, no large file yet, or nothing in the bundle to wait for. */
+function waiting (need: Need, spare: boolean): Promise<unknown> | undefined {
+  if (need !== 'none') realm[NAMES] = true
+  if (realm.document === undefined) return undefined
+  const slot = (name: symbol): Promise<unknown> | undefined => (realm[name] as (() => Promise<unknown> | undefined) | undefined)?.()
+  const helper = need === 'none' || (need === 'large' && !marked()) ? undefined : slot(SLOT)
+  const thread = spare ? slot(SPARE) : undefined
+  if (helper === undefined || thread === undefined) return helper ?? thread
+  return Promise.all([helper, thread])
 }
 
 /**
@@ -84,16 +90,16 @@ function watchLate (): () => () => void {
 }
 
 /** For an ES module entry: what to call once the program has run, or a promise of it where the program waits. */
-export function begin (need: Need): (() => void) | Promise<() => void> {
-  const wait = waiting(need)
+export function begin (need: Need, spare = false): (() => void) | Promise<() => void> {
+  const wait = waiting(need, spare)
   if (wait === undefined) return () => {}
   const start = watchLate()
   return wait.then(start)
 }
 
 /** For a classic script, which cannot await: runs `run` now, or once the helper can be asked. */
-export function hold (run: () => unknown, need: Need): unknown {
-  const wait = waiting(need)
+export function hold (run: () => unknown, need: Need, spare = false): unknown {
+  const wait = waiting(need, spare)
   if (wait === undefined) return run()
   const start = watchLate()
   const held = wait.then(() => {

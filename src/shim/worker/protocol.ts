@@ -3,6 +3,7 @@
 // MessagePort that carries the Worker's orivon.* calls to the page
 // (orivon-server.ts, orivon-client.ts).
 
+import type { PageMail } from './page-wait.js'
 import type { PortMail } from './node-port.js'
 import type { ThreadIdBlock } from './thread-hub.js'
 
@@ -64,6 +65,8 @@ export interface ThreadStart {
   /** The shared-memory pipe descriptor 0 reads (stdin-pipe.ts), in a cross-origin isolated app; without one, input comes as messages. */
   readonly stdinPipe?: SharedArrayBuffer
   readonly orivon: MessagePort
+  /** Memory beside `orivon` for a thread of a page that may wait on it (page-wait.ts). */
+  readonly orivonMail?: PageMail
   /** Whether the matching `Worker` option was set: false routes that stream to the parent's own instead of piping it. */
   readonly stdin: boolean
   readonly stdout: boolean
