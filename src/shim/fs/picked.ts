@@ -271,3 +271,9 @@ export function pickedPresenceSync (path: PathLike): PickedPresence | undefined 
   if (entry.kind === 'file') return relative === entry.name ? 'present' : 'absent'
   return 'unknown'
 }
+
+/** `existsSync` of a picked path: true only for what `pickedPresenceSync` knows is there, so anything it cannot tell reads as missing. */
+export function pickedExistsSync (path: PathLike): boolean | undefined {
+  const presence = pickedPresenceSync(path)
+  return presence === undefined ? undefined : presence === 'present'
+}

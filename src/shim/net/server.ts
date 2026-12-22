@@ -353,7 +353,7 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
     Object.assign(socket, { server: this, _server: this })
     this.connections.add(socket)
     listener?.track(socket)
-    const gone = (): void => {
+    const left = (): void => {
       if (!this.connections.delete(socket)) return
       const released = listener?.untrack(socket)
       if (released !== undefined) this.released = released
