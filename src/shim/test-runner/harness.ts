@@ -158,7 +158,10 @@ export function createProcessEventHandler (eventName: string, rootTest: Test, or
       throw err
     }
 
-    let test: Test | undefined = testResources.get(executionAsyncId())
+    // With the context carrier in the build, the error is looked up in the context it came from.
+    const carrier = (globalThis as { $oc$?: { inFailureFrame?: <R>(reason: unknown, fn: () => R) => R } }).$oc$
+    let test: Test | undefined = testResources.get(executionAsyncId()) ??
+      carrier?.inFailureFrame?.(err, () => testResources.get(executionAsyncId()))
     if (test === undefined) {
       const ended = origin.ended()
       if (ended !== undefined) {

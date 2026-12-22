@@ -78,8 +78,9 @@ export function installGlobals (
   // Where an error goes that nothing of the program took: the host's reporter, else the page's own reportError.
   function reportToPage (error: unknown, origin: GlobalsErrorOrigin): void {
     if (options.reportError !== undefined) { options.reportError(error, origin); return }
-    if (typeof target.reportError === 'function') target.reportError(error)
-    else setTimeout(() => { throw error })
+    if (typeof target.reportError !== 'function') { setTimeout(() => { throw error }); return }
+    reporting = true
+    try { target.reportError(error) } finally { reporting = false }
   }
 
   // NODE'S TICK QUEUE. Node runs a tick after every promise reaction already chained and before any other event, so
@@ -590,7 +591,7 @@ export function installGlobals (
     if (existing === undefined) {
       events[event] = entry
       process._eventsCount += 1
-      return process
+      return followListeners()
     }
     let list: ProcessListener[] & { warned?: boolean }
     if (typeof existing === 'function') {
@@ -608,34 +609,34 @@ export function installGlobals (
         name: 'MaxListenersExceededWarning', emitter: process, type: event, count: list.length
       }))
     }
-    return process
+    return followListeners()
   }
 
   function remove (event: ProcessEventName, listener: ProcessListener): ShimProcess {
     checkListener(listener)
     const events = process._events
     const list = events[event]
-    if (list === undefined) return process
+    if (list === undefined) return followListeners()
     const wrapped = (entry: ProcessListener): ProcessListener | undefined => entry === listener || (entry as { listener?: ProcessListener }).listener === listener ? entry : undefined
     if (typeof list === 'function') {
-      if (wrapped(list) === undefined) return process
+      if (wrapped(list) === undefined) return followListeners()
       process._eventsCount -= 1
       if (process._eventsCount === 0) process._events = Object.create(null) as ProcessListeners
       else {
         delete events[event]
         if (events.removeListener !== undefined) emit('removeListener', event, (list as { listener?: ProcessListener }).listener ?? listener)
       }
-      return process
+      return followListeners()
     }
     let position = -1
     for (let at = list.length - 1; at >= 0; at--) {
       if (wrapped(list[at] as ProcessListener) !== undefined) { position = at; break }
     }
-    if (position < 0) return process
+    if (position < 0) return followListeners()
     list.splice(position, 1)
     if (list.length === 1) events[event] = list[0]
     if (events.removeListener !== undefined) emit('removeListener', event, listener)
-    return process
+    return followListeners()
   }
 
   // Node tells a call with no argument (every event) from one with `undefined` (the event of that name).
@@ -651,7 +652,7 @@ export function installGlobals (
         if (process._eventsCount === 0) process._events = Object.create(null) as ProcessListeners
         else delete events[event as ProcessEventName]
       }
-      return process
+      return followListeners()
     }
     if (all) {
       for (const key of Reflect.ownKeys(events)) {
@@ -660,14 +661,89 @@ export function installGlobals (
       removeAll('removeListener')
       process._events = Object.create(null) as ProcessListeners
       process._eventsCount = 0
-      return process
+      return followListeners()
     }
     const listeners = events[event as ProcessEventName]
     if (typeof listeners === 'function') process.removeListener(event as ProcessEventName, listeners)
     else if (listeners !== undefined) {
       for (let at = listeners.length - 1; at >= 0; at--) process.removeListener(event as ProcessEventName, listeners[at] as ProcessListener)
     }
+    return followListeners()
+  }
+
+  // THE PAGE'S OWN ERRORS. What the page's error handling hears (a throw of a timer or a DOM listener, a rejected
+  // promise nobody handled) reaches the program's process as Node's uncaught errors do, and so does a tab that closes,
+  // as the hangup of a terminal. Listened for only while the program listens, so a page nobody asked is untouched. A
+  // forked child and a thread end themselves and route these in worker/runtime-fork.ts.
+  const UNCAUGHT_EVENTS = ['uncaughtException', 'uncaughtExceptionMonitor', 'unhandledRejection', 'rejectionHandled']
+  const pageListeners = new Set<string>()
+  // True while reportToPage hands the page an error the program's listeners have already had.
+  let reporting = false
+
+  /** The context carrier (async-context/carrier.ts), where the bundle holds one. */
+  function carrying (): { readonly failures?: unknown, inFailureFrame: (reason: unknown, fn: () => void) => void } | undefined {
+    return (globalThis as { $oc$?: ReturnType<typeof carrying> }).$oc$
+  }
+
+  function listenWhile (wanted: boolean, type: string, listener: (event: never) => void): void {
+    if (wanted === pageListeners.has(type) || typeof target.addEventListener !== 'function') return
+    if (wanted) { pageListeners.add(type); target.addEventListener(type, listener) } else { pageListeners.delete(type); target.removeEventListener?.(type, listener) }
+  }
+
+  function followListeners (): ShimProcess {
+    if (host.end === undefined) {
+      const wanted = captureCallback !== null || carrying()?.failures !== undefined || UNCAUGHT_EVENTS.some((name) => listenerCountOf(name) > 0)
+      listenWhile(wanted, 'error', onPageError)
+      listenWhile(wanted, 'unhandledrejection', onPageRejection)
+      listenWhile(wanted, 'rejectionhandled', onPageRejectionHandled)
+      listenWhile(listenerCountOf('SIGHUP') > 0, 'pagehide', onPageHide)
+    }
     return process
+  }
+
+  function onPageError (event: { error?: unknown, message?: unknown, preventDefault: () => void }): void {
+    // A resource that failed to load is no ErrorEvent; a script of another origin's tells nothing of what it threw.
+    if (reporting || !('error' in event) || (event.error === null && event.message === 'Script error.')) return
+    if (fatalException(event.error, false)) event.preventDefault()
+  }
+
+  // Node's default mode: a rejection with no 'unhandledRejection' listener is an uncaught exception. Both are heard in
+  // the context the promise failed in, which the page's event does not name.
+  function onPageRejection (event: { reason: unknown, promise: unknown, preventDefault: () => void }): void {
+    const carrier = carrying()
+    if (carrier === undefined) rejected(event)
+    else carrier.inFailureFrame(event.reason, () => { rejected(event) })
+  }
+
+  function rejected (event: { reason: unknown, promise: unknown, preventDefault: () => void }): void {
+    if (listenerCountOf('unhandledRejection') > 0) {
+      event.preventDefault()
+      emit('unhandledRejection', event.reason, event.promise)
+    } else if (fatalException(event.reason instanceof Error ? event.reason : unhandledRejectionError(event.reason), true)) {
+      event.preventDefault()
+    }
+  }
+
+  function unhandledRejectionError (reason: unknown): Error {
+    const shown = typeof reason === 'object' && reason !== null ? `#<${reason.constructor?.name ?? 'Object'}>` : String(reason)
+    const error = new Error('This error originated either by throwing inside of an async function without a catch block, or by rejecting a ' +
+      `promise which was not handled with .catch(). The promise rejected with the reason "${shown}".`)
+    error.name = 'UnhandledPromiseRejection'
+    return Object.assign(error, { code: 'ERR_UNHANDLED_REJECTION' })
+  }
+
+  function onPageRejectionHandled (event: { promise: unknown }): void {
+    emit('rejectionHandled', event.promise)
+  }
+
+  // A page kept for the back button has not ended. A listener that calls `process.exit` gets 'exit' from it, as in Node.
+  function onPageHide (event: { persisted?: boolean }): void {
+    if (event.persisted === true) return
+    try {
+      emit('SIGHUP', 'SIGHUP', 1)
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code !== 'ERR_ORIVON_PROCESS_EXIT') report(error, 'nextTick')
+    }
   }
 
   function emit (event: ProcessEventName, ...args: unknown[]): boolean {
@@ -772,7 +848,8 @@ export function installGlobals (
     return Number(value) | 0
   }
 
-  // Node's `_kill`: a negative errno, or 0. The page's own pid is 1 (a process group, pid 0, is the page too). The system
+  // Node's `_kill`: a negative errno, or 0. A process group, pid 0, is the realm's own process too, and pid 1 is another
+  // user's (EPERM). The system
   // looks the process up before it looks at the signal, so a pid nothing has is ESRCH whatever the signal is, and a signal
   // outside 0..64 is EINVAL only for a process that exists.
   function sendSignal (pid: unknown, signal: unknown): number {
@@ -780,7 +857,7 @@ export function installGlobals (
     const number = toInt32(signal)
     const invalid = number < 0 || number > 64
     const name = number === 0 ? 0 : SIGNAL_NAMES[number] ?? `SIG${number}`
-    if (target === 1 || target === 0) {
+    if (target === process.pid || target === 0) {
       if (invalid) return -22
       if (name === 0) return 0
       if (name !== 'SIGKILL' && name !== 'SIGSTOP' && listenerCountOf(name) > 0) {
@@ -791,6 +868,7 @@ export function installGlobals (
       return 0
     }
     if (target < 0) return -3
+    if (target === 1) return invalid ? -22 : -1
     const children = (globalThis as unknown as Record<symbol, PidSlot | undefined>)[Symbol.for('orivon.process.pids')]
     if (children?.signalChild(target, 0) !== true) return -3
     if (invalid) return -22
@@ -1383,10 +1461,11 @@ export function installGlobals (
   let captureCallback: ((error: unknown) => void) | null = null
 
   function setUncaughtExceptionCaptureCallback (callback: unknown): void {
-    if (callback === null) { captureCallback = null; return }
+    if (callback === null) { captureCallback = null; followListeners(); return }
     if (typeof callback !== 'function') throw invalidArgType('fn', 'of type function or null', callback)
     if (captureCallback !== null) throw nodeError(Error, 'ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET', '`process.setupUncaughtExceptionCapture()` was called while a capture callback was already active')
     captureCallback = callback as (error: unknown) => void
+    followListeners()
   }
 
   function hasUncaughtExceptionCaptureCallback (): boolean {
@@ -2013,13 +2092,18 @@ export function installGlobals (
     // '[object process]' in Node, which is how detect-node-style checks tell it apart.
     [Symbol.toStringTag]: 'process',
     platform: node.platform,
-    env: { HOME: root, USERPROFILE: root, APPDATA: root, TMPDIR: tmpdir, TMP: tmpdir, TEMP: tmpdir },
+    // What a program reads without looking: a Linux login's variables, with the user os.userInfo() describes.
+    env: {
+      HOME: root, USERPROFILE: root, APPDATA: root, TMPDIR: tmpdir, TMP: tmpdir, TEMP: tmpdir,
+      PATH: '/usr/local/bin:/usr/bin:/bin', USER: 'user', LOGNAME: 'user', SHELL: '/bin/sh', LANG: 'C.UTF-8', PWD: root
+    },
     version: `v${node.node}`,
     argv: [],
     execArgv: [],
     execPath: '',
-    pid: 1,
-    ppid: 0,
+    // At random in Linux's range, so two tabs naming a temporary file by their pid choose two names.
+    pid: 1000 + Math.floor(Math.random() * 4_000_000),
+    ppid: 1,
     title: 'node',
     arch: node.arch,
     nextTick,
