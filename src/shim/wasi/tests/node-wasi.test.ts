@@ -2,7 +2,7 @@
 // runs on the running Node's own `node:wasi` and on the shim's, and the two outcomes must be equal; without them the
 // program suspends on its file calls and start() is a promise.
 
-import { closeSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -256,14 +256,18 @@ function direct (Side: Ctor, preopen: string): { call: (name: string, ...args: u
 }
 
 // Node's test/wasi fixtures readdir, create_symlink, link, stat and poll, as calls on the imports. They need the preview1
-// host's `listsItself` option, symbolic and hard links, file times and the hang-up flag of poll_oneoff.
+// host's `listsItself` option, symbolic links, file times and the hang-up flag of poll_oneoff. link.c needs a hard link, which no site's files have.
 describe('with synchronous files, what the preview1 host answers', () => {
   beforeEach(withSynchronousFiles)
 
   async function beside (run: (side: ReturnType<typeof direct>) => unknown): Promise<void> {
-    for (const root of [scratch, disk.root]) writeFileSync(join(root, 'input.txt'), 'hello')
+    // A folder below the root, since the root of a site's files cannot be listed.
+    for (const root of [scratch, disk.root]) {
+      mkdirSync(join(root, 'd'))
+      writeFileSync(join(root, 'd', 'input.txt'), 'hello')
+    }
     const shim = (await import('../node-wasi.js')).WASI as unknown as Ctor
-    expect(run(direct(shim, '/orivon/app'))).toEqual(run(direct(NODE, scratch)))
+    expect(run(direct(shim, '/orivon/app/d'))).toEqual(run(direct(NODE, join(scratch, 'd'))))
   }
 
   /** Opens `name` under fd 3 to read and write, and answers the errno and what it holds. */
@@ -293,9 +297,12 @@ describe('with synchronous files, what the preview1 host answers', () => {
     await beside((side) => [side.call('path_symlink', 100, side.put(100, 'input.txt'), 3, 200, side.put(200, 'soft')), contents(side, 'soft')])
   })
 
-  // Waits for the host of the WASIX run: path_link.
-  it.skip('makes a hard link', async () => {
-    await beside((side) => [side.call('path_link', 3, 0, 100, side.put(100, 'input.txt'), 3, 200, side.put(200, 'hard')), contents(side, 'hard')])
+  // Waits for the host of the WASIX run: path_link, which refuses with EPERM, as a volume with no hard links does.
+  it.skip('refuses a hard link with EPERM', async () => {
+    const shim = (await import('../node-wasi.js')).WASI as unknown as Ctor
+    writeFileSync(join(disk.root, 'input.txt'), 'hello')
+    const { call, put } = direct(shim, '/orivon/app')
+    expect(call('path_link', 3, 0, 100, put(100, 'input.txt'), 3, 200, put(200, 'hard'))).toBe(63)
   })
 
   // Waits for the host of the WASIX run: fd_filestat_set_times.
