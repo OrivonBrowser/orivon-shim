@@ -25,6 +25,7 @@ import { mapDeep, unwrapPortsDeep } from '../worker/deep-ports.js'
 import { carrySignals } from '../worker/signal-transfer.js'
 import { FORK_LIVENESS_SYMBOL } from '../worker/symbols.js'
 import { snapshotEnvironmentData } from '../worker/environment-data.js'
+import { ThreadEnd } from '../worker/thread-end.js'
 import { threadHub, type ThreadAllocation } from '../worker/thread-hub.js'
 import type { HostStart } from '../worker/host-protocol.js'
 import { ChildProcess } from './child.js'
@@ -228,21 +229,30 @@ export class Worker extends EventEmitter {
       this.emit('online')
     })
     child.on('error', (error: unknown) => { this.emit('error', error) })
-    child.on('crash', (error: unknown) => { this.emit('error', error) })
     const control = new MessageChannel()
     hub.register(this.#threadId, control.port1)
     this.#releaseFromHub = hub.adopt(() => { void this.terminate() })
     // 'close' always fires, unlike 'exit': a start that never gets going (`fail()`, or the
     // host-routed 'failed' path) skips 'exit' entirely, and used to leave this thread's own ref on
     // its outer fork forever, which kept that fork from ever exiting on its own.
+    // The thread's uncaught error follows its last message and comes before 'exit', as Node's does.
+    let crashed: { error: unknown } | undefined
+    child.on('crash', (error: unknown) => { crashed = { error } })
+    child.on('endmarked', () => { end.announced = true })
     child.once('close', () => {
-      this.#exitCode = exitCodeOf(child)
-      this.#exited = true
-      this.#releaseOuterRef()
-      this.#releaseFromHub()
-      if (this.#listed !== undefined) processResources()?.remove(this.#listed)
-      hub.unregister(this.#threadId)
-      this.emit('exit', this.#exitCode)
+      end.wait(() => {
+        this.#exitCode = exitCodeOf(child)
+        this.#exited = true
+        this.#releaseOuterRef()
+        this.#releaseFromHub()
+        if (this.#listed !== undefined) processResources()?.remove(this.#listed)
+        hub.unregister(this.#threadId)
+        try {
+          if (crashed !== undefined) this.emit('error', crashed.error)
+        } finally {
+          this.emit('exit', this.#exitCode)
+        }
+      })
     })
 
     this.stdin = options.stdin === true ? child.stdin : null
@@ -257,7 +267,8 @@ export class Worker extends EventEmitter {
 
     const portChannel = new MessageChannel()
     this.#port = wrapPort(portChannel.port1)
-    this.#port.on('message', (value: unknown) => { this.emit('message', value) })
+    const end = new ThreadEnd(this.#port, (value) => { this.emit('message', value) })
+    this.#port.on('message', (value: unknown) => { end.receive(value) })
     this.#port.on('messageerror', (value: unknown) => { this.emit('messageerror', value) })
     // What `process.getActiveResourcesInfo()` and `_getActiveHandles()` list for a Worker in Node is its public port, held only while the
     // Worker is ref'd, running and has a 'message' listener; this handle answers that, and ref and unref go to the Worker as the port's do.
@@ -285,6 +296,7 @@ export class Worker extends EventEmitter {
       resourceLimits: settledResourceLimits(options.resourceLimits),
       environmentData,
       parentPort: portChannel.port2,
+      endMark: end.token,
       stdin: options.stdin === true,
       stdout: options.stdout === true,
       stderr: options.stderr === true,
