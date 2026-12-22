@@ -191,7 +191,7 @@
         {
           "level": "different",
           "members": ["symlink", "symlinkSync"],
-          "note": "The shim keeps a link itself, as an empty file and an entry file of its own in `.orivon-shim-links/` at the site's root, so only the shim's own `fs` sees it: a WASI program, a child process and the disk see an empty file. A link that leads outside the site's files fails `EACCES` when it is followed, one that leads to a picked path is refused when followed, and none can be made under `/orivon/picked` (`EPERM`). `type` is accepted and changes nothing. A link another Worker, page or tab makes is known at once, and a read, listing or `stat` that could not be answered without it looks again. `symlinkSync` works on the page, and in a Worker it needs `crossOriginIsolated`.",
+          "note": "The shim keeps a link itself, as an empty file and an entry file of its own in `.orivon-shim-links/` at the site's root, so the app's threads, children and WebAssembly programs see it, and the disk holds an empty file. A link that leads outside the site's files fails `EACCES` when it is followed, one that leads to a picked path is refused when followed, and none can be made under `/orivon/picked` (`EPERM`). `type` is accepted and changes nothing. A link another Worker, page or tab makes is known at once, and a read, listing or `stat` that could not be answered without it looks again. `symlinkSync` works on the page, and in a Worker it needs `crossOriginIsolated`.",
           "report": "links exist only for this site's own fs calls",
           "absent": false
         },
@@ -471,7 +471,7 @@
         {
           "level": "different",
           "members": ["symlink"],
-          "note": "The shim keeps a link itself, as an empty file and an entry file of its own in `.orivon-shim-links/` at the site's root, so only the shim's own `fs` sees it: a WASI program, a child process and the disk see an empty file. A link that leads outside the site's files fails `EACCES` when it is followed, one that leads to a picked path is refused when followed, and none can be made under `/orivon/picked` (`EPERM`). `type` is accepted and changes nothing. A link another Worker, page or tab makes is known at once, and a read, listing or `stat` that could not be answered without it looks again.",
+          "note": "The shim keeps a link itself, as an empty file and an entry file of its own in `.orivon-shim-links/` at the site's root, so the app's threads, children and WebAssembly programs see it, and the disk holds an empty file. A link that leads outside the site's files fails `EACCES` when it is followed, one that leads to a picked path is refused when followed, and none can be made under `/orivon/picked` (`EPERM`). `type` is accepted and changes nothing. A link another Worker, page or tab makes is known at once, and a read, listing or `stat` that could not be answered without it looks again.",
           "report": "links exist only for this site's own fs calls",
           "absent": false
         },
@@ -3344,8 +3344,8 @@
         {
           "level": "different",
           "members": ["WASI"],
-          "note": "Runs preview1 and unstable programs: on a page, and in a Worker of a cross-origin isolated site, `start()` returns the exit number and `initialize()` has run `_initialize` when it returns. In any other Worker both return promises, so declare `crossOriginIsolated`. `preopens` name paths in the site's own files, and a program cannot list their root. It cannot make links, set file times or use sockets: a hard link's name made with `fs` leads it to the file, and a symbolic link is an empty file to it. The default `stdin` of a forked child of a cross-origin isolated site waits for input, as Node's does; without shared memory it reads what has already arrived, then fails with `EAGAIN` until the parent ends it. No `ExperimentalWarning` is printed.",
-          "report": "no links, file times or sockets in a WASI program",
+          "note": "Runs preview1 and unstable programs: on a page, and in a Worker of a cross-origin isolated site, `start()` returns the exit number and `initialize()` has run `_initialize` when it returns. In any other Worker both return promises, so declare `crossOriginIsolated`. `preopens` name paths in the site's own files, and a program sees the links, the file times and the list of the root that `fs` keeps. It has no sockets. The default `stdin` of a forked child of a cross-origin isolated site waits for input, as Node's does; without shared memory it reads what has already arrived, then fails with `EAGAIN` until the parent ends it. No `ExperimentalWarning` is printed.",
+          "report": "start() is a promise in a Worker without isolation",
           "absent": false
         }
       ]
