@@ -126,6 +126,16 @@ only through a shell, and a `fork` `execPath` that does not name Node. Of these,
 start (`'error'`, then `'close'`, and the callback first). A `uid` or `gid` other than the program's own throws Node's `EPERM`
 at the call.
 
+## A handle sent with a message
+
+`send(message, handle)` keeps the handle where it is, since a page has none to give away, and makes a `net.Socket`,
+`net.Server` or `dgram.Socket` of the same kind on the other side, over a `BroadcastChannel` with a random name
+(`send-handle.ts` for the protocol, which is Node's `NODE_HANDLE` and its acknowledgement; `passed-*.ts` for each kind). A
+socket sent without `keepOpen` is detached from the sender, as Node's is. A shared server or datagram socket takes turns
+between those that listen, and stays open while any of them does, the sender's `close()` included. A write on a received
+socket ends once the sender's side has passed the bytes on, so a message sent after it finds them written. The classes are
+found by registered symbols (`../net/passable.ts`): a child holds a copy of `net` beside its runtime's.
+
 ## `node` as a program
 
 `spawn` of `process.execPath`, `node`, `node.exe` or `/usr/bin/env node` (`node-program.ts`) runs JavaScript in a forked
