@@ -89,7 +89,7 @@ function left (name: string): void {
 describe('a large file written and read in the first turn', () => {
   it.each<[string, (fs: Fs) => unknown]>([
     ['readFileSync', (fs) => { fs.writeFileSync('a', bytes(SIZE)); return digest(fs.readFileSync('a')) }],
-    ['statSync', (fs) => { fs.writeFileSync('a', bytes(SIZE)); return fs.statSync('a').size }],
+    ['statSync', (fs) => { fs.writeFileSync('a', bytes(SIZE)); return fs.statSync('a')?.size }],
     ['openSync and readSync', (fs) => {
       fs.writeFileSync('a', bytes(SIZE))
       const fd = fs.openSync('a', 'r')
