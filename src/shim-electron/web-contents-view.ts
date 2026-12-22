@@ -90,6 +90,8 @@ interface ViewState {
   visible: boolean
   background: string | undefined
   radius: number
+  /** What an `ImageView` draws. */
+  image: ViewImage | undefined
   /** The window whose content view this is. */
   window: BrowserWindowLike | undefined
   /** The frame of a `WebContentsView`'s page, once its first load made one. */
@@ -100,6 +102,11 @@ interface ViewState {
 
 // Under a symbol, as `web-contents.ts` keeps its state: a member called through a Proxy still finds it.
 const VIEW = Symbol('orivon.electron.view')
+/** The key of the method by which `ImageView` gives a view the picture it draws. */
+export const PAINT_IMAGE = Symbol('orivon.electron.view.image')
+
+/** A picture as a view draws it: its pixels as a data URL, and its size in points. */
+export interface ViewImage { readonly url: string, readonly width: number, readonly height: number }
 /** The options key by which a window's content view is made over the window's own `webContents`. */
 const OWN = Symbol('orivon.electron.contentView')
 
@@ -124,6 +131,7 @@ export interface ViewLike extends EventEmitter {
   getVisible (): boolean
   setBackgroundColor (color: string): void
   setBorderRadius (radius: number): void
+  [PAINT_IMAGE] (image: ViewImage | undefined): void
 }
 
 export interface Views {
@@ -158,6 +166,14 @@ export function createViews (deps: ViewDeps): Views {
       painters.set(view, element)
     }
     return element
+  }
+
+  /** `views::ImageView`'s fit: the picture at its own size in the middle of the view, cut off at its edges. */
+  const drawImage = (element: HTMLElement, image: ViewImage): void => {
+    for (const [property, value] of [
+      ['background-image', `url("${image.url}")`], ['background-position', 'center'], ['background-repeat', 'no-repeat'],
+      ['background-size', `${String(image.width)}px ${String(image.height)}px`]
+    ] as const) element.style.setProperty(property, value, 'important')
   }
 
   /** Places every view's frame: where it is in a window's content view, shown and stacked, or hidden at its own bounds. */
@@ -199,10 +215,14 @@ export function createViews (deps: ViewDeps): Views {
     }
     for (const view of coloured) {
       const place = places.get(view)
-      const element = place?.shown === true && view[VIEW].background !== undefined && view[VIEW].frame === undefined ? painter(view) : painters.get(view)
+      const { background, image, frame } = view[VIEW]
+      const paints = place?.shown === true && frame === undefined && (background !== undefined || image !== undefined)
+      const element = paints ? painter(view) : painters.get(view)
       if (element === undefined) continue
-      if (place?.shown === true && view[VIEW].frame === undefined) placeFrame(element, { ...place, inert: false })
-      else {
+      if (place !== undefined && paints) {
+        placeFrame(element, { ...place, inert: false })
+        if (image !== undefined) drawImage(element, image)
+      } else {
         element.remove()
         painters.delete(view)
       }
@@ -217,7 +237,7 @@ export function createViews (deps: ViewDeps): Views {
 
   class View extends EventEmitter implements ViewLike {
     readonly [VIEW]: ViewState = {
-      parent: undefined, children: [], bounds: { ...EMPTY }, visible: true, background: undefined, radius: 0, window: undefined, frame: undefined, emulated: undefined
+      parent: undefined, children: [], bounds: { ...EMPTY }, visible: true, background: undefined, radius: 0, image: undefined, window: undefined, frame: undefined, emulated: undefined
     }
 
     /** The views added to this one, the lowest first. */
@@ -270,6 +290,12 @@ export function createViews (deps: ViewDeps): Views {
       this[VIEW].background = String(color)
       // The window's own view is its body: the window paints that.
       if (this[VIEW].window === undefined) coloured.add(this)
+      layout()
+    }
+
+    [PAINT_IMAGE] (image: ViewImage | undefined): void {
+      this[VIEW].image = image
+      coloured.add(this)
       layout()
     }
 
