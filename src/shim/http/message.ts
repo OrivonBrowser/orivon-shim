@@ -43,6 +43,7 @@ class HttpIncomingMessage extends adoptable(Readable) {
   declare joinDuplicateHeaders?: boolean | null
   /** Set by the first `_read()`; the server dumps a body nobody consumed once its response is done. */
   _consuming = false
+  _dumped = false
   /** How the server asks for more bytes when the reader wants them; absent, the socket is resumed. */
   _onRead: (() => void) | undefined
 
@@ -109,7 +110,15 @@ class HttpIncomingMessage extends adoptable(Readable) {
 
   /** False once the consumer is behind: the caller pauses the socket until `_read` resumes it. */
   _pushBody (chunk: Uint8Array): boolean {
-    return this.push(chunk)
+    return this._dumped || this.push(chunk)
+  }
+
+  /** Node's: the rest of a body nobody will read is dropped, and told to nobody. */
+  _dump (): void {
+    if (this._dumped) return
+    this._dumped = true
+    this.removeAllListeners('data')
+    this.resume()
   }
 
   _pushEnd (): void {

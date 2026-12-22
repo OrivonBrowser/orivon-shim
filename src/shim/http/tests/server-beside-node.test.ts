@@ -81,19 +81,26 @@ const cases: readonly Case[] = [
   {
     name: 'a body that does not fit its declared length, one that is not allowed, and trailers without chunks throw',
     options: { rejectNonStandardBodyWrites: true },
-    script: GET('/length', 'Connection: close\r\n'),
+    script: [GET('/length'), GET('/trailer'), GET('/none')],
     serve: (server, told) => {
-      server.on('request', (_req: Any, res: Any) => {
-        res.strictContentLength = true
-        res.setHeader('content-length', 5)
-        told.push(code(() => res.write('too long')), code(() => res.end('abc')), code(() => res.getHeader(1)), code(() => res.setHeaders([])))
-        res.strictContentLength = false
-        res.setHeader('trailer', 'x')
-        told.push(code(() => res.writeHead(200)))
-        res.removeHeader('trailer')
-        res.writeHead(204)
-        told.push(code(() => res.write('x')))
-        res.end()
+      server.on('request', (req: Any, res: Any) => {
+        told.push(code(() => res.getHeader(1)), code(() => res.setHeaders([])))
+        if (req.url === '/length') {
+          res.strictContentLength = true
+          res.writeHead(200, { 'content-length': 5 })
+          told.push(code(() => res.write('too long')), code(() => res.end('abc')))
+          res.end('hello')
+        } else if (req.url === '/trailer') {
+          res.setHeader('content-length', 1)
+          res.setHeader('trailer', 'x')
+          told.push(code(() => res.writeHead(200)))
+          res.removeHeader('trailer')
+          res.end('x')
+        } else {
+          res.writeHead(204)
+          told.push(code(() => res.write('x')))
+          res.end()
+        }
       })
     }
   },
@@ -157,7 +164,7 @@ const cases: readonly Case[] = [
   {
     name: 'shouldUpgradeCallback decides which requests are upgraded',
     options: { shouldUpgradeCallback: (req: Any) => req.url === '/yes' },
-    script: GET('/no', 'Connection: Upgrade\r\nUpgrade: ws\r\n') + GET('/yes', 'Connection: Upgrade\r\nUpgrade: ws\r\n'),
+    script: [GET('/no', 'Connection: Upgrade\r\nUpgrade: ws\r\n'), GET('/yes', 'Connection: Upgrade\r\nUpgrade: ws\r\n')],
     serve: (server, told) => {
       server.on('request', (req: Any, res: Any) => { told.push(`request ${String(req.url)}`); res.end('x') })
       server.on('upgrade', (req: Any, socket: Any) => { told.push(`upgrade ${String(req.url)}`); setTimeout(() => socket.end(), 50) })

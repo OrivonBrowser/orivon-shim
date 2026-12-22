@@ -193,6 +193,8 @@ export class HttpConnection {
         this.reading = null
         this.stopTimer('requestTimer')
         req?._pushEnd()
+        // A body that ended while its reader was behind left the socket paused, with the next request behind it.
+        this.resumeUnlessStopped()
       },
       onError: (error) => this.clientError(error),
       isUpgrade: (head) => this.isUpgrade(head),
@@ -278,7 +280,7 @@ export class HttpConnection {
     const at = this.exchanges.indexOf(exchange)
     if (at !== -1) this.exchanges.splice(at, 1)
     gone(exchange.message)
-    if (!req._consuming) req.resume()
+    if (!req._consuming) req._dump()
     res.detachSocket()
     if (res._last) { this.destroySoon(); return }
     const next = this.waiting.shift()

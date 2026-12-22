@@ -6,7 +6,7 @@
 // close() is the net.Server's (net/server.ts): it stops accepting and 'close' comes once the last connection has
 // ended. Idle connections are closed straight away, and a request still in flight is answered and then closed.
 
-import { invalidArgType, outOfRangeError } from '../arg-errors.js'
+import { invalidArgType, invalidOption, outOfRangeError } from '../arg-errors.js'
 import { Server as NetServer, kSecureAccept, kListenKind, kRejection, type NetListenFn, type SecureAcceptFn } from '../net/server.js'
 import { getOrivon } from '../orivon-global.js'
 import { HttpConnection, type HttpServerHost } from './server-connection.js'
@@ -112,12 +112,12 @@ class HttpServer extends NetServer implements HttpServerHost {
     this.connectionsCheckingInterval = wholeNumber(options.connectionsCheckingInterval, 'connectionsCheckingInterval') ?? 30000
     this.rejectNonStandardBodyWrites = options.rejectNonStandardBodyWrites === true
     const { shouldUpgradeCallback } = options
-    if (shouldUpgradeCallback !== undefined && typeof shouldUpgradeCallback !== 'function') throw invalidArgType('options.shouldUpgradeCallback', 'of type function', shouldUpgradeCallback)
+    if (shouldUpgradeCallback !== undefined && typeof shouldUpgradeCallback !== 'function') throw invalidOption('shouldUpgradeCallback', 'of type function', shouldUpgradeCallback)
     this.shouldUpgradeCallback = shouldUpgradeCallback ?? function (this: HttpServer) { return this.listenerCount('upgrade') > 0 }
     this.requireHostHeader = options.requireHostHeader ?? true
     this.maxHeaderSize = options.maxHeaderSize ?? MAX_HEADER_SIZE
     this.joinDuplicateHeaders = options.joinDuplicateHeaders === true
-    if (options.insecureHTTPParser !== undefined && typeof options.insecureHTTPParser !== 'boolean') throw invalidArgType('options.insecureHTTPParser', 'of type boolean', options.insecureHTTPParser)
+    if (options.insecureHTTPParser !== undefined && typeof options.insecureHTTPParser !== 'boolean') throw invalidOption('insecureHTTPParser', 'of type boolean', options.insecureHTTPParser)
     this.insecureHTTPParser = options.insecureHTTPParser
     this.requestClasses = { IncomingMessage: options.IncomingMessage ?? IncomingMessage, ServerResponse: options.ServerResponse ?? ServerResponse }
     this[kUniqueHeaders] = parseUniqueHeadersOption(options.uniqueHeaders)
