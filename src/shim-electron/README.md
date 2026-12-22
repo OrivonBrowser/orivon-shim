@@ -10,6 +10,10 @@ module; the boot a built Electron app's pages start with (`boot.ts`); and the id
 builds can be imported and passed around, and refuses as `'unimplemented'` when it is used (`runtime.ts`). Beside
 them it has `getOrivon` ([`get-orivon.ts`](get-orivon.ts)), the page's `window.orivon`, and `ElectronShimError`.
 
+`extensions/` is `session.extensions`: the Chrome extensions of the app's own files, whose content scripts run in the app's pages,
+whose background runs in a hidden frame and whose pages are written into a frame. The app's extensions only: the browser's own are
+the person's.
+
 It is the second of the matrix's adapter families, a sibling of [`src/shim/`](../shim/README.md)
 (the Node stdlib family), not part of it. `src/shim/` imports a few files of this folder directly, and the reverse
 must not happen:
