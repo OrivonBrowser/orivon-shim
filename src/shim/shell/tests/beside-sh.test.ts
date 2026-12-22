@@ -27,7 +27,25 @@ const LINES: readonly string[] = [
   'gzip -c /dev/null | gunzip | wc -c', 'echo hi | gzip | gunzip', 'echo tarred > t; tar -cf a.tar t; rm t; tar -xf a.tar; cat t', 'command -v ls >/dev/null && echo found',
   'command -v nosuch || echo absent', 'nosuch; echo $?', 'nosuch a b', 'echo x > /dev/null; echo $?', 'uname -s', 'echo "unclosed', 'echo )', 'if true; then',
   'cd nowhere 2>/dev/null || echo could-not', 'x=$(false); echo $?', 'echo ~ | wc -l', 'trap "" INT; echo trapped',
-  'trap - INT TERM; echo untrapped', 'printf "a\\n" | { read v; echo "$v"; }', 'echo one | /bin/cat', '/bin/echo by path', 'for do', 'cat <<X | tr a b\naaa\nX'
+  'trap - INT TERM; echo untrapped', 'printf "a\\n" | { read v; echo "$v"; }', 'echo one | /bin/cat', '/bin/echo by path', 'for do', 'cat <<X | tr a b\naaa\nX',
+  // Background jobs.
+  'sleep 0.05 && echo late & echo early; wait', 'echo a > ja & echo b > jb & wait; cat ja jb', 'false & wait $!; echo $?', 'sh -c "exit 5" & p=$!; wait $p; echo $?',
+  'true & wait %1; echo $?', 'wait 999999; echo $?', 'wait; echo $?', 'sleep 5 & p=$!; kill $p; wait $p; echo $?',
+  'sleep 5 & kill -s TERM $!; wait $!; echo $?', 'sleep 5 & kill -9 $!; wait $!; echo $?', 'sleep 5 & kill -0 $! && echo alive; kill $!', 'kill 999999; echo $?',
+  '(sleep 0.05; echo after) & echo before', 'x=1; { echo job $x; } & x=2; wait; echo $x', 'f() { echo "in f $1"; }; f a & wait', 'sleep 0.2 > q & echo done',
+  'for i in 1 2; do (sleep 0.$((i*3)); echo $i) & done; wait; echo end', 'echo from-job & wait; echo from-line', 'true & test -n "$!" && echo has-pid',
+  'sleep 0.1 & jobs; wait; jobs', 'x=$(echo in & wait); echo "[$x]"', 'printf "echo \\$1 \\$#\\nsleep 0.01 & wait\\n" > s.sh; sh s.sh a b', 'sh nothing.sh', 'echo "echo piped" | sh',
+  'f() { g; }; g() { echo deep; }; f & wait', 'set -- a b; echo $1 & wait', 'yes | head -c 6', 'yes | head -n 100000 | wc -l', '{ echo a; echo b; } | cat | head -n 1',
+  // trap.
+  'trap "echo bye" EXIT; echo hi', 'x=1; trap "echo x=\\$x" EXIT; x=2; exit 4', 'trap "echo bye" EXIT; false', 'trap "exit 7" EXIT; echo a', 'set -e; trap "echo failed \\$?" EXIT; false; echo never',
+  'trap "echo got" TERM; kill $$; echo after', 'trap "echo int; exit 3" INT; kill -INT $$; echo never', 'kill $$; echo never', 'trap "echo bye" EXIT; trap - EXIT; echo none',
+  'trap "echo end" 0; trap "" INT; kill -s INT $$; echo still', 'trap "echo bye" BOGUS; echo $?',
+  // Pipelines whose left side does not end.
+  'while true; do echo x; done | head -n 3', 'i=0; while true; do i=$((i+1)); echo $i; done | grep 1 | head -n 4', 'yes | head -1', 'yes go | grep go | head -n 2',
+  'yes | sed s/y/n/ | head -n 2', 'i=0; while [ $i -lt 5 ]; do i=$((i+1)); echo $i; done | sort -r', 'sh -c "echo a; echo b" | tr a-z A-Z', 'sh -c "echo a; echo b" | grep -q a && echo yes',
+  'sh -c "echo a >&2; echo b" 2>&1 | cat', 'sh -c "exit 3" | cat; echo $?', 'echo z | sh -c "cat" | cat',
+  // Statuses sh gives.
+  'cd nowhere; echo $?', 'cd nowhere', 'set -e; cd nowhere; echo never', 'cat < nothing; echo $?', 'echo a |', 'echo a &&', 'echo a a | tr " " "\n" | uniq -c'
 ]
 
 /** Lines whose error words the engine cannot give as `dash` does: these compare what is written out and the status alone. */
@@ -54,7 +72,8 @@ afterEach(async () => {
 })
 
 function files (root: string, at = ''): string[] {
-  return readdirSync(join(root, at)).sort().flatMap((name) => {
+  // The stand-in disk keeps a folder of its own at the root.
+  return readdirSync(join(root, at)).filter((name) => !name.startsWith('.orivon')).sort().flatMap((name) => {
     const path = at === '' ? name : `${at}/${name}`
     return statSync(join(root, path)).isDirectory() ? [`${path}/`, ...files(root, path)] : [`${path}=${readFileSync(join(root, path)).toString('base64')}`]
   })
@@ -67,10 +86,18 @@ function shim (line: string): Promise<{ stdout: string, stderr: string, code: nu
 }
 
 describe('exec beside /bin/sh', () => {
+  it('reads what the caller writes to the child', { timeout: 60_000 }, async () => {
+    const written = await new Promise<string>((done) => {
+      const child = exec('cat | tr a-z A-Z', (_error, stdout) => { done(String(stdout)) })
+      child.stdin?.end('abc\n')
+    })
+    expect(written).toBe('ABC\n')
+  })
+
   it.each(LINES)('%j', { timeout: 60_000 }, async (line) => {
     const node = spawnSync('/bin/sh', ['-c', line], { cwd: join(folder, 'w'), env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8' })
     const ours = await shim(line)
-    const expected = { stdout: node.stdout, stderr: node.stderr, code: node.status }
+    const expected = { stdout: node.stdout, stderr: node.stderr, code: node.status ?? 0 }
     if (OWN_WORDS.has(line)) expect({ ...ours, stderr: '' }).toEqual({ ...expected, stderr: '' })
     else expect(ours, line).toEqual(expected)
     // tar archives carry times, so they are compared by name alone.

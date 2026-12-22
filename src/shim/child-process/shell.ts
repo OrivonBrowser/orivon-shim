@@ -82,4 +82,6 @@ export async function startShell (child: ChildProcess, start: ShellStart, cwd: s
   }
   if (child.stopped) return
   child.attach(shellWorker({ ...start, cwd: directory, env }, startProgram), { dispose: async () => {} })
+  // The shell takes its input as messages: it reads no pipe in shared memory.
+  child.input.useMessages()
 }

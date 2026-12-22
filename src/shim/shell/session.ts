@@ -9,21 +9,27 @@ import { loadEngine, type CommandContext, type Engine, type ShellResult } from '
 import type { Bash, ShellCommand } from './engine.generated.mjs'
 import { shellFiles } from './files.js'
 import { notFound, shellWords } from './messages.js'
-import { DIRECT, PROGRAM, hasSyntaxError, needsInput, prepareScript } from './script.js'
-import { tar, trap, uname } from './tools.js'
+import { Jobs, SIGNALS, trap } from './jobs.js'
+import { pipeline, type Io } from './pipe.js'
+import { BACKGROUND, CANNOT_OPEN, LAST_JOB, PIPELINE, SNAPSHOT, STATUS, endsOpen, rewriteShell, type Job, type Stage, type Tables } from './rewrite.js'
+import { DIRECT, PROGRAM, hasSyntaxError, needsInput, prepareScript, word } from './script.js'
+import { tar, uname } from './tools.js'
+import { shellStart, type ShellStart } from '../child-process/shell.js'
 import type { ProgramStarter, ShellRequest } from './run.js'
 
-export interface ShellHost {
-  write: (stream: 'stdout' | 'stderr', data: Uint8Array) => void
-  /** The whole of the script's standard input, once it has ended. */
-  readInput: () => Promise<Uint8Array>
-  /** The standard input as it arrives, for a program that takes it live. */
-  feedInput: (sink: { write: (data: Uint8Array) => void, end: () => void }) => void
-  signal: AbortSignal
+export interface ShellHost extends Io {
   startProgram: ProgramStarter
 }
 
-const SIGNAL_NUMBERS: Readonly<Record<string, number>> = { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGABRT: 6, SIGKILL: 9, SIGTERM: 15 }
+/** What every shell of one command line shares. */
+interface Line {
+  readonly engine: Engine
+  readonly request: ShellRequest
+  readonly startProgram: ProgramStarter
+}
+
+/** Where a command's output goes as it is written, for one whose output is its shell's own. */
+interface Direct { out: 'stdout' | 'stderr', errors: 'stdout' | 'stderr' | undefined }
 
 const latin1 = (text: string): Uint8Array => Buffer.from(text, 'latin1')
 
@@ -36,27 +42,72 @@ function environment (context: CommandContext): Record<string, string> {
   return Object.fromEntries(Object.entries(context.exportedEnv ?? {}).filter(([name]) => name !== '0' && name !== '?'))
 }
 
-/** One engine, one command line: the state (`cd`, variables) is that line's own, as a new `sh` has. */
+/** One engine, one shell: its state (`cd`, variables, jobs, traps) is its own, as a new `sh` has. */
 class Session {
   #lastBreak = Date.now()
   readonly #bundled: Map<string, ShellCommand>
+  /** The engine's own `sh` and `bash`, which run a script file. */
+  #shells = new Map<string, ShellCommand>()
+  jobs = new Jobs()
+  readonly traps = new Map<string, string>()
+  tables: Tables = { jobs: [], pipes: [] }
+  /** The variables as `exit` left them. */
+  atExit: Record<string, string> | undefined
+  /** Set where a signal the shell sent itself ends it. */
+  ended: number | undefined
+  /** Set where no trap took that signal, so the shell ended of it. */
+  killedBy = false
+  reached: (() => void) | undefined
+  readonly controller = new AbortController()
+  readonly io: Io
 
-  constructor (readonly engine: Engine, readonly bash: Bash, readonly request: ShellRequest, readonly host: ShellHost) {
+  constructor (readonly line: Line, readonly bash: Bash, outer: Io) {
+    outer.signal.addEventListener('abort', () => { this.controller.abort(outer.signal.reason) }, { once: true })
+    if (outer.signal.aborted) this.controller.abort(outer.signal.reason)
+    this.io = { ...outer, signal: this.controller.signal }
     const bundled = bash.commands
     this.#bundled = bundled
     for (const name of ['env', 'printenv']) {
       const own = bundled.get(name) as ShellCommand
       bundled.set(name, { ...own, execute: async (args, context) => await own.execute(args, { ...context, exportedEnv: environment(context) }) })
     }
+    // GNU's count is seven columns wide, which scripts cut by column.
+    const uniq = bundled.get('uniq') as ShellCommand
+    bundled.set('uniq', {
+      ...uniq,
+      execute: async (args, context) => {
+        const result = await uniq.execute(args, context)
+        const counted = args.some((arg) => arg === '--count' || /^-[a-z]*c/.test(arg))
+        return counted ? { ...result, stdout: result.stdout.replace(/^ *(\d+) /gm, (_all, count: string) => `${count.padStart(7)} `) } : result
+      }
+    })
     const add = (name: string, execute: ShellCommand['execute']): void => { bundled.set(name, { name, trusted: true, execute }) }
+    const { engine, request } = line
     add('uname', async (args) => uname(args))
-    add('trap', async (args) => trap(args))
     add('umask', async (args) => ({ stdout: args.length === 0 ? '0022\n' : '', stderr: '', exitCode: 0 }))
     add('ulimit', async (args) => ({ stdout: args.length < 2 ? 'unlimited\n' : '', stderr: '', exitCode: 0 }))
     add('tar', async (args, context) => await tar(engine, args, context))
     add('node', async (args, context) => await this.program('node', args, context))
+    this.#shells = new Map(['sh', 'bash'].map((name) => [name, bundled.get(name) as ShellCommand]))
+    for (const name of ['sh', 'bash']) add(name, async (args, context) => await this.nested(name, args, context))
     add(PROGRAM, async ([name = '', ...args], context) => await this.program(name, args, context))
     add(DIRECT, async (args, context) => await this.direct(args, context))
+    add(BACKGROUND, async ([id = ''], context) => this.background(this.tables.jobs[Number(id)] as Job, context))
+    add(PIPELINE, async ([id = ''], context) => await this.pipeline(this.tables.pipes[Number(id)] as Stage[], context))
+    add(STATUS, async ([status = '0']) => ({ stdout: '', stderr: '', exitCode: Number(status) }))
+    add(CANNOT_OPEN, async ([path = ''], context) => {
+      const found = path === '' || await fsp.stat(resolve(context.cwd, path)).then(() => true, () => false)
+      return found ? { stdout: '', stderr: '', exitCode: 0 } : { stdout: '', stderr: `${request.spelled}: ${String(request.line)}: cannot open ${path}: No such file\n`, exitCode: 2 }
+    })
+    add(SNAPSHOT, async (_args, context) => {
+      this.atExit = Object.fromEntries(context.env)
+      return { stdout: '', stderr: '', exitCode: Number(context.env.get('?') ?? 0) }
+    })
+    add('__orivon_trap', async (args) => trap(this.traps, args, request.spelled, request.line))
+    add('__orivon_reached', async () => { this.reached?.(); return { stdout: '', stderr: '', exitCode: 0 } })
+    add('__orivon_jobs', async () => this.jobs.list())
+    add('__orivon_wait', async (args) => await this.jobs.wait(args, request.spelled, request.line))
+    add('__orivon_kill', async (args, context) => await this.jobs.kill(args, request.spelled, request.line, async (signal) => await this.signalled(signal, context)))
     const session = this
     // A name the shell does not know is one of the app's programs, or nothing. `has` still says which names are the
     // shell's own, which is what `which` and `command -v` answer from.
@@ -82,46 +133,142 @@ class Session {
     await this.breathe()
     const out = flags.includes('e') ? 'stderr' : 'stdout'
     const errors = flags.includes('k') ? undefined : flags.includes('m') || flags.includes('e') ? out : 'stderr'
+    const to = { out, errors } as const
+    if (name === PIPELINE) return await this.pipeline(this.tables.pipes[Number(args[0])] as Stage[], context, to)
+    if (name === 'sh' || name === 'bash') return await this.nested(name, args, context, to)
+    if (name === PROGRAM) return await this.program(args[0] ?? '', args.slice(1), context, to)
     const own = this.#bundled.get(name)
-    if (own === undefined || name === 'node') {
-      const result = await this.program(name, args, context, { out, errors, live: true })
-      return result
-    }
+    if (own === undefined || name === 'node') return await this.program(name, args, context, to)
     const result = await own.execute(args, context)
-    if (result.stdout !== '') this.host.write(out, bytesOf(result))
-    if (errors !== undefined && result.stderr !== '') this.host.write(errors, Buffer.from(this.words(result.stderr)))
-    return { exitCode: result.exitCode, stdout: '', stderr: errors === undefined ? result.stderr : '' }
+    if (result.stdout !== '') this.io.write(out, bytesOf(result))
+    if (errors !== undefined && result.stderr !== '') this.io.write(errors, Buffer.from(this.words(result.stderr)))
+    return { ...result, stdout: '', stderr: errors === undefined ? result.stderr : '' }
+  }
+
+  /** Where a shell inside this one writes and reads, and what hands its output back where it is not written now. */
+  inner (context: CommandContext | undefined, to?: Direct): { io: Io, result: (exitCode: number) => ShellResult } {
+    const collected = { stdout: [] as Uint8Array[], stderr: [] as Uint8Array[] }
+    const fed = context !== undefined && (context.stdinProvided === true || context.stdin !== '') ? latin1(context.stdin) : undefined
+    return {
+      io: {
+        signal: this.io.signal,
+        write: (stream, data) => {
+          const target = to === undefined ? undefined : stream === 'stdout' ? to.out : to.errors
+          if (target === undefined) collected[stream].push(data)
+          else this.io.write(target, data)
+        },
+        readInput: fed === undefined ? this.io.readInput : async () => fed,
+        feedInput: fed === undefined ? this.io.feedInput : (sink) => { sink.write(fed); sink.end() }
+      },
+      result: (exitCode) => ({ stdout: Buffer.concat(collected.stdout).toString('latin1'), stderr: Buffer.concat(collected.stderr).toString(), exitCode, stdoutKind: 'bytes' })
+    }
+  }
+
+  /** `sh` and `bash`, as a command of the line. */
+  async nested (name: string, args: string[], context: CommandContext, to?: Direct): Promise<ShellResult> {
+    let start = shellStart(name, args, undefined) as ShellStart
+    const { io, result } = this.inner(context, to)
+    let script = start.script
+    if (args.length === 0) script = Buffer.from(await io.readInput()).toString()
+    else if (!args.some((arg) => /^-[a-z]*c/.test(arg))) {
+      // A script file is read and run as a line of its own, so its jobs and traps are this shell's kind too.
+      const at = args.findIndex((arg) => !arg.startsWith('-'))
+      const file = at === -1 ? undefined : await fsp.readFile(resolve(context.cwd, args[at] as string)).then((data) => String(data), () => undefined)
+      if (file === undefined) return result(await this.missing(name, args, context, io))
+      const flags = args.slice(0, at).join('').replace(/[^eux]/g, '')
+      const positional = args.slice(at + 1).map((arg) => `'${arg.replace(/'/g, "'\\''")}'`)
+      script = `${flags === '' ? '' : `set -${flags}; `}${positional.length === 0 ? '' : `set -- ${positional.join(' ')}; `}${file.replace(/^#!.*/, '')}`
+      start = { ...start, argv0: args[at] as string }
+    }
+    const line = { ...this.line, request: { ...this.line.request, shell: start.shell, spelled: name } }
+    return result(await interpret(line, io, { script, cwd: context.cwd, env: environment(context), argv0: start.argv0 }))
+  }
+
+  /** A script file that cannot be read: the engine's own shell says so. */
+  async missing (name: string, args: string[], context: CommandContext, io: Io): Promise<number> {
+    const file = args.find((arg) => !arg.startsWith('-'))
+    if (name === 'sh' && file !== undefined) {
+      io.write('stderr', Buffer.from(`${name}: 0: cannot open ${file}: No such file\n`))
+      return 2
+    }
+    const answer = await (this.#shells.get(name) as ShellCommand).execute(args, context)
+    if (answer.stderr !== '') io.write('stderr', Buffer.from(this.words(answer.stderr)))
+    return answer.exitCode
+  }
+
+  background (job: Job, context: CommandContext): ShellResult {
+    const { env, prefix } = inherited(context)
+    const { cwd } = context
+    const started = this.jobs.start(job.holds, this.io.signal, async (signal) => await interpret(this.line, {
+      signal,
+      write: (stream, data) => { if (!signal.aborted) this.io.write(stream, data) },
+      // A job's standard input is `/dev/null`, as `sh` gives it without job control.
+      readInput: async () => new Uint8Array(0),
+      feedInput: (sink) => { sink.end() }
+    }, { script: prefix + job.script, cwd, env, argv0: this.line.request.argv0 }))
+    context.env.set(LAST_JOB, String(started.pid))
+    return { stdout: '', stderr: '', exitCode: 0 }
+  }
+
+  async pipeline (stages: readonly Stage[], context: CommandContext, to?: Direct): Promise<ShellResult> {
+    const { env, prefix } = inherited(context)
+    const { io, result } = this.inner(context, to)
+    const statuses = await pipeline(stages, io, async (script, own, stdin) => await interpret(this.line, own, {
+      script: prefix + script, cwd: context.cwd, env, argv0: this.line.request.argv0, ...(stdin === undefined ? {} : { stdin })
+    }))
+    const fails = (context.env.get('SHELLOPTS') ?? '').split(':').includes('pipefail')
+    return result((fails ? statuses.findLast((status) => status !== 0) : statuses.at(-1)) ?? 0)
+  }
+
+  /** A signal the shell sent itself. */
+  async signalled (signal: string, context: CommandContext): Promise<ShellResult> {
+    const action = this.traps.get(signal)
+    if (action === '') return { stdout: '', stderr: '', exitCode: 0 }
+    if (action === undefined) {
+      this.ended = 128 + (SIGNALS[signal] ?? 15)
+      this.killedBy = true
+      this.controller.abort(`SIG${signal}`)
+      return { stdout: '', stderr: '', exitCode: this.ended }
+    }
+    const { env, prefix } = inherited(context)
+    const { io, result } = this.inner(context)
+    let stayed = false
+    const status = await interpret(this.line, io, { script: `${prefix}${action}`, cwd: context.cwd, env, argv0: this.line.request.argv0, jobs: this.jobs, reached: () => { stayed = true } })
+    if (!stayed) {
+      this.ended = status
+      this.controller.abort(`SIG${signal}`)
+    }
+    return result(0)
   }
 
   words (stderr: string): string {
-    return shellWords(this.request.shell, this.request.spelled, stderr)
+    return shellWords(this.line.request.shell, this.line.request.spelled, stderr)
   }
 
   /** A program of the app, or `node`, through `spawn`; what cannot be found is the shell's 127. */
-  async program (name: string, args: string[], context: CommandContext, direct?: { out: 'stdout' | 'stderr', errors: 'stdout' | 'stderr' | undefined, live: boolean }): Promise<ShellResult> {
-    const child = this.host.startProgram(name, args, { cwd: context.cwd, env: environment(context) })
+  async program (name: string, args: string[], context: CommandContext, direct?: Direct): Promise<ShellResult> {
+    const child = this.line.startProgram(name, args, { cwd: context.cwd, env: environment(context) })
     const collected = { stdout: [] as Buffer[], stderr: [] as Buffer[] }
-    child.stdout?.on('data', (chunk: Buffer) => { if (direct === undefined) collected.stdout.push(chunk); else this.host.write(direct.out, chunk) })
+    child.stdout?.on('data', (chunk: Buffer) => { if (direct === undefined) collected.stdout.push(chunk); else this.io.write(direct.out, chunk) })
     child.stderr?.on('data', (chunk: Buffer) => {
       if (direct?.errors === undefined) collected.stderr.push(chunk)
-      else this.host.write(direct.errors, chunk)
+      else this.io.write(direct.errors, chunk)
     })
     child.stdin?.on('error', () => {})
     if (context.stdinProvided === true || context.stdin !== '') child.stdin?.end(latin1(context.stdin))
-    else if (direct?.live === true) this.host.feedInput({ write: (data) => { child.stdin?.write(data) }, end: () => { child.stdin?.end() } })
+    else if (direct !== undefined) this.io.feedInput({ write: (data) => { child.stdin?.write(data) }, end: () => { child.stdin?.end() } })
     else child.stdin?.end()
-    const stop = (): void => { child.kill('SIGTERM') }
-    context.signal?.addEventListener('abort', stop, { once: true })
-    this.host.signal.addEventListener('abort', stop, { once: true })
+    const stop = (): void => { child.kill((typeof this.io.signal.reason === 'string' ? this.io.signal.reason : 'SIGTERM') as NodeJS.Signals) }
+    this.io.signal.addEventListener('abort', stop, { once: true })
+    if (this.io.signal.aborted) stop()
     const ended = await new Promise<{ code: number | null, signal: string | null, error?: NodeJS.ErrnoException }>((done) => {
       let error: NodeJS.ErrnoException | undefined
       child.on('error', (failure: NodeJS.ErrnoException) => { error = failure })
       child.on('close', (code: number | null, signal: string | null) => { done({ code, signal, ...(error === undefined ? {} : { error }) }) })
     })
-    context.signal?.removeEventListener('abort', stop)
-    this.host.signal.removeEventListener('abort', stop)
+    this.io.signal.removeEventListener('abort', stop)
     if (ended.error !== undefined) return await this.cannotRun(name, args, context, ended.error, direct)
-    const exitCode = ended.signal === null ? ended.code ?? 0 : 128 + (SIGNAL_NUMBERS[ended.signal] ?? 15)
+    const exitCode = ended.signal === null ? ended.code ?? 0 : 128 + (SIGNALS[ended.signal.replace(/^SIG/, '')] ?? 15)
     return {
       stdout: Buffer.concat(collected.stdout).toString('latin1'),
       stderr: Buffer.concat(collected.stderr).toString(),
@@ -131,7 +278,7 @@ class Session {
   }
 
   async cannotRun (name: string, args: string[], context: CommandContext, error: NodeJS.ErrnoException, direct?: { errors: 'stdout' | 'stderr' | undefined }): Promise<ShellResult> {
-    const { shell, spelled } = this.request
+    const { shell, spelled } = this.line.request
     let message: string
     let exitCode = 126
     if (error.code === 'ENOENT') {
@@ -142,59 +289,148 @@ class Session {
       if (script === true && run !== undefined) {
         const result = await run('bash', { cwd: context.cwd, args: [path, ...args] })
         if (direct === undefined) return result
-        if (result.stdout !== '') this.host.write('stdout', bytesOf(result))
-        if (result.stderr !== '') this.host.write('stderr', Buffer.from(this.words(result.stderr)))
+        if (result.stdout !== '') this.io.write('stdout', bytesOf(result))
+        if (result.stderr !== '') this.io.write('stderr', Buffer.from(this.words(result.stderr)))
         return { stdout: '', stderr: '', exitCode: result.exitCode }
       }
-      message = notFound(shell, name, this.request.line, spelled)
+      message = notFound(shell, name, this.line.request.line, spelled)
       exitCode = 127
-    } else message = `${spelled}: ${String(this.request.line)}: ${name}: ${error.code === 'ENOEXEC' ? 'Exec format error' : error.message}\n`
+    } else message = `${spelled}: ${String(this.line.request.line)}: ${name}: ${error.code === 'ENOEXEC' ? 'Exec format error' : error.message}\n`
     if (direct?.errors === undefined) return { stdout: '', stderr: message, exitCode }
-    this.host.write(direct.errors, Buffer.from(message))
+    this.io.write(direct.errors, Buffer.from(message))
     return { stdout: '', stderr: '', exitCode }
   }
 }
 
-/** Whether `script` reads its standard input, or undefined where it does not parse. */
-function probe (engine: Engine, script: string): boolean | undefined {
-  let reads = false
+/** Whether `script` reads its standard input and whether it ends in the middle, or undefined where it does not parse. */
+function probe (engine: Engine, script: string): { reads: boolean, open: boolean } | undefined {
+  let found = { reads: false, open: false }
   let broken = false
   const parser = new engine.Bash({ defenseInDepth: false })
-  parser.registerTransformPlugin({ name: 'probe', transform: ({ ast }) => { reads = needsInput(ast); broken = hasSyntaxError(ast); return { ast } } })
+  parser.registerTransformPlugin({
+    name: 'probe',
+    transform: ({ ast }) => { found = { reads: needsInput(ast), open: endsOpen(ast) }; broken = hasSyntaxError(ast); return { ast } }
+  })
   try {
     parser.transform(script)
   } catch {
     return undefined
   }
-  return broken ? undefined : reads
+  return broken ? undefined : found
 }
 
-/** Runs `request` and answers its exit status; what it wrote has gone to `host.write` by then. */
-export async function runSession (request: ShellRequest, host: ShellHost): Promise<number> {
-  const engine = await loadEngine()
+/** The variables of a shell, as one started beside it has them: the exported ones its environment, the rest set first. */
+function inherited (context: CommandContext): { env: Record<string, string>, prefix: string } {
+  const env = environment(context)
+  const quoted = (text: string): string => `'${text.replace(/'/g, "'\\''")}'`
+  const own = [...context.env].filter(([name]) => /^[A-Za-z_]\w*$/.test(name) && !Object.hasOwn(env, name) && !KEPT.has(name))
+  const count = Number(context.env.get('#') ?? 0)
+  const positional = count > 0 ? `set -- ${Array.from({ length: count }, (_, at) => quoted(context.env.get(String(at + 1)) ?? '')).join(' ')}\n` : ''
+  const errexit = (context.env.get('SHELLOPTS') ?? '').split(':').includes('errexit') ? 'set -e\n' : ''
+  return { env, prefix: own.map(([name, value]) => `${name}=${quoted(value)}\n`).join('') + positional + errexit }
+}
+
+/** The variables the engine sets for itself. */
+const KEPT = new Set(['IFS', 'PWD', 'OLDPWD', 'OPTIND', 'SHELLOPTS', 'BASHOPTS', 'PPID', 'UID', 'EUID', 'BASHPID'])
+
+interface Script {
+  readonly script: string
+  readonly cwd: string
+  readonly env: Record<string, string>
+  readonly argv0: string
+  /** Arguments of the first command that are never parsed. */
+  readonly argv?: readonly string[]
+  readonly stdin?: Uint8Array
+  /** Called where the script runs to its end without `exit`. */
+  readonly reached?: () => void
+  /** Called where a signal the shell sent itself ended it. */
+  readonly signalled?: (signal: NodeJS.Signals) => void
+  /** The jobs of the shell a `trap`'s command belongs to, which it names and that shell waits for. */
+  readonly jobs?: Jobs
+}
+
+/** Runs one shell over `io` to the end of its jobs, and answers its exit status. */
+async function interpret (line: Line, io: Io, run: Script): Promise<number> {
+  const { engine, request } = line
   const bash = new engine.Bash({
     fs: shellFiles(),
-    cwd: request.cwd,
+    cwd: run.cwd,
     // The engine's limits are for untrusted scripts; `sh` has none an app meets.
     executionLimits: { maxCommandCount: 100_000_000, maxLoopIterations: 100_000_000, maxCallDepth: 1000, maxOutputSize: 1 << 30, maxStringLength: 1 << 28 },
     defenseInDepth: false
   })
-  const session = new Session(engine, bash, request, host)
-  const options = { cwd: request.cwd, env: { ...request.env, 0: request.argv0 }, replaceEnv: true, rawScript: true, signal: host.signal }
-  let stdin: Uint8Array | undefined
+  const session = new Session(line, bash, io)
+  if (run.jobs !== undefined) session.jobs = run.jobs
+  let stdin = run.stdin
   // The whole input is read first where the script reads it: the engine takes it as one string.
-  const line = [request.script, ...(request.argv ?? []).map((arg) => `'${arg.replace(/'/g, "'\\''")}'`)].join(' ')
-  const read = probe(engine, line)
+  const text = [run.script, ...(run.argv ?? []).map((arg) => `'${arg.replace(/'/g, "'\\''")}'`)].join(' ')
+  const found = probe(engine, text)
+  if (found?.open === true) {
+    io.write('stderr', Buffer.from(`${request.spelled}: ${String(run.script.split('\n').length)}: Syntax error: end of file unexpected\n`))
+    return 2
+  }
   // The engine runs what precedes a syntax error, so a script that does not parse is left to it unrewritten: it says
   // why, and nothing has written ahead of the message.
-  if (read !== undefined) bash.registerTransformPlugin({ name: 'orivon', transform: ({ ast }) => ({ ast: prepareScript(ast) }) })
-  if (read === true) stdin = await host.readInput()
-  const result = await bash.exec(request.script, {
-    ...options,
-    ...(request.argv === undefined ? {} : { args: request.argv }),
+  if (found !== undefined) {
+    const known = new Set(engine.getCommandNames())
+    for (const name of [...SHELL_WORDS, DIRECT]) known.add(name)
+    bash.registerTransformPlugin({
+      name: 'orivon',
+      transform: ({ ast }) => {
+        session.tables = rewriteShell(ast, engine, request.shell, known)
+        const prepared = prepareScript(ast)
+        if (run.reached !== undefined) (prepared.statements as unknown[]).push({ type: 'Statement', pipelines: [{ type: 'Pipeline', commands: [{ type: 'SimpleCommand', name: word('__orivon_reached'), args: [], assignments: [], redirections: [], line: 1 }], negated: false }], operators: [], background: false })
+        return { ast: prepared }
+      }
+    })
+  }
+  session.reached = run.reached
+  if (found?.reads === true && stdin === undefined) stdin = await io.readInput()
+  const options = {
+    cwd: run.cwd,
+    env: { ...run.env, 0: run.argv0 },
+    replaceEnv: true,
+    rawScript: true,
+    signal: session.controller.signal,
+    ...(run.argv === undefined ? {} : { args: [...run.argv] }),
     ...(stdin === undefined ? {} : { stdin: Buffer.from(stdin).toString('latin1'), stdinKind: 'bytes' })
+  }
+  const emit = (result: ShellResult): void => {
+    if (result.stdout !== '') io.write('stdout', bytesOf(result))
+    if (result.stderr !== '') io.write('stderr', Buffer.from(session.words(result.stderr)))
+  }
+  let status: number
+  let variables: Record<string, string> = run.env
+  try {
+    const result = await bash.exec(run.script, options) as ShellResult & { env?: Record<string, string> }
+    // A shell stopped from outside has nothing to say of it.
+    if (session.ended === undefined && !io.signal.aborted) emit(result)
+    status = session.ended ?? result.exitCode
+    variables = session.atExit ?? result.env ?? variables
+  } catch (error) {
+    if (session.ended === undefined && !io.signal.aborted) throw error
+    status = session.ended ?? 141
+  }
+  if (session.ended !== undefined && typeof session.controller.signal.reason === 'string' && session.killedBy) run.signalled?.(session.controller.signal.reason as NodeJS.Signals)
+  const action = session.traps.get('EXIT')
+  if (action !== undefined && action !== '' && !io.signal.aborted) {
+    const env = Object.fromEntries(Object.entries(variables).filter(([name]) => /^[A-Za-z_]\w*$/.test(name) && !KEPT.has(name)))
+    status = await interpret(line, io, { script: `${STATUS} ${String(status)}\n${action}\n${STATUS} ${String(status)}`, cwd: variables.PWD ?? run.cwd, env, argv0: run.argv0, jobs: session.jobs })
+  }
+  if (run.jobs === undefined) await session.jobs.drain()
+  return status
+}
+
+/** Names the shell answers to that are not among the engine's commands: builtins of the interpreter and its own. */
+const SHELL_WORDS = ['cd', ':', '.', 'source', 'eval', 'exit', 'export', 'set', 'read', 'shift', 'unset', 'local', 'readonly', 'return', 'break', 'continue', 'trap', 'kill', 'jobs', 'wait', 'exec', 'command', 'type', 'test', '[', '[[', 'true', 'false', 'echo', 'printf', 'pwd', 'uname', 'tar', 'umask', 'ulimit', 'getopts', 'let', 'declare', 'typeset', 'hash', 'mapfile', 'readarray', 'pushd', 'popd', 'dirs', 'shopt', 'builtin']
+
+/** Runs `request` and answers its exit status; what it wrote has gone to `host.write` by then. */
+export async function runSession (request: ShellRequest, host: ShellHost): Promise<{ code: number | null, signal: NodeJS.Signals | null }> {
+  const engine = await loadEngine()
+  const line = { engine, request, startProgram: host.startProgram }
+  let signal: NodeJS.Signals | null = null
+  const code = await interpret(line, host, {
+    script: request.script, cwd: request.cwd, env: request.env, argv0: request.argv0, ...(request.argv === undefined ? {} : { argv: request.argv }), signalled: (name) => { signal = name }
   })
-  if (result.stdout !== '') host.write('stdout', bytesOf(result))
-  if (result.stderr !== '') host.write('stderr', Buffer.from(session.words(result.stderr)))
-  return result.exitCode
+  return signal === null ? { code, signal } : { code: null, signal }
 }
