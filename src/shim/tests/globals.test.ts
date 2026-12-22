@@ -78,6 +78,7 @@ describe('installGlobals', () => {
         TMPDIR: VIRTUAL_TMPDIR,
         TMP: VIRTUAL_TMPDIR,
         TEMP: VIRTUAL_TMPDIR,
+        // A Node process always has one, and libraries split it (npm-run-path); nothing is found through it.
         PATH: '/usr/local/bin:/usr/bin:/bin',
         USER: 'user',
         LOGNAME: 'user',
