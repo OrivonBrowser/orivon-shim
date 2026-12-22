@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { importInShim, importSides } from '../../tests/support/import-sides.js'
+import { importFromBundle } from '../module-import.js'
 
 const { compare } = importSides()
 
@@ -204,5 +205,14 @@ describe('what stays the engine\'s', () => {
 
   it('tries the engine for a path or a bare name that is none of the app\'s files, and reports Node\'s error when it fails too', async () => {
     for (const specifier of ['/assets/x.js', 'from-an-import-map']) await expect(importInShim(specifier)).rejects.toMatchObject({ code: 'ERR_MODULE_NOT_FOUND' })
+  })
+})
+
+describe('a scheme the loader does not serve', () => {
+  it('is left to the engine\'s own import(), from the bundle', async () => {
+    const asked: string[] = []
+    const native = async (specifier: string): Promise<unknown> => { asked.push(specifier); return { default: 'the engine' } }
+    for (const specifier of ['ipfs://bafy/x.js', 'web3://name.eth/x.js']) await expect(importFromBundle(native, specifier)).resolves.toEqual({ default: 'the engine' })
+    expect(asked).toEqual(['ipfs://bafy/x.js', 'web3://name.eth/x.js'])
   })
 })

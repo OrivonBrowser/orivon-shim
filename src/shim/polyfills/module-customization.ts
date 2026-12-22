@@ -36,8 +36,8 @@ import type { LoadResult } from './module-hooks.js'
 import { fileURLToPath, pathToFileURL } from './url.js'
 import { isAnyArrayBuffer, isArrayBufferView } from './util-types.js'
 
-interface ResolveResult { url: string, format?: string | undefined, importAttributes?: object | undefined, shortCircuit?: boolean }
-interface LoadAnswer { format?: string | undefined, source: unknown, shortCircuit?: boolean }
+interface ResolveResult { url: string, format?: string | null | undefined, importAttributes?: object | undefined, shortCircuit?: boolean }
+interface LoadAnswer { format?: string | null | undefined, source: unknown, shortCircuit?: boolean }
 type NextResolve = (specifier: string, context?: Partial<ModuleResolveContext>) => ResolveResult
 type NextLoad = (url: string, context?: Partial<ModuleLoadContext>) => LoadAnswer
 type ResolveHook = (specifier: string, context: ModuleResolveContext, nextResolve: NextResolve) => ResolveResult
@@ -119,11 +119,11 @@ class ModuleResolveContext {
 }
 
 class ModuleLoadContext {
-  format: string | undefined
+  format: string | null | undefined
   importAttributes: object | undefined
   conditions: readonly string[]
 
-  constructor (format: string | undefined, importAttributes: object | undefined, conditions: readonly string[]) {
+  constructor (format: string | null | undefined, importAttributes: object | undefined, conditions: readonly string[]) {
     this.format = format
     this.importAttributes = importAttributes
     this.conditions = conditions
@@ -225,7 +225,7 @@ function validateLoad (url: string, _context: ModuleLoadContext, result: LoadAns
 }
 
 /** What a hook's resolve chain answered for a path, kept until that path loads: the URL a load hook is called with and the format the resolve hook named. */
-const resolutions = new Map<string, { url: string, format: string | undefined }>()
+const resolutions = new Map<string, { url: string, format: string | null | undefined }>()
 
 /**
  * The path a request resolves to, through the resolve hooks: no hook, the loader's own answer. A hook sees the request as
@@ -332,7 +332,7 @@ export function loadThroughHooks (filename: string, defaultLoad: LoadStep): Load
   const format = result.format
   if (isAnyArrayBuffer(source) || isArrayBufferView(source)) {
     const bytes = isArrayBufferView(source) ? new Uint8Array((source as ArrayBufferView).buffer, (source as ArrayBufferView).byteOffset, (source as ArrayBufferView).byteLength) : new Uint8Array(source as ArrayBuffer)
-    if (TEXT_FORMATS.has(format)) {
+    if (TEXT_FORMATS.has(format as string)) {
       decoder ??= new TextDecoder()
       source = decoder.decode(bytes)
     } else {
@@ -360,7 +360,7 @@ export function resolveImportThroughHooks (specifier: string, parentURL: string 
 }
 
 /** The `registerHooks` load chain around one module an `import()` loads; `defaultStep` reads it. */
-export function loadImportThroughHooks (url: string, format: string | undefined, attributes: object, defaultStep: (url: string, context: ModuleLoadContext) => LoadAnswer): LoadAnswer {
+export function loadImportThroughHooks (url: string, format: string | null | undefined, attributes: object, defaultStep: (url: string, context: ModuleLoadContext) => LoadAnswer): LoadAnswer {
   const context = new ModuleLoadContext(format, attributes, IMPORT_CONDITIONS)
   if (loadHooks.length === 0) return defaultStep(url, context)
   return buildHooks(loadHooks, 'load', defaultStep, validateLoad, context)(url, context)
