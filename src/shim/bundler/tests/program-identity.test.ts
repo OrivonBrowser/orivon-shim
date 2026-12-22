@@ -136,6 +136,24 @@ describe('the program identity step', () => {
     expect(out).toContain('new URL("./w.js", import.meta.url)')
   })
 
+  it.each([['plain', false], ['minified', true]])('answers import.meta in a %s classic script, on a page, in a Worker and in a forked child', async (_name, minify) => {
+    const root = write(`meta ${String(minify)}`, {
+      'main.mjs': "const u = import.meta.url\nconst meta = import.meta\nconst { url } = import.meta\nglobalThis.out = [u, meta.url, url, new URL('./a.wasm', import.meta.url).href, import.meta.resolve('./b'), import.meta.resolve('fs'), meta.filename, meta.dirname, meta.main, import.meta.env?.MODE ?? null]\n"
+    })
+    const built = await esbuild.build({ entryPoints: ['main.mjs'], absWorkingDir: root, bundle: true, minify, format: 'iife', platform: 'browser', write: false, logLevel: 'warning', plugins: [orivonShimPlugin()] })
+    expect(built.warnings).toEqual([])
+    const after = (boot: string): unknown => runBundles(dir, [{ text: boot, format: 'iife' }, { text: built.outputFiles[0]!.text, format: 'iife' }], 'none').out
+    const said = (script: string, beside: string): unknown[] => [script, script, script, `${beside}a.wasm`, `${beside}b`, 'node:fs', '/orivon/app/main.mjs', '/orivon/app', true, null]
+    expect(after("globalThis.document = { currentScript: { src: 'https://app.test/js/main.js' } }")).toEqual(said('https://app.test/js/main.js', 'https://app.test/js/'))
+    expect(after("globalThis.location = { href: 'https://app.test/w/main.js', origin: 'https://app.test' }")).toEqual(said('https://app.test/w/main.js', 'https://app.test/w/'))
+    expect(after("globalThis.location = { href: 'https://app.test/runtime.js', origin: 'https://app.test' }; process.argv = ['node', '/dist/child.js']")).toEqual(said('https://app.test/dist/child.js', 'https://app.test/dist/'))
+  })
+
+  it('leaves an import.meta member the build defines to the build', async () => {
+    const out = await text({ 'main.js': 'export const a = [import.meta.env.MODE, import.meta.url]\n' }, { format: 'iife', define: { 'import.meta.env.MODE': '"production"' } })
+    expect(out).toContain('"production"')
+  })
+
   it('leaves a request it cannot bundle, or does not know, to run time', async () => {
     const out = await text({ 'main.js': "import { createRequire } from 'module'\nconst r = createRequire(import.meta.url)\nexport const load = (name) => [r(name), r('not-installed')]\n" })
     expect(out).toContain('r("not-installed")')
