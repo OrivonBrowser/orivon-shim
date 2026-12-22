@@ -57,6 +57,7 @@
     "src/shim/**/tests/fixtures/**",
     "docs",
     "LICENSE",
+    "NOTICE",
     "README.md",
     "SOURCE.json"
   ],
@@ -80,6 +81,7 @@
       "@emnapi/runtime",
       "@noble/hashes",
       "@sqlite.org/sqlite-wasm",
+      "acorn",
       "browserify-zlib",
       "buffer",
       "crypto-browserify",
@@ -98,6 +100,7 @@
     "@emnapi/runtime": "^1.11.3",
     "@noble/hashes": "^2.5.1",
     "@sqlite.org/sqlite-wasm": "3.53.4-build1",
+    "acorn": "8.15.0",
     "browserify-zlib": "^0.2.0",
     "buffer": "^6.0.3",
     "crypto-browserify": "^3.12.1",

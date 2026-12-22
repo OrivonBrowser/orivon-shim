@@ -150,6 +150,18 @@ describe('postMessageToThread', () => {
     channel.port1.close()
   })
 
+  it('marks a port named in the transfer list as gone, so its channel cannot be handed on, and one a refused post named as not', async () => {
+    const target = thread(1)
+    listening(target.process)
+    const sent = createMessageChannel()
+    const refused = createMessageChannel()
+    await rootPost(1, { port: sent.port2 }, [sent.port2])
+    expect(sent.port2.detach()).toBeUndefined()
+    await failure(rootPost(1, () => {}, [refused.port2]))
+    expect(refused.port2.detach()).toBeDefined()
+    sent.port1.close(); refused.port1.close()
+  })
+
   it('clones a buffer that is not in the transfer list', async () => {
     const target = thread(1)
     listening(target.process)

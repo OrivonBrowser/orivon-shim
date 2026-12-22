@@ -58,6 +58,19 @@ const d = Buffer.from('hello orivon')
 const rsa = nodeCrypto.generateKeyPairSync('rsa', { modulusLength: 1024 })
 const rsa512 = nodeCrypto.generateKeyPairSync('rsa', { modulusLength: 512 })
 const rsa2048 = nodeCrypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
+/**
+ * `rsa`'s private key encrypted with the passphrase 'x', which the wrong passphrase 'y' fails to decrypt. About one fresh
+ * encryption in 256 decrypts under 'y' to bytes whose padding happens to be valid, and the key decoder refuses those
+ * instead (`ERR_OSSL_UNSUPPORTED`): the one kept is one Node refuses with `ERR_OSSL_BAD_DECRYPT`, and both sides read it.
+ */
+const rsaEncryptedWithX = ((): string => {
+  let pem = ''
+  for (let tries = 0; tries < 100; tries += 1) {
+    pem = rsa.privateKey.export({ type: 'pkcs8', format: 'pem', cipher: 'aes-128-cbc', passphrase: 'x' }) as string
+    try { nodeCrypto.createPrivateKey({ key: pem, passphrase: 'y' }) } catch (error) { if ((error as { code?: string }).code === 'ERR_OSSL_BAD_DECRYPT') return pem }
+  }
+  return pem
+})()
 /** An RSA-PSS pair, which Node's types do not offer these options for. */
 const pss = (options: object, modulusLength = 1024): nodeCrypto.KeyPairKeyObjectResult => nodeCrypto.generateKeyPairSync('rsa-pss', { modulusLength, ...options } as never) as unknown as nodeCrypto.KeyPairKeyObjectResult
 const pssFree = pss({})
@@ -366,7 +379,7 @@ describe('the arguments of sign', () => {
     ['wants no spki for a private key', (c) => c.sign('sha256', d, { key: rsa.publicKey.export({ type: 'spki', format: 'der' }), format: 'der', type: 'spki' })],
     ['takes the passphrase of an encrypted key', (c) => c.sign('sha256', d, { key: rsa.privateKey.export({ type: 'pkcs8', format: 'pem', cipher: 'aes-128-cbc', passphrase: 'x' }), passphrase: 'x' })],
     ['wants the passphrase of an encrypted key', (c) => c.sign('sha256', d, rsa.privateKey.export({ type: 'pkcs8', format: 'pem', cipher: 'aes-128-cbc', passphrase: 'x' }))],
-    ['wants the right passphrase', (c) => c.sign('sha256', d, { key: rsa.privateKey.export({ type: 'pkcs8', format: 'pem', cipher: 'aes-128-cbc', passphrase: 'x' }), passphrase: 'y' })],
+    ['wants the right passphrase', (c) => c.sign('sha256', d, { key: rsaEncryptedWithX, passphrase: 'y' })],
     ['wants a passphrase that is a string or a buffer', (c) => c.sign('sha256', d, { key: pems.rsa[0], passphrase: 5 })],
     ['ignores a passphrase it does not need', (c) => c.sign('sha256', d, { key: pems.rsa[0], passphrase: 'abc' })],
     ['wants a digest that exists', (c) => c.sign('foo', d, priv(c, 'rsa'))],

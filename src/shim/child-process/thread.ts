@@ -20,7 +20,7 @@ import { refuseUncloneable } from '../uncloneable.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { refuseUntransferable } from '../untransferable.js'
 import { createWarnOnce } from '../warn-once.js'
-import { unwrapPorts, wrapPort } from '../worker/node-port.js'
+import { transferredAway, unwrapPorts, wrapPort } from '../worker/node-port.js'
 import { mapDeep, unwrapPortsDeep } from '../worker/deep-ports.js'
 import { FORK_LIVENESS_SYMBOL } from '../worker/symbols.js'
 import { snapshotEnvironmentData } from '../worker/environment-data.js'
@@ -211,6 +211,7 @@ export class Worker extends EventEmitter {
     const transferList = (options.transferList ?? []).map(unwrapPorts) as Transferable[]
     refuseUntransferable(transferList)
     assertCloneable(workerData, transferList)
+    transferredAway(options.transferList ?? [])
     const environmentData = snapshotEnvironmentData()
 
     const threadArgv = ['node', path, ...argv]

@@ -6,7 +6,6 @@
 // that evaluates this file, so every bundle's copy of this polyfill agrees
 // with the thread it is actually running in.
 
-import { refuseShim } from '../errors.js'
 import { Worker } from '../child-process/thread.js'
 import { markAsUncloneable, refuseUncloneable } from '../uncloneable.js'
 import { isMarkedAsUntransferable, markAsUntransferable } from '../untransferable.js'
@@ -17,6 +16,7 @@ import type { ThreadResourceLimits } from '../worker/protocol.js'
 import { createPostMessageToThread, installRootRouter } from '../worker/thread-messages.js'
 import { WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from '../worker/symbols.js'
 import { nodeModule } from './module-proxy.js'
+import { moveMessagePortToContext } from './vm-port.js'
 import { lockManager } from './worker-locks.js'
 
 const registered = (globalThis as unknown as Record<symbol, WorkerThreadsGlobals | undefined>)[WORKER_THREADS_SYMBOL]
@@ -84,10 +84,8 @@ export const BroadcastChannel = (PlatformBroadcastChannel === undefined
   }) as typeof globalThis.BroadcastChannel
 if (BroadcastChannel !== undefined) Object.defineProperty(BroadcastChannel, 'name', { value: 'BroadcastChannel', configurable: true })
 
-export function moveMessagePortToContext (): never {
-  throw refuseShim('worker_threads.moveMessagePortToContext', 'unimplemented',
-    'moving a port to another vm context needs a vm context of its own, which this shim does not build (vm.createContext)')
-}
+// A port of a `vm` context over the channel of a port (vm-port.ts); the one name of this module that belongs to `vm`.
+export { moveMessagePortToContext }
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/worker-threads.js'

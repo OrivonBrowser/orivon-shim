@@ -2407,10 +2407,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["moveMessagePortToContext"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "Checks the port and the context and returns a bare port as Node's is (`postMessage`, `start`, `close`, `ref`, `unref`, `hasRef`, no `on`), which delivers by calling its own `onmessage` after `start()` with an event of `data`, `target`, `type` and `ports`; the port it was made from goes quiet. A context is a scope in the page's own realm, so a message is the page's structured clone with the page's prototypes, where Node re-creates it in the context's realm. A port named only in the transfer list, with no place in the data, is not in `ports`.",
+          "report": "messages are the page's own clones, not a context's",
           "absent": false
         },
         {
@@ -2430,38 +2430,43 @@
         {
           "level": "security",
           "members": ["runInThisContext", "Script"],
-          "note": "Run only if your site allows `'unsafe-eval'`, which weakens its own content security policy. `Script` supports only `runInThisContext`.",
+          "note": "Runs in the page's own realm and is not a security boundary: code can reach the page and `orivon`; needs `'unsafe-eval'`, which weakens your site's own content security policy. `Script` also has `runInContext`, `runInNewContext`, `createCachedData`, `sourceURL` and `sourceMapURL`, and the constructor raises a syntax error as Node's does. `createCachedData` returns the shim's own marker, not engine data, so `cachedDataRejected` is `true` for data from anywhere else. `timeout` and `breakOnSigint` are checked and not enforced: a synchronous run cannot be interrupted. `displayErrors` is accepted and a stack trace is not headed with the source line. An `import()` in the text goes to the page's own loader and never asks `importModuleDynamically`, where Node 24 without `--experimental-vm-modules` rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING` (no callback) or `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG` (a callback, never called).",
           "report": "needs 'unsafe-eval', which weakens the site's policy",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "security",
           "members": ["compileFunction"],
-          "note": "Takes no contexts.",
-          "report": "no contexts",
+          "note": "Runs in the page's own realm and is not a security boundary: code can reach the page and `orivon`; needs `'unsafe-eval'`, which weakens your site's own content security policy. `parsingContext` and `contextExtensions` work as in Node (the last extension is the innermost layer, in front of the parameters). The function is anonymous and `toString()` reads as Node's, but a stack frame counts one line more than Node's when `lineOffset` is 0, and a `columnOffset` is spaces before the first line. A function made in a context that uses `this` is called through a proxy, so a plain call sees the context's global, and its `toString()` reads as native code. `cachedData` is the shim's own marker, as for `Script`. `importModuleDynamically` is checked. An `import()` in a function made with no `parsingContext` goes to the page's own loader and never asks the callback; in one made with `parsingContext` it asks the callback and rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING` with none, as Node does. Node 24 without `--experimental-vm-modules` rejects an `import()` here whatever it is given (`ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING`, or `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG` with a callback, never called), so a callback that is called is a difference. A parameter that is not a plain identifier (`b = 2`, `...rest`, `a,b`, an empty name) aborts Node 24; here it is a `SyntaxError` before anything is evaluated, and a reserved word, which Node takes, is refused by the engine as in `new Function`.",
+          "report": "needs 'unsafe-eval', which weakens the site's policy",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["isContext"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "security",
+          "members": ["createContext", "runInContext", "runInNewContext", "createScript"],
+          "note": "Runs in the page's own realm and is not a security boundary: code can reach the page and `orivon`; needs `'unsafe-eval'`. `createContext` contextifies the object: its properties are the code's globals. A name that is a property of the page's global (`window`, `fetch`, `orivon`, `process`) reads as `undefined` where Node throws ReferenceError, and a top-level `let`, `const` or `class` of a page script is found by name, with its value. `var` and function declarations become properties of the object; `let`, `const` and `class` stay in the context for later runs, without a temporal dead zone across runs. The intrinsics are the page's own, so `[] instanceof Array` is true inside a context and an `Error` thrown inside is the page's `Error`, where Node's are another realm's. A function called by name sees the context's global as `this`, a strict one too, and one called any other way with no receiver sees the page's global. A function declared inside a block, and a `var` in text passed to `eval`, stay local to the run. Text passed to `eval` is not read for assignments: one to a name nothing declares lands on the page's global. `contextCodeGeneration: { strings: false }` stops `eval` and `Function` by name only, and `{ wasm: false }` is accepted and stops nothing: `new WebAssembly.Module` still compiles, where Node throws a `CompileError`. An `import()` in a script's own text asks the `importModuleDynamically` callback and rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING` with none, as Node does; with a callback Node 24 without `--experimental-vm-modules` rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG` and never calls it, where it is called here. An `import()` in text passed to `eval`, or in a function the context's `Function` makes, goes to the page's own loader. `vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER` is refused, where Node loads through the main context's loader. `timeout` and `microtaskMode: 'afterEvaluate'` are checked and not enforced.",
+          "report": "not a security boundary; needs 'unsafe-eval'",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["isContext"],
-          "note": "Always returns false.",
-          "report": "always answers false",
+          "members": ["measureMemory"],
+          "note": "Answers with Node's shape from `performance.measureUserAgentSpecificMemory()` on a cross-origin isolated page (the estimate is both ends of the range), else from Chromium's `performance.memory`, and rejects with an error naming `vm.measureMemory` on a page with neither. The numbers are the page's, not a context's: `other` is empty, `WebAssembly` is zero and `execution` changes nothing.",
+          "report": "the page's memory, not a context's",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "createContext", "runInContext", "runInNewContext", "createScript", "measureMemory"
-          ],
-          "note": "There is no separate context to run code in.",
-          "report": "there is no separate context to run code in",
-          "absent": false
-        },
-        {
-          "level": "unsupported",
+          "level": "full",
           "members": ["constants"],
-          "note": "Data in Node, but it reads as a function that refuses when called.",
-          "report": "reads a function, not the value",
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]

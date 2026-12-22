@@ -3,6 +3,7 @@
 // module cannot show (it does not read `globalThis.setTimeout`) is held to a clock the test moves.
 
 import { getEventListeners } from 'node:events'
+import { stat } from 'node:fs'
 import * as nodeTimers from 'node:timers'
 import nodeModule from 'node:timers/promises'
 import * as nodePromises from 'node:timers/promises'
@@ -283,11 +284,15 @@ describe('timers/promises, the timers', () => {
     await expect(shim.setImmediate(Promise.resolve('inner'))).resolves.toBe('inner')
   })
 
-  it('setImmediate runs before a zero-delay setTimeout, as in Node', async () => {
+  it('setImmediate runs before a zero-delay setTimeout scheduled from an I/O callback, as in Node', async () => {
+    // From the main module or a promise continuation Node's own order of the two depends on whether a millisecond passed
+    // before its loop reached the timers; from an I/O callback the immediate always runs first. Both pairs start there.
+    const fromIo = async (pair: () => Promise<unknown>): Promise<void> => { await new Promise((resolve) => { stat('.', () => { resolve(pair()) }) }) }
     const order: string[] = []
-    await Promise.all([shim.setTimeout(0).then(() => order.push('timeout')), shim.setImmediate().then(() => order.push('immediate'))])
+    await fromIo(async () => await Promise.all([shim.setTimeout(0).then(() => order.push('timeout')), shim.setImmediate().then(() => order.push('immediate'))]))
     const theirs: string[] = []
-    await Promise.all([node.setTimeout(0).then(() => theirs.push('timeout')), node.setImmediate().then(() => theirs.push('immediate'))])
+    await fromIo(async () => await Promise.all([node.setTimeout(0).then(() => theirs.push('timeout')), node.setImmediate().then(() => theirs.push('immediate'))]))
+    expect(theirs).toEqual(['immediate', 'timeout'])
     expect(order).toEqual(theirs)
   })
 })

@@ -3,8 +3,8 @@
 // that stands for a wrapper (the port of a context) is read and transferred as that wrapper is.
 
 import * as nodeWorkerThreads from 'node:worker_threads'
-import { describe, expect, it } from 'vitest'
-import { createMessageChannel, receiveMessageOnPort, standInFor, wrapPort, wrapperOf } from '../node-port.js'
+import { describe, expect, it, vi } from 'vitest'
+import { createMessageChannel, receiveMessageOnPort, standInFor, transferredAway, wrapPort, wrapperOf } from '../node-port.js'
 
 const sleep = async (ms: number): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, ms)) }
 
@@ -76,6 +76,29 @@ describe('detach', () => {
     moved?.close(); native.port1.close()
   })
 
+  it('answers undefined for a port that has left in a transfer list, in this realm or to another, and for what the list was named only', async () => {
+    const carrier = createMessageChannel()
+    const inRealm = createMessageChannel()
+    const crossing = createMessageChannel()
+    const namedOnly = createMessageChannel()
+    carrier.port1.postMessage({ p: inRealm.port1 }, [inRealm.port1])
+    expect(inRealm.port1.detach()).toBeUndefined()
+    const native = new nodeWorkerThreads.MessageChannel()
+    const web = wrapPort(native.port1 as unknown as MessagePort)
+    carrier.port1.postMessage('web', [native.port1 as never])
+    expect(web.detach()).toBeUndefined()
+    carrier.port1.postMessage('named only', [namedOnly.port1])
+    expect(namedOnly.port1.detach()).toBeUndefined()
+    // A post that threw transferred nothing.
+    expect(() => carrier.port1.postMessage(() => 1, [crossing.port1])).toThrow(expect.objectContaining({ name: 'DataCloneError' }))
+    expect(crossing.port1.detach()).toBeDefined()
+    // Whatever carries a transfer list on (a thread's start, a message to another thread) says so the same way.
+    const listed = createMessageChannel()
+    transferredAway([listed.port1])
+    expect(listed.port1.detach()).toBeUndefined()
+    for (const port of [carrier.port1, carrier.port2, inRealm.port2, crossing.port2, namedOnly.port2, listed.port2, native.port2]) port.close()
+  })
+
   it('refuses to transfer a port that was detached', () => {
     const { port1, port2 } = createMessageChannel()
     port2.detach()
@@ -103,5 +126,23 @@ describe('a port that stands for a wrapper', () => {
     await until(() => got !== undefined)
     expect(got).toBe('after the move')
     port1.close(); carrier.port1.close()
+  })
+  it('is found by another copy of the module, whichever copy filed it, as a wrapper is', async () => {
+    const { port1, port2 } = createMessageChannel()
+    const standIn = {}
+    standInFor(standIn, port2)
+    // The runtime's bundle and an app's bundle each hold a copy of node-port.ts in one realm.
+    vi.resetModules()
+    const other = await import('../node-port.js')
+    expect(other.wrapperOf(standIn)).toBe(port2)
+    port1.postMessage('read by the other copy')
+    expect(other.receiveMessageOnPort(standIn)).toEqual({ message: 'read by the other copy' })
+    const made = other.createMessageChannel()
+    const filedByOther = {}
+    other.standInFor(filedByOther, made.port2)
+    expect(wrapperOf(filedByOther)).toBe(made.port2)
+    made.port1.postMessage('read by this copy')
+    expect(receiveMessageOnPort(filedByOther)).toEqual({ message: 'read by this copy' })
+    port1.close(); made.port1.close()
   })
 })
