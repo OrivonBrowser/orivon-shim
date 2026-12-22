@@ -336,7 +336,6 @@ int g299(int x) { return x + 299; }
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
-
 #if defined(NEEDS_needed)
 int needed_fn(int);
 #endif

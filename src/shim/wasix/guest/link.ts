@@ -34,7 +34,8 @@ export function createLink (guest: Guest): Link {
     } catch (error) {
       if (!(error instanceof RangeError)) throw error
       // Endless recursion through an import is a RangeError too, and no bad pointer.
-      if (/call stack/i.test(error.message)) return guest.abort(error)
+      // No regular expression here: compiling one needs the stack that just ran out.
+      if (error.message.includes('call stack')) return guest.abort(error)
       return E.MEMVIOLATION
     }
   }

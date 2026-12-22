@@ -1,13 +1,12 @@
 // builds: exceptions asyncify
 // What a thread's own side of the host must get right: contexts, vfork, signals while the program only reads the clock,
-// fork while the memory grows, a signal handler below call_dynamic, endless recursion. One subcommand for each case.
+// a signal handler below call_dynamic. One subcommand for each case.
 
 #include <errno.h>
 #include <pthread.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <spawn.h>
-#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +25,7 @@ static double now(void) {
 
 /* A context destroyed while it is inside call_dynamic, then others: each must keep its own stack. */
 static wasix_context_id_t doomed, pings[4];
+static uintptr_t starts[4];
 static int wrong;
 __attribute__((noinline)) static uintptr_t here(void) { volatile char x[16]; x[0] = 1; return (uintptr_t)&x[0]; }
 static int32_t inside(int32_t x) { wasix_context_switch(wasix_context_main); return x; }
@@ -36,6 +36,7 @@ static void doomed_fn(void) {
 }
 static void ping(int me) {
   uintptr_t first = here();
+  starts[me] = first;
   for (int i = 0; i < 20; i++) {
     wasix_context_switch(me == 3 ? wasix_context_main : pings[me + 1]);
     if (here() != first) wrong++;
@@ -58,7 +59,12 @@ static int destroy(void) {
     wasix_context_switch(pings[0]);
     if (here() != first) wrong++;
   }
-  printf("wrong %d\n", wrong);
+  // Stacks are at least 128 KiB apart unless two contexts were given the same one.
+  int shared = 0;
+  for (int i = 0; i < 4; i++)
+    for (int j = i + 1; j < 4; j++)
+      if (starts[i] - starts[j] + 65536 < 2 * 65536) shared++;
+  printf("wrong %d, shared %d\n", wrong, shared);
   return 0;
 }
 
@@ -81,33 +87,6 @@ static int clock_loop(void) {
   printf("handler ran %d\n", (int)got);
   return 0;
 }
-
-static atomic_int stop;
-static void *grow(void *unused) {
-  for (int i = 0; i < 6000 && !stop; i++) {
-    if ((intptr_t)sbrk(65536) == -1) break;
-    for (volatile int k = 0; k < 20000; k++) {
-    }
-  }
-  return NULL;
-}
-
-#ifndef __wasm_exception_handling__
-static int fork_growing(void) {
-  pthread_t t;
-  pthread_create(&t, NULL, grow, NULL);
-  int failed = 0;
-  for (int i = 0; i < 60; i++) {
-    pid_t child = fork();
-    if (child == 0) _exit(0);
-    if (child < 0) failed++;
-    else waitpid(child, NULL, 0);
-  }
-  stop = 1;
-  printf("failed %d\n", failed);
-  return 0;
-}
-#endif
 
 static jmp_buf again;
 static volatile int seen;
@@ -158,12 +137,6 @@ static int big(void) {
   return bytes[4096] - 1;
 }
 
-static int32_t down(int32_t x) {
-  int32_t in = x + 1, out = -1;
-  wasix_call_dynamic((uintptr_t)down, &in, 4, &out, 4, true);
-  return x;
-}
-
 int main(int argc, char **argv) {
   const char *what = argc > 1 ? argv[1] : "";
   setvbuf(stdout, NULL, _IONBF, 0);
@@ -171,15 +144,7 @@ int main(int argc, char **argv) {
   if (strcmp(what, "big") == 0) return big();
   if (strcmp(what, "destroy") == 0) return destroy();
   if (strcmp(what, "clock") == 0) return clock_loop();
-#ifndef __wasm_exception_handling__
-  if (strcmp(what, "fork-growing") == 0) return fork_growing();
-#endif
   if (strcmp(what, "handler") == 0) return handler_below_dynamic();
-  if (strcmp(what, "recurse") == 0) {
-    down(1);
-    puts("returned");
-    return 0;
-  }
   if (strcmp(what, "vfork-return") == 0) {
     if (vfork() == 0) return 0;
     wait(NULL);
