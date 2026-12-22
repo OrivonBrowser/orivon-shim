@@ -176,9 +176,9 @@ describe.skipIf(!hasJspi)('spawn', () => {
     expect(await order).toEqual(['error ENOEXEC', 'close -8 null'])
   })
 
-  it('refuses an IPC channel and a file descriptor as stdio by name, as a child that fails: error, then close', async () => {
+  it('refuses an IPC channel and a descriptor past stderr by name, as a child that fails: error, then close', async () => {
     // Node runs each of these, so it would throw none of them at the call: the refusal reaches the 'error' event.
-    for (const options of [{ stdio: ['pipe', 'pipe', 'pipe', 'ipc'] }, { stdio: [0, 'pipe', 'pipe'] }] as unknown as SpawnOptions[]) {
+    for (const options of [{ stdio: ['pipe', 'pipe', 'pipe', 'ipc'] }, { stdio: ['pipe', 'pipe', 'pipe', 'pipe'] }] as unknown as SpawnOptions[]) {
       const child = spawn('/bin/echo', [], options)
       const refusal = new Promise<unknown>((resolve) => child.once('error', resolve))
       expect(await events(child)).toEqual(['error ', 'close -1 null'])
@@ -186,8 +186,10 @@ describe.skipIf(!hasJspi)('spawn', () => {
     }
   })
 
-  it('refuses a uid as it is called, as Node throws EPERM there for a user the system refuses', () => {
-    expect(() => spawn('/bin/echo', [], { uid: 0 })).toThrow(OrivonShimError)
+  it('refuses another user as it is called, with the EPERM Node throws there, and takes its own', () => {
+    expect(() => spawn('/bin/echo', [], { uid: 0 })).toThrow(expect.objectContaining({ code: 'EPERM', errno: -1, syscall: 'spawn', message: 'spawn EPERM' }))
+    expect(() => spawn('/bin/echo', [], { uid: 'a' as unknown as number })).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }))
+    spawn('/bin/echo', [], { uid: process.getuid?.() as number, gid: process.getgid?.() as number }).kill()
   })
 })
 
@@ -449,7 +451,7 @@ describe('fork', () => {
     const child = fork('/child.js', ['one'])
     const reply = new Promise((resolve) => child.once('message', resolve))
     child.send({ text: 'written by the child' })
-    expect(await reply).toEqual({ done: true, argv: ['node', '/child.js', 'one'] })
+    expect(await reply).toEqual({ done: true, argv: [process.execPath, '/child.js', 'one'] })
     expect(await disk.readRealFile('from-child.txt')).toBe('written by the child')
     expect(child.connected).toBe(true)
     child.kill()

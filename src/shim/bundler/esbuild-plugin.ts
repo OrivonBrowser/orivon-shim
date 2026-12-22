@@ -140,7 +140,9 @@ const PACKAGE_REPLACEMENTS: Readonly<Record<string, string>> = {
 export function shimAssets (): readonly { readonly name: string, readonly path: string }[] {
   return [
     { name: 'sqlite3.wasm', path: join(shimPackageDir('@sqlite.org/sqlite-wasm'), 'dist', 'sqlite3.wasm') },
-    { name: 'orivon-shim-sync-agent.js', path: join(SHIM_DIR, 'fs', 'sync-agent-worker.js') }
+    { name: 'orivon-shim-sync-agent.js', path: join(SHIM_DIR, 'fs', 'sync-agent-worker.js') },
+    // What `node -e` and a script of the site's folder run in (child-process/node-program.ts).
+    { name: 'orivon-node.js', path: join(SHIM_DIR, 'child-process', 'node-runner.js') }
   ]
 }
 
@@ -411,6 +413,8 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
     setup (build) {
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))
       const optional = registerOptions(build, options, PACKAGE_SOURCES)
+      // A forked child tells its parent which signals it listens for, so it can be stopped gracefully (child-process/signal-client.ts).
+      if (options.modules !== 'shared') build.initialOptions.inject = [...build.initialOptions.inject ?? [], join(SHIM_DIR, 'child-process', 'signal-client.ts')]
       const packageRows: Record<string, Promise<Awaited<ReturnType<PluginBuild['resolve']>>>> = {}
       registerLoadEnv(build)
       build.onResolve({ filter: /^(orivon-node-shim\/(?:sqlite|sync)-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {

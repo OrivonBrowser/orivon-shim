@@ -229,7 +229,9 @@ var PACKAGE_REPLACEMENTS = {
 function shimAssets() {
   return [
     { name: "sqlite3.wasm", path: join2(shimPackageDir("@sqlite.org/sqlite-wasm"), "dist", "sqlite3.wasm") },
-    { name: "orivon-shim-sync-agent.js", path: join2(SHIM_DIR2, "fs", "sync-agent-worker.js") }
+    { name: "orivon-shim-sync-agent.js", path: join2(SHIM_DIR2, "fs", "sync-agent-worker.js") },
+    // What `node -e` and a script of the site's folder run in (child-process/node-program.ts).
+    { name: "orivon-node.js", path: join2(SHIM_DIR2, "child-process", "node-runner.js") }
   ];
 }
 var OWN_TREE_ROWS = {
@@ -392,6 +394,7 @@ function orivonShimPlugin(options = {}) {
     setup(build) {
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier));
       const optional = registerOptions(build, options, PACKAGE_SOURCES);
+      if (options.modules !== "shared") build.initialOptions.inject = [...build.initialOptions.inject ?? [], join2(SHIM_DIR2, "child-process", "signal-client.ts")];
       const packageRows = {};
       registerLoadEnv(build);
       build.onResolve({ filter: /^(orivon-node-shim\/(?:sqlite|sync)-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
