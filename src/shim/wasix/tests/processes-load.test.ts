@@ -8,11 +8,12 @@ import { PathError } from '../../wasi/fds.js'
 import { GuestMemory } from '../../wasi/memory.js'
 import { createRealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { Descriptors } from '../kernel/descriptors.js'
+import { processesCalls } from '../kernel/calls/processes.js'
 import { E } from '../kernel/errno.js'
 import { Budget, environment, execLines, MAX_ARGUMENT_BYTES, merged, stringArray, text } from '../kernel/programs/arguments.js'
 import { findProgram, servedProgram } from '../kernel/programs/index.js'
 import { applyActions, fileActions, ignoredSignals } from '../kernel/programs/spawn.js'
-import type { Call, Kernel, OpenFile, Process } from '../kernel/types.js'
+import { type Call, type Kernel, NEVER, type OpenFile, type Process } from '../kernel/types.js'
 
 /** An empty module: the smallest thing an engine compiles. */
 const WASM = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])
@@ -187,5 +188,32 @@ describe('the file actions of posix_spawn', () => {
     expect(fileActions(memory, 64, 1)).toMatchObject([{ op: 2, fd: 10, path: 'a/b', fdflagsExt: 1 }])
     expect(() => fileActions(memory, 64, 1 << 20)).toThrow(PathError)
     expect(fileActions(memory, 0, 5)).toEqual([])
+  })
+})
+
+describe('exec in a vfork', () => {
+  const calling = (kernel: Partial<Kernel>, borrowed: Process | undefined): Call => {
+    const memory = new GuestMemory()
+    memory.bind(new WebAssembly.Memory({ initial: 1 }))
+    memory.bytes(100, 1).set(new TextEncoder().encode('p'))
+    const process = (borrowed ?? { pid: 1, cwd: '/', env: [] }) as Process
+    return { kernel, process, thread: { borrowed }, memory } as unknown as Call
+  }
+  const loaded = async () => ({ program: {}, args: ['p'] })
+
+  it('starts the program as the borrowed child and gives the thread back to its parent with 0', async () => {
+    const child = { pid: 2, cwd: '/', env: [] } as unknown as Process
+    const replaceProgram = vi.fn(async () => {})
+    const call = calling({ loadProgram: loaded, replaceProgram } as unknown as Kernel, child)
+    expect(await (processesCalls.proc_exec4 as (...args: unknown[]) => unknown)(call, 100, 1, 0, 0, 0, 0, 0, 0, 0)).toBe(0)
+    expect(replaceProgram).toHaveBeenCalledWith(child, {}, ['p'], [])
+    expect(call.thread.borrowed).toBeUndefined()
+  })
+
+  it('answers nothing outside a vfork, and ends the program that an older form could not replace', async () => {
+    const endProcess = vi.fn()
+    const call = calling({ loadProgram: async () => { throw new PathError(E.NOENT) }, endProcess } as unknown as Kernel, undefined)
+    expect(await (processesCalls.proc_exec as (...args: unknown[]) => unknown)(call, 100, 1, 100, 1)).toBe(NEVER)
+    expect(endProcess).toHaveBeenCalledWith(call.process, { code: E.NOENT })
   })
 })

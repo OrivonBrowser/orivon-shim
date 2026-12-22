@@ -3,7 +3,6 @@
 import { PathError } from '../../../wasi/fds.js'
 import { unsigned } from '../../../wasi/memory.js'
 import { Budget, environment, execLines, listLines, merged, stringArray, text } from '../programs/arguments.js'
-import { borrows } from '../programs/borrow.js'
 import { E } from '../errno.js'
 import { applyActions, type FileAction, fileActions, ignoredSignals } from '../programs/spawn.js'
 import { DEFAULT_PATH } from '../programs/index.js'
@@ -20,16 +19,17 @@ interface Start {
   readonly searchPath: string | undefined
 }
 
-/** `proc_exec*`: the calling process runs another program, and the call does not answer unless that fails. */
+/**
+ * `proc_exec*`: the calling process runs another program, and the call does not answer unless that fails. In a vfork the
+ * process is the child that has no thread yet: it starts here, the caller's thread is the parent again and hears 0.
+ */
 async function replace (call: Call, start: Start): Promise<number | typeof NEVER> {
   const { kernel, process, thread } = call
-  const borrow = borrows.get(thread)
-  const target = borrow?.child ?? process
   const { name, searchPath } = start
-  const loaded = await kernel.loadProgram(name, { cwd: target.cwd, searchPath, args: start.args.length === 0 ? [name] : start.args })
-  await kernel.replaceProgram(target, loaded.program, loaded.args, start.env ?? target.env)
-  if (borrow === undefined) return NEVER
-  borrow.end()
+  const loaded = await kernel.loadProgram(name, { cwd: process.cwd, searchPath, args: start.args.length === 0 ? [name] : start.args })
+  await kernel.replaceProgram(process, loaded.program, loaded.args, start.env ?? process.env)
+  if (thread.borrowed === undefined) return NEVER
+  thread.borrowed = undefined
   return 0
 }
 
@@ -39,8 +39,10 @@ async function replaceOrEnd (call: Call, start: () => Start): Promise<number | t
     return await replace(call, start())
   } catch (error) {
     if (!(error instanceof PathError)) throw error
-    call.kernel.endProcess(borrows.get(call.thread)?.child ?? call.process, { code: error.errno })
-    return NEVER
+    call.kernel.endProcess(call.process, { code: error.errno })
+    if (call.thread.borrowed === undefined) return NEVER
+    call.thread.borrowed = undefined
+    return 0
   }
 }
 
@@ -51,7 +53,7 @@ function exec2 (call: Call, namePtr: number, nameLength: number, argsPtr: number
     return {
       name: text(memory, namePtr, nameLength),
       args: execLines(text(memory, argsPtr, argsLength)),
-      env: merged(borrows.get(call.thread)?.child.env ?? process.env, changes),
+      env: merged(process.env, changes),
       searchPath: undefined
     }
   }
