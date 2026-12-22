@@ -3,12 +3,12 @@
 import { LISTEN, each, of, type SupportRow } from '../support-row.ts'
 
 /** What every `session.webRequest` row says first: which requests a listener hears. */
-const HOOKED = 'Called for each request the shim sends in the session: its `fetch` (`net.fetch` for the default session) to another origin than ' +
-  'the site\'s, and the `fetch` and asynchronous `XMLHttpRequest` to another origin of a window in it opened with `webSecurity: false`. So are those ' +
-  'of a view in it: its `about:blank` or `data:` page, to any origin but the one its `location` reads, whatever its `webSecurity`, and a page ' +
-  '`orivon.json` lists when the view was made with `webSecurity: false`. A hook sees each as an `xhr` request of the page\'s `webContents`. Never for ' +
-  'one the browser sends itself: one to the site\'s own origin, a page\'s `fetch` under web security, an image, a script, a frame, as a view\'s ' +
-  'written page loads with its own tags. The filter\'s `urls`, `excludeUrls` and `types` apply; the details are Electron\'s, without `frame` and `ip`.'
+const HOOKED = 'Once a listener is set, a request for another origin than the site\'s that a filter takes is shown to it: the pages\' `fetch` ' +
+  'and `XMLHttpRequest` (under the browser\'s CORS rule, judged after `onHeadersReceived`), the elements that load an address (images, media, ' +
+  'frames, scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. Those requests go through ' +
+  'the shim\'s client, so they need the site\'s network permission for the host; an element whose host has none loads as the browser loads it. ' +
+  'Never shown: one to the site\'s own origin, a navigation, a stylesheet\'s `url()` and a WebSocket. The filter\'s `urls`, `excludeUrls` and ' +
+  '`types` apply; the details are Electron\'s, without `frame` and `ip`.'
 
 /** The `about` of the export's module in `support.json`. */
 export const ABOUT = 'The app\'s sessions, each with its own cookies and hooks'
@@ -30,13 +30,13 @@ export const MEMBERS: readonly SupportRow[] = [
     'then that one; each session keeps its own. A request the shim sends in the session (its `fetch` to another origin, the page of a window in ' +
     'it without web security) carries the one `setUserAgent` was given; before it, and on every other request, the browser\'s own leaves. A view\'s ' +
     '`about:blank` or `data:` page in it is among those requests, to any origin but the one its `location` reads, and so is a page `orivon.json` ' +
-    'lists when the view was made with `webSecurity: false`. The `setUserAgent` of a `webContents` is kept and read back, and no request carries it.',
+    'lists when the view was made with `webSecurity: false`. The `setUserAgent` of a `webContents` goes before it on the requests of that page, and `app.userAgentFallback` after it where the app assigned one.',
     'kept; sent by the shim\'s requests only'),
-  ...each('session')('partial', 'fetch', 'Main\'s network in the session, as `net.fetch` is in the default session: a request to another origin than ' +
-    'the site\'s goes through the shim\'s `http` or `https` with this session\'s cookies, `webRequest` hooks and user agent, and one to the ' +
-    'site\'s own origin is the page\'s own `fetch` (see `net.fetch`).', 'main\'s network in this session; see net.fetch'),
+  ...each('session')('different', 'fetch', 'Main\'s network in the session, as `net.fetch` is in the default session (see `net.fetch`).',
+    'main\'s network in this session; see net.fetch'),
+  ...each('session')('different', 'resolveHost', 'As `net.resolveHost`.', 'the browser\'s resolver'),
   ...each('session')('different', 'protocol webRequest', '`protocol` is the `protocol` module, whatever the session. `webRequest` is the app\'s ' +
-    'hooks on the requests the shim sends in it: their rows say what each member does.', 'see the member'),
+    'hooks on its requests: their rows say what each member does.', 'see the member'),
   ...each('session')('different', 'cookies', 'A store of the session\'s own: its rows say what each member does.', 'see the member'),
   ...each('session')('different', LISTEN, '`will-download` is the one event of a session that can arise in a tab, and it does: for a click on a ' +
     'download link of a page in the session (in a document or not), and for `downloadURL` of the session or of a `webContents`, while the session ' +
@@ -76,24 +76,24 @@ export const MEMBERS: readonly SupportRow[] = [
     'pages of the session, for `getUserMedia` (`media`), `getDisplayMedia` (`display-capture`), notifications, geolocation, MIDI, full screen and ' +
     '`permissions.query`: a no refuses with `NotAllowedError`, and a yes goes on to the browser, which asks the person as ever. The handler cannot ' +
     'grant what the person did not.', 'can refuse; the person still grants'),
-  ...each('session')('partial', 'webRequest.onBeforeRequest', `${HOOKED} \`cancel\` fails the request as one the browser blocked, and \`redirectURL\` ` +
-    'sends it to that http or https address instead, with its method and body.', 'the shim\'s requests only; cancel, redirectURL apply'),
-  ...each('session')('partial', 'webRequest.onBeforeSendHeaders', `${HOOKED} The request leaves with the \`requestHeaders\` given back, the ` +
+  ...each('session')('different', 'webRequest.onBeforeRequest', `${HOOKED} \`cancel\` fails the request as one the browser blocked, and \`redirectURL\` ` +
+    'sends it to that http or https address instead, with its method and body.', 'other origins only; cancel, redirectURL apply'),
+  ...each('session')('different', 'webRequest.onBeforeSendHeaders', `${HOOKED} The request leaves with the \`requestHeaders\` given back, the ` +
     'session\'s `Cookie` among them, and `cancel` fails it. Names are shown as HTTP/1.1 writes them (`User-Agent`) and read back in any case. The ' +
     'browser\'s own headers (`Origin`, `Referer`, `Sec-Fetch-*`) are not among them unless the listener adds them.',
-    'the shim\'s requests only; headers and cancel apply'),
-  ...each('session')('partial', 'webRequest.onSendHeaders', `${HOOKED} It sees the headers as they leave.`, 'called for the shim\'s requests only'),
-  ...each('session')('partial', 'webRequest.onHeadersReceived', `${HOOKED} The answer carries the \`responseHeaders\` given back from then on, ` +
+    'other origins only; headers and cancel apply'),
+  ...each('session')('different', 'webRequest.onSendHeaders', `${HOOKED} It sees the headers as they leave.`, 'called for other origins only'),
+  ...each('session')('different', 'webRequest.onHeadersReceived', `${HOOKED} The answer carries the \`responseHeaders\` given back from then on, ` +
     'so a `Set-Cookie` taken out is not kept in the session, and `statusLine` beside them sets its status; `cancel` fails the request. Names are ' +
     'shown in lower case, as Chromium shows an answer that came over HTTP/2, and read back in any case.',
-    'the shim\'s requests only; headers, status, cancel apply'),
-  ...each('session')('partial', 'webRequest.onResponseStarted', HOOKED, 'called for the shim\'s requests only'),
-  ...each('session')('partial', 'webRequest.onBeforeRedirect', `${HOOKED} A \`redirectURL\` of \`onBeforeRequest\` is one too, a 307 Internal ` +
-    'Redirect.', 'called for the shim\'s requests only'),
-  ...each('session')('partial', 'webRequest.onCompleted', `${HOOKED} It is called once the body has been read whole.`,
-    'called for the shim\'s requests only'),
-  ...each('session')('partial', 'webRequest.onErrorOccurred', `${HOOKED} \`error\` is Chromium's name for why: \`net::ERR_BLOCKED_BY_CLIENT\` ` +
-    'for a request a hook cancelled, `net::ERR_ACCESS_DENIED` for a host the site was not granted.', 'called for the shim\'s requests only'),
+    'other origins only; headers, status, cancel apply'),
+  ...each('session')('different', 'webRequest.onResponseStarted', HOOKED, 'called for other origins only'),
+  ...each('session')('different', 'webRequest.onBeforeRedirect', `${HOOKED} A \`redirectURL\` of \`onBeforeRequest\` is one too, a 307 Internal ` +
+    'Redirect.', 'called for other origins only'),
+  ...each('session')('different', 'webRequest.onCompleted', `${HOOKED} It is called once the body has been read whole.`,
+    'called for other origins only'),
+  ...each('session')('different', 'webRequest.onErrorOccurred', `${HOOKED} \`error\` is Chromium's name for why: \`net::ERR_BLOCKED_BY_CLIENT\` ` +
+    'for a request a hook cancelled, `net::ERR_ACCESS_DENIED` for a host the site was not granted.', 'called for other origins only'),
   ...each('session')('inert', 'setDevicePermissionHandler setDisplayMediaRequestHandler setBluetoothPairingHandler setCertificateVerifyProc ' +
     'setUSBProtectedClassesHandler',
     'The handler is never called: permissions are the ones the person granted the site, and the browser checks certificates itself.', 'never called: ' +

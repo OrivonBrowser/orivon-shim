@@ -8,7 +8,8 @@
 
 import { refuse } from './errors.js'
 import type { Connections } from './connections.js'
-import { fileResponse, pathOfFileUrl, type FileReader } from './file-response.js'
+import { rewriteAppFileUrl } from './file-urls.js'
+import { fileResponse, markServed, pathOfFileUrl, type FileReader } from './file-response.js'
 import { createRequest, type RequestDeps, type RequestOptions } from './net-request.js'
 import type { SchemeTable } from './protocol.js'
 import { resolveHost, type Lookup, type ResolvedHost } from './resolve-host.js'
@@ -57,7 +58,15 @@ export interface MainNetwork {
  * in the error of a realm with no `fetch`. Without `main` every request is the page's own.
  */
 export function createSessionFetch (realm: NetRealm, api: string, main?: MainNetwork): (input: unknown, ...rest: any[]) => Promise<unknown> {
-  const page = async (input: unknown, ...rest: any[]): Promise<unknown> => await realm.fetch!(input, ...rest)
+  /** The page's own `fetch`, a `file:` address of the app's own files asked of the site, which serves them. */
+  const page = async (input: unknown, ...rest: any[]): Promise<unknown> => {
+    const address = typeof input === 'string' ? input : input instanceof URL ? input.href : undefined
+    const own = address === undefined ? undefined : rewriteAppFileUrl(address)
+    if (own === undefined || own === address) return await realm.fetch!(input, ...rest)
+    const answer = await realm.fetch!(own, ...rest)
+    markServed(answer, pathOfFileUrl(new URL(address!)))
+    return answer
+  }
   const send: (input: unknown, ...rest: any[]) => Promise<unknown> = main === undefined
     ? page
     : createMainFetch({
@@ -79,10 +88,11 @@ export function createSessionFetch (realm: NetRealm, api: string, main?: MainNet
     if (url !== undefined && init?.bypassCustomProtocolHandlers !== true && table?.handles(url) === true) {
       return await table.serve(new Request(typeof input === 'object' && input !== null && 'url' in input ? input as Request : url.href, init))
     }
-    if (url?.protocol === 'file:') {
+    // A file the site does not serve is read from the app's files.
+    if (url?.protocol === 'file:' && rewriteAppFileUrl(url.href) === url.href) {
       const method = init?.method ?? (input as { method?: string } | null)?.method ?? 'GET'
       if (method.toUpperCase() !== 'GET') throw new TypeError('net::ERR_UNKNOWN_URL_SCHEME')
-      return await fileResponse({ page: async (path) => await (page(path) as Promise<Response>), fs: main?.fs ?? (() => undefined) }, pathOfFileUrl(url))
+      return await fileResponse({ page: async (path) => await realm.fetch!(path) as Response, fs: main?.fs ?? (() => undefined) }, pathOfFileUrl(url))
     }
     return await send(input, ...rest)
   }
