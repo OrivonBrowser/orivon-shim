@@ -20,10 +20,12 @@ import { NOTICES } from '../worker/sync-channel.js'
 import { forgetKinds, rememberKind } from './kind-cache.js'
 import { forgetRoot, markRoot } from './root-index.js'
 import { isShimFolder } from './shim-folders.js'
+import { hardNames } from './store-keys.js'
 import type { FileRecord } from './link-store.js'
 
 export type WatchKind = 'rename' | 'change'
-export type NoticeListener = (path: string, kind: WatchKind) => void
+/** `others` are the file's other names (link()): a watcher of one of them hears the change too, a folder's watcher only of `path`. */
+export type NoticeListener = (path: string, kind: WatchKind, others?: readonly string[]) => void
 
 /**
  * A change to the store (link-store.ts) as another realm hears of it: that links changed, with the state they are now in
@@ -34,7 +36,7 @@ export type StoreChange =
   | { readonly kind: 'record', readonly path: string, readonly record: FileRecord | null }
 
 type Message =
-  | { readonly t: 'fs', readonly path: string, readonly kind: WatchKind }
+  | { readonly t: 'fs', readonly path: string, readonly kind: WatchKind, readonly others?: readonly string[] }
   | { readonly t: 'hello' }
   | { readonly t: 'watching', readonly from: string, readonly count: number }
   | { readonly t: 'store', readonly change: StoreChange }
@@ -62,8 +64,8 @@ export function normalizeNoticePath (path: string): string {
   return path.split('/').filter((part) => part !== '' && part !== '.').join('/')
 }
 
-function dispatch (path: string, kind: WatchKind): void {
-  for (const listener of [...local]) queueFromEventLoop(() => { if (local.has(listener)) listener(path, kind) })
+function dispatch (path: string, kind: WatchKind, others?: readonly string[]): void {
+  for (const listener of [...local]) queueFromEventLoop(() => { if (local.has(listener)) listener(path, kind, others) })
 }
 
 function tellCount (): void {
@@ -95,7 +97,7 @@ function open (): OriginChannel<Message> | undefined {
   if (typeof BroadcastChannel === 'undefined') return undefined
   const opened = originChannel<Message>(NOTICES)
   opened.onmessage = ({ data: message }) => {
-    if (message.t === 'fs') dispatch(message.path, message.kind)
+    if (message.t === 'fs') dispatch(message.path, message.kind, message.others)
     else if (message.t === 'store') { for (const listener of storeListeners) listener(message.change) }
     else if (message.t === 'hello') { if (local.size > 0) tellCount() }
     else if (message.count === 0) remote.delete(message.from)
@@ -138,26 +140,40 @@ export function watchersExist (): boolean {
   return local.size > 0 || remoteWatching() || (channel?.across === true && Date.now() - openedAt < ANSWER_MS)
 }
 
-/** `gone` says the change took `path` away (a removal, the source of a rename); the root's index follows either way. */
-export function announce (path: string, kind: WatchKind, gone = false): void {
+function tell (path: string, kind: WatchKind, others?: readonly string[]): void {
+  dispatch(path, kind, others)
+  const opened = open()
+  // Another context needs the notice only if it watches, and a context hears of one by its count.
+  if (opened !== undefined && (Date.now() - openedAt < SETTLE_MS || remoteWatching())) opened.postMessage({ t: 'fs', path, kind, ...(others === undefined ? {} : { others }) } satisfies Message)
+}
+
+/**
+ * `gone` says the change took `path` away (a removal, the source of a rename); the root's index follows either way. A
+ * `path` that is the hidden file of a hard link is told under its names: a folder's watchers hear `used`, the name the
+ * call was given, or every name where that is not known (a descriptor whose name has moved).
+ */
+export function announce (path: string, kind: WatchKind, gone = false, used?: string): void {
   if (path.startsWith(`${PICKED_ROOT}/`)) return // a watcher of a picked path looks for itself (watch-picked.ts)
   const normalized = normalizeNoticePath(path)
-  if (isShimFolder(normalized)) return // the shim's own files are nobody's to watch
+  if (isShimFolder(normalized)) { // the shim's own files are nobody's to watch
+    const names = (hardNames.of?.(normalized) ?? []).map(normalizeNoticePath)
+    const name = used === undefined ? undefined : normalizeNoticePath(used)
+    if (name !== undefined && names.includes(name)) tell(name, kind, names.filter((other) => other !== name))
+    else for (const each of names) tell(each, kind)
+    return
+  }
   if (gone) {
     forgetRoot(normalized)
     forgetKinds(normalized)
   } else markRoot(normalized)
-  dispatch(normalized, kind)
-  const opened = open()
-  // Another context needs the notice only if it watches, and a context hears of one by its count.
-  if (opened !== undefined && (Date.now() - openedAt < SETTLE_MS || remoteWatching())) opened.postMessage({ t: 'fs', path: normalized, kind } satisfies Message)
+  tell(normalized, kind)
 }
 
 /** A write that created its file reads 'rename' then 'change', as inotify's create and modify do; a rewrite is 'change' alone. `existed` is unknown-true when nobody watched at the time. */
-export function announceWrite (path: string, existed: boolean): void {
+export function announceWrite (path: string, existed: boolean, used?: string): void {
   if (!path.startsWith(`${PICKED_ROOT}/`)) rememberKind(path, 'file')
-  if (!existed) announce(path, 'rename')
-  announce(path, 'change')
+  if (!existed) announce(path, 'rename', false, used)
+  announce(path, 'change', false, used)
 }
 
 /** Whether a write opened with `flags` can create its file. */

@@ -13,7 +13,7 @@
 import { normalize } from 'path/posix'
 import { listenStore, onStore } from './notices.js'
 import { noteListed } from './records.js'
-import { dataIdOf, dataKeyOf, keyOf, under } from './store-keys.js'
+import { dataIdOf, dataKeyOf, hardNames, keyOf, under } from './store-keys.js'
 import type { FileStat } from '../../contracts/handles.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { fsError } from './errors.js'
@@ -357,6 +357,11 @@ export function fileAt (key: string): string {
 export function sameFile (one: string, other: string): boolean {
   const id = entries.get(one)?.hard
   return id !== undefined && one !== other && id === entries.get(other)?.hard
+}
+
+hardNames.of = (identity) => {
+  const id = dataIdOf(identity)
+  return id === undefined ? [] : namesOf(id)
 }
 
 /** How many names the file at `identity` has, a hard link's data file among them. */

@@ -215,6 +215,11 @@ export function confineSync (path: PathLike, syscall: string, api: string, follo
   return confined
 }
 
+/** The name `path` gave a file whose bytes are at `at`, a hard link's hidden file: what its folder's watchers hear (notices.ts). */
+export function nameUsed (path: PathLike, at: string): string | undefined {
+  return isHidden(at) ? toLinkedConfinedPath(path, 'open', 'names') : undefined
+}
+
 /** Node's own check: a uint32, or a string of octal digits. */
 export function assertMode (mode: unknown): void {
   if (typeof mode === 'string' ? /^[0-7]+$/.test(mode) : typeof mode === 'number' && Number.isInteger(mode) && mode >= 0 && mode <= 0xffffffff) return

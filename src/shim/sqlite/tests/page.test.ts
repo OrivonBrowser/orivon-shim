@@ -119,8 +119,8 @@ function seed (rows: number): void {
 const count = (db: InstanceType<Realm['DatabaseSync']>): number => (db.prepare('select count(*) as n from t').get() as { n: number }).n
 
 /** A transaction that changes old pages and adds new ones, spilling the page cache as it goes. */
-function change (db: InstanceType<Realm['DatabaseSync']>): void {
-  db.exec('pragma cache_size = 4; begin')
+function change (db: InstanceType<Realm['DatabaseSync']>, cachePages = 4): void {
+  db.exec(`pragma cache_size = ${String(cachePages)}; begin`)
   db.exec("update t set body = 'u' || body where id % 7 = 0")
   const insert = db.prepare('insert into t (body) values (?)')
   for (let i = 0; i < 60; i++) insert.run('n'.repeat(300))
@@ -246,7 +246,9 @@ describe('what only one route does', () => {
     expect(() => new without.DatabaseSync(DB)).toThrow(expect.objectContaining({ message: expect.stringContaining('over 2 MiB') as string }))
     const held = await realm(true)
     const db = new held.DatabaseSync(DB)
-    change(db)
+    // A cache that holds the whole file: a small one spills, and syncs, thousands of times over a file this size, which a
+    // busy disk turns into minutes. The spilling commit is what the tests of a small database above do.
+    change(db, 2000)
     db.close()
     await settle()
     expect(onDisk()).toEqual({ integrity: 'ok', rows: 9060 })
