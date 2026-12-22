@@ -7,7 +7,7 @@
 // ended. Idle connections are closed straight away, and a request still in flight is answered and then closed.
 
 import { invalidArgType } from '../arg-errors.js'
-import { Server as NetServer, kSecureAccept, kListenKind, type NetListenFn, type SecureAcceptFn } from '../net/server.js'
+import { Server as NetServer, kSecureAccept, kListenKind, kRejection, type NetListenFn, type SecureAcceptFn } from '../net/server.js'
 import { getOrivon } from '../orivon-global.js'
 import { HttpConnection, type HttpServerHost } from './server-connection.js'
 import { serveConnection, type ForeignServer } from './foreign-server.js'
@@ -16,6 +16,7 @@ import { ServerResponse } from './server-response.js'
 import { MAX_HEADER_SIZE } from './request-parser.js'
 import { kUniqueHeaders, parseUniqueHeadersOption } from './outgoing-options.js'
 import { kIncomingMessage, kServerResponse } from './server-symbols.js'
+import { STATUS_CODES } from './status-codes.js'
 import type { Socket } from '../net/socket.js'
 import { callable } from '../callable-class.js'
 
@@ -101,6 +102,16 @@ class HttpServer extends NetServer implements HttpServerHost {
   }
 
   get [kConnections] (): ReadonlySet<HttpConnection> { return this.active }
+
+  /** Node's: a 'request' listener that rejects answers 500, or ends a response already on its way. */
+  override [kRejection] (error: Error, event: string, ...args: readonly unknown[]): void {
+    if (event !== 'request') { super[kRejection](error, event, ...args); return }
+    const res = args[1] as ServerResponse
+    if (res.headersSent || res.writableEnded) { res.destroy(); return }
+    for (const name of res.getHeaderNames()) res.removeHeader(name)
+    res.statusCode = 500
+    res.end(STATUS_CODES[500])
+  }
 
   /** Where Node's server keeps these two classes; here they are `requestClasses`, so a reader or a writer of the key reaches what the server builds from. */
   get [kServerResponse] (): typeof ServerResponse { return this.requestClasses.ServerResponse }

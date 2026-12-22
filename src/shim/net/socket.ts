@@ -60,6 +60,8 @@ export interface SocketOptions {
   highWaterMark?: number
   readableHighWaterMark?: number
   writableHighWaterMark?: number
+  /** A server's `pauseOnConnect`, for the socket it accepts. */
+  pauseOnCreate?: boolean
   [kDial]?: NetDialFn
 }
 
@@ -446,6 +448,7 @@ class NetSocket extends adoptable(Duplex) {
     const socket = new Socket(opts)
     socket.isLocal = handle.remoteAddress === undefined
     const server = frameHere()
+    if (opts.pauseOnCreate === true) socket.pause()
     socket.attachHandle(handle)
     // libuv accepts from no code's context, and the server's handle is what made this one.
     const root = rootFrame()
@@ -569,6 +572,10 @@ class NetSocket extends adoptable(Duplex) {
       if (typeof done === 'function') process.nextTick(inThisFrame(done) as (error: Error) => void, error)
       this.destroy(error)
       return false
+    }
+    // Node's net says what it takes in its own words; the stream under a page names fewer types.
+    if (chunk !== null && typeof chunk !== 'string' && !ArrayBuffer.isView(chunk)) {
+      throw invalidArgType('chunk', 'of type string or an instance of Buffer, TypedArray, or DataView', chunk)
     }
     return Reflect.apply(Duplex.prototype.write, this, [chunk, inThisFrame(encoding), inThisFrame(callback)]) as boolean
   }
