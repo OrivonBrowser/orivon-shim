@@ -469,7 +469,11 @@ page cannot wait. Three routes get past it, all while the page does not return t
   `orivon` and `process` a forked child has. A new request is a new `op` there and in `sync-agent.ts`.
 - **A posted write**, before the helper is up: `orivon.fs.writeFile` of a temporary name, seen by `stat`, then renamed.
 
-The helper starts as `fs` loads in a page with a child host and ends on `pagehide`. Starting it takes a turn of the
-event loop: `orivon-node-shim/sync-ready` (`sync-ready.ts`) is what a program imports to have one before its first
-line. It keeps its files in `.orivon-shim-sync/` in the site's folder, and removes the folders whose helper is gone.
+The helper is forked at the first call that could need it and ends on `pagehide`, so a page that never needs it forks
+nothing. Starting it takes a turn of the event loop, so the plugin holds a page's entry until it answers where a first
+call would need it ([`sync-hold.ts`](sync-hold.ts), [`../bundler/README.md`](../bundler/README.md)): always for a
+synchronous child or database, and for large-file calls where the empty file `.orivon-shim-sync/large` says the site
+holds a file over 2 MiB. Any realm's read or write of one writes it. So the first synchronous read of a large file the
+site never read or wrote through this package fails, and the next load has the helper. A bundle built without the
+plugin imports `orivon-node-shim/sync-ready` (`sync-ready.ts`) for the same wait. It keeps its files in `.orivon-shim-sync/` in the site's folder, and removes the folders whose helper is gone.
 

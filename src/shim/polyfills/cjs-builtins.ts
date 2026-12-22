@@ -124,18 +124,36 @@ const registry = new Map<string, unknown>(Object.entries({
   vm,
   zlib
 }))
+const lazy = new Map<string, () => unknown>()
+
 // process.getBuiltinModule reads its data from this registry (process.binding and process.loadEnvFile read what the modules register as they load).
-installProcessLookups(registry)
+installProcessLookups({ get: (name) => loadBuiltin(name) })
 
 /** Makes `require(name)` (bare or `node:`-prefixed) return `exports`. */
 export function registerBuiltin (name: string, exports: unknown): void {
   registry.set(name.replace(/^node:/, ''), exports)
 }
 
+/** Makes `require(name)` run `load`, the first time it is asked, and return what it answers. A module that registers itself as it is evaluated is then the one kept. */
+export function registerLazyBuiltin (name: string, load: () => unknown): void {
+  const bare = name.replace(/^node:/, '')
+  if (!registry.has(bare)) lazy.set(bare, load)
+}
+
 export function hasBuiltin (name: string): boolean {
-  return registry.has(name.replace(/^node:/, ''))
+  const bare = name.replace(/^node:/, '')
+  return registry.has(bare) || lazy.has(bare)
 }
 
 export function loadBuiltin (name: string): unknown {
-  return registry.get(name.replace(/^node:/, ''))
+  const bare = name.replace(/^node:/, '')
+  const load = lazy.get(bare)
+  if (load !== undefined) {
+    lazy.delete(bare)
+    if (!registry.has(bare)) {
+      const exports = load()
+      if (!registry.has(bare)) registry.set(bare, exports)
+    }
+  }
+  return registry.get(bare)
 }

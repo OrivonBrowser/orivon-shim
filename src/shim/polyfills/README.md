@@ -189,6 +189,10 @@ constants. `graceful-fs` and `random-access-file` read their open flags from it 
 regeneration switch, so `tests/constants.test.ts` holds its names and values to Node's, among them the two cipher-list strings
 (`defaultCoreCipherList` and `defaultCipherList`) to those of Node's own `crypto.constants`.
 
+**An address of the page's own origin is a file of the app** ([`page-file-url.ts`](page-file-url.ts)):
+`fileURLToPath` and `createRequire` read it as the file at its path below `/orivon/app`, and `fork` and `new Worker`
+given that path load the address. It is what a bundle's `import.meta.url` holds.
+
 **`url`'s file URL conversions are Node's own, over the engine's `URL`** ([`url-file.ts`](url-file.ts)):
 `fileURLToPath`, `fileURLToPathBuffer` and `pathToFileURL` are `lib/internal/url.js` and the path escaping of
 `src/node_url.cc`, with `{ windows }` read as Node reads it, drive letters, UNC hosts (shown as `domainToUnicode` shows them),
@@ -713,3 +717,10 @@ so `worker_threads` (and with it every thread's runtime) does not carry the cont
 message reaches the context's code as a port of the context at any depth a structured clone enters, and `port.constructor`
 refuses every call, as Node's does, so a script cannot make a port out of an object. The tests
 `tests/vm-port.test.ts` run Node's `worker_threads` and `vm` beside the shim's and assert the differences by name.
+
+## What a bundle's words bring in
+
+`event-target-listeners.ts`, `process-bindings.ts`, `cjs-builtins-all.ts` and `cjs-builtins-sqlite.ts` are imported by no
+module of the shim: the plugin adds them to a bundle whose own files name the feature
+([`../bundler/README.md`](../bundler/README.md)). The listener recorder wraps the add and remove methods of
+`EventTarget.prototype` in that bundle only, and keeps Node's list beside the platform's.

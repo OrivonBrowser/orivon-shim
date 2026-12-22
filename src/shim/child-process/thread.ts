@@ -25,7 +25,8 @@ import { mapDeep, unwrapPortsDeep } from '../worker/deep-ports.js'
 import { snapshotEnvironmentData } from '../worker/environment-data.js'
 import { hostedWorker, serveHostedWorkers } from '../worker/hosted-workers.js'
 import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL } from '../worker/symbols.js'
-import { offerPageFs, offerSpares, pageWaits, takeThreadWorker, threadEnded } from '../worker/page-wait.js'
+import { pageWaits, takeThreadWorker, threadEnded } from '../worker/page-wait.js'
+import { startSpares } from '../worker/spares.js'
 import { threadHub, type ThreadAllocation } from '../worker/thread-hub.js'
 import type { HostStart } from '../worker/host-protocol.js'
 import { ChildProcess } from './child.js'
@@ -38,13 +39,7 @@ const warnOnce = createWarnOnce('orivon worker_threads.Worker')
 
 // A page whose bundle also waits keeps a spare thread started, and answers its threads' files while it waits. Not
 // in a thread, which may block and whose threads its root makes.
-if ((globalThis as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL] === undefined) {
-  offerSpares(() => {
-    void import('../fs/sync-orivon.js').then(({ trySyncFs, syncFsForFiles, retriedSync }) => {
-      offerPageFs({ fs: trySyncFs, forFiles: () => syncFsForFiles('fs.open'), retried: retriedSync })
-    })
-  })
-}
+if ((globalThis as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL] === undefined) startSpares()
 const SHARE_ENV = Symbol.for('nodejs.worker_threads.SHARE_ENV')
 
 /** The name a thread has when `name` is not given, and the one a script given as a string runs under. */

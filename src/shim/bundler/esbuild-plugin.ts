@@ -10,8 +10,10 @@ import { builtinModules, createRequire } from 'node:module'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OnResolveArgs, OnResolveResult, Plugin, PluginBuild, TransformFailure } from 'esbuild'
-import { registerLoadEnv } from './load-env.ts'
+import { FEATURE_MODULES, namedFeaturesStep } from './named-features.ts'
 import { registerOptions } from './plugin-options.ts'
+import { registerSourcePass } from './source-pass.ts'
+import { registerSyncHold } from './sync-agent.ts'
 
 interface AliasTable {
   readonly virtualRoot: string
@@ -380,7 +382,7 @@ export interface StandIn {
   readonly line: number
 }
 
-/** Every option is off where it is left out: the plugin made with none resolves and loads exactly what it did before it had any (README.md, "Options"). */
+/** Every option is off where it is left out; README.md says what each is for, and what the plugin does with none. */
 export interface ShimPluginOptions {
   /**
    * `'bundled'`, the default: the shim's modules are in the bundle. `'shared'`: the bundle holds none of them. Each
@@ -412,9 +414,17 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
     name: 'orivon-shim',
     setup (build) {
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))
-      const optional = registerOptions(build, options, PACKAGE_SOURCES)
+      const optional = registerOptions(build, options, PACKAGE_SOURCES, TABLE.virtualRoot)
+      // Before the source pass, whose `onLoad` would otherwise answer for the entry the hold stands in for.
+      registerSyncHold(build, {
+        shared: options.modules === 'shared',
+        skip: options.role === 'preload' || options.role === 'process',
+        isShimTree
+      })
+      // Every change to an app's own files is a step of this one pass, in the order given.
+      registerSourcePass(build, PACKAGE_SOURCES, [...optional.steps, namedFeaturesStep(build, options.modules === 'shared', isShimTree)])
+      build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join(SHIM_DIR, FEATURE_MODULES[args.path as keyof typeof FEATURE_MODULES]) } : undefined)
       const packageRows: Record<string, Promise<Awaited<ReturnType<PluginBuild['resolve']>>>> = {}
-      registerLoadEnv(build)
       // `Atomics.wait` where the bundle names it (polyfills/atomics-wait.ts); left out of one that does not.
       build.initialOptions.inject = [...build.initialOptions.inject ?? [], ATOMICS_WAIT]
       build.onResolve({ filter: /[\\/]polyfills[\\/]atomics-wait\.ts$/ }, (args) => args.path === ATOMICS_WAIT ? { path: ATOMICS_WAIT, sideEffects: false } : undefined)

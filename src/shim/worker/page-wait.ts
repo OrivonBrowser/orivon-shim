@@ -30,7 +30,12 @@ export interface PageMail {
 interface Spare {
   readonly worker: Worker
   ready: boolean
+  /** Settled once the Worker is ready, or when it is clear that it will not be. */
+  readonly settled: Promise<void>
 }
+
+/** How long a program is held for a spare that says nothing, as one a policy keeps from starting does. */
+const SPARE_WAIT_MS = 5000
 
 interface Registry {
   /** A bundle here names `Atomics.wait`. */
@@ -99,6 +104,12 @@ export function pageFs (): PageFs | undefined {
   return registry().pageFs
 }
 
+/** The spare's readiness, or undefined where there is none to wait for. */
+export function spareSettled (): Promise<void> | undefined {
+  const spare = registry().spare
+  return spare === undefined || spare.ready ? undefined : spare.settled
+}
+
 /** Whether a thread started now must be kept runnable for a wait. */
 export function pageWaits (): boolean {
   return registry().waits && !mayBlock() && hasSharedMemory()
@@ -113,11 +124,13 @@ function prepareSpare (): void {
   } catch {
     return
   }
-  const spare: Spare = { worker, ready: false }
+  let settle = (): void => {}
+  const spare: Spare = { worker, ready: false, settled: new Promise<void>((resolve) => { settle = resolve }) }
   state.spare = spare
   // The Worker answers once its runtime runs; it takes a message posted while the page spins from the task after that.
-  worker.onmessage = () => { setTimeout(() => { spare.ready = true }, 0) }
-  worker.onerror = (event) => { event.preventDefault(); if (state.spare === spare) delete state.spare }
+  worker.onmessage = () => { setTimeout(() => { spare.ready = true; settle() }, 0) }
+  worker.onerror = (event) => { event.preventDefault(); settle(); if (state.spare === spare) delete state.spare }
+  setTimeout(settle, SPARE_WAIT_MS)
   worker.postMessage({ type: 'warm' })
 }
 
