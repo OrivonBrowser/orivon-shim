@@ -14,6 +14,8 @@ header checks of `_http_common`) is Node's own code, copied.
 `_http_common`'s `HTTPParser` is [`../../llhttp/`](../../llhttp/); `parsers`, Node's pool of them, and `freeParser` are
 [`http-parsers.ts`](http-parsers.ts). `_connectionListener` is `http`'s. What stays: `_stream_wrap`, which wraps a libuv
 handle and refuses by name.
+[`refusals.ts`](refusals.ts) holds what `_http_common` and `_http_server` say of the other members, apart from those modules
+so that neither namespace lists a name of its own.
 
 **What it may depend on.** [`../../http/`](../../http/), [`../../net/`](../../net/), [`../../llhttp/`](../../llhttp/), `stream`, [`../../errors.ts`](../../errors.ts),
 [`../../arg-errors.ts`](../../arg-errors.ts) and [`../../unimplemented.ts`](../../unimplemented.ts).

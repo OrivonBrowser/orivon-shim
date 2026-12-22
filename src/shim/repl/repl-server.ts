@@ -25,13 +25,12 @@
 // USE OR OTHER DEALINGS IN THE SOFTWARE.
 //
 // What differs from Node, and why:
-//  - Code runs in the page's realm through `vm`. Where `vm.createContext` refuses (it does until the page can make a
-//    realm), `useGlobal` is true whatever was asked, so the context is the page's global object and `_`, `_error`, `module`,
-//    `require` and the builtin modules are properties of it, as Node leaves them with `useGlobal`. A declaration made with
-//    `let`, `const` or `class` lasts only as long as `vm.runInThisContext` makes it last.
+//  - Code runs in the page's realm through `vm`: a context is a scope in front of that realm (vm-context.ts), so `global`
+//    inside it is the context object and not the `globalThis` of the code. With `useGlobal`, `vm.runInThisContext` does
+//    not refuse a second `let`, `const` or `class` of a name.
 //  - The inspector is absent: the preview of an input and the global lexical names of a completion are left out, as Node
 //    leaves them out without one. `breakEvalOnSigint` is accepted and does nothing, since a page cannot interrupt a script.
-//  - The stack of an error shows the frames of the evaluated code, which a page names by eval and not by `REPL<n>`.
+//  - A frame of the evaluated code is named `REPL<n>` as Node's is, behind the function name the engine gives it.
 //  - A syntax error is found by the engine's own parser (a function body is parsed) before `vm.Script` is asked, so a
 //    `vm` that parses only when it runs still answers `Recoverable` for an unfinished input.
 //  - `import` of a file, and `import()` of a specifier, are the page's own: the module graph of the page, not of a CLI.
@@ -60,20 +59,6 @@ type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
 
 /** The object `require('repl')` is: `repl.ts` fills it in, and `REPLServer` reads `writer` and `repl` from it as Node reads its own `module.exports`. */
 export const replExports: Record<string, Any> = {}
-
-/** Whether the page can make a context of its own: what `vm.createContext` does where it refuses is what `useGlobal` is for. */
-let contextsAvailable: boolean | undefined
-function canMakeContexts (): boolean {
-  if (contextsAvailable === undefined) {
-    try {
-      vm.createContext()
-      contextsAvailable = true
-    } catch {
-      contextsAvailable = false
-    }
-  }
-  return contextsAvailable
-}
 
 const parentModule = { paths: [] as string[] }
 let moduleFilename: string
@@ -227,8 +212,7 @@ function REPLServer (this: Any, prompt: Any, stream?: Any, eval_?: Any, useGloba
   this.allowBlockingCompletions = !!options.allowBlockingCompletions
   this.useColors = !!options.useColors
   this._domain = options.domain || domain.create()
-  // A page that cannot make a context runs every line in its own.
-  this.useGlobal = !!useGlobal || !canMakeContexts()
+  this.useGlobal = !!useGlobal
   this.ignoreUndefined = !!ignoreUndefined
   this.replMode = replMode || replExports.REPL_MODE_SLOPPY
   this.underscoreAssigned = false
@@ -1089,12 +1073,10 @@ export function ensureLibs (): void {
   libs.scheme = libs.builtin.map((lib) => `node:${lib}`)
   for (const lib of ['sea', 'sqlite', 'test', 'test/reporters']) libs.scheme.push(`node:${lib}`)
   setCompletionHost()
-  if (canMakeContexts()) {
-    try {
-      for (const name of (vm as Any).runInNewContext('Object.getOwnPropertyNames(globalThis)') as string[]) globalBuiltins.add(name)
-    } catch {
-      // A context that cannot run code has no builtins to list.
-    }
+  try {
+    for (const name of (vm as Any).runInNewContext('Object.getOwnPropertyNames(globalThis)') as string[]) globalBuiltins.add(name)
+  } catch {
+    // A context that cannot run code has no builtins to list.
   }
 }
 

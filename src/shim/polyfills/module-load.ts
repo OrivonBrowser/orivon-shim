@@ -14,6 +14,7 @@ import { makeRequire, parseJson, processOf, type CjsRequire } from './cjs-loader
 import { debug, loaderState, Module, updateChildren, type ExtensionHandler } from './module-class.js'
 import { loadWithHooks, resolveWithHooks, type LoadResult } from './module-hooks.js'
 import { readSource } from './module-resolve.js'
+import { appPathname } from './page-file-url.js'
 import { fileURLToPath } from './url.js'
 import { inspect } from './util.js'
 
@@ -139,7 +140,7 @@ function loadSource (filename: string, format: string): { format: string, text: 
 
 /** `.js` and any extension with no handler of its own: the file is evaluated as CommonJS. */
 function loadJs (module: Module, filename: string): void {
-  const { format, text } = loadSource(filename, filename.endsWith('.mjs') ? 'module' : 'commonjs')
+  const { format, text } = loadSource(filename, filename.endsWith('.mjs') || (filename.endsWith('.js') && inEsModulePackage(filename)) ? 'module' : 'commonjs')
   module._compile(text, filename, format)
 }
 
@@ -167,12 +168,12 @@ function isURL (value: unknown): value is URL {
   return Boolean(candidate?.href && candidate.protocol && candidate.auth === undefined && candidate.path === undefined)
 }
 
-/** The path a URL names: a `file:` URL as Node reads it, and an `https:` or `http:` one, which is where a bundle's `import.meta.url` points, by its path. */
+/** The path a URL names: a `file:` URL as Node reads it, and an `https:` or `http:` one, which is where a bundle's `import.meta.url` points, by its path below the app's folder. */
 function pathOfUrl (value: string | URL): string {
   const url = typeof value === 'string' ? new URL(value) : value
   if (url.protocol === 'https:' || url.protocol === 'http:') {
     if (/%2f/i.test(url.pathname)) throw new TypeError('The URL path must not include encoded / characters')
-    return decodeURIComponent(url.pathname)
+    return decodeURIComponent(appPathname(url))
   }
   return fileURLToPath(url)
 }

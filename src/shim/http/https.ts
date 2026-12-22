@@ -1,53 +1,29 @@
-// `https` module target (module-map.ts). Same client as http/http.ts, wired
-// to `orivon.net.connectSecure` and port 443, over net/tls.ts's TLSSocket:
-// the broker terminates TLS and hands back a plaintext TcpSocket (ADR-0017).
-// TLS options come from the request and its agent's options, merged as Node
-// merges them, and go to net/tls.ts, which honours them or refuses by name
-// as the request's 'error'. The server half is ./https-server.ts, over
+// `https` module target (module-map.ts). The same client as http/http.ts, with `https.Agent` (https-agent.ts) making the
+// connections: `tls.connect`, port 443, over net/tls.ts's TLSSocket -- the browser makes the TLS connection and hands back
+// a plaintext socket. TLS options come from the request and its agent's options, merged as Node merges them, and go to
+// net/tls.ts, which honours them or refuses by name as the request's 'error'. The server half is ./https-server.ts, over
 // `orivon.net.listenSecure`.
 
-import { getOrivon } from '../orivon-global.js'
-import { createHttpModule, type RequestSocket } from './client.js'
+import { createHttpModule } from './client.js'
 import { otherHttpMember } from './unsupported.js'
 import { Server, createServer } from './https-server.js'
-import { HttpsAgent as Agent, httpsGlobalAgent as globalAgent } from './agent.js'
-import { connectTls } from '../net/tls.js'
-import { kDial, type NetDialFn } from '../net/socket.js'
-import type { ResolvedRequestOptions } from './options.js'
+import { HttpsAgent as Agent, httpsGlobalAgent as globalAgent } from './https-agent.js'
 import { refusingProxy } from '../unimplemented.js'
-import { isIP } from '../net/isip.js'
+import type { Agent as HttpAgent } from './agent.js'
 
 export { Server, createServer, Agent, globalAgent }
 
-/**
- * Node's https agent sends the Host header's name as SNI when the caller set
- * no servername (`calculateServerName`), and none for an address. Returned
- * only when it differs from the host, whose name the broker sends anyway.
- */
-function hostHeaderServername (options: ResolvedRequestOptions): string | undefined {
-  const header = options.headers.get('host')
-  if (typeof header !== 'string' || header === '') return undefined
-  const close = header.indexOf(']')
-  const name = header.startsWith('[') ? (close === -1 ? header : header.slice(1, close)) : header.split(':', 1)[0] ?? ''
-  const servername = isIP(name) === 0 ? name : ''
-  if (servername === '') return isIP(options.host) === 0 ? '' : undefined
-  return servername.toLowerCase() === options.host.toLowerCase() ? undefined : servername
-}
-
-/** Node lets an agent's options (`new https.Agent({ rejectUnauthorized: false })`) override the request's own TLS options. */
-function tlsSocket (options: ResolvedRequestOptions, dial: NetDialFn): RequestSocket {
-  const agentOptions = (options.agent as { options?: Record<string, unknown> } | null | undefined)?.options
-  const { path: _path, socketPath: _socketPath, timeout: _timeout, signal: _signal, ...tlsSource } = { ...options.raw, ...agentOptions }
-  const servername = tlsSource.servername ?? hostHeaderServername(options)
-  return connectTls({ ...tlsSource, ...(servername === undefined ? {} : { servername }), host: options.host, port: options.port, [kDial]: dial })
-}
-
 const { request, get } = createHttpModule({
-  connect: (opts) => getOrivon().net.connectSecure(opts),
   defaultPort: 443,
   protocol: 'https:',
-  createSocket: tlsSocket
+  // Read at each request: a program may assign `https.globalAgent`.
+  defaultAgent: () => (moduleExports as unknown as { globalAgent: HttpAgent }).globalAgent
 })
+
+// A bundle renames a function or class whose name `http` also declares; Node's names stay.
+for (const [exported, name] of [[request, 'request'], [get, 'get'], [createServer, 'createServer'], [Agent, 'Agent']] as const) {
+  Object.defineProperty(exported, 'name', { value: name, configurable: true })
+}
 
 export { request, get }
 
@@ -56,4 +32,5 @@ export * from './generated/https.js'
 
 // A135: anything else read off this default export names the gap instead of
 // reading `undefined` -- see http/unsupported.ts.
-export default refusingProxy({ request, get, Server, createServer, Agent, globalAgent }, otherHttpMember('https'))
+const moduleExports = refusingProxy({ request, get, Server, createServer, Agent, globalAgent }, otherHttpMember('https'))
+export default moduleExports

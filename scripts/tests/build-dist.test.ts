@@ -341,7 +341,8 @@ describe('the Electron files', () => {
   // feature is built. Both scripts hold every built-in, each twice (once as the module, once inside the Worker runtime the
   // script embeds): the `crypto` modules (keys, signatures, key derivation, primes, ECDH, certificates) among them, `tls`
   // with the list of root certificates `tls.rootCertificates` answers, about 209 KB of base64 no minifier shortens, and
-  // `zlib` with the two WebAssembly engines of its Brotli and Zstd members, about 407 KB and 164 KB of base64.
+  // `zlib` with the two WebAssembly engines of its Brotli and Zstd members, about 407 KB and 164 KB of base64, and
+  // `http2` with the WebAssembly engine of nghttp2, about 90 KB of base64.
   describe('the two scripts the SDK copies into a build', () => {
     const read = (file: string): string => readFileSync(join(out, 'electron', file), 'utf8')
 

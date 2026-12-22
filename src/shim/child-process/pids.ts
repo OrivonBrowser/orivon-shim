@@ -1,5 +1,5 @@
-// The pids child_process hands out, so `process.kill(pid)` reaches the child a pid names. The page is pid 1; a child's pid is
-// the next number from 2, and goes back when the child ends. The registry belongs to the realm that started the children:
+// The pids child_process hands out, so `process.kill(pid)` reaches the child a pid names. A child's pid is the next number
+// after its parent's own, and goes back when the child ends. The registry belongs to the realm that started the children:
 // a forked child that starts children of its own sees those, and never the page's or a sibling's. globals.ts may not import
 // this module, so it reads the registered slot `Symbol.for('orivon.process.pids')` on the realm's global object, which this
 // module fills when it loads; with no child_process in the bundle the slot is unset and every other pid is `ESRCH`. A child
@@ -20,10 +20,11 @@ interface ResourceRegistry {
 const resources = (): ResourceRegistry | undefined => (globalThis as Record<symbol, ResourceRegistry | undefined>)[Symbol.for('orivon.process.resources')]
 
 const children = new Map<number, PidTarget>()
-let nextPid = 2
+let nextPid: number | undefined
 
 /** The pid of a child that is starting. */
 export function registerChild (child: PidTarget): number {
+  nextPid ??= ((globalThis as { process?: { pid?: number } }).process?.pid ?? 1) + 1
   const pid = nextPid++
   children.set(pid, child)
   resources()?.add('ProcessWrap', child)

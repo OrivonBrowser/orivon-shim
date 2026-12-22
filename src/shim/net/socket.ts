@@ -37,6 +37,8 @@ export type NetDialFn = (opts: ConnectOptions) => Promise<TcpSocket>
 
 /** How a socket dials. Absent, it is orivon.net.connect, looked up when connect() runs, never at construction. */
 export const kDial: unique symbol = Symbol('orivon-node-shim.dial')
+/** Node's `asyncReset` of a pooled handle: what the socket reads from here on runs in the caller's context. */
+export const kAsyncReset: unique symbol = Symbol('orivon-node-shim.asyncReset')
 
 export interface SocketOptions {
   /** Default false, matching real Node: when the peer's FIN arrives, this side's writable auto-ends too, unless this is true. */
@@ -99,7 +101,9 @@ export class Socket extends Duplex {
   private pendingKeepAlive: { enable: boolean, initialDelay: number } | undefined
 
   constructor (options: SocketOptions & { fd?: unknown } = {}) {
-    super({ allowHalfOpen: options.allowHalfOpen ?? false, autoDestroy: true, emitClose: true })
+    // `writable: false` and `readable: false` are stream.Duplex's own: a side ended from the start.
+    const { writable, readable } = options as { writable?: boolean, readable?: boolean }
+    super({ allowHalfOpen: options.allowHalfOpen ?? false, autoDestroy: true, emitClose: true, ...(writable === false ? { writable } : {}), ...(readable === false ? { readable } : {}) })
     if (options.fd !== undefined) {
       throw refuseShim('net.Socket({ fd })', 'not-applicable',
         'wrapping an existing file descriptor is not available: a renderer holds no OS descriptors, only orivon.net handles.')
@@ -109,7 +113,7 @@ export class Socket extends Duplex {
     if (options.keepAlive === true) this.setKeepAlive(true, options.keepAliveInitialDelay)
     const signal = options.signal
     if (signal !== undefined) {
-      if (signal.aborted) queueMicrotask(() => this.destroy(abortError(signal.reason)))
+      if (signal.aborted) process.nextTick(() => this.destroy(abortError(signal.reason)))
       else signal.addEventListener('abort', () => this.destroy(abortError(signal.reason)), { once: true })
     }
     const blockList = blockListOption(options)
@@ -146,6 +150,21 @@ export class Socket extends Duplex {
     const promise = plan === undefined
       ? this.dialHost(host, port, abandon.signal, screen)
       : dialResolved(this.connectContext(host, port, options.port, abandon.signal, screen), plan)
+    this.settle(promise, host, port)
+    return this
+  }
+
+  /** Dials by `start` alone, for a socket whose connection is not a `host` and `port` to dial. */
+  protected dialThrough (start: (signal: AbortSignal) => Promise<TcpSocket>, host: string, port: number): void {
+    this.connecting = true
+    this.refreshIdleTimer()
+    const abandon = new AbortController()
+    this.dialAbort = abandon
+    this.settle(start(abandon.signal), host, port)
+  }
+
+  /** What happens to the socket when the dial in `promise` answers. */
+  private settle (promise: Promise<TcpSocket>, host: string, port: number): void {
     this.connectPromise = promise
     // Two-argument then(): a throw from a 'connect' listener is the app's own
     // uncaught exception (../uncaught.ts), never caught here to destroy the socket.
@@ -165,7 +184,6 @@ export class Socket extends Duplex {
         else this.failDial(error, host, port)
       })
     })
-    return this
   }
 
   /**
@@ -268,6 +286,11 @@ export class Socket extends Duplex {
       fromEventLoop(() => { this.destroy(error as Error) })
     })
     return this
+  }
+
+  [kAsyncReset] (): void {
+    this.made = frameHere()
+    this.closedIn = this.made
   }
 
   /** The one place a resolved TcpSocket becomes this instance's live handle, for connect() and fromAccepted() alike. */

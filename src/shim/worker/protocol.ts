@@ -30,6 +30,9 @@ export interface ForkStart {
   readonly env: Readonly<Record<string, string>>
   readonly cwd: string
   readonly serialization: 'json' | 'advanced'
+  /** The child's own pid and its parent's, as `child.pid` names it there. Without them the Worker keeps its own. */
+  readonly pid?: number
+  readonly ppid?: number
   readonly orivon: MessagePort
 }
 
@@ -50,6 +53,9 @@ export interface ThreadStart {
   readonly env: Readonly<Record<string, string>>
   readonly cwd: string
   readonly threadId: number
+  /** A thread is its parent's process: the same pid and ppid. */
+  readonly pid?: number
+  readonly ppid?: number
   readonly orivon: MessagePort
   /** Whether the matching `Worker` option was set: false routes that stream to the parent's own instead of piping it. */
   readonly stdin: boolean

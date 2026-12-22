@@ -388,4 +388,7 @@ export interface GlobalsTarget {
   /** An `Immediate`, or the number an earlier `setImmediate` of the shim returned. */
   clearImmediate?: (handle?: unknown) => void
   reportError?: (error: unknown) => void
+  // Methods, not properties, so a realm that types the events it listens for still is one of these.
+  addEventListener?(type: string, listener: Function): void
+  removeEventListener?(type: string, listener: Function): void
 }

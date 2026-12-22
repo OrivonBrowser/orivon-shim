@@ -246,11 +246,11 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
         // A port of 0 is dialed as written, and refused: the request client reads 0 as "the scheme's port".
         if (state.url.port === '0') throw systemError('ECONNREFUSED', 'connect', { address: state.url.hostname.replace(/^\[|\]$/g, ''), port: 0 })
         request = (secure ? requests.https : requests.http)({
-          protocol: secure ? 'https:' : 'http:', hostname: state.url.hostname, port: state.url.port === '' ? undefined : Number(state.url.port),
+          protocol: secure ? 'https:' : 'http:', hostname: state.url.hostname.replace(/^\[|\]$/g, ''), port: state.url.port === '' ? undefined : Number(state.url.port),
           path: `${state.url.pathname}${state.url.search}`, method: 'GET', headers, agent: false
         })
       } catch (error) {
-        queueMicrotask(() => { this.#end(`WebSocket connection failed: ${(error as Error).message}`, error) })
+        process.nextTick(() => { this.#end(`WebSocket connection failed: ${(error as Error).message}`, error) })
         return
       }
       state.request = request
@@ -258,7 +258,9 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
       request.on('upgrade', (res: IncomingMessage, socket: RequestSocket, head: Uint8Array) => { this.#upgraded(res, socket, head, expected, protocols) })
       request.on('response', (res: IncomingMessage) => {
         res.resume()
-        this.#end(`Unexpected server response: ${String(res.statusCode)}`, undefined)
+        // A 101 that lacks `Connection: Upgrade` arrives as a response, as under Node: say what it lacked.
+        const checked = res.statusCode === 101 ? handshakeProblem(res, '', protocols) : undefined
+        this.#end(checked !== undefined && 'problem' in checked ? checked.problem : `Unexpected server response: ${String(res.statusCode)}`, undefined)
       })
       request.on('error', (error: Error) => { this.#end(`WebSocket connection failed: ${error.message}`, error) })
       request.end()
@@ -429,7 +431,7 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
         if (socket.destroyed) return
         socket.end(() => { socket.destroy() })
       }
-      queueMicrotask(() => {
+      process.nextTick(() => {
         state.readyState = CLOSED
         const error = new TypeError(reason, cause === undefined ? undefined : { cause })
         this.#tell(new ErrorEvent('error', { error, message: '' }))

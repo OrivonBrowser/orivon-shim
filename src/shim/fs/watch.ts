@@ -10,6 +10,7 @@ import { existsSyncCore } from './core-sync.js'
 import { confineSync, fsError, pathText, type PathLike } from './paths.js'
 import { normalizeNoticePath, subscribe, type WatchKind } from './notices.js'
 import { queueFromEventLoop } from '../uncaught.js'
+import { handleFrame } from '../async-context/handle-frame.js'
 
 export interface WatchOptions {
   persistent?: boolean
@@ -41,6 +42,7 @@ export class FSWatcher extends EventEmitter {
   readonly #watched: string
   readonly #recursive: boolean
   readonly #buffer: boolean
+  readonly #frame = handleFrame('FSEVENTWRAP', this)
   #unsubscribe: (() => void) | undefined
   #referenced = false
   #closed = false
@@ -52,12 +54,12 @@ export class FSWatcher extends EventEmitter {
     this.#buffer = options.encoding === 'buffer'
     this.#unsubscribe = subscribe((path, kind) => {
       const filename = filenameFor(this.#watched, path, this.#recursive)
-      if (filename !== undefined) this.emit('change', kind, this.#buffer ? Buffer.from(filename) : filename)
+      if (filename !== undefined) this.#frame.call(() => { this.emit('change', kind, this.#buffer ? Buffer.from(filename) : filename) })
     })
     if (options.persistent !== false) this.ref()
     const { signal } = options
     if (signal !== undefined) {
-      if (signal.aborted) queueMicrotask(() => { this.close() })
+      if (signal.aborted) process.nextTick(() => { this.close() })
       else signal.addEventListener('abort', () => { this.close() }, { once: true })
     }
   }
@@ -85,6 +87,7 @@ export class FSWatcher extends EventEmitter {
     this.#closed = true
     this.#unsubscribe?.()
     this.#unsubscribe = undefined
+    this.#frame.end()
     queueFromEventLoop(() => { this.emit('close') })
   }
 }

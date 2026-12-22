@@ -57,13 +57,18 @@ function kindOf (listen: NetListenFn): string {
 /**
  * How a SECURE listener turns an accepted handle into the socket 'connection'
  * delivers (tls.ts supplies it: a `TLSSocket` carrying the handshake). Its
- * presence marks the listener as secure, and each accepted socket is then
- * announced as 'secureConnection' as well, right after 'connection': the
- * broker finished the handshake before the connection reached the app.
+ * presence marks the listener as secure.
  */
 export const kSecureAccept: unique symbol = Symbol('orivon-node-shim.secure-accept')
 
-export type SecureAcceptFn = (handle: TcpSocket, options: SocketOptions) => Socket
+/**
+ * `accept` makes the socket 'connection' delivers, and `announce` follows it with the server's
+ * 'secureConnection', at once or once the handshake it runs is done.
+ */
+export interface SecureAcceptFn {
+  accept: (handle: TcpSocket, options: SocketOptions) => Socket
+  announce: (server: Server, socket: Socket) => void
+}
 
 /** `blockList` is the server's own: the sockets it accepts take none (`SocketOptions.blockList`), as in Node. */
 export interface ServerOptions extends SocketOptions {
@@ -274,7 +279,7 @@ export class Server extends EventEmitter implements ListenerOwner {
   accept (handle: TcpSocket): void {
     const listener = this.listener
     const secure = this.socketOptions[kSecureAccept]
-    const socket = secure !== undefined ? secure(handle, this.socketOptions) : Socket.fromAccepted(handle, this.socketOptions)
+    const socket = secure !== undefined ? secure.accept(handle, this.socketOptions) : Socket.fromAccepted(handle, this.socketOptions)
     if (this.maxConnections !== undefined && this.connections.size >= this.maxConnections) {
       socket.destroy()
       this.emit('drop', { localAddress: handle.localAddress, localPort: handle.localPort, remoteAddress: handle.remoteAddress, remotePort: handle.remotePort })
@@ -295,7 +300,7 @@ export class Server extends EventEmitter implements ListenerOwner {
       inFrame(socket.destroyedIn, () => { this.emitCloseIfDrained() })
     })
     this.emit('connection', socket)
-    if (secure !== undefined) this.emit('secureConnection', socket)
+    secure?.announce(this, socket)
   }
 
   address (): { address: string, port: number, family: string } | null {

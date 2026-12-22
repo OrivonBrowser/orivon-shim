@@ -130,7 +130,6 @@ import { doCp, type CpOptions } from './cp.js'
 import { doCopyFileSync } from './copy-sync.js'
 import { doCpSync } from './cp-sync.js'
 import { FS_CONSTANTS } from './constants.js'
-import { getOrivon } from '../orivon-global.js'
 import {
   appendPrepared,
   decodeFile,
@@ -181,7 +180,7 @@ import { Buffer } from 'buffer'
 import { encodingOf } from '../encoding.js'
 import { pathText, toLinkedConfinedPath, type PathLike } from './paths.js'
 import { isRootPath, rootIsDirectoryError } from './root.js'
-import { guardedSync, retriedSync } from './sync-orivon.js'
+import { guardedSync, readWholeSync, retriedSync } from './sync-orivon.js'
 import { refusingProxy } from '../unimplemented.js'
 import { otherFsMember } from './unsupported.js'
 import { toNodeError } from '../node-errors.js'
@@ -316,7 +315,7 @@ export function readFileSync (path: PathLike, options?: ReadFileOptions | string
   // orivon.fs call underneath it is not.
   const confined = toLinkedConfinedPath(path, 'open')
   if (isRootPath(confined)) rootIsDirectoryError('read')
-  const bytes = guardedSync(() => getOrivon().fs.readFileSync(confined), { syscall: 'open', path })
+  const bytes = guardedSync(() => readWholeSync(confined), { syscall: 'open', path })
   return decodeFile(bytes, encodingOf(options))
 }
 
@@ -329,7 +328,7 @@ export function readFileSync (path: PathLike, options?: ReadFileOptions | string
  * as Node's own existsSync reports any failure.
  */
 export function existsSync (path: PathLike): boolean {
-  return existsSyncCore(path, (confined) => retriedSync(() => getOrivon().fs.readFileSync(confined)))
+  return existsSyncCore(path, (confined) => retriedSync(() => readWholeSync(confined)))
 }
 
 export interface StatSyncOptions extends StatOptions { throwIfNoEntry?: boolean }

@@ -12,6 +12,7 @@ import { queueFromEventLoop } from '../uncaught.js'
 import { bigIntToBytes, bytesToBigInt } from './crypto-asn1.js'
 import { type Curve, ed25519PublicKey, publicPoint, x25519PublicKey } from './crypto-curves.js'
 import { type AsymmetricKey, publicPart } from './crypto-key-encoding.js'
+import { curve448PublicKey, curve448Seed, pqGenerate } from './crypto-pq-algorithms.js'
 import { type KeyObject, asymmetricKeyObject, secretKeyObject } from './crypto-key-object.js'
 import {
   type EncodingPlan, type PairPlan, type PairSpec, jobProblem, planKeyPair, planSecretKey, validateFunction
@@ -57,6 +58,13 @@ function privateKeyOf (spec: PairSpec, rsa: RsaMaterial | undefined): Asymmetric
       scalar[31] = (scalar[31]! & 127) | 64
       return { kind: 'x25519', publicKey: x25519PublicKey(scalar), seed: scalar }
     }
+    case 'ed448':
+    case 'x448': {
+      const seed = curve448Seed(spec.kind)
+      return { kind: spec.kind, publicKey: curve448PublicKey(spec.kind, seed), seed }
+    }
+    default:
+      return { kind: spec.kind, ...pqGenerate(spec.kind) }
   }
 }
 

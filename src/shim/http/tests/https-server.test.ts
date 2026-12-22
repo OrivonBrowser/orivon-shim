@@ -136,7 +136,7 @@ describe('https.createServer', () => {
   it('passes the TLS options to listenSecure and the http options to the server', async () => {
     const fake = installFakeSecureOrivon()
     const https = await import('../https.js')
-    const server = https.createServer({ cert: Buffer.from('C'), key: 'K', ca: 'CA', requestCert: true, ALPNProtocols: ['http/1.1'], keepAliveTimeout: 1234, minVersion: 'TLSv1.3' })
+    const server = https.createServer({ cert: Buffer.from('C'), key: 'K', ca: 'CA', requestCert: true, ALPNProtocols: ['http/1.1'], keepAliveTimeout: 1234 })
     await new Promise<void>((resolve) => { server.once('listening', resolve); server.listen(8443, '127.0.0.1') })
 
     expect(fake.listenCalls).toEqual([{ cert: 'C', key: 'K', ca: 'CA', requestCert: true, alpnProtocols: ['http/1.1'], port: 8443, scope: 'local' }])
@@ -144,7 +144,7 @@ describe('https.createServer', () => {
     server.close()
   })
 
-  it('is an http server over a net.Server, and not a tls.Server', async () => {
+  it('is an http server over a net.Server, and a tls.Server as in Node', async () => {
     installFakeSecureOrivon()
     const https = await import('../https.js')
     const http = await import('../http.js')
@@ -153,7 +153,7 @@ describe('https.createServer', () => {
     const server = https.createServer({ cert: 'C', key: 'K' })
     expect(server).toBeInstanceOf(NetServer)
     expect(server).toBeInstanceOf(http.Server)
-    expect(server).not.toBeInstanceOf(tls.Server)
+    expect(server).toBeInstanceOf(tls.Server)
   })
 
   it('close() lets a request in flight finish, then closes the listener', async () => {
@@ -173,29 +173,27 @@ describe('https.createServer', () => {
   })
 })
 
-describe('https.createServer refuses by name what the broker cannot serve', () => {
-  it('an option that picks a certificate or a context by another route', async () => {
-    installFakeSecureOrivon()
+describe('https.createServer on the two TLS routes', () => {
+  it('listens with net.listen for an option the browser\'s listener has no field for, and is a tls.Server', async () => {
+    const fake = installFakeSecureOrivon({ plain: true })
     const https = await import('../https.js')
-    const { OrivonShimError } = await import('../../errors.js')
-    for (const name of ['SNICallback', 'ALPNCallback', 'secureContext', 'sessionTimeout', 'ticketKeys', 'pskCallback']) {
-      const build = (): unknown => https.createServer({ cert: 'C', key: 'K', [name]: () => undefined })
-      expect(build).toThrow(OrivonShimError)
-      expect(build).toThrow(new RegExp(`https\\.createServer: the '${name}' option is not available -- .*Orivon`))
-    }
-    expect(() => https.createServer({ cert: ['A', 'B'], key: ['A', 'B'] })).toThrow(/https\.createServer: this 'cert' shape is not available/)
+    const tls = await import('../../net/tls.js')
+    const server = https.createServer({ cert: 'C', key: 'K', SNICallback: () => undefined })
+    expect(server).toBeInstanceOf(tls.Server)
+    await new Promise<void>((resolve) => server.listen(8443, '127.0.0.1', () => resolve()))
+    expect(fake.plainListenCalls).toHaveLength(1)
+    expect(fake.listenCalls).toEqual([])
+    server.close()
   })
 
-  it('the four server methods, when called', async () => {
+  it('refuses addContext on a server that already listens with the browser\'s TLS', async () => {
     installFakeSecureOrivon()
     const https = await import('../https.js')
     const { OrivonShimError } = await import('../../errors.js')
     const server = https.createServer({ cert: 'C', key: 'K' })
-    for (const method of ['addContext', 'setSecureContext', 'setTicketKeys', 'getTicketKeys'] as const) {
-      expect(typeof server[method]).toBe('function')
-      expect(() => server[method]()).toThrow(OrivonShimError)
-      expect(() => server[method]()).toThrow(new RegExp(`https\\.Server#${method} is not available -- Orivon`))
-    }
+    await new Promise<void>((resolve) => server.listen(8443, '127.0.0.1', () => resolve()))
+    expect(() => server.addContext('a', { cert: 'C', key: 'K' })).toThrow(OrivonShimError)
+    server.close()
   })
 
   it('a member https still lacks names itself on the default export', async () => {

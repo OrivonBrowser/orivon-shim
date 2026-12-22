@@ -14,6 +14,7 @@ import { refuseUncloneable } from '../uncloneable.js'
 import { refuseUntransferable } from '../untransferable.js'
 import { transferredAway, unwrapPorts } from './node-port.js'
 import { wrapPortsDeep } from './deep-ports.js'
+import { carrySignals } from './signal-transfer.js'
 import { threadHub } from './thread-hub.js'
 import { WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from './symbols.js'
 
@@ -180,9 +181,11 @@ export function createPostMessageToThread (realm: () => Realm = currentRealm): (
         const list = transferItems(transferList)
         refuseUntransferable(list)
         refuseUncloneable(value)
-        const transfer = list.map(unwrapPorts) as Transferable[]
-        const message: WorkerMessage = { type: 'worker-message', source: here.threadId, target: threadId, value: unwrapPorts(value), transfer, ack: channel.port2 }
+        const signals = carrySignals(value, list)
+        const transfer = signals.list.map(unwrapPorts) as Transferable[]
+        const message: WorkerMessage = { type: 'worker-message', source: here.threadId, target: threadId, value: unwrapPorts(signals.value), transfer, ack: channel.port2 }
         port.postMessage(message, carriedBy(message))
+        signals.commit()
         transferredAway(list)
       }
     } catch (error) {
