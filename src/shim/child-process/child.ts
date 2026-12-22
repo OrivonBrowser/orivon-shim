@@ -8,6 +8,7 @@ import { Buffer } from 'buffer'
 import { EventEmitter } from 'events'
 import { Readable, Writable } from 'stream'
 import { codedError } from '../node-errors.js'
+import { signalName as linuxSignalName, signalNumber } from '../wasix/signal-names.js'
 import { lineSink } from '../wasi/stdio.js'
 import { registerChild, releaseChild } from './pids.js'
 import { queueFromEventLoop } from '../uncaught.js'
@@ -90,6 +91,8 @@ export class ChildProcess extends EventEmitter {
   #ended = false
   #killing = false
   #started = false
+  /** Set for a program that hears signals and takes a new terminal size (a WASIX one). */
+  #takesSignals = false
   readonly #inherit: Record<StreamName, ReturnType<typeof lineSink>>
 
   constructor (options: ChildOptions) {
@@ -142,6 +145,10 @@ export class ChildProcess extends EventEmitter {
   /** Stops the child now; 'exit' follows asynchronously, as it does in Node. */
   kill (signal?: string | number): boolean {
     if (signal === 0) return !this.#ended && !this.#killing
+    if (this.#takesSignals) {
+      const sent = this.#signalProgram(signal)
+      if (sent !== undefined) return sent
+    }
     const name = signalName(signal)
     if (this.#ended || this.#killing) return false
     this.#killing = true
@@ -149,6 +156,27 @@ export class ChildProcess extends EventEmitter {
     this.#worker?.terminate()
     queueFromEventLoop(() => { this.#finish(null, name) })
     return true
+  }
+
+  /**
+   * Hands `signal` to a program that can take it: it may handle it and go on, so the child ends only when it says so, with
+   * its own code or by the signal. Undefined for SIGKILL, which ends the child here and now.
+   */
+  #signalProgram (signal: string | number | undefined): boolean | undefined {
+    const number = typeof signal === 'number' ? signal : signalNumber(signal ?? 'SIGTERM')
+    if (number === undefined || signalNumber(linuxSignalName(number)) !== number) {
+      throw codedError(TypeError, 'ERR_UNKNOWN_SIGNAL', `Unknown signal: ${String(signal)}`)
+    }
+    if (linuxSignalName(number) === 'SIGKILL') return undefined
+    if (this.#ended || this.#killing) return false
+    this.killed = true
+    this.#post({ type: 'signal', signal: number })
+    return true
+  }
+
+  /** Not Node's: the terminal of a program spawned with `terminal` has a new size, which it hears as SIGWINCH. */
+  resize (columns: number, rows: number): void {
+    if (this.#takesSignals && !this.#ended) this.#post({ type: 'resize', columns, rows })
   }
 
   /** True once the child has ended or is being killed: nothing more should start it. */
@@ -197,7 +225,7 @@ export class ChildProcess extends EventEmitter {
   }
 
   #receive (message: FromWorker): void {
-    if (message.type === 'started') { this.#started = true; this.emit('spawn') }
+    if (message.type === 'started') { this.#started = true; this.#takesSignals = message.takesSignals === true; this.emit('spawn') }
     else if (message.type === 'output') this.#output(message.stream, message.data)
     else if (message.type === 'ipc') this.emit('message', message.message)
     // No child_process listener names this: it exists so worker_threads.Worker (thread.ts), which wraps a ChildProcess, can relay an uncaught error as its own 'error' event.

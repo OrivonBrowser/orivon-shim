@@ -1,0 +1,13 @@
+write(a, "1", 1) -> ok
+write(b, "2", 1) -> ok
+write(a, "3", 1) -> ok
+tell 6
+write(a, "4", 1) -> ok
+cat f: [abc1234] 7
+pwrite(a, "P", 1, 0) -> ok
+cat f: [abc1234P] 8
+truncate("f", 0) -> ok
+write(b, "x", 1) -> ok
+cat f: [x] 1
+write(a, "o", 1) -> ok
+cat f: [o] 1

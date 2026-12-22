@@ -33,9 +33,9 @@ async function runToEnd (guest: Guest): Promise<void> {
   if (run.entry.kind === 'rewind') guest.onRewind?.(run.entry)
 
   const { fn, args } = entryCall(guest, run.entry)
-  const enter = usesContexts(run)
-    ? (wasm as unknown as { promising: (fn: EntryFunction) => EntryFunction }).promising(fn)
-    : fn
+  // Without stack switching the contexts calls say so (NOTSUP); the program still runs.
+  const { promising } = wasm as unknown as { promising?: (fn: EntryFunction) => EntryFunction }
+  const enter = usesContexts(run) && promising !== undefined ? promising(fn) : fn
   for (;;) {
     await enter(...args)
     const unwound = guest.onUnwound
