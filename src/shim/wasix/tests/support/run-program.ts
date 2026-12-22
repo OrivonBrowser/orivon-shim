@@ -68,12 +68,9 @@ function realNet (): SocketNet {
     scope === 'network' ? Object.assign(Object.create(handle) as T, { localAddress: '0.0.0.0' }) : handle
   return {
     connect: connectViaRealSocket(),
-    listen: listenViaRealSocket(),
-    udpBind: bindViaRealUdp(),
-    lookup: async ({ hostname }) => (await lookup(hostname, { all: true })).map(({ address, family }) => ({ address, family: family === 6 ? 'IPv6' as const : 'IPv4' as const }))
     listen: async (opts) => reporting(await listen(opts), opts.scope),
     udpBind: async (opts) => reporting(await udpBind(opts), opts.scope),
-    lookup: async ({ hostname }) => (await lookup(hostname, { all: true })).map(({ address, family }) => ({ address, family: family as 4 | 6 }))
+    lookup: async ({ hostname }) => (await lookup(hostname, { all: true })).map(({ address, family }) => ({ address, family: family === 6 ? 'IPv6' as const : 'IPv4' as const }))
   } as SocketNet
 }
 
