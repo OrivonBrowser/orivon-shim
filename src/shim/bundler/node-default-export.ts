@@ -57,9 +57,17 @@ function commonjsInNode (specifier: string, importer: string): boolean {
   }
 }
 
+/**
+ * Whether one of the plugin's own steps is asking where a request goes, each with a mark of its own (`orivon-…`). Its answer
+ * is a file, and a step that asked back would be asked again without end.
+ */
+function isOwnQuestion (pluginData: unknown): boolean {
+  return typeof pluginData === 'string' && pluginData.startsWith('orivon-')
+}
+
 export function registerNodeDefaultExport (build: PluginBuild): void {
   build.onResolve({ filter: /^[^./]/ }, async (args) => {
-    if ((args.kind !== 'import-statement' && args.kind !== 'dynamic-import') || args.pluginData === MARK || args.importer === '' || args.path.startsWith('node:')) return undefined
+    if ((args.kind !== 'import-statement' && args.kind !== 'dynamic-import') || isOwnQuestion(args.pluginData) || args.importer === '' || args.path.startsWith('node:')) return undefined
     const resolved = await build.resolve(args.path, { kind: args.kind, resolveDir: args.resolveDir, importer: args.importer, pluginData: MARK })
     if (resolved.errors.length > 0 || resolved.external || resolved.namespace !== 'file' || !/\.m?js$/.test(resolved.path)) return undefined
     if (!hasNodeCondition(resolved.path) || !isEsmWithoutDefault(resolved.path) || !commonjsInNode(args.path, args.importer)) return undefined

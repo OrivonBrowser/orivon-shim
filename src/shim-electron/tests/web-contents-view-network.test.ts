@@ -124,6 +124,27 @@ describe('the page of a view loaded from a data: address with baseURLForDataURL'
     expect(closed.seen.map((entry) => entry.url)).toEqual(['/x', '/ping'])
   })
 
+  it('what no form could send reaches another origin only once that allows it, asked with OPTIONS and no cookie; a redirect there asks too', async () => {
+    const closed = await server('closed', { 'access-control-allow-origin': '*' })
+    const open = await server('open', { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'DELETE', 'access-control-allow-headers': 'x-one' })
+    const own = await serve((_request, response) => { response.writeHead(307, { location: `${closed.origin}/moved` }); response.end() })
+    servers.push(own)
+    const electron = await tab([closed, open, own])
+    const { webContents } = new electron.WebContentsView()
+    await webContents.loadURL(PAGE, { baseURLForDataURL: `${own.origin}/` })
+    const seen = ({ seen }: Served): unknown[] => seen.map(({ method, url, headers }) => [method, url, headers['access-control-request-method'], headers['access-control-request-headers'], headers.origin, headers.cookie])
+    const init = '{ method: "DELETE", headers: { "X-One": "1" } }'
+
+    await expect(webContents.executeJavaScript(asked(`${closed.origin}/x`, init))).resolves.toBe('failed: Failed to fetch')
+    await expect(webContents.executeJavaScript(asked('/redirected', init))).resolves.toBe('failed: Failed to fetch')
+    expect(seen(closed)).toEqual([['OPTIONS', '/x', 'DELETE', 'x-one', own.origin, undefined], ['OPTIONS', '/moved', 'DELETE', 'x-one', own.origin, undefined]])
+    await expect(webContents.executeJavaScript(asked(`${open.origin}/x`, init))).resolves.toBe('hello from open')
+    expect(seen(open)).toEqual([['OPTIONS', '/x', 'DELETE', 'x-one', own.origin, undefined], ['DELETE', '/x', undefined, undefined, own.origin, undefined]])
+    // One for its own origin alone is not sent to another.
+    await expect(webContents.executeJavaScript(asked(`${open.origin}/y`, '{ mode: "same-origin" }'))).resolves.toBe('failed: Failed to fetch')
+    expect(open.seen).toHaveLength(2)
+  })
+
   it('a request of the page is one of the view\'s session\'s connections, which closeAllConnections closes', async () => {
     const silent = await serve(() => {})
     servers.push(silent)
