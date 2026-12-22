@@ -156,7 +156,7 @@ function esbuildBundles (first: Token[]): boolean {
 }
 
 /** What `import(` becomes: a function that gives its own file's `import()` to the loader, so a relative specifier resolves as it did. */
-const LOADER = '(s,o)=>import("node:module").then((m)=>m.default[Symbol.for("orivon.module.import")]((a,b)=>import(a,b),s,o))'
+const LOADER = '(s,o)=>import("node:module").then((m)=>m.default[Symbol.for("orivon.module.import")]((a,b)=>{const t=b?.with?.type;return t==="json"?import(a,{with:{type:"json"}}):t==="css"?import(a,{with:{type:"css"}}):import(a)},s,o))'
 const OPEN = `Reflect.apply(${LOADER},void 0,[`
 const CLOSE = '])'
 

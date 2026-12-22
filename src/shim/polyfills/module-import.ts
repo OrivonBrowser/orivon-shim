@@ -60,6 +60,8 @@ interface ModuleRecord {
 /** One module map with the hooks its imports meet: the app's, or the one a hook module of `register` is loaded in. */
 interface Loader {
   readonly records: Map<string, Promise<ModuleRecord>>
+  /** The records already made, which a `require()` of an ES module reads at once. */
+  readonly made: Map<string, ModuleRecord>
   readonly hooks: () => readonly LoaderHooks[]
   readonly ready: () => Promise<void>
 }
@@ -68,10 +70,17 @@ const registered: LoaderHooks[] = []
 let registering: Promise<void> = Promise.resolve()
 let registrationFailure: { error: unknown } | undefined
 
+/** Loaded at the first import and not with this file: some of those builtins read `Module` as they load. */
+async function registerMoreBuiltins (): Promise<void> {
+  await import('./module-import-builtins.js')
+}
+
 const mainLoader: Loader = {
   records: new Map(),
+  made: new Map(),
   hooks: () => registered,
   async ready () {
+    await registerMoreBuiltins()
     await registering
     const failure = registrationFailure
     registrationFailure = undefined
@@ -273,8 +282,8 @@ function executeCommonJs (target: ModuleRecord, given: unknown, typescript: bool
   fillFromExports(target, made.exports, true)
 }
 
-async function createRecord (loader: Loader, url: string, hint: string | null | undefined, attributes: Attributes): Promise<ModuleRecord> {
-  const loaded = await loadSource(loader, url, hint, attributes)
+/** The record of a module from its format and source. */
+function makeRecord (loader: Loader, url: string, loaded: Source): ModuleRecord {
   const { source } = loaded
   let { format } = loaded
   if (format === 'builtin') {
@@ -291,13 +300,12 @@ async function createRecord (loader: Loader, url: string, hint: string | null | 
     return made
   }
   if (format === 'commonjs' || format === 'commonjs-typescript') {
-    const replaced = source !== null && source !== undefined && loader.hooks().some((hook) => hook.load !== undefined)
+    const replaced = source !== null && source !== undefined && (hasImportHooks('load') || loader.hooks().some((hook) => hook.load !== undefined))
     const given = source ?? readFileSync(fileURLToPath(url))
     const typescript = format === 'commonjs-typescript'
     const made: ModuleRecord = newRecord(url, format, { execute: () => { executeCommonJs(made, given, typescript, replaced) } })
     return made
   }
-  if (format === 'wasm') return await webAssemblyRecord(url, source as BufferSource)
   if (format !== 'module' && format !== 'module-typescript' && format !== 'typescript') {
     throw codedError(RangeError, 'ERR_UNKNOWN_MODULE_FORMAT', `Unknown module format: ${format} for URL ${url}`)
   }
@@ -313,6 +321,13 @@ async function createRecord (loader: Loader, url: string, hint: string | null | 
     throw syntaxError(url, error)
   }
   return newRecord(url, format, { module, requests: module.requests })
+}
+
+async function createRecord (loader: Loader, url: string, hint: string | null | undefined, attributes: Attributes): Promise<ModuleRecord> {
+  const loaded = await loadSource(loader, url, hint, attributes)
+  const made = loaded.format === 'wasm' ? await webAssemblyRecord(url, loaded.source as BufferSource) : makeRecord(loader, url, loaded)
+  loader.made.set(url, made)
+  return made
 }
 
 async function webAssemblyRecord (url: string, bytes: BufferSource): Promise<ModuleRecord> {
@@ -392,6 +407,69 @@ function metaOf (url: string): object {
   meta.resolve = function resolve (specifier: unknown): string { return defaultResolution(String(specifier), url).url }
   meta.url = url
   return meta
+}
+
+// ---- require() of an ES module
+
+/** The record a `require()` needs at once: the synchronous hooks are the only ones that can answer it. */
+function recordNow (url: string, format: string | undefined, attributes: Attributes): ModuleRecord {
+  let made = mainLoader.made.get(url)
+  if (made === undefined) {
+    const read = (): Uint8Array => readFileSync(fileURLToPath(url)) as unknown as Uint8Array
+    const loaded = loadImportThroughHooks(url, format, attributes, (next, context) => withFormat(next, context.format, next === url ? read : () => readFileSync(fileURLToPath(next)) as unknown as Uint8Array)) as Source
+    if (loaded.format === 'wasm') throw requireAsync(url)
+    made = makeRecord(mainLoader, url, loaded)
+    mainLoader.made.set(url, made)
+    mainLoader.records.set(url, Promise.resolve(made))
+  }
+  checkAttributes(url, made.format, attributes)
+  return made
+}
+
+function requireAsync (url: string): Error {
+  return codedError(Error, 'ERR_REQUIRE_ASYNC_MODULE', `require() cannot be used on an ESM graph with top-level await. Use import() instead. To see where the top-level await comes from, use --experimental-print-required-tla.\n  Requiring ${url.startsWith('file:') ? fileURLToPath(url) : url} `)
+}
+
+/** `require()` of the ES module `content` at `filename`: the module and what it imports, linked and run before this returns. */
+function requireEsm (content: string, filename: string): unknown {
+  const url = pathToFileURL(filename).href
+  let root = mainLoader.made.get(url)
+  if (root === undefined) {
+    root = makeRecord(mainLoader, url, { format: 'module', source: content })
+    mainLoader.made.set(url, root)
+    mainLoader.records.set(url, Promise.resolve(root))
+  }
+  const graph = [root]
+  const seen = new Set(graph)
+  for (let index = 0; index < graph.length; index += 1) {
+    const current = graph[index] as ModuleRecord
+    if (current.deps.length < current.requests.length) {
+      current.deps = current.requests.map((one) => {
+        const resolved = resolveImportThroughHooks(one.specifier, current.url, one.attributes, (next, context) => defaultResolution(next, context.parentURL ?? current.url))
+        return recordNow(resolved.url, resolved.format, one.attributes)
+      })
+    }
+    for (const dep of current.deps) {
+      if (!seen.has(dep)) {
+        seen.add(dep)
+        graph.push(dep)
+      }
+    }
+  }
+  if (graph.some((one) => one.module?.async === true)) throw requireAsync(url)
+  for (const one of graph) instantiate(mainLoader, one)
+  for (const one of graph) if (one.state === 'new') checkImports(one)
+  for (const one of graph) fillModule(one)
+  void evaluate(root, new Set())
+  if (root.failure !== undefined) throw root.failure.error
+  const namespace = root.namespace
+  if (Object.prototype.hasOwnProperty.call(namespace, 'module.exports')) return namespace['module.exports']
+  if (!Object.prototype.hasOwnProperty.call(namespace, 'default') || Object.prototype.hasOwnProperty.call(namespace, '__esModule')) return namespace
+  // Node tells a transpiled `require` of a default export by this mark, on a namespace of its own.
+  const marked = namespaceObject()
+  const names = [...Object.keys(namespace), '__esModule'].sort()
+  for (const name of names) Object.defineProperty(marked, name, { enumerable: true, get: name === '__esModule' ? () => true : () => namespace[name] })
+  return Object.preventExtensions(marked)
 }
 
 /** Hoists a module's functions and takes its export getters, by running it up to its first `yield`. */
@@ -638,12 +716,19 @@ export function register (specifier: unknown, parentURL: unknown = undefined, op
   const name = `${specifier as string}`
   const parent = parentURL === undefined || parentURL === null ? 'data:' : `${parentURL as string}`
   const data = options?.data === undefined ? undefined : structuredClone(options.data, options.transferList === undefined ? undefined : { transfer: options.transferList })
-  const bundled = (globalThis as { [HOOK_MODULES]?: Map<string, () => Promise<unknown>> })[HOOK_MODULES]?.get(name)
-  const url = bundled === undefined ? defaultResolution(name, parent).url : undefined
+  // The hook module among the app's files is the one Node would load; the one the bundle holds answers when there is none.
+  let bundled = (globalThis as { [HOOK_MODULES]?: Map<string, () => Promise<unknown>> })[HOOK_MODULES]?.get(name)
+  let url: string | undefined
+  try {
+    url = defaultResolution(name, parent).url
+    bundled = undefined
+  } catch (error) {
+    if (bundled === undefined) throw error
+  }
   registering = registering.then(async () => {
     // A hook module meets the hooks registered before it, in a module map of its own, as on Node's loader thread.
     const earlier = registered.slice()
-    const own: Loader = { records: new Map(), hooks: () => earlier, ready: async () => {} }
+    const own: Loader = { records: new Map(), made: new Map(), hooks: () => earlier, ready: registerMoreBuiltins }
     const loaded = await (bundled === undefined ? load(own, await moduleFor(own, url as string, parent, {})) : bundled()) as HookModule
     if (typeof loaded.initialize === 'function') await loaded.initialize(data)
     registered.push({ name, resolve: loaded.resolve, load: loaded.load })
@@ -651,4 +736,6 @@ export function register (specifier: unknown, parentURL: unknown = undefined, op
 }
 
 compileImports.rewrite = rewriteDynamicImports
+compileImports.isModule = looksLikeModule
+compileImports.requireEsm = requireEsm
 compileImports.from = (filename) => async (specifier, options) => await importModule(mainLoader, specifier, pathToFileURL(filename).href, options)

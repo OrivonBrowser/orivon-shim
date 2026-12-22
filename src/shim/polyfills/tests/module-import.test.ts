@@ -165,6 +165,36 @@ export { threw }`
   })
 })
 
+describe('require() of an ES module', () => {
+  it('gives what Node gives: the namespace, with its mark on a default export, and refuses a top-level await', async () => {
+    await compare({
+      files: {
+        'a.mjs': 'export default 1; export const b = 2',
+        'c.mjs': 'export const b = 2; export * from "./deep.mjs"',
+        'deep.mjs': 'export const deep = true',
+        'named.mjs': 'const value = { k: 1 }; export { value as "module.exports" }',
+        'slow.mjs': 'await null',
+        'bad.mjs': 'throw new Error("bad")',
+        'typed/package.json': '{"type":"module"}',
+        'typed/a.js': 'export const typed = 1',
+        'found.js': 'export const found = 1',
+        'main.cjs': `module.exports = () => {
+          const out = []
+          for (const name of ['./a.mjs', './c.mjs', './named.mjs', './typed/a.js', './found.js']) {
+            const value = require(name)
+            out.push([Object.keys(value), JSON.stringify(value), require(name) === value])
+          }
+          for (const name of ['./slow.mjs', './bad.mjs']) {
+            try { require(name) } catch (error) { out.push([error.code, error.message.split('\\n')[0]]) }
+          }
+          return out
+        }`
+      },
+      body: "const main = (await imp(at('main.cjs'))).default; return [main(), (await imp(at('a.mjs'))).b]"
+    })
+  })
+})
+
 describe('what stays the engine\'s', () => {
   it('passes a relative specifier and an https URL to the engine\'s own import()', async () => {
     for (const specifier of ['./chunk.js', '../x.js', 'https://site.example/x.js']) {

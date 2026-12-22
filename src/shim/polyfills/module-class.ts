@@ -171,15 +171,29 @@ Object.defineProperty(Module, 'wrapper', {
   }
 })
 
-prototype._compile = function (this: Module, content: string, filename: string, format?: string): unknown {
-  if (format === 'module') {
-    throw refuseShim('module.require', 'not-applicable',
-      `require('${filename}') is an ES module, which a CommonJS require cannot evaluate here: import it`)
+/** `require()` of an ES module: its namespace is the module's `exports`. */
+function requireModule (module: Module, content: string, filename: string): unknown {
+  if (compileImports.requireEsm === undefined) {
+    throw refuseShim('module.require', 'not-applicable', `require('${filename}') is an ES module, which the loader of \`module\` evaluates: nothing here has loaded it`)
   }
+  observeLoad(filename, content)
+  module.exports = compileImports.requireEsm(content, filename)
+  return undefined
+}
+
+prototype._compile = function (this: Module, content: string, filename: string, format?: string): unknown {
+  if (format === 'module') return requireModule(this, content, filename)
   observeLoad(filename, content)
   // A text that a replaced `Module.wrap` builds goes to the engine as it is, its `import()` with it.
   const rewritten = wrapState.patched ? undefined : compileImports.rewrite?.(stripBOM(content))
-  const compiled = compileWrapper(filename, rewritten ?? content, wrapState.patched ? Module.wrap(content) : undefined, rewritten === undefined ? [] : ['__ovImport'])
+  let compiled: (...args: unknown[]) => unknown
+  try {
+    compiled = compileWrapper(filename, rewritten ?? content, wrapState.patched ? Module.wrap(content) : undefined, rewritten === undefined ? [] : ['__ovImport'])
+  } catch (error) {
+    // As in Node, a `.js` file whose package names no type is an ES module when only its syntax says so.
+    if (error instanceof SyntaxError && !filename.endsWith('.cjs') && compileImports.isModule?.(content) === true) return requireModule(this, content, filename)
+    throw error
+  }
   const require: CjsRequire = makeRequire(this, Module)
   const exports = this.exports
   const args = [exports, require, this, filename, dirname(filename)]

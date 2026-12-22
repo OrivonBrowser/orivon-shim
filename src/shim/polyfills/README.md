@@ -316,11 +316,17 @@ last-registered first, each holds the one before it as `nextResolve` or `nextLoa
 A resolve hook sees the request as written, the importer as a `file:` URL (`parentURL`) and the conditions of a `require`
 (`require`, `node`, `node-addons`, `module-sync`); a load hook sees the module by URL, its format (from its extension and the
 `type` of its package, or what a resolve hook named) and the same conditions, and may answer text or bytes. A builtin is
-`node:<id>` to a resolve hook, as in Node. Different: only a `require` that this package's loader serves meets a hook, so a
-native `import()` and an ES module graph never do; a load hook is not called for a builtin, where Node calls it with the
-format `builtin`; and the loader's resolution takes the request alone, so a hook that passes its own `conditions` on does not
-change which file is found. `module.register`, whose asynchronous hooks customise the engine's ES module loader on a thread of
-its own, refuses by name and says to use `registerHooks`. `syncBuiltinESMExports()` does nothing and returns `undefined`: the
+`node:<id>` to a resolve hook, as in Node. Different: only a `require` or an `import()` that this package's loader serves
+meets a hook; a load hook is not called for a builtin, where Node calls it with the format `builtin`; and the loader's
+resolution takes the request alone, so a hook that passes its own `conditions` on does not change which file is found.
+
+**`import()` of a name made at run time, and `require()` of an ES module, are evaluated here**
+([`module-import.ts`](module-import.ts)): the module's text is rewritten into a generator function
+([`module-esm-transform.ts`](module-esm-transform.ts), line for line, so a stack names the right line), its imports are linked
+before anything runs, and the graph is evaluated in Node's order. A namespace is an object of accessors.
+`module.register` runs Node's asynchronous hook chain ([`module-register.ts`](module-register.ts)) over the same `import()`
+calls, on the page itself rather than a thread of its own.
+`syncBuiltinESMExports()` does nothing and returns `undefined`: the
 named exports of a module here are fixed bindings of its own source, so a function patched onto the default object is not what
 a later named import names, where Node updates it (`tests/module-hooks.test.ts` shows both).
 `tests/module-hooks-chain.test.ts` runs the same hooks and files through Node's `require` and this loader and compares what
