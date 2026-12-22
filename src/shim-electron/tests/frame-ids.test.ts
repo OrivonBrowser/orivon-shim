@@ -40,3 +40,38 @@ describe('frame ids', () => {
     expect([module.fromId(id, sub.routingId) === inner, module.fromFrameToken(id, sub.frameToken) === inner]).toEqual([true, true])
   })
 })
+
+describe('a child frame', () => {
+  it('takes the video frame at a point of its own document', async () => {
+    const taken: unknown[] = []
+    const view = new DomWindow({ url: 'https://app.example/index.html' }) as unknown as RealmGlobal
+    ;(view.document as unknown as Document).body.innerHTML = '<iframe></iframe>'
+    const main = createMainFrame({
+      id: 90, page: () => view, url: () => '', destroyed: () => false, send: () => {}, postMessage: () => {},
+      ipc: () => ({}) as IpcMainLike, execute: async () => undefined, reload: () => {},
+      videoFrame: (member, x, y, document) => { taken.push([member, x, y, document]) }
+    })
+    const [inner] = main.frames
+    inner!.copyVideoFrameAt(3, 4)
+    main.copyVideoFrameAt(1, 2)
+    expect(taken).toEqual([['copyVideoFrameAt', 3, 4, (view.document as unknown as Document).querySelector('iframe')!.contentDocument], ['copyVideoFrameAt', 1, 2, undefined]])
+  })
+})
+
+describe('collectJavaScriptCallStack', () => {
+  const frameOf = (policy: string | null, destroyed = false) => {
+    const view = { location: { href: 'https://app.example/index.html' }, fetch: async () => new Response(null, policy === null ? {} : { headers: { 'Document-Policy': policy } }) } as unknown as RealmGlobal
+    return createMainFrame({
+      id: 91, page: () => view, url: () => '', destroyed: () => destroyed, send: () => {}, postMessage: () => {},
+      ipc: () => ({}) as IpcMainLike, execute: async () => undefined, reload: () => {}, videoFrame: () => {}
+    })
+  }
+
+  it('answers Chromium\'s sentence for a document that did not opt in, and does not settle for one that did', async () => {
+    await expect(frameOf(null).collectJavaScriptCallStack()).resolves.toBe('Website owner has not opted in for JS call stacks in crash reports.')
+    await expect(frameOf('include-js-call-stacks-in-crash-reports=?0').collectJavaScriptCallStack()).resolves.toContain('not opted in')
+    const waiting = Symbol('waiting')
+    await expect(Promise.race([frameOf('include-js-call-stacks-in-crash-reports').collectJavaScriptCallStack(), new Promise((resolve) => { setTimeout(() => { resolve(waiting) }, 50) })])).resolves.toBe(waiting)
+    await expect(frameOf(null, true).collectJavaScriptCallStack()).rejects.toThrow('disposed')
+  })
+})

@@ -110,15 +110,15 @@ export function addContentsMembers (given: ContentsMemberDeps): void {
     network: contents.session?.fetch?.bind(contents.session)
   })
 
-  const pictureOf = async (contents: ContentsShape, x: number, y: number, kind: PictureKind): Promise<Uint8Array | null> => {
-    const document = documentOf(contents)
+  const pictureOf = async (contents: ContentsShape, x: number, y: number, kind: PictureKind, inFrame?: Document): Promise<Uint8Array | null> => {
+    const document = inFrame ?? documentOf(contents)
     return document === undefined ? null : await pictureAt(document, x, y, kind, readerOf(contents))
   }
 
   /** Puts the picture on the app's clipboard, which writes the system's at once, or at the next click where the browser asks for one. */
-  const copyPicture = (contents: ContentsShape, x: number, y: number, kind: PictureKind): void => {
+  const copyPicture = (contents: ContentsShape, x: number, y: number, kind: PictureKind, inFrame?: Document): void => {
     void (async () => {
-      const bytes = await pictureOf(contents, x, y, kind)
+      const bytes = await pictureOf(contents, x, y, kind, inFrame)
       if (bytes === null) return
       const module = current.electron() as { clipboard?: { writeImage: (image: unknown) => void }, nativeImage?: { createFromBuffer: (bytes: Uint8Array) => unknown } }
       const image = module.nativeImage?.createFromBuffer(bytes)
@@ -194,11 +194,11 @@ export function addContentsMembers (given: ContentsMemberDeps): void {
       const images = (current.electron() as { nativeImage: { createFromPath: (path: string) => DragImage } }).nativeImage
       startDrag(item, { readFile: current.readFile, imageAt: (path) => images.createFromPath(path) })
     },
-    saveVideoFrameAs (this: ContentsShape, x: number, y: number) {
-      void pictureOf(this, x, y, 'video').then((bytes) => { if (bytes !== null) save(new Blob([bytes as BlobPart], { type: 'image/png' }), 'frame.png') }).catch(current.report)
+    saveVideoFrameAs (this: ContentsShape, x: number, y: number, inFrame?: Document) {
+      void pictureOf(this, x, y, 'video', inFrame).then((bytes) => { if (bytes !== null) save(new Blob([bytes as BlobPart], { type: 'image/png' }), 'frame.png') }).catch(current.report)
     },
     copyImageAt (this: ContentsShape, x: number, y: number) { copyPicture(this, x, y, 'image') },
-    copyVideoFrameAt (this: ContentsShape, x: number, y: number) { copyPicture(this, x, y, 'video') },
+    copyVideoFrameAt (this: ContentsShape, x: number, y: number, inFrame?: Document) { copyPicture(this, x, y, 'video', inFrame) },
     sendToFrame (this: ContentsShape, frame: number | readonly number[], channel: string, ...args: unknown[]) {
       const id = Array.isArray(frame) ? frame[1] : frame
       const main = this.mainFrame?.routingId
