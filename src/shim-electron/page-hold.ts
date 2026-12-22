@@ -40,6 +40,7 @@
 
 import type { BootConfig, BundleRef } from './boot-contract.js'
 import { clearDrawing, drawBackground, drawError } from './error-overlay.js'
+import { isPreloadFile, runPreloadFile } from './preload-file.js'
 import { HELD_KIND_ATTRIBUTE, HELD_SCRIPT_TYPE, RUNTIME_GLOBAL, type CreatePageHost, type PageHost, type RealmGlobal, type RuntimeSeed } from './seams.js'
 
 type HostEnv = Omit<RuntimeSeed, 'page'>
@@ -295,7 +296,8 @@ function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: 
     async () => {
       // One that does not load is reported, and the next runs, as Electron goes on after a `preload-error`.
       for (const bundle of host.preloads?.() ?? []) {
-        try { await loadBundle(env.global, bundle) } catch (error) { env.report(error) }
+        if (isPreloadFile(bundle)) runPreloadFile(env.global, bundle, host.nodeModules === true)
+        else try { await loadBundle(env.global, bundle) } catch (error) { env.report(error) }
       }
       if (env.config.preload !== null && host.windowPreload !== false) await loadBundle(env.global, env.config.preload)
       if (host.bare === true) env.global[RUNTIME_GLOBAL]?.bare?.()

@@ -110,6 +110,8 @@ export interface WindowModelOptions {
   readonly served?: ServedPages
   /** The bundle the build made of the preload script at `path`, for a `<webview>` that names one; throws where it made none. */
   readonly preload?: (path: string) => BundleRef
+  /** What a window runs in the place of the build's preload for `webPreferences.preload`, where that is a file read at run time. */
+  readonly windowPreload?: (path: string) => BundleRef | undefined
 }
 
 /** Whether `preferences` give the page itself `require`, as Electron decides it: isolation from the preload, or a sandbox, leaves it none. */
@@ -474,6 +476,10 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       chooseSession(this.webContents, given.webPreferences)
       keepPictureOptions(this.webContents, given.webPreferences, given.transparent === true)
       guests.host(this.webContents, given.webPreferences as Preferences | null | undefined)
+      if (typeof preload === 'string' && preload.startsWith('/')) {
+        const own = beside.windowPreload?.(preload)
+        if (own !== undefined) choosePreloads(this.webContents, [own], false)
+      }
       Object.assign(this, {
         [STATE]: {
           seat: ordinal === 1 ? seat : refusable(this, seat),
