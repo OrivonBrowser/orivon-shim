@@ -1,0 +1,157 @@
+// `open`: which orivon.fs flags a program's flags become, chosen so that an ordinary open is one call. A file that was
+// only read is looked at through its handle, which answers the `fstat` that usually follows.
+
+import type { FileHandle, FileStat } from '../../../../contracts/handles.js'
+import { inodeFor } from '../../../wasi/fds.js'
+import { Oflags } from '../../../wasi/preview1/flags.js'
+import type { Call, OpenFile } from '../types.js'
+import { DeviceFile } from './devices.js'
+import { DIRECTORY_RIGHTS } from './directory.js'
+import { fail, isErrno } from './errno.js'
+import { BytesFile, RegularFile } from './file.js'
+import { ask, openHandleAt, statIfPresent } from './host.js'
+import { targetOf } from './links.js'
+import { intoExpected } from './names.js'
+import { Right } from './positioned.js'
+import type { Found, Vfs } from './vfs.js'
+
+export interface OpenRequest {
+  readonly base: string
+  readonly path: string
+  /** `LOOKUPFLAGS_SYMLINK_FOLLOW`: the C library leaves it out for `O_NOFOLLOW`. */
+  readonly follow: boolean
+  readonly oflags: number
+  readonly rights: bigint
+  readonly fdflags: number
+}
+
+export async function openPath (vfs: Vfs, call: Call, request: OpenRequest): Promise<OpenFile> {
+  const exclusive = (request.oflags & Oflags.CREAT) !== 0 && (request.oflags & Oflags.EXCL) !== 0
+  const follow = request.follow && !exclusive
+  return await vfs.at(request.base, request.path, follow, async (found) => {
+    const file = await openFound(vfs, call, request, found, follow)
+    return file ?? await openPath(vfs, call, request)
+  })
+}
+
+/** Undefined when the file turned out to be a link to follow. */
+async function openFound (vfs: Vfs, call: Call, request: OpenRequest, found: Found, follow: boolean): Promise<OpenFile | undefined> {
+  const { oflags, fdflags } = request
+  const { place, path, trailingSlash } = found
+  const creat = (oflags & Oflags.CREAT) !== 0
+  const exclusive = creat && (oflags & Oflags.EXCL) !== 0
+  const trunc = (oflags & Oflags.TRUNC) !== 0
+  const wantsDirectory = (oflags & Oflags.DIRECTORY) !== 0 || trailingSlash
+  const rights = request.rights & DIRECTORY_RIGHTS
+  const write = (rights & Right.FD_WRITE) !== 0n || trunc
+  const read = (rights & Right.FD_READ) !== 0n || !write
+
+  const directory = (): OpenFile => {
+    if (exclusive) fail('EEXIST')
+    if (write) fail('EISDIR')
+    return vfs.openDirectory(path, fdflags)
+  }
+  /** What is there is no folder. */
+  const notDirectory = (): void => {
+    if (wantsDirectory) fail('ENOTDIR')
+    if (exclusive) fail('EEXIST')
+  }
+
+  switch (place.kind) {
+    case 'virtual': return directory()
+    case 'device': {
+      notDirectory()
+      const fd = place.name === 'stdin' ? 0 : place.name === 'stdout' ? 1 : place.name === 'stderr' ? 2 : undefined
+      if (fd !== undefined) return call.process.fds.need(fd).file
+      if (place.name === 'tty') return terminalOf(call)
+      return new DeviceFile(place.name, fdflags, rights)
+    }
+    case 'descriptor': {
+      const descriptor = call.process.fds.get(place.fd) ?? fail('ENOENT')
+      return descriptor.file
+    }
+    case 'exe': {
+      notDirectory()
+      if (write) fail('EACCES')
+      return new BytesFile(call.process.program.bytes, inodeFor(path), fdflags, rights)
+    }
+    case 'none': return fail('ENOENT')
+  }
+
+  const { key } = place
+  if (key === '.') return directory()
+  if (trailingSlash && creat) fail('EISDIR')
+
+  if (!follow) {
+    const stat = await statIfPresent(vfs.fs, key)
+    if (stat !== undefined && await targetOf(key, stat) !== undefined) {
+      if (exclusive) fail('EEXIST')
+      fail(wantsDirectory ? 'ENOTDIR' : 'ELOOP')
+    }
+  }
+
+  if (wantsDirectory) {
+    const stat = await statIfPresent(vfs.fs, key)
+    if (stat === undefined) return place.expected === true ? directory() : fail('ENOENT')
+    if (follow && await targetOf(key, stat) !== undefined) return undefined
+    if (!stat.isDirectory) fail('ENOTDIR')
+    return directory()
+  }
+
+  let handle: FileHandle
+  let existed = false
+  const open = async (flags: string): Promise<FileHandle> => await openHandleAt(vfs.fs, key, flags)
+  const create = async (flags: string): Promise<FileHandle> => {
+    const made = await intoExpected(vfs, path, async () => await open(flags))
+    await vfs.rootNames.made(key)
+    return made
+  }
+  if (exclusive) {
+    handle = await create(read ? 'wx+' : 'wx')
+  } else if (creat && trunc) {
+    handle = await create(read ? 'w+' : 'w')
+  } else {
+    existed = true
+    try {
+      handle = await open(write ? 'r+' : 'r')
+    } catch (error) {
+      if (!isErrno(error, 'ENOENT')) throw error
+      if (!creat) return place.expected === true ? directory() : fail('ENOENT')
+      existed = false
+      try {
+        handle = await create(read ? 'wx+' : 'wx')
+      } catch (raced) {
+        if (!isErrno(raced, 'EEXIST')) throw raced
+        existed = true
+        handle = await open(write ? 'r+' : 'r')
+      }
+    }
+  }
+
+  if (trunc && !existed) vfs.nodes.of(key).changes++
+  let seen: FileStat | undefined
+  if (existed) {
+    seen = await ask(async () => await handle.stat())
+    if (seen.isDirectory) {
+      await handle.close()
+      return directory()
+    }
+    if (follow && await targetOf(key, seen) !== undefined) {
+      await handle.close()
+      return undefined
+    }
+    if (trunc) {
+      await ask(async () => { await handle.truncate(0) })
+      vfs.nodes.of(key).changes++
+      seen = undefined
+    }
+    vfs.rootNames.meet(key)
+  }
+  return new RegularFile(handle, vfs.nodes.of(key), fdflags, rights, seen)
+}
+
+/** `/dev/tty`: the terminal where the program has one, and otherwise its output, so what it writes there is seen. */
+function terminalOf (call: Call): OpenFile {
+  const standard = [0, 1, 2].map((fd) => call.process.fds.get(fd)?.file)
+  return standard.find((file) => file?.kind === 'terminal') ?? call.process.fds.need(1).file
+}

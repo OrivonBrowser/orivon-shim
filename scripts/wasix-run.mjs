@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Runs a WASIX program on this host in plain Node:
-//   node scripts/wasix-run.mjs [--dir <folder>] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] <program.wasm> [args]
+//   node scripts/wasix-run.mjs [--dir <folder>] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] [--argv0 <name>] <program.wasm> [args]
 // The folder is the program's `/` (a new empty one without --dir). ORIVON_WASIX_TRACE=1 prints each call with its
 // arguments and what it answered on stderr.
 
@@ -16,7 +16,7 @@ const root = fileURLToPath(new URL('../', import.meta.url))
 const harness = join(root, 'src/shim/wasix/tests/support/run-program.ts')
 
 function usage () {
-  process.stderr.write('usage: wasix-run.mjs [--dir <folder>] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] <program.wasm> [args]\n')
+  process.stderr.write('usage: wasix-run.mjs [--dir <folder>] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] [--argv0 <name>] <program.wasm> [args]\n')
   process.exit(64)
 }
 
@@ -33,11 +33,12 @@ for (; at < argv.length && argv[at].startsWith('--'); at++) {
   else if (flag === '--env') options.env.push(value)
   else if (flag === '--cwd') options.cwd = value
   else if (flag === '--serve') options.serve = value
+  else if (flag === '--argv0') options.argv0 = value
   else usage()
 }
 const file = argv[at]
 if (file === undefined) usage()
-options.args = [file, ...argv.slice(at + 1)]
+options.args = [options.argv0 ?? file, ...argv.slice(at + 1)]
 
 /** The newest change under `folder`, so the bundle is built again only when a source changed. */
 function newest (folder) {
@@ -85,6 +86,8 @@ const write = (stream) => (data) => new Promise((resolve) => { stream.write(data
 process.stdout.on('error', () => process.exit(141))
 
 const { module, guestSource } = await bundledHarness()
+// In a terminal the program's own line editing and Ctrl-C are what run, so this one passes each key as it is typed.
+if (options.terminal !== undefined && process.stdin.isTTY) process.stdin.setRawMode(true)
 const result = await module.runProgram(new Uint8Array(readFileSync(file)), {
   ...options,
   guestSource,

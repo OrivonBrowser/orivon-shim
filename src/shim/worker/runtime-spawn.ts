@@ -14,6 +14,7 @@ import { type Instantiate, instantiateComponent } from '../wasi-p2/run.js'
 import { createOrivonClient } from './orivon-client.js'
 import { OutputAcks, type ParentChannel } from './parent.js'
 import type { SpawnProgram, SpawnStart, StreamName } from './protocol.js'
+import { runThreaded } from './runtime-spawn-wasix.js'
 
 /** stdin as the program reads it: chunks from the page, until it ends the stream. */
 class StdinQueue implements StdinSource {
@@ -46,6 +47,7 @@ export type LoadComponent = (glue: string) => Promise<Instantiate>
 const importComponent: LoadComponent = async (glue) => ((await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ glue)) as { instantiate: Instantiate }).instantiate
 
 export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: typeof WebAssembly = WebAssembly, loadComponent: LoadComponent = importComponent): Promise<void> {
+  if (start.program.kind === 'threaded') return await runThreaded(start, start.program, parent, wasm)
   const stdin = new StdinQueue()
   const acks = new OutputAcks()
   parent.onMessage((message) => {
@@ -64,9 +66,9 @@ export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: 
   const io = { stdin, stdout: sink('stdout'), stderr: sink('stderr') }
   let run: () => Promise<number>
   try {
-    run = start.program.kind === 'core'
-      ? await prepareProgram(start, start.program, orivon, io, wasm)
-      : await prepareComponent(start, start.program, orivon, io, wasm, loadComponent)
+    run = start.program.kind === 'component'
+      ? await prepareComponent(start, start.program, orivon, io, wasm, loadComponent)
+      : await prepareProgram(start, start.program as Extract<SpawnProgram, { kind: 'core' }>, orivon, io, wasm)
   } catch (error) {
     parent.post({ type: 'failed', error: { name: 'Error', message: String((error as Error)?.message ?? error), code: 'ENOEXEC' } })
     return
