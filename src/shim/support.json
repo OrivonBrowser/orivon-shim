@@ -753,7 +753,7 @@
         {
           "level": "different",
           "members": ["createSocket", "Socket"],
-          "note": "`udp6` gives an IPv4 socket, and a send your permissions refuse is dropped silently. There is no multicast: `addMembership` and the other membership calls throw, and the options that tune delivery (`setTTL`, `setMulticastTTL`, `setMulticastLoopback`, `setBroadcast`, `setMulticastInterface` and the buffer sizes) do nothing. `connect` is missing.",
+          "note": "`udp6` gives an IPv4 socket, and a send your permissions refuse is dropped silently. There is no multicast: `addMembership` and the other membership calls throw, and the options that tune delivery (`setTTL`, `setMulticastTTL`, `setMulticastLoopback`, `setBroadcast`, `setMulticastInterface` and the buffer sizes) do nothing. `connect` is the shim's own: the socket hears and sends to its peer only, and a peer that is not listening is not reported (`ECONNREFUSED` in Node). Binding an address other than loopback or every interface is Node's `EADDRNOTAVAIL`, `reuseAddr` and `reusePort` share no port, `bind({ fd })` is `ERR_INVALID_FD_TYPE`, and the buffer sizes read back what was set.",
           "report": "udp6 is IPv4, and a refused send is dropped",
           "absent": false
         },

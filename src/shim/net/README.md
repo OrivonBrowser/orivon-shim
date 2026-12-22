@@ -187,8 +187,10 @@ channel of its own, with credit that holds a fast writer back. A path in the app
 that is ended without closing is noticed through its locks. That is what the platform specifies and Node's own locks
 do not do for a waiting request, so no test here covers it: *provisional* until a run in the browser shows it.
 
-**[`dgram-socket.ts`](dgram-socket.ts) validates a send before the broker sees it**, as Node does:
-the broker's write path drops a malformed datagram silently.
+**[`dgram-socket.ts`](dgram-socket.ts) follows the states of Node's `lib/dgram.js`**, and [`dgram-args.ts`](dgram-args.ts)
+validates a `send` before the broker sees it: the broker's write path drops a malformed datagram silently. A send, a
+`connect` or a `close` made before the bind has finished waits for it, in order. `orivon.net` has no connected datagram
+socket, so a connected socket keeps its peer itself: it sends there, and delivers only what comes from that address and port.
 
 **`BlockList`, `SocketAddress` and `_normalizeArgs` are pure computation and ask for no permission.**
 [`ip-address.ts`](ip-address.ts) reads an address text as libuv does (`uv_ip4_addr`, `uv_ip6_addr`: no leading zero in an
