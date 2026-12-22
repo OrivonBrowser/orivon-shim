@@ -1,3 +1,4 @@
+// builds: exceptions
 // One program for the processes tests: the first argument names the case, `child` cases are what it starts.
 #define _GNU_SOURCE
 #include <errno.h>
