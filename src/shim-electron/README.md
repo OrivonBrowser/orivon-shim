@@ -262,6 +262,14 @@ with `support-row.ts` for the shape of a row and `support-rows/shared.ts` for se
 **What the shim itself draws goes in one layer (`page-layer.ts`)**, a leaf any part may use: see Design notes, "page
 layer".
 
+**Smaller parts, by what they serve** (each file's header says what it does):
+
+- Windows and views: `browser-view.ts`, `window-members.ts`, `window-properties.ts`, `full-screen.ts`, `page-seat.ts`, `contents-picture-options.ts`.
+- `webContents` and frames: `contents-members.ts`, `contents-properties.ts`, `web-contents-events.ts`, `navigation-history.ts`, `edit-commands.ts`, `find-in-page.ts`, `input-events.ts`, `insert-css.ts`, `page-audio.ts`, `page-frames.ts`, `frame-ids.ts`, `web-frame.ts`, `web-frame-main.ts`, `js-call-stack.ts`, `net-emulation.ts`, `held-script.ts`, `isolated-agent.ts`, `isolated-channel.ts`, `document-starting.ts`, `error-overlay.ts`.
+- `app`, `session` and the system: `app-session-members.ts`, `session-preloads.ts`, `protocol-source.ts`, `resolve-host.ts`, `downloads-watch.ts`, `spell-words.ts`, `gpu-info.ts`, `resource-usage.ts`, `native-theme.ts`, `platform-exports.ts`, `beep.ts`, `clipboard-item.ts`, `desktop-capturer.ts`, `context-bridge.ts`, `web-utils.ts`.
+- `cdp/` answers `webContents.debugger`'s protocol calls, `extensions/` runs `session.loadExtension`, `support-rows/`
+  holds the `electron` rows of `support.json`, and `generated/` the export names and refusal stand-ins.
+
 **What Electron does where its type file does not say is measured, and committed.** Each case of `tests/facts/*.cjs`
 runs in a real Electron (`scripts/record-electron-facts.ts`) and its answer is kept in `scripts/data/electron-facts.json`,
 which a test of the shim reads.

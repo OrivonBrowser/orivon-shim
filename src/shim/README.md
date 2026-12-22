@@ -13,12 +13,18 @@
 
 | Folder | Holds |
 |---|---|
-| (top level) | `globals.ts`, `virtual-root.ts`, `module-map.ts` (the alias table), `node-errors.ts`, `errors.ts`, `uncaught.ts`, `unimplemented.ts`, `orivon-global.ts`, `bind-scope.ts`, `port-releases.ts`, `stream-bytes.ts`, `encoding.ts`, `warn-once.ts`, `untransferable.ts` (what `markAsUntransferable` marks, and the `DataCloneError` a transfer list naming it gets), `transferable-signal.ts` (the signals `util.transferableAbortSignal` marks), `support.json` (the table of what works, member by member, served as `@orivon/shim/support.json`; `support-table.ts` is its type) |
+| (top level) | `globals.ts`, `virtual-root.ts`, `module-map.ts` (the alias table), `node-errors.ts`, `errors.ts`, `uncaught.ts`, `unimplemented.ts`, `orivon-global.ts`, `bind-scope.ts`, `port-releases.ts`, `stream-bytes.ts`, `encoding.ts`, `warn-once.ts`, `untransferable.ts` (what `markAsUntransferable` marks, and the `DataCloneError` a transfer list naming it gets), `transferable-signal.ts` (the signals `util.transferableAbortSignal` marks), `uncloneable.ts` (`markAsUncloneable`), `arg-errors.ts` (Node's argument errors), `callable-class.ts` (classes called without `new`), `child-signals.ts` and `child-signals-install.ts` (signals across a fork), `expose-gc.ts`, `is-shim-source.ts`, `limit-retry.ts` (asks again when the per-origin limiter refuses), `system-programs.ts` (where a program finds the programs the shim runs), `support.json` (the table of what works, member by member, served as `@orivon/shim/support.json`; `support-table.ts` is its type) |
 | [`node-globals/`](node-globals/) | What Node has on `globalThis` and a page lacks, loaded by a bundle that names it |
 | [`fs/`](fs/) | Node's `fs` over `orivon.fs` |
 | [`net/`](net/) | `net`, `tls`, `dgram` and `dns` over `orivon.net` |
 | [`http/`](http/) | `http` and `https`: the client, and `http.createServer` and `https.createServer`, over `net/`'s real socket and listeners |
 | [`polyfills/`](polyfills/) | The core polyfills |
+| [`llhttp/`](llhttp/) | llhttp as WebAssembly: the HTTP/1 parser of `http` and `_http_common` |
+| [`http2/`](http2/) | Node's `lib/internal/http2` over nghttp2 as WebAssembly |
+| [`tls-engine/`](tls-engine/) | OpenSSL as WebAssembly: TLS over the shim's sockets |
+| [`crypto-engine/`](crypto-engine/) | OpenSSL as WebAssembly: the ciphers and digests under `crypto` |
+| [`shell/`](shell/) | The shell a child process's command line runs in: `just-bash`, built into one engine |
+| [`async-context/`](async-context/) | The rewrite that carries `AsyncLocalStorage`'s store and `async_hooks` ids across an `await` |
 | [`bundler/`](bundler/) | The esbuild plugin a port bundles with: build tooling, not shim code |
 | [`wasi/`](wasi/) | A WASI preview1 host over `orivon.fs`, and Node's `wasi` module over it; `support.json` there is the table of what works for a WASI or WASIX program, served as `@orivon/shim/wasi/support.json` |
 | [`wasix/`](wasix/) | A WASIX host for a program that imports a shared memory, WASIX calls or `wasi_unstable`, which `spawn` runs: processes, threads, sockets, signals and a terminal |
