@@ -1,7 +1,7 @@
 // The file system over orivon.fs, without a program: what each ordinary step costs in calls, and the links another part
 // of the site made.
 
-import { writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
@@ -59,7 +59,8 @@ describe('the calls a file costs', () => {
   })
 
   it('learns in one that a file is not there, and creates one in one', async () => {
-    const { vfs, calls } = await counted()
+    const { vfs, calls, disk } = await counted()
+    await mkdir(join(disk.root, 'include'))
     await open(vfs, 'warm', Oflags.CREAT | Oflags.EXCL, 64n).then(async (file) => { await file.release() })
     // The first one in a folder may take a second on Windows, to tell a folder on the way from a file.
     await expect(open(vfs, 'include/other.h')).rejects.toThrow()
