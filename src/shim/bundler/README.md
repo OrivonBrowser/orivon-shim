@@ -381,3 +381,8 @@ the hook module it names bundled. A literal `import()`, a choice between two lit
 esbuild's, as without the plugin. A bundle that holds such a call holds the `module` module. A file is read by parsing
 it, TypeScript and JSX as the JavaScript esbuild makes of them with the file's `tsconfig.json`; a change that would
 leave a file that no longer parses is not made.
+
+An `import()` in a string written as a literal and given to `Function` or `eval`, which a CommonJS package does to keep
+a compiler from turning it into `require`, is handed an `import()` of the file that holds the string, so a relative
+specifier resolves from that file. A specifier written in the string, or passed as a literal where the file calls what
+the string makes, is bundled; any other goes to the loader. A string built while the program runs is left as written.

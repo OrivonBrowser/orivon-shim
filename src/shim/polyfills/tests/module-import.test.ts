@@ -216,3 +216,24 @@ describe('a scheme the loader does not serve', () => {
     expect(asked).toEqual(['ipfs://bafy/x.js', 'web3://name.eth/x.js'])
   })
 })
+
+describe('an import() on its way', () => {
+  it('holds a forked child until its refusal has been heard', async () => {
+    const held = Symbol.for('orivon.worker.fork-liveness')
+    let refs = 0
+    ;(globalThis as Record<symbol, unknown>)[held] = { ref: () => { refs += 1 }, unref: () => { refs -= 1 } }
+    try {
+      let refuse!: (error: Error) => void
+      const loading = importFromBundle(async () => await new Promise((_resolve, reject) => { refuse = reject }), './nothing.js')
+      const refused = expect(loading).rejects.toThrow('not there')
+      expect(refs).toBe(1)
+      refuse(new Error('not there'))
+      await refused
+      expect(refs).toBe(1)
+      await new Promise((resolve) => { setTimeout(resolve, 5) })
+      expect(refs).toBe(0)
+    } finally {
+      delete (globalThis as Record<symbol, unknown>)[held]
+    }
+  })
+})

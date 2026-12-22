@@ -2,7 +2,7 @@
 // esbuild-plugin.ts
 import { existsSync, readFileSync as readFileSync3, realpathSync as realpathSync3, statSync } from "node:fs";
 import { builtinModules, createRequire as createRequire2 } from "node:module";
-import { dirname as dirname4, join, relative as relative2, resolve as resolve2, sep } from "node:path";
+import { dirname as dirname4, join, relative as relative3, resolve as resolve2, sep } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // source-pass.ts
@@ -180,11 +180,12 @@ function namedFeaturesStep(build, shared, skip) {
 
 // plugin-options.ts
 import { readFileSync as readFileSync2, realpathSync as realpathSync2 } from "node:fs";
-import { basename, dirname as dirname3, relative, resolve } from "node:path";
+import { basename, dirname as dirname3, relative as relative2, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // runtime-imports.ts
-import { dirname as dirname2 } from "node:path";
+import { createHash } from "node:crypto";
+import { dirname as dirname2, relative } from "node:path";
 var RELATIVE = /^\.\.?\//;
 var isString = (node) => node.type === "Literal" && typeof node.value === "string";
 var isPlainTemplate = (node) => node.type === "TemplateLiteral" && node.expressions.length === 0;
@@ -200,6 +201,74 @@ var LOADER = '(s,o)=>import("node:module").then((m)=>m.default[Symbol.for("orivo
 var OPEN = `Reflect.apply(${LOADER},void 0,[`;
 var CLOSE = "])";
 var OPENING = /import(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*\(/y;
+var EVALUATED = 'globalThis[Symbol.for("orivon.module.evalImports")]';
+var stringValue = (node) => isString(node) ? node.value : isPlainTemplate(node) ? node.quasis[0].value.cooked : void 0;
+function compiledCode(node, bound) {
+  if (node.type !== "CallExpression" && node.type !== "NewExpression") return void 0;
+  const callee = node.callee;
+  const target = callee.type === "SequenceExpression" ? callee.expressions.at(-1) : callee;
+  if (target.type !== "Identifier" || target.name !== "Function" && target.name !== "eval" || bound.has(target.name)) return void 0;
+  if (target.name === "eval" && node.type === "NewExpression") return void 0;
+  const given = node.arguments;
+  const texts = (target.name === "eval" ? given.slice(0, 1) : given).map(stringValue);
+  const code = texts.at(-1);
+  if (code === void 0 || texts.includes(void 0) || !/\bimport\b/.test(code)) return void 0;
+  const head = target.name === "eval" ? "" : `(function (${texts.slice(0, -1).join(",")}
+) {
+`;
+  const program = parseJavaScript(target.name === "eval" ? code : `${head}${code}
+})`);
+  if (program === void 0) return void 0;
+  return { literal: given[target.name === "eval" ? 0 : given.length - 1], code, program, lead: head.length };
+}
+function declaredNames(nodes) {
+  const names = /* @__PURE__ */ new Set();
+  const add = (node) => {
+    if (node?.type === "Identifier") names.add(node.name);
+  };
+  for (const node of nodes) {
+    if (node.type === "VariableDeclarator" || node.type === "FunctionDeclaration" || node.type === "ClassDeclaration") add(node.id);
+    if (node.type === "ImportSpecifier" || node.type === "ImportDefaultSpecifier") add(node.local);
+    if (/Function/.test(node.type)) for (const parameter of node.params) add(parameter);
+  }
+  return names;
+}
+function passedStrings(made, nodes) {
+  const calls = (test) => nodes.filter((node) => node.type === "CallExpression" && test(node.callee));
+  const nameOf = (node) => node?.type === "MemberExpression" && node.computed !== true ? node.property.name : node?.name;
+  const holds = (value) => value === made || value?.type === "CallExpression" && value.callee === made;
+  const kept = nodes.flatMap((node) => node.type === "VariableDeclarator" && holds(node.init) ? [nameOf(node.id)] : node.type === "AssignmentExpression" && holds(node.right) ? [nameOf(node.left)] : []);
+  const found = calls((callee) => callee === made || callee.type === "CallExpression" && callee.callee === made || kept.includes(nameOf(callee)));
+  return found.flatMap((call) => call.arguments.map(stringValue)).filter((value) => value !== void 0);
+}
+async function compiledChanges(build, source, nodes, file) {
+  const bound = declaredNames(nodes);
+  const changes = [];
+  for (const node of nodes) {
+    const found = compiledCode(node, bound);
+    if (found === void 0) continue;
+    const imports = [...nodesOf(found.program)].filter((one) => one.type === "ImportExpression");
+    if (imports.length === 0) continue;
+    const id = createHash("sha256").update(`${relative(build.initialOptions.absWorkingDir ?? process.cwd(), file)}:${node.start}`).digest("hex").slice(0, 12);
+    const code = apply(found.code, imports.map((one) => {
+      const start2 = one.start - found.lead;
+      OPENING.lastIndex = start2;
+      const opening = OPENING.exec(found.code)[0];
+      return { start: start2, end: start2 + opening.length, text: `${EVALUATED}["${id}"](` };
+    }));
+    const written = imports.map((one) => stringValue(one.source)).filter((value) => value !== void 0);
+    const seen = [];
+    for (const name of /* @__PURE__ */ new Set([...written, ...written.length === imports.length ? [] : passedStrings(node, nodes)])) {
+      const resolved = await build.resolve(name, { kind: "dynamic-import", resolveDir: dirname2(file), importer: file });
+      if (resolved.errors.length === 0 && !resolved.external) seen.push(name);
+    }
+    const literals = seen.map((name) => `s===${JSON.stringify(name)}?import(${JSON.stringify(name)}):`).join("");
+    const { start, end } = found.literal;
+    const lines = source.slice(start, end).replace(/[^\n]/g, "");
+    changes.push({ start, end, text: `((${EVALUATED}??={})["${id}"]??=(s,o)=>${literals}(${LOADER})(s,o),${JSON.stringify(code)})${lines}` });
+  }
+  return changes;
+}
 function importChanges(source, nodes) {
   return nodes.filter((node) => node.type === "ImportExpression" && !esbuildBundles(node.source)).flatMap((node) => {
     OPENING.lastIndex = node.start;
@@ -236,9 +305,10 @@ function apply(source, changes) {
 }
 var NON_LITERAL_IMPORT = /(?<![#$\w])import\s*(?:\/\*(?:[^*]|\*(?!\/))*\*\/\s*)*\((?!\s*(?:'[^'\\\n]*'|"[^"\\\n]*")\s*[,)])/;
 var REGISTERS = /\bregister\s*\(\s*['"`]/;
+var compiles = (source) => /\bimport\s*\(/.test(source) && /\b(?:Function|eval)\b/.test(source);
 function runtimeImportStep(build, skips) {
   return {
-    wants: (source, file) => (NON_LITERAL_IMPORT.test(source) || REGISTERS.test(source)) && !skips(file),
+    wants: (source, file) => (NON_LITERAL_IMPORT.test(source) || REGISTERS.test(source) || compiles(source)) && !skips(file),
     apply: async (source, file, loader) => {
       let text = source;
       let compiled;
@@ -253,7 +323,7 @@ function runtimeImportStep(build, skips) {
       const program = parseJavaScript(text);
       if (program === void 0) return void 0;
       const nodes = [...nodesOf(program)];
-      const changes = [...importChanges(text, nodes), ...await registerChanges(build, text, nodes, file)];
+      const changes = [...importChanges(text, nodes), ...await compiledChanges(build, text, nodes, file), ...await registerChanges(build, text, nodes, file)];
       if (changes.length === 0) return void 0;
       const contents = apply(text, changes);
       if (parseJavaScript(contents) === void 0) return void 0;
@@ -324,7 +394,7 @@ async function freeNames(build, source, loader) {
   }
 }
 function mirrored(appRoot, file) {
-  return relative(appRoot, file).split(/[\\/]/).filter((part) => part !== "..").join("/");
+  return relative2(appRoot, file).split(/[\\/]/).filter((part) => part !== "..").join("/");
 }
 function dirnameStep(build, mode, appRoot) {
   const given = resolve(appRoot ?? build.initialOptions.absWorkingDir ?? process.cwd());
@@ -443,7 +513,7 @@ function sqliteEngine() {
   return join(shimPackageDir("@sqlite.org/sqlite-wasm"), "dist", "index.mjs");
 }
 function wrapperName(file) {
-  return relative2(PACKAGE_ROOT, file).split(sep).join("/");
+  return relative3(PACKAGE_ROOT, file).split(sep).join("/");
 }
 function requireWrapper(file) {
   return { path: wrapperName(file), namespace: REQUIRE_NAMESPACE, pluginData: file };

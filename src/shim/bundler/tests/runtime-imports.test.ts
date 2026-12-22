@@ -157,3 +157,57 @@ describe('a TypeScript or JSX file that holds such a call', () => {
     }, 'app.tsx')).resolves.toBe('decorated method\nb function')
   })
 })
+
+describe('an import() written in a string Function or eval compiles', () => {
+  let root = ''
+  beforeAll(() => { root = mkdtempSync(join(tmpdir(), 'orivon-runtime-compiled-')) })
+  afterAll(() => { rmSync(root, { recursive: true, force: true }) })
+
+  const FILES = {
+    'lib/dep.mjs': "export default 'dep'",
+    'lib/forms.cjs': `const load = new Function('s', 'return import(s)')
+const lazy = new Function('return import("./dep.mjs")')
+const indirect = (0, eval)('s => import(s)')
+const direct = eval('import("./dep.mjs")')
+const factory = Function("return filePath => import(filePath)")()
+let later
+later = new Function('module', 'return import(module)')
+module.exports = Promise.all([load('./dep.mjs'), lazy(), indirect('./dep.mjs'), direct, factory('./dep.mjs'), later('./dep.mjs'), load('node:path')])
+  .then((all) => all.map((one) => one.default.sep ?? one.default))
+  .then(async (all) => all.concat(await load(['./no', 'where.mjs'].join('-')).catch((error) => error.code)))
+`,
+    'app.mjs': "import all from './lib/forms.cjs'\nall.then((seen) => console.log(JSON.stringify(seen)))\n"
+  }
+
+  function write (name: string, files: Record<string, string>): string {
+    const at = join(root, name)
+    for (const [path, contents] of Object.entries(files)) {
+      mkdirSync(dirname(join(at, path)), { recursive: true })
+      writeFileSync(join(at, path), contents)
+    }
+    return at
+  }
+
+  it.each([false, true])('loads as Node does, from the file that wrote it (minified: %s)', async (minify) => {
+    const at = write(`forms-${String(minify)}`, FILES)
+    const node = spawnSync(process.execPath, ['--no-warnings', join(at, 'app.mjs')], { encoding: 'utf8' })
+    const built = await esbuild.build({ entryPoints: [join(at, 'app.mjs')], absWorkingDir: at, bundle: true, minify, platform: 'browser', format: 'iife', write: false, logLevel: 'silent', plugins: [orivonShimPlugin()], nodePaths: [fileURLToPath(new URL('../../../../node_modules', import.meta.url))] })
+    writeFileSync(join(at, 'out.cjs'), `globalThis.self=globalThis;${built.outputFiles[0]?.text ?? ''}`)
+    const ran = spawnSync(process.execPath, ['--no-warnings', join(at, 'out.cjs')], { encoding: 'utf8' })
+    expect(ran.stderr).toBe('')
+    expect(JSON.parse(ran.stdout)).toEqual(JSON.parse(node.stdout))
+  }, 60_000)
+
+  it('leaves every other Function and eval as written', async () => {
+    for (const source of [
+      "new Function('a', 'return a')", "eval('1 + 1')", "new Function('return \"import(x)\"')", "eval('// import(x)')",
+      'new Function(code)', "new Function('s', 'return import(' + 's)')", "function f (eval) { eval('import(x)') }",
+      "const Function = require('x'); new Function('return import(y)')", "o.eval('import(x)')", "const t = 'import(x)'; eval(t)"
+    ]) expect(await rewritten(source), source).toBe(source)
+  })
+
+  it('keeps the lines of a template that holds one', async () => {
+    const source = "const f = new Function(`\n  return import('./x')\n`)\nthrow 1"
+    expect((await rewritten(source)).split('\n')).toHaveLength(source.split('\n').length)
+  })
+})
