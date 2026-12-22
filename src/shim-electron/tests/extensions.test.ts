@@ -1,0 +1,280 @@
+// `session.extensions` and the `chrome` an extension sees, beside what Electron 44 does (`facts/extensions.cjs`). A
+// page here is a `vm` realm, which has an `eval`, a `JSON` and no document; the files are the disk's.
+
+import nodeCrypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import vm from 'node:vm'
+import { afterAll, describe, expect, it } from 'vitest'
+import facts from '../../../scripts/data/electron-facts.json'
+import { createExtensions } from '../extensions/extensions.js'
+import { extensionFiles } from '../extensions/module.js'
+import { idOf, matchPattern } from '../extensions/manifest.js'
+import { createStore } from '../extensions/storage.js'
+import type { Contents } from '../extensions/host.js'
+import type { RealmGlobal } from '../seams.js'
+
+const recorded = facts.facts.extensions
+const top = fs.mkdtempSync(path.join(os.tmpdir(), 'extensions-'))
+afterAll(() => { fs.rmSync(top, { recursive: true, force: true }) })
+
+let made = 0
+function folder (files: Record<string, unknown>): string {
+  const root = path.join(top, `e${String(++made)}`)
+  fs.mkdirSync(root, { recursive: true })
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
+    fs.writeFileSync(path.join(root, name), typeof text === 'string' ? text : JSON.stringify(text))
+  }
+  return root
+}
+
+const manifest = (more: object = {}): object => ({ name: 'n', version: '1', manifest_version: 3, ...more })
+
+function realm (): Record<string, any> {
+  const events = new EventTarget()
+  const sandbox: Record<string, any> = {
+    Event, setTimeout, addEventListener: events.addEventListener.bind(events), dispatchEvent: events.dispatchEvent.bind(events), results: []
+  }
+  const context = vm.createContext(sandbox)
+  return vm.runInContext('this', context) as Record<string, any>
+}
+
+function host (): { model: ReturnType<typeof createExtensions>, session: object, errors: unknown[], frames: Array<Record<string, any>>, page: (address: string) => { contents: Contents, global: Record<string, any> }, other: object } {
+  const errors: unknown[] = []
+  const frames: Array<Record<string, any>> = []
+  const pages: Array<{ contents: Contents, global: Record<string, any> }> = []
+  const session = { persistent: true }
+  const other = { persistent: false }
+  const files = extensionFiles(() => fs, () => nodeCrypto)
+  const document = {
+    documentElement: { appendChild: () => {} },
+    createElement: () => {
+      const global = realm()
+      frames.push(global)
+      return { contentWindow: global, style: {}, setAttribute: () => {}, remove: () => {} }
+    }
+  }
+  const model = createExtensions({
+    env: {
+      tab: { document } as unknown as RealmGlobal,
+      files,
+      task: (run) => { setImmediate(run) },
+      report: (error) => { errors.push(error) },
+      language: () => 'en-US',
+      contentsOf: (which) => which === session ? pages.map((each) => each.contents) : [],
+      siteAddress: () => undefined
+    },
+    realmOf: (contents) => pages.find((each) => each.contents === contents)?.global as RealmGlobal | undefined,
+    folder: () => path.join(top, `user${String(made)}`),
+    write: files.write,
+    persistent: (which) => (which as { persistent: boolean }).persistent
+  })
+  const page = (address: string): { contents: Contents, global: Record<string, any> } => {
+    const global = realm()
+    global.window = global
+    const contents: Contents = { id: pages.length + 1, session, getURL: () => address, getTitle: () => 'T', reload: () => {}, loadURL: async () => {}, insertCSS: async () => '' }
+    pages.push({ contents, global })
+    return { contents, global }
+  }
+  return { model, session, errors, frames, page, other }
+}
+
+const settle = async (): Promise<void> => { await new Promise((resolve) => { setTimeout(resolve, 30) }) }
+
+describe('loadExtension', () => {
+  const failures: Array<[keyof typeof recorded.errors, () => string]> = [
+    ['missing', () => path.join(top, 'nowhere')],
+    ['noManifest', () => folder({ 'x.txt': 'x' })],
+    ['notObject', () => folder({ 'manifest.json': '[]' })],
+    ['noName', () => folder({ 'manifest.json': { version: '1', manifest_version: 3 } })],
+    ['noVersion', () => folder({ 'manifest.json': { name: 'n', manifest_version: 3 } })],
+    ['badVersion', () => folder({ 'manifest.json': manifest({ version: 'x' }) })],
+    ['noManifestVersion', () => folder({ 'manifest.json': { name: 'n', version: '1' } })],
+    ['missingContentScript', () => folder({ 'manifest.json': manifest({ content_scripts: [{ matches: ['<all_urls>'], js: ['gone.js'] }] }) })],
+    ['badMatch', () => folder({ 'manifest.json': manifest({ content_scripts: [{ matches: ['nope'], js: ['a.js'] }] }), 'a.js': '1' })],
+    ['missingWorker', () => folder({ 'manifest.json': manifest({ background: { service_worker: 'gone.js' } }) })]
+  ]
+  it.each(failures)('rejects %s with Electron\'s message', async (name, make) => {
+    const { model, session } = host()
+    const root = make()
+    const message = (recorded.errors[name] as { error: string }).error
+    const error = await model.of(session).loadExtension(root).then(() => 'loaded', (thrown: Error) => thrown.message)
+    expect(error.split(path.dirname(root)).join('<dir>')).toBe(message.replace('<dir>/none', `<dir>/${path.basename(root)}`)
+      .replace(/<dir>\/[a-z0-9]+(?= failed| |$)/, `<dir>/${path.basename(root)}`))
+  })
+
+  it('rejects a relative path, a temporary session and a manifest that is not JSON', async () => {
+    const { model, session, other } = host()
+    await expect(model.of(session).loadExtension('nowhere')).rejects.toThrow((recorded.errors.relative as { error: string }).error)
+    await expect(model.of(other).loadExtension(folder({ 'manifest.json': manifest() }))).rejects.toThrow('Extensions cannot be loaded in a temporary session')
+    await expect(model.of(session).loadExtension(folder({ 'manifest.json': '{ nope' }))).rejects.toThrow(/Manifest is not valid JSON\.  /)
+  })
+
+  it('answers the Extension object, with its id from the key as Chromium makes it, and the events in Electron\'s order', async () => {
+    const { model, session } = host()
+    const extensions = model.of(session)
+    const events: string[] = []
+    for (const name of ['extension-loaded', 'extension-ready', 'extension-unloaded']) extensions.on(name, () => { events.push(name) })
+    const key = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx4a2'
+    const root = folder({ 'manifest.json': manifest({ key, manifest_version: 4 }) })
+    const loaded = await extensions.loadExtension(root)
+    expect(loaded.id).toBe('cpbnmfmhiobbajobggekgkcnmicgjfbe')
+    expect(Object.keys(loaded).sort()).toEqual(recorded.object.keys)
+    expect(loaded.url).toBe(`chrome-extension://${loaded.id}/`)
+    await extensions.loadExtension(root)
+    expect(extensions.getExtension(loaded.id)).toBe(extensions.getAllExtensions()[0])
+    extensions.removeExtension(loaded.id)
+    extensions.removeExtension('a'.repeat(32))
+    expect(extensions.getExtension(loaded.id)).toBeNull()
+    expect(events).toEqual(['extension-loaded', 'extension-ready', 'extension-unloaded', 'extension-loaded', 'extension-ready', 'extension-unloaded'])
+  })
+
+  it('makes an id of a to p from the path, and reads localized names', async () => {
+    const { model, session } = host()
+    const root = folder({ 'manifest.json': manifest({ name: '__MSG_appName__', default_locale: 'en' }), '_locales/en/messages.json': { appName: { message: 'Named' } } })
+    const loaded = await model.of(session).loadExtension(root)
+    expect(loaded.id).toMatch(/^[a-p]{32}$/)
+    expect(loaded.name).toBe('Named')
+    expect(idOf(root, (data) => nodeCrypto.createHash('sha256').update(data).digest())).toBe(loaded.id)
+  })
+})
+
+describe('match patterns', () => {
+  it.each([
+    ['<all_urls>', 'http://a.test/x', true], ['<all_urls>', 'chrome-extension://abc/x', false], ['*://*/*', 'https://a.test/', true],
+    ['*://*/*', 'file:///a', false], ['https://*.example.com/*', 'https://a.example.com/p', true], ['https://*.example.com/*', 'https://example.com/', true],
+    ['https://example.com/a*', 'https://example.com/abc?q=1', true], ['https://example.com/a*', 'http://example.com/abc', false],
+    ['file:///*', 'file:///orivon/app/i.html', true], ['http://127.0.0.1/*', 'http://127.0.0.1:8080/', true], ['*://*/excluded*', 'http://a/excluded', true]
+  ])('%s against %s', (pattern, address, matched) => {
+    const test = matchPattern(pattern)
+    expect(typeof test === 'function' && test(address)).toBe(matched)
+  })
+})
+
+describe('content scripts and the background', () => {
+  const probe = (): string => folder({
+    'manifest.json': manifest({
+      permissions: ['storage', 'tabs', 'scripting'],
+      background: { service_worker: 'bg.js' },
+      content_scripts: [
+        { matches: ['<all_urls>'], js: ['start.js'], run_at: 'document_start' },
+        { matches: ['<all_urls>'], js: ['idle.js', 'two.js'] },
+        { matches: ['<all_urls>'], exclude_matches: ['*://*/excluded*'], js: ['excl.js'] },
+        { matches: ['<all_urls>'], js: ['mainworld.js'], world: 'MAIN' }
+      ]
+    }),
+    'bg.js': `
+      const log = []
+      chrome.runtime.onInstalled.addListener((d) => log.push(d.reason))
+      chrome.runtime.onMessage.addListener((m, sender, respond) => {
+        if (m.q === 'sender') respond({ keys: Object.keys(sender).sort(), tab: sender.tab.id, when: m.when, hasU: 'u' in m, n: m.n })
+        else if (m.q === 'async') { setTimeout(() => respond('later'), 5); return true }
+        else if (m.q === 'promise') return Promise.resolve('promised')
+        else if (m.q === 'state') {
+          (async () => {
+            const toTab = await chrome.tabs.sendMessage(sender.tab.id, { to: 'content' })
+            const exec = await chrome.scripting.executeScript({ target: { tabId: sender.tab.id }, func: (p) => p + typeof document, args: ['t:'] })
+            const sync = await chrome.storage.sync.get().catch((e) => e.message)
+            const bad = await chrome.tabs.sendMessage(99, 1).catch((e) => e.message)
+            respond({ log, toTab, exec: exec[0].result, sync, bad, tabs: (await chrome.tabs.query({})).length })
+          })()
+          return true
+        }
+      })
+      chrome.runtime.onConnect.addListener((port) => { port.onMessage.addListener((m) => port.postMessage({ echo: m, sender: port.sender.id === chrome.runtime.id })) })
+    `,
+    'start.js': 'var shared = "start"; results.push("start")',
+    'idle.js': `
+      results.push('idle:' + typeof shared)
+      chrome.runtime.onMessage.addListener((m, s, respond) => respond({ got: m.to, sender: Object.keys(s).sort().join(' ') }))
+      var out = {}
+      var done = (async () => {
+        out.pageVar = typeof pageVar
+        out.id = chrome.runtime.id
+        out.url = chrome.runtime.getURL('/p.html')
+        out.reply = await chrome.runtime.sendMessage({ q: 'sender', when: new Date(0), u: undefined, n: NaN })
+        out.callback = await new Promise((resolve) => chrome.runtime.sendMessage({ q: 'async' }, resolve))
+        out.promised = await chrome.runtime.sendMessage({ q: 'promise' })
+        out.none = await chrome.runtime.sendMessage({ q: 'none' })
+        out.port = await new Promise((resolve) => { const port = chrome.runtime.connect({ name: 'p' }); port.onMessage.addListener((m) => { resolve({ m, name: port.name }); port.disconnect() }); port.postMessage({ hello: 1 }) })
+        await chrome.storage.local.set({ a: 1, b: { c: [1] } })
+        out.storage = await chrome.storage.local.get(null)
+        out.defaults = await chrome.storage.local.get({ z: 5, a: 0 })
+        out.state = await chrome.runtime.sendMessage({ q: 'state' })
+        out.global = window.chrome === chrome
+        window.finished = JSON.stringify(out)
+      })()`,
+    'two.js': 'results.push("two")',
+    'excl.js': 'results.push("excl")',
+    'mainworld.js': 'results.push("main:" + typeof chrome)'
+  })
+
+  it('runs them, and carries messages, ports and storage between them', async () => {
+    const at = host()
+    await at.model.of(at.session).loadExtension(probe())
+    const { contents, global } = at.page('https://a.test/')
+    at.model.starting(contents)
+    for (let n = 0; n < 40 && global.finished === undefined; n++) await settle()
+    expect(at.errors).toEqual([])
+    expect(global.results[0]).toBe('start')
+    expect([...global.results].sort()).toEqual(['excl', 'idle:string', 'main:undefined', 'start', 'two'])
+    const out = JSON.parse(global.finished as string) as Record<string, any>
+    const content = recorded.content.done
+    expect(out.pageVar).toBe('undefined')
+    expect(out.url).toBe(`chrome-extension://${out.id as string}/p.html`)
+    expect(out.reply).toEqual({ keys: content.reply.sender.keys.split(' '), tab: 1, when: content.reply.when, hasU: content.reply.hasU, n: content.reply.n })
+    expect(out.callback).toBe(content.callback)
+    expect(out.promised).toBe(content.promised)
+    expect(out.none).toBeUndefined()
+    expect(out.port).toEqual(content.port)
+    expect(out.storage).toEqual(content.storage)
+    expect(out.defaults).toEqual(content.storageDefaults)
+    expect(out.state).toEqual({ log: ['install'], toTab: { got: 'content', sender: 'id origin url' }, exec: 't:undefined', sync: '"sync" is not available in this instance of Chrome', bad: 'No tab with id: 99.', tabs: 1 })
+    expect(out.global).toBe(true)
+  })
+
+  it('leaves an excluded address alone, and injects nothing once removed or in a file page without access', async () => {
+    const at = host()
+    const loaded = await at.model.of(at.session).loadExtension(probe())
+    const excluded = at.page('https://a.test/excluded')
+    at.model.starting(excluded.contents)
+    await settle()
+    expect(excluded.global.results).not.toContain('excl')
+    const file = at.page('file:///orivon/app/i.html')
+    at.model.starting(file.contents)
+    await settle()
+    expect(file.global.results).toEqual([])
+    at.model.of(at.session).removeExtension(loaded.id)
+    const after = at.page('https://a.test/')
+    at.model.starting(after.contents)
+    await settle()
+    expect(after.global.results).toEqual([])
+  })
+
+  it('tells a second load of the same version it started, not that it was installed', async () => {
+    const at = host()
+    const root = folder({ 'manifest.json': manifest({ background: { scripts: ['b.js'] } }), 'b.js': 'var log = []; chrome.runtime.onInstalled.addListener(() => log.push("installed")); chrome.runtime.onStartup.addListener(() => log.push("startup"))' })
+    await at.model.of(at.session).loadExtension(root)
+    await settle()
+    await at.model.of(at.session).loadExtension(root)
+    await settle()
+    expect(at.frames.map((frame) => [...frame.log as string[]])).toEqual([['installed'], ['startup']])
+  })
+})
+
+describe('chrome.storage.local', () => {
+  it('writes what changed and tells listeners old and new values', () => {
+    let text: string | undefined
+    const store = createStore({ read: () => text, write: (next) => { text = next } })
+    const seen: unknown[] = []
+    store.onChange((changes) => { seen.push(changes) })
+    store.set({ a: 1 })
+    store.set({ a: 1 })
+    store.remove('a')
+    expect(seen).toEqual([{ a: { newValue: 1 } }, { a: { oldValue: 1 } }])
+    expect(store.get('a')).toEqual({})
+    expect(store.bytesInUse()).toBe(0)
+  })
+})

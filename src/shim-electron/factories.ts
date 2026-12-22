@@ -16,6 +16,7 @@ import { createClipboard, ASYNC_FROM } from './clipboard.js'
 import { createCookieStorage, type CookieFs } from './cookie-storage.js'
 import { contextBridgeModule } from './context-bridge.js'
 import { watchDownloads, type WatchedFs } from './downloads-watch.js'
+import { installExtensions } from './extensions/module.js'
 import { createDesktopCapturer, type LegacyNavigator } from './desktop-capturer.js'
 import { createDialog, dialogDeps } from './dialog.js'
 import type { DialogWindow } from './message-box.js'
@@ -401,6 +402,23 @@ const protocolModule: ModuleFactory = ({ global, electron }) => {
   return { protocol }
 }
 
+/** `session.extensions`: the extensions of the app's own files, after `session` itself. */
+const extensionsModule: ModuleFactory = ({ global, electron, app, windows, task, report }) => {
+  installExtensions({
+    tab: global,
+    app: app.app as unknown as { getPath: (name: string) => string },
+    core: app,
+    session: electron().session as { defaultSession: unknown },
+    fs: () => runtimeModule(global, 'fs'),
+    crypto: () => runtimeModule(global, 'crypto'),
+    contents: () => contentsOf(windows),
+    realmOf,
+    task,
+    report
+  })
+  return {}
+}
+
 const nativeThemeModule: ModuleFactory = ({ global }) => ({ nativeTheme: createNativeTheme(global as ThemeRealm) })
 
 const webFrameModule: ModuleFactory = ({ global }) => ({ webFrame: createWebFrame(global) })
@@ -502,7 +520,7 @@ const MODULES: readonly ModuleFactory[] = [
   ipcModule, contextBridgeModule, fileUrlsModule, dialogModule, safeStorageModule, clipboardModule, shellModule,
   powerSaveBlockerModule, nativeImageModule, desktopCapturerModule, webContentsModule, webFrameMainModule, viewsModule, remoteModule,
   menuModule, trayModule, sessionModule, protocolModule, nativeThemeModule, webFrameModule, netModule, screenModule, utilityProcessModule,
-  powerMonitorModule, gpuInfoModule, downloadsModule,
+  powerMonitorModule, gpuInfoModule, downloadsModule, extensionsModule,
   unlistedModule, ownAddressModule
 ]
 

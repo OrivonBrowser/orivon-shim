@@ -8,6 +8,7 @@
 // into an empty frame; one no listed page has, of a scheme `protocol` serves, whose handler's answer is written the same way (with no Node);
 // another site's, shown in a `<webview>` (`shown-page.ts`).
 
+import { writtenPage, type WrittenPage } from './document-starting.js'
 import { refuse } from './errors.js'
 import { FRAME_SIZE_ATTRIBUTE, layFrame, paintFrame, zoomFrame } from './frame-box.js'
 import { FRAME_MARK, FRAME_SIZE, openHiddenFrame } from './hidden-frame.js'
@@ -52,6 +53,7 @@ type Target =
   | { readonly kind: 'written', readonly html: string, readonly base: string | undefined }
   | { readonly kind: 'shown', readonly url: string }
   | { readonly kind: 'served', readonly url: string }
+  | { readonly kind: 'extension', readonly page: WrittenPage }
 
 const parsed = (address: string): URL | undefined => { try { return new URL(address) } catch { return undefined } }
 const bare = (address: string): string => address.replace(/#.*$/s, '')
@@ -209,6 +211,8 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       const base = (given as { baseURLForDataURL?: unknown } | undefined)?.baseURLForDataURL
       return { kind: 'written', html: data.text, base: typeof base === 'string' ? parsed(base)?.href : undefined }
     }
+    const extension = writtenPage(tab, url)
+    if (extension !== undefined) return { kind: 'extension', page: extension }
     const at = parsed(url)
     const served = at !== undefined && options.schemes?.()?.handles(at) === true
     const page = listedPage(url, options.pages, served)
@@ -261,6 +265,15 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       seated(frame as unknown as RealmGlobal, frameHost(frame, report))
       return
     }
+    if (next.kind === 'extension') {
+      const made = addFrame(undefined)
+      keep(made)
+      const frame = made.contentWindow as unknown as PageWindow | null
+      if (frame === null) throw refuse('webContents.loadURL', 'desktop-shell', 'the frame of this window has no page to write.')
+      void next.page.write(frame).then(() => { if (!closed && target === next) seated(frame as unknown as RealmGlobal, frameHost(frame, report)) })
+        .catch((error: unknown) => { settle.reject(error) })
+      return
+    }
     if (next.kind === 'served') {
       void writeServed(next).catch((error: unknown) => { settle.reject(error) })
       return
@@ -296,7 +309,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     },
     reload: () => {
       if (shown !== undefined) shown.reload()
-      else if (target?.kind === 'written' || target?.kind === 'served') open(address, { ...target })
+      else if (target?.kind === 'written' || target?.kind === 'served' || target?.kind === 'extension') open(address, { ...target })
       else contentWindow()?.location.reload()
     },
     zoom: (factor) => {
