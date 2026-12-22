@@ -5,7 +5,7 @@
 
 import { invalidArgType, invalidOption, outOfRangeError } from '../arg-errors.js'
 
-type Mode = 'ecb' | 'cbc' | 'cfb' | 'ofb' | 'ctr' | 'gcm'
+type Mode = 'ecb' | 'cbc' | 'cfb' | 'ofb' | 'ctr' | 'gcm' | 'ccm' | 'ocb' | 'wrap' | 'stream'
 
 interface CipherRow {
   /** OpenSSL's own name for the cipher, which is not always the one asked for (`aes-128-gcm` is `id-aes128-gcm`). */
@@ -56,16 +56,40 @@ const TABLE: ReadonlyArray<readonly [string, string, number, Mode, number, numbe
   ['aes-256-ctr', 'aes-256-ctr', 906, 'ctr', 1, 16, 32],
   ['aes-128-gcm', 'id-aes128-gcm', 895, 'gcm', 1, 12, 16],
   ['aes-192-gcm', 'id-aes192-gcm', 898, 'gcm', 1, 12, 24],
-  ['aes-256-gcm', 'id-aes256-gcm', 901, 'gcm', 1, 12, 32]
+  ['aes-256-gcm', 'id-aes256-gcm', 901, 'gcm', 1, 12, 32],
+  // A stream cipher has no block size, which 0 stands for.
+  ['chacha20', 'chacha20', 1019, 'stream', 0, 16, 32],
+  ['chacha20-poly1305', 'chacha20-poly1305', 1018, 'stream', 0, 12, 32]
 ]
+
+/** The families the sizes of a key number: AES-CCM, AES-OCB and the two key wraps, under each of their names. */
+const families: Array<[string, number, number, number, number]> = [
+  // bits, then the numbers of CCM, OCB, wrap and padded wrap
+  ['128', 896, 958, 788, 897], ['192', 899, 959, 789, 900], ['256', 902, 960, 790, 903]
+]
+const FAMILY_ROWS = families.flatMap(([bits, ccm, ocb, wrap, padded]) => {
+  const key = Number(bits) / 8
+  const rows: Array<readonly [string, string, number, Mode, number, number, number]> = [
+    ...[`aes-${bits}-ccm`, `id-aes${bits}-ccm`].map((asked) => [asked, `id-aes${bits}-ccm`, ccm, 'ccm', 1, 12, key] as const),
+    [`aes-${bits}-ocb`, `aes-${bits}-ocb`, ocb, 'ocb', 16, 12, key]
+  ]
+  for (const stem of [`aes${bits}`, `aes-${bits}`, `id-aes${bits}`]) {
+    rows.push([`${stem}-wrap`, `id-aes${bits}-wrap`, wrap, 'wrap', 8, 8, key], [`${stem}-wrap-pad`, `id-aes${bits}-wrap-pad`, padded, 'wrap', 8, 4, key])
+  }
+  return rows
+})
 
 const byName = new Map<string, CipherRow>()
 const byNid = new Map<number, CipherRow>()
-for (const [asked, name, nid, mode, blockSize, ivLength, keyLength] of TABLE) {
+const GCM_IDS = TABLE.filter(([, , , mode]) => mode === 'gcm').map(([, name, ...rest]) => [name, name, ...rest] as const)
+
+for (const [asked, name, nid, mode, blockSize, ivLength, keyLength] of [...TABLE, ...GCM_IDS, ...FAMILY_ROWS]) {
   const row: CipherRow = { name, nid, mode, blockSize, ivLength, keyLength, legacy: name === 'des-ecb' || name === 'des-cbc' }
   byName.set(asked, row)
   byNid.set(nid, row)
 }
+
+const IV_RANGES: Partial<Record<Mode, readonly [number, number]>> = { gcm: [-2147483648, 2147483647], ccm: [7, 13], ocb: [1, 15] }
 
 const INT32_MIN = -(2 ** 31)
 const INT32_MAX = 2 ** 31 - 1
@@ -104,9 +128,11 @@ export function getCipherInfo (nameOrNid: string | number, options?: { keyLength
   if (row === undefined) return undefined
   if (row.legacy && (keyLength !== undefined || ivLength !== undefined)) return undefined
   if (keyLength !== undefined && keyLength !== row.keyLength) return undefined
-  // GCM takes an initialisation vector of any length; every other mode has the one length its row says (none for ECB).
-  const iv = row.mode === 'gcm' && ivLength !== undefined ? ivLength : row.ivLength
-  if (ivLength !== undefined && row.mode !== 'gcm' && ivLength !== row.ivLength) return undefined
+  // GCM takes an initialisation vector of any length, CCM one of 7 to 13 bytes and OCB one of 1 to 15; every other mode
+  // has the one length its row says (none for ECB).
+  const range = IV_RANGES[row.mode]
+  if (ivLength !== undefined && (range === undefined ? ivLength !== row.ivLength : ivLength < range[0] || ivLength > range[1])) return undefined
+  const iv = range !== undefined && ivLength !== undefined ? ivLength : row.ivLength
   // Key order as Node's: mode, name, nid, blockSize, ivLength, keyLength; a vector of length 0 is left out.
-  return { mode: row.mode, name: row.name, nid: row.nid, blockSize: row.blockSize, ...(iv !== 0 ? { ivLength: iv } : {}), keyLength: row.keyLength }
+  return { mode: row.mode, name: row.name, nid: row.nid, ...(row.blockSize !== 0 ? { blockSize: row.blockSize } : {}), ...(iv !== 0 ? { ivLength: iv } : {}), keyLength: row.keyLength }
 }

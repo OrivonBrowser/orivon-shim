@@ -64,11 +64,11 @@ out.ecdhRefusals = ['ed25519', 'secp256r1', 'foo', 'secp192k1'].map((curve) => [
 out.cipherNames = shim.getCiphers().length
 out.cipherInfo = shim.getCiphers().filter((name) => JSON.stringify(shim.getCipherInfo(name)) !== JSON.stringify(real.getCipherInfo(name)))
 out.cipherInfoMissing = shim.getCiphers().filter((name) => shim.getCipherInfo(name) === undefined)
-out.cipherUnlisted = ['aes-128-xts', 'chacha20-poly1305', 'camellia-128-cbc', 'nope'].map((name) => shim.getCipherInfo(name))
+out.cipherUnlisted = ['aes-128-xts', 'aria-128-gcm', 'camellia-128-cbc', 'nope'].map((name) => shim.getCipherInfo(name))
 out.cipherUsable = shim.getCiphers().every((name) => {
   const info = shim.getCipherInfo(name)
-  const cipher = shim.createCipheriv(name, Buffer.alloc(info.keyLength, 1), Buffer.alloc(info.ivLength ?? 0, 2))
-  return Buffer.concat([cipher.update('hello world'), cipher.final()]).length > 0
+  const cipher = shim.createCipheriv(name, Buffer.alloc(info.keyLength, 1), Buffer.alloc(info.ivLength ?? 0, 2), /-(ccm|ocb)$/i.test(name) ? { authTagLength: 16 } : undefined)
+  return Buffer.concat([cipher.update('sixteen bytes ok'), cipher.final()]).length > 0
 })
 
 // timingSafeEqual and the OpenSSL state.
@@ -155,8 +155,8 @@ describe('ECDH in the page\'s build', () => {
 })
 
 describe('getCipherInfo in the page\'s build', () => {
-  it('answers, as Node does, for each of the 35 names the JavaScript getCiphers lists, and each can be used', () => {
-    expect(out.cipherNames).toBe(35)
+  it('answers, as Node does, for each of the 58 names the JavaScript getCiphers lists, and each can be used', () => {
+    expect(out.cipherNames).toBe(58)
     expect(out.cipherInfo).toEqual([])
     expect(out.cipherInfoMissing).toEqual([])
     expect(out.cipherUsable).toBe(true)
