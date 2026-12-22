@@ -17,3 +17,14 @@ export function carried (text: string): string {
     return text
   }
 }
+
+const known = new WeakMap<object, Map<string, string>>()
+
+/** `carried(text)` for a part of a `script` that may run many times: each part is parsed and rewritten at its first run. */
+export function carriedOnce (script: object, text: string): string {
+  let parts = known.get(script)
+  if (parts === undefined) known.set(script, parts = new Map())
+  let made = parts.get(text)
+  if (made === undefined) parts.set(text, made = carried(text))
+  return made
+}

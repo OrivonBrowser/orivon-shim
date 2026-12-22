@@ -5,8 +5,10 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
-import { carryContext } from '../../bundler/esbuild-plugin.js'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { BuildOptions, Plugin } from 'esbuild'
+import { carryContext, orivonShimPlugin } from '../../bundler/esbuild-plugin.js'
+import type { ShimPluginOptions } from '../../bundler/esbuild-plugin.js'
 import { bundle, drop, folder, run } from './support.js'
 import type { Files } from './support.js'
 
@@ -59,6 +61,68 @@ als.run('S', () => optional()).then((v) => console.log(JSON.stringify(v)))
     expect(run(join(dir, 'out.mjs'))).toBe('S')
   }, 60_000)
 
+  it('reads decorators, in TypeScript and in JavaScript, and a class keeps its name', async () => {
+    const decorated = (type: string): string => `const mark = (value${type}, context${type}) => value
+@mark export class Service { @mark async find (als${type}) { await 0; return [als.getStore(), new.target === undefined, Service.name] } }
+`
+    const dir = app({
+      'entry.mjs': `${STORE}import { Service as One } from './one.ts'
+import { Service as Two } from './two.js'
+als.run('S', async () => console.log(JSON.stringify([await new One().find(als), await new Two().find(als)])))
+`,
+      'one.ts': decorated(': any'),
+      'two.js': decorated('')
+    })
+    await bundle(dir, 'entry.mjs', { keepNames: true, minify: true })
+    expect(run(join(dir, 'out.mjs'))).toEqual([['S', true, 'Service'], ['S', true, 'Service']])
+  }, 60_000)
+
+  it('reads an arrow whose body ends in a type', async () => {
+    const dir = app({
+      'entry.mjs': `${STORE}import { read } from './typed.ts'\nals.run('S', async () => console.log(JSON.stringify(await read(als))))\n`,
+      'typed.ts': `import type { AsyncLocalStorage } from 'async_hooks'
+import { Shape } from './shape.ts'
+type Store = AsyncLocalStorage<string>
+const one = async (als: Store) => await (async () => als.getStore())() as string
+const two = async (als: Store): Promise<unknown> =>
+  (await one(als))! satisfies string
+export const read = async (als: Store): Promise<unknown> => { const shape: Shape = { a: 1 }; await shape; return [await one(als), await two(als), als.getStore()] as const }
+`,
+      'shape.ts': 'export interface Shape { a: number }\n'
+    })
+    await bundle(dir, 'entry.mjs')
+    expect(run(join(dir, 'out.mjs'))).toEqual(['S', 'S', 'S'])
+  }, 60_000)
+
+  it('carries a function with an `await using`, its disposers among it', async () => {
+    const dir = app({ 'entry.mjs': `${STORE}const seen = []
+const open = (name) => ({ async [Symbol.asyncDispose] () { seen.push([name, als.getStore()]); await 0; seen.push([name, als.getStore()]) } })
+const read = async (fail) => { await using a = open('a'), b = open('b'); await 0; seen.push(als.getStore()); if (fail) await Promise.reject(1); return als.getStore() }
+Promise.allSettled([als.run('A', read), als.run('B', read, true)]).then((all) => { console.log(JSON.stringify([all, seen.map(String).sort()])) })
+` })
+    await bundle(dir, 'entry.mjs')
+    expect(run(join(dir, 'out.mjs'))).toEqual(run(join(dir, 'entry.mjs')))
+  }, 60_000)
+
+  it('leaves an import() of several files one a build can read', async () => {
+    const dir = app({
+      'entry.mjs': `${STORE}const pick = (name) => { seen.push(als.getStore()); return name }
+const seen = []
+const read = async () => {
+  const all = [await import(\`./part-\${pick('a')}.mjs\`), await import('./part-' + pick('b') + '.mjs'), await import(pick(1) ? './part-a.mjs' : './part-b.mjs')]
+  return [all.map((one) => one.default), seen, als.getStore()]
+}
+als.run('S', read).then((v) => console.log(JSON.stringify(v)))
+`,
+      'part-a.mjs': "export default 'a'\n",
+      'part-b.mjs': "export default 'b'\n"
+    })
+    const { warnings } = await bundle(dir, 'entry.mjs')
+    expect(warnings).toEqual([])
+    drop(join(dir, 'part-a.mjs'))
+    expect(run(join(dir, 'out.mjs'))).toEqual([['a', 'b', 'a'], ['S', 'S', 'S'], 'S'])
+  }, 60_000)
+
   it('keeps a function whose block would declare a name twice, and the build', async () => {
     const dir = app({ 'entry.js': `${STORE.replace("import { AsyncLocalStorage } from 'async_hooks'", "const { AsyncLocalStorage } = require('async_hooks')")}async function clash () { var a; await 0; function a () {} return typeof a }
 als.run('S', () => clash()).then((v) => console.log(JSON.stringify(v)))
@@ -89,7 +153,6 @@ als.run('S', () => clash()).then((v) => console.log(JSON.stringify(v)))
         build.onLoad({ filter: /late\.js$/ }, ({ path }: { path: string }) => ({ contents: rewrite ? carryContext(readFileSync(path, 'utf8'), path) : readFileSync(path, 'utf8'), loader: 'js' }))
       }
     })
-    const { orivonShimPlugin } = await import('../../bundler/esbuild-plugin.js')
     const missed = await bundle(dir, 'entry.mjs', { plugins: [other(false), orivonShimPlugin()] })
     expect(missed.warnings.map((warning) => warning.text).join()).toContain('late.js')
     expect(run(join(dir, 'out.mjs'))).toBeNull()
@@ -97,6 +160,49 @@ als.run('S', () => clash()).then((v) => console.log(JSON.stringify(v)))
     expect(carried.warnings).toEqual([])
     expect(run(join(dir, 'out.mjs'))).toBe('S')
   }, 90_000)
+})
+
+describe('what the build tells a person', () => {
+  const printed = async (dir: string, entry: string, options: BuildOptions, shim: ShimPluginOptions = {}): Promise<{ lines: string[], warnings: string[] }> => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const { warnings } = await bundle(dir, entry, { external: ['async_hooks'], ...options }, shim)
+      return { lines: warn.mock.calls.map(([line]) => String(line)), warnings: warnings.map(({ text }) => text) }
+    } finally {
+      warn.mockRestore()
+    }
+  }
+
+  it('names a function left as it was written, where a build prints its warnings', async () => {
+    const dir = app({
+      'entry.mjs': `${STORE}import './clash.js'\nals.run('S', async () => { await 0 })\n`,
+      'clash.js': 'exports.a = 1\n\nexports.f = async function (a) { await 0; function a () {} return a }\n'
+    })
+    const loud = await printed(dir, 'entry.mjs', { logLevel: 'warning' })
+    expect(loud.warnings).toEqual([expect.stringContaining('clash.js (line 3 declares a function whose name')])
+    expect(loud.lines.join()).toContain('clash.js (line 3')
+    const silent = await printed(dir, 'entry.mjs', { logLevel: 'silent' })
+    expect(silent.lines).toEqual([])
+    expect(silent.warnings).toHaveLength(1)
+    expect((await printed(dir, 'entry.mjs', { logLevel: 'warning' }, { asyncContext: false })).lines).toEqual([])
+  }, 60_000)
+
+  it('leaves a build that bundles nothing as it is, and says that the store is lost there', async () => {
+    const dir = app({ 'entry.mjs': `${STORE}als.run('S', async () => { await 0; console.log(JSON.stringify(als.getStore() === 'S')) })\n` })
+    const { lines } = await printed(dir, 'entry.mjs', { bundle: false, external: undefined, logLevel: 'warning' })
+    expect(lines.join()).toContain('bundle: true')
+    expect(output(dir)).not.toContain('$oc$')
+    expect(run(join(dir, 'out.mjs'))).toBe(true)
+  }, 60_000)
+
+  it('names a file carryContext cannot read', async () => {
+    const dir = app({ 'entry.mjs': `${STORE}import './odd.js'\nals.run('S', async () => { await 0 })\n`, 'odd.js': 'const mark = (v) => v\n@mark class A { async a () { await 0 } }\nnew A().a()\n' })
+    const text = readFileSync(join(dir, 'odd.js'), 'utf8')
+    expect(carryContext(text, join(dir, 'odd.js'))).toBe(text)
+    const other: Plugin = { name: 'other', setup (build) { build.onLoad({ filter: /odd\.js$/ }, ({ path }) => ({ contents: carryContext(readFileSync(path, 'utf8'), path), loader: 'js' })) } }
+    const { warnings } = await bundle(dir, 'entry.mjs', { plugins: [other, orivonShimPlugin()] })
+    expect(warnings.map((warning) => warning.text).join()).toContain('odd.js')
+  }, 60_000)
 })
 
 describe('a storage disabled inside a nested run', () => {
@@ -130,7 +236,6 @@ f().then((v) => { console.log(JSON.stringify(v)); process.exit(0) })
 describe('the shim\'s own server over keep-alive', () => {
   it('enters no request with another\'s store, and keeps each request\'s own', async () => {
     const dir = app({ 'package.json': '{ "type": "module" }', 'http-app.mjs': readFileSync(fixture('http-app.mjs'), 'utf8') })
-    const { orivonShimPlugin } = await import('../../bundler/esbuild-plugin.js')
     await bundle(dir, 'http-app.mjs', { platform: 'node', plugins: [orivonShimPlugin()] })
     const child = spawnSync(process.execPath, [fixture('fake-net.mjs'), join(dir, 'out.mjs')], { encoding: 'utf8', timeout: 90_000 })
     expect(child.stderr).toBe('')
