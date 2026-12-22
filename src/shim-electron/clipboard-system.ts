@@ -4,7 +4,7 @@
 // of the focus, is made again at the next click or key press, unless something has been copied or the page has lost the
 // focus meanwhile: the person may then have copied in another program, and that must not be written over.
 
-import type { Contents } from './clipboard-mirror.js'
+import { unheard, type Contents } from './clipboard-mirror.js'
 
 interface CopyEventLike extends Event {
   readonly clipboardData?: { setData: (type: string, value: string) => void } | null
@@ -74,7 +74,7 @@ export function createSystemClipboard (deps: SystemDeps): SystemClipboard {
     for (const [type, value] of contents) if (forItem(type)) parts[type] = new Blob([value as BlobPart], { type })
     if (Object.keys(parts).length === 0) return false
     try {
-      await clipboard.write([new Item(parts) as ClipboardItem])
+      await unheard(clipboard.write).call(clipboard, [new Item(parts) as ClipboardItem])
       return true
     } catch (error) {
       warn('clipboard: the browser refused the copy', error)
@@ -96,7 +96,7 @@ export function createSystemClipboard (deps: SystemDeps): SystemClipboard {
         return Promise.resolve()
       }
       // Without a click the browser may refuse, or hold the call while it asks the person: the app is not kept waiting.
-      navigator.clipboard.writeText(text).then(
+      unheard(navigator.clipboard.writeText).call(navigator.clipboard, text).then(
         () => { if (waiting === contents) waiting = undefined },
         (error: unknown) => { warn('clipboard.writeText: the browser refused the copy; it is made at the next click', error) })
       return Promise.resolve()

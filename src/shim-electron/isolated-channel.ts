@@ -61,6 +61,7 @@ export type FromFrame =
   | { readonly say: 'dom' | 'painted' | 'loaded' | 'close' | 'printed' | 'reload' | 'pressed' }
   | { readonly say: 'title', readonly title: string, readonly icon: string | undefined, readonly theme: string | undefined }
   | { readonly say: 'hash', readonly hash: string }
+  | { readonly say: 'copied', readonly text: string, readonly html: string }
   | { readonly say: 'open', readonly url: string, readonly name: string, readonly features: string }
   | { readonly say: 'go', readonly url: string, readonly posted?: AskedForm | undefined }
   | { readonly say: 'ask', readonly id: number, readonly script: string }

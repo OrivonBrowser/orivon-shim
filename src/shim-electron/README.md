@@ -304,6 +304,8 @@ registered is found. Its text is evaluated by the page's own `eval`: the page's 
 `'unsafe-eval'` is named in the console. `require` answers `electron` from the shared runtime, another file of the
 app's through `module`'s loader, and Node's modules where `webPreferences` leave the sandbox. Which pages run preloads
 is the same as for a bundled one.
+A script main writes from one of its own functions by `toString()`, as `electron-log` does, names `process` and
+`Buffer` as main's bundle does (`process2`), so those names are bound too.
 
 **Page layer (`page-layer.ts`).** A dialog, a menu or a painted window is drawn by the shim in a host element with a
 closed shadow root, so the app's styles and queries do not reach it, and put in the browser's top layer, which no
@@ -525,8 +527,10 @@ which carries text and HTML and is synchronous; an image or a `web <type>` entry
 `navigator.clipboard.write` (`clipboard-system.ts`). A write the browser refuses for want of a click is made at the
 next click or key press, unless something is copied or the page loses the focus first, since the person may then have
 copied elsewhere. A read answers from a mirror (`clipboard-mirror.ts`): what the app wrote, what was copied or cut on
-its page and what was last pasted into it, taken at the capture phase so an app listener that stops propagation cannot
-hide it. A page cannot read the system clipboard: `execCommand('paste')` answers `false` whatever it is granted
+any page of the app's, by the browser (the selection, or what the page's own handler put on the event) or by
+`navigator.clipboard`, and what was last pasted into one, taken at the capture phase so an app listener that stops
+propagation cannot hide it. The window model has the mirror follow each window's and view's document, and a page with
+an origin of its own reports what it copied over its agent's port. A page cannot read the system clipboard: `execCommand('paste')` answers `false` whatever it is granted
 (`scripts/data/electron-facts.json`, `page-clipboard`). `clipboard.selection` is a mirror of its own that follows the
 page's selection; nothing in a page writes that clipboard.
 

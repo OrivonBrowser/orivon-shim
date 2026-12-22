@@ -42,6 +42,12 @@ function requireFor (global: RealmGlobal, file: string, nodeModules: boolean): (
   return (name) => answer(String(name))
 }
 
+/**
+ * The names the text has for Node's globals where main wrote it out of a function of its own by `toString()`: the build
+ * that bundled main calls the `process` and `Buffer` it gave that code `process2`, `Buffer2` and so on.
+ */
+const bundledNames = (text: string): string[] => [...new Set(text.match(/\b(?:process|Buffer)\d+\b/g) ?? [])]
+
 /** Runs `preload` in `global`'s realm. `nodeModules`: the page's preloads are not sandboxed, so `require` answers Node's modules. */
 export function runPreloadFile (global: RealmGlobal, preload: PreloadFile, nodeModules: boolean): void {
   const { file } = preload
@@ -53,18 +59,21 @@ export function runPreloadFile (global: RealmGlobal, preload: PreloadFile, nodeM
   try {
     const text = preload.read()
     if (text === undefined) throw Object.assign(new Error(`ENOENT: no such file or directory, open '${file}'. ${preload.unlisted}`), { code: 'ENOENT' })
-    // The head ends on the file's first line, so a line of the file is the line a stack frame names.
-    const source = `(function (exports, require, module, __filename, __dirname, process) { ${text.replace(/^\uFEFF/, '').replace(/^#!/, '//')}\n})\n//# sourceURL=file://${encodeURI(file).replace(/'/g, '%27')}`
-    const evaluate = (global as unknown as { eval: (code: string) => (...args: unknown[]) => unknown }).eval
-    let run: (...args: unknown[]) => unknown
+    const names = bundledNames(text)
+    // The head ends on the file's first line, so a line of the file is the line a stack frame names. The outer function
+    // holds the bundled names, where a declaration of the file's own stands over them.
+    const source = `(function (${names.join(', ')}) { return function (exports, require, module, __filename, __dirname, process) { ${text.replace(/^\uFEFF/, '').replace(/^#!/, '//')}\n} })\n//# sourceURL=file://${encodeURI(file).replace(/'/g, '%27')}`
+    const evaluate = (global as unknown as { eval: (code: string) => (...args: unknown[]) => (...args: unknown[]) => unknown }).eval
+    let outer: ReturnType<typeof evaluate>
     try {
-      run = evaluate(source)
+      outer = evaluate(source)
     } catch (error) {
       if ((error as Error | null)?.name !== 'EvalError') throw error
       throw new EvalError(`The page's Content-Security-Policy refuses to evaluate the script: it has no 'unsafe-eval' in script-src (${(error as Error).message})`)
     }
     const module = { exports: {} as unknown }
     const process = global.process ?? global[RUNTIME_GLOBAL]?.runtime?.require('process')
+    const run = outer(...names.map((name) => name.startsWith('Buffer') ? global.Buffer : process))
     run.call(module.exports, module.exports, requireFor(global, file, nodeModules), module, file, file.slice(0, file.lastIndexOf('/')) || '/', process)
   } catch (error) {
     report(error)

@@ -18,6 +18,7 @@ import { runAttributes } from './isolated-handlers.js'
 import { createIsolatedNode } from './isolated-ipc.js'
 import { placeLocation, renameLocation } from './isolated-location.js'
 import { otherOriginXhr } from './other-origins-xhr.js'
+import { createMirror } from './clipboard-mirror.js'
 import { copyOfPage, type CopyDeps } from './page-copy.js'
 import { createPageHost, freshScript } from './page-hold.js'
 import { createReader } from './page-read.js'
@@ -169,6 +170,9 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
   view.HTMLFormElement.prototype.submit = function submit (this: HTMLFormElement): void { sendForm(this, null) }
   view.addEventListener('pointerdown', (event) => { if (event.isTrusted) tell({ say: 'pressed' }) }, true)
   view.addEventListener('hashchange', () => { tell({ say: 'hash', hash: view.location.hash }) })
+  // What the person copies or pastes here is on the clipboard main reads.
+  const clipboard = createMirror({ document, navigator: view.navigator, writing: () => false })
+  clipboard.onReplaced(() => { tell({ say: 'copied', text: String(clipboard.read().get('text/plain') ?? ''), html: String(clipboard.read().get('text/html') ?? '') }) })
 
   // ---- the page's requests
 

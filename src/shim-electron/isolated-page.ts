@@ -12,6 +12,7 @@
 // The page may write on its port by hand, so nothing it says is taken for what its agent would have said: each command is
 // checked here, and none of them names a target, a window or an address the page could not reach in a browser.
 
+import { MIRRORS, textContents } from './clipboard-mirror.js'
 import { keepMessagesApart } from './apart-messages.js'
 import { refuse } from './errors.js'
 import { holdScripts } from './held-script.js'
@@ -340,6 +341,7 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
         theme = typeof data.theme === 'string' ? data.theme : undefined
         fire('orivon-title')
         break
+      case 'copied': MIRRORS.get(tab)?.copied(textContents(textOf(data.text), textOf(data.html))); break
       case 'hash': {
         const now = textOf(data.hash)
         // It ends the address the app knows the page by, and may not lengthen the rest of it.
