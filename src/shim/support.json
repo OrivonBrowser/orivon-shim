@@ -1214,7 +1214,7 @@
             "connect", "createServer", "createSecureServer", "Http2ServerRequest", "Http2ServerResponse",
             "performServerHandshake"
           ],
-          "note": "Sessions run over the shim's `net` and `tls` sockets, so a server listens and a secure one refuses options as those do (`ALPNCallback` among them), `tlsClientError` is not emitted, and a plain socket given to a secure server by `emit('connection')` is not wrapped in TLS.",
+          "note": "Sessions run over the shim's `net` and `tls` sockets, so a server listens and a secure one takes options as those do (see `tls.createServer`, whose `'tlsClientError'` never fires on the browser's TLS), and a plain socket given to a secure server by `emit('connection')` is not wrapped in TLS.",
           "report": "limits of the net and tls sockets under it",
           "absent": false
         },
