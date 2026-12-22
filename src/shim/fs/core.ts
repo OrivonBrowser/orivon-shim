@@ -26,7 +26,7 @@ import { getOrivon } from '../orivon-global.js'
 import { direntNamed, direntOf, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
 import { descriptorPath } from './std-descriptors.js'
 import { checkTimes, dropTimesUnder, keepTimes, moveTimes } from './times.js'
-import { creationMode, keepNewMode } from './modes.js'
+import { creationMode, keepNewMode, permits } from './modes.js'
 import { flushRecords, loadRecord, loadRecords, setRecord } from './records.js'
 import { touch, touches } from './touch.js'
 import { dataKeyOf } from './store-keys.js'
@@ -715,17 +715,17 @@ export async function doRename (from: PathLike, to: PathLike): Promise<void> {
   const moved = await renameOne(source, target, call, async () => { await guarded(async () => { await getOrivon().fs.rename(source, target) }, call) })
   if (!moved) return
   pageHooks.moved(source, target)
-  // A large file put in place by another program is first seen here.
-  if (helperMayBeWaitedFor()) {
-    const stat = await getOrivon().fs.stat(target).catch(() => undefined)
-    if (stat?.isFile === true && stat.size > PAGE_CAP) await largeSeen()
-  }
   await loadRecords()
   followRename(source, target)
   moveTimes(source, target)
   await flushRecords().catch(() => {})
   announce(source, 'rename', true)
   announce(target, 'rename')
+  // A large file put in place by another program is first seen here. Last, so the wait holds back neither what is kept for the file nor its watchers.
+  if (helperMayBeWaitedFor()) {
+    const stat = await getOrivon().fs.stat(target).catch(() => undefined)
+    if (stat?.isFile === true && stat.size > PAGE_CAP) await largeSeen()
+  }
 }
 
 /** Real Node's fs.unlink never takes a `recursive` option -- orivon.fs has no separate unlink primitive, so this rides fs.rm with none given, failing on a directory the same non-recursive way rm's own callers already do. */
@@ -745,13 +745,12 @@ export async function doUnlink (path: PathLike): Promise<void> {
   announce(confined, 'rename', true)
 }
 
+/** The bits of `access`'s mode that ask for a permission: R_OK, W_OK and X_OK. F_OK, and anything else, asks for existence. */
+export const permissionsAsked = (mode: unknown): number => typeof mode === 'number' ? mode & 7 : 0
+
 /**
- * `mode` (F_OK/R_OK/W_OK/X_OK) is accepted but not distinguished: orivon.fs
- * has no POSIX permission bits to check any of R_OK/W_OK/X_OK against
- * (fs/unsupported.ts's chmod/chown reasoning), so existence -- via
- * stat(), the same signal a grant-denied or confinement-denied path already
- * fails on -- is the only thing this can honestly answer for any mode.
- * Not owner-reviewed: README.md's Design notes, "fs.access's mode".
+ * A permission is answered from the mode the shim keeps (modes.ts), which nothing else enforces. A pick and the folders
+ * above the app's own keep none, so for them every mode checks existence.
  */
 export async function doAccess (path: PathLike, syscall = 'access', mode?: unknown): Promise<void> {
   if (systemAccess(path, syscall, mode)) return
@@ -760,7 +759,13 @@ export async function doAccess (path: PathLike, syscall = 'access', mode?: unkno
   if (ancestorOf(pathText(path)) !== undefined) return
   const confined = await confine(path, syscall)
   if (isRootPath(confined)) return
-  await throughNewLinks(path, syscall, confined, async (at) => { if (!isRootPath(at)) await guarded(async () => await getOrivon().fs.stat(at), { syscall, path }) })
+  const wanted = permissionsAsked(mode)
+  if (wanted === 0) {
+    await throughNewLinks(path, syscall, confined, async (at) => { if (!isRootPath(at)) await guarded(async () => await getOrivon().fs.stat(at), { syscall, path }) })
+    return
+  }
+  const { stat, identity } = await findStat(path, syscall, true)
+  if (!permits(wanted, identity, stat.isDirectory)) throw fsError('EACCES', 'permission denied', syscall, pathText(path))
 }
 
 /** The target of the link at `path`, or `undefined` when the path exists and is not one. Picks, the root and the directories above it exist and hold none. */

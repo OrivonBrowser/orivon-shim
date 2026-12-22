@@ -151,8 +151,8 @@
         {
           "level": "different",
           "members": ["access", "realpath"],
-          "note": "`access` only checks that the path exists, whatever the mode. `realpath` follows the links the shim keeps and answers the confined path.",
-          "report": "only checks that the path exists",
+          "note": "`access` answers `R_OK`, `W_OK` and `X_OK` from the owner bits of the mode the shim keeps, which reads and writes do not enforce; a picked file is only checked to exist. `realpath` follows the links the shim keeps and answers the confined path.",
+          "report": "answers from the mode the shim keeps",
           "absent": false
         },
         {
@@ -431,8 +431,8 @@
         {
           "level": "different",
           "members": ["access", "realpath"],
-          "note": "`access` only checks that the path exists, whatever the mode. `realpath` follows the links the shim keeps and answers the confined path.",
-          "report": "only checks that the path exists",
+          "note": "`access` answers `R_OK`, `W_OK` and `X_OK` from the owner bits of the mode the shim keeps, which reads and writes do not enforce; a picked file is only checked to exist. `realpath` follows the links the shim keeps and answers the confined path.",
+          "report": "answers from the mode the shim keeps",
           "absent": false
         },
         {

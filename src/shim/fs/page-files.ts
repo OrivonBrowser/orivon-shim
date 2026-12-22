@@ -474,7 +474,6 @@ function truncate (file: OpenPageFile, length: number): void {
   const { shared } = file
   if (shared.dir || !writable(file.flags)) throw failure('invalid', 'invalid argument', 'EINVAL')
   if (shared.mode === 'path') {
-    if (length > PAGE_CAP) throw tooLarge()
     const held = whole(shared)
     const data = new Uint8Array(length)
     data.set(held.data.subarray(0, Math.min(length, held.length)))

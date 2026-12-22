@@ -111,6 +111,14 @@ describe('a large file written and read in the first turn', () => {
       fs.closeSync(fd)
       return [out.toString('hex'), digest(fs.readFileSync('a'))]
     }],
+    ['ftruncateSync to a length past the cap', (fs) => {
+      const fd = fs.openSync('a', 'w+')
+      fs.writeSync(fd, bytes(SIZE + 100_000))
+      fs.ftruncateSync(fd, SIZE)
+      const size = fs.fstatSync(fd).size
+      fs.closeSync(fd)
+      return [size, digest(fs.readFileSync('a'))]
+    }],
     ['a second write of the same size', (fs) => { fs.writeFileSync('a', bytes(SIZE)); fs.writeFileSync('a', Buffer.alloc(SIZE, 7)); return digest(fs.readFileSync('a')) }]
   ])('%s', async (_, program) => {
     await besideNode(program)
@@ -171,6 +179,28 @@ describe('a large file an asynchronous call met', () => {
     node.mkdirSync(join(beside, 'in'))
     left('in/there')
     await besideNode(async (fs) => { await fs.promises.readdir('in', { withFileTypes: true }); return digest(fs.readFileSync('in/there')) })
+  }, 60_000)
+})
+
+describe('a rename that waits for the helper', () => {
+  it('has moved the mode of a large file before the helper is up', async () => {
+    let release = (): void => {}
+    host.create = () => {
+      const worker = page.create('')
+      const post = worker.postMessage.bind(worker)
+      const held: Array<Parameters<typeof post>[0]> = []
+      worker.postMessage = (message) => { held.push(message) }
+      release = () => { worker.postMessage = post; for (const message of held) post(message) }
+      return worker
+    }
+    asyncWrite()
+    left('there')
+    const fs = await shim()
+    fs.chmodSync('there', 0o600)
+    const renaming = fs.promises.rename('there', 'there2')
+    await vi.waitFor(() => { expect((fs.statSync('there2')?.mode ?? 0) & 0o777).toBe(0o600) })
+    release()
+    await renaming
   }, 60_000)
 })
 

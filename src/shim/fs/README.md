@@ -279,9 +279,9 @@ differ from `fs.read` and `fs.write` in places: a handle goes by what an argumen
 written with an encoding it does not know is written as UTF-8, and a view of no bytes is answered 0 before anything else is looked at.
 A view is its bytes, so a `Uint16Array` or a `DataView` counts in bytes. The answer has no prototype, as Node's has.
 
-**`fs.access`'s mode.** Provisional, AI recommendation: every mode checks existence only, since
-`orivon.fs` has no permission model (`core.ts`'s `doAccess`). **Open:** what a dependency asking
-`W_OK` to mean something narrower should get; the `orivon.fs` contract gives nothing to answer with.
+**`fs.access`'s mode.** `R_OK`, `W_OK` and `X_OK` are answered from the owner bits of the mode the shim keeps
+([`modes.ts`](modes.ts)), as Node answers a normal user that owns the file, so a program that looks for an executable
+finds only one. `orivon.fs` enforces no mode: a read of a file `access` refuses still succeeds. A pick keeps no mode.
 
 **The app's root is answered locally.** Provisional, AI recommendation: the broker refuses the root
 itself (`deny('is-root')`) by design, yet dependencies ask for it (`nedb` creates and fsyncs `'.'`),
