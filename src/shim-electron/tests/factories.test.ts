@@ -208,7 +208,8 @@ describe('electron.webContents', () => {
     expect(webContents.getFocusedWebContents()).toBe(tab)
     realm.page.focused = false
     expect(webContents.getFocusedWebContents()).toBeNull()
-    expect(thrown(() => webContents.fromFrame({}))).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'webContents.fromFrame' })
+    // A frame of no page of the app's is in no webContents.
+    expect(webContents.fromFrame({})).toBeUndefined()
   })
 })
 
