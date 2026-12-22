@@ -35,6 +35,8 @@ export class Server extends HttpServer {
   setTicketKeys (keys: unknown): void { this.secure.setTicketKeys(keys) }
   getTicketKeys (): Buffer { return this.secure.getTicketKeys() }
 }
+// A bundle renames a class whose name another module also declares; Node's name stays.
+Object.defineProperty(Server, 'name', { value: 'Server', configurable: true })
 
 /** `https.createServer([options][, requestListener])`. */
 export function createServer (optionsOrListener?: HttpServerOptions | RequestListener, listener?: RequestListener): Server {

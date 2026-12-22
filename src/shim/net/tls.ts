@@ -232,6 +232,8 @@ export class TLSSocket extends Socket {
   }
 
   protected override onConnected (): void {
+    // As Node, a connected socket reads before anyone listens, so the peer's end is seen.
+    this.read(0)
     this.authorized = this.state.verdict?.authorized ?? true
     this.authorizationError = this.state.verdict?.authorizationError ?? null
     this.alpnProtocol = this.state.handle?.alpnProtocol ?? false
@@ -328,6 +330,8 @@ export class TLSSocket extends Socket {
     return conn.renegotiate((error) => { callback?.(error) })
   }
 }
+// A bundle renames a class whose name another module also declares; Node's name stays.
+Object.defineProperty(TLSSocket, 'name', { value: 'TLSSocket', configurable: true })
 
 /** The addresses of the socket an upgrade wraps, which the upgraded socket reports as its own. */
 function pickAddresses (from: DuplexLike): Record<string, unknown> {
@@ -477,6 +481,8 @@ export class Server extends NetServer {
     return Function.prototype[Symbol.hasInstance].call(this, value) || (this === Server && typeof value === 'object' && value !== null && kTlsServer in value)
   }
 }
+// A bundle renames a class whose name another module also declares; Node's name stays.
+Object.defineProperty(Server, 'name', { value: 'Server', configurable: true })
 
 export const kTlsServer: unique symbol = Symbol('orivon-node-shim.tls-server')
 
@@ -511,6 +517,10 @@ function tlsDefaultExport (): typeof tlsExports {
     getCACertificates,
     setDefaultCACertificates
   })
+  // A minified bundle drops function names; Node's stay (its getCiphers has none).
+  for (const name of ['connect', 'createServer', 'checkServerIdentity', 'convertALPNProtocols', 'createSecureContext', 'getCACertificates', 'setDefaultCACertificates'] as const) {
+    Object.defineProperty(exported[name], 'name', { value: name, configurable: true })
+  }
   // orivon:locked-global -- the property of the tls object that Node defines as an accessor that cannot be redefined or deleted; the object is no page global
   Object.defineProperty(exported, 'rootCertificates', { get: bundledRootCertificates, enumerable: true, configurable: false })
   return exported

@@ -237,6 +237,8 @@ export async function dialEngine (request: EngineDialRequest): Promise<EngineDia
   const abort = (): void => { void conn.close() }
   request.signal?.addEventListener('abort', abort, { once: true })
   try {
+    // A socket destroyed while the engine loaded or the socket connected sends nothing.
+    if (request.signal?.aborted === true) throw new DialFailure(new Error('Socket closed'))
     if (server) configureServer(conn, request)
     else configureClient(conn, request)
     conn.events.session = (id, session) => {

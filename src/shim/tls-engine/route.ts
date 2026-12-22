@@ -1,7 +1,10 @@
 // Which connections the browser's TLS (`orivon.net.connectSecure`, `listenSecure`) makes exactly as Node would, and
 // which the shim's own engine makes: every option the browser takes no field for, and every event it never reports.
 
-import { contextState, createSecureContext, DEFAULT_CIPHERS, type SecureContextInstance } from '../net/tls-context.js'
+import {
+  contextState, createSecureContext, tlsExports, DEFAULT_CIPHERS, DEFAULT_ECDH_CURVE, DEFAULT_MAX_VERSION, DEFAULT_MIN_VERSION,
+  type SecureContextInstance
+} from '../net/tls-context.js'
 
 /** The client options the browser has no field for. */
 const CLIENT_ONLY_ENGINE = [
@@ -24,6 +27,12 @@ function set (value: unknown): boolean {
 function tunedVersions (options: Record<string, unknown>): boolean {
   const { minVersion, maxVersion, ecdhCurve } = options
   return (set(minVersion) && minVersion !== 'TLSv1.2') || (set(maxVersion) && maxVersion !== 'TLSv1.3') || (set(ecdhCurve) && ecdhCurve !== 'auto')
+}
+
+/** Whether the app assigned one of `tls`'s four defaults, which only a context built on the engine reads. */
+function defaultsAssigned (): boolean {
+  return tlsExports.DEFAULT_MIN_VERSION !== DEFAULT_MIN_VERSION || tlsExports.DEFAULT_MAX_VERSION !== DEFAULT_MAX_VERSION ||
+    tlsExports.DEFAULT_CIPHERS !== DEFAULT_CIPHERS || tlsExports.DEFAULT_ECDH_CURVE !== DEFAULT_ECDH_CURVE
 }
 
 let defaultContext: SecureContextInstance | undefined
@@ -56,7 +65,7 @@ const CONTEXT_OPTIONS = [
 
 /** Whether `tls.connect(options)` needs the engine. A wrapped `socket` always does: the browser only dials. */
 export function connectNeedsEngine (options: Record<string, unknown>): boolean {
-  if (set(options.socket) || options.isServer === true) return true
+  if (set(options.socket) || options.isServer === true || (!set(options.secureContext) && defaultsAssigned())) return true
   let own = options
   if (set(options.secureContext)) {
     if (contextNeedsEngine(options.secureContext)) return true
@@ -67,7 +76,7 @@ export function connectNeedsEngine (options: Record<string, unknown>): boolean {
 
 /** Whether a listener's options need the engine. */
 export function listenNeedsEngine (options: Record<string, unknown>): boolean {
-  if (SERVER_ONLY_ENGINE.some((name) => set(options[name]))) return true
+  if (defaultsAssigned() || SERVER_ONLY_ENGINE.some((name) => set(options[name]))) return true
   if (tunedVersions(options) || several(options.cert) || several(options.key) || several(options.pfx)) return true
   // `{ pem, passphrase }` and `{ buf, passphrase }` are Node's shapes for keys and bundles with their own passphrase.
   const wrapped = (value: unknown): boolean => {

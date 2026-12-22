@@ -88,13 +88,14 @@ export class EngineSocket {
   }
 
   exportKeyingMaterial (length: unknown, label: unknown, context?: unknown): Buffer {
-    if (typeof length !== 'number' || !Number.isInteger(length) || length < 1) {
+    if (typeof length !== 'number') throw codedError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "length" argument must be of type number. Received ${typeof length}`)
+    if (!Number.isInteger(length) || length < 1) {
       throw codedError(RangeError, 'ERR_OUT_OF_RANGE', `The value of "length" is out of range. It must be an integer >= 1. Received ${String(length)}`)
     }
     if (typeof label !== 'string') throw codedError(TypeError, 'ERR_INVALID_ARG_TYPE', 'The "label" argument must be of type string')
     if (context !== undefined && !ArrayBuffer.isView(context)) throw codedError(TypeError, 'ERR_INVALID_ARG_TYPE', 'The "context" argument must be an instance of Buffer, TypedArray, or DataView')
     const conn = this.conn
-    if (conn === undefined) throw codedError(Error, 'ERR_CRYPTO_TLS_NOT_CONNECTED', 'TLS socket connection was not yet established')
+    if (conn === undefined) throw codedError(Error, 'ERR_TLS_INVALID_STATE', 'TLS socket connection must be securely established')
     const engine = conn.engine
     const encoded = new TextEncoder().encode(label)
     const bytes = context === undefined ? undefined : new Uint8Array(context.buffer, context.byteOffset, context.byteLength)
