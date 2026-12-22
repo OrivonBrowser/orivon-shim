@@ -7,7 +7,7 @@
 import { resolve } from 'path/posix'
 import { glob } from '../fs/promises.js'
 import { refuseShim } from '../errors.js'
-import { invalidArgType, invalidArgValue } from '../arg-errors.js'
+import { invalidArgType } from '../arg-errors.js'
 import { kSubtestsFailed, kTestCodeFailure } from './constants.js'
 import { ERR_TEST_FAILURE } from './errors.js'
 import { FileTest } from './file-test.js'
@@ -19,7 +19,7 @@ import { importFrom } from './load.js'
 import { type TestsStream } from './tests-stream.js'
 import { Test } from './test.js'
 import { pinName } from './utils.js'
-import { validateBoolean, validateFunction, validateInteger, validateObject, validateOneOf } from './validators.js'
+import { invalidArgValue, validateBoolean, validateFunction, validateInteger, validateObject, validateOneOf } from './validators.js'
 
 const PATTERN = '**/{test,test/**/*,test-*,*[._-]test}.{js,mjs,cjs,ts,mts,cts}'
 
@@ -32,9 +32,8 @@ export interface FileThread {
 
 export type StartFileThread = (run: FileRun) => Promise<FileThread>
 
-const THREAD_SCRIPT = `const { parentPort, workerData } = require('worker_threads')
-require('node:test')
-globalThis[Symbol.for('orivon.test.file')](workerData, parentPort)`
+export const THREAD_SCRIPT = `const { parentPort, workerData } = require('worker_threads')
+require('node:test')[Symbol.for('orivon.test.file')](workerData, parentPort)`
 
 const startThread: StartFileThread = async (run) => {
   const { default: threads } = await import('../polyfills/worker-threads.js')

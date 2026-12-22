@@ -11,7 +11,7 @@ import type { Orivon } from '../../../contracts/capability-api.js'
 import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
 import type { FileThread, StartFileThread } from '../runner.js'
-import { runWith } from '../runner.js'
+import { runWith, THREAD_SCRIPT } from '../runner.js'
 import '../index.js'
 
 const files: Record<string, string> = {
@@ -39,23 +39,26 @@ afterAll(() => {
 
 const startThread: StartFileThread = async (run) => {
   vi.resetModules()
-  // As the thread's script does first: `require('node:test')`.
-  await import('../index.js')
-  const { runTestFileInThread } = await import('../file-child.js')
+  const nodeTest = (await import('../index.js')).default
   const listeners = new Map<string, (value: unknown) => void>()
   const thread: FileThread = { on: (event, listener) => listeners.set(event, listener), terminate: () => {} }
   const host = globalThis.process as unknown as { env: Record<string, string | undefined>, argv: string[], execArgv: string[] }
-  const saved = { argv: host.argv, execArgv: [...host.execArgv], context: host.env.NODE_TEST_CONTEXT }
-  void Promise.resolve().then(async () => {
-    await runTestFileInThread(structuredClone({ ...run, testNamePatterns: null, testSkipPatterns: null }), {
-      postMessage: (message) => { listeners.get('message')?.(structuredClone(message)) }
-    })
-    host.argv = saved.argv
-    host.execArgv.length = 0
-    host.execArgv.push(...saved.execArgv)
-    if (saved.context === undefined) delete host.env.NODE_TEST_CONTEXT
-    else host.env.NODE_TEST_CONTEXT = saved.context
-  })
+  const saved = { argv: [...host.argv], execArgv: [...host.execArgv], context: host.env.NODE_TEST_CONTEXT }
+  const parentPort = {
+    on: () => {},
+    postMessage: (message: { type: string }) => {
+      listeners.get('message')?.(structuredClone(message))
+      if (message.type !== 'done') return
+      host.argv.splice(0, host.argv.length, ...saved.argv)
+      host.execArgv.length = 0
+      host.execArgv.push(...saved.execArgv)
+      if (saved.context === undefined) delete host.env.NODE_TEST_CONTEXT
+      else host.env.NODE_TEST_CONTEXT = saved.context
+    }
+  }
+  const required = (name: string): unknown => name === 'worker_threads' ? { parentPort, workerData: structuredClone(run) } : nodeTest
+  // The thread's own script, run as the Worker runs it.
+  queueMicrotask(() => { new Function('require', THREAD_SCRIPT)(required) })
   return thread
 }
 

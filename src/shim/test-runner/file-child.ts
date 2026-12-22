@@ -20,12 +20,17 @@ export interface FileRun {
   execArgv: string[]
 }
 
-export interface FilePort { postMessage: (message: FromFile) => void }
+export interface FilePort {
+  postMessage: (message: FromFile) => void
+  /** A listened-to port keeps the thread alive: nothing else does while the file's tests wait. */
+  on: (event: string, listener: () => void) => unknown
+}
 
 export async function runTestFileInThread (run: FileRun, port: FilePort): Promise<void> {
+  port.on('message', () => {})
   const host = globalThis.process as unknown as { env: Record<string, string>, argv: string[], execArgv: string[] }
   host.env.NODE_TEST_CONTEXT = 'child-v8'
-  host.argv = [host.argv[0] as string, run.file, ...run.argv]
+  host.argv.splice(1, host.argv.length, run.file, ...run.argv)
   host.execArgv.push(...run.execArgv)
   let code = 0
   const reporter = async function * (source: AsyncIterable<{ type: string, data: any }>): AsyncGenerator<string> {
@@ -53,6 +58,3 @@ export async function runTestFileInThread (run: FileRun, port: FilePort): Promis
   port.postMessage({ type: 'done', code })
 }
 
-// The thread's script (runner.ts) finds it here, after requiring `node:test`.
-// orivon:locked-global -- a registered symbol the shim's own thread script reads, set once as the runner loads
-Object.defineProperty(globalThis, Symbol.for('orivon.test.file'), { value: runTestFileInThread, configurable: true })
