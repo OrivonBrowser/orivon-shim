@@ -275,6 +275,8 @@ own, and the lock folder says when it is out of date:
 2. A realm that finds the sequence moved makes its index's header void, and SQLite then reads the log and makes the index
    again, as it does after a crash. A commit cut short fails the log's checksums: nobody reads it, and the next writer
    goes over it. A write begun on what is not the last commit any more is refused as in Node (`SQLITE_BUSY_SNAPSHOT`).
+   The first write after a writer that was killed is told `SQLITE_BUSY` once, since the log is read again under the lock:
+   with a `timeout` SQLite tries again by itself, and a program that sets none has to.
 3. The log is copied into the database, or emptied, only by `w`'s holder, with PENDING written and no other realm reading.
    A checkpoint that meets a reader gives up without an error, as SQLite's does. SQLite asks for the same before it writes
    the log from its start again, and the log is emptied there, so the readers are let in at once.

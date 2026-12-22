@@ -476,6 +476,15 @@ describe('a write-ahead log set by one realm', () => {
     expect([bodies(a), bodies(b), attempt(b, 'commit'), bodies(b)]).toEqual(['ab', 'a', 'done', 'ab'])
   })
 
+  it('is written at once after a writer that was killed, by one that sets a timeout', async () => {
+    const [a, b] = await both()
+    expect(bodies(b)).toBe('a')
+    expect(attempt(b, 'pragma busy_timeout = 1000')).toBe('done')
+    await deadWriter(a)
+    expect([add(b, 'b'), bodies(b)]).toEqual(['done', 'ab'])
+    a.buried()
+  })
+
   it('is one log for two connections of a realm beside another realm', async () => {
     const [a, b] = await both()
     const second = Object.assign(new Realm('thread', a.DatabaseSync, a.orivon), { token: a.token })
@@ -555,12 +564,16 @@ describe.each([['thread', 'a journal'], ['page', 'a journal'], ['thread', 'a wri
       if (answer === 'done') sum += 'b'
       expect({ k, answer: answer === 'done' ? LOCKED : answer }).toMatchObject({ k, answer: { message: 'database is locked' } })
       skew += ASLEEP_MS
-      expect({ k, then: add(b, 'c'), read: bodies(b) }).toEqual({ k, then: 'done', read: sum += 'c' })
+      // In write-ahead mode the first write after a dead writer reads the log again, and is told so once: `timeout` tries again by itself.
+      const told = mode === 'a write-ahead log' && killed ? add(b, 'c') : LOCKED
+      if (told !== 'done') expect(told).toEqual(LOCKED)
+      expect({ k, then: told === 'done' ? told : add(b, 'c'), read: bodies(b) }).toEqual({ k, then: 'done', read: sum += 'c' })
       b.close()
       dying?.buried()
       if (!reached) break
     }
-    expect([...answers]).toContain('"done"')
+    // Late or not, the first write is that one.
+    expect(answers.has('"done"')).toBe(!(killed && mode === 'a write-ahead log'))
   })
 })
 
