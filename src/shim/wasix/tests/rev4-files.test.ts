@@ -311,6 +311,7 @@ function callWith (fs: WasiFs, file: (vfs: Vfs) => Promise<OpenFile> | OpenFile)
   const call = {
     kernel,
     memory: guest,
+    fds,
     process: { fds, env: [], cwd: '/' },
     wait: async (_sources: unknown, check: () => unknown) => check()
   } as unknown as Call

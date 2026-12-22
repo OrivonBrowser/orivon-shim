@@ -90,7 +90,7 @@ function takerOf (process: Process): Thread | undefined {
  * C library registered the handlers, or, while that one computes, to a thread that waits; a thread that blocks it keeps
  * it pending until it unblocks it.
  */
-export function deliver (kernel: Kernel, process: Process, signal: number, thread?: Thread): void {
+export function deliver (kernel: Kernel, process: Process, signal: number, thread?: Thread, endsUnheard = true): void {
   if (signal <= 0 || signal > SIGNAL_MOST || process.status !== undefined) return
   if (signal === SIGKILL) { kernel.endProcess(process, { signal }); return }
   if (!process.signals.handled) {
@@ -103,7 +103,7 @@ export function deliver (kernel: Kernel, process: Process, signal: number, threa
   // One already pending has its time running.
   const fresh = !target.channel.isPending(signal)
   postSignal(target, signal)
-  if (fresh && !IGNORED_BY_DEFAULT.has(signal)) endUnlessTaken(kernel, target, signal)
+  if (fresh && endsUnheard && !IGNORED_BY_DEFAULT.has(signal)) endUnlessTaken(kernel, target, signal)
 }
 
 /**
@@ -164,7 +164,8 @@ export function setSignalTimer (kernel: Kernel, process: Process, signal: number
         do due += interval; while (due <= performance.now())
         arm()
       }
-      deliver(kernel, process, signal)
+      // The program asked for this one itself: nobody waits for it to be gone.
+      deliver(kernel, process, signal, undefined, false)
     }, Math.min(Math.max(0, Math.ceil(left)), LONGEST_TIMER_MS)))
   }
   arm()
