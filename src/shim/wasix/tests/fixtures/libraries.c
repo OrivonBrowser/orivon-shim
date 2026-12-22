@@ -4,6 +4,7 @@
 #include <dlfcn.h>
 #include <pthread.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -97,6 +98,17 @@ static void *calls_closures(void *early) {
   return NULL;
 }
 
+static atomic_int caught;
+
+static void catch_signal(int number) { atomic_store(&caught, number); }
+
+static void *waits_for_signal(void *unused) {
+  while (atomic_load(&caught) == 0) {
+    sched_yield();
+  }
+  return NULL;
+}
+
 int main(int argc, char **argv) {
   const char *what = argc > 1 ? argv[1] : "basic";
   setvbuf(stdout, NULL, _IONBF, 0);
@@ -158,6 +170,13 @@ int main(int argc, char **argv) {
     pthread_join(thread, NULL);
     printf("main calls the one the thread made: %d\n", from_thread(3));
     printf("free: %d\n", wasix_closure_free((wasix_function_pointer_t)(uintptr_t)first));
+  } else if (strcmp(what, "signal") == 0) {
+    signal(SIGUSR1, catch_signal);
+    pthread_t thread;
+    pthread_create(&thread, NULL, waits_for_signal, NULL);
+    pthread_kill(thread, SIGUSR1);
+    pthread_join(thread, NULL);
+    printf("caught while starting: %d\n", atomic_load(&caught) == SIGUSR1);
   } else if (strcmp(what, "unresolved") == 0) {
     void *h = dlopen("./one.so", RTLD_NOW);
     puts("opened");

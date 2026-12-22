@@ -34,7 +34,9 @@ export function createGuest (run: RunMessage, ring: () => void, wasm: typeof Web
       if (flags === 0) return
       if ((flags & Flag.END) !== 0) guest.end()
       if ((flags & Flag.LINK) !== 0) guest.onLibraries()
-      if ((flags & Flag.SIGNAL) !== 0) deliverSignals(guest, channel.takeSignals())
+      // Until the program is instantiated, which linking its libraries takes calls to do, there is no handler to run:
+      // a signal stays pending for the first call after.
+      if ((flags & Flag.SIGNAL) !== 0 && instance !== undefined) deliverSignals(guest, channel.takeSignals())
     },
     end () {
       left = true
