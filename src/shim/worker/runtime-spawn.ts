@@ -101,7 +101,9 @@ async function prepareProgram (start: SpawnStart, program: Extract<SpawnProgram,
 }
 
 async function prepareComponent (start: SpawnStart, program: Extract<SpawnProgram, { kind: 'component' }>, orivon: Record<string, unknown>, io: ChildIo, wasm: typeof WebAssembly, loadComponent: LoadComponent): Promise<() => Promise<number>> {
+  let drain: (() => Promise<void>) | undefined
   const imports = componentImports({
+    onDrain: (run) => { drain = run },
     fs: orivon.fs as WasiFs,
     net: orivon.net as SocketNet,
     preopens: start.preopens,
@@ -117,7 +119,15 @@ async function prepareComponent (start: SpawnStart, program: Extract<SpawnProgra
     return await wasm.compile(await response.arrayBuffer())
   }
   try {
-    return await instantiateComponent(await loadComponent(program.glue), getCoreModule, imports)
+    const run = await instantiateComponent(await loadComponent(program.glue), getCoreModule, imports)
+    // The page closes the program's sockets when it hears of the exit, so what they still hold goes first.
+    return async () => {
+      try {
+        return await run()
+      } finally {
+        await drain?.()
+      }
+    }
   } catch (error) {
     throw new Error(`the component cannot be instantiated as a WASI 0.2 command: ${String((error as Error)?.message ?? error)}`)
   }

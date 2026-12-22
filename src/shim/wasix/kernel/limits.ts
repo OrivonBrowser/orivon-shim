@@ -13,7 +13,11 @@ export const LIMITS = {
   /** The most bytes one read or one write moves; a program that asks for more is answered short. */
   transferBytes: 1 << 24,
   /** The most buffers one read or write may name (IOV_MAX). */
-  iovecs: 1024
+  iovecs: 1024,
+  /** Bytes the pipes and sockets of a family hold between them; past it a write waits as for its own full buffer. */
+  familyBufferBytes: 1 << 26,
+  /** The most one write copies out of a program at a time. */
+  writePieceBytes: 1 << 16
 } as const
 
 /** How long a thread of an ended program has to leave its Worker before the Worker is terminated. */

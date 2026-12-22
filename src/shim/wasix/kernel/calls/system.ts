@@ -3,6 +3,8 @@
 // answers NOTSUP, which is what it answers on a computer with an ordinary network. (The clock a program sets is its own,
 // and is answered where clocks are read: guest/local/clocks.ts.)
 
+import { unsigned } from '../../../wasi/memory.js'
+import { MAX_PATH } from '../vfs/walk.js'
 import { E } from '../errno.js'
 import type { Call, CallFamily } from '../types.js'
 
@@ -26,6 +28,8 @@ const unsupported = (valid: boolean): number => valid ? E.NOTSUP : E.INVAL
 
 export const systemCalls: CallFamily = {
   port_bridge: (call, network: number, networkLength: number, token: number, tokenLength: number, security: number) => {
+    // Refused before they are read: decoding holds the kernel for as long as the string is.
+    if (unsigned(networkLength) > MAX_PATH || unsigned(tokenLength) > MAX_PATH) return E.NAMETOOLONG
     call.memory.string(network, networkLength)
     call.memory.string(token, tokenLength)
     return unsupported(SECURITY.has(security))

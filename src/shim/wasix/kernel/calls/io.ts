@@ -5,6 +5,7 @@ import { E, fail } from '../errno.js'
 import { LIMITS } from '../limits.js'
 import { RIGHT_FD_READ, RIGHT_FD_WRITE } from '../stream.js'
 import type { Call, CallFamily, Descriptor } from '../types.js'
+import { takesPieces, writeInPieces } from './pieces.js'
 
 const FDSTAT_FLAGS = 0x1f
 const CLOEXEC = 1
@@ -62,7 +63,10 @@ export const ioCalls: CallFamily = {
     const descriptor = call.process.fds.need(fd)
     if ((rightsOf(descriptor).base & RIGHT_FD_WRITE) === 0n) throw fail(E.ACCES)
     const { iovecs, total } = buffers(call, iovsPtr, count, writtenPtr)
-    const written = await descriptor.file.write(call, call.memory.gather(firstBytes(iovecs, total)))
+    const { file } = descriptor
+    const written = takesPieces(file)
+      ? await writeInPieces(call, iovecs, total, async (piece) => await file.write(call, piece))
+      : await file.write(call, call.memory.gather(firstBytes(iovecs, total)))
     call.memory.u32(writtenPtr, written)
     return E.SUCCESS
   },

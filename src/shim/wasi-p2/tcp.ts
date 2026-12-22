@@ -12,7 +12,7 @@ import {
 } from './addresses.js'
 import { InputStream, OutputStream, Pollable, Signal } from './io.js'
 import { openAtScope } from '../bind-scope.js'
-import { releaseBehindWrites } from './release.js'
+import { releaseBehindWrites, STALL_MS } from './release.js'
 import { portReleased, releasingPort } from '../port-releases.js'
 
 type State = 'unbound' | 'bind-started' | 'bound' | 'connect-started' | 'connected' | 'listen-started' | 'listening' | 'closed'
@@ -29,28 +29,34 @@ function rethrow (error: unknown): never {
 }
 
 /** The streams of a connected orivon.net socket. `wrote()` reports whether the program has ever handed this socket a byte -- see [Symbol.dispose]'s own doc for why. */
-function streamsOf (socket: OrivonTcpSocket): { input: InputStream, output: OutputStream, reader: ReadableStreamDefaultReader<Uint8Array>, writer: WritableStreamDefaultWriter<Uint8Array>, wrote: () => boolean } {
+function streamsOf (socket: OrivonTcpSocket, onWrite: () => void): { input: InputStream, output: OutputStream, reader: ReadableStreamDefaultReader<Uint8Array>, writer: WritableStreamDefaultWriter<Uint8Array>, wrote: () => boolean, progress: () => number } {
   const reader = socket.readable.getReader()
   const writer = socket.writable.getWriter()
   let wrote = false
+  let progress = performance.now()
   const input = new InputStream(async () => {
     const { done, value } = await reader.read().catch(rethrow)
     return done ? new Uint8Array(0) : value
   }, networkCode)
   const output = new OutputStream(async (bytes) => {
     wrote = true
+    onWrite()
     await writer.write(bytes).catch(rethrow)
+    progress = performance.now()
   }, networkCode)
-  return { input, output, reader, writer, wrote: () => wrote }
+  return { input, output, reader, writer, wrote: () => wrote, progress: () => progress }
 }
 
-/** How long a dropped socket that wrote waits for its peer to end before the program's read side is released anyway. */
-export const DROP_GRACE_MS = 5_000
+/** How long a dropped socket that wrote waits for a write that does not move, and then for its peer to end. */
+export const DROP_GRACE_MS = STALL_MS
 
 export interface TcpContext {
   readonly net: SocketNet
   readonly names: ResolvedNames
   readonly dropGraceMs: number
+  /** Sockets that wrote and are not yet dropped, and those dropped whose writes are still going out. */
+  readonly written: Set<TcpSocket>
+  readonly sending: Set<Promise<void>>
 }
 
 export class TcpSocket {
@@ -153,7 +159,7 @@ export class TcpSocket {
 
   #connectedStreams (): ReturnType<typeof streamsOf> {
     if (this.#socket === undefined) throw 'invalid-state'
-    this.#streams ??= streamsOf(this.#socket)
+    this.#streams ??= streamsOf(this.#socket, () => { this.#context.written.add(this) })
     return this.#streams
   }
 
@@ -315,8 +321,11 @@ export class TcpSocket {
       void streams?.reader.cancel().catch(() => {})
       void socket?.close().catch(() => {})
     }
+    this.#context.written.delete(this)
     if (streams?.wrote() === true) {
-      void releaseBehindWrites({ writer: streams.writer, peerEnded: streams.reader.closed, release, graceMs: this.#context.dropGraceMs })
+      const sent = releaseBehindWrites({ writer: streams.writer, peerEnded: streams.reader.closed, release, graceMs: this.#context.dropGraceMs, lastProgress: streams.progress })
+      this.#context.sending.add(sent)
+      void sent.then(() => { this.#context.sending.delete(sent) })
     } else {
       release()
     }
