@@ -9,6 +9,7 @@
 // package answers from a tag or a prototype, which an impostor carries). README.md's Design notes has why the package
 // is used despite its dependency tree.
 
+import { isKeyObject } from './key-object-brand.js'
 import utilPackage from 'util/util.js'
 import { invalidArgType, invalidProperty } from '../arg-errors.js'
 import { registerFormat, registerParseEnv, registerPart } from './process-slots.js'
@@ -130,6 +131,7 @@ registerParseEnv(parseEnv)
 export const types = nodeModule('util.types', {
   ...utilPackage.types,
   ...brandChecks,
+  isKeyObject,
   isProxy: (_value: unknown): boolean => false,
   isExternal: (_value: unknown): boolean => false,
   isModuleNamespaceObject: (value: unknown): boolean => typeof value === 'object' && value !== null && Object.prototype.toString.call(value) === '[object Module]'

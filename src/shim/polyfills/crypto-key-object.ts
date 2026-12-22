@@ -4,6 +4,7 @@
 // members need from a key is the small API at the end of this file (`isKeyObject`, `secretKeyBytes`, `asymmetricKeyOf`,
 // `pemOf`); the encodings themselves are crypto-key-encoding.ts and crypto-key-encryption.ts.
 
+import { registerKeyObjectCheck } from './key-object-brand.js'
 import { Buffer } from 'buffer'
 import { codedError } from '../node-errors.js'
 import { receivedText } from '../arg-errors.js'
@@ -198,6 +199,7 @@ function makeKeyObject (material: Material): KeyObject {
 }
 
 export const isKeyObject = (value: unknown): value is KeyObject => typeof value === 'object' && value !== null && MATERIAL.has(value)
+registerKeyObjectCheck(isKeyObject)
 
 // ---------------------------------------------------------------------------------------------------- export
 
