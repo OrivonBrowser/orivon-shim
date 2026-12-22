@@ -6,6 +6,7 @@
 // that evaluates this file, so every bundle's copy of this polyfill agrees
 // with the thread it is actually running in.
 
+import { reviveEventKeys, withCarriedKeys } from '../worker/key-transfer.js'
 import { Worker } from '../child-process/thread.js'
 // Registers how a `KeyObject` that arrives in a message is made, before `workerData` is read below.
 import './crypto-key-object.js'
@@ -88,7 +89,8 @@ const platformHold = (channel: object, name: 'ref' | 'unref'): void => {
 
 /**
  * The platform's, with what Node's adds: a value that holds an object marked uncloneable is refused before it is posted
- * (the platform's own `postMessage` and `structuredClone` never read the mark), and an open, referenced channel keeps a
+ * (the platform's own `postMessage` and `structuredClone` never read the mark), a `KeyObject` in a message arrives as
+ * one, where the platform's clone gives `{}`, and an open, referenced channel keeps a
  * thread or a forked child running. A page has nothing to keep running, so there `ref` and `unref` change nothing.
  */
 export const BroadcastChannel = (PlatformBroadcastChannel === undefined
@@ -100,6 +102,8 @@ export const BroadcastChannel = (PlatformBroadcastChannel === undefined
 
     constructor (...args: [name: string]) {
       super(...args)
+      // First to hear each message, so that every later listener reads a key where one was posted.
+      this.addEventListener('message', reviveEventKeys)
       this.ref()
     }
 
@@ -126,7 +130,7 @@ export const BroadcastChannel = (PlatformBroadcastChannel === undefined
 
     override postMessage (message: unknown): void {
       refuseUncloneable(message)
-      super.postMessage(message)
+      super.postMessage(withCarriedKeys(message))
     }
   }) as typeof globalThis.BroadcastChannel
 if (BroadcastChannel !== undefined) Object.defineProperty(BroadcastChannel, 'name', { value: 'BroadcastChannel', configurable: true })

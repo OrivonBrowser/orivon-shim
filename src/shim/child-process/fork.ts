@@ -50,7 +50,7 @@ export function fork (modulePath: string | URL, argsOrOptions?: readonly string[
     throw refuseShim('child_process.fork options.execPath', 'not-applicable',
       'execPath names a native program to run the module with; a forked module runs in a Web Worker (ADR-0040)')
   }
-  if (options.execArgv !== undefined && !options.execArgv.every((flag) => asksForGc([flag]))) {
+  if (options.execArgv !== undefined && !options.execArgv.every((flag) => asksForGc([flag]) || flag.replace(/_/g, '-').startsWith('--unhandled-rejections='))) {
     warnOnce('execArgv', 'a forked module runs in a Web Worker, which takes no native runtime flags')
   }
   const given = options.stdio ?? (options.silent === true ? 'pipe' : 'inherit')
