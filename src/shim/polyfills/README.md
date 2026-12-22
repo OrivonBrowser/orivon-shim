@@ -540,9 +540,7 @@ Node are the ones the `console` rows of [`../support.json`](../support.json) sta
 event is written for `count` and `time`. [`console.ts`](console.ts) sets `Console` on the page's console when it loads.
 [`timers-promises.ts`](timers-promises.ts) is `lib/timers/promises.js` over the page's timer functions, which it reads from
 `globalThis` at call time so a wrapper installed on `setTimeout`, `setInterval` or `setImmediate` after load still sees every
-call; [`abort-error.ts`](abort-error.ts) is Node's `AbortError`. Its differences from Node are the two its rows state: an earlier
-listener of the signal's `abort` event that calls `stopImmediatePropagation()` stops the abort, because a script cannot register
-the listener as Node does, and `ref: false` unrefs a handle that holds nothing open on a page. `setInterval` is an async
+call; [`abort-error.ts`](abort-error.ts) is Node's `AbortError`. Its difference from Node is the one its rows state: `ref: false` unrefs a handle that holds nothing open on a page. `setInterval` is an async
 generator, which gives Node's queueing and its count of missed ticks without code of its own. The tests run Node's own `Console`
 and `timers/promises` beside the shim (`tests/console-class.test.ts`, `tests/timers-promises.test.ts`) and compare output, errors
 and call order.
@@ -607,11 +605,12 @@ queue, watermarks, close events and `signal`), `addAbortListener` ([`events-abor
 `EventEmitterAsyncResource` ([`events-async-resource.ts`](events-async-resource.ts), built on first read over the shim's
 `AsyncResource`), and the statics the emitter reads as it runs: `errorMonitor`, the `captureRejections` accessor on the
 function (Node's, over the prototype's `kCapture`), `captureRejectionSymbol` and `usingDomains`. The argument errors are
-Node's, from [`events-validate.ts`](events-validate.ts). Three things a page cannot do, and what is done instead: a
+Node's, from [`events-validate.ts`](events-validate.ts). The `abort` listeners of `addAbortListener`, of `on`'s and `once`'s
+`signal`, of `util.aborted` and of `timers/promises` run even when an earlier listener calls `stopImmediatePropagation()`,
+as Node's do ([`events-resist.ts`](events-resist.ts): the method is wrapped once, when the first such listener is added).
+Two things a page cannot do, and what is done instead: a
 platform `EventTarget` keeps its listeners out of reach, so `getEventListeners` answers `[]` for one and `setMaxListeners`
-keeps the count under Node's own symbol without ever warning; the listener of `addAbortListener`, of `on`'s `signal`
-and of `once`'s `signal` (on any emitter) is an ordinary `abort` listener, and `once`'s on an `EventTarget` an ordinary event listener,
-which an earlier listener's `stopImmediatePropagation()` can stop, and a `once` so stopped never settles; and
+keeps the count under Node's own symbol without ever warning; and
 `EventEmitterAsyncResource` has the shim's async ids. [`tests/events-statics.test.ts`](tests/events-statics.test.ts) runs
 each beside `node:events`.
 **`zlib`'s classes are Node's, over the libraries Node is built with.** [`zlib-base.ts`](zlib-base.ts) is Node's

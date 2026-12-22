@@ -24,6 +24,7 @@ import { getPackageScopeConfig } from './module-package-json.js'
 import { loadChain, resolveChain, type LoaderHooks } from './module-register.js'
 import { canBeRequiredWithoutScheme, shimResolveFs } from './module-resolve-statics.js'
 import { stripTypeScriptTypes } from './module-typescript.js'
+import { throwUncaught } from '../uncaught.js'
 import { fileURLToPath, pathToFileURL } from './url.js'
 import { runInThisContext } from './vm.js'
 
@@ -72,6 +73,8 @@ interface Loader {
 const registered: LoaderHooks[] = []
 let registering: Promise<void> = Promise.resolve()
 let registrationFailure: { error: unknown } | undefined
+/** The modules of the hooks, apart from the app's. */
+const hookModules: Pick<Loader, 'records' | 'made'> = { records: new Map(), made: new Map() }
 
 /** Loaded at the first import and not with this file: some of those builtins read `Module` as they load. */
 async function registerMoreBuiltins (): Promise<void> {
@@ -426,6 +429,18 @@ async function linkGraph (loader: Loader, root: ModuleRecord): Promise<ModuleRec
   return graph
 }
 
+/** The entry `runMain` is running, the one module whose `import.meta.main` is true. */
+let mainUrl: string | undefined
+
+function runEsm (filename: string): void {
+  const url = pathToFileURL(filename).href
+  mainUrl = url
+  void (async () => {
+    await mainLoader.ready()
+    await load(mainLoader, await moduleFor(mainLoader, url, url, {}))
+  })().catch((error: unknown) => { throwUncaught(error) })
+}
+
 function metaOf (url: string): object {
   const meta = Object.create(null) as Record<string, unknown>
   if (url.startsWith('file:')) {
@@ -433,7 +448,7 @@ function metaOf (url: string): object {
     meta.dirname = dirname(path)
     meta.filename = path
   }
-  meta.main = false
+  meta.main = url === mainUrl
   meta.resolve = function resolve (specifier: unknown): string { return defaultResolution(String(specifier), url).url }
   meta.url = url
   return meta
@@ -768,6 +783,20 @@ interface RegisterOptions { parentURL?: string | URL, data?: unknown, transferLi
 interface HookModule { resolve?: LoaderHooks['resolve'], load?: LoaderHooks['load'], initialize?: (data: unknown) => unknown }
 
 /**
+ * The clone of `data` a hook's `initialize` is given. A port of `worker_threads` is not one the engine can transfer, and
+ * the hooks run on this thread, so data with a transfer list the engine refuses is given as it is.
+ */
+function cloneFor (data: unknown, transfer: Transferable[] | undefined): unknown {
+  if (transfer === undefined) return structuredClone(data)
+  try {
+    return structuredClone(data, { transfer })
+  } catch (error) {
+    if ((error as Error).name !== 'DataCloneError') throw error
+    return data
+  }
+}
+
+/**
  * `module.register(specifier, parentURL, options)`: the module's `resolve` and `load` join the chain every later
  * `import()` of the app goes through. The specifier is resolved before this returns, as in Node; the module is
  * evaluated, and its `initialize` given a clone of `data`, before the next `import()` does anything else.
@@ -780,7 +809,7 @@ export function register (specifier: unknown, parentURL: unknown = undefined, op
   if (typeof specifier !== 'string' && !(specifier instanceof URL)) throw invalidArgType('specifier', 'of type string', specifier)
   const name = `${specifier as string}`
   const parent = parentURL === undefined || parentURL === null ? 'data:' : `${parentURL as string}`
-  const data = options?.data === undefined ? undefined : structuredClone(options.data, options.transferList === undefined ? undefined : { transfer: options.transferList })
+  const data = options?.data === undefined ? undefined : cloneFor(options.data, options.transferList)
   // The hook module among the app's files is the one Node would load; the one the bundle holds answers when there is none.
   let bundled = (globalThis as { [HOOK_MODULES]?: Map<string, () => Promise<unknown>> })[HOOK_MODULES]?.get(name)
   let url: string | undefined
@@ -791,9 +820,10 @@ export function register (specifier: unknown, parentURL: unknown = undefined, op
     if (bundled === undefined) throw error
   }
   registering = registering.then(async () => {
-    // A hook module meets the hooks registered before it, in a module map of its own, as on Node's loader thread.
+    // A hook module meets the hooks registered before it, in the one module map of the hooks, as on Node's loader thread:
+    // a module registered twice is one instance, whose `initialize` runs again.
     const earlier = registered.slice()
-    const own: Loader = { records: new Map(), made: new Map(), hooks: () => earlier, ready: registerMoreBuiltins }
+    const own: Loader = { ...hookModules, hooks: () => earlier, ready: registerMoreBuiltins }
     const loaded = await (bundled === undefined ? load(own, await moduleFor(own, url as string, parent, {})) : bundled()) as HookModule
     if (typeof loaded.initialize === 'function') await loaded.initialize(data)
     registered.push({ name, resolve: loaded.resolve, load: loaded.load })
@@ -803,4 +833,5 @@ export function register (specifier: unknown, parentURL: unknown = undefined, op
 compileImports.rewrite = rewriteDynamicImports
 compileImports.isModule = looksLikeModule
 compileImports.requireEsm = requireEsm
+compileImports.runEsm = runEsm
 compileImports.from = (filename) => async (specifier, options) => await importModule(mainLoader, specifier, pathToFileURL(filename).href, options)

@@ -9,9 +9,14 @@
 // calls of a `createRequire(import.meta.url)`, which are bundled. Every other `import.meta.url` is left, so
 // `new URL('./asset', import.meta.url)` keeps naming the served asset.
 //
+// A classic script (`iife`, `cjs`) has no `import.meta`, and esbuild leaves it empty there. In those formats a module
+// that names it reads an object of the shim's own: `url` the address the script is served at, the three values above,
+// and `resolve`. A member the build's `define` sets is left for esbuild.
+//
 // Like the plugin, this file is erasable TypeScript that imports only `node:` modules.
 
 import { existsSync, realpathSync, statSync } from 'node:fs'
+import { builtinModules } from 'node:module'
 import { dirname, extname, join, resolve } from 'node:path'
 import type { PluginBuild } from 'esbuild'
 import { maskSource } from './source-mask.ts'
@@ -67,6 +72,31 @@ if (!${MAIN}) {
   }
 }
 `
+}
+
+const SCRIPT = `${ENTRY}script`
+const META = '__orivonImportMeta'
+
+/** What answers a module's `import.meta` in a classic script. The script's address is read as the script first runs. */
+function scriptSource (): string {
+  return `const url = globalThis.document?.currentScript?.src || globalThis[Symbol.for('orivon.shim.served')]?.get(typeof process === 'object' ? process.argv?.[1] : undefined) || globalThis.location?.href
+const builtins = ${JSON.stringify(builtinModules)}
+export default (filename, dirname, main) => ({
+  url, filename, dirname, main,
+  resolve (specifier) {
+    const name = String(specifier)
+    if (name.startsWith('node:')) return name
+    if (builtins.includes(name)) return 'node:' + name
+    if (/^(?:\\.{0,2}\\/|[a-z][a-z0-9+.-]*:)/i.test(name)) return new URL(name, url).href
+    throw Object.assign(new Error("Cannot find package '" + name + "' imported from " + filename), { code: 'ERR_MODULE_NOT_FOUND' })
+  }
+})
+`
+}
+
+/** Whether the build's output is a classic script or CommonJS, where `import.meta` is empty. */
+function emptiesImportMeta ({ format, platform }: PluginBuild['initialOptions']): boolean {
+  return (format ?? (platform === 'neutral' ? 'esm' : 'iife')) !== 'esm'
 }
 
 interface Edit { readonly start: number, readonly end: number, readonly text: string }
@@ -184,6 +214,7 @@ export function identityStep (build: PluginBuild, placeOf: PlaceOf, packageSourc
   build.onStart(() => { entries = entryFiles(build, packageSources) })
   build.onResolve({ filter: new RegExp(`^${ENTRY}`) }, (args) => ({ path: args.path.slice(ENTRY.length), namespace: ENTRY_NAMESPACE }))
   build.onLoad({ filter: /.*/, namespace: ENTRY_NAMESPACE }, (args) => {
+    if (args.path === 'script') return { contents: scriptSource(), loader: 'js' }
     // The options are the caller's own object, which may carry the injected name into a build of other entry points.
     const file = args.path === 'only' ? (entries.size === 1 ? [...entries][0] : undefined) : args.path
     return { contents: file === undefined ? '' : preludeSource(placeOf(file), build.initialOptions.format), loader: 'js' }
@@ -197,6 +228,7 @@ export function identityStep (build: PluginBuild, placeOf: PlaceOf, packageSourc
       const place = placeOf(file)
       const entry = isEntry(file)
       const edits: Edit[] = []
+      const classic = emptiesImportMeta(build.initialOptions)
       const replace = (start: number, length: number, text: string): void => { edits.push({ start, end: start + length, text }) }
 
       for (const match of matches(mask, /(?<![\w$.])import\s*\.\s*meta\s*\.\s*(dirname|filename|main)(?![\w$])(?!\s*=[^=])/g)) {
@@ -205,7 +237,7 @@ export function identityStep (build: PluginBuild, placeOf: PlaceOf, packageSourc
       }
       for (const match of matches(mask, /\{[^{}]*(?<![\w$])(?:dirname|filename|main)(?![\w$])[^{}]*\}\s*=\s*(import\s*\.\s*meta)(?![\w$])(?!\s*\.)/g)) {
         const meta = match[1] as string
-        replace(match.index + match[0].length - meta.length, meta.length, `({ url: import.meta.url, dirname: ${place.dirname}, filename: ${place.filename}, main: ${String(entry)} })`)
+        replace(match.index + match[0].length - meta.length, meta.length, `({ url: ${classic ? META : 'import.meta'}.url, dirname: ${place.dirname}, filename: ${place.filename}, main: ${String(entry)} })`)
       }
 
       // `require.main === module` is decided here: the build knows which file the program starts from.
@@ -230,6 +262,21 @@ export function identityStep (build: PluginBuild, placeOf: PlaceOf, packageSourc
       }
       edits.push(...renames.filter((rename) => !edits.some((edit) => rename.start < edit.end && edit.start < rename.end)))
 
+      // Whatever still names `import.meta` in a classic script reads the shim's object.
+      let usesMeta = classic && edits.some((edit) => edit.text.includes(META))
+      if (classic) {
+        const defined = Object.keys(build.initialOptions.define ?? {}).filter((key) => key.startsWith('import.meta'))
+        for (const match of matches(mask, /(?<![\w$.])import\s*\.\s*meta(?![\w$])/g)) {
+          const end = match.index + match[0].length
+          const member = /^\s*\??\.\s*([A-Za-z_$][\w$]*)/.exec(mask.slice(end))?.[1]
+          const reached = member === undefined ? 'import.meta' : `import.meta.${member}`
+          if (defined.some((key) => key === reached || key.startsWith(`${reached}.`))) continue
+          if (edits.some((edit) => match.index < edit.end && edit.start < end)) continue
+          replace(match.index, match[0].length, META)
+          usesMeta = true
+        }
+      }
+
       let contents = source
       for (const edit of edits.sort((a, b) => b.start - a.start)) contents = contents.slice(0, edit.start) + edit.text + contents.slice(edit.end)
 
@@ -237,7 +284,10 @@ export function identityStep (build: PluginBuild, placeOf: PlaceOf, packageSourc
       const usesConsoleClass = matches(source, CONSOLE_CLASS).some((match) => mask[match.index] !== ' ')
       const first = [...(entry && !injected ? [`${ENTRY}${file}`] : []), ...(usesConsoleClass ? ['console'] : [])]
         .map((name) => isEsm(mask, file) ? `import ${JSON.stringify(name)};` : `require(${JSON.stringify(name)});`).join('')
-      if (first !== '') contents = afterPrologue(contents, first)
+      const meta = usesMeta
+        ? `import __orivonMetaOf from ${JSON.stringify(SCRIPT)};var ${META} = __orivonMetaOf(${place.filename}, ${place.dirname}, ${String(entry)});`
+        : ''
+      if (first + meta !== '') contents = afterPrologue(contents, first + meta)
       return contents === source ? undefined : contents
     }
   }

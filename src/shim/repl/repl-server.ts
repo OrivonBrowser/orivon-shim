@@ -25,9 +25,9 @@
 // USE OR OTHER DEALINGS IN THE SOFTWARE.
 //
 // What differs from Node, and why:
-//  - Code runs in the page's realm through `vm`: a context is a scope in front of that realm (vm-context.ts), so `global`
-//    inside it is the context object and not the `globalThis` of the code. With `useGlobal`, `vm.runInThisContext` does
-//    not refuse a second `let`, `const` or `class` of a name.
+//  - Code runs in the page's realm through `vm`: a context is a scope in front of that realm (vm-context.ts).
+//  - What a line throws later is heard from the page's events, and is the REPL's when its stack names the line
+//    (page-errors.ts); a thrown or rejected value with no stack is left to the page, but for a throw whose event names it.
 //  - The inspector is absent: the preview of an input and the global lexical names of a completion are left out, as Node
 //    leaves them out without one. `breakEvalOnSigint` is accepted and does nothing, since a page cannot interrupt a script.
 //  - A frame of the evaluated code is named `REPL<n>` as Node's is, behind the function name the engine gives it.
@@ -50,6 +50,7 @@ import { getColorDepth } from '../polyfills/util-style.js'
 import { invalidArgType, nodeError } from '../polyfills/events-validate.js'
 import { processTopLevelAwait } from './await.js'
 import { _turnOffEditorMode, defineDefaultCommands } from './commands.js'
+import { evaluates } from './page-errors.js'
 import {
   REPL_MODE_SLOPPY, REPL_MODE_STRICT, Recoverable, complete, completeOnEditorMode, completionHost, getREPLResourceName, globalBuiltins,
   isObjectLiteral, isRecoverableError, isValidSyntax, kBufferedCommandSymbol, kContextId, kLoadingSymbol, kStandaloneREPL, libs, setupPreview, setupReverseSearch
@@ -137,13 +138,20 @@ function replInputError (message: string): TypeError & { code: string } {
   return nodeError(TypeError, 'ERR_INVALID_REPL_INPUT', message)
 }
 
-/** Keeps the frames of the code that was evaluated and drops the ones of the REPL's own, which Node cuts at the first frame with no function name. */
+/**
+ * The frame of a line's own top level, as a page's engine writes it: `eval` of the context, or a line and column with no
+ * function name. Node cuts a stack there, so what is below it (the shim's evaluator and the REPL's own calls) is left out.
+ */
+const TOP_FRAME = /^\s+at (?:(?:Proxy\.)?eval \(|REPL\d+:|.*\beval at )/
+
+/** Keeps the frames of the code that was evaluated, down to its top level. */
 function trimStack (e: Any): void {
   try {
     if (typeof e.stack !== 'string') return
     const lines = e.stack.split('\n')
-    const kept = lines.filter((line: string) => !/^\s+at\s/.test(line) || /\beval at\b|<anonymous>:\d+:\d+\)?$/.test(line))
-    e.stack = kept.join('\n')
+    const top = lines.findIndex((line: string) => TOP_FRAME.test(line))
+    if (top === -1) return
+    e.stack = lines.filter((line: string, index: number) => index < top || !/^\s+at\s/.test(line)).join('\n')
   } catch {
     // A frozen error keeps the stack it has.
   }
@@ -661,7 +669,9 @@ function REPLServer (this: Any, prompt: Any, stream?: Any, eval_?: Any, useGloba
 
     const evalCmd = self[kBufferedCommandSymbol] + cmd + '\n'
 
-    self.eval(evalCmd, self.context, getREPLResourceName(), finish)
+    const name = getREPLResourceName()
+    evaluates(self, name)
+    self.eval(evalCmd, self.context, name, finish)
 
     function finish (this: unknown, e: Any, ret?: unknown): void {
       Reflect.apply(_memory, self, [cmd])

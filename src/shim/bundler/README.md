@@ -258,6 +258,10 @@ is set:
   Everywhere else it is left, so `new URL('./asset', import.meta.url)` names the served asset. At run time,
   `fileURLToPath` and `createRequire` read an address of the page's own origin as the file at its path below
   `/orivon/app`.
+- A classic script (`iife`, `cjs`) has no `import.meta`, so there every other read of it answers an object of the
+  shim's: `url` the address the script is served at (a page's script element, else the path a forked child was started
+  with, else the Worker's own address), `filename`, `dirname`, `main` and `resolve`. A member the build's `define` sets
+  is left to the build.
 - `createRequire(import.meta.url)` called with one string, directly or through the constant that holds it, is a
   bundled `require`. A request the build cannot resolve stays a call at run time.
 - A file that reads `console.Console` loads the `console` module, which puts the class on the global console.

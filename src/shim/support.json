@@ -1778,8 +1778,8 @@
         {
           "level": "different",
           "members": ["EventEmitter", "once"],
-          "note": "Both are Node's down to the errors, with two differences. The message of the error an `'error'` event with no listener throws for a value that is not an `Error` quotes the value as the page's `util.inspect` writes it, which is Node's for every value but those `util.inspect`'s row names: a settled `Promise`, for one, is written `Promise { <pending> }` where Node writes its value; the `code` and `context` are Node's. And the abort listener `once` puts on its `signal`, whatever the emitter, and its event listener on an `EventTarget`, are listeners like any other: they do not hear an abort, or an event, that an earlier listener stopped with `stopImmediatePropagation()`, which Node's still hear, and a `once` so stopped never settles.",
-          "report": "some error texts and a stopped abort or event differ",
+          "note": "Both are Node's down to the errors, with one difference. The message of the error an `'error'` event with no listener throws for a value that is not an `Error` quotes the value as the page's `util.inspect` writes it, which is Node's for every value but those `util.inspect`'s row names: a settled `Promise`, for one, is written `Promise { <pending> }` where Node writes its value; the `code` and `context` are Node's.",
+          "report": "some error texts differ",
           "absent": false
         },
         {
@@ -1797,10 +1797,10 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["on", "addAbortListener"],
-          "note": "The listener that ends `on` (its `signal`) or runs for `addAbortListener` is an ordinary `abort` listener, so an earlier listener that calls `stopImmediatePropagation()` on the event keeps it from running; Node's cannot be stopped.",
-          "report": "an abort listener can be stopped by an earlier one",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -1926,10 +1926,10 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["aborted"],
-          "note": "Resolves when the signal aborts while `resource` is alive, holding `resource` weakly. It stops listening when an earlier listener of the same abort event calls `stopImmediatePropagation()`, where Node's keeps listening.",
-          "report": "stopped by an earlier listener's stopImmediatePropagation",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -2099,8 +2099,8 @@
         {
           "level": "different",
           "members": ["aborted"],
-          "note": "Resolves when the signal aborts while `resource` is alive, holding `resource` weakly. It stops listening when an earlier listener of the same abort event calls `stopImmediatePropagation()`, where Node's keeps listening.",
-          "report": "stopped by an earlier listener's stopImmediatePropagation",
+          "note": "Node prints DEP0025 as the module loads and `process.on('warning')` hears it; this module prints nothing, because it is evaluated as an app loads and cannot tell who required it.",
+          "report": "no deprecation warning is printed",
           "absent": false
         },
         {
@@ -2521,15 +2521,15 @@
         {
           "level": "different",
           "members": ["setTimeout", "setImmediate"],
-          "note": "Node's own code over the page's timer functions. An earlier listener of the signal's `abort` event that calls `stopImmediatePropagation()` stops the listener this adds, which Node's does not honour, and `ref: false` unrefs a handle that holds nothing open on a page.",
-          "report": "an earlier abort listener can stop the abort",
+          "note": "Node's own code over the page's timer functions. A `ref: false` timer unrefs a handle that holds nothing open on a page.",
+          "report": "ref: false holds nothing open either way",
           "absent": false
         },
         {
           "level": "different",
           "members": ["setInterval", "scheduler"],
-          "note": "Node's own code over the page's timer functions, `scheduler` an instance of Node's `Scheduler` class. An earlier listener of the signal's `abort` event that calls `stopImmediatePropagation()` stops the listener this adds, which Node's does not honour, and `ref: false` unrefs a handle that holds nothing open on a page.",
-          "report": "an earlier abort listener can stop the abort",
+          "note": "Node's own code over the page's timer functions, `scheduler` an instance of Node's `Scheduler` class. A `ref: false` timer unrefs a handle that holds nothing open on a page.",
+          "report": "ref: false holds nothing open either way",
           "absent": false
         }
       ]
@@ -3068,7 +3068,7 @@
         {
           "level": "security",
           "members": ["createContext", "runInContext", "runInNewContext", "createScript"],
-          "note": "Runs in the page's own realm and is not a security boundary: code can reach the page and `orivon`; needs `'unsafe-eval'`. `createContext` contextifies the object: its properties are the code's globals. A name that is a property of the page's global (`window`, `fetch`, `orivon`, `process`) reads as `undefined` where Node throws ReferenceError, and a top-level `let`, `const` or `class` of a page script is found by name, with its value. `var` and function declarations become properties of the object; `let`, `const` and `class` stay in the context for later runs, without a temporal dead zone across runs. The intrinsics are the page's own, so `[] instanceof Array` is true inside a context and an `Error` thrown inside is the page's `Error`, where Node's are another realm's. A function called by name sees the context's global as `this`, a strict one too, and one called any other way with no receiver sees the page's global. A function declared inside a block, and a `var` in text passed to `eval`, stay local to the run. Text passed to `eval` is not read for assignments: one to a name nothing declares lands on the page's global. `contextCodeGeneration: { strings: false }` stops `eval` and `Function` by name only, and `{ wasm: false }` is accepted and stops nothing: `new WebAssembly.Module` still compiles, where Node throws a `CompileError`. An `import()` in a script's own text asks the `importModuleDynamically` callback and rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING` with none, as Node does; with a callback Node 24 without `--experimental-vm-modules` rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG` and never calls it, where it is called here. An `import()` in text passed to `eval`, or in a function the context's `Function` makes, goes to the page's own loader. `vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER` is refused, where Node loads through the main context's loader. `timeout` works as the `runInThisContext` row says; `microtaskMode: 'afterEvaluate'` is checked and not enforced.",
+          "note": "Runs in the page's own realm and is not a security boundary: code can reach the page and `orivon`; needs `'unsafe-eval'`. `runInThisContext` refuses to declare a `let`, `const` or `class` again and keeps each for later runs, as Node does, by declaring it as a `var`: the name is then a property of the global object and a `const` can be assigned to; a name the global object already has, and a strict script's, stay in the script. `createContext` contextifies the object: its properties are the code's globals. A name that is a property of the page's global (`window`, `fetch`, `orivon`, `process`) reads as `undefined` where Node throws ReferenceError, and a top-level `let`, `const` or `class` of a page script is found by name, with its value. `var` and function declarations become properties of the object; `let`, `const` and `class` stay in the context for later runs, without a temporal dead zone across runs. The intrinsics are the page's own, so `[] instanceof Array` is true inside a context and an `Error` thrown inside is the page's `Error`, where Node's are another realm's. A function called by name sees the context's global as `this`, a strict one too, and one called any other way with no receiver sees the page's global. A function declared inside a block, and a `var` in text passed to `eval`, stay local to the run. Text passed to `eval` is not read for assignments: one to a name nothing declares lands on the page's global. `contextCodeGeneration: { strings: false }` stops `eval` and `Function` by name only, and `{ wasm: false }` is accepted and stops nothing: `new WebAssembly.Module` still compiles, where Node throws a `CompileError`. An `import()` in a script's own text asks the `importModuleDynamically` callback and rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING` with none, as Node does; with a callback Node 24 without `--experimental-vm-modules` rejects `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG` and never calls it, where it is called here. An `import()` in text passed to `eval`, or in a function the context's `Function` makes, goes to the page's own loader. `vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER` is refused, where Node loads through the main context's loader. `timeout` works as the `runInThisContext` row says; `microtaskMode: 'afterEvaluate'` is checked and not enforced.",
           "report": "not a security boundary; needs 'unsafe-eval'",
           "absent": false
         },
@@ -3190,8 +3190,8 @@
         {
           "level": "different",
           "members": ["runMain"],
-          "note": "Loads the file, or `process.argv[1]`, as the main module (`require.main`, `process.mainModule`, id `.`), and a file that does not exist throws `MODULE_NOT_FOUND`. An ES module, a `.mjs` file or a `.js` file of a package whose `package.json` says `\"type\": \"module\"`, is refused by name: `runMain` does not load one, and `require` or `import()` does.",
-          "report": "an ES module entry is refused",
+          "note": "Loads the file, or `process.argv[1]`, as the main module (`require.main`, `process.mainModule`, id `.`), and a file that does not exist throws `MODULE_NOT_FOUND`. An ES module entry, a `.mjs` file or a `.js` file of a package whose `package.json` says `\"type\": \"module\"`, is linked and run after the call returns, as in Node, with `import.meta.main` true; what it throws is an uncaught exception. It runs through the shim's own loader, so it needs a policy with `'unsafe-eval'`, as `import()` of a file does.",
+          "report": "an ES module entry needs 'unsafe-eval'",
           "absent": false
         },
         {
@@ -3701,8 +3701,8 @@
         {
           "level": "different",
           "members": ["start", "REPLServer"],
-          "note": "Node's lib/repl.js over the page's readline.Interface, so the prompt, the multi-line buffer and what makes an input unfinished, _ and _error, the dot commands (.break, .clear, .exit, .help, .save, .load, .editor), the editor mode, tab completion of commands, globals, properties, require and import paths, the history file, defineCommand, a custom eval and writer and top-level await are measured equal in a scripted session beside Node. What differs: code runs in the page's own realm through vm, so a context is a scope in front of that realm and global inside it is not the globalThis of the code; with useGlobal a second let, const or class of a name is not refused and the first value stays; in strict mode a var declaration prints the value it was given; an error thrown by a timer and an unhandled rejection reach the page and are not printed by the REPL; a syntax error is printed without the line and caret Node puts above it; a stack frame reads Proxy.eval (REPL1:1:1) where Node's reads REPL1:1:1; the inspector is absent, so there is no preview of an input and no names of the global lexical scope in a completion; breakEvalOnSigint is accepted and cannot interrupt a script; util.types.isProxy cannot tell a proxy, so completion can run a getter behind one; a REPL takes the streams it is given and never process.stdin. The text a value prints as is the page's util.inspect's, so a Promise prints `<pending>` and a Proxy as the object it stands for.",
-          "report": "runs in the page's realm; a timer's error is not printed",
+          "note": "Node's lib/repl.js over the page's readline.Interface, so the prompt, the multi-line buffer and what makes an input unfinished, _ and _error, the dot commands (.break, .clear, .exit, .help, .save, .load, .editor), the editor mode, tab completion of commands, globals, properties, require and import paths, the history file, defineCommand, a custom eval and writer and top-level await are measured equal in a scripted session beside Node. What differs: code runs in the page's own realm through vm, so a context is a scope in front of that realm; with useGlobal a let, const or class is kept as a property of the global object, so a const can be assigned to, and in strict mode it does not reach the next line; an error thrown by a timer, and an unhandled rejection, are printed when the value carries a stack that names the line (an Error does), and any other rejected value is left to the page; a syntax error is printed without the line and caret Node puts above it; a stack frame reads Proxy.eval (REPL1:1:1) where Node's reads REPL1:1:1; the inspector is absent, so there is no preview of an input and no names of the global lexical scope in a completion; breakEvalOnSigint is accepted and cannot interrupt a script; util.types.isProxy cannot tell a proxy, so completion can run a getter behind one; a REPL takes the streams it is given and never process.stdin. The text a value prints as is the page's util.inspect's, so a Promise prints `<pending>` and a Proxy as the object it stands for.",
+          "report": "runs in the page's realm",
           "absent": false
         },
         {

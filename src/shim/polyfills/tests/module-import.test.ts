@@ -237,3 +237,24 @@ describe('an import() on its way', () => {
     }
   })
 })
+
+describe('register with a module already registered, and with a port', () => {
+  it('runs initialize of the one instance again, and gives it data the engine cannot transfer', async () => {
+    await compare({
+      files: { 'twice.mjs': 'let runs = 0\nexport async function initialize (data) { runs += 1; data.port.postMessage(runs) }' },
+      body: `const { MessageChannel } = await imp('node:worker_threads')
+        const seen = []
+        const ports = []
+        for (let i = 0; i < 2; i++) {
+          const { port1, port2 } = new MessageChannel()
+          ports.push(port1)
+          port1.on('message', (run) => { seen.push(run) })
+          register(at('twice.mjs'), { data: { port: port2 }, transferList: [port2] })
+        }
+        await imp('node:os')
+        while (seen.length < 2) await new Promise((resolve) => setTimeout(resolve, 5))
+        for (const port of ports) port.close()
+        return seen.sort()`
+    })
+  })
+})

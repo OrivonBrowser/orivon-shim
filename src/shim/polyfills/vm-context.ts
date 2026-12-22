@@ -168,6 +168,7 @@ function run (record: ContextRecord, text: string, declarations: string, functio
     if (mode === 1) record.hoisting = hoisting
     record.entering = true
   }
+  // A function declaration replaces a property that can be redefined, as the engine's does, and calls no setter of it.
   const put = (...pairs: unknown[]): void => {
     for (let index = 0; index < pairs.length; index += 2) Reflect.set(record.scope, pairs[index] as string, pairs[index + 1], record.scope)
   }

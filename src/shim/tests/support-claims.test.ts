@@ -325,7 +325,7 @@ describe('where a member works but not as Node does', () => {
     }
   })
 
-  it('events.once does not hear an abort of its signal that an earlier listener stopped with stopImmediatePropagation, on any emitter, nor an event on an EventTarget so stopped, where Node does', async () => {
+  it('events.once hears an abort of its signal, and an event on an EventTarget, that an earlier listener stopped with stopImmediatePropagation, as Node does', async () => {
     const { once: shimOnce, EventEmitter: ShimEmitter } = await import('../polyfills/events.js')
     const stopped = async (wait: (target: EventTarget) => Promise<unknown>): Promise<'resolved' | 'rejected' | 'pending'> => {
       const target = new EventTarget()
@@ -334,7 +334,7 @@ describe('where a member works but not as Node does', () => {
       target.dispatchEvent(new Event('x'))
       return await outcome
     }
-    expect(await stopped(async (target) => await shimOnce(target as never, 'x'))).toBe('pending')
+    expect(await stopped(async (target) => await shimOnce(target as never, 'x'))).toBe('resolved')
     expect(await stopped(async (target) => await once(target, 'x'))).toBe('resolved')
     const signalStopped = async (wait: (emitter: unknown, signal: AbortSignal) => Promise<unknown>, emitter: unknown): Promise<'resolved' | 'rejected' | 'pending'> => {
       const controller = new AbortController()
@@ -345,11 +345,10 @@ describe('where a member works but not as Node does', () => {
     }
     const shimWait = async (emitter: unknown, signal: AbortSignal): Promise<unknown> => await shimOnce(emitter as never, 'y', { signal })
     const nodeWait = async (emitter: unknown, signal: AbortSignal): Promise<unknown> => await once(emitter as never, 'y', { signal })
-    expect(await signalStopped(shimWait, new EventTarget())).toBe('pending')
+    expect(await signalStopped(shimWait, new EventTarget())).toBe('rejected')
     expect(await signalStopped(nodeWait, new EventTarget())).toBe('rejected')
-    expect(await signalStopped(shimWait, new (ShimEmitter as never as new () => object)())).toBe('pending')
+    expect(await signalStopped(shimWait, new (ShimEmitter as never as new () => object)())).toBe('rejected')
     expect(await signalStopped(nodeWait, new NodeEmitter())).toBe('rejected')
-    expect(eventEmitterRowNote()).toContain('whatever the emitter')
   })
 
   it('string_decoder keeps a byte order mark and names ucs2 as Node does', async () => {
@@ -961,39 +960,18 @@ describe('repl runs in the page\'s realm, and says so', () => {
     expect((await replInShim(session)).out).toBe((await replInNode(session)).out)
   })
 
-  it('with useGlobal, a second let of a name is refused by Node only', async () => {
-    const session = lines(['let twice = 1', 'let twice = 3', 'twice'], { useGlobal: true })
-    expect((await replInNode(session)).out).toContain('already been declared')
-    expect((await replInShim(session)).out).toBe('> undefined\n> undefined\n> 1\n> ')
+  it('with useGlobal, a second let of a name is refused, as in Node', async () => {
+    // A name for each side: Node's session declares its own in this realm for good.
+    const session = (name: string): ReturnType<typeof lines> => lines([`let ${name} = 1`, `let ${name} = 3`, name], { useGlobal: true })
+    expect((await replInNode(session('twiceInNode'))).out).toContain("Identifier 'twiceInNode' has already been declared")
+    expect((await replInShim(session('twiceInPage'))).out).toContain("Identifier 'twiceInPage' has already been declared")
   })
 
-  it('a strict var prints its value in the page only', async () => {
-    const session = async (context: ReplContext): Promise<void> => { await lines(['var strictKept = 7'], { replMode: context.repl.REPL_MODE_STRICT })(context) }
-    expect((await replInNode(session)).out).toBe('> undefined\n> ')
-    expect((await replInShim(session)).out).toBe('> 7\n> ')
-  })
-
-  it('global is not the globalThis of the code in the page', async () => {
-    const session = lines(['global === globalThis'])
-    expect((await replInNode(session)).out).toBe('> true\n> ')
-    expect((await replInShim(session)).out).toBe('> false\n> ')
-  })
-
-  it('an error a timer throws is printed by Node only', async () => {
-    const page: unknown[] = []
-    const take = (error: unknown): void => { page.push(error) }
-    const session = lines(['setTimeout(() => { throw new Error("from a timer") }, 0), 1', '2'])
-    expect((await replInNode(session)).out).toContain('Uncaught Error: from a timer')
-    const others = process.listeners('uncaughtException')
-    process.removeAllListeners('uncaughtException')
-    process.on('uncaughtException', take)
-    try {
-      expect((await replInShim(session)).out).toBe('> 1\n> 2\n> ')
-    } finally {
-      process.removeListener('uncaughtException', take)
-      for (const listener of others) process.on('uncaughtException', listener)
-    }
-    expect(page).toHaveLength(1)
+  it('a strict var prints no value, and global is the globalThis of the code, as in Node', async () => {
+    const strict = async (context: ReplContext): Promise<void> => { await lines(['var strictKept = 7'], { replMode: context.repl.REPL_MODE_STRICT })(context) }
+    expect((await replInShim(strict)).out).toBe((await replInNode(strict)).out)
+    const global = lines(['global === globalThis'])
+    expect((await replInShim(global)).out).toBe((await replInNode(global)).out)
   })
 })
 
