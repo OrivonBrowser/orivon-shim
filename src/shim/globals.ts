@@ -1871,7 +1871,6 @@ export function installGlobals (
         getLoadAvg: (into: ArrayLike<number> & { [index: number]: number }) => { os.loadavg().forEach((value, at) => { into[at] = value }) },
         getUptime: () => os.uptime(),
         getTotalMem: () => os.totalmem(),
-        // os.freemem() answers Number.MAX_VALUE: the engine's free heap is the one memory figure a page has.
         getFreeMem: () => process.availableMemory(),
         getHomeDirectory: () => os.homedir(),
         getAvailableParallelism: () => os.availableParallelism(),

@@ -515,7 +515,9 @@ describe('where a member works but not as Node does', () => {
 
   it('os answers placeholders and module lists what is mapped', async () => {
     const os = await import('../polyfills/os.js')
-    expect([os.platform(), os.arch(), os.freemem(), os.loadavg(), os.networkInterfaces(), os.uptime()]).toEqual(['linux', 'x64', Number.MAX_VALUE, [], {}, 0])
+    expect([os.platform(), os.arch(), os.loadavg(), Object.keys(os.networkInterfaces()), os.uptime()]).toEqual(['linux', 'x64', [0, 0, 0], ['lo'], 0])
+    expect(os.freemem()).toBeLessThanOrEqual(os.totalmem())
+    expect(os.totalmem()).toBeLessThanOrEqual(Number.MAX_SAFE_INTEGER)
     expect([os.version(), os.machine(), os.userInfo().username, os.userInfo().uid]).toEqual(['#1 SMP PREEMPT_DYNAMIC', 'x86_64', 'user', 1000])
     expect(os.version()).not.toBe(nodeOs.version())
     // A pid no process has: Node asks the system and throws, the shim answers the normal priority, and setPriority keeps nothing.

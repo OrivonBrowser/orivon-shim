@@ -2,7 +2,7 @@
 // agreeing with `process` and the directories moved to the virtual root every
 // other Node-shaped path agrees on.
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import nodeOs from 'node:os'
 import os, { constants, cpus, devNull, homedir, tmpdir } from '../os.js'
 import { NODE_IDENTITY } from '../../node-identity.js'
@@ -259,5 +259,34 @@ describe('os.constants and os.devNull', () => {
     expect(os.devNull).toBe('/dev/null')
     expect(devNull).toBe('/dev/null')
     if (process.platform === 'linux') expect(os.devNull).toBe(nodeOs.devNull)
+  })
+})
+
+describe('os placeholders have the shapes Node answers', () => {
+  it('loadavg() is three numbers and `toFixed` works on the first, as on every system', () => {
+    expect(os.loadavg()).toEqual([0, 0, 0])
+    expect(os.loadavg()[0]!.toFixed(2)).toBe('0.00')
+    expect(os.loadavg()).not.toBe(os.loadavg())
+  })
+
+  it('memory is the heap limit and what is left of it, finite and in order', () => {
+    vi.stubGlobal('performance', { memory: { jsHeapSizeLimit: 4_000_000_000, usedJSHeapSize: 1_000_000_000 } })
+    try {
+      expect([os.totalmem(), os.freemem()]).toEqual([4_000_000_000, 3_000_000_000])
+    } finally { vi.unstubAllGlobals() }
+    vi.stubGlobal('performance', {})
+    vi.stubGlobal('navigator', { deviceMemory: 8 })
+    try {
+      expect([os.totalmem(), os.freemem()]).toEqual([8 * 2 ** 30, 8 * 2 ** 30])
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('networkInterfaces() holds `lo`, entry for entry what Linux answers', () => {
+    expect(os.networkInterfaces()['lo']).toEqual(nodeOs.networkInterfaces()['lo'] ?? os.networkInterfaces()['lo'])
+    expect(Object.keys(os.networkInterfaces())).toEqual(['lo'])
+  })
+
+  it('release() is a kernel release, not the browser\'s version text', () => {
+    expect(os.release()).toMatch(/^\d+\.\d+\.\d+/)
   })
 })
