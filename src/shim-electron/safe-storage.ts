@@ -220,6 +220,10 @@ export function createSafeStorage (orivon: Pick<Orivon, 'secrets'>, deps: SafeSt
  * `orivon.secrets.available()` is `false` for a site with no `secrets` grant, and nothing is opened or written then.
  */
 export const openSafeStorage: BootStep = async (env) => {
-  const electron = env.global[RUNTIME_GLOBAL]?.runtime?.require('electron') as { safeStorage?: { [OPEN_KEY]?: () => Promise<void> } } | undefined
-  await electron?.safeStorage?.[OPEN_KEY]?.()
+  await openKeyOf(env.global[RUNTIME_GLOBAL]?.runtime?.require('electron'))
+}
+
+/** Opens the key of the `safeStorage` of `electron`, where it has one. */
+export async function openKeyOf (electron: unknown): Promise<void> {
+  await (electron as { safeStorage?: { [OPEN_KEY]?: () => Promise<void> } } | undefined)?.safeStorage?.[OPEN_KEY]?.()
 }

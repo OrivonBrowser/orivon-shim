@@ -59,6 +59,7 @@ import { utilityProcessModule } from './utility-process.js'
 import { realmOf, dropDocument } from './web-contents.js'
 import { createWebFrame } from './web-frame.js'
 import { createWebFrameMain, type WebFrameMain } from './web-frame-main.js'
+import { pageRuntimeOf } from './runtime.js'
 import { webRequestHooks } from './web-request.js'
 
 export { createPageHost } from './page-hold.js'
@@ -213,12 +214,12 @@ const downloadsModule: ModuleFactory = ({ global, app }) => {
 const trayModule: ModuleFactory = () => ({ Tray })
 
 /**
- * The realm's Node layer: the `http`, `https`, `zlib` and `fs` a built app's runtime carries, which `require` answers
- * once the runtime script has run. A realm with no runtime (a page that only imports `electron`) has none, and so
- * has a runtime that lacks one of them: each read asks again, so a layer that arrives later is found.
+ * The realm's Node layer: the `http`, `https`, `zlib` and `fs` of its runtime, which `require` answers once a built
+ * app's runtime script, or the plugin's `electron` module of a page with no boot, has given them. A runtime that lacks
+ * one of them has no layer: each read asks again, so a layer that arrives later is found.
  */
 function runtimeOf (global: RealmGlobal): RuntimeApi | undefined {
-  return global.__orivonElectron?.runtime ?? undefined
+  return global.__orivonElectron?.runtime ?? pageRuntimeOf(global)
 }
 
 function nodeLayer (global: RealmGlobal): NodeLayer | undefined {

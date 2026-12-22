@@ -5,10 +5,11 @@ bundle's Node builtins (`fs`, `net`, `http`, `child_process`, `events`, ...) at 
 [`plugin-options.ts`](plugin-options.ts), what its options add for the bundles of a built Electron app;
 [`source-pass.ts`](source-pass.ts), the one `onLoad` over an app's sources that every change to them is a step of;
 [`alias-table.generated.json`](alias-table.generated.json), the table it reads;
-[`shared-names.generated.json`](shared-names.generated.json), the names it gives an `import` of a shared module; and
+[`shared-names.generated.json`](shared-names.generated.json), the names it gives an `import` of a shared module;
+[`page-electron.ts`](page-electron.ts), the `electron` of a bundle that holds its own modules; and
 [`shared-runtime.ts`](shared-runtime.ts), the entry of the script those bundles share their modules through. The
-plugin is tied to no Electron API: it runs in the build tool's Node, never in a page. Four files here are what it
-puts in a page: `shared-runtime.ts` and [`frame-globals.ts`](frame-globals.ts), its first module, and the stand-in
+plugin is tied to no Electron API: it runs in the build tool's Node, never in a page. Five files here are what it
+puts in a page: `page-electron.ts`, `shared-runtime.ts` and [`frame-globals.ts`](frame-globals.ts), its first module, and the stand-in
 modules `empty.cjs` and `remote-main.cjs`.
 
 ## Using it from a port

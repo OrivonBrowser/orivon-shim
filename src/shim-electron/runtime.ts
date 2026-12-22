@@ -228,6 +228,19 @@ export function startSharedRuntime (factories: RuntimeFactories, global: RealmGl
 /** The runtime each realm started for a page with no boot. */
 const pageRuntimes = new WeakMap<object, RuntimeApi>()
 
+/** The step a page with no boot takes between its app being loaded and made ready, as the boot takes its own. */
+const readySteps = new WeakMap<object, (runtime: RuntimeApi) => Promise<void>>()
+
+/** Has `step` run before `ready` in a page with no boot; called as the page's modules are evaluated, before `ready` can fire. */
+export function beforePageReady (step: (runtime: RuntimeApi) => Promise<void>, global: RealmGlobal = realm()): void {
+  readySteps.set(global, step)
+}
+
+/** The runtime started for a page with no boot, or `undefined` in one a boot started. */
+export function pageRuntimeOf (global: RealmGlobal = realm()): RuntimeApi | undefined {
+  return pageRuntimes.get(global)
+}
+
 /**
  * The runtime of a page that imports `electron` and has no boot. Answers the boot's where one runs, and the one it
  * started before in this realm. Otherwise builds an env with no config over a page host that holds nothing, composes
@@ -246,7 +259,10 @@ export function startPageRuntime (factories: RuntimeFactories, createPageHost: C
   const runtime = createElectronRuntime({ ...base, page }, factories)
   pageRuntimes.set(global, runtime)
   const { app, report } = runtime.parts
-  void app.load().then(() => { app.ready() }).catch(report)
+  void app.load()
+    .then(async () => { await readySteps.get(global)?.(runtime).catch(report) })
+    .then(() => { app.ready() })
+    .catch(report)
   return runtime
 }
 
