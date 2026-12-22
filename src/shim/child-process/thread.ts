@@ -206,7 +206,7 @@ export class Worker extends EventEmitter {
 
     const execArgv = (options.execArgv ?? []).map(String)
     checkExecArgv(execArgv)
-    if (execArgv.length > 0) {
+    if (execArgv.some((flag) => !flag.replace(/_/g, '-').startsWith('--unhandled-rejections='))) {
       warnOnce('execArgv', 'a thread runs in a Web Worker, which takes no native runtime flags')
     }
     if (options.resourceLimits !== undefined) {
@@ -309,6 +309,7 @@ export class Worker extends EventEmitter {
       type: 'thread' as const,
       url,
       argv: threadArgv,
+      execArgv: options.execArgv !== undefined ? execArgv : [...((globalThis.process as { execArgv?: readonly string[] }).execArgv ?? [])],
       env,
       cwd: processDirectory(),
       threadId: this.#threadId,

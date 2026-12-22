@@ -167,6 +167,10 @@ delivers up to the mark, then the uncaught error if there was one, then `'exit'`
 announces no mark waits only for what was already sent, and an announced mark that never arrives is given up after a
 quiet second. A terminated thread announces none: its `Worker` delivers what was sent before it ended.
 
+**A rejection nobody handled follows `--unhandled-rejections`** (`rejection-mode.ts`), read from a
+child's or a thread's `execArgv` and `NODE_OPTIONS`: `throw` (the default), `strict`, `warn`,
+`warn-with-error-code` and `none`, as Node's.
+
 **A `KeyObject` crosses as its bytes** (`key-transfer.ts`): a structured clone of one is `{}`, so a
 port and `workerData` carry the type and the DER or secret bytes, and `crypto` in the receiving
 realm makes the key again. `BroadcastChannel` and the platform's own calls do not.
