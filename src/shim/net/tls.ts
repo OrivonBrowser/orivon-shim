@@ -487,6 +487,15 @@ function environmentDefaults (options: TlsConnectOptions): TlsConnectOptions {
   return { ...options, rejectUnauthorized: false } as TlsConnectOptions
 }
 
+let warnedIpName = false
+
+/** Node's DEP0123, once: a `servername` that is an address is never sent. */
+function warnIpServername (servername: unknown): void {
+  if (warnedIpName || typeof servername !== 'string' || isIP(servername) === 0) return
+  warnedIpName = true
+  process.emitWarning?.('Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.', 'DeprecationWarning', 'DEP0123')
+}
+
 /** A local socket or pipe name is dialled as `net` dials it, and the shim's own TLS runs over that connection. */
 function overLocalSocket (options: TlsConnectOptions): TlsConnectOptions {
   const { path, socket, [kDial]: dial } = options as TlsConnectOptions & { path?: unknown, socket?: unknown }
@@ -496,6 +505,7 @@ function overLocalSocket (options: TlsConnectOptions): TlsConnectOptions {
 
 /** tls.connect with already-normalised options; https.request dials through this too. The callback listens for 'secureConnect', as in Node. */
 export function connectTls (given: TlsConnectOptions, callback?: () => void): TLSSocket {
+  warnIpServername(given.servername)
   const options = overLocalSocket(environmentDefaults(given))
   const socket = new TLSSocket(undefined, { ...options, [kStart]: true } as TlsConnectOptions)
   if (callback !== undefined) socket.once('secureConnect', callback)
@@ -620,12 +630,15 @@ class TlsServer extends NetServer {
     const options = typeof optionsOrListener === 'function' ? {} : optionsOrListener ?? {}
     const listener = typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener
     const secure = secureListener(options)
-    const serverOptions: ServerOptions = { ...acceptedSocketOptions(options), [kSecureAccept]: secure.accept }
+    // As Node's, the handshake is the server's own 'connection' listener, the first: a socket the app emits there
+    // itself (one it took from a net.Server, or any duplex) is served as an accepted one is, so nothing announces.
+    const serverOptions: ServerOptions = { ...acceptedSocketOptions(options), [kSecureAccept]: { accept: secure.accept.accept, announce: () => {} } }
     // `tls.Server` is a `net.Server` in Node, so it takes the list and checks it, though `tls.connect` takes none.
     if (options.blockList) serverOptions.blockList = options.blockList
     super(secure.listen, serverOptions)
     this.secure = secure.state
     if (options.ALPNProtocols) convertALPNProtocols(options.ALPNProtocols, this)
+    this.on('connection', (socket: Socket) => { secure.accept.announce(this, socket) })
     if (typeof listener === 'function') this.on('secureConnection', listener)
   }
 
