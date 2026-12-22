@@ -4,7 +4,7 @@
 
 - **Client** ([`client.ts`](client.ts) `ClientRequest` and the `request`/`get` factory, [`client-socket.ts`](client-socket.ts)
   what happens on its socket, [`agent.ts`](agent.ts) and [`https-agent.ts`](https-agent.ts) the pools,
-  [`proxy.ts`](proxy.ts) the `proxyEnv` option, [`options.ts`](options.ts) the argument forms,
+  [`proxy.ts`](proxy.ts) the `proxyEnv` option and [`proxy-tunnel.ts`](proxy-tunnel.ts) its `CONNECT`, [`options.ts`](options.ts) the argument forms,
   [`https.ts`](https.ts)): Node's `_http_client`, `_http_agent` and `https.Agent` ported, over a `net.Socket` (a
   `TLSSocket` for `https`) and llhttp ([`../llhttp/`](../llhttp/)).
 - **Server** ([`server.ts`](server.ts), [`server-connection.ts`](server-connection.ts),
@@ -24,10 +24,10 @@ serve pages or an API to themselves, and a ported one cannot run without `http.c
 
 **Connections.** A request asks its agent for a socket (`agent.addRequest`), so an agent that overrides `addRequest`,
 `createSocket` or `createConnection`, a proxy agent among them, decides where it goes. The global agents keep
-connections alive (`keepAlive`, 5 s idle), as Node 24's do. `socket.ref()` and `socket.unref()` do nothing. `https`
-connects with `tls.connect`, so a TLS option it cannot honour fails the request by name; TLS over an existing socket is
-not available, so a proxy tunnel for an `https` request fails and the request is never sent straight out. No session is
-resumed and no `'keylog'` or `'session'` event comes. A `socketPath` reaches a server this app listens on at that path, over `http`
+connections alive (`keepAlive`, 5 s idle), as Node 24's do. `https`
+connects with `tls.connect`, so what the browser's TLS cannot apply goes to the shim's engine; a proxy tunnel
+([`proxy-tunnel.ts`](proxy-tunnel.ts)) runs there, and neither it nor a request to an HTTP proxy is ever sent straight
+out. A `socketPath` reaches a server this app listens on at that path, over `http`
 only. A socket the agent reuses runs each response's events in that request's async context.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),

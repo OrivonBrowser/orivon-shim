@@ -30,7 +30,7 @@ export interface AgentOptions {
 }
 
 /** A request's connection options as the agent sees them: the request's, with the agent's over them. */
-export type ConnectionOptions = Record<string, unknown> & { [kDial]?: NetDialFn }
+export type ConnectionOptions = Record<string, unknown> & { [kDial]?: NetDialFn, [kDefaultServername]?: boolean }
 export type OnCreate = (error: Error | null | undefined, socket?: RequestSocket) => void
 
 /** Where a request waits for a socket keeps what it asked for, and the async context it was made in. */
@@ -232,6 +232,9 @@ proto.getName = function getName (this: Agent, options: ConnectionOptions = {}):
   return name
 }
 
+/** Marks a `servername` the agent filled in itself, apart from one the app wrote. */
+export const kDefaultServername: unique symbol = Symbol('kDefaultServername')
+
 function calculateServerName (options: ConnectionOptions, request: ClientRequest): string {
   let servername = options.host as string
   const hostHeader = request.getHeader('host')
@@ -249,7 +252,9 @@ function calculateServerName (options: ConnectionOptions, request: ClientRequest
 }
 
 function normalizeServerName (options: ConnectionOptions, request: ClientRequest): void {
-  if (!options.servername && options.servername !== '') options.servername = calculateServerName(options, request)
+  if (options.servername || options.servername === '') return
+  options.servername = calculateServerName(options, request)
+  options[kDefaultServername] = true
 }
 
 export function setRequestSocket (agent: Agent, request: ClientRequest, socket: PooledSocket): void {
@@ -273,7 +278,8 @@ proto.addRequest = function addRequest (this: Agent, request: ClientRequest, opt
   const freeSockets = this.freeSockets[name]
   let socket: PooledSocket | undefined
   if (freeSockets) {
-    while (freeSockets.length && (freeSockets[0] as PooledSocket).destroyed) freeSockets.shift()
+    // A socket destroyed while it waited is dropped wherever it sits: its 'close' has not yet removed it.
+    for (let at = freeSockets.length - 1; at >= 0; at--) if ((freeSockets[at] as PooledSocket).destroyed) freeSockets.splice(at, 1)
     socket = this.scheduling === 'fifo' ? freeSockets.shift() : freeSockets.pop()
     if (!freeSockets.length) delete this.freeSockets[name]
   }

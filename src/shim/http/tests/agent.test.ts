@@ -181,10 +181,10 @@ describe('a proxy agent is used, never bypassed', () => {
     }, ['http://example.invalid/a?b=1 Basic dXNlcjpwdw=='])
   })
 
-  it('fails an https request through a proxy by name instead of sending it straight out', async () => {
+  it('fails an https request whose proxy refuses the connection, and never sends it straight out', async () => {
     const agent = new shimHttps.Agent({ proxyEnv: { HTTPS_PROXY: 'http://127.0.0.1:1' } } as unknown as nodeHttps.AgentOptions)
-    const message = await new Promise<string>((resolve) => { shimHttps.get({ host: 'example.invalid', agent }).on('error', (error) => resolve(error.message)) })
-    expect(message).toContain('TLS over an existing socket')
+    const error = await new Promise<NodeJS.ErrnoException>((resolve) => { shimHttps.get({ host: 'example.invalid', agent }).on('error', resolve) })
+    expect(error.code).toBe('ECONNREFUSED')
   })
 })
 
@@ -271,5 +271,22 @@ describe('https over a socketPath', () => {
     const error = await new Promise<Error>((resolve) => { shimHttps.get({ host: 'example.com', socketPath: '/s', path: '/' }).on('error', resolve) })
     expect(error.message).toContain("TLS over the local socket '/s'")
     expect(dialed).toEqual([])
+  })
+})
+
+describe('a pooled socket destroyed while it waits', () => {
+  it('is never handed out again, wherever it sits in the pool', () => {
+    for (const scheduling of ['lifo', 'fifo'] as const) {
+      const agent = new (http.Agent as unknown as new (options: object) => any)({ keepAlive: true, scheduling })
+      const name = agent.getName({ host: 'h', port: 80 })
+      const good = { destroyed: false }
+      const dead = { destroyed: true }
+      agent.freeSockets[name] = scheduling === 'lifo' ? [good, dead] : [dead, good]
+      const handed: unknown[] = []
+      agent.reuseSocket = (socket: unknown) => { handed.push(socket) }
+      agent.addRequest({ getHeader: () => undefined, onSocket: () => {}, timeout: undefined }, { host: 'h', port: 80 })
+      expect(handed).toEqual([good])
+      expect(agent.freeSockets[name]).toBeUndefined()
+    }
   })
 })

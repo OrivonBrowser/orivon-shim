@@ -919,7 +919,7 @@
         {
           "level": "different",
           "members": ["request", "get", "Agent", "ClientRequest", "globalAgent"],
-          "note": "Needs the site's net grant, as every connection does. A request asks its agent for the connection, a proxy agent among them, and the global agent keeps connections alive, as Node's does. `socket.ref()` and `unref()` do nothing, a socket has no `parser` or native handle, and `socketPath` reaches only a server this app itself listens on at that path, as `net.connect` by path does. `proxyEnv` sends `http` requests to the proxy; an `https` request it would send there fails, and is never sent straight out. `blockList` is passed to the socket as in Node, an agent's overriding the request's; the address the browser picks for a name is checked once connected.",
+          "note": "Needs the site's net grant, as every connection does. A request asks its agent for the connection, a proxy agent among them, and the global agent keeps connections alive, as Node's does. a socket has no `parser` or native handle, and `socketPath` reaches only a server this app itself listens on at that path, as `net.connect` by path does. `proxyEnv` sends `http` requests to the proxy and tunnels `https` ones through it with `CONNECT`, their TLS made by the shim's engine; neither is ever sent straight out. `blockList` is passed to the socket as in Node, an agent's overriding the request's; the address the browser picks for a name is checked once connected.",
           "report": "socket.unref() does nothing; socketPath is in-app only",
           "absent": false
         },
@@ -989,7 +989,7 @@
         {
           "level": "different",
           "members": ["Agent", "globalAgent"],
-          "note": "Needs the site's net grant, as every connection does. A request asks its agent for the connection, a proxy agent among them, and the global agent keeps connections alive, as Node's does. `socket.ref()` and `unref()` do nothing, a socket has no `parser` or native handle, and `socketPath` reaches only a server this app itself listens on at that path, as `net.connect` by path does. `proxyEnv` sends `http` requests to the proxy; an `https` request it would send there fails, and is never sent straight out. `blockList` is passed to the socket as in Node, an agent's overriding the request's; the address the browser picks for a name is checked once connected.",
+          "note": "Needs the site's net grant, as every connection does. A request asks its agent for the connection, a proxy agent among them, and the global agent keeps connections alive, as Node's does. a socket has no `parser` or native handle, and `socketPath` reaches only a server this app itself listens on at that path, as `net.connect` by path does. `proxyEnv` sends `http` requests to the proxy and tunnels `https` ones through it with `CONNECT`, their TLS made by the shim's engine; neither is ever sent straight out. `blockList` is passed to the socket as in Node, an agent's overriding the request's; the address the browser picks for a name is checked once connected.",
           "report": "socket.unref() does nothing; socketPath is in-app only",
           "absent": false
         }
@@ -1003,7 +1003,7 @@
         {
           "level": "different",
           "members": ["ClientRequest"],
-          "note": "Needs the site's net grant, as every connection does. A request asks its agent for the connection, a proxy agent among them, and the global agent keeps connections alive, as Node's does. `socket.ref()` and `unref()` do nothing, a socket has no `parser` or native handle, and `socketPath` reaches only a server this app itself listens on at that path, as `net.connect` by path does. `proxyEnv` sends `http` requests to the proxy; an `https` request it would send there fails, and is never sent straight out. `blockList` is passed to the socket as in Node, an agent's overriding the request's; the address the browser picks for a name is checked once connected.",
+          "note": "Needs the site's net grant, as every connection does. A request asks its agent for the connection, a proxy agent among them, and the global agent keeps connections alive, as Node's does. a socket has no `parser` or native handle, and `socketPath` reaches only a server this app itself listens on at that path, as `net.connect` by path does. `proxyEnv` sends `http` requests to the proxy and tunnels `https` ones through it with `CONNECT`, their TLS made by the shim's engine; neither is ever sent straight out. `blockList` is passed to the socket as in Node, an agent's overriding the request's; the address the browser picks for a name is checked once connected.",
           "report": "socket.unref() does nothing; socketPath is in-app only",
           "absent": false
         }
