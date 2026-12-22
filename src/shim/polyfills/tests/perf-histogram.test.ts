@@ -23,6 +23,13 @@ type Reading = Record<string, unknown>
 
 const PERCENTILES = [0.0001, 0.5, 1, 10, 25, 49.99, 50, 75, 90, 99, 99.9, 99.99, 99.999, 100]
 
+/**
+ * Node computes `stddev` as a square root in its native histogram's double arithmetic, and Node built for arm64 (the macOS
+ * runners) can answer a last binary digit apart from Node on x64, whose answer the shim gives. On another architecture than
+ * x64 both sides' `stddev` are compared to 15 significant digits; on x64 every digit is compared.
+ */
+const digits = process.arch === 'x64' ? (value: number): number => value : (value: number): number => Number(value.toPrecision(15))
+
 /** Everything a histogram answers, as plain data. */
 function read (histogram: ReturnType<typeof nodeCreateHistogram>): Reading {
   const out: Reading = {
@@ -33,18 +40,24 @@ function read (histogram: ReturnType<typeof nodeCreateHistogram>): Reading {
     max: histogram.max,
     maxBigInt: histogram.maxBigInt,
     mean: histogram.mean,
-    stddev: histogram.stddev,
+    stddev: digits(histogram.stddev),
     exceeds: histogram.exceeds,
     exceedsBigInt: histogram.exceedsBigInt,
     percentiles: [...histogram.percentiles],
     percentilesBigInt: [...histogram.percentilesBigInt],
-    json: (histogram as unknown as { toJSON: () => unknown }).toJSON()
+    json: withDigits((histogram as unknown as { toJSON: () => unknown }).toJSON())
   }
   for (const percentile of PERCENTILES) {
     out[`p${percentile}`] = histogram.percentile(percentile)
     out[`pb${percentile}`] = histogram.percentileBigInt(percentile)
   }
   return out
+}
+
+/** A histogram's `toJSON()` with its `stddev` read as `digits` reads it. */
+function withDigits (json: unknown): unknown {
+  const record = json as { stddev?: unknown }
+  return typeof record?.stddev === 'number' ? { ...record, stddev: digits(record.stddev) } : json
 }
 
 /** The same call on both histograms. */
