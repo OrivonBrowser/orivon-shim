@@ -107,6 +107,7 @@ class FamilyKernel implements RunningKernel {
       tid,
       entry,
       libraries: process.libraries,
+      clockOffsets: (process as KernelProcess).clockOffsets,
       startedAt: (process as KernelProcess).startedAt
     })
     return thread

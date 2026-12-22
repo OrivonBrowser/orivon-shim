@@ -42,6 +42,8 @@ export interface RunMessage {
   readonly tid: number
   readonly entry: Entry
   readonly libraries: readonly PlacedLibrary[]
+  /** Four i64, one for each clock id: what `clock_time_set` added to that clock, shared by the threads of the process. */
+  readonly clockOffsets: SharedArrayBuffer
   /** When the program started, in milliseconds since the epoch: what its processor-time clock counts from. */
   readonly startedAt: number
 }

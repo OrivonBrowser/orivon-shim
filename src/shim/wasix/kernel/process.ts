@@ -25,6 +25,8 @@ export class KernelProcess extends Changes implements Process {
   status: ExitStatus | undefined = undefined
   readonly cleanups = new Set<() => void>()
   startedAt = Date.now()
+  /** What `clock_time_set` added to each clock; a child starts with its parent's. */
+  readonly clockOffsets = new SharedArrayBuffer(4 * BigInt64Array.BYTES_PER_ELEMENT)
 
   constructor (pid: number, start: NewProcess, memory: WebAssembly.Memory) {
     super()
@@ -36,6 +38,7 @@ export class KernelProcess extends Changes implements Process {
     this.cwd = start.cwd
     this.fds = start.fds
     this.rawMemory = memory
+    if (start.parent instanceof KernelProcess) new Uint8Array(this.clockOffsets).set(new Uint8Array(start.parent.clockOffsets))
     this.signals = { handled: false, ignored: new Set(start.ignoredSignals) }
   }
 
