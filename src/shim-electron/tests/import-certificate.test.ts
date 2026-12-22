@@ -5,6 +5,8 @@
 import { X509Certificate } from 'node:crypto'
 import { createSecureContext } from 'node:tls'
 import { describe, expect, it, vi } from 'vitest'
+import { kDial } from '../../shim/net/socket.js'
+import { connect } from '../../shim/net/tls.js'
 import { CLIENT_CERTIFICATE, createImportCertificate } from '../client-certificates.js'
 
 const MODERN = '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'
@@ -75,5 +77,23 @@ describe('app.importCertificate', () => {
     await run('empty', '')
     expect(await global[CLIENT_CERTIFICATE]!('a.test', 443)).toEqual({ pfx: FILES.empty, passphrase: '' })
     expect(await global[CLIENT_CERTIFICATE]!('a.test', 443)).toBeUndefined()
+  })
+})
+
+describe('the shim\'s tls and an imported certificate', () => {
+  it('dials with the chosen one, and leaves a connection that brings its own', async () => {
+    const holder = globalThis as { [CLIENT_CERTIFICATE]?: Choose }
+    holder[CLIENT_CERTIFICATE] = async () => ({ pfx: FILES.modern!, passphrase: 'pw' })
+    try {
+      const dial = vi.fn(async (_options: unknown): Promise<never> => { throw new Error('stop') })
+      connect({ host: 'a.test', port: 443, [kDial]: dial } as never).on('error', () => {})
+      await vi.waitFor(() => { expect(dial).toHaveBeenCalledTimes(1) })
+      expect(dial.mock.calls[0]![0]).toMatchObject({ host: 'a.test', pfx: FILES.modern, passphrase: 'pw' })
+      connect({ host: 'b.test', port: 443, cert: 'C', key: 'K', [kDial]: dial } as never).on('error', () => {})
+      await vi.waitFor(() => { expect(dial).toHaveBeenCalledTimes(2) })
+      expect(dial.mock.calls[1]![0]).not.toHaveProperty('pfx')
+    } finally {
+      delete holder[CLIENT_CERTIFICATE]
+    }
   })
 })

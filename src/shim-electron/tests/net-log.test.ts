@@ -9,7 +9,7 @@ import { createNetLog, netLogText } from '../net-log.js'
 
 function setup () {
   const files = new Map<string, string>()
-  const page = async (_input: unknown): Promise<Response> => new Response('hello', { status: 200, headers: { 'set-cookie': 'a=1', 'content-type': 'text/plain' } })
+  const page = async (_input: unknown, _init?: unknown): Promise<Response> => new Response('hello', { status: 200, headers: { 'set-cookie': 'a=1', 'content-type': 'text/plain' } })
   const realm = { fetch: page, location: { href: 'https://app.test/' }, Headers }
   const netLog = createNetLog({
     global: globalThis,
