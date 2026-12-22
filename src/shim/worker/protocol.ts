@@ -59,6 +59,8 @@ export interface ThreadResourceLimits {
 
 /** Imports an app module as a `worker_threads` thread: Node's `process`, minus IPC, plus `parentPort` and `workerData`. */
 export interface ThreadStart {
+  /** The thread's `execArgv`, the creator's where it was given none. */
+  readonly execArgv?: readonly string[]
   readonly type: 'thread'
   /** Absolute URL of the module; a blob Worker has no base URL of the app's. */
   readonly url: string

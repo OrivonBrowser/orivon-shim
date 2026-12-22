@@ -5,8 +5,10 @@
 // posting, process.exit ending only the child, and uncaught-error handling.
 // IPC (send/connected/disconnect) is fork-only, since a thread has none.
 
+import { rejectionHandler, rejectionMode, type RejectingProcess } from './rejection-mode.js'
 import { Buffer } from 'buffer'
 import { Readable } from 'stream'
+import { HandleChannel, sendArguments } from '../child-process/send-handle.js'
 import { installSignals } from '../child-signals.js'
 import { asksForGc, exposeGc } from '../expose-gc.js'
 import { useMaker } from './child-threads.js'
@@ -35,7 +37,7 @@ export interface ForkScope extends GlobalsTarget {
   addEventListener (type: 'error' | 'unhandledrejection', listener: (event: Event) => void): void
 }
 
-type SendCallback = (error: Error | null) => void
+import type { SendCallback } from '../child-process/send-handle.js'
 
 /** Thrown by process.exit to unwind the code after it; the runtime swallows it. */
 class ChildExit extends Error {}
@@ -63,7 +65,7 @@ export interface ChildProcessSetup {
   /** Posts 'exit' and closes the scope; each caller decides what still counts as pending. */
   readonly end: (code: number | null, signal?: string | null) => void
   /** An uncaught error or rejection: the capture callback or an app 'uncaughtException' listener may take it, otherwise it ends the child with code 1. */
-  readonly crash: (error: unknown, fromPromise?: boolean) => void
+  readonly crash: (error: unknown, fromPromise?: boolean) => boolean
 }
 
 /** Standard input holds the child while it is being read and has not ended, as Node's pipe does; `pause()` lets go. */
@@ -100,7 +102,7 @@ function serialize (message: unknown, serialization: ForkStart['serialization'])
  * caller's own ref counts as still open (an IPC channel for a fork, a ref'd
  * parentPort listener for a thread).
  */
-export function setupChildProcess (scope: ForkScope, parent: ParentChannel, start: { type: 'fork' | 'thread', argv: readonly string[], env: Readonly<Record<string, string>>, cwd: string, pid?: number, ppid?: number, orivon: MessagePort, stdinPipe?: SharedArrayBuffer, orivonMail?: PageMail }): ChildProcessSetup {
+export function setupChildProcess (scope: ForkScope, parent: ParentChannel, start: { type: 'fork' | 'thread', argv: readonly string[], env: Readonly<Record<string, string>>, cwd: string, pid?: number, ppid?: number, orivon: MessagePort, stdinPipe?: SharedArrayBuffer, orivonMail?: PageMail, execArgv?: readonly string[] }): ChildProcessSetup {
   // The runtime installed these before its polyfills loaded (early-globals.ts); a test scope has none yet.
   if (scope.process === undefined) installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, scope)
   const proc = scope.process as BaseProcess
@@ -156,9 +158,9 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
     throw new ChildExit()
   }
 
-  const crash = (error: unknown, fromPromise = false): void => {
-    if (error instanceof ChildExit || exited) return
-    if (proc._fatalException(error, fromPromise)) return
+  const crash = (error: unknown, fromPromise = false): boolean => {
+    if (error instanceof ChildExit || exited) return false
+    if (proc._fatalException(error, fromPromise)) return true
     if (start.type === 'thread') {
       // Raw, not a WireError: a worker_threads.Worker relays this as its own 'error' event
       // (child.ts's 'crash'). Node prints nothing to stderr for a thread's own uncaught error,
@@ -177,14 +179,18 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
       write('stderr')(`${String((error as Error)?.stack ?? error)}\n`)
     }
     end(1)
+    return false
   }
+  const rejected = rejectionHandler(rejectionMode(start.execArgv ?? [], start.env['NODE_OPTIONS']) ?? 'throw', proc as unknown as RejectingProcess, crash)
   scope.addEventListener('error', (event) => { event.preventDefault(); crash((event as ErrorEvent).error) })
   scope.addEventListener('unhandledrejection', (event) => {
     event.preventDefault()
-    const { reason } = event as PromiseRejectionEvent
+    const { reason, promise } = event as PromiseRejectionEvent
     const carrier = (globalThis as { $oc$?: { inFailureFrame: (reason: unknown, fn: () => void) => void } }).$oc$
-    if (carrier === undefined) crash(reason, true)
-    else carrier.inFailureFrame(reason, () => { crash(reason, true) })
+    // A `process.exit` from a listener ends the child by throwing, which is not an error of the program's.
+    const run = (): void => { try { rejected(reason, promise) } catch (error) { crash(error) } }
+    if (carrier === undefined) run()
+    else carrier.inFailureFrame(reason, run)
   })
 
   return { proc, liveness, write, end, crash }
@@ -216,7 +222,13 @@ export function routeConsole (target: Record<string, unknown> | undefined, proc:
 }
 
 export async function runFork (start: ForkStart, parent: ParentChannel, scope: ForkScope, load: (url: string) => Promise<unknown>): Promise<void> {
-  const { proc: baseProc, liveness, crash } = setupChildProcess(scope, parent, start)
+  const { proc: baseProc, liveness, crash, end } = setupChildProcess(scope, parent, start)
+  if (rejectionMode(start.execArgv ?? [], start.env['NODE_OPTIONS']) === undefined) {
+    // Node does not start on a mode it does not have.
+    baseProc.stderr.write(`${start.argv[0] ?? 'node'}: invalid value for --unhandled-rejections\n`)
+    end(9)
+    return
+  }
   routeConsole(scope.console, baseProc)
   const proc = baseProc as ForkProcess
   if (start.threadMaker !== undefined) useMaker(start.threadMaker)
@@ -254,10 +266,10 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
       else proc.nextTick(() => callback(error))
       return false
     }
-    parent.post({ type: 'ipc', message: serialize(message, start.serialization) })
-    if (callback !== undefined) proc.nextTick(() => callback(null))
-    return true
+    const sent = sendArguments(message, handle, options, done)
+    return passing.send(serialize(message, start.serialization), sent)
   }
+  const passing = new HandleChannel((message) => { if (proc.connected) parent.post({ type: 'ipc', message }) })
   proc.send = (message: unknown, handle?: unknown, options?: unknown, callback?: unknown): boolean => proc._send(message, handle, options, callback)
   installSignals(proc)
   const closeChannel = (): void => {
@@ -267,6 +279,7 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
   }
   proc._disconnect = () => {
     if (!proc.connected) return
+    passing.flush()
     parent.post({ type: 'disconnect' })
     closeChannel()
   }
@@ -280,7 +293,8 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
   }
 
   const deliver = (message: ToWorker): void => {
-    if (message.type === 'ipc') { proc.emit(isInternalMessage(message.message) ? 'internalMessage' : 'message', message.message); syncChannel() }
+    if (message.type === 'ipc' && passing.receive(message.message, (msg, handle) => { proc.emit('message', msg, handle) })) syncChannel()
+    else if (message.type === 'ipc') { proc.emit(isInternalMessage(message.message) ? 'internalMessage' : 'message', message.message); syncChannel() }
     else if (message.type === 'stdin') proc.stdin.push(Buffer.from(message.data))
     else if (message.type === 'stdin-end') proc.stdin.push(null)
     else if (message.type === 'disconnect') closeChannel()

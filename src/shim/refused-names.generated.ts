@@ -3,5 +3,5 @@
 // Do not edit: rewrite with ORIVON_WRITE_SHIM_REFUSALS=1 npx vitest run src/shim/tests/refused-names.test.ts
 
 export const REFUSED_NAMES: Readonly<Record<string, readonly string[]>> = {
-
+  sqlite: ['Session']
 }

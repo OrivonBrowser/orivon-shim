@@ -11,6 +11,18 @@ export const RELAY_WINDOW = 256 * 1024
 /** The largest piece of data one frame carries. */
 const FRAME_BYTES = 64 * 1024
 
+/**
+ * Random text no other context of the origin can guess or repeat: every same-name `BroadcastChannel` of the origin hears
+ * every frame, so a name two realms could make, or a context could guess, would carry one connection's bytes into
+ * another or let it read them.
+ */
+export function randomName (): string {
+  const random = globalThis.crypto
+  if (typeof random.randomUUID === 'function') return random.randomUUID()
+  // `randomUUID` is a secure context's: the bytes `getRandomValues` gives anywhere are as good.
+  return Array.from(random.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
 type Frame =
   | { readonly t: 'o' }
   | { readonly t: 'd', readonly b: Uint8Array }
@@ -59,6 +71,11 @@ export class RelayLink {
       this.#post({ t: 'd', b: bytes.slice(at, at + size) })
       at += size
     }
+  }
+
+  /** Resolves once the other end has taken everything sent, or the link is closed. */
+  async taken (): Promise<void> {
+    while (!this.#closed && this.#credit < RELAY_WINDOW) await new Promise<void>((resolve) => { this.#waiting.push(resolve) })
   }
 
   /** Tells the other end this one took `count` bytes. */

@@ -37,6 +37,7 @@ import { adoptable, callable } from '../callable-class.js'
 import { born, callIn, gone, inFrame, inThisFrame, rootFrame } from './frames.js'
 import { holdHandle, ownLiveness, trackHandle } from './handle-ref.js'
 import { OnRead, onReadOption } from './onread.js'
+import { registerHandleClass } from './passable.js'
 
 export type NetDialFn = (opts: ConnectOptions) => Promise<TcpSocket>
 
@@ -714,3 +715,4 @@ export function createConnectFactory (dial: NetDialFn): (...args: readonly unkno
   return Object.defineProperty(made, 'name', { value: 'connect' })
 }
 
+registerHandleClass('net.Socket', Socket)
