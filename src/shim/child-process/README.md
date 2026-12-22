@@ -50,7 +50,7 @@ the app's own code holds them at, so a program given a path in either form finds
 (`spawn.ts`'s `preopensFor`).
 
 **What it depends on.** [`../../contracts/`](../../contracts/) (types), [`../worker/`](../worker/),
-[`../wasi/`](../wasi/), [`../wasi-p2/`](../wasi-p2/) (`run.ts`, to check a component's jco output), `../fs/paths.ts`, `../node-errors.ts`, `../errors.ts`,
+[`../wasi/`](../wasi/), [`../wasi-p2/`](../wasi-p2/) (`run.ts`, to check a component's jco output), `../fs/paths.ts`, [`../shell/`](../shell/), `../node-errors.ts`, `../errors.ts`,
 `../orivon-global.ts`, `../warn-once.ts`, `../untransferable.ts`, `../uncaught.ts`, `../polyfills/module-proxy.ts`, and the `buffer`,
 `events` and `stream` polyfills.
 
@@ -120,8 +120,12 @@ own nested thread) exactly as `spawn`/`execFile`/`exec` would there, and only th
 blocks. Elsewhere -- the page, or a Worker with no `SharedArrayBuffer` -- they still refuse by
 name: that thread cannot wait either way.
 
-**Refused by name:** `shell`, `uid`/`gid`, a stream or descriptor as stdio, `'ipc'` in `spawn`, a
-command `exec` could run only through a shell, and a `fork` `execPath` other than the page's own. Of
+**A shell** ([`../shell/`](../shell/)) runs `exec`'s line, a `spawn` or `execFile` with `shell`, `sh -c`, and a utility
+spawned by name where the app ships no program of that name (`shell.ts` decides which). `execSync` takes a plain command
+only (`command-line.ts`).
+
+**Refused by name:** `uid`/`gid`, a stream or descriptor as stdio, `'ipc'` in `spawn`, and a `fork` `execPath` other than the
+page's own. Of
 these, what Node would run is no throw at the call: `spawn`, `execFile` and `exec` return a child that
 fails with the refusal, as Node's does when its program or shell cannot start (`'error'`, then `'close'`,
 and the callback first). `uid`/`gid` throw at the call, as Node throws `EPERM` there.

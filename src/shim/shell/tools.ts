@@ -29,6 +29,13 @@ export function uname (args: string[]): ShellResult {
   return ok((chosen.length === 0 ? [fields[0]!] : chosen).map(([, , read]) => read()).join(' ') + '\n')
 }
 
+/** No signal reaches a shell here, so a handler for one has nothing to do; a command for the shell's end is not run. */
+export function trap (args: string[]): ShellResult {
+  const signals = args.slice(args[0] === '--' ? 2 : 1)
+  const atEnd = args[0] !== undefined && args[0] !== '' && args[0] !== '-' && signals.some((signal) => signal === 'EXIT' || signal === '0')
+  return { stdout: '', stderr: atEnd ? 'trap: a command for EXIT is not run by this shell\n' : '', exitCode: 0 }
+}
+
 interface Files {
   readFileBuffer: (path: string) => Promise<Uint8Array>
   writeFile: (path: string, content: Uint8Array) => Promise<void>

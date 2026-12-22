@@ -47,18 +47,14 @@ function eachNode (value: unknown, visit: (node: ShellNode) => void): void {
   }
 }
 
-/** `/bin/ls` and `/usr/bin/ls` are the utility `ls`; any other name with a slash is a program or a script by its path. */
-function rewritePaths (ast: ShellNode, isUtility: (name: string) => boolean): void {
+/** A name with a slash is a program or a script by its path; `spawn` gives `/bin/ls` the utility where the app ships no program there. */
+function rewritePaths (ast: ShellNode): void {
   eachNode(ast, (node) => {
     if (node.type !== 'SimpleCommand') return
     const name = literal(node.name as ShellNode | null)
     if (name === undefined || !name.includes('/')) return
-    const tool = /^\/(?:usr\/)?bin\/([^/]+)$/.exec(name)?.[1]
-    if (tool !== undefined && isUtility(tool)) node.name = word(tool)
-    else {
-      node.args = [word(name), ...node.args as ShellNode[]]
-      node.name = word(PROGRAM)
-    }
+    node.args = [word(name), ...node.args as ShellNode[]]
+    node.name = word(PROGRAM)
   })
 }
 
@@ -72,23 +68,40 @@ function takesOutput (redirections: ShellNode[]): boolean {
   return redirections.map(redirect).some(({ fd, operator }) => operator === '&>' || operator === '&>>' || (fd === 1 && operator.includes('>')))
 }
 
+/** Whether `command`, with nothing piped or redirected into it, reads the script's standard input. */
+function reads (command: ShellNode): boolean {
+  const name = literal(command.name as ShellNode | null)
+  if (name === undefined) return false
+  const args = command.args as ShellNode[]
+  if (name === 'bash' || name === 'sh') return args.length === 0
+  const free = Object.hasOwn(INPUT_READERS, name) ? INPUT_READERS[name] : undefined
+  if (free === undefined) return false
+  const operands = args.map(literal).filter((arg) => arg === undefined || arg === '-' || !arg.startsWith('-'))
+  return operands.includes('-') || operands.length <= free
+}
+
+/** The engine parses past a syntax error and runs what comes before it, keeping the error for that point. */
+export function hasSyntaxError (ast: ShellNode): boolean {
+  let found = false
+  eachNode(ast, (node) => { found ||= node.deferredError !== undefined })
+  return found
+}
+
 export function needsInput (ast: ShellNode): boolean {
   let needs = false
-  eachNode(ast, (node) => {
-    if (node.type !== 'Pipeline') return
-    const first = node.commands[0] as ShellNode
-    // `while read line; do ...; done` reads the script's input.
-    const command = first.type === 'While' || first.type === 'Until' ? first.condition[0]?.pipelines[0]?.commands[0] as ShellNode | undefined : first
-    if (command?.type !== 'SimpleCommand') return
-    if ((first.redirections as ShellNode[]).some((entry) => redirect(entry).fd === 0)) return
-    const name = literal(command.name as ShellNode | null)
-    if (name === undefined) return
-    if (name === 'bash' || name === 'sh') { needs ||= (command.args as ShellNode[]).length === 0; return }
-    const free = Object.hasOwn(INPUT_READERS, name) ? INPUT_READERS[name] : undefined
-    if (free === undefined) return
-    const operands = (command.args as ShellNode[]).map(literal).filter((arg) => arg === undefined || arg === '-' || !arg.startsWith('-'))
-    if (operands.includes('-') || operands.length <= free) needs = true
-  })
+  const visit = (value: unknown, fed: boolean): void => {
+    if (Array.isArray(value)) { for (const item of value) visit(item, fed); return }
+    if (value === null || typeof value !== 'object') return
+    const node = value as ShellNode
+    const redirected = fed || ((node.redirections ?? []) as ShellNode[]).some((entry) => redirect(entry).fd === 0)
+    if (node.type === 'Pipeline') {
+      (node.commands as ShellNode[]).forEach((command, index) => { visit(command, fed || index > 0) })
+      return
+    }
+    if (node.type === 'SimpleCommand' && !redirected && reads(node)) needs = true
+    for (const item of Object.values(node)) visit(item, redirected)
+  }
+  visit(ast, false)
   return needs
 }
 
@@ -139,8 +152,8 @@ function rewriteDirect (ast: ShellNode): void {
   }
 }
 
-export function prepareScript (ast: ShellNode, isUtility: (name: string) => boolean): ShellNode {
-  rewritePaths(ast, isUtility)
+export function prepareScript (ast: ShellNode): ShellNode {
+  rewritePaths(ast)
   rewriteDirect(ast)
   return ast
 }

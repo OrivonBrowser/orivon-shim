@@ -9,8 +9,8 @@ import { loadEngine, type CommandContext, type Engine, type ShellResult } from '
 import type { Bash, ShellCommand } from './engine.generated.mjs'
 import { shellFiles } from './files.js'
 import { notFound, shellWords } from './messages.js'
-import { DIRECT, PROGRAM, needsInput, prepareScript } from './script.js'
-import { tar, uname } from './tools.js'
+import { DIRECT, PROGRAM, hasSyntaxError, needsInput, prepareScript } from './script.js'
+import { tar, trap, uname } from './tools.js'
 import type { ProgramStarter, ShellRequest } from './run.js'
 
 export interface ShellHost {
@@ -50,6 +50,9 @@ class Session {
     }
     const add = (name: string, execute: ShellCommand['execute']): void => { bundled.set(name, { name, trusted: true, execute }) }
     add('uname', async (args) => uname(args))
+    add('trap', async (args) => trap(args))
+    add('umask', async (args) => ({ stdout: args.length === 0 ? '0022\n' : '', stderr: '', exitCode: 0 }))
+    add('ulimit', async (args) => ({ stdout: args.length < 2 ? 'unlimited\n' : '', stderr: '', exitCode: 0 }))
     add('tar', async (args, context) => await tar(engine, args, context))
     add('node', async (args, context) => await this.program('node', args, context))
     add(PROGRAM, async ([name = '', ...args], context) => await this.program(name, args, context))
@@ -65,10 +68,6 @@ class Session {
       override has (name: string): boolean { return bundled.has(name) }
       override keys (): MapIterator<string> { return bundled.keys() }
     }()
-  }
-
-  isUtility (name: string): boolean {
-    return this.#bundled.has(name)
   }
 
   /** A long run of commands still lets timers and `kill()` in. */
@@ -156,14 +155,18 @@ class Session {
   }
 }
 
-function scriptReadsInput (engine: Engine, script: string): boolean {
+/** Whether `script` reads its standard input, or undefined where it does not parse. */
+function probe (engine: Engine, script: string): boolean | undefined {
   let reads = false
-  const probe = new engine.Bash({ defenseInDepth: false })
-  probe.registerTransformPlugin({ name: 'probe', transform: ({ ast }) => { reads = needsInput(ast); return { ast } } })
+  let broken = false
+  const parser = new engine.Bash({ defenseInDepth: false })
+  parser.registerTransformPlugin({ name: 'probe', transform: ({ ast }) => { reads = needsInput(ast); broken = hasSyntaxError(ast); return { ast } } })
   try {
-    probe.transform(script)
-  } catch { /* a script that does not parse says why when it runs */ }
-  return reads
+    parser.transform(script)
+  } catch {
+    return undefined
+  }
+  return broken ? undefined : reads
 }
 
 /** Runs `request` and answers its exit status; what it wrote has gone to `host.write` by then. */
@@ -177,14 +180,15 @@ export async function runSession (request: ShellRequest, host: ShellHost): Promi
     defenseInDepth: false
   })
   const session = new Session(engine, bash, request, host)
-  bash.registerTransformPlugin({
-    name: 'orivon',
-    transform: ({ ast }) => ({ ast: prepareScript(ast, (name) => session.isUtility(name)) })
-  })
   const options = { cwd: request.cwd, env: { ...request.env, 0: request.argv0 }, replaceEnv: true, rawScript: true, signal: host.signal }
   let stdin: Uint8Array | undefined
   // The whole input is read first where the script reads it: the engine takes it as one string.
-  if (request.argv === undefined && scriptReadsInput(engine, request.script)) stdin = await host.readInput()
+  const line = [request.script, ...(request.argv ?? []).map((arg) => `'${arg.replace(/'/g, "'\\''")}'`)].join(' ')
+  const read = probe(engine, line)
+  // The engine runs what precedes a syntax error, so a script that does not parse is left to it unrewritten: it says
+  // why, and nothing has written ahead of the message.
+  if (read !== undefined) bash.registerTransformPlugin({ name: 'orivon', transform: ({ ast }) => ({ ast: prepareScript(ast) }) })
+  if (read === true) stdin = await host.readInput()
   const result = await bash.exec(request.script, {
     ...options,
     ...(request.argv === undefined ? {} : { args: request.argv }),
