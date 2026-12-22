@@ -232,7 +232,7 @@ function recover (): void {
         place(whole, appends ? whole.length : position, data, PAGE_CAP)
         if (whole.length > PAGE_CAP) throw lost()
       }
-      channel.writeFile(shared.path, whole.data.subarray(0, whole.length))
+      pageHooks.write(channel, shared.path, whole.data.subarray(0, whole.length))
     } catch {
       for (const { file } of writes) file.error ??= lost()
     }
@@ -304,7 +304,7 @@ function flush (shared: Shared): void {
   shared.dirty = false
   if (shared.gone || shared.whole === undefined) return
   try {
-    channel.writeFile(shared.path, shared.whole.data.subarray(0, shared.whole.length))
+    pageHooks.write(channel, shared.path, shared.whole.data.subarray(0, shared.whole.length))
     shared.checked = -1
   } catch (error) {
     for (const file of shared.files) file.error ??= error

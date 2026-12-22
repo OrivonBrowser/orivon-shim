@@ -10,7 +10,7 @@ import { keyOf, under } from './store-keys.js'
 const detachedKey = (file: OpenFile): string => `/detached/${String(file.fd)}`
 
 /** What the times and modes of an open file are kept under. */
-export const identityOf = (file: OpenFile): string => file.detached === true ? detachedKey(file) : file.path
+export const identityOf = (file: OpenFile): string => file.detached === true ? detachedKey(file) : file.identity ?? file.path
 
 function named (file: OpenFile): boolean { return file.detached !== true && !file.device && file.path !== '' }
 
@@ -23,7 +23,10 @@ function detach (file: OpenFile): void {
 /** `path` and what is inside it were removed. Call it before the records kept there are dropped. */
 export function followRemoval (path: string): void {
   const removed = keyOf(path)
-  for (const file of openFiles.values()) if (named(file) && under(keyOf(file.path), removed)) detach(file)
+  for (const file of openFiles.values()) {
+    // A file with other names keeps its bytes, and so what is kept for them (links.ts).
+    if (file.identity === undefined && named(file) && under(keyOf(file.path), removed)) detach(file)
+  }
 }
 
 /** `from` became `to`, replacing what was there. Call it before the records are moved. */

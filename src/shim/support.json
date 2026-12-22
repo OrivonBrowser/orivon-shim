@@ -226,8 +226,8 @@
         {
           "level": "different",
           "members": ["link", "linkSync"],
-          "note": "Two names for one file, kept by the shim: the bytes move to a hidden file and each name leads to it, so a write through one is seen through the other and `nlink` and `ino` agree. While a file has two or more names, a reader that does not go through these links (a program under `node:wasi`, a child routed to an older browser, the browser's file list, a backup) sees each name as an empty file; when one name is left it is an ordinary file again. A folder is `EPERM`, a taken name `EEXIST`, and a picked file or folder `EXDEV`. `linkSync` works on the page, and in a Worker it needs `crossOriginIsolated`.",
-          "report": "hard links are two names the shim keeps",
+          "note": "Two names for one file, kept by the shim: the bytes move to a hidden file and each name leads to it, so a write through one is seen through the other and `nlink` and `ino` agree. Of several claims to one new name, across threads, children and tabs, one is made. While a file has two or more names, a reader that does not go through the shim (a child routed to an older browser, the browser's file list, a backup) sees each name as an empty file, and so can a page that stays in synchronous code while another tab makes the site's first hard link; when one name is left it is an ordinary file again. A change waits up to 30 s for one another tab is making, then fails `EBUSY`. A folder is `EPERM`, a taken name `EEXIST`, and a picked file or folder `EXDEV`. `linkSync` works on the page, and in a Worker it needs `crossOriginIsolated`.",
+          "report": "other programs see a file with several names as empty",
           "absent": false
         },
         {
@@ -499,8 +499,8 @@
         {
           "level": "different",
           "members": ["link"],
-          "note": "Two names for one file, kept by the shim: the bytes move to a hidden file and each name leads to it, so a write through one is seen through the other and `nlink` and `ino` agree. While a file has two or more names, a reader that does not go through these links (a program under `node:wasi`, a child routed to an older browser, the browser's file list, a backup) sees each name as an empty file; when one name is left it is an ordinary file again. A folder is `EPERM`, a taken name `EEXIST`, and a picked file or folder `EXDEV`.",
-          "report": "hard links are two names the shim keeps",
+          "note": "Two names for one file, kept by the shim: the bytes move to a hidden file and each name leads to it, so a write through one is seen through the other and `nlink` and `ino` agree. Of several claims to one new name, across threads, children and tabs, one is made. While a file has two or more names, a reader that does not go through the shim (a child routed to an older browser, the browser's file list, a backup) sees each name as an empty file, and so can a page that stays in synchronous code while another tab makes the site's first hard link; when one name is left it is an ordinary file again. A change waits up to 30 s for one another tab is making, then fails `EBUSY`. A folder is `EPERM`, a taken name `EEXIST`, and a picked file or folder `EXDEV`.",
+          "report": "other programs see a file with several names as empty",
           "absent": false
         },
         {
@@ -3353,7 +3353,7 @@
         {
           "level": "different",
           "members": ["WASI"],
-          "note": "Runs preview1 and unstable programs: on a page, and in a Worker of a cross-origin isolated site, `start()` returns the exit number and `initialize()` has run `_initialize` when it returns. In any other Worker both return promises, so declare `crossOriginIsolated`. `preopens` name paths in the site's own files, and a program cannot list their root. It cannot make or read links, set file times or use sockets. The default `stdin` of a forked child of a cross-origin isolated site waits for input, as Node's does; without shared memory it reads what has already arrived, then fails with `EAGAIN` until the parent ends it. No `ExperimentalWarning` is printed.",
+          "note": "Runs preview1 and unstable programs: on a page, and in a Worker of a cross-origin isolated site, `start()` returns the exit number and `initialize()` has run `_initialize` when it returns. In any other Worker both return promises, so declare `crossOriginIsolated`. `preopens` name paths in the site's own files, and a program cannot list their root. It cannot make links, set file times or use sockets: a hard link's name made with `fs` leads it to the file, and a symbolic link is an empty file to it. The default `stdin` of a forked child of a cross-origin isolated site waits for input, as Node's does; without shared memory it reads what has already arrived, then fails with `EAGAIN` until the parent ends it. No `ExperimentalWarning` is printed.",
           "report": "no links, file times or sockets in a WASI program",
           "absent": false
         }

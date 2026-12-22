@@ -33,14 +33,8 @@ export interface LinkEntry {
   readonly soft?: boolean
 }
 
-/** The part of an entry that a hard link adds. */
-export type LinkMarks = Pick<LinkEntry, 'hard' | 'soft'>
-
 /** The `orivon.fs` the store asks. */
 export const storeFs = (): Orivon['fs'] => getOrivon().fs
-
-/** The names tried for one key before giving up: only a folder filled with entries of other keys gets near it. */
-const MAX_SERIES = 1024
 
 const ENTRY_NAME = /^[0-9a-f]{16}(-[1-9][0-9]*)?$/
 const RECORD_NAME = /^m[0-9a-f]{16}$/
@@ -96,12 +90,13 @@ export function isEntryName (name: string): boolean {
   return ENTRY_NAME.test(name)
 }
 
-function nameAt (key: string, index: number): string {
+/** The name of `key`'s entry file: `index` is past 0 where another key's entry has the same hash. */
+export function nameAt (key: string, index: number): string {
   const base = entryNameFor(key)
   return index === 0 ? base : `${base}-${String(index)}`
 }
 
-const pathOf = (name: string): string => `${LINK_DIR}/${name}`
+export const pathOf = (name: string): string => `${LINK_DIR}/${name}`
 
 export function encodeEntry (entry: LinkEntry): Uint8Array {
   const { path, target, hard, soft } = entry
@@ -133,11 +128,11 @@ function codeIs (error: unknown, orivonCode: string, errno: string): boolean {
 }
 
 /** Not there: Node's ENOENT, or the broker's own word for it before it was mapped. */
-function isMissing (error: unknown): boolean {
+export function isMissing (error: unknown): boolean {
   return codeIs(error, 'notFound', 'ENOENT')
 }
 
-function isExists (error: unknown): boolean {
+export function isExists (error: unknown): boolean {
   return codeIs(error, 'exists', 'EEXIST')
 }
 
@@ -173,76 +168,12 @@ export async function readEntry (name: string): Promise<LinkEntry | undefined> {
   }
 }
 
-async function writeAll (handle: FileHandle, data: Uint8Array): Promise<void> {
+export async function writeAll (handle: FileHandle, data: Uint8Array): Promise<void> {
   let written = 0
   while (written < data.length) {
     const wrote = await asked(async () => await handle.write({ position: written, data: data.subarray(written) }))
     if (wrote <= 0) throw new Error('the shim could not write a link entry')
     written += wrote
-  }
-}
-
-/** Makes the file with `wx`, so only one realm makes a given name; `false` when the name is taken. */
-async function createFile (name: string, data: Uint8Array): Promise<boolean> {
-  const fs = storeFs()
-  let handle: FileHandle
-  try {
-    handle = await asked(async () => await fs.open(pathOf(name), 'wx'))
-  } catch (error) {
-    if (isExists(error)) return false
-    throw error
-  }
-  try {
-    await writeAll(handle, data)
-  } catch (error) {
-    await handle.close().catch(() => {})
-    await asked(async () => { await fs.rm(pathOf(name)) }).catch(() => {})
-    throw error
-  }
-  await handle.close()
-  return true
-}
-
-/**
- * Makes the entry file of `key`: the first free name of its series. Another key's entry in the way is passed over. An
- * entry of the same key already there is `'taken'` when `exclusive` (another realm made this link), and is written over
- * otherwise (a rename gave the path to this link, so what was recorded for the path is replaced).
- */
-export async function createEntry (key: string, target: string, exclusive: boolean, marks: LinkMarks = {}): Promise<{ readonly name: string } | 'taken'> {
-  const data = encodeEntry({ path: key, target, ...marks })
-  let folderMade = false
-  try {
-    for (let index = 0; index < MAX_SERIES; index += 1) {
-      const name = nameAt(key, index)
-      let created: boolean
-      try {
-        created = await createFile(name, data)
-      } catch (error) {
-        if (!isMissing(error) || folderMade) throw error
-        await asked(async () => { await storeFs().mkdir(LINK_DIR, { recursive: true }) })
-        folderMade = true
-        index -= 1
-        continue
-      }
-      if (created) return { name }
-      if ((await readRaw(name))?.path !== key) continue
-      if (exclusive) return 'taken'
-      await asked(async () => { await storeFs().writeFile(pathOf(name), data) })
-      return { name }
-    }
-    throw new Error('the folder of symbolic link entries holds too many entries for one path')
-  } catch (error) {
-    throw storeError(error)
-  }
-}
-
-/** Removes the entry file `name` if it is still `key`'s: a name another key took after this realm read it is left alone. */
-export async function removeEntry (name: string, key: string): Promise<void> {
-  try {
-    if ((await readRaw(name))?.path !== key) return
-    await asked(async () => { await storeFs().rm(pathOf(name)) })
-  } catch (error) {
-    if (!isMissing(error)) throw storeError(error)
   }
 }
 
@@ -274,86 +205,12 @@ export function readEntrySync (twin: SyncOrivonFs, name: string): LinkEntry | un
   }
 }
 
-function writeAllSync (handle: SyncFileHandleWire, data: Uint8Array): void {
+export function writeAllSync (handle: SyncFileHandleWire, data: Uint8Array): void {
   let written = 0
   while (written < data.length) {
     const wrote = retriedSync(() => handle.write({ position: written, data: data.subarray(written) }))
     if (wrote <= 0) throw new Error('the shim could not write a link entry')
     written += wrote
-  }
-}
-
-/**
- * `createFile` over the twin. A Worker's twin opens with `wx`. The page's has no `open`, so it looks and then writes: two
- * realms making the same name at the same instant may both pass the look, as two processes on one disk would.
- */
-function createFileSync (twin: SyncOrivonFs, name: string, data: Uint8Array): boolean {
-  const path = pathOf(name)
-  if (twin.open === undefined) {
-    try {
-      retriedSync(() => twin.stat(path))
-      return false
-    } catch (error) {
-      if (!isMissing(error)) throw error
-    }
-    retriedSync(() => { twin.writeFile(path, data) })
-    return true
-  }
-  const open = twin.open.bind(twin)
-  let handle: SyncFileHandleWire
-  try {
-    handle = retriedSync(() => open(path, 'wx'))
-  } catch (error) {
-    if (isExists(error)) return false
-    throw error
-  }
-  try {
-    writeAllSync(handle, data)
-  } catch (error) {
-    try { handle.close() } catch { /* the write's own failure is the one to report */ }
-    try { retriedSync(() => { twin.rm(path) }) } catch { /* as above */ }
-    throw error
-  }
-  handle.close()
-  return true
-}
-
-/** `createEntry`, blocking. */
-export function createEntrySync (twin: SyncOrivonFs, key: string, target: string, exclusive: boolean, marks: LinkMarks = {}): { readonly name: string } | 'taken' {
-  const data = encodeEntry({ path: key, target, ...marks })
-  let folderMade = false
-  try {
-    for (let index = 0; index < MAX_SERIES; index += 1) {
-      const name = nameAt(key, index)
-      let created: boolean
-      try {
-        created = createFileSync(twin, name, data)
-      } catch (error) {
-        if (!isMissing(error) || folderMade) throw error
-        retriedSync(() => { twin.mkdir(LINK_DIR, { recursive: true }) })
-        folderMade = true
-        index -= 1
-        continue
-      }
-      if (created) return { name }
-      if (readRawSync(twin, name)?.path !== key) continue
-      if (exclusive) return 'taken'
-      retriedSync(() => { twin.writeFile(pathOf(name), data) })
-      return { name }
-    }
-    throw new Error('the folder of symbolic link entries holds too many entries for one path')
-  } catch (error) {
-    throw storeError(error)
-  }
-}
-
-/** `removeEntry`, blocking. */
-export function removeEntrySync (twin: SyncOrivonFs, name: string, key: string): void {
-  try {
-    if (readRawSync(twin, name)?.path !== key) return
-    retriedSync(() => { twin.rm(pathOf(name)) })
-  } catch (error) {
-    if (!isMissing(error)) throw storeError(error)
   }
 }
 
@@ -419,23 +276,4 @@ export function removeRecordFileSync (twin: SyncOrivonFs, name: string): void {
   } catch (error) {
     if (!isMissing(error)) throw storeError(error)
   }
-}
-
-/** The entry that holds `key`, looked for through the names of its series. */
-export async function entryOf (key: string): Promise<LinkEntry | undefined> {
-  for (let index = 0; index < MAX_SERIES; index += 1) {
-    const found = await readEntry(nameAt(key, index))
-    if (found === undefined) return undefined
-    if (found.path === key) return found
-  }
-  return undefined
-}
-
-export function entryOfSync (twin: SyncOrivonFs, key: string): LinkEntry | undefined {
-  for (let index = 0; index < MAX_SERIES; index += 1) {
-    const found = readEntrySync(twin, nameAt(key, index))
-    if (found === undefined) return undefined
-    if (found.path === key) return found
-  }
-  return undefined
 }

@@ -7,6 +7,8 @@ import { asCopyFileError, copyfileError, copyFileMode, COPYFILE_EXCL, COPYFILE_F
 import { fsError, toConfinedPath, type PathLike } from './paths.js'
 import { isPicked, syncTarget } from './sync-target.js'
 import { ancestorOf } from './ancestors.js'
+import { openSideSync } from './handle.js'
+import { writeByPathSync } from './names.js'
 import { assertParentFolderSync, findStatSync } from './core-sync.js'
 import type { Found } from './core.js'
 import { announceWrite, watchersExist } from './notices.js'
@@ -83,13 +85,13 @@ function copySync (from: string, to: string, flags: number): void {
       throw refusal
     }
     const bytes = guardedSync(() => readFs.readFile(source.identity), call)
-    guardedSync(() => { fs.writeFile(confinedTo, bytes) }, call)
+    writeByPathSync(API, to, confinedTo, bytes, call, (at) => { guardedSync(() => { fs.writeFile(at, bytes) }, call) })
   } else {
     const open = fs.open.bind(fs)
     const reader = source.stat.isDirectory ? undefined : guardedSync(() => open(source.identity, 'r'), call)
     let writer: SyncFileHandleWire
     try {
-      writer = guardedSync(() => open(confinedTo, exclusive ? 'wx' : 'w'), call)
+      writer = openSideSync(to, confinedTo, exclusive ? 'wx' : 'w', call).blocking
     } catch (error) {
       closeQuietly(reader)
       throw error

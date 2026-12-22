@@ -17,6 +17,38 @@ export const SYNCHRONOUS = Symbol.for('orivon.synchronous')
  */
 export const SPAWN_SYNC = Symbol.for('orivon.spawnSync')
 
+/**
+ * Where a Worker's orivon keeps a way to make calls that must not be made late (orivon-client.ts): `(by, run)` makes the
+ * calls `run` starts carry the time `by`, and the realm that serves them refuses, with LATE's code, one it reaches after it.
+ * A page that was busy for seconds otherwise makes a call whose reason is long gone.
+ */
+export const CALL_BY = Symbol.for('orivon.callBy')
+export const LATE = 'late'
+
+/**
+ * A change to the store of links (fs/link-changes.ts) handed to the realm that serves a Worker: on the Worker's orivon the
+ * way to ask for one (StoreChanger), on the serving realm's `globalThis` the function that makes it. Changes of a Worker and
+ * of its page are so made by one thread, and a page's blocking call never waits for a Worker that waits for the page.
+ */
+export const STORE_CHANGE = Symbol.for('orivon.storeChange')
+
+/**
+ * Whether files of the site have several names (fs/links.ts). A realm's `globalThis` holds the function that says so; called
+ * with `true` it is told so. Each call of a Worker and each reply to one carries it once it is true, and the Worker's orivon
+ * answers it here: a thread in synchronous code hears no message, and learns it with the answer to its next call.
+ */
+export const STORE_SHARED = Symbol.for('orivon.storeShared')
+export interface SharesNames { [STORE_SHARED]?: (told?: true) => boolean }
+
+/** The channel the realms of a site tell each other their changes to its files on (fs/notices.ts). */
+export const NOTICES = 'orivon.fs.watch'
+
+/** Answers `undefined` where the serving realm cannot make the change. */
+export interface StoreChanger {
+  readonly ask: (order: unknown) => Promise<unknown>
+  readonly block?: ((order: unknown) => unknown) | undefined
+}
+
 const STATE = 0
 const CHUNK_LENGTH = 1
 const TOTAL_LENGTH = 2

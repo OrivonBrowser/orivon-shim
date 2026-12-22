@@ -85,7 +85,7 @@ async function entryFilesOnDisk (made: RealDiskFs): Promise<Record<string, strin
   } catch {
     return found
   }
-  for (const name of names) found[name] = await made.readRealFile(`${LINK_DIR}/${name}`)
+  for (const name of names.filter((name) => name !== 'lock')) found[name] = await made.readRealFile(`${LINK_DIR}/${name}`)
   return found
 }
 
@@ -107,46 +107,46 @@ function everyKeyOneName (): void {
 }
 
 /**
- * Parks the first `count` attempts to create an entry file at a gate, so a test, not timing, decides in which order the
- * realms write: a realm is parked after it listed the folder and before it wrote anything. A later attempt (one made again
- * once the folder exists) goes through.
+ * Parks the first write of an entry file at a gate, so a test, not timing, decides what another realm does while one is in the
+ * middle of its change: it holds the store's token (link-lock.ts) and has written nothing the other could follow.
  */
-function holdEntryCreation (count: number): { whenParked: (count: number) => Promise<void>, release: (index: number) => void } {
+function holdFirstEntry (): { parked: Promise<void>, release: () => void } {
   const global = globalThis as GlobalWithOrivon
   const real = global.orivon as Orivon
-  const parked: Array<() => void> = []
-  const watchers: Array<{ count: number, resolve: () => void }> = []
+  let arrive = (): void => {}
+  let release = (): void => {}
+  const parked = new Promise<void>((resolve) => { arrive = resolve })
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  let armed = true
   global.orivon = {
     ...real,
     fs: {
       ...real.fs,
-      open: async (path: string, flags: never) => {
-        if (path.startsWith(`${LINK_DIR}/`) && parked.length < count) {
-          await new Promise<void>((resolve) => {
-            parked.push(resolve)
-            for (const watcher of watchers) if (parked.length >= watcher.count) watcher.resolve()
-          })
+      writeFile: async (path: string, data: Uint8Array) => {
+        if (armed && /^[0-9a-f]{16}/.test(path.slice(LINK_DIR.length + 1)) && path.startsWith(`${LINK_DIR}/`)) {
+          armed = false
+          arrive()
+          await gate
         }
-        return await real.fs.open(path, flags)
+        await real.fs.writeFile(path, data)
       }
     }
   } as unknown as Orivon
-  return {
-    whenParked: async (count) => {
-      if (parked.length >= count) return
-      await new Promise<void>((resolve) => { watchers.push({ count, resolve }) })
-    },
-    release: (index) => { parked[index]?.() }
-  }
+  return { parked, release }
 }
 
-/** Runs `hook` once, just before the synchronous twin first touches an entry file: the instant between a realm's listing and its write. */
+/** Whether `promise` is still waiting after a moment in which a call that did not wait would have finished. */
+async function waits (promise: Promise<unknown>): Promise<boolean> {
+  return await Promise.race([promise.then(() => false, () => false), new Promise<boolean>((resolve) => setTimeout(resolve, 200, true))])
+}
+
+/** Runs `hook` once, just before the synchronous twin first asks for the store's token: the instant between a realm's listing and its change. */
 function beforeFirstEntryWrite (hook: () => void): void {
   const twin = (globalThis as GlobalWithOrivon).orivon as unknown as Record<symbol, { fs: Record<string, ((path: string, ...rest: unknown[]) => unknown) | undefined> }>
   const channel = twin[SYNCHRONOUS]?.fs
   if (channel === undefined) throw new Error('no synchronous twin to hook')
   let armed = true
-  for (const name of ['open', 'stat', 'writeFile']) {
+  for (const name of ['rename', 'writeFile']) {
     const real = channel[name]
     if (real === undefined) continue
     channel[name] = (path: string, ...rest: unknown[]) => {
@@ -689,7 +689,7 @@ describe('with no link, nothing more is asked of the broker', () => {
     await fs.promises.access('.')
     await fs.promises.stat('.')
     expect(calls).toEqual([
-      // The stat of `d` is the write's check that the folder is there.
+      // The folder is looked at first: orivon.fs makes a missing one for a whole write, and Node does not.
       'stat d', 'writeFile d/a.txt', 'readFile d/a.txt', 'stat d/a.txt', 'stat d/a.txt', 'readdir d', 'rename d/a.txt', 'rm d/b.txt', 'rm d'
     ])
   })
@@ -860,7 +860,7 @@ describe('the entry files', () => {
 })
 
 describe('reading only what is needed', () => {
-  it('lists the folder once and reads each entry once, and a reread reads only the entries it has not read', async () => {
+  it('reads the folder\'s state and each entry once, and a link made since costs one read of the state', async () => {
     notTold()
     const { fs, calls } = await load()
     await fs.promises.writeFile('t', 'x')
@@ -869,14 +869,15 @@ describe('reading only what is needed', () => {
     const second = await anotherRealm()
     calls.length = 0
     await second.promises.stat('t')
-    expect(calls.filter((call) => call.startsWith('readdir'))).toEqual([`readdir ${LINK_DIR}`])
+    // The folder is listed again after its state is read: the entries are then as new as the state, or newer.
+    expect(calls.filter((call) => call.startsWith('readdir'))).toEqual([`readdir ${LINK_DIR}`, `readdir ${LINK_DIR}`])
     expect(calls.filter((call) => call.startsWith('readFile')).sort()).toEqual(
-      [`readFile ${LINK_DIR}/${entryNameFor('l1')}`, `readFile ${LINK_DIR}/${entryNameFor('l2')}`].sort())
+      [`readFile ${LINK_DIR}/${entryNameFor('l1')}`, `readFile ${LINK_DIR}/${entryNameFor('l2')}`, `readFile ${LINK_DIR}/lock/free`].sort())
 
     await fs.promises.symlink('t', 'l3')
     calls.length = 0
     expect((await second.promises.lstat('l3')).isSymbolicLink()).toBe(true)
-    expect(calls).toEqual(['stat l3', `readdir ${LINK_DIR}`, `readFile ${LINK_DIR}/${entryNameFor('l3')}`])
+    expect(calls).toEqual(['stat l3', `readFile ${LINK_DIR}/lock/free`])
   })
 
   it('without a synchronous channel a realm follows the links an asynchronous call loaded, and reads a link it knows nothing of as the empty file', async () => {
@@ -892,15 +893,15 @@ describe('reading only what is needed', () => {
 })
 
 describe('two realms around each other', () => {
-  it('both list the folder, then both write: every link is kept', async () => {
+  it('one makes a link while the other is in the middle of making one: it waits, and every link is kept', async () => {
     const { fs, disk: made } = await load()
     const second = await anotherRealm()
-    const held = holdEntryCreation(2)
+    const held = holdFirstEntry()
     const first = fs.promises.symlink('one', 'a')
+    await held.parked
     const other = second.promises.symlink('two', 'b')
-    await held.whenParked(2)
-    held.release(0)
-    held.release(1)
+    expect(await waits(other)).toBe(true)
+    held.release()
     await Promise.all([first, other])
     expect(await linksOnDisk(made)).toEqual({ a: 'one', b: 'two' })
     const third = await anotherRealm()
@@ -908,34 +909,18 @@ describe('two realms around each other', () => {
     expect(await third.promises.readlink('b')).toBe('two')
   })
 
-  it('one writes and finishes while the other waits to write: every link is kept', async () => {
-    const { fs, disk: made } = await load()
-    const second = await anotherRealm()
-    const held = holdEntryCreation(2)
-    // Each realm lists the folder with calls that finish in either order, so `other` starts once `first` is parked: the gate
-    // numbers the realms in the order they arrive, and `release(1)` must free `other`.
-    const first = fs.promises.symlink('one', 'a')
-    await held.whenParked(1)
-    const other = second.promises.symlink('two', 'b')
-    await held.whenParked(2)
-    held.release(1)
-    await other
-    held.release(0)
-    await first
-    expect(await linksOnDisk(made)).toEqual({ a: 'one', b: 'two' })
-  })
-
   it('a link removed while another realm makes one removes only its own entry', async () => {
     const { fs, disk: made } = await load()
     await fs.promises.symlink('old', 'gone')
     const second = await anotherRealm()
     await second.promises.lstat('gone')
-    const held = holdEntryCreation(1)
+    const held = holdFirstEntry()
     const making = fs.promises.symlink('new', 'made')
-    await held.whenParked(1)
-    await second.promises.unlink('gone')
-    held.release(0)
-    await making
+    await held.parked
+    const removing = second.promises.unlink('gone')
+    expect(await waits(removing)).toBe(true)
+    held.release()
+    await Promise.all([making, removing])
     expect(await linksOnDisk(made)).toEqual({ made: 'new' })
   })
 
@@ -943,14 +928,14 @@ describe('two realms around each other', () => {
     const { fs, disk: made } = await load()
     const second = await anotherRealm()
     const settle = async (promise: Promise<void>): Promise<string> => await promise.then(() => 'made', (error: Coded) => error.code ?? 'failed')
-    const held = holdEntryCreation(2)
-    const results = [settle(fs.promises.symlink('mine', 'x')), settle(second.promises.symlink('yours', 'x'))]
-    await held.whenParked(2)
-    held.release(0)
-    const winner = await Promise.race(results.map(async (result, index) => [index, await result] as const))
-    held.release(1)
-    expect((await Promise.all(results)).sort()).toEqual(['EEXIST', 'made'])
-    expect(await linksOnDisk(made)).toEqual({ x: winner[0] === 0 ? 'mine' : 'yours' })
+    const held = holdFirstEntry()
+    const mine = settle(fs.promises.symlink('mine', 'x'))
+    await held.parked
+    const yours = settle(second.promises.symlink('yours', 'x'))
+    expect(await waits(yours)).toBe(true)
+    held.release()
+    expect(await Promise.all([mine, yours])).toEqual(['made', 'EEXIST'])
+    expect(await linksOnDisk(made)).toEqual({ x: 'mine' })
   })
 
   it.each(['worker', 'page'] as const)('in the synchronous family, a realm that listed before another wrote keeps both links, on %s', async (channel) => {

@@ -9,6 +9,7 @@
 import { callbackArgument, validatedInteger, validatedPath } from './argument-checks.js'
 import { assertFd, openHandle, openHandleSync, syncHandleOf, type NodeCallback } from './handle.js'
 import { announce } from './notices.js'
+import { writeByPathSync } from './names.js'
 import { assertRootOpenAllowed, isRootPath } from './root.js'
 import { confineSync, fsError, pathText, type PathLike } from './paths.js'
 import { guardedSync, syncFs, trySyncFs } from './sync-orivon.js'
@@ -68,7 +69,8 @@ function rewriteOnPage (path: PathLike, length: unknown): void {
     throw toFsError(Object.assign(new Error('the length exceeds the storage quota'), { name: 'OrivonError', code: 'internal', platformCode: 'ENOSPC' }), { syscall: 'ftruncate' })
   }
   if (size > 0) bytes.set(guardedSync(() => fs.readFile(confined), { syscall: 'read' }).subarray(0, size))
-  guardedSync(() => { fs.writeFile(confined, bytes) }, { syscall: 'ftruncate' })
+  const call = { syscall: 'ftruncate' }
+  writeByPathSync('fs.truncateSync', path, confined, bytes, call, (at) => { guardedSync(() => { fs.writeFile(at, bytes) }, call) })
   announce(confined, 'change')
 }
 
