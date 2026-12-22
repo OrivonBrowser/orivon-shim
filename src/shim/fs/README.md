@@ -488,3 +488,10 @@ holds a file over 2 MiB. Any realm's read or write of one writes it. So the firs
 site never read or wrote through this package fails, and the next load has the helper. A bundle built without the
 plugin imports `orivon-node-shim/sync-ready` (`sync-ready.ts`) for the same wait. It keeps its files in `.orivon-shim-sync/` in the site's folder, and removes the folders whose helper is gone.
 
+
+## The programs the shim runs
+
+`../system-programs.ts` lists them and where they are looked for (`/bin`, `/usr/bin`, `node` at `process.execPath`);
+`system-bin.ts` is what `fs` answers there: executable, read only, no `orivon.fs` call, so the synchronous forms work
+on a page without a channel. A name nothing is installed under in those folders is `ENOENT`; every path outside them
+and the app's files stays `EACCES`. `/` still lists only the way to the app's files.

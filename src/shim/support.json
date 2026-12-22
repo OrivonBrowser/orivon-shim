@@ -84,7 +84,7 @@
             "accessSync", "existsSync", "mkdirSync", "mkdtempSync", "readlinkSync", "realpathSync",
             "renameSync", "rmdirSync", "unlinkSync"
           ],
-          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. The limits of the callback form apply too.",
+          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. The limits of the callback form apply too. The programs the shim runs (the shell's utilities, `sh`, `bash`, `env` and `node`) are found, read only, in `/bin`, `/usr/bin` and `/usr/local/bin`, without a call to `orivon.fs`.",
           "report": "waits for the call budget, holding the page",
           "absent": false
         },
@@ -2612,7 +2612,7 @@
         {
           "level": "different",
           "members": ["pid", "ppid", "execArgv", "execPath", "env"],
-          "note": "`pid` is a number chosen at random for each tab, between 1000 and 4001000 (a forked child's is the one its parent holds, a thread's its parent's), `ppid` 1 (the parent's in a forked child), `execArgv` empty, `execPath` `'/usr/local/bin/node'`, which names Node though no file is there. `env` holds what a Linux login has: `HOME`, `USERPROFILE`, `APPDATA`, `TMPDIR`, `TMP`, `TEMP`, `PATH`, `USER`, `LOGNAME`, `SHELL`, `LANG` and `PWD`, and nothing of this device's.",
+          "note": "`pid` is a number chosen at random for each tab, between 1000 and 4001000 (a forked child's is the one its parent holds, a thread's its parent's), `ppid` 1 (the parent's in a forked child), `execArgv` empty, `execPath` `'/usr/local/bin/node'`, which names Node though no file is there. `env` holds what a Linux login has: `HOME`, `USERPROFILE`, `APPDATA`, `TMPDIR`, `TMP`, `TEMP`, `PATH`, `USER`, `LOGNAME`, `SHELL`, `LANG` and `PWD`, and nothing of this device's. `PATH` is `/usr/local/bin:/usr/bin:/bin` and `SHELL` `/bin/sh`, whose programs `fs` finds; `platform` is `linux` on every device, so there is no `ComSpec`, `PATHEXT` or `cmd.exe`.",
           "report": "answers a fixed value, not this device",
           "absent": false
         },
@@ -2866,7 +2866,7 @@
         {
           "level": "different",
           "members": ["spawn", "execFile"],
-          "note": "Run `node` and WebAssembly programs the site ships; a program that is not installed is `ENOENT` and a native one `ENOEXEC`. `node` (`process.execPath`, `node.exe`, `/usr/bin/env node`) runs a script the site serves as `fork` does, and `-e`, `-p`, `-` and a file the program wrote in the site's folder in the site's `orivon-node.js` (one of `shimAssets()`, listed in the manifest's assets; `-e`, `-p` and stdin need `'unsafe-eval'`), where a file's further `require`s need a cross-origin isolated site. `stdio` takes modes, descriptors and streams, nothing past stderr; `shell`, `sh -c` and a utility such as `ls` that the site ships no program for run in the shell `exec` uses; `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` reaches a child that listens for it, on the terms of `fork`. In a cross-origin isolated site the child reads its stdin synchronously and `stdin.write` answers false while it is behind; a child run by the site's child host does the first from the browser release that carries this shim, and never the second. Without shared memory input comes as messages.",
+          "note": "Run `node` and WebAssembly programs the site ships; a program that is not installed is `ENOENT` and a native one `ENOEXEC`. `node` (`process.execPath`, `node.exe`, `/usr/bin/env node`) runs a script the site serves as `fork` does, and `-e`, `-p`, `-` and a file the program wrote in the site's folder in the site's `orivon-node.js` (one of `shimAssets()`, listed in the manifest's assets; `-e`, `-p` and stdin need `'unsafe-eval'`), where a file's further `require`s need a cross-origin isolated site. `stdio` takes modes, descriptors and streams, nothing past stderr; `shell`, `sh -c` and a utility such as `ls` that the site ships no program for run in the shell `exec` uses; A script started by its path, or found on `PATH` in the site's folder, runs by its `#!` line (`node`, `sh`, `bash` or a utility; an interpreter that is not installed is `ENOENT`), and needs no executable bit. `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` reaches a child that listens for it, on the terms of `fork`. In a cross-origin isolated site the child reads its stdin synchronously and `stdin.write` answers false while it is behind; a child run by the site's child host does the first from the browser release that carries this shim, and never the second. Without shared memory input comes as messages.",
           "report": "runs node and WebAssembly, not installed programs",
           "absent": false
         },
