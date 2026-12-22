@@ -141,7 +141,7 @@ function importsFor (memoryOf: () => WebAssembly.Memory): WebAssembly.Imports {
 function engineBytes (): Uint8Array {
   const text = atob(NGHTTP2_ENGINE_DEFLATED_BASE64)
   const deflated = new Uint8Array(text.length)
-  for (let at = 0; at < text.length; at++) deflated[at] = text.charCodeAt(at)
+  for (let i = 0; i < text.length; i++) deflated[i] = text.charCodeAt(i)
   return inflateRaw(deflated)
 }
 

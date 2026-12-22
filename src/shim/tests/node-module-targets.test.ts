@@ -66,7 +66,8 @@ describe('package-backed wrappers', () => {
     expect(crypto.createHash('sha1').update('abc').digest('hex')).toBe('a9993e364706816aba3e25717850c26c9cd0d89d')
     expect(crypto.default.createHash).toBe(crypto.createHash)
     expect(crypto.randomUUID()).toMatch(/^[0-9a-f-]{36}$/)
-    expect(crypto.default.webcrypto).toBe(globalThis.crypto)
+    // The shim's own `Crypto`, with the algorithms the page's lacks.
+    expect(crypto.default.webcrypto).toBe(crypto.webcrypto)
     // Every member of Node's crypto is built, so none is a refusing stand-in: path, zlib and buffer below hold that check.
     expect(crypto.default.X509Certificate).toBe(crypto.X509Certificate)
     expect(typeof crypto.X509Certificate).toBe('function')
@@ -87,8 +88,9 @@ describe('package-backed wrappers', () => {
 
   it('buffer is the package\'s Buffer, plus the platform\'s atob/btoa/Blob', async () => {
     const buffer = await import('../polyfills/buffer.js')
-    expect(buffer.Buffer).toBe(PageBuffer)
-    expect(buffer.default.Buffer).toBe(PageBuffer)
+    // Node's `Buffer` is also callable, so it is a function of its own over the package's prototype.
+    expect(buffer.default.Buffer).toBe(buffer.Buffer)
+    expect(buffer.Buffer.prototype).toBe(PageBuffer.prototype)
     expect(buffer.atob('aGk=')).toBe('hi')
     const { transcode } = buffer.default as unknown as { transcode: (source: unknown, from: string, to: string) => { toString: (encoding: string) => string } }
     expect(transcode(PageBuffer.from('é'), 'utf8', 'latin1').toString('hex')).toBe('e9')

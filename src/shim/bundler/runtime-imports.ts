@@ -27,7 +27,7 @@ function esbuildBundles (argument: AnyNode): boolean {
 }
 
 /** What `import(` becomes: a function that gives its own file's `import()` to the loader, so a relative specifier resolves as it did. */
-const LOADER = '(s,o)=>import("node:module").then((m)=>m.default[Symbol.for("orivon.module.import")]((a,b)=>{const t=b?.with?.type;return t==="json"?import(a,{with:{type:"json"}}):t==="css"?import(a,{with:{type:"css"}}):import(a)},s,o))'
+const LOADER = '(s,o)=>import("node:module").then((m)=>m.default[Symbol.for("orivon.module.import")]((a,b)=>{const t=b?.with?.type;return t==="json"?import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ a,{with:{type:"json"}}):t==="css"?import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ a,{with:{type:"css"}}):import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ a)},s,o))'
 const OPEN = `Reflect.apply(${LOADER},void 0,[`
 const CLOSE = '])'
 
@@ -155,7 +155,7 @@ async function registerChanges (build: PluginBuild, source: string, nodes: reado
     // Only a module the build finds; any other call, and any other `register`, is left as written.
     const found = await build.resolve(name, { kind: 'dynamic-import', resolveDir: dirname(file), importer: file })
     if (found.errors.length > 0 || found.external) continue
-    changes.push({ start: literal.start, end: literal.end, text: `((globalThis[Symbol.for("orivon.module.hookModules")]??=new Map()).set(${text},()=>import(${text})),${text})` })
+    changes.push({ start: literal.start, end: literal.end, text: `((globalThis[Symbol.for("orivon.module.hookModules")]??=new Map()).set(${text},()=>import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ ${text})),${text})` })
   }
   return changes
 }
