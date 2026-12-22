@@ -349,8 +349,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 Covers:
   src/shim-electron/menu-template.ts
 
-Source: lib/browser/api/menu-utils.ts and lib/browser/api/menu.ts of Electron
-v44.9.3 (https://github.com/electron/electron/tree/v44.9.3/lib/browser/api).
+Source: lib/browser/api/menu-utils.ts and menu.ts of Electron v44.9.3 (https://github.com/electron/electron).
 
 Copyright (c) Electron contributors
 Copyright (c) 2013-2020 GitHub Inc.
