@@ -8,13 +8,16 @@ import type { LocalCursor } from './cursor.js'
 import type { NodeFileHandle } from './handle.js'
 import { pageOpener, trySyncFs, type SyncFileHandleWire } from './sync-orivon.js'
 import { CREATE_IN_PLACE } from './flags.js'
+import { keyOf, under } from './store-keys.js'
 
 export type { SyncFileHandleWire } from './sync-orivon.js'
 
 export interface OpenFile {
   readonly fd: number
-  /** The confined path the file was opened on: what `stat` derives `ino` from, and what watchers are told. */
+  /** The confined path the file was opened on, which watchers are told. */
   readonly path: string
+  /** The path the file is at now, where a link or a rename of this realm's moved it: what `stat` derives `ino` and `nlink` from. */
+  identity?: string
   readonly flags: string
   readonly cursor: LocalCursor
   /** The handle of the callback and promise family. Where there is no asynchronous handle it runs the blocking one. */
@@ -30,6 +33,14 @@ export interface OpenFile {
 }
 
 export const openFiles = new Map<number, OpenFile>()
+
+/** What was at `from` or inside it is at `to` now: the open files there answer `stat` as the new path does. */
+export function renameOpenFiles (from: string, to: string): void {
+  for (const file of openFiles.values()) {
+    const at = keyOf(file.identity ?? file.path)
+    if (under(at, from)) file.identity = `${to}${at.slice(from.length)}`
+  }
+}
 
 let nextDescriptor = 4
 

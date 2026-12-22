@@ -10,7 +10,7 @@
 // marked `sync` is answered through sync-channel.ts instead of a message.
 
 import { type WireError, toWireError } from './protocol.js'
-import { ReplyWriter, encodeReply } from './sync-channel.js'
+import { CALL_BY, LATE, ReplyWriter, STORE_CHANGE, encodeReply } from './sync-channel.js'
 
 /** Streams whose chunks are handles, which structured clone cannot carry. */
 const HANDLE_STREAMS = new Set(['connections'])
@@ -28,12 +28,14 @@ export type CallBody =
    * is a Worker blocked on its grandchild, never a postMessage.
    */
   | { readonly spawnSync: unknown }
+  /** A change to the store of links, made by this realm's own `fs` (STORE_CHANGE, sync-channel.ts). */
+  | { readonly storeChange: unknown }
 
 /** `abandonable`: the Worker's call carried an AbortSignal, which cannot cross the port; a later `{ abandon: id }` stands for its abort (ADR-0071). */
-export type CallRequest = CallBody & { readonly id: number, readonly sync?: true, readonly abandonable?: true }
+export type CallRequest = CallBody & { readonly id: number, readonly sync?: true, readonly abandonable?: true, /** Not to be made after this time (CALL_BY). */ readonly by?: number }
 
-/** Everything call() dispatches through target() -- CallRequest minus the spawnSync variant, which call() answers through runSpawnSync instead. */
-type OrivonCallRequest = Exclude<CallRequest, { readonly spawnSync: unknown }>
+/** Everything call() dispatches through target() -- CallRequest minus the variants that are no orivon.* call. */
+type OrivonCallRequest = Exclude<CallRequest, { readonly spawnSync: unknown } | { readonly storeChange: unknown }>
 
 /**
  * child_process's spawnSync/execSync/execFileSync, served where a Worker's
@@ -240,6 +242,14 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
     }
   }
 
+  /** `run`, unless the time its call had is over. A serving Worker's own call to its page has the same time. */
+  const inTime = (by: number | undefined, run: () => unknown): unknown => {
+    if (by === undefined) return run()
+    if (Date.now() > by) throw Object.assign(new Error('the call came too late to be made'), { name: 'OrivonShimError', code: LATE })
+    const further = (orivon as { [CALL_BY]?: (by: number, run: () => unknown) => unknown })[CALL_BY]
+    return further === undefined ? run() : further(by, run)
+  }
+
   const call = async (request: CallRequest): Promise<void> => {
     const sync = request.sync === true
     const transfer: Transferable[] = []
@@ -258,6 +268,8 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
         } finally {
           if (kill !== undefined) liveSpawnSync.delete(kill)
         }
+      } else if ('storeChange' in request) {
+        value = await (globalThis as { [STORE_CHANGE]?: (order: unknown) => Promise<unknown> })[STORE_CHANGE]?.(request.storeChange)
       } else {
         const { fn, self } = target(request)
         if (typeof fn !== 'function') throw new TypeError(`orivon has no method ${'path' in request ? request.path.join('.') : request.method}`)
@@ -269,7 +281,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
           args[0] = { ...args[0], signal: controller.signal }
         }
         try {
-          value = await (fn as (...args: unknown[]) => unknown).apply(self, args)
+          value = await inTime(request.by, () => (fn as (...args: unknown[]) => unknown).apply(self, args))
         } finally {
           abandoning.delete(request.id)
         }

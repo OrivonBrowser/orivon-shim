@@ -3,7 +3,10 @@
 // socket calls going to the page's orivon and its stdio to the page's
 // ChildProcess streams.
 
-import { createWasiHost, type WasiFs } from '../wasi/host.js'
+import type { Orivon } from '../../contracts/capability-api.js'
+import { namedFs } from '../fs/named-fs.js'
+import { setOrivon } from '../orivon-global.js'
+import { createWasiHost } from '../wasi/host.js'
 import { runCommand, suspendingImports } from '../wasi/instantiate.js'
 import type { StdinSource } from '../wasi/stdio.js'
 import { WasiTerminated } from '../wasi/termination.js'
@@ -61,6 +64,8 @@ export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: 
     await acked
   }
   const orivon = createOrivonClient(start.orivon)
+  // The link store (fs/links.ts) reaches the app's files as the rest of `fs` does; a program's Worker has no other orivon.
+  if ((globalThis as { orivon?: unknown }).orivon === undefined) setOrivon(orivon as unknown as Orivon)
   const io = { stdin, stdout: sink('stdout'), stderr: sink('stderr') }
   let run: () => Promise<number>
   try {
@@ -88,7 +93,7 @@ interface ChildIo {
 }
 
 async function prepareProgram (start: SpawnStart, program: Extract<SpawnProgram, { kind: 'core' }>, orivon: Record<string, unknown>, io: ChildIo, wasm: typeof WebAssembly): Promise<() => Promise<number>> {
-  const host = createWasiHost({ fs: orivon.fs as WasiFs, args: start.args, env: start.env, preopens: start.preopens, ...io })
+  const host = createWasiHost({ fs: namedFs(orivon.fs as Orivon['fs']), args: start.args, env: start.env, preopens: start.preopens, ...io })
   let instance: WebAssembly.Instance
   try {
     instance = await wasm.instantiate(program.module, { wasi_snapshot_preview1: suspendingImports(host, wasm) } as WebAssembly.Imports)
@@ -100,7 +105,7 @@ async function prepareProgram (start: SpawnStart, program: Extract<SpawnProgram,
 
 async function prepareComponent (start: SpawnStart, program: Extract<SpawnProgram, { kind: 'component' }>, orivon: Record<string, unknown>, io: ChildIo, wasm: typeof WebAssembly, loadComponent: LoadComponent): Promise<() => Promise<number>> {
   const imports = componentImports({
-    fs: orivon.fs as WasiFs,
+    fs: namedFs(orivon.fs as Orivon['fs']),
     net: orivon.net as SocketNet,
     preopens: start.preopens,
     args: start.args,

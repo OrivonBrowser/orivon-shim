@@ -22,9 +22,12 @@ import type { FileRecord } from './link-store.js'
 export type WatchKind = 'rename' | 'change'
 export type NoticeListener = (path: string, kind: WatchKind) => void
 
-/** A change to the store (link-store.ts) as another realm takes it: a link made or removed (`target` null), or a record. */
+/**
+ * A change to the store (link-store.ts) as another realm hears of it: that links changed, with the state they are now in
+ * (link-lock.ts), when the change began and the paths of the hard links' names it made, or one record.
+ */
 export type StoreChange =
-  | { readonly kind: 'link', readonly name: string, readonly path: string, readonly target: string | null, readonly hard?: string, readonly soft?: boolean }
+  | { readonly kind: 'links', readonly gen: string, readonly seq: number, readonly hard: boolean, readonly at: number, readonly names: readonly string[] }
   | { readonly kind: 'record', readonly path: string, readonly record: FileRecord | null }
 
 type Message =

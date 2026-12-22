@@ -6,6 +6,7 @@
 import { getOrivon } from '../orivon-global.js'
 import { codedError } from '../node-errors.js'
 import { inspectedString, invalidArgType, invalidProperty, outOfRangeError } from '../arg-errors.js'
+import { namedFs, namedSyncFs } from '../fs/named-fs.js'
 import { toConfinedPath } from '../fs/paths.js'
 import { isRootPath } from '../fs/root.js'
 import { syncFsForFiles, trySyncFs } from '../fs/sync-orivon.js'
@@ -84,7 +85,7 @@ export class WASI {
     const stderr = descriptorOption(given, 'stderr', 2)
 
     this.#synchronous = trySyncFs() !== undefined
-    const syncFs = this.#synchronous ? syncFsForFiles('wasi.WASI') as unknown as SyncWasiFs : undefined
+    const syncFs = this.#synchronous ? namedSyncFs(syncFsForFiles('wasi.WASI')) as SyncWasiFs : undefined
     const mounts: Record<string, string> = {}
     for (const [guest, host] of Object.entries(preopens ?? {})) {
       const path = toConfinedPath(String(host), 'uvwasi_init')
@@ -102,7 +103,7 @@ export class WASI {
     this.#host = createWasiHost({
       // Node's fd_readdir lists neither `.` nor `..`; a host without this option lists both and ignores it.
       listsItself: false,
-      fs: getOrivon().fs,
+      fs: namedFs(getOrivon().fs),
       args: (args ?? []).map(String),
       env: environment,
       preopens: mounts,
