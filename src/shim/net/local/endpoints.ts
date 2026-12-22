@@ -7,6 +7,7 @@ import type { TcpServer, TcpSocket } from '../../../contracts/handles.js'
 import { createSocketEntry, removeSocketEntry } from '../../fs/socket-entries.js'
 import { getOrivon } from '../../orivon-global.js'
 import { systemError } from '../../node-errors.js'
+import { kHandleRef, ownLiveness, trackHandle } from '../handle-ref.js'
 import { connectTo, register } from './bus.js'
 import { localPath, tooLong, type LocalPath } from './paths.js'
 
@@ -50,7 +51,9 @@ export async function listenLocal (path: string): Promise<TcpServer> {
     }
   }
   let closed: Promise<void> | undefined
-  return {
+  const reference = trackHandle(ownLiveness())
+  const server: TcpServer & { [kHandleRef]: (held: boolean) => void } = {
+    [kHandleRef]: reference.set,
     id: `local:${where.key}`,
     closed: new Promise<void>(() => {}),
     connections: registration.connections,
@@ -63,10 +66,12 @@ export async function listenLocal (path: string): Promise<TcpServer> {
         await registration.close()
         await gone
         if (removing.get(where.key) === gone) removing.delete(where.key)
+        reference.release()
       })()
       await closed
     }
   }
+  return server
 }
 
 async function removeEntry (where: LocalPath): Promise<void> {

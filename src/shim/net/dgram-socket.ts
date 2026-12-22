@@ -39,6 +39,7 @@ import { listenSpec } from './server-handle.js'
 import { portReleased, releasingPort } from '../port-releases.js'
 import type { BindScope } from '../../contracts/index.js'
 import { fromEventLoop } from '../uncaught.js'
+import { holdHandle } from './handle-ref.js'
 // One of the eight approved core-polyfill packages (module-map.ts) --
 // imported directly rather than relying on a global `Buffer`. bencode
 // (underneath bittorrent-dht) calls Buffer.isBuffer() on what a 'message'
@@ -150,6 +151,7 @@ export class Socket extends EventEmitter {
   private bindPort = 0
   private writer: WritableStreamDefaultWriter<{ data: Uint8Array, address: string, port: number, family: 'IPv4' | 'IPv6' }> | null = null
   private closing = false
+  private refed = true
 
   constructor (bindFn: UdpBindFn, lookupFn: UdpLookupFn = defaultLookup) {
     super()
@@ -219,6 +221,7 @@ export class Socket extends EventEmitter {
       if (handle === null || this.closing) return
       this.handle = handle
       handles.set(this, handle)
+      if (!this.refed) holdHandle(handle, false)
       this.writer = handle.writable.getWriter()
       this._pumpMessages(handle)
       fromEventLoop(() => { this.emit('listening') })
@@ -308,9 +311,15 @@ export class Socket extends EventEmitter {
   // proxy would make a defensive `typeof socket.setBroadcast === 'function'`
   // check itself throw.
 
-  /** Real Node's own event-loop keep-alive controls -- no meaning here, so both are no-ops that return `this`, matching real Node's contract and keeping a defensive caller harmless. */
-  ref (): this { return this }
-  unref (): this { return this }
+  /** Whether the socket keeps a forked child or a thread running (handle-ref.ts), asked before or after it binds. */
+  ref (): this { return this.holds(true) }
+  unref (): this { return this.holds(false) }
+
+  private holds (held: boolean): this {
+    this.refed = held
+    if (this.handle !== null) holdHandle(this.handle, held)
+    return this
+  }
 
   // The options (dgram-options.ts): those that only tune delivery do nothing and answer as Node does, the
   // memberships of a multicast group refuse as a call the caller has no right to make.

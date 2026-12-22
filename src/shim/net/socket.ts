@@ -31,6 +31,7 @@ import { connectPort, normalizeConnectArgs, type ConnectTarget } from './args.js
 import { ConnectAbandoned, ConnectFailure, dialResolved, planConnect, type ConnectContext, type LookupPlan } from './connect-lookup.js'
 import { frameHere, fromEventLoop } from '../uncaught.js'
 import { connectLocal } from './local/endpoints.js'
+import { holdHandle } from './handle-ref.js'
 
 export type NetDialFn = (opts: ConnectOptions) => Promise<TcpSocket>
 
@@ -89,6 +90,7 @@ export class Socket extends Duplex {
   private resetOnDestroy = false
   /** Connected by a local path: no address at either end, and no reset. */
   private isLocal = false
+  private refed = true
   private pendingNoDelay: boolean | undefined
   private pendingKeepAlive: { enable: boolean, initialDelay: number } | undefined
 
@@ -291,6 +293,7 @@ export class Socket extends Duplex {
     // A reset or revocation rejects `closed` as well as the streams; the
     // streams are what report it, so this copy must not go unhandled.
     handle.closed.catch(() => {})
+    if (!this.refed) holdHandle(handle, false)
     if (this.pendingNoDelay !== undefined) this.setNoDelay(this.pendingNoDelay)
     if (this.pendingKeepAlive !== undefined) this.setKeepAlive(this.pendingKeepAlive.enable, this.pendingKeepAlive.initialDelay)
     // Node starts reading a connected socket whether or not anything consumes it, so a peer that ends one with
@@ -425,6 +428,8 @@ export class Socket extends Duplex {
       this.idleTimer = undefined
       this.emit('timeout')
     }, msecs)
+    // As Node's, the idle timer holds nothing: the socket does.
+    ;(this.idleTimer as { unref?: () => void }).unref?.()
   }
 
   private clearIdleTimer (): void {
@@ -445,9 +450,15 @@ export class Socket extends Duplex {
     return this
   }
 
-  /** Real Node's event-loop keep-alive controls: no libuv handle exists here, so both are no-ops returning `this`, exactly Node's contract. */
-  ref (): this { return this }
-  unref (): this { return this }
+  /** Whether the socket keeps a forked child or a thread running (handle-ref.ts), asked before or after it connects. */
+  ref (): this { return this.holds(true) }
+  unref (): this { return this.holds(false) }
+
+  private holds (held: boolean): this {
+    this.refed = held
+    if (this.handle !== null) holdHandle(this.handle, held)
+    return this
+  }
 
   /** Sends an RST instead of a FIN, once connected. */
   resetAndDestroy (): this {
