@@ -1,0 +1,240 @@
+// What a page gets from its window's session: a partition's storage and the tab's plain names, `document.cookie` over
+// the session's store, `will-download` for its download links, and the permission handlers.
+
+import { describe, expect, it } from 'vitest'
+import { createSession } from '../session.js'
+import { createSessionPages, type SessionContents } from '../session-pages.js'
+import { fakeDatabases, fakeStorage } from './support/fake-storage.js'
+
+const HREF = 'https://app.example/index.html'
+
+/** A page's realm, as much of it as the session's parts touch; `cookie` is the browser's own store. */
+function fakePage (storage: Storage, cookie = '') {
+  const jar = new Map(cookie === '' ? [] : cookie.split('; ').map((pair) => [pair.split('=')[0]!, pair]))
+  class Document {
+    baseURI = HREF
+    get cookie (): string { return [...jar.values()].join('; ') }
+    set cookie (line: string) {
+      const [pair = '', ...attributes] = line.split(';')
+      const name = pair.split('=')[0]!
+      if (attributes.some((attribute) => attribute.includes('1970'))) jar.delete(name)
+      else jar.set(name, pair)
+    }
+  }
+  const listeners: Array<(event: object) => void> = []
+  class Anchor extends EventTarget {
+    isConnected = false
+    href = ''
+    attributes: Record<string, string> = {}
+    hasAttribute (name: string): boolean { return name in this.attributes }
+    getAttribute (name: string): string | null { return this.attributes[name] ?? null }
+    click (): void { this.dispatchEvent(Object.assign(new Event('click', { cancelable: true }), { button: 0 })) }
+  }
+  const realm: Record<string, any> = {
+    localStorage: storage,
+    sessionStorage: fakeStorage(),
+    indexedDB: fakeDatabases(),
+    location: new URL(HREF),
+    document: new Document(),
+    navigator: {},
+    HTMLAnchorElement: Anchor,
+    fetch: async () => new Response('file', { headers: { 'content-type': 'text/plain' } }),
+    addEventListener: (type: string, run: (event: object) => void) => { if (type === 'click') listeners.push(run) }
+  }
+  return { realm, listeners, Anchor, native: () => [...jar.values()].join('; ') }
+}
+
+function setUp (files = new Map<string, string>()) {
+  const tab = fakePage(fakeStorage({ saved: 'before' }), 'old=1')
+  const written: string[] = []
+  const pages = createSessionPages({
+    tab: () => ({ realm: tab.realm, contents: tabContents }),
+    defaultSession: () => session.defaultSession,
+    fs: () => undefined,
+    downloads: () => '/orivon/app/Downloads',
+    report: (error) => { throw error },
+    token: () => 'run'
+  })
+  const session = createSession({
+    userAgent: () => '',
+    fetchOf: () => async () => new Response(''),
+    protocol: () => ({}),
+    pages: () => pages,
+    ownOrigin: () => 'https://app.example',
+    storage: (folder) => ({ load: async () => files.get(folder), save: async (text) => { written.push(folder); files.set(folder, text) } })
+  })
+  const contents = (id: number, partition?: string): SessionContents =>
+    ({ id, session: partition === undefined ? session.defaultSession : session.fromPartition(partition) })
+  const tabContents = contents(1)
+  return { session, pages, tab, contents, tabContents, written }
+}
+
+const settle = async (): Promise<void> => { await new Promise((resolve) => { setTimeout(resolve, 5) }) }
+
+describe('a page\'s storage, by its window\'s session', () => {
+  it('the tab keeps the plain names, whichever partition it is, so what was written before is still read', () => {
+    const { session, pages, tab } = setUp()
+    pages.add(tab.realm, { id: 1, session: session.defaultSession })
+    expect(tab.realm.localStorage.getItem('saved')).toBe('before')
+
+    const other = setUp()
+    Object.assign(other.tabContents, { session: other.session.fromPartition('persist:main') })
+    other.pages.add(other.tab.realm, other.tabContents)
+    expect(other.tab.realm.localStorage.getItem('saved')).toBe('before')
+  })
+
+  it('a window in another partition has its own, which clearStorageData of that session empties and no other', async () => {
+    const { session, pages, tab, contents, tabContents } = setUp()
+    pages.add(tab.realm, tabContents)
+    const origin = tab.realm.localStorage as Storage
+    const second = fakePage(origin)
+    pages.add(second.realm, contents(2, 'persist:work'))
+    expect(second.realm.localStorage.getItem('saved')).toBeNull()
+    second.realm.localStorage.setItem('saved', 'work')
+    expect([origin.getItem('saved'), second.realm.localStorage.getItem('saved')]).toEqual(['before', 'work'])
+    await session.fromPartition('persist:work').clearStorageData()
+    expect([origin.getItem('saved'), second.realm.localStorage.getItem('saved')]).toEqual(['before', null])
+    second.realm.localStorage.setItem('saved', 'again')
+    await session.defaultSession.clearStorageData()
+    expect([origin.getItem('saved'), second.realm.localStorage.getItem('saved'), tab.native()]).toEqual([null, 'again', ''])
+  })
+
+  it('clearData names what it clears, and an origin that is not the site\'s names no storage', async () => {
+    const { session, pages, tab, tabContents } = setUp()
+    pages.add(tab.realm, tabContents)
+    await session.defaultSession.clearData({ dataTypes: ['cookies', 'cache'] })
+    await session.defaultSession.clearData({ origins: ['https://elsewhere.example'] })
+    expect(tab.realm.localStorage.getItem('saved')).toBe('before')
+    await session.defaultSession.clearData({ origins: ['https://app.example'], dataTypes: ['localStorage'] })
+    expect(tab.realm.localStorage.getItem('saved')).toBeNull()
+  })
+})
+
+describe('document.cookie', () => {
+  it('reads the browser\'s cookies and the store\'s, httpOnly hidden, and a write is kept in both', async () => {
+    const { session, pages, tab, tabContents } = setUp()
+    pages.add(tab.realm, tabContents)
+    await session.defaultSession.cookies.set({ url: HREF, name: 'main', value: '2' })
+    await session.defaultSession.cookies.set({ url: HREF, name: 'secret', value: '3', httpOnly: true })
+    expect(tab.realm.document.cookie).toBe('old=1; main=2')
+    tab.realm.document.cookie = 'page=4'
+    tab.realm.document.cookie = 'secret=taken'
+    expect(tab.realm.document.cookie).toContain('page=4')
+    await expect(session.defaultSession.cookies.get({ url: HREF, name: 'page' })).resolves.toMatchObject([{ value: '4' }])
+    await expect(session.defaultSession.cookies.get({ url: HREF, name: 'secret' })).resolves.toMatchObject([{ value: '3', httpOnly: true }])
+  })
+
+  it('a cookie the app takes out of the store is taken out of the browser too', async () => {
+    const { session, pages, tab, tabContents } = setUp()
+    pages.add(tab.realm, tabContents)
+    tab.realm.document.cookie = 'token=1'
+    await session.defaultSession.cookies.remove(HREF, 'token')
+    expect([tab.native(), tab.realm.document.cookie]).toEqual(['old=1', 'old=1'])
+  })
+
+  it('another partition reads and writes its own store alone, kept for the next run where it is persistent', async () => {
+    const files = new Map<string, string>()
+    const first = setUp(files)
+    first.pages.add(first.tab.realm, first.tabContents)
+    const page = fakePage(fakeStorage(), 'old=1')
+    first.pages.add(page.realm, first.contents(2, 'persist:work'))
+    expect(page.realm.document.cookie).toBe('')
+    page.realm.document.cookie = 'mine=1; max-age=3600'
+    expect([page.realm.document.cookie, page.native()]).toEqual(['mine=1', 'old=1'])
+    await settle()
+    const next = createSession({ userAgent: () => '', fetchOf: () => async () => new Response(''), protocol: () => ({}), storage: (folder) => ({ load: async () => files.get(folder), save: async () => {} }) })
+    await expect(next.fromPartition('persist:work').cookies.get({})).resolves.toMatchObject([{ name: 'mine' }])
+  })
+})
+
+describe('will-download', () => {
+  const link = (page: ReturnType<typeof fakePage>, name: string) => Object.assign(new page.Anchor(), { href: 'https://app.example/files/a.txt', attributes: { download: name } })
+
+  it('with no listener leaves a download link to the browser', () => {
+    const { pages, tab, tabContents } = setUp()
+    pages.add(tab.realm, tabContents)
+    let prevented = false
+    const anchor = link(tab, 'a.txt')
+    anchor.addEventListener('click', (event) => { queueMicrotask(() => { prevented = event.defaultPrevented }) })
+    anchor.click()
+    expect(prevented).toBe(false)
+  })
+
+  it('fires with the item and the page\'s webContents for a link clicked outside the document, and reads it to done', async () => {
+    const { session, pages, tab, tabContents } = setUp()
+    pages.add(tab.realm, tabContents)
+    const seen: unknown[] = []
+    const done = new Promise<void>((resolve) => {
+      session.defaultSession.on('will-download', (_event, item: any, contents) => {
+        seen.push(item.getFilename(), item.getMimeType(), item.getURL(), contents === tabContents)
+        item.on('updated', (_e: unknown, state: string) => { seen.push(state, item.getReceivedBytes()) })
+        item.once('done', (_e: unknown, state: string) => { seen.push(state, item.getState()); resolve() })
+      })
+    })
+    // Handing the finished file to the browser needs a document that makes links.
+    const handed: string[] = []
+    Object.assign(tab.realm.document, { createElement: () => Object.assign(new tab.Anchor(), { click () { handed.push((this as any).download) } }) })
+    link(tab, 'named.txt').click()
+    await done
+    expect(seen).toEqual(['named.txt', 'text/plain', 'https://app.example/files/a.txt', true, 'progressing', 4, 'completed', 'completed'])
+    expect(handed).toEqual(['named.txt'])
+  })
+
+  it('preventDefault stops it, and downloadURL of a session asks the same listeners', async () => {
+    const { session, pages, tab, tabContents } = setUp()
+    pages.add(tab.realm, tabContents)
+    const asked: string[] = []
+    session.defaultSession.on('will-download', (event: any, item: any) => {
+      asked.push(item.getFilename())
+      item.once('done', () => { asked.push('done') })
+      event.preventDefault()
+    })
+    session.defaultSession.downloadURL('data:text/plain,hi')
+    await settle()
+    expect(asked).toEqual(['download.txt', 'done'])
+  })
+})
+
+describe('permission handlers', () => {
+  it('a handler that says no refuses before the browser is asked; one that says yes goes on to it', async () => {
+    const { session, pages, tab, tabContents } = setUp()
+    const asked: string[] = []
+    Object.assign(tab.realm, {
+      navigator: { mediaDevices: { getUserMedia: async () => 'stream' }, permissions: { query: async () => ({ state: 'prompt' }) } },
+      Notification: { requestPermission: async () => 'granted' }
+    })
+    pages.add(tab.realm, tabContents)
+    session.defaultSession.setPermissionRequestHandler((contents: unknown, permission: string, callback: (yes: boolean) => void) => {
+      asked.push(`${permission} ${String(contents === tabContents)}`)
+      callback(permission === 'media')
+    })
+    session.defaultSession.setPermissionCheckHandler((_contents: unknown, permission: string) => permission !== 'geolocation')
+    await expect(tab.realm.navigator.mediaDevices.getUserMedia({ audio: true })).resolves.toBe('stream')
+    await expect(tab.realm.Notification.requestPermission()).resolves.toBe('denied')
+    await expect(tab.realm.navigator.permissions.query({ name: 'geolocation' })).resolves.toMatchObject({ state: 'denied' })
+    await expect(tab.realm.navigator.permissions.query({ name: 'camera' })).resolves.toMatchObject({ state: 'prompt' })
+    expect(asked).toEqual(['media true', 'notifications true'])
+    session.defaultSession.setPermissionRequestHandler(null)
+    await expect(tab.realm.Notification.requestPermission()).resolves.toBe('granted')
+  })
+})
+
+describe('setProxy and the caches', () => {
+  it('direct and system resolve, a proxy rejects, and each clear of a cache resolves', async () => {
+    const { session } = setUp()
+    const own = session.defaultSession
+    await expect(Promise.all([own.setProxy(), own.setProxy({}), own.setProxy({ mode: 'direct' }), own.setProxy({ mode: 'system' }), own.setProxy({ proxyRules: 'direct://' }),
+      own.clearCache(), own.clearAuthCache(), own.clearHostResolverCache(), own.clearCodeCaches(), own.forceReloadProxyConfig()])).resolves.toHaveLength(10)
+    for (const config of [{ proxyRules: 'http://127.0.0.1:8080' }, { pacScript: 'http://a/p.pac' }, { mode: 'auto_detect' }]) {
+      await expect(own.setProxy(config)).rejects.toThrow('session.setProxy')
+    }
+  })
+
+  it('fromPath answers one persistent session for a folder and refuses what Electron refuses', () => {
+    const { session } = setUp()
+    const made = session.fromPath('/data/one/')
+    expect([session.fromPath('/data//x/../one'), made === session.defaultSession, made.isPersistent(), made.getStoragePath()]).toEqual([made, false, true, '/data/one'])
+    expect(() => session.fromPath('')).toThrow('empty path')
+    expect(() => session.fromPath('data')).toThrow('absolute path')
+  })
+})

@@ -128,5 +128,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'is, in the page or in a frame of its own origin. `copy` and `cut` need no click.', 'runs the document command'),
   ...each('webContents')('partial', 'paste pasteAndMatchStyle', 'The browser refuses a page the paste command, so the clipboard\'s text is read ' +
     'and typed in, which works only where the browser lets the site read the clipboard; else nothing is pasted and the console says so.',
-    'pastes only where the site may read the clipboard')
+    'pastes only where the site may read the clipboard'),
+  ...each('webContents')('different', 'downloadURL', 'A download in the window\'s session, as `session.downloadURL` makes one: its `will-download` ' +
+    'fires, and unless prevented the file is saved where its listener says, or handed to the browser.', 'through the session\'s will-download')
 ]

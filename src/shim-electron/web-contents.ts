@@ -178,6 +178,9 @@ function watchOpens (state: State): void {
   })
 }
 
+/** A session's member for a download one of its pages asks for (`session.ts`). */
+const DOWNLOAD_FOR = Symbol.for('orivon.electron.sessionDownloadFor')
+
 export class WebContents extends EventEmitter implements WebContentsLike {
   /** 1 for the tab's, counting up. */
   readonly id: number
@@ -314,6 +317,13 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     const { env, load, destroyed } = this[STATE]
     if (destroyed) return Promise.reject(destroyedError('webContents.loadFile'))
     return load.load(fileAddress(env.app.app.getAppPath(), String(path), (options ?? {}) as LoadFileOptions))
+  }
+
+  /** A download of `url` in the window's session, as a click on a download link of the page makes one. */
+  downloadURL (url: string, options?: { readonly headers?: Record<string, string> }): void {
+    if (this[STATE].destroyed) throw destroyedError('webContents.downloadURL')
+    const session = this.session as { [DOWNLOAD_FOR]?: (url: string, contents: WebContents, options?: object) => void }
+    session[DOWNLOAD_FOR]?.(String(url), this, options)
   }
 
   /** `true` from the call of `loadURL` until `did-stop-loading`. */

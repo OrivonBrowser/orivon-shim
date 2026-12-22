@@ -41,6 +41,8 @@ import { createSafeStorage, type SafeStorageNode } from './safe-storage.js'
 import { createScreen, type ScreenRealm } from './screen.js'
 import type { CreateWindowModel, ModuleFactory, RealmGlobal, RuntimeApi, RuntimeEnv, RuntimeFactories } from './seams.js'
 import { appUserAgent, createSession, sessionConnections, type ElectronSession } from './session.js'
+import { createSessionPages, type SessionPages } from './session-pages.js'
+import type { DownloadFs } from './download-item.js'
 import { cookieAccess } from './session-cookies.js'
 import { createShell, type ShellDeps, type TrashFs } from './shell.js'
 import { Tray } from './tray.js'
@@ -278,6 +280,9 @@ function sessionNetwork (global: RealmGlobal, electron: RuntimeEnv['electron'], 
   }
 }
 
+/** What each runtime's pages do for the app's sessions. */
+const sessionPages = new WeakMap<object, SessionPages>()
+
 /**
  * The window model, given what the page of a window an app opens with `webSecurity: false` gets, and the page of a view
  * with no boot: a `fetch` that sends a request to another origin through the shim's client, in the session of the
@@ -297,9 +302,19 @@ const windowModel: CreateWindowModel = (env) => {
     }
   })
   pageRequests.set(env.global, pages)
+  const of = createSessionPages({
+    tab: () => ({ realm: env.global, contents: model.tab }),
+    defaultSession: () => defaultSession(env.electron),
+    fs: () => runtimeFs(env.global) as unknown as DownloadFs | undefined,
+    downloads: () => (env.electron().app as { getPath: (name: string) => string }).getPath('downloads'),
+    report: env.report
+  })
+  sessionPages.set(env.global, of)
   const model = createWindowModel(env, {
-    pageRealm: (realm, contents) => { pages.add(realm, contents) },
+    pageRealm: (realm, contents) => { pages.add(realm, contents); of.add(realm, contents) },
     openToOtherOrigins: (realm, contents, page) => {
+      // A view's written page joins here and nowhere else.
+      if (page !== undefined) of.add(realm, contents)
       const sent = network(contents)
       openToOtherOrigins(realm, {
         node: sent.node,
@@ -332,7 +347,13 @@ const sessionModule: ModuleFactory = ({ global, electron, report }) => {
       listening: () => { pageRequests.get(global)?.arm() },
       dns: () => runtimeModule<Lookup>(global, 'dns'),
       protocol: () => electron().protocol,
-      storage: (folder) => createCookieStorage({ fs: () => runtimeFs(global), folder: () => folder === '' ? sessionData() : `${sessionData()}/${folder}` }),
+      storage: (folder) => createCookieStorage({
+        fs: () => runtimeFs(global),
+        folder: () => folder === '' ? sessionData() : folder.startsWith('/') ? folder : `${sessionData()}/${folder}`
+      }),
+      sessionData,
+      pages: () => sessionPages.get(global),
+      ownOrigin: () => global.location?.origin,
       report,
       warn: (message) => { warn(message) },
       bytes: (data) => asBuffer(global, data)

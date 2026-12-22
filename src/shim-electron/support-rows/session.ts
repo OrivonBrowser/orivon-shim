@@ -15,12 +15,17 @@ export const ABOUT = 'The app\'s sessions, each with its own cookies and hooks'
 
 /** The rows of its members. */
 export const MEMBERS: readonly SupportRow[] = [
-  ...of('session')('partial', 'defaultSession fromPartition', 'Each partition is a session of its own, as in Electron, with its own cookie store, ' +
-    '`webRequest` hooks, user agent, `clearStorageData` and `fetch`: the same name answers the same session, and `\'\'` answers `defaultSession`. ' +
-    'A `persist:` partition keeps its cookies with an expiry in the app\'s private files, back at the next start, and any other keeps them for the ' +
-    'run. What a page keeps in the browser (`localStorage`, `indexedDB`, `caches`) is the site\'s one storage, whatever the session of its window, ' +
-    'and the `cache` option is not read.', 'own cookies, hooks, user agent; page storage is shared'),
-  ...of('session')('different', 'fromPath', 'Answers `defaultSession` whatever path it is given.', 'answers defaultSession'),
+  ...of('session')('different', 'defaultSession fromPartition', 'Each partition is a session of its own, as in Electron: its own cookie store, ' +
+    '`webRequest` hooks, user agent, `fetch`, permission handlers and downloads, and in a window in it its own `localStorage`, `sessionStorage`, ' +
+    '`indexedDB` and `caches`, under a prefix on every name; the same name answers the same session, and `\'\'` answers `defaultSession`. The ' +
+    'session of the first window, which is the tab, keeps the plain names, and `defaultSession` shares them where the tab is in another session. A ' +
+    '`persist:` partition is back at the next start and any other starts empty. Cookies the site itself sets, service workers, files in the ' +
+    'origin private file system and a `<webview>` of another site are not split by session; the tab\'s own `indexedDB.databases()` and ' +
+    '`localStorage` listings show the other partitions\' prefixed names, and its `localStorage.clear()` takes their keys. The `cache` option is not read.',
+    'own cookies, hooks and page storage'),
+  ...of('session')('different', 'fromPath', 'Answers the persistent session of the folder the absolute path names, the same one for the same ' +
+    'folder, with its own cookies, hooks and page storage; an empty or relative path throws as in Electron. The folder is in the app\'s private ' +
+    'files and holds the cookies; the page storage is kept under a prefix, as a partition\'s is.', 'a session of its own for each path'),
   ...each('session')('different', 'getUserAgent setUserAgent', '`getUserAgent` answers the page\'s user agent until `setUserAgent` is given another, ' +
     'then that one; each session keeps its own. A request the shim sends in the session (its `fetch` to another origin, the page of a window in ' +
     'it without web security) carries the one `setUserAgent` was given; before it, and on every other request, the browser\'s own leaves. A view\'s ' +
@@ -30,38 +35,47 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('session')('different', 'fetch', 'Main\'s network in the session, as `net.fetch` is in the default session (see `net.fetch`).',
     'main\'s network in this session; see net.fetch'),
   ...each('session')('different', 'resolveHost', 'As `net.resolveHost`.', 'the browser\'s resolver'),
-  ...each('session')('different', 'protocol cookies webRequest', '`protocol` is the `protocol` module, whatever the session. `cookies` is a store ' +
-    'of the session\'s own and `webRequest` the app\'s hooks on its requests: their rows say what each member does.',
-    'see the member'),
-  ...each('session')('partial', LISTEN, 'A listener is kept and never called: `will-download` and the session\'s other events do not fire in a tab.',
-    'kept and never called', { events: [] }),
-  ...each('session')('rejects', 'setProxy', 'Rejects with an error that names it: the route is Orivon\'s own setting. It never does nothing, so that ' +
-    'nobody believes a proxy is in use when it is not.', 'the route is Orivon\'s own setting'),
-  ...each('session')('partial', 'cookies.get cookies.set cookies.remove cookies.flushStore', 'A store of the session\'s own, never the person\'s ' +
+  ...each('session')('different', 'protocol webRequest', '`protocol` is the `protocol` module, whatever the session. `webRequest` is the app\'s ' +
+    'hooks on its requests: their rows say what each member does.', 'see the member'),
+  ...each('session')('different', 'cookies', 'A store of the session\'s own: its rows say what each member does.', 'see the member'),
+  ...each('session')('different', LISTEN, '`will-download` is the one event of a session that can arise in a tab, and it does: for a click on a ' +
+    'download link of a page in the session (in a document or not), and for `downloadURL` of the session or of a `webContents`, while the session ' +
+    'has a listener; with none, the browser keeps its own download. The `DownloadItem` has Electron\'s members and `updated` and `done`; ' +
+    '`preventDefault` stops it. A save path is written with `fs` under a `.crdownload` name; with none, or one in `getPath(\'downloads\')`, the ' +
+    'finished file is handed to the browser. A navigation the server answers as an attachment is the browser\'s, with no event.',
+    'will-download for download links and downloadURL', { events: ['will-download'] }),
+  ...each('session')('different', 'downloadURL setDownloadPath getDownloadPath', 'As the `will-download` row says; `setDownloadPath` names the ' +
+    'folder a download with no save path is written to.', 'through will-download'),
+  ...each('session')('partial', 'setProxy forceReloadProxyConfig', '`direct`, `system` and an empty configuration resolve and change nothing: the ' +
+    'route is the one Orivon takes, a proxy or a tunnel the person chose included. A proxy, a PAC script or `auto_detect` rejects with an error ' +
+    'that names it, so that nobody believes a proxy is in use when it is not.', 'direct and system resolve; a proxy rejects'),
+  ...each('session')('different', 'cookies.get cookies.set cookies.remove cookies.flushStore', 'A store of the session\'s own, never the person\'s ' +
     'browser cookies: in the default session and a `persist:` partition a cookie with an expiry is kept in the app\'s private files and is back at ' +
-    'the next start, one without lasts until the page closes, and in another partition every cookie lasts the run; `changed` fires. What differs ' +
-    'is who sends them: the session\'s `fetch` (`net.fetch` for the default session) and the page of a window in it opened with ' +
-    '`webSecurity: false` (its `fetch` and `XMLHttpRequest`) carry the cookies that apply to an address of another origin, and keep the ' +
-    '`Set-Cookie` of their answers. A request to the site\'s own origin, the `fetch` of a page that keeps web security, images, frames and ' +
-    '`document.cookie` neither send them nor change the store. Without the app\'s private files, a cookie with an expiry lasts only until the page ' +
-    'closes.', 'its own store; the shim\'s requests send it'),
-  ...each('session')('partial', 'clearStorageData', 'Empties the session\'s own cookie store, the one `session.cookies` holds, where `storages` ' +
-    'lists `cookies` or is left out; with `origin`, only the cookies of that origin\'s host. Every other storage is left as it is: `localstorage`, ' +
-    '`indexdb`, `cachestorage`, `serviceworkers`, `filesystem`, `shadercache` and `websql` are the browser\'s storage of the site, which a page ' +
-    'clears itself with `localStorage`, `indexedDB`, `caches` and `navigator.serviceWorker`.', 'clears the session\'s cookies; other storages are left'),
-  ...each('session')('rejects', 'clearCache clearAuthCache clearHostResolverCache clearCodeCaches',
-    'Reject with an error that names the function: the browser owns the site\'s caches. A page clears its own storage with `caches`, ' +
-    '`localStorage` and `indexedDB`.',
-    'rejects: the browser owns the cache'),
-  ...each('session')('partial', 'closeAllConnections', 'Closes the connections the shim\'s client holds open in the session, those of its `fetch` and ' +
+    'the next start, one without lasts until the page closes, and in another partition every cookie lasts the run; `changed` fires. The app\'s own ' +
+    'pages read and write it through `document.cookie`, `httpOnly` cookies hidden, and every request the shim sends in the session (its `fetch` and ' +
+    'the page of a window in it without web security) carries it and keeps the `Set-Cookie` of the answers. In the tab\'s session the browser\'s ' +
+    'own cookies of the site are read beside it and written with it, and a cookie taken out of the store is taken out of them; a request to the ' +
+    'site\'s own origin, an image, a script and a frame are the browser\'s and carry only those. A page shown of another site keeps its own. ' +
+    'Without the app\'s private files, a cookie with an expiry lasts only until the page closes.', 'its own store; document.cookie and the shim\'s requests'),
+  ...each('session')('different', 'clearStorageData', 'Clears the session\'s cookies and the browser storage of its pages, by `storages`: ' +
+    '`cookies`, `localstorage`, `indexdb`, `cachestorage`, `serviceworkers` and `filesystem` (the last two the tab\'s), all of them with none ' +
+    'named; `shadercache`, `websql` and `quotas` name nothing here. With `origin`, the cookies of its host, and the storage only for the site\'s ' +
+    'own origin. Where the tab is in another session than the default one, clearing the default session leaves the storage it shares with the tab.',
+    'clears the session\'s cookies and storage'),
+  ...each('session')('different', 'clearData', 'Clears what `dataTypes` lists, or everything: `cookies`, `localStorage`, `indexedDB`, ' +
+    '`serviceWorkers` (with `caches`) and `fileSystems`, of the session\'s storage as `clearStorageData` does; the HTTP `cache` is the browser\'s. ' +
+    'With `origins`, the cookies of each origin\'s host and of the domains over it (Electron takes the whole registrable domain), and the storage ' +
+    'where the site\'s own origin is one; with `excludeOrigins`, every other. Both together throw, as in Electron.', 'clears the session\'s data'),
+  ...each('session')('different', 'clearCache clearAuthCache clearHostResolverCache clearCodeCaches', 'Resolve: the shim keeps no answer, name or ' +
+    'code of its own to drop, and the browser\'s caches of the site, which is the app itself, are not a page\'s to drop.', 'resolves; the browser owns its caches'),
+  ...each('session')('different', 'closeAllConnections', 'Closes the connections the shim\'s client holds open in the session, those of its `fetch` and ' +
     'of the pages in it whose requests that client sends, failing each request still in flight as aborted (`net::ERR_ABORTED`), and resolves once ' +
     'they are closed. A request the browser sends itself is no connection of the session\'s, and is left as it is.',
     'closes the shim\'s connections in this session'),
-  ...each('session')('partial', 'clearData', 'Clears what the session holds, its cookies, where `dataTypes` lists `cookies` or is left out: with ' +
-    '`origins`, those of each origin\'s host and of the domains over it (Electron takes the whole registrable domain), and with `excludeOrigins` ' +
-    'every other. `origins` and `excludeOrigins` together throw, as in Electron. Every other data type (`localStorage`, `indexedDB`, `cache`, ' +
-    '`serviceWorkers` and the rest) is the browser\'s storage of the site, which the session does not hold, and is left as it is.',
-    'clears the session\'s cookies; other storage is left'),
+  ...each('session')('different', 'setPermissionRequestHandler setPermissionCheckHandler', 'The app\'s handler is asked before the browser by the ' +
+    'pages of the session, for `getUserMedia` (`media`), `getDisplayMedia` (`display-capture`), notifications, geolocation, MIDI, full screen and ' +
+    '`permissions.query`: a no refuses with `NotAllowedError`, and a yes goes on to the browser, which asks the person as ever. The handler cannot ' +
+    'grant what the person did not.', 'can refuse; the person still grants'),
   ...each('session')('different', 'webRequest.onBeforeRequest', `${HOOKED} \`cancel\` fails the request as one the browser blocked, and \`redirectURL\` ` +
     'sends it to that http or https address instead, with its method and body.', 'other origins only; cancel, redirectURL apply'),
   ...each('session')('different', 'webRequest.onBeforeSendHeaders', `${HOOKED} The request leaves with the \`requestHeaders\` given back, the ` +
@@ -80,12 +94,14 @@ export const MEMBERS: readonly SupportRow[] = [
     'called for other origins only'),
   ...each('session')('different', 'webRequest.onErrorOccurred', `${HOOKED} \`error\` is Chromium's name for why: \`net::ERR_BLOCKED_BY_CLIENT\` ` +
     'for a request a hook cancelled, `net::ERR_ACCESS_DENIED` for a host the site was not granted.', 'called for other origins only'),
-  ...each('session')('inert', 'setPermissionRequestHandler setPermissionCheckHandler setDevicePermissionHandler setDisplayMediaRequestHandler ' +
-    'setBluetoothPairingHandler setCertificateVerifyProc setUSBProtectedClassesHandler',
+  ...each('session')('inert', 'setDevicePermissionHandler setDisplayMediaRequestHandler setBluetoothPairingHandler setCertificateVerifyProc ' +
+    'setUSBProtectedClassesHandler',
     'The handler is never called: permissions are the ones the person granted the site, and the browser checks certificates itself.', 'never called: ' +
     'the person grants permissions'),
-  ...each('session')('inert', 'setSpellCheckerLanguages setSpellCheckerEnabled setDownloadPath flushStorageData preconnect', 'Do nothing: spell ' +
-    'checking, downloads and storage are the browser\'s.', 'does nothing'),
+  ...each('session')('inert', 'setSpellCheckerLanguages setSpellCheckerEnabled flushStorageData preconnect', 'Do nothing: spell ' +
+    'checking and storage are the browser\'s.', 'does nothing'),
   ...each('session')('inert', 'getSpellCheckerLanguages', 'Answers an empty list.', 'always empty', { returns: [] }),
-  ...each('session')('works', 'isPersistent', '', '')
+  ...each('session')('works', 'isPersistent', '', ''),
+  ...each('session')('different', 'getStoragePath storagePath', 'The folder of the session in the app\'s private files, or `null` for one kept ' +
+    'in memory.', 'a folder of the private files')
 ]

@@ -1874,6 +1874,218 @@
         "notFoundImage": "error",
         "errorImage": "error"
       }
+    },
+    "session": {
+      "afterClear": {
+        "session": null,
+        "local": null
+      },
+      "blob": {
+        "events": [
+          "updated:progressing"
+        ],
+        "contents": "webContents",
+        "first": {
+          "state": "progressing",
+          "filename": "note.txt",
+          "mime": "text/plain",
+          "total": 5,
+          "received": 0,
+          "disposition": "",
+          "savePath": "",
+          "gesture": false,
+          "url": "blob:",
+          "chain": 1,
+          "paused": false,
+          "canResume": false,
+          "percent": 0
+        },
+        "done": "completed",
+        "last": {
+          "state": "completed",
+          "filename": "note.txt",
+          "mime": "text/plain",
+          "total": 5,
+          "received": 5,
+          "disposition": "",
+          "savePath": "one.txt",
+          "gesture": false,
+          "url": "blob:",
+          "chain": 1,
+          "paused": false,
+          "canResume": false,
+          "percent": 100
+        }
+      },
+      "fromContents": {
+        "events": [
+          "updated:progressing"
+        ],
+        "contents": "webContents",
+        "first": {
+          "state": "progressing",
+          "filename": "download.txt",
+          "mime": "text/plain",
+          "total": 0,
+          "received": 0,
+          "disposition": "",
+          "savePath": "",
+          "gesture": false,
+          "url": "data:",
+          "chain": 1,
+          "paused": false,
+          "canResume": false,
+          "percent": -1
+        },
+        "done": "completed",
+        "last": {
+          "state": "completed",
+          "filename": "download.txt",
+          "mime": "text/plain",
+          "total": 2,
+          "received": 2,
+          "disposition": "",
+          "savePath": "two.txt",
+          "gesture": false,
+          "url": "data:",
+          "chain": 1,
+          "paused": false,
+          "canResume": false,
+          "percent": 100
+        }
+      },
+      "fromSession": {
+        "events": [
+          "updated:progressing"
+        ],
+        "contents": "null",
+        "first": {
+          "state": "progressing",
+          "filename": "download.txt",
+          "mime": "text/plain",
+          "total": 0,
+          "received": 0,
+          "disposition": "",
+          "savePath": "",
+          "gesture": false,
+          "url": "data:",
+          "chain": 1,
+          "paused": false,
+          "canResume": false,
+          "percent": -1
+        },
+        "done": "completed",
+        "last": {
+          "state": "completed",
+          "filename": "download.txt",
+          "mime": "text/plain",
+          "total": 2,
+          "received": 2,
+          "disposition": "",
+          "savePath": "three.txt",
+          "gesture": false,
+          "url": "data:",
+          "chain": 1,
+          "paused": false,
+          "canResume": false,
+          "percent": 100
+        }
+      },
+      "prevented": {
+        "events": [],
+        "contents": "webContents",
+        "first": {
+          "state": "progressing",
+          "filename": "no.txt",
+          "mime": "text/plain",
+          "total": 5,
+          "received": 0,
+          "disposition": "",
+          "savePath": "",
+          "gesture": false,
+          "url": "blob:",
+          "chain": 1,
+          "paused": false,
+          "canResume": false,
+          "percent": 0
+        },
+        "done": "cancelled",
+        "last": {
+          "state": "cancelled",
+          "filename": "no.txt",
+          "mime": "text/plain",
+          "total": 5,
+          "received": 0,
+          "disposition": "",
+          "savePath": "four.txt",
+          "gesture": false,
+          "url": "blob:",
+          "chain": 1,
+          "paused": false,
+          "canResume": false,
+          "percent": 0
+        }
+      },
+      "cancelled": {
+        "events": [],
+        "contents": "webContents",
+        "first": {
+          "state": "progressing",
+          "filename": "c.txt",
+          "mime": "text/plain",
+          "total": 5,
+          "received": 0,
+          "disposition": "",
+          "savePath": "",
+          "gesture": false,
+          "url": "blob:",
+          "chain": 1,
+          "paused": false,
+          "canResume": false,
+          "percent": 0
+        },
+        "done": "cancelled",
+        "last": {
+          "state": "cancelled",
+          "filename": "c.txt",
+          "mime": "text/plain",
+          "total": 5,
+          "received": 0,
+          "disposition": "",
+          "savePath": "five.txt",
+          "gesture": false,
+          "url": "blob:",
+          "chain": 1,
+          "paused": false,
+          "canResume": false,
+          "percent": 0
+        }
+      },
+      "fromPath": {
+        "empty": {
+          "error": "An empty path was specified"
+        },
+        "relative": {
+          "error": "An absolute path was not provided"
+        },
+        "absolute": {
+          "persistent": true,
+          "storagePath": "path"
+        },
+        "same": false,
+        "memory": null
+      },
+      "setProxy": {
+        "empty": {
+          "value": "undefined"
+        },
+        "direct": {
+          "value": "undefined"
+        },
+        "system": {
+          "value": "undefined"
+        }
+      }
     }
   }
 }
