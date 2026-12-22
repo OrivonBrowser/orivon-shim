@@ -4,10 +4,10 @@
 // its channels and locks prefixed with its partition's name; a child is a thread the host makes. What the page logs is
 // printed, until a line that is `END`.
 
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { isMainThread, MessageChannel, parentPort, Worker, workerData } from 'node:worker_threads'
+import { isMainThread, MessageChannel, parentPort, threadId, Worker, workerData } from 'node:worker_threads'
 
 const ORIGIN = 'https://app.test'
 const self = fileURLToPath(import.meta.url)
@@ -24,7 +24,8 @@ if (isMainThread) {
 } else if (workerData.role === 'child') await child()
 else await realm()
 
-function divide (partition) {
+/** Makes this thread a realm of `partition`: its channels and locks, its address, and a `Worker` that is one more thread there. */
+function divide (partition, folder) {
   const Whole = globalThis.BroadcastChannel
   globalThis.BroadcastChannel = class BroadcastChannel extends Whole { constructor (name) { super(`${partition}:${name}`) } }
   const { locks } = globalThis.navigator
@@ -35,12 +36,38 @@ function divide (partition) {
   const events = new EventTarget()
   globalThis.addEventListener = events.addEventListener.bind(events)
   globalThis.removeEventListener = events.removeEventListener.bind(events)
+  let blobs = 0
+  globalThis.Blob = class { constructor (parts) { this.text = parts.join('') } }
+  globalThis.URL = class extends URL {
+    static createObjectURL (blob) {
+      const file = join(folder, `${partition}-${String(threadId)}-${String(blobs++)}.mjs`)
+      if (!existsSync(file)) writeFileSync(file, blob.text)
+      return file
+    }
+  }
+  globalThis.Worker = class {
+    onmessage = null
+    onerror = null
+    #thread
+    constructor (file) {
+      this.#thread = new Worker(self, { workerData: { role: 'child', partition, folder, file } })
+      this.#thread.on('message', (data) => { this.onmessage?.({ data }) })
+      this.#thread.on('error', (error) => { this.onerror?.({ message: String(error.stack), preventDefault () {} }) })
+    }
+
+    postMessage (message, transfer) {
+      const url = message.url === undefined ? {} : { url: pathToFileURL(join(folder, new URL(message.url).pathname)).href }
+      this.#thread.postMessage({ ...message, ...url }, transfer)
+    }
+
+    terminate () { void this.#thread.terminate() }
+  }
 }
 
 /** A child's Worker, or a thread's: the runtime's text in a thread of the same partition. */
 async function child () {
-  const { file, partition } = workerData
-  divide(partition)
+  const { file, partition, folder } = workerData
+  divide(partition, folder)
   const port = parentPort
   const quiet = () => {}
   globalThis.console = Object.fromEntries(Object.keys(console).map((name) => [name, quiet]))
@@ -57,34 +84,12 @@ async function child () {
 
 async function realm () {
   const { role, folder, port } = workerData
-  divide(role)
+  divide(role, folder)
   const { orivonOver } = await import(pathToFileURL(join(folder, 'orivon.mjs')).href)
   const orivon = await orivonOver(join(folder, 'files'))
-  let blobs = 0
-  globalThis.Blob = class { constructor (parts) { this.text = parts.join('') } }
-  globalThis.URL = class extends URL {
-    static createObjectURL (blob) {
-      const file = join(folder, `${role}-${String(blobs++)}.mjs`)
-      if (!existsSync(file)) writeFileSync(file, blob.text)
-      return file
-    }
-  }
-  globalThis.Worker = class {
-    onmessage = null
-    onerror = null
-    #thread
-    constructor (file) {
-      this.#thread = new Worker(self, { workerData: { role: 'child', partition: role, file } })
-      this.#thread.on('message', (data) => { this.onmessage?.({ data }) })
-      this.#thread.on('error', (error) => { this.onerror?.({ message: String(error.stack), preventDefault () {} }) })
-    }
-
-    postMessage (message, transfer) {
-      const url = message.url === undefined ? {} : { url: pathToFileURL(join(folder, new URL(message.url).pathname)).href }
-      this.#thread.postMessage({ ...message, ...url }, transfer)
-    }
-
-    terminate () { void this.#thread.terminate() }
+  globalThis.fetch = async (address) => {
+    const file = join(folder, new URL(address, ORIGIN).pathname)
+    return existsSync(file) ? new Response(readFileSync(file)) : new Response(null, { status: 404 })
   }
   const say = parentPort
   if (role === 'host') {

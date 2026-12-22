@@ -6,7 +6,7 @@
 import { originHub, type LinkMessage, type OriginLink } from '../origin-channel.js'
 import type { FromWorker, ToWorker, WorkerLike } from './protocol.js'
 
-export interface OriginMessage {
+export interface OriginCarried {
   readonly type: 'origin'
   /** `stay`: the IPC channel is closing and the page is not, so the `'disconnect'` that follows is no end of the link. */
   readonly said: LinkMessage | { readonly t: 'stay' }

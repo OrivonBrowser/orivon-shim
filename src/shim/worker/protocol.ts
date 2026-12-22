@@ -3,7 +3,7 @@
 // MessagePort that carries the Worker's orivon.* calls to the page
 // (orivon-server.ts, orivon-client.ts).
 
-import type { OriginMessage, OriginStart } from './origin-link.js'
+import type { OriginCarried, OriginStart } from './origin-link.js'
 import type { PageMail } from './page-wait.js'
 import type { PortMail } from './node-port.js'
 import type { RealmsKnown } from './realm-views.js'
@@ -143,7 +143,7 @@ export type ToWorker =
   | { readonly type: 'signal', readonly signal: number }
   | { readonly type: 'resize', readonly columns: number, readonly rows: number }
   | PipeMessage
-  | OriginMessage
+  | OriginCarried
 
 /** What an end of a pipe past stderr tells the other (../child-process/extra-pipe.ts). No `data` ends it. */
 export type PipeMessage =
@@ -183,7 +183,7 @@ export type FromWorker =
   | { readonly type: 'ipc', readonly message: unknown }
   | { readonly type: 'disconnect' }
   | PipeMessage
-  | OriginMessage
+  | OriginCarried
 
 /**
  * What `ChildProcess` (../child-process/child.ts) needs from whatever is
