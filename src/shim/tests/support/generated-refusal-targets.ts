@@ -77,7 +77,7 @@ export const REFUSAL_TARGETS: readonly RefusalTarget[] = [
     specifier: '_http_common',
     sourceModule: 'polyfills/legacy/http-common.js',
     generatedFile: 'polyfills/legacy/generated/http-common.ts',
-    classifyModule: 'polyfills/legacy/http-common.js',
+    classifyModule: 'polyfills/legacy/refusals.js',
     classifyImportName: 'otherHttpCommonMember',
     classifyExpr: 'otherHttpCommonMember'
   },
@@ -85,7 +85,7 @@ export const REFUSAL_TARGETS: readonly RefusalTarget[] = [
     specifier: '_http_server',
     sourceModule: 'polyfills/legacy/http-server.js',
     generatedFile: 'polyfills/legacy/generated/http-server.ts',
-    classifyModule: 'polyfills/legacy/http-server.js',
+    classifyModule: 'polyfills/legacy/refusals.js',
     classifyImportName: 'otherHttpServerMember',
     classifyExpr: 'otherHttpServerMember'
   },

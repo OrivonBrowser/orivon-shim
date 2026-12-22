@@ -28,12 +28,18 @@ output })`; a page has no terminal), and the inspector.
 
 ## What a page cannot do, and what is done instead
 
-Code runs in the page's realm through `vm`. Where `vm.createContext` refuses, `useGlobal` is true whatever was asked, so `_`,
-`_error`, `module`, `require` and the builtin modules become properties of the page's global object. A declaration made with
-`let`, `const` or `class` lasts as long as `vm.runInThisContext` makes it last, which, over an indirect eval, is one line. The
-inspector is absent, so a REPL has no preview of an input and a completion has no global lexical names, which is what Node does
-without one. The engine does not say where a syntax error is, so the line and caret Node prints above its message are left out. A
-stack names eval frames, not `REPL<n>`. The row of `start` and `REPLServer` in `support.json` says the same, as a build's user
-reads it.
+Code runs in the page's realm through `vm`. A context (`useGlobal` false, the default) is a scope in front of that realm,
+so declarations, `_`, `_error`, `console`, `.clear` and `context` behave as in Node, with these exceptions:
+
+- `global` inside a context is the context object, not the `globalThis` of the code, so `global === globalThis` is false.
+- With `useGlobal`, a second `let`, `const` or `class` of a name is not refused, and the first value stays.
+- In strict mode a `var` declaration prints the value it was given.
+- An error thrown by a timer, and an unhandled rejection, reach the page and are not printed by the REPL. A throw from a
+  tick, an immediate or an event handler is printed.
+
+The inspector is absent, so a REPL has no preview of an input and a completion has no global lexical names, which is what
+Node does without one. The engine does not say where a syntax error is, so the line and caret Node prints above its message
+are left out. A frame reads `Proxy.eval (REPL1:1:1)` where Node's reads `REPL1:1:1`. `support.json`'s row of `start` and
+`REPLServer` says the same, as a build's user reads it.
 
 `tests/` runs each scenario in Node's own `repl` and in this one beside it (`repl-support.ts`), over a `PassThrough` pair.
