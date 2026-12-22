@@ -63,7 +63,9 @@ describe('the Node modules the package has nothing for', () => {
     const prefixOnly = new Set(builtinModules.filter((name) => name.startsWith('node:')))
     const held = [...prefixOnly].filter((name) => inTable.has(name))
     expect([...table.missing.node].sort()).toEqual(builtinModules.filter((name) => !inTable.has(name)).sort())
-    expect(held).toEqual(['node:sqlite'])
+    // Of the builtins Node lists only with the prefix (`sea`, `sqlite`, `test`, `test/reporters`), the table holds any subset, `sqlite` among them.
+    expect(held.filter((name) => !['node:sea', 'node:sqlite', 'node:test', 'node:test/reporters'].includes(name))).toEqual([])
+    expect(held).toContain('node:sqlite')
   })
 })
 

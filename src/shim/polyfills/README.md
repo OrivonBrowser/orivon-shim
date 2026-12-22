@@ -574,6 +574,23 @@ not either; `partialDeepStrictEqual` reads it from the instance it was taken fro
 The tests (`tests/assert-expected-error.test.ts`, `assert-call-tracker.test.ts`, `assert-partial.test.ts`) run each call on
 Node's `assert` beside it, over every kind of thrown value against every kind of `expected` and message, so the errors they raise
 are held to Node's with this build's `AssertionError`.
+
+**The names Node gives to a module it already has are the same object.** [`assert-strict.ts`](assert-strict.ts) is
+`assert.strict` itself, [`path-win32.ts`](path-win32.ts) is `path.win32`, and [`sys.ts`](sys.ts) is `util`, each with
+its members as named exports, so `require('assert/strict') === require('assert').strict` holds as in Node. Node prints
+a deprecation warning when a file outside `node_modules` requires `sys` (DEP0025) or `punycode` (DEP0040); these modules
+are evaluated as an app loads, whoever asks, so they print nothing, and their rows in `support.json` say so.
+
+**`punycode`, `stream/consumers` and `node:sea` are Node's own code.** [`punycode.ts`](punycode.ts) is `lib/punycode.js`
+(punycode.js 2.1.0, with its MIT notice) with types added; [`stream-consumers.ts`](stream-consumers.ts) is
+`lib/stream/consumers.js` over the engine's `Blob` and a streaming `TextDecoder`, which headless Chromium answers as Node
+does for every case measured, and whose `buffer` is the shim's `Buffer`; [`sea.ts`](sea.ts) answers outside a single
+executable application, where `isSea()` is false and the four asset functions check their arguments and then throw
+`ERR_NOT_IN_SINGLE_EXECUTABLE_APPLICATION`. `sea` has no bare name: it is `node:sea` only. [`stream-web-classes.ts`](stream-web-classes.ts)
+holds the 17 classes of `stream/web` as the engine's own globals, so a stream built from the module is an instance of the
+global class; a class the engine lacks refuses by name when used. The modules called by their legacy names
+(`_http_*`, `_stream_*`, `_tls_*`) are in [`legacy/`](legacy/README.md).
+
 **`events`' statics are Node's, over the emitter of [`events-emitter.ts`](events-emitter.ts).** [`events.ts`](events.ts)
 assembles the module, which is `EventEmitter` itself: `on` ([`events-on.ts`](events-on.ts), the async iterator with its
 queue, watermarks, close events and `signal`), `addAbortListener` ([`events-abort.ts`](events-abort.ts)),
@@ -679,6 +696,23 @@ the one call that answers within the call is a synchronous `XMLHttpRequest`. A W
 `x-user-defined` text, since it refuses a binary response type to a synchronous request; a Worker asks for an
 `ArrayBuffer`. A URL the platform cannot read answers `undefined`, as Node does for a URL it does not know.
 
+**`domain` is Node's `lib/domain.js`, installed by the first `Domain`.** [`domain.ts`](domain.ts) is the module with its
+primordials written as the methods they call. Evaluating it does nothing, because the shared runtime evaluates every module as
+every app starts: the `async_hooks` hook that follows asynchronous work, the capture callback, the `EventEmitter.usingDomains`
+flag, the replacement of `EventEmitter.init` and `emit`, the `process.domain` accessor and the `newListener` handler on
+`process` all come when the first `Domain` is made, so an app that never makes one pays nothing. Implicit binding is that hook,
+so a domain follows an `AsyncResource`, a timer, an immediate, a tick and a microtask, and never a native promise's
+continuation, an `await` or an I/O callback. Node tells `after` only when a timer's, a tick's or an immediate's callback
+returns, so the domain is still entered when `process._fatalException` takes an error the callback threw; the page's hooks tell
+`after` as the callback unwinds, which would leave the domain first. The `after` that leaves a domain therefore keeps the stack
+it left and the capture callback, and the error, if one comes straight after, puts that stack back before the domain's handler
+runs; the next hook event or the end of the microtask drops it. Only a timer, an immediate, a tick and a microtask do that: an
+`AsyncResource` scope tells `after` from a `finally` in Node as well, so an error thrown inside one is not the domain's. A
+timer's callback that throws is the page's own uncaught error and never reaches `process._fatalException`, so no domain hears
+it; the page's `error` event, which `install` listens for, ends the domains such a throw left entered, as Node's
+`_errorHandler` does for every uncaught error. [`tests/domain.test.ts`](tests/domain.test.ts) runs each scenario in a page and in a Node beside it,
+[`tests/domain-page-error.test.ts`](tests/domain-page-error.test.ts) holds the page's `error` event to ending a domain, and
+[`tests/domain-inert.test.ts`](tests/domain-inert.test.ts) holds the evaluation to changing nothing.
 **A stream's chunks and the callbacks of its writes are Node 24.11.1's** ([`stream-chunks.ts`](stream-chunks.ts)):
 readable-stream 4 keeps Node 18's rules, so `Writable#write`, `end`, `Readable#push` and `unshift` are wrapped on the package's own
 classes (`Duplex` holds copies of `write` and `end`, which are wrapped too). A stream that is not in object mode takes a

@@ -240,7 +240,8 @@ describe('a utility process in a thread of its own', () => {
     const carried = [...readFileSync(join(ROOT, 'src/shim/bundler/shared-runtime.ts'), 'utf8').matchAll(/runtime\.define\('([^']+)'/g)].map((match) => match[1] as string)
     expect(carried.length).toBeGreaterThan(30)
     const child = (page as UtilityPage).utilityProcess.fork(`${APP}/server.js`)
-    child.postMessage({ builtins: [...carried, ...carried.map((name) => `node:${name}`), 'electron', 'electron/utility', 'no-such-module'] })
+    // A name carried with its prefix (`node:sea`, `node:` only in Node) has no other form: `node:node:sea` is no module.
+    child.postMessage({ builtins: [...carried, ...carried.filter((name) => !name.startsWith('node:')).map((name) => `node:${name}`), 'electron', 'electron/utility', 'no-such-module'] })
     expect(await once(child, 'message')).toEqual([['no-such-module']])
   }, 60_000)
 

@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { builtinModules } from 'node:module'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -112,12 +113,27 @@ describe('aliasPattern', () => {
 })
 
 describe('prefix-only rows', () => {
-  it('sqlite is the only one, and its alias entry carries the flag', () => {
-    expect(SHIM_MODULE_MAP.filter((entry) => entry.prefixOnly === true).map((entry) => entry.specifier)).toEqual(['sqlite'])
+  /** What Node 24 exposes only as `node:<name>`: the bare name is another npm package, or nothing. */
+  const NODE_ONLY = ['sea', 'sqlite', 'test', 'test/reporters']
+  const flagged = SHIM_MODULE_MAP.filter((entry) => entry.prefixOnly === true)
+
+  it('are each one of Node\'s node:-only builtins, and the alias entry of each carries the flag', () => {
+    expect(flagged.map((entry) => entry.specifier).filter((specifier) => !NODE_ONLY.includes(specifier))).toEqual([])
+    for (const entry of flagged) expect(buildAliasEntries().find((alias) => alias.specifier === entry.specifier)).toMatchObject({ specifier: entry.specifier, kind: 'local', prefixOnly: true })
+  })
+
+  it('include sqlite, whose alias entry is the file of its implementation', () => {
+    expect(flagged.map((entry) => entry.specifier)).toContain('sqlite')
     expect(buildAliasEntries().find((entry) => entry.specifier === 'sqlite')).toEqual({ specifier: 'sqlite', kind: 'local', implementation: './sqlite/index.js', prefixOnly: true })
   })
 
-  it('every other alias entry is unflagged, so the generated table is unchanged for them', () => {
-    for (const entry of buildAliasEntries()) if (entry.specifier !== 'sqlite') expect('prefixOnly' in entry).toBe(false)
+  it('are every row of the table that this Node lists with the prefix', () => {
+    const listed = builtinModules.filter((name) => name.startsWith('node:')).map((name) => name.slice('node:'.length))
+    expect(SHIM_MODULE_MAP.filter((entry) => listed.includes(entry.specifier) && entry.prefixOnly !== true).map((entry) => entry.specifier)).toEqual([])
+  })
+
+  it('leave every other alias entry unflagged, so the generated table is unchanged for them', () => {
+    const prefixed = new Set(flagged.map((entry) => entry.specifier))
+    for (const entry of buildAliasEntries()) if (!prefixed.has(entry.specifier)) expect('prefixOnly' in entry).toBe(false)
   })
 })

@@ -1,0 +1,26 @@
+{
+ "replaced": [
+  true,
+  false,
+  true
+ ],
+ "handle": [
+  "Timeout",
+  null,
+  -1,
+  [
+   "a",
+   "b"
+  ]
+ ],
+ "afterTick0": [
+  "immediate a,b"
+ ],
+ "afterTick1": [
+  "immediate a,b"
+ ],
+ "restored": [
+  true,
+  true
+ ]
+}

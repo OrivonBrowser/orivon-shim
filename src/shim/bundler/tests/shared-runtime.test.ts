@@ -31,6 +31,16 @@ const CARRIED = buildAliasEntries()
   .filter((name) => name !== 'node:sqlite')
   .sort()
 
+/** Why `text` is no classic script, as the parser says it, or null when it is one. */
+function classicScriptError (text: string): string | null {
+  try {
+    parse(text, { ecmaVersion: 'latest', sourceType: 'script' })
+    return null
+  } catch (error) {
+    return (error as Error).message
+  }
+}
+
 let dir = ''
 let script = ''
 beforeAll(async () => {
@@ -61,9 +71,19 @@ describe('the shared-runtime entry', () => {
   it('is one classic script that names no path of the machine that built it', () => {
     expect(script.startsWith('"use strict";\n(() => {') || script.startsWith('(() => {')).toBe(true)
     expect(script).not.toContain(REPOSITORY_ROOT.replace(/[\\/]$/, ''))
-    // A classic script holds no module syntax, `import.meta` included: it parses as a script. A search for the text
-    // would find the parser's own error messages, which name the construct in strings.
-    expect(() => parse(script, { ecmaVersion: 'latest', sourceType: 'script' })).not.toThrow()
+    // Parsed as a classic script, which fails for an `import.meta` anywhere (`url`, `dirname`, `['url']`, a bare read), an
+    // `import` declaration and a top-level `await`, and not for the text of them in a string, a comment or an error message,
+    // which the parser the REPL carries holds.
+    expect(classicScriptError(script)).toBeNull()
+  })
+
+  it('holds the script to what a classic script is: a read of import.meta, an import and a top-level await fail it, the text of them does not', () => {
+    for (const source of ['const m = import.meta', "const u = import.meta['url']", 'export const x = import.meta.url', "import x from 'y'", 'await fetch(1)']) {
+      expect(classicScriptError(source), source).not.toBeNull()
+    }
+    for (const source of ['const a = "import.meta.url"', "const b = 'import x from \\'y\\''", 'const c = `await ${1}`', '// import.meta.url\nconst d = 1', '/* import.meta */ const e = 2', 'const f = { await: 1 }.await']) {
+      expect(classicScriptError(source), source).toBeNull()
+    }
   })
 
   it("composes the runtime from the boot's env as it loads, and gives it every built-in and nothing under another name", () => {

@@ -18,6 +18,7 @@ import { CODING_CHUNKED, CONNECTION_CLOSE } from './header-tokens.js'
 import { codedError } from '../node-errors.js'
 import { toBytesJoined } from '../stream-bytes.js'
 import { queueFromEventLoop } from '../uncaught.js'
+import { kHighWaterMark, kUniqueHeaders } from './outgoing-options.js'
 
 export type OutgoingSocket = Duplex & { cork?: () => void, uncork?: () => void, setTimeout?: (msecs: number, callback?: () => void) => unknown }
 type WriteCallback = (error?: Error | null) => void
@@ -46,7 +47,18 @@ function checkChunk (chunk: unknown): asserts chunk is string | Uint8Array {
   }
 }
 
+/** What Node 24's `stream.getDefaultHighWaterMark(false)` answers: the size a message with no socket holds before it asks the writer to wait. */
+const DEFAULT_HIGH_WATER_MARK = 65536
+
 interface HeaderState { connection: boolean, contentLength: boolean, transferEncoding: boolean, date: boolean, trailer: boolean }
+
+// The two fields keyed by a symbol, declared apart: a class member that starts with `[` would continue the line before it.
+export interface OutgoingMessage {
+  /** Node's `highWaterMark` option, answered as `writableHighWaterMark` while the message has no socket. */
+  [kHighWaterMark]: number;
+  /** The names of the headers whose array values go out as one line joined by `; `, as Node's `uniqueHeaders` option says. Unset until a server gives it. */
+  [kUniqueHeaders]: ReadonlySet<string> | null | undefined;
+}
 
 export class OutgoingMessage extends Stream {
   sendDate = false
@@ -83,11 +95,16 @@ export class OutgoingMessage extends Stream {
     this.emit('drain')
   }
 
+  constructor (options?: { highWaterMark?: number }) {
+    super()
+    this[kHighWaterMark] = options?.highWaterMark ?? DEFAULT_HIGH_WATER_MARK
+  }
+
   get connection (): OutgoingSocket | null { return this.socket }
   get headersSent (): boolean { return this._header !== null }
   get writableEnded (): boolean { return this.finished }
   get writableLength (): number { return this.socket?.writableLength ?? 0 }
-  get writableHighWaterMark (): number { return this.socket?.writableHighWaterMark ?? 16384 }
+  get writableHighWaterMark (): number { return this.socket === null ? this[kHighWaterMark] : this.socket.writableHighWaterMark }
   get writableNeedDrain (): boolean { return !this.destroyed && !this.finished && this.needDrain }
   get writableFinished (): boolean { return this.finished && this.pendingWrites === 0 && !this.destroyed }
 
@@ -163,7 +180,8 @@ export class OutgoingMessage extends Stream {
     const state: HeaderState = { connection: false, contentLength: false, transferEncoding: false, date: false, trailer: false }
     let head = firstLine
     for (const { name, value } of this.headerBag.entries()) {
-      for (const one of Array.isArray(value) ? value as string[] : [value]) head += `${name}: ${String(one)}\r\n`
+      if (Array.isArray(value) && (this[kUniqueHeaders]?.has(name.toLowerCase()) === true || (value.length > 1 && name.toLowerCase() === 'cookie'))) head += `${name}: ${(value as string[]).join('; ')}\r\n`
+      else for (const one of Array.isArray(value) ? value as string[] : [value]) head += `${name}: ${String(one)}\r\n`
       this.noteHeader(name.toLowerCase(), Array.isArray(value) ? value.join(', ') : String(value), state)
     }
     if (!state.date && this.sendDate) head += `Date: ${new Date().toUTCString()}\r\n`

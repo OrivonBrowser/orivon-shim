@@ -17,7 +17,7 @@ import { Liveness, trackScope } from './liveness.js'
 import { createOrivonClient } from './orivon-client.js'
 import type { ParentChannel } from './parent.js'
 import { FORK_LIVENESS_SYMBOL } from './symbols.js'
-import type { ForkStart, StreamName, ToWorker } from './protocol.js'
+import { isInternalMessage, type ForkStart, type StreamName, type ToWorker } from './protocol.js'
 
 export interface ForkScope extends GlobalsTarget {
   orivon?: unknown
@@ -234,7 +234,7 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
   }
 
   const deliver = (message: ToWorker): void => {
-    if (message.type === 'ipc') { proc.emit('message', message.message); syncChannel() }
+    if (message.type === 'ipc') { proc.emit(isInternalMessage(message.message) ? 'internalMessage' : 'message', message.message); syncChannel() }
     else if (message.type === 'stdin') proc.stdin.push(Buffer.from(message.data))
     else if (message.type === 'stdin-end') proc.stdin.push(null)
     else if (message.type === 'disconnect') closeChannel()
@@ -254,7 +254,7 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
     if (register === undefined) continue
     ;(proc as unknown as Record<string, unknown>)[method] = (event: string, ...rest: unknown[]) => {
       const result = register.call(proc, event, ...rest)
-      if (event === 'message' && held !== undefined && !method.startsWith('remove') && method !== 'off') queueMicrotask(release)
+      if ((event === 'message' || event === 'internalMessage') && held !== undefined && !method.startsWith('remove') && method !== 'off') queueMicrotask(release)
       syncChannel()
       return result
     }

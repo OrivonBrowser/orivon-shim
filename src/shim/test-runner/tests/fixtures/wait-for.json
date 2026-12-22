@@ -1,0 +1,167 @@
+[
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "succeeds",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "succeeds",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "times out",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "succeeds",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "succeeds"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "succeeds",
+  "testNumber": 1,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "got done after 3"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "times out",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "times out",
+  "testNumber": 2,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "waitFor() timed out",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "Error",
+    "message": "waitFor() timed out",
+    "cause": {
+     "name": "Error",
+     "message": "never"
+    }
+   }
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "times out"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "times out",
+  "testNumber": 2,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "waitFor() timed out",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "Error",
+    "message": "waitFor() timed out",
+    "cause": {
+     "name": "Error",
+     "message": "never"
+    }
+   }
+  }
+ },
+ {
+  "type": "test:plan",
+  "nesting": 0,
+  "count": 2
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "tests 2"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "suites 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "pass 1"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "fail 1"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "cancelled 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "skipped 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "todo 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "duration_ms"
+ },
+ {
+  "type": "test:summary",
+  "success": false,
+  "counts": {
+   "tests": 2,
+   "failed": 1,
+   "passed": 1,
+   "cancelled": 0,
+   "skipped": 0,
+   "todo": 0,
+   "topLevel": 2,
+   "suites": 0
+  }
+ }
+]

@@ -1,0 +1,574 @@
+[
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "a",
+  "kind": "suite"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "a",
+  "kind": "suite"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "suite alias",
+  "kind": "suite"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "async body",
+  "kind": "suite"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "throwing body",
+  "kind": "suite"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "name only",
+  "kind": "suite"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "<anonymous>",
+  "kind": "suite"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "b",
+  "kind": "suite"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "b",
+  "kind": "suite"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "d",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 2,
+  "name": "c",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 2,
+  "name": "c",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 2,
+  "name": "c",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "a"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "b"
+ },
+ {
+  "type": "test:start",
+  "nesting": 2,
+  "name": "c"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 2,
+  "name": "c",
+  "testNumber": 1,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "b",
+  "testNumber": 1,
+  "detailsType": "suite",
+  "passed": true
+ },
+ {
+  "type": "test:plan",
+  "nesting": 2,
+  "count": 1
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "b",
+  "testNumber": 1,
+  "detailsType": "suite"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "d",
+  "kind": "suite"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "d",
+  "testNumber": 2,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "d"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "d",
+  "testNumber": 2,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "a",
+  "testNumber": 1,
+  "detailsType": "suite",
+  "passed": true
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 2
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "a",
+  "testNumber": 1,
+  "detailsType": "suite"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "suite alias",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "inside",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "inside",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "inside",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "suite alias"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "inside"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "inside",
+  "testNumber": 1,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "suite alias",
+  "testNumber": 2,
+  "detailsType": "suite",
+  "passed": true
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 1
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "suite alias",
+  "testNumber": 2,
+  "detailsType": "suite"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "async body",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "declared before an await",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "declared before an await",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "declared before an await",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "async body"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "declared before an await"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "declared before an await",
+  "testNumber": 1,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "async body",
+  "testNumber": 3,
+  "detailsType": "suite",
+  "passed": true
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 1
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "async body",
+  "testNumber": 3,
+  "detailsType": "suite"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "throwing body",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "declared before the throw",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "test did not finish before its parent and was cancelled",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "cancelledByParent",
+   "cause": "test did not finish before its parent and was cancelled"
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "throwing body"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "declared before the throw"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 1,
+  "name": "declared before the throw",
+  "testNumber": 1,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "test did not finish before its parent and was cancelled",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "cancelledByParent",
+   "cause": "test did not finish before its parent and was cancelled"
+  }
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "throwing body",
+  "testNumber": 4,
+  "detailsType": "suite",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "body failed",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "Error",
+    "message": "body failed"
+   }
+  }
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 1
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "throwing body",
+  "testNumber": 4,
+  "detailsType": "suite",
+  "error": {
+   "name": "Error",
+   "message": "body failed",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "Error",
+    "message": "body failed"
+   }
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "name only",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "runs",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "runs",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "runs",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "name only"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "runs"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "runs",
+  "testNumber": 1,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "name only",
+  "testNumber": 5,
+  "detailsType": "suite",
+  "passed": true
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 1
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "name only",
+  "testNumber": 5,
+  "detailsType": "suite"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "<anonymous>",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "anonymous",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "anonymous",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "anonymous",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "<anonymous>"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "anonymous"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "anonymous",
+  "testNumber": 1,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "<anonymous>",
+  "testNumber": 6,
+  "detailsType": "suite",
+  "passed": true
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 1
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "<anonymous>",
+  "testNumber": 6,
+  "detailsType": "suite"
+ },
+ {
+  "type": "test:plan",
+  "nesting": 0,
+  "count": 6
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "tests 7"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "suites 7"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "pass 6"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "fail 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "cancelled 1"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "skipped 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "todo 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "duration_ms"
+ },
+ {
+  "type": "test:summary",
+  "success": false,
+  "counts": {
+   "tests": 7,
+   "failed": 0,
+   "passed": 6,
+   "cancelled": 1,
+   "skipped": 0,
+   "todo": 0,
+   "topLevel": 6,
+   "suites": 7
+  }
+ }
+]

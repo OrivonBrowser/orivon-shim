@@ -1,0 +1,39 @@
+{
+ "replaced": {
+  "setTimeout": true,
+  "setInterval": true,
+  "setImmediate": true,
+  "clearTimeout": true,
+  "clearInterval": true,
+  "clearImmediate": true,
+  "Date": true
+ },
+ "modules": {
+  "setTimeout": true,
+  "setInterval": true,
+  "clearInterval": true,
+  "promisesSetTimeoutIsFunction": "function"
+ },
+ "order": [
+  "immediate",
+  "interval 20",
+  "timeout 30",
+  "interval 20",
+  "interval 20",
+  "interval 20"
+ ],
+ "now": 60,
+ "restored": {
+  "setTimeout": true,
+  "setInterval": true,
+  "setImmediate": true,
+  "clearTimeout": true,
+  "clearInterval": true,
+  "clearImmediate": true,
+  "Date": true
+ },
+ "restoredModules": [
+  true,
+  true
+ ]
+}
