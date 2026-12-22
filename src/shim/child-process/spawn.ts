@@ -7,7 +7,12 @@
 import { toConfinedPath } from '../fs/paths.js'
 import { refuseShim } from '../errors.js'
 import { invalidOption } from '../arg-errors.js'
-import { abortError, codedError } from '../node-errors.js'
+import { abortError } from '../node-errors.js'
+import { childDirectory } from './directory.js'
+import { PARENT_PID } from './parent-pid.js'
+import { argsAndOptions, validateArguments, validateCommand, validateSpawnOptions } from './validate.js'
+
+export { validateCommand }
 import { getOrivon } from '../orivon-global.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { createChildWorker } from '../worker/launch.js'
@@ -18,7 +23,7 @@ import { createPageMail, pageWaits, type PageMail } from '../worker/page-wait.js
 import type { ToWorker } from '../worker/protocol.js'
 import type { HostStart } from '../worker/host-protocol.js'
 import { ChildProcess, type StdioMode } from './child.js'
-import { answerVersion, nodeArguments, nodeForkStart, parseNodeArguments, type ForkRequest, type NodeInvocation } from './node-program.js'
+import { answerExit, answerVersion, nodeCommand, nodeForkStart, parseNodeArguments, type ForkRequest, type NodeCommand, type NodeExit, type NodeInvocation } from './node-program.js'
 import { readStdio } from './stdio.js'
 import { loadProgram, spawnError } from './program.js'
 import { shellStart, startShell, utilityStart } from './shell.js'
@@ -32,7 +37,8 @@ import { queueFromEventLoop } from '../uncaught.js'
 export type StdioOption = StdioMode | 'ipc' | 'overlapped' | number | object | null | undefined
 
 export interface SpawnOptions {
-  readonly cwd?: string
+  readonly [PARENT_PID]?: number
+  readonly cwd?: string | URL
   readonly env?: Readonly<Record<string, string | undefined>>
   readonly argv0?: string
   readonly stdio?: StdioMode | 'overlapped' | readonly StdioOption[]
@@ -46,24 +52,6 @@ export interface SpawnOptions {
   readonly detached?: boolean
   readonly windowsHide?: boolean
   readonly windowsVerbatimArguments?: boolean
-}
-
-function invalidArg (name: string, expected: string, value: unknown): TypeError {
-  return codedError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "${name}" argument must be ${expected}. Received ${typeof value}`)
-}
-
-/**
- * `command`'s own two argument errors, real Node's own (measured) for
- * `spawn`, `spawnSync` and `execFileSync` alike. Exported so
- * child-process/index.ts's `spawnSyncCore` can throw these synchronously,
- * on the calling thread, before ever building the sync-channel request --
- * a bad argument caught only inside `spawn-sync.ts`'s `runSpawnSync` (over
- * on the OTHER side of that channel) would come back as `result.error`
- * instead, since nothing there can throw back onto this thread's own stack.
- */
-export function validateCommand (command: unknown): asserts command is string {
-  if (typeof command !== 'string') throw invalidArg('file', 'of type string', command)
-  if (command.length === 0) throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', "The argument 'file' cannot be empty. Received ''")
 }
 
 /** Node's `uid` and `gid`: the program's own user is one a child may run as, any other is refused at the call, `EPERM`, as Linux refuses it to an ordinary user. */
@@ -224,20 +212,20 @@ export function preopensFor (cwd: string | undefined): Record<string, string> {
   return { '/': VIRTUAL_ROOT, [VIRTUAL_ROOT]: VIRTUAL_ROOT, '.': dir }
 }
 
-async function start (child: ChildProcess, command: string, args: readonly string[], options: SpawnOptions): Promise<void> {
+async function start (child: ChildProcess, command: string, args: readonly string[], options: SpawnOptions, cwd: string): Promise<void> {
   let preopens: Record<string, string>
   try {
-    preopens = preopensFor(options.cwd)
+    preopens = preopensFor(cwd)
   } catch {
-    child.fail(spawnError('ENOENT', command, args, `cwd ${options.cwd ?? ''} is outside the app's files`))
+    child.fail(spawnError('ENOENT', command, args, `cwd ${cwd} is outside the app's files`))
     return
   }
-  if (options.cwd !== undefined && await missingDirectory(options.cwd)) { child.fail(spawnError('ENOENT', command, args)); return }
+  if (options.cwd !== undefined && await missingDirectory(cwd)) { child.fail(spawnError('ENOENT', command, args)); return }
   const env = environmentOf(options.env)
   const utility = utilityStart(command, args, child.spawnargs[0] as string)
   // A program the app ships under a utility's name wins; with none, the utility runs.
   if (utility !== undefined && await lacksProgram(command, args)) {
-    await startShell(child, utility, options.cwd, env, startProgram)
+    await startShell(child, utility, cwd, env, startProgram)
     return
   }
   const script = utility === undefined ? await scriptRun(command, args, options.cwd, env) : undefined
@@ -275,29 +263,44 @@ async function lacksProgram (command: string, args: readonly string[]): Promise<
 const startProgram: ProgramStarter = (command, args, options) => spawn(command, args, options)
 
 /** `node` as the program: a fork of the script, or of the runner for what has no script of the site. */
-async function startNode (child: ChildProcess, command: string, args: readonly string[], invocation: NodeInvocation, ipc: boolean, options: SpawnOptions): Promise<void> {
-  if (await missingDirectory(options.cwd)) { child.fail(spawnError('ENOENT', command, args)); return }
-  if (invocation.version === true) { if (!child.stopped) answerVersion(child); return }
-  let request: ForkRequest
+async function startNode (child: ChildProcess, command: string, args: readonly string[], node: NodeCommand, invocation: NodeInvocation, ipc: boolean, options: SpawnOptions, cwd: string): Promise<void> {
+  if (options.cwd !== undefined && await missingDirectory(cwd)) { child.fail(spawnError('ENOENT', command, args)); return }
+  if (invocation.version === true && invocation.refusal === undefined) { if (!child.stopped) answerVersion(child); return }
+  let request: ForkRequest | NodeExit
   try {
-    request = await nodeForkStart(invocation, { command, args, env: environmentOf(options.env), cwd: options.cwd ?? VIRTUAL_ROOT, ipc, serialization: options.serialization ?? 'json' })
+    request = await nodeForkStart(invocation, {
+      command,
+      args,
+      env: node.env(environmentOf(options.env)),
+      cwd,
+      ipc,
+      serialization: options.serialization ?? 'json',
+      argv0: child.spawnargs[0] as string,
+      pid: child.pid as number,
+      ppid: options[PARENT_PID] ?? (globalThis as { process?: { pid?: number } }).process?.pid ?? 1
+    })
   } catch (error) {
     child.fail(error as Error)
     return
   }
-  await launchChild(child, `child_process node ${new URL(request.url).pathname}`, request, () => request)
+  if ('exit' in request) { if (!child.stopped) answerExit(child, '', request.stderr, request.exit); return }
+  const fork = request
+  await launchChild(child, `child_process node ${new URL(fork.url).pathname}`, fork, () => fork)
 }
 
 export function spawn (command: string, argsOrOptions?: readonly string[] | SpawnOptions, maybeOptions?: SpawnOptions): ChildProcess {
   validateCommand(command)
-  const args = Array.isArray(argsOrOptions) ? argsOrOptions as readonly string[] : []
-  const options: SpawnOptions = (Array.isArray(argsOrOptions) || argsOrOptions === undefined || argsOrOptions === null ? maybeOptions : argsOrOptions as SpawnOptions) ?? {}
+  const { args: texts, options } = argsAndOptions<SpawnOptions>(argsOrOptions, maybeOptions)
+  validateArguments(texts)
+  validateSpawnOptions(options)
   checkUser(options)
+  const cwd = childDirectory(options.cwd)
   const stdio = readStdio(options.stdio)
-  const texts = args.map(String)
-  const shell = shellStart(command, texts, options.shell)
-  const nodeArgs = shell === undefined ? nodeArguments(command, texts) : undefined
-  const invocation = nodeArgs === undefined ? undefined : parseNodeArguments(nodeArgs)
+  let shell = shellStart(command, texts, options.shell)
+  // `sh -c` with no name after the script has `argv0` for `$0`.
+  if (shell !== undefined && options.argv0 !== undefined && shell.argv0 === command) shell = { ...shell, argv0: options.argv0 }
+  const node = shell === undefined ? nodeCommand(command, texts) : undefined
+  const invocation = node === undefined ? undefined : parseNodeArguments(node.args)
   // An IPC channel to a program that is not Node, a descriptor past stderr: Node throws neither at the call, so each is the child's failure.
   const refusal = stdio.ipc && invocation === undefined
     ? refuseShim('child_process.spawn options.stdio', 'not-applicable', "'ipc' connects two Node processes; spawn node, or use fork, for a JavaScript child")
@@ -312,8 +315,8 @@ export function spawn (command: string, argsOrOptions?: readonly string[] | Spaw
     return child
   }
   applyLifetime(child, options)
-  if (shell !== undefined) void startShell(child, shell, options.cwd, environmentOf(options.env), startProgram)
-  else if (invocation === undefined) void start(child, command, texts, options)
-  else void startNode(child, command, texts, invocation, ipc, options)
+  if (shell !== undefined) void startShell(child, shell, cwd, environmentOf(options.env), startProgram)
+  else if (node === undefined || invocation === undefined) void start(child, command, texts, options, cwd)
+  else void startNode(child, command, texts, node, invocation, ipc, options, cwd)
   return child
 }

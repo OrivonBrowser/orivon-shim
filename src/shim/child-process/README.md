@@ -143,6 +143,12 @@ stdin, a file of the site's folder) runs in `node-runner.js`, which `shimAssets(
 serves at its root or beside its page. The runner is plain JavaScript with no imports and reaches Node's modules through the
 child's `require`, so it works with whatever runtime the child host runs.
 
+**The command line** is read in `node-arguments.ts` against the names Node has (`node-flag-names.ts`): a flag either acts,
+or is kept in `process.execArgv` and does nothing, or ends the child as Node ends on a bad flag (status 9), as does one
+that would have `node` run something else (`--run`, `--test`). `--env-file` is read from the site's folder before the
+child starts, then `NODE_OPTIONS`. What `spawn`, `fork` and `execFile` refuse at the call is in `validate.ts`, and a
+child with no `cwd` starts in its parent's directory (`directory.ts`).
+
 ## `stdio` and signals
 
 `stdio.ts` reads `stdio` as Node does. A Worker has no descriptor, so a descriptor or a stream is wired in the parent: output
@@ -165,7 +171,8 @@ Node's `flushStdio` does; without it an unread `stderr` would hold `close` forev
 reports a crashed child; a revoked grant is `SIGKILL`. `kill()` terminates the Worker whatever the
 signal named, unless the child said it listens for it (below), and `signalCode` reports the name passed.
 
-**`fork`'s `execArgv` is accepted and has no effect**: Node flags have nothing to configure in a Worker.
+**`fork`'s `execArgv` is accepted and only `--expose-gc` has an effect**: it is `process.execArgv` in the child, and the
+other flags have nothing to configure in a Worker.
 
 **`kill()` stops the Worker at once and emits `'exit'` a turn later**, as Node's arrives after the
 operating system reaps the child; code that calls `kill()` and then listens for `'exit'` sees it.

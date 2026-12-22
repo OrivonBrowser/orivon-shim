@@ -49,7 +49,9 @@ const INTRINSIC_NAMES: ReadonlySet<string> = new Set([
   'SyntaxError', 'TypeError', 'URIError', 'Uint16Array', 'Uint32Array', 'Uint8Array', 'Uint8ClampedArray', 'WeakMap',
   'WeakRef', 'WeakSet', 'WebAssembly', 'console', 'decodeURI', 'decodeURIComponent', 'encodeURI',
   'encodeURIComponent', 'escape', 'eval', 'globalThis', 'isFinite', 'isNaN', 'parseFloat', 'parseInt', 'undefined',
-  'unescape'
+  'unescape',
+  // Only where `--expose-gc` or `v8.setFlagsFromString` gave the page one (../expose-gc.ts), as V8 gives it to new contexts.
+  'gc'
 ])
 
 /** The names a context's global lists beside the sandbox's own: those this page's engine has. */

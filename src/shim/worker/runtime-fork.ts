@@ -8,6 +8,7 @@
 import { Buffer } from 'buffer'
 import { Readable } from 'stream'
 import { installSignals } from '../child-signals.js'
+import { asksForGc, exposeGc } from '../expose-gc.js'
 import { useMaker } from './child-threads.js'
 import { installGlobals } from '../globals.js'
 import { Console } from '../polyfills/console-class.js'
@@ -220,6 +221,11 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
   const proc = baseProc as ForkProcess
   if (start.threadMaker !== undefined) useMaker(start.threadMaker)
   ;(scope as unknown as Record<symbol, Liveness>)[FORK_LIVENESS_SYMBOL] = liveness
+  if (start.argv0 !== undefined) proc.argv0 = start.argv0
+  if (start.execArgv !== undefined) proc.execArgv = [...start.execArgv]
+  if (start.title !== undefined) proc.title = start.title
+  if (start.stderr !== undefined) proc.stderr.write(start.stderr)
+  if (asksForGc([...(start.execArgv ?? []), ...(start.env['NODE_OPTIONS'] ?? '').split(' ')])) exposeGc(scope)
   proc.connected = true
   proc._handleQueue = null
   proc._pendingMessage = null

@@ -4,11 +4,15 @@
 // the site's folder runs in the site's copy of node-runner.js, started as an
 // ordinary fork.
 
+import { parseEnv } from '../polyfills/dotenv.js'
 import { servedAddress } from '../polyfills/page-file-url.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
+import { parseNodeOptions, type EnvFile, type NodeInvocation, type Refusal } from './node-arguments.js'
 import type { ForkStart } from '../worker/protocol.js'
 import type { ChildProcess } from './child.js'
 import { spawnError } from './program.js'
+
+export { parseNodeArguments, type NodeInvocation } from './node-arguments.js'
 
 /** The path `process.execPath` answers, which names Node though no file is there. */
 export const NODE_PATH = '/usr/local/bin/node'
@@ -27,72 +31,42 @@ export function isNodePath (command: string): boolean {
   return NODE_NAMES.has(command) || command === execPathOf()
 }
 
+export interface NodeCommand {
+  readonly args: readonly string[]
+  /** What `env` puts in front of the program: the environment it starts with, and takes from. */
+  readonly env: (env: Readonly<Record<string, string>>) => Record<string, string>
+}
+
 /** The arguments after `node`, when `command` runs Node; `undefined` for any other program. */
 export function nodeArguments (command: string, args: readonly string[]): readonly string[] | undefined {
-  if (isNodePath(command)) return args
-  if ((command === '/usr/bin/env' || command === 'env') && args.length > 0 && isNodePath(args[0] as string)) return args.slice(1)
-  return undefined
+  return nodeCommand(command, args)?.args
 }
 
-export interface NodeInvocation {
-  readonly execArgv: readonly string[]
-  /** Exactly one of these three names what runs; none means the program comes on stdin. */
-  readonly script?: string
-  readonly source?: string
-  readonly version?: boolean
-  readonly print: boolean
-  readonly check: boolean
-  readonly module: boolean
-  readonly requires: readonly string[]
-  readonly imports: readonly string[]
-  readonly args: readonly string[]
-}
-
-/** Flags whose value is the next argument. Any other flag of Node's has nothing to set up in a Worker and is skipped. */
-const VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '--loader', '--experimental-loader', '--conditions', '-C', '--title', '--env-file', '--max-http-header-size', '--stack-size', '--max-old-space-size', '--input-type'
-])
-
-export function parseNodeArguments (args: readonly string[]): NodeInvocation {
-  const execArgv: string[] = []
-  const requires: string[] = []
-  const imports: string[] = []
-  let source: string | undefined
-  let print = false
-  let check = false
-  let version = false
-  let module = false
+/** `node` itself, or `env` in front of it: `env A=1 node a.js`, `env -i -u B node a.js`. */
+export function nodeCommand (command: string, args: readonly string[]): NodeCommand | undefined {
+  if (isNodePath(command)) return { args, env: (env) => ({ ...env }) }
+  if (command !== '/usr/bin/env' && command !== 'env') return undefined
+  let empty = false
+  const unset: string[] = []
+  const set: Array<readonly [string, string]> = []
   let index = 0
-  let stdin = false
   for (; index < args.length; index++) {
     const arg = args[index] as string
-    if (arg === '--') { index++; break }
-    // Node keeps the dash as the first of the program's arguments.
-    if (arg === '-') { stdin = true; break }
-    if (!arg.startsWith('-')) break
-    const equals = arg.startsWith('--') ? arg.indexOf('=') : -1
-    const name = equals === -1 ? arg : arg.slice(0, equals)
-    const value = (): string => equals === -1 ? args[++index] ?? '' : arg.slice(equals + 1)
-    execArgv.push(arg)
-    const taken = index
-    if (name === '-e' || name === '--eval') source = value()
-    else if (name === '-p' || name === '--print' || name === '-pe') { print = true; if (equals !== -1 || (args[index + 1] !== undefined)) source = value() }
-    else if (name === '-c' || name === '--check') check = true
-    else if (name === '-v' || name === '--version') version = true
-    else if (name === '-r' || name === '--require') requires.push(value())
-    else if (name === '--import') imports.push(value())
-    else if (name === '--input-type') module = value() === 'module'
-    else if (VALUE_FLAGS.has(name) && equals === -1) value()
-    if (index !== taken) execArgv.push(args[index] as string)
+    if (arg === '-i' || arg === '-' || arg === '--ignore-environment') empty = true
+    else if (arg === '-u' || arg === '--unset') unset.push(args[++index] ?? '')
+    else if (arg.startsWith('--unset=')) unset.push(arg.slice(8))
+    else if (/^[^-=][^=]*=/.test(arg)) set.push([arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)])
+    else break
   }
-  const rest = args.slice(index)
-  const script = source === undefined && !stdin && !version ? rest[0] : undefined
+  if (index >= args.length || !isNodePath(args[index] as string)) return undefined
   return {
-    execArgv, print, check, module, requires, imports,
-    args: script === undefined ? rest : rest.slice(1),
-    ...(script === undefined ? {} : { script }),
-    ...(source === undefined ? {} : { source }),
-    ...(version ? { version } : {})
+    args: args.slice(index + 1),
+    env: (env) => {
+      const made: Record<string, string> = empty ? {} : { ...env }
+      for (const name of unset) delete made[name]
+      for (const [name, value] of set) made[name] = value
+      return made
+    }
   }
 }
 
@@ -151,15 +125,57 @@ export interface NodeStart {
   readonly cwd: string
   readonly ipc: boolean
   readonly serialization: ForkStart['serialization']
+  readonly argv0: string
+  readonly pid: number
+  readonly ppid: number
 }
 
 export type ForkRequest = Omit<ForkStart, 'orivon'>
 
-/** The fork that runs `node` as `args` say, or the error `spawn` reports when the site serves nothing that can. */
-export async function nodeForkStart (invocation: NodeInvocation, start: NodeStart): Promise<ForkRequest> {
-  const { env, cwd, serialization } = start
+/** `node` as it ended without running anything: what it wrote, and its status. */
+export interface NodeExit {
+  readonly exit: number
+  readonly stderr: string
+}
+
+const refused = (start: NodeStart, { message, code }: Refusal): NodeExit => ({ exit: code, stderr: code === 9 ? `${start.argv0}: ${message}\n` : `${message}\n` })
+
+/** The environment with `--env-file`'s entries under it: what the environment already names wins, and a later file wins over an earlier one. */
+async function withEnvFiles (files: readonly EnvFile[], start: NodeStart): Promise<{ env: Record<string, string>, stderr: string } | NodeExit> {
+  const read: Record<string, string> = {}
+  let stderr = ''
+  for (const { path, required } of files) {
+    let text: string
+    try {
+      const fs = await import('../fs/promises.js')
+      text = String(await fs.default.readFile(resolvePath(start.cwd, path), 'utf8'))
+    } catch {
+      if (required) return { exit: 9, stderr: `${start.argv0}: ${path}: not found\n` }
+      stderr += `${path} not found. Continuing without it.\n`
+      continue
+    }
+    Object.assign(read, parseEnv(text))
+  }
+  return { env: { ...read, ...start.env }, stderr }
+}
+
+/** The fork that runs `node` as `given` says, how `node` ended where it starts nothing, or the error `spawn` reports when the site serves nothing that can run it. */
+export async function nodeForkStart (given: NodeInvocation, start: NodeStart): Promise<ForkRequest | NodeExit> {
+  if (given.refusal !== undefined) return refused(start, given.refusal)
+  const files = await withEnvFiles(given.envFiles, start)
+  if ('exit' in files) return files
+  const { env, stderr } = files
+  const options = parseNodeOptions(env['NODE_OPTIONS'])
+  if (options.refusal !== undefined) return refused(start, options.refusal)
+  const title = given.title ?? options.title
+  const invocation: NodeInvocation = { ...given, requires: [...options.requires, ...given.requires], imports: [...options.imports, ...given.imports] }
+  const { cwd, serialization, pid, ppid, argv0 } = start
   const execPath = execPathOf()
-  const fork = (url: string, argv: readonly string[]): ForkRequest => ({ type: 'fork', url, argv, env, cwd, serialization })
+  const fork = (url: string, argv: readonly string[]): ForkRequest => ({
+    type: 'fork', url, argv, env, cwd, serialization, pid, ppid, argv0, execArgv: invocation.execArgv,
+    ...(title === undefined ? {} : { title }),
+    ...(stderr === '' ? {} : { stderr })
+  })
   let script = invocation.script === undefined ? undefined : resolvePath(cwd, invocation.script)
   if (script !== undefined && !invocation.print && !invocation.check && invocation.requires.length === 0 && invocation.imports.length === 0) {
     // A script the build bundled for a child (bundler/child-modules.ts): its argv[1] stays the path the program named.
@@ -182,9 +198,8 @@ export async function nodeForkStart (invocation: NodeInvocation, start: NodeStar
   return fork(runner, [execPath, new URL(runner).pathname, JSON.stringify(spec)])
 }
 
-/** `node --version`: the one answer that needs no Worker. */
-export function answerVersion (child: ChildProcess): void {
-  const version = (globalThis as { process?: { version?: string } }).process?.version ?? 'v24.11.1'
+/** A `node` that runs no program of the app's: it writes what it has to say and ends. */
+export function answerExit (child: ChildProcess, stdout: string, stderr: string, code: number): void {
   const post = (message: unknown): void => { queueMicrotask(() => { worker.onmessage?.({ data: message } as MessageEvent) }) }
   const worker: Parameters<ChildProcess['attach']>[0] = {
     onmessage: null,
@@ -194,6 +209,13 @@ export function answerVersion (child: ChildProcess): void {
   }
   child.attach(worker, { dispose: async () => {} })
   post({ type: 'started' })
-  post({ type: 'output', stream: 'stdout', data: new TextEncoder().encode(`${version}\n`) })
-  post({ type: 'exit', code: 0, signal: null })
+  if (stdout !== '') post({ type: 'output', stream: 'stdout', data: new TextEncoder().encode(stdout) })
+  if (stderr !== '') post({ type: 'output', stream: 'stderr', data: new TextEncoder().encode(stderr) })
+  post({ type: 'exit', code, signal: null })
+}
+
+/** `node --version`: the one answer that needs no Worker. */
+export function answerVersion (child: ChildProcess): void {
+  const version = (globalThis as { process?: { version?: string } }).process?.version ?? 'v24.11.1'
+  answerExit(child, `${version}\n`, '', 0)
 }

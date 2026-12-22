@@ -12,6 +12,7 @@ import { ChildInput } from './child-input.js'
 import { lineSink } from '../wasi/stdio.js'
 import { holdPipe, holdProcess, type ChildHandle } from './child-hold.js'
 import { registerChild, releaseChild } from './pids.js'
+import { IGNORED_SIGNALS, signalName } from './signals.js'
 import { CHILD_PIPE, readFrom, writeTo, type Redirect } from './stdio.js'
 import { isSignalReport, signalMessage } from '../child-signals.js'
 import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
@@ -34,19 +35,6 @@ export interface ChildOptions {
   readonly script?: string
   /** A `worker_threads` thread: part of the process that started it, so it takes no pid and `process.kill` and the pending-resource list never see it as a child. */
   readonly thread?: boolean
-}
-
-const SIGNALS: Readonly<Record<number, string>> = { 1: 'SIGHUP', 2: 'SIGINT', 3: 'SIGQUIT', 6: 'SIGABRT', 9: 'SIGKILL', 15: 'SIGTERM' }
-
-function signalName (signal: string | number | undefined): string {
-  if (signal === undefined) return 'SIGTERM'
-  if (typeof signal === 'number') {
-    const name = SIGNALS[signal]
-    if (name === undefined) throw codedError(TypeError, 'ERR_UNKNOWN_SIGNAL', `Unknown signal: ${signal}`)
-    return name
-  }
-  if (!/^SIG[A-Z0-9]+$/.test(signal)) throw codedError(TypeError, 'ERR_UNKNOWN_SIGNAL', `Unknown signal: ${signal}`)
-  return signal
 }
 
 /**
@@ -181,6 +169,10 @@ export class ChildProcess extends EventEmitter {
     if (this.#started && this.#handled.has(name)) {
       this.killed = true
       this.#post({ type: 'ipc', message: signalMessage(name) })
+      return true
+    }
+    if (IGNORED_SIGNALS.has(name)) {
+      this.killed = true
       return true
     }
     this.#killing = true
