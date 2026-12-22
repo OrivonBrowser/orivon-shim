@@ -24,6 +24,8 @@ export interface ChildOptions {
   readonly spawnargs: readonly string[]
   readonly stdio: readonly [StdioMode, StdioMode, StdioMode]
   readonly ipc: boolean
+  /** `'message'` carries what the Worker posts although the child has no channel of Node's: an Electron utility process. */
+  readonly hears?: boolean
   /** A descriptor or a stream a standard stream is wired to (stdio.ts); the matching mode is then `'ignore'`. */
   readonly redirects?: readonly [Redirect | undefined, Redirect | undefined, Redirect | undefined]
   readonly serialization: 'json' | 'advanced'
@@ -234,7 +236,7 @@ export class ChildProcess extends EventEmitter {
       if (isSignalReport(report)) { if (report.listening) this.#handled.add(report.signal); else this.#handled.delete(report.signal) }
       // A child made without a channel may still have `process.send` in its Worker: nobody here hears it.
       else if (isInternalMessage(report)) this.emit('internalMessage', report)
-      else if (this.#options.ipc) this.emit('message', report)
+      else if (this.#options.ipc || this.#options.hears === true) this.emit('message', report)
     }
     // No child_process listener names this: it exists so worker_threads.Worker (thread.ts), which wraps a ChildProcess, can relay an uncaught error as its own 'error' event.
     else if (message.type === 'crash') this.emit('crash', message.error)
