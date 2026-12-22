@@ -352,7 +352,8 @@ describe('the synchronous family on a picked path nothing was read of', () => {
       () => fs.realpathSync(file), () => fs.copyFileSync(file, `${file}2`)
     ]
     for (const call of calls) expect(call).toThrow(expect.objectContaining({ code: 'ENOSYS' }))
-    expect(fs.existsSync(file)).toBe(false)
+    // A picked file is there whether or not its bytes were read ahead.
+    expect(fs.existsSync(file)).toBe(true)
     expect(fs.existsSync('/orivon/picked/aaaaaaaaaaaaaaaaaaaaaaaa/a.txt')).toBe(false)
     expect(fs.existsSync('/orivon/picked')).toBe(false)
   })
