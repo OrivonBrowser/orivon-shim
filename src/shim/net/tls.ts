@@ -251,6 +251,8 @@ class NodeTLSSocket extends Socket {
       // A refused or failed plain dial reads as `net`'s; what the handshake threw is the app's as it is.
       if (error instanceof DialFailure) throw error.error
       this.state.failure = error as Error
+      // As Node, a client whose handshake failed has no server name; a refused certificate came after one.
+      if (this.tlsOptions.isServer !== true && error !== this.state.verdict?.error) (this as { servername: string | false | null }).servername = null
       const at = error as Error & { code?: string, host?: string, port?: number }
       if (at.code === 'ECONNRESET') Object.assign(at, { host: options.host, port: options.port })
       throw error

@@ -169,6 +169,8 @@ function clientHelloHook (conn: TlsConnection, request: EngineDialRequest, serve
       conn.call('conn_set_context', handle)
       conn.call('conn_set_verify', serverVerifyMode(options))
     }
+    // As Node, the server's socket has the name before the callback answers, and keeps it when the handshake fails.
+    ;(request.socket as { servername?: string }).servername = hello.servername ?? (false as unknown as string)
     if (hello.servername !== undefined) {
       if (sni !== undefined) {
         const context = await new Promise<unknown>((resolve, reject) => {
