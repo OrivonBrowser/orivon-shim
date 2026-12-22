@@ -39,10 +39,10 @@ export interface OptionHooks {
 }
 
 /** Registers what `options` asks for on `build`. `packageSources` is the real path of this package's `src/`, with a trailing separator. */
-export function registerOptions (build: PluginBuild, options: ShimPluginOptions, packageSources: string): OptionHooks {
+export function registerOptions (build: PluginBuild, options: ShimPluginOptions, packageSources: string, last: readonly SourceStep[] = []): OptionHooks {
   const steps: SourceStep[] = []
   if (options.dirname !== undefined) steps.push(dirnameStep(build, options.dirname, options.appRoot))
-  registerSourcePass(build, packageSources, steps)
+  registerSourcePass(build, packageSources, [...steps, ...last])
   return {
     shared: options.modules === 'shared' ? registerShared(build, options.role ?? 'page') : undefined,
     standIn: options.standIns === undefined ? undefined : registerStandIns(build, options.standIns)
