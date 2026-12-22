@@ -360,6 +360,7 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
       inFrame(socket.destroyedIn, () => { this.emitCloseIfDrained() })
     }
     socket.once('close', left)
+    // orivon:locked-global -- a mark on a socket object, which is no page global
     Object.defineProperty(socket, kRelease, { value: left, configurable: true })
     if (this.pauseOnConnect) socket.pause()
     this.emit('connection', socket)
