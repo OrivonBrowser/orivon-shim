@@ -7,7 +7,8 @@
 import { runSpawnSync, type SpawnSyncRequest } from '../child-process/spawn-sync.js'
 import { spawn } from '../child-process/spawn.js'
 import { getOrivon } from '../orivon-global.js'
-import { createChildWorker } from './launch.js'
+// Through the folder's name, which the runtime's build resolves to its own launcher (launch-self.ts).
+import { createChildWorker } from '../worker/launch.js'
 import { serveOrivon, type OrivonServer } from './orivon-server.js'
 import type { ThreadHub } from './thread-hub.js'
 
