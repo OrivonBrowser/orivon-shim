@@ -25,6 +25,7 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 // IN THE SOFTWARE.
 
+import { spin } from './sync-agent.js'
 import { EventEmitter } from 'events'
 import { Buffer } from 'buffer'
 import { dirname } from 'path/posix'
@@ -89,10 +90,14 @@ const NULL_PROTOTYPE = { __proto__: null } as unknown as Utf8StreamOptions
 
 let nil: Int32Array | undefined
 
-/** A pause of the thread, as Node's `Atomics.wait` does it: only a stream that writes synchronously retries by waiting, and only a Worker can wait. */
+/** A pause of the thread, as Node's `Atomics.wait` does it: only a stream that writes synchronously retries by waiting. A page's main thread may not wait, so it spins. */
 function sleep (ms: number): void {
-  nil ??= new Int32Array(new SharedArrayBuffer(4))
-  Atomics.wait(nil, 0, 0, ms)
+  try {
+    nil ??= new Int32Array(new SharedArrayBuffer(4))
+    Atomics.wait(nil, 0, 0, ms)
+  } catch {
+    spin(ms)
+  }
 }
 
 /** `process.nextTick`, as the realm has it: what `run` throws is the process's uncaught exception. */

@@ -523,8 +523,9 @@ export function installGlobals (
     return wrapped
   }
 
+  // `EventEmitter.defaultMaxListeners`, which the events polyfill hands over as it loads; 10 is what it starts at.
   function maxListeners (): number {
-    return process._maxListeners === undefined ? 10 : process._maxListeners
+    return process._maxListeners ?? (slotOf('defaultMaxListeners') as (() => number) | undefined)?.() ?? 10
   }
 
   function add (event: ProcessEventName, listener: ProcessListener, once: boolean, prepend = false): ShimProcess {
@@ -1800,8 +1801,8 @@ export function installGlobals (
 
   // `config` is answerable here, as are the tables `constants.trace` and `constants.internal`, which no module of Node
   // exposes. `constants`, `util` and `os` need the polyfills that hold their data: each hands over the part a binding reads
-  // as it loads (polyfills/process-slots.ts), so a bundle answers from the modules it holds. The rest of Node's bindings,
-  // `natives` among them, are its C++ and are refused as Node refuses a name it has not exposed.
+  // as it loads (polyfills/process-slots.ts), so a bundle answers from the modules it holds. The others that are data or plain
+  // calls come from polyfills/process-bindings.ts, and the rest, libuv handles, are refused as Node refuses a name it has not exposed.
   // Node 24.11.1's `process.binding('constants').trace` and `.internal`.
   const TRACE_CONSTANTS = Object.assign(Object.create(null) as Record<string, number>, {
     TRACE_EVENT_PHASE_BEGIN: 66,
@@ -1902,7 +1903,8 @@ export function installGlobals (
         getDefaultLocale: () => (globalThis as unknown as { navigator?: { language?: string } }).navigator?.language ?? 'en-US'
       }
     } else {
-      answer = bindingFromParts(id)
+      // The bindings of data and plain calls, which a bundle whose code names `process.binding` holds (polyfills/process-bindings.ts).
+      answer = (slotOf('bindings') as ((id: string) => unknown) | undefined)?.(id) ?? bindingFromParts(id)
     }
     if (answer === undefined) throw new Error(`No such module: ${id}`)
     bindings.set(id, answer)

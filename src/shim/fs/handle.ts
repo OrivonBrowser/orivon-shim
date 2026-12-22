@@ -17,6 +17,7 @@
 // FileHandle#createReadStream/createWriteStream make the stream classes of streams.ts over the handle itself, which they
 // keep open until they end (hold/release below), as Node's do.
 
+import { noteLarge, PAGE_CAP } from './sync-agent.js'
 import { Buffer } from 'buffer'
 import { EventEmitter } from 'events'
 import type { FileHandle, FileStat } from '../../contracts/handles.js'
@@ -42,7 +43,8 @@ import { keepTimes } from './times.js'
 import {
   assertRootOpenAllowed, isRootPath, rootDirectoryHandle, rootDirectoryHandleSync, rootReadError, rootTruncateError, rootWriteError
 } from './root.js'
-import { guardedSync, syncFsHasOpen, syncFsWithOpen, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
+import { besidePageFile } from './page-files.js'
+import { guardedSync, syncFsForFiles, syncFsHasOpen, syncFsWithOpen, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
 import { closeBlockingSide, handleOverBlocking, openBlockingSide, openFiles, readable, takeDescriptor, type OpenFile } from './open-files.js'
 import { toFsError } from './errors.js'
 import { standardSides } from './std-descriptors.js'
@@ -222,7 +224,7 @@ export class NodeFileHandle extends EventEmitter {
       const handle = await openFlagged(async (at, mode) => await getOrivon().fs.open(at, mode), confined, flags)
       const cursor = new LocalCursor(await initialCursor(handle, flags))
       const { blocking, refused } = openBlockingSide(confined, flags)
-      const file = NodeFileHandle.register({ asynchronous: handle, blocking, refused, cursor, path: confined, flags })
+      const file = NodeFileHandle.register({ asynchronous: besidePageFile(handle, blocking), blocking, refused, cursor, path: confined, flags })
       if (!existed) announce(confined, 'rename')
       return file.handle
     }, { syscall: 'open', path })
@@ -322,7 +324,10 @@ export class NodeFileHandle extends EventEmitter {
       if (this.isRoot) rootWriteError()
       const { bytes } = request
       const data = request.offset === 0 && request.length === bytes.length ? bytes : bytes.subarray(request.offset, request.offset + request.length)
-      const bytesWritten = await guarded(async () => await this.cursor.run(request.position, async (at) => await this.handle.write({ position: at, data })), { syscall: 'write' })
+      const bytesWritten = await guarded(async () => await this.cursor.run(request.position, async (at) => await this.handle.write({ position: at, data }).then((written) => {
+        if (at + written > PAGE_CAP) noteLarge()
+        return written
+      })), { syscall: 'write' })
       if (this.synchronous) await this.sync()
       if (!this.file.device) announce(this.identity, 'change')
       return { __proto__: null, bytesWritten, buffer: request.given }
@@ -922,7 +927,7 @@ export class SyncNodeFileHandle {
     }
     const existed = !(canCreate(flags) && watchersExist()) || tryStatSync(confined) !== false
     return guardedSync(() => {
-      const blocking = openFlaggedSync((at, mode) => syncFsWithOpen('fs.openSync').open(at, mode), confined, flags)
+      const blocking = openFlaggedSync((at, mode) => syncFsForFiles('fs.openSync').open(at, mode), confined, flags)
       const cursor = new LocalCursor(initialCursorSync(blocking, flags))
       const file = NodeFileHandle.register({ blocking, cursor, path: confined, flags })
       if (!existed) announce(confined, 'rename')
