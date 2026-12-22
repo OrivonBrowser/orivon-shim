@@ -498,7 +498,8 @@ var SYNC_NAMES = {
     "appendFileSync",
     "ftruncateSync",
     "fsyncSync",
-    "fdatasyncSync"
+    "fdatasyncSync",
+    "Utf8Stream"
   ]
 };
 var ALWAYS_PACKAGES = ["better-sqlite3"];
