@@ -216,10 +216,13 @@ export function _preloadModules (requests: unknown): void {
   loaderState.preloading = false
 }
 
-/** `Module._debug`: Node's logger for the `module` section of `NODE_DEBUG`, which prints nothing unless that section is on. Named as Node's is. */
+/** `Module._debug`: the logger of the `module` section of `NODE_DEBUG` (the shim's `util.debuglog`), which prints nothing unless that section is on. */
 export function deprecated (...args: unknown[]): void {
   (debug as (...parts: unknown[]) => void)(...args)
 }
+
+// A bundler renames the function above when another module has a `deprecated` of its own; Node's is named deprecated.
+Object.defineProperty(deprecated, 'name', { value: 'deprecated' })
 
 const MISSING = new Set(['ENOENT', 'EISDIR', 'ENOTDIR'])
 

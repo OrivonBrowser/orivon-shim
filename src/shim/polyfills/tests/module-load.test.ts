@@ -3,13 +3,41 @@
 // library built on it relies on (replacing Module._load, Module._resolveFilename or an entry of Module._extensions, the
 // order the cache and the parent's children are kept in, how a cycle and a throw are handled) is each a scenario here.
 
+import esbuild from 'esbuild'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import { OrivonShimError } from '../../errors.js'
 import { moduleSides, nodeClass, patched, scrub, shimClass, thrown, type Mod } from '../../tests/support/module-sides.js'
+import { shimEsbuildPlugin } from '../../tests/support/shim-esbuild-plugin.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
 import { loadObservers, loadWithHooks, resolveWithHooks } from '../module-hooks.js'
 
 const { both, compare } = moduleSides()
+
+const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
+
+/** What `script` leaves on `globalThis.__PROBE` when esbuild bundles it through the package's own plugin and it runs as a `<script>` tag runs it. */
+async function bundledProbe (script: string, minify: boolean): Promise<unknown> {
+  const built = await esbuild.build({
+    stdin: { contents: script, resolveDir: REPO_ROOT, sourcefile: 'module-probe.cjs', loader: 'js' },
+    bundle: true,
+    platform: 'browser',
+    format: 'iife',
+    minify,
+    write: false,
+    plugins: [shimEsbuildPlugin()],
+    logLevel: 'silent'
+  })
+  const [output] = built.outputFiles
+  if (output === undefined) throw new Error('esbuild produced no output for the probe')
+  const record = globalThis as unknown as { __PROBE?: unknown }
+  delete record.__PROBE
+  // eslint-disable-next-line no-new-func -- runs esbuild's own IIFE output, the same way a <script> tag would.
+  new Function(output.text)()
+  const probe = record.__PROBE
+  delete record.__PROBE
+  return probe
+}
 
 describe('Module._load and Module._resolveFilename, the functions every require goes through', () => {
   it('asks _load for every request and _resolveFilename only when the file is not already known to the requirer', () => {
@@ -332,6 +360,12 @@ describe('Module._debug', () => {
       expect(side.Module._debug('a message')).toBeUndefined()
     }
   })
+
+  it('is named deprecated in a bundle too, where esbuild renames a function that shares its name with another module\'s', async () => {
+    for (const minify of [false, true]) {
+      expect(await bundledProbe("globalThis.__PROBE = require('module')._debug.name", minify), `minify ${String(minify)}`).toBe(nodeClass._debug.name)
+    }
+  }, 60_000)
 })
 
 describe('Module.runMain', () => {

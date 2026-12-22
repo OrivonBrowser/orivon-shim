@@ -30,6 +30,11 @@ interface CacheEntry {
 /** Maps by file URL, and by the `//# sourceURL=` of the file as well: a reload of a file replaces what it had. */
 const cache = new Map<string, CacheEntry>()
 
+/** The key of a file URL: a stack frame names a file with `'` written `%27` (the loader's `sourceUrlOf`), which `pathToFileURL` leaves as it is. */
+function keyOf (url: string): string {
+  return url.replace(/'/g, '%27')
+}
+
 const kLeadingProtocol = /^\w+:\/\//
 const kNodeModules = /^(?:.*)[\\/]node_modules[\\/]/
 
@@ -185,8 +190,8 @@ function cacheSourceMap (filename: string, content: string, sourceURL: string, s
   const named = sourceURL === '' ? undefined : normalizeReferrerURL(sourceURL)
   const data = dataFromUrl(file, sourceMapURL)
   const entry: CacheEntry = { lineLengths: lineLengths(content), data, sourceMapURL: data === null ? sourceMapURL : null, sourceURL: named }
-  cache.set(file, entry)
-  if (named !== undefined) cache.set(named, entry)
+  cache.set(keyOf(file), entry)
+  if (named !== undefined) cache.set(keyOf(named), entry)
 }
 
 /** What the loader calls for each file it is about to evaluate: while source maps are on, remember the file's map. */
@@ -217,7 +222,7 @@ export function findSourceMap (sourceURL: string): SourceMap | undefined {
       // If the sourceURL is an invalid path, this will throw an error.
       sourceURL = pathToFileURL(sourceURL).href
     }
-    const entry = cache.get(sourceURL)
+    const entry = cache.get(keyOf(sourceURL))
     if (entry?.data === undefined || entry.data === null) {
       return undefined
     }

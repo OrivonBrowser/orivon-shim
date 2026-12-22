@@ -304,8 +304,6 @@ describe('runFork', () => {
   })
 
   it('installs a global require that esbuild\'s __require finds: a builtin by name, MODULE_NOT_FOUND for any other bare name', async () => {
-    // The app's own folder, which a bare name is looked for in and not found.
-    vi.stubGlobal('orivon', { fs: { readFileSync: () => { throw Object.assign(new Error('missing'), { name: 'OrivonError', code: 'notFound', platformCode: 'ENOENT' }) } } })
     const scope = fakeScope()
     const parent = fakeParent()
     let seen: { path: unknown, code: unknown } | undefined
@@ -315,7 +313,6 @@ describe('runFork', () => {
       try { require('bufferutil') } catch (error) { code = (error as { code?: string }).code }
       seen = { path: typeof (require('path') as { join: unknown }).join, code }
     })
-    vi.unstubAllGlobals()
     expect(seen).toEqual({ path: 'function', code: 'MODULE_NOT_FOUND' })
   })
 

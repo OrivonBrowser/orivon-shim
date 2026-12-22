@@ -3132,10 +3132,17 @@
           "absent": false
         },
         {
-          "level": "full",
-          "members": ["_debug", "_preloadModules"],
-          "note": "",
-          "report": "",
+          "level": "different",
+          "members": ["_debug"],
+          "note": "Prints nothing unless `NODE_DEBUG` names `module`, and then `MODULE <pid>: <message>`, written through `process.stderr.write` and formatted as Node formats a message, as Node does. Node's also warns DEP0077 under `--pending-deprecation`, which a page never has.",
+          "report": "never warns DEP0077",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["_preloadModules"],
+          "note": "Requires each request from the working directory as Node does, with the same `isPreloading` and dummy `internal/preload` parent, through `_load`, so it has `_load`'s differences. `inspector`, `node:test` and `node:sea` load in Node and fail here: this package does not map them, so `inspector` is `MODULE_NOT_FOUND` and the other two throw a named refusal. A `node:` name Node does not have throws a named refusal, not `ERR_UNKNOWN_BUILTIN_MODULE`. A package of `\"type\": \"module\"` throws a `SyntaxError`, where Node requires the ES module.",
+          "report": "has _load's differences: unmapped builtins, ES modules",
           "absent": false
         },
         {
@@ -3148,7 +3155,7 @@
         {
           "level": "different",
           "members": ["Module"],
-          "note": "Node's class: `new Module(id, parent)`, `load`, `require`, `_compile`, `parent`, `wrap` and `wrapper`, and `require('module') === Module`. It loads the site's own files only, evaluates them with `vm.compileFunction`, which needs the page's `'unsafe-eval'`, and cannot `require` an ES module.",
+          "note": "Node's class: `new Module(id, parent)`, `load`, `require`, `_compile`, `parent`, `wrap` and `wrapper`, and `require('module') === Module`. It loads the site's own files only, evaluates each as a function expression in `Module.wrapper`'s text, which needs the page's `'unsafe-eval'`, and cannot `require` an ES module. A stack frame of a loaded file has the line and column Node gives, except on the file's first line, whose columns also count the 62 characters of the wrapper's head. It names the file by its `file:` URL (a space or any character a URL escapes is written as a URL writes it) where Node names its path, and the function `eval` where Node's is `<anonymous>`.",
           "report": "loads the site's own files, not ES modules",
           "absent": false
         },
@@ -3197,7 +3204,7 @@
         {
           "level": "different",
           "members": ["findSourceMap"],
-          "note": "Answers a `SourceMap` only for a file the shim's loader ran while source maps were on, and `undefined` for the page's own bundle and for every ES module.",
+          "note": "Answers a `SourceMap` only for a file the shim's loader ran while source maps were on, and `undefined` for the page's own bundle and for every ES module. It takes the file's path or the `file:` URL a frame names it by, and `findOrigin(line, column)` on a frame of such a file answers the origin Node answers, except on the file's first line, where a frame's column also counts the 62 characters of the loader's wrapper head, so the origin is that many columns late.",
           "report": "sees only files the shim's loader ran",
           "absent": false
         },
@@ -3608,10 +3615,10 @@
       "about": "Reading lines",
       "rows": [
         {
-          "level": "full",
+          "level": "different",
           "members": ["Interface", "createInterface"],
-          "note": "",
-          "report": "",
+          "note": "Ctrl+Z in a terminal interface with no `SIGTSTP` listener leaves the line, raw mode and the listeners on `process` as they are, as Node does on Windows; Node on Linux and macOS leaves raw mode and stops the process until `SIGCONT`, and a page cannot stop itself.",
+          "report": "ctrl-z with no SIGTSTP listener changes nothing",
           "absent": false
         },
         {
@@ -3665,9 +3672,16 @@
       "rows": [
         {
           "level": "full",
-          "members": ["Interface", "Readline", "createInterface"],
+          "members": ["Readline"],
           "note": "",
           "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["Interface", "createInterface"],
+          "note": "Ctrl+Z in a terminal interface with no `SIGTSTP` listener leaves the line, raw mode and the listeners on `process` as they are, as Node does on Windows; Node on Linux and macOS leaves raw mode and stops the process until `SIGCONT`, and a page cannot stop itself.",
+          "report": "ctrl-z with no SIGTSTP listener changes nothing",
           "absent": false
         }
       ]

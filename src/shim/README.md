@@ -114,8 +114,11 @@ with `ORIVON_WRITE_PROCESS_IDENTITY=1`) and handed to `installGlobals` through `
 and `chrome` are never in `versions`. `getuid` and the ten other user and group functions answer the user `os.userInfo()` gives
 (1000, not root, a test holds the two together): the own id changes nothing, any other id is `EPERM`. `process.report` builds
 Node's document from what the page knows and `writeReport` writes it through the registered slot
-`Symbol.for('orivon.process.fs')`, which `fs/` fills when it loads; `process.sourceMapsEnabled` is the registered slot
-`Symbol.for('orivon.process.sourceMaps')`. `globals.ts` may import neither module, so a member that needs one reads its slot.
+`Symbol.for('orivon.process.fs')`, which `fs/` fills when it loads; `process.sourceMapsEnabled` and `process.setSourceMapsEnabled` read and write the registered slot
+`Symbol.for('orivon.process.sourceMaps')`, the one flag `module.getSourceMapsSupport` and `module.setSourceMapsSupport` keep
+([`polyfills/module-source-maps.ts`](polyfills/module-source-maps.ts)): a change through one is seen through the other, and
+the slot holds the frozen object with no prototype Node's `getSourceMapsSupport` answers. `globals.ts` may import neither
+module, so a member that needs one reads its slot.
 
 **Refusing an unbuilt member by name (A135, A169).** `net/net.ts`, `net/dns.ts`, `fs/fs.ts` and
 `http/http.ts`/`https.ts` wrap their default export with `refusingProxy`; every other module does

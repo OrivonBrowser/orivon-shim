@@ -11,6 +11,9 @@ import { EventEmitter as NodeEmitter, once } from 'node:events'
 import { connect, createServer as createRealServer, type Server as RealServer } from 'node:net'
 import { format as nodeFormat, inspect as nodeInspect, isDeepStrictEqual as nodeIsDeepStrictEqual, types as nodeTypes } from 'node:util'
 import { fileURLToPath, fileURLToPath as nodeFileURLToPath, pathToFileURL as nodePathToFileURL } from 'node:url'
+import nodeReadline from 'node:readline'
+import nodeReadlinePromises from 'node:readline/promises'
+import { PassThrough } from 'node:stream'
 import nodeAssert from 'node:assert'
 import nodeStream from 'node:stream'
 import nodeOs from 'node:os'
@@ -68,6 +71,36 @@ function v8RowNote (member: string): string {
 /** The note of the `v8` row that holds `serialize`. */
 function serializerRowNote (): string {
   return v8RowNote('serialize')
+}
+
+/** The rows of a Node module in `support.json`, each with the level and the note it holds. */
+function moduleRows (name: string): Array<{ level: string, members: string[], note: string, report: string }> {
+  const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ runtime: string, name: string, rows: Array<{ level: string, members: string[], note: string, report: string }> }> }
+  return table.modules.find((module) => module.runtime === 'node' && module.name === name)?.rows ?? []
+}
+
+/**
+ * What a terminal interface asks of its input and of `process` on Ctrl+Z with no `'SIGTSTP'` listener, with a
+ * `process.kill` that records its calls: the real one would stop the process that runs this test.
+ */
+async function ctrlZWithNoListener (readline: typeof nodeReadline): Promise<{ raw: boolean[], killed: unknown[][], sigcont: number }> {
+  const input = new PassThrough()
+  const raw: boolean[] = []
+  Object.assign(input, { setRawMode (mode: boolean) { raw.push(mode); return input } })
+  const killed: unknown[][] = []
+  const realKill = process.kill
+  const listenersBefore = process.listeners('SIGCONT')
+  process.kill = ((...args: unknown[]) => { killed.push(args); return true }) as typeof process.kill
+  try {
+    const rl = readline.createInterface({ input, output: new PassThrough(), terminal: true })
+    input.write('ab\x1a')
+    await sleep(10)
+    const added = process.listeners('SIGCONT').filter((listener) => !listenersBefore.includes(listener))
+    const answer = { raw: [...raw], killed: killed.map((call) => [...call]), sigcont: added.length }
+    for (const listener of added) process.off('SIGCONT', listener as () => void)
+    rl.close()
+    return answer
+  } finally { process.kill = realKill }
 }
 
 const closed: RealServer[] = []
@@ -544,6 +577,30 @@ describe('where a member works but not as Node does', () => {
     expect(() => vm.isContext(1 as never)).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE', message: expect.stringContaining('The "object" argument must be of type object') }))
     const { def } = await loadSurface('child_process')
     expect(() => new (def.ChildProcess as new () => unknown)()).toThrow(TypeError)
+  })
+
+  it('readline: Ctrl+Z in a terminal interface with no SIGTSTP listener stops Node on Linux and macOS and changes nothing on a page, and the rows of Interface and createInterface in readline and readline/promises say so', async () => {
+    const shimReadline = (await import('../polyfills/readline.js')).default as unknown as typeof nodeReadline
+    const shimPromises = (await import('../polyfills/readline-promises.js')).default
+    // Node leaves raw mode, stops its process and waits for SIGCONT on Linux and macOS, and does nothing on Windows.
+    const stops = process.platform !== 'win32'
+    const modules: Array<[string, typeof nodeReadline, typeof nodeReadline]> = [
+      ['readline', nodeReadline, shimReadline],
+      ['readline/promises', nodeReadlinePromises as unknown as typeof nodeReadline, shimPromises as unknown as typeof nodeReadline]
+    ]
+    for (const [name, node, shim] of modules) {
+      const real = await ctrlZWithNoListener(node)
+      expect([name, real]).toEqual([name, stops ? { raw: [true, false], killed: [[process.pid, 'SIGTSTP']], sigcont: 1 } : { raw: [true], killed: [], sigcont: 0 }])
+      expect([name, await ctrlZWithNoListener(shim)]).toEqual([name, { raw: [true], killed: [], sigcont: 0 }])
+      const rows = moduleRows(name)
+      const different = rows.find((row) => row.members.includes('Interface'))
+      expect([name, different?.level, [...(different?.members ?? [])].sort()]).toEqual([name, 'different', ['Interface', 'createInterface']])
+      for (const words of ['Ctrl+Z', 'no `SIGTSTP` listener', 'as Node does on Windows', 'Linux and macOS', '`SIGCONT`']) expect([name, different?.note.includes(words), words]).toEqual([name, true, words])
+      expect([name, different?.report]).toEqual([name, 'ctrl-z with no SIGTSTP listener changes nothing'])
+    }
+    // The rest of the two modules is Node's, so no other row says otherwise.
+    expect(moduleRows('readline').filter((row) => row.level !== 'full').map((row) => row.members)).toEqual([['Interface', 'createInterface']])
+    expect(moduleRows('readline/promises').filter((row) => row.level === 'full').map((row) => row.members)).toEqual([['Readline']])
   })
 
   it('process.exit emits exit with the code and then throws on a page, where Node ends with that code; reallyExit and abort throw without the event', async () => {

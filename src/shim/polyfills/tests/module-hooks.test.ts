@@ -4,6 +4,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { registerHooks as nodeRegisterHooks } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import fsDefault, * as fsNamespace from '../../fs/fs.js'
 import shimModule from '../module.js'
@@ -126,17 +127,8 @@ describe('syncBuiltinESMExports', () => {
 
   // Node: the named export follows the patch once this is called. Measured here, in a Node of its own.
   it('is where Node differs: a named import follows a patch of the default object only in Node', () => {
-    const script = `
-      import fs, * as ns from 'node:fs'
-      import { syncBuiltinESMExports } from 'node:module'
-      const original = fs.readFileSync
-      const patched = () => 'patched'
-      fs.readFileSync = patched
-      const before = ns.readFileSync === original
-      syncBuiltinESMExports()
-      console.log(JSON.stringify({ before, after: ns.readFileSync === patched }))
-    `
-    const node = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' })) as { before: boolean, after: boolean }
+    const script = fileURLToPath(new URL('./module-hooks-sync-builtin-node.mjs', import.meta.url))
+    const node = JSON.parse(execFileSync(process.execPath, [script], { encoding: 'utf8' })) as { before: boolean, after: boolean }
     expect(node).toEqual({ before: true, after: true })
 
     const members = fsDefault as unknown as Record<string, unknown>
