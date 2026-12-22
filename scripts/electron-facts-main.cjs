@@ -23,6 +23,9 @@ const tools = {
 }
 
 app.on('window-all-closed', () => {})
+// A case that needs schemes with privileges names them: Electron takes them only before `ready`.
+const { privileged } = require(casePath)
+if (privileged !== undefined) electron.protocol.registerSchemesAsPrivileged(privileged)
 app.whenReady().then(async () => {
   const value = await require(casePath)(electron, tools)
   fs.writeFileSync(out, JSON.stringify({ electron: process.versions.electron, platform: process.platform, value }))
