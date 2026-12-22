@@ -106,4 +106,20 @@ describe('a string longer than the longest one', () => {
     expect(read(bytes as never)).toEqual(nodeAnswers)
     expect(nodeAnswers[0]).toMatchObject({ code: 'ERR_STRING_TOO_LONG' })
   }, 120_000)
+
+  // Chromium's TextDecoder answers '' past the longest string where Node's throws, so UTF-8 is refused on its byte
+  // count, as Node's Buffer refuses it: also where the characters would fit.
+  it('refuses UTF-8 by its byte count, under a TextDecoder that answers an empty string', () => {
+    const bytes = Buffer.alloc(kStringMaxLength + 2, 'é')
+    const nodeBytes = NodeBuffer.from(bytes.buffer, bytes.byteOffset, bytes.length)
+    const read = (from: { toString: () => string }): unknown => answer(() => { from.toString(); return new Uint8Array(0) })
+    const expected = read(nodeBytes)
+    const decode = vi.spyOn(TextDecoder.prototype, 'decode').mockReturnValue('')
+    try {
+      expect(read(bytes)).toEqual(expected)
+    } finally {
+      decode.mockRestore()
+    }
+    expect(expected).toMatchObject({ code: 'ERR_STRING_TOO_LONG' })
+  }, 120_000)
 })
