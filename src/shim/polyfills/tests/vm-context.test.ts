@@ -203,6 +203,25 @@ describe('what a context shows', () => {
     vm.runInContext('"use strict"; var sv = 1; function sf() {}', sandbox)
     return [Object.keys(sandbox).sort(), vm.runInContext('"use strict"; let sl = 1; typeof sl', sandbox)]
   })
+  same("a property that holds the sandbox reads as the context's global", (vm) => {
+    const sandbox = vm.createContext({}) as Record<string, unknown>
+    sandbox.global = sandbox
+    return vm.runInContext('[global === globalThis, global === this, globalThis.global === this]', sandbox)
+  })
+  same('a strict var statement completes with nothing, patterns included', (vm) => {
+    const sandbox = vm.createContext({})
+    const values = ['var a = 1', 'var b', 'var c = 2, d = 3', 'var { p, q: [r] } = { p: 4, q: [5] }', 'if (true) var w = 6', 'for (var i = 0; i < 2; i++) i'].map((line) => vm.runInContext('"use strict"; void 0;\n' + line, sandbox))
+    return [values, vm.runInContext('[a, b, c, d, p, r, w, i]', sandbox)]
+  })
+  same('a function declared over a property writes it as an assignment does, and is silent when that is refused', (vm) => {
+    const written: unknown[] = []
+    const held: PropertyDescriptor[] = [{ get: () => 1, set: (value) => { written.push(typeof value) } }, { get: () => 1 }, { value: 1, writable: false }]
+    return ['', '"use strict"; void 0;\n'].flatMap((prologue) => held.map((descriptor) => {
+      // orivon:locked-global -- a property of the test's own sandbox object, locked on purpose
+      const sandbox = vm.createContext(Object.defineProperty({}, 'held', { configurable: true, enumerable: true, ...descriptor }))
+      return [vm.runInContext(prologue + 'function held () {} typeof held', sandbox), written.length]
+    }))
+  })
   same('a for loop var and a var in a block', (vm) => {
     const sandbox = vm.createContext({})
     vm.runInContext('{ var inner = 1 } for (var i = 0; i < 2; i++) {}', sandbox)
@@ -558,5 +577,14 @@ describe('what a page cannot give, against Node', () => {
   })
   it('the engine\'s timeout is checked and not enforced', () => {
     expect(shim.runInNewContext('1', {}, { timeout: 1 })).toBe(1)
+  })
+})
+
+describe('runInThisContext, between scripts', () => {
+  const run = (vm: Vm, code: string): unknown => { try { return vm.runInThisContext(code) } catch (error) { return `${(error as Error).name}: ${(error as Error).message}` } }
+  it('keeps a let, const and class for the next script and refuses to declare one again', () => {
+    const lines = (tag: string): string[] => [`let ${tag}a = 1`, `${tag}a`, `${tag}a = 2; ${tag}a`, `let ${tag}a = 3`, `var ${tag}a = 3`, `const ${tag}b = 1, ${tag}c = 2`, `class ${tag}K {}`, `typeof ${tag}K`, `var ${tag}v = 1`, `let ${tag}v = 2`, `7; let ${tag}t = 1`]
+    const answer = (vm: Vm, tag: string): string => JSON.stringify(lines(tag).map((line) => run(vm, line))).replaceAll(tag, '')
+    expect(answer(shim, 'shimLex_')).toBe(answer(nodeVm, 'nodeLex_'))
   })
 })

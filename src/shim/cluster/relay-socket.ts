@@ -16,7 +16,8 @@ function reset (): Error {
   return Object.assign(new Error('connection reset'), { code: 'reset' })
 }
 
-export function relayedSocket (channel: string, addresses: RelayedAddresses): TcpSocket {
+/** With `confirmed`, a write ends once the other end has passed the bytes on, so what follows it on another channel finds them sent. */
+export function relayedSocket (channel: string, addresses: RelayedAddresses, confirmed = false): TcpSocket {
   let controller!: ReadableStreamDefaultController<Uint8Array>
   let owed = 0
   let readEnded = false
@@ -58,7 +59,7 @@ export function relayedSocket (channel: string, addresses: RelayedAddresses): Tc
     cancel () { link.close(true); readEnded = true; writeEnded = true; finish() }
   }, { highWaterMark: RELAY_WINDOW, size: (chunk) => chunk.byteLength })
   const writable = new WritableStream<Uint8Array>({
-    write: async (chunk) => { await link.send(chunk) },
+    write: async (chunk) => { await link.send(chunk); if (confirmed) await link.taken() },
     close: () => { link.end(); writeEnded = true; finish() },
     abort: () => { link.close(true); readEnded = true; writeEnded = true; finish() }
   })

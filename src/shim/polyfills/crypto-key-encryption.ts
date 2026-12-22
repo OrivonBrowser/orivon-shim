@@ -5,6 +5,7 @@
 
 import { Buffer } from 'buffer'
 import cryptoBrowserify from 'crypto-browserify'
+import { createCipheriv, createDecipheriv, getCiphers } from './crypto-ciphers.js'
 import {
   INTEGER, OCTET_STRING, SEQUENCE, asBigInt, childrenOf, concatBytes, hasTag, integer, nullValue, objectId, objectIdOf, octetString,
   parseAsn1, sequence, writePem
@@ -39,17 +40,17 @@ export function cipherSpec (name: string): CipherSpec {
   const lower = name.toLowerCase()
   const spec = CIPHERS.find((candidate) => candidate.name === (ALIASES[lower] ?? lower))
   if (spec !== undefined) return spec
-  if ((cryptoBrowserify.getCiphers() as string[]).includes(lower)) throw new UnsupportedKeyError(`the cipher ${name} for a protected key`)
+  if (getCiphers().some((known) => known.toLowerCase() === lower)) throw new UnsupportedKeyError(`the cipher ${name} for a protected key`)
   throw new UnknownCipherError(name)
 }
 
 const randomBytes = (count: number): Uint8Array => new Uint8Array(cryptoBrowserify.randomBytes(count))
 
 function cbc (decrypt: boolean, spec: { name: string }, key: Uint8Array, iv: Uint8Array, data: Uint8Array): Uint8Array {
-  const make = decrypt ? cryptoBrowserify.createDecipheriv : cryptoBrowserify.createCipheriv
+  const make = decrypt ? createDecipheriv : createCipheriv
   try {
-    const cipher = make(spec.name, key as Buffer, iv as Buffer)
-    return new Uint8Array(Buffer.concat([cipher.update(data as Buffer), cipher.final()]))
+    const cipher = make(spec.name, key, iv)
+    return new Uint8Array(Buffer.concat([cipher.update(data) as Buffer, cipher.final() as Buffer]))
   } catch (error) {
     if (decrypt) throw new BadDecryptError('bad decrypt')
     throw error

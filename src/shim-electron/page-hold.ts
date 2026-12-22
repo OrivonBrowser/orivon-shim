@@ -18,6 +18,10 @@
 // browser's (its `isTrusted` is `false`) and passes. `document.readyState` is an own getter on the document, over
 // the browser's, that answers how far the page has been shown to have come.
 //
+// Discarding. A page that is never run (the first window shows a document in a frame over it) reads the browser's own
+// `readyState` again, and a `readystatechange` that passed under the hold is told once more, by the listeners that were
+// there before the host: they heard it while `readyState` read `loading`.
+//
 // Releasing. A browser runs a script element once, when it is first connected, so a held element can never run: it
 // is replaced, in its place, by a fresh element with its real type and every other attribute. The fresh elements
 // are inserted by a script, and the order is kept with what a browser promises for those:
@@ -130,7 +134,7 @@ function turnOf (held: Element): Turn {
 }
 
 /** The element a held script is replaced by: its real type, and every other attribute as the page wrote it. */
-function freshScript (document: Document, held: HTMLScriptElement): HTMLScriptElement {
+export function freshScript (document: Document, held: HTMLScriptElement): HTMLScriptElement {
   const fresh = document.createElement('script')
   for (const { name, value } of Array.from(held.attributes)) {
     if (name === HELD_KIND_ATTRIBUTE) continue
@@ -168,7 +172,12 @@ function openHost (env: HostEnv, document: Document | undefined): PageHost {
   }
 }
 
-function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: Document): PageHost {
+/** How a host runs a held script where the browser cannot run it as written (`served-page.ts`): one at a time, in order. */
+export interface ScriptHost {
+  readonly runScript?: (held: HTMLScriptElement) => Promise<void>
+}
+
+function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: Document, { runScript }: ScriptHost): PageHost {
   const view = env.global as unknown as View
   const real = realReadyState(document)
   /** What `document.readyState` answers while the host holds it. */
@@ -234,6 +243,7 @@ function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: 
     await tasks(1)
   }
   const put = (heldScript: HTMLScriptElement): { fresh: HTMLScriptElement, ran: Promise<void> | undefined } => {
+    if (runScript !== undefined) return { fresh: heldScript, ran: turnOf(heldScript) === 'never' ? undefined : runScript(heldScript) }
     const fresh = freshScript(document, heldScript)
     const ran = fresh.hasAttribute('src') && turnOf(heldScript) !== 'never' ? settled(fresh) : undefined
     heldScript.replaceWith(fresh)
@@ -270,8 +280,11 @@ function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: 
     for (const script of of('deferred')) {
       if (!script.isConnected) continue
       const { fresh, ran } = put(script)
-      inOrder.push(ran)
-      last = fresh
+      if (runScript !== undefined) await ran
+      else {
+        inOrder.push(ran)
+        last = fresh
+      }
     }
     if (last !== undefined && !last.hasAttribute('src')) inOrder.push(after(last))
     await Promise.all(inOrder)
@@ -312,6 +325,16 @@ function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: 
 
   return {
     get held () { return held },
+    discard: () => {
+      if (!held) return
+      held = false
+      clearDrawing(document)
+      letGo()
+      // What waits for this page to be drawn over, the menu bar among them, goes on.
+      dom.open()
+      // The browser defines `<webview>` at a `readystatechange` that does not read `loading`: the ones that passed under the hold did.
+      if (document.readyState !== 'loading') fire(document, new view.Event('readystatechange'))
+    },
     release: () => {
       if (!held) return
       held = false
@@ -329,8 +352,8 @@ function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: 
   }
 }
 
-export const createPageHost: CreatePageHost = (env) => {
+export const createPageHost = ((env, scripts: ScriptHost = {}) => {
   const document = env.global.document
   const config = env.config
-  return document === undefined || config === null ? openHost(env, document) : holdingHost({ ...env, config }, document)
-}
+  return document === undefined || config === null ? openHost(env, document) : holdingHost({ ...env, config }, document, scripts)
+}) satisfies CreatePageHost

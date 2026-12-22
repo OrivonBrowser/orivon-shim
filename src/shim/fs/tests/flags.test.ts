@@ -54,14 +54,18 @@ describe('openRequest', () => {
     expect(openRequest(null)).toEqual({ flags: 'r', synchronous: false, directory: false })
   })
 
-  it('drops the bits that change nothing here (O_NONBLOCK, O_NOFOLLOW, O_NOCTTY, O_NOATIME)', () => {
-    for (const bit of [C.O_NONBLOCK, C.O_NOFOLLOW, C.O_NOCTTY, C.O_NOATIME]) {
+  it('carries O_NOFOLLOW to the open, which refuses a link with it', () => {
+    expect(openRequest(C.O_RDONLY | C.O_NOFOLLOW)).toEqual({ flags: 'r', synchronous: false, directory: false, noFollow: true })
+  })
+
+  it('drops the bits that change nothing here (O_NONBLOCK, O_NOCTTY, O_NOATIME)', () => {
+    for (const bit of [C.O_NONBLOCK, C.O_NOCTTY, C.O_NOATIME]) {
       expect(openRequest(C.O_RDONLY | bit)).toEqual({ flags: 'r', synchronous: false, directory: false })
     }
   })
 
-  it('refuses a bit it cannot honour by its name: O_DIRECT, and O_DIRECTORY on a call that writes', () => {
-    expect(() => openRequest(C.O_RDONLY | C.O_DIRECT)).toThrow(expect.objectContaining({ code: 'EINVAL', message: expect.stringContaining('O_DIRECT') }))
+  it('drops O_DIRECT, and refuses O_DIRECTORY on a call that writes by its name', () => {
+    expect(openRequest(C.O_RDONLY | C.O_DIRECT)).toEqual({ flags: 'r', synchronous: false, directory: false })
     expect(() => openRequest(C.O_RDWR | C.O_DIRECTORY)).toThrow(expect.objectContaining({ code: 'EINVAL' }))
   })
 

@@ -476,12 +476,19 @@ describe('the digests of createHash in a signature', () => {
     }
   })
 
-  it.each(['shake128', 'shake256', 'md4', 'whirlpool'])('%s is refused by name', (name) => {
+  it.each(['shake128', 'shake256'])('%s fails with Node\'s error', (name) => {
+    for (const key of ['p256', 'rsa'] as const) {
+      expect(outcome(() => shim.sign(name, d, priv(shim, key)))).toBe(outcome(() => real.sign(name, d, priv(real, key))))
+      expect(outcome(() => shim.verify(name, d, pub(shim, key), Buffer.alloc(1)))).toBe(outcome(() => real.verify(name, d, pub(real, key), Buffer.alloc(1))))
+    }
+  })
+
+  it.each(['md4', 'whirlpool'])('%s is refused by name', (name) => {
     expect(() => shim.sign(name, d, priv(shim, 'p256'))).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'crypto.sign' }))
     expect(() => shim.verify(name, d, pub(shim, 'p256'), Buffer.alloc(1))).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'crypto.verify' }))
   })
 
-  it('X9.31 padding and a CryptoKey are refused by name', () => {
+  it('X9.31 padding is refused by name', () => {
     expect(() => shim.sign('sha256', d, { key: priv(shim, 'rsa'), padding: 5 })).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'crypto.sign' }))
     expect(() => shim.verify('sha256', d, { key: pub(shim, 'rsa'), padding: 5 }, Buffer.alloc(128))).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'crypto.verify' }))
     // With a callback the refusal is still at the call, and a key that is an rsa-pss key is Node's error, not a refusal.
@@ -506,10 +513,13 @@ describe('the options a key is read with', () => {
 })
 
 describe('a CryptoKey', () => {
-  it('is refused by name, as the key of sign and of verify, alone or in an object', async () => {
-    const { privateKey, publicKey } = await nodeCrypto.webcrypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']) as CryptoKeyPair
-    for (const key of [privateKey, { key: privateKey }]) expect(() => shim.sign('sha256', d, key)).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'crypto.sign' }))
-    for (const key of [publicKey, { key: publicKey }]) expect(() => shim.verify('sha256', d, key, Buffer.alloc(1))).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'crypto.verify' }))
+  it('of crypto.webcrypto.subtle signs and verifies, alone or in an object', async () => {
+    const own = page.webcrypto.subtle
+    const { privateKey, publicKey } = await own.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']) as CryptoKeyPair
+    for (const [signer, verifier] of [[privateKey, publicKey], [{ key: privateKey }, { key: publicKey }]]) {
+      expect(shim.verify('sha256', d, verifier, shim.sign('sha256', d, signer)!)).toBe(true)
+    }
+    expect(() => shim.sign('sha256', d, publicKey)).toThrow(expect.objectContaining({ code: 'ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE' }))
   })
 })
 

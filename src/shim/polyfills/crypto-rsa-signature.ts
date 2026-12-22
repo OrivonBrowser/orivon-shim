@@ -210,9 +210,9 @@ function checkPss (key: RsaKey, mode: Extract<Mode, { pss: true }>, hash: Uint8A
 // ---------------------------------------------------------------------------------------------------- the operations
 
 /** `crypto.sign` for an RSA or RSA-PSS key: the message is hashed with the call's digest, else the key's own, else sha256. */
-export function signRsa (key: RsaKey, digest: Digest | undefined, message: Uint8Array, options: RsaOptions): Uint8Array {
+export function signRsa (key: RsaKey, digest: Digest | undefined, message: Uint8Array, options: RsaOptions, hashed = false): Uint8Array {
   const mode = modeOf(key, digest, options, 'sign', 'crypto.sign')
-  const hash = mode.digest.hash(message)
+  const hash = hashed ? message : mode.digest.hash(message)
   const size = sizeOf(key)
   let encoded: Uint8Array | undefined
   if (mode.pss) {
@@ -225,7 +225,7 @@ export function signRsa (key: RsaKey, digest: Digest | undefined, message: Uint8
 }
 
 /** `crypto.verify` for an RSA or RSA-PSS key. A signature that does not fit, and a key OpenSSL will not run a public operation with, is `false`, never an error. */
-export function verifyRsa (key: RsaKey, digest: Digest | undefined, message: Uint8Array, signature: Uint8Array, options: RsaOptions): boolean {
+export function verifyRsa (key: RsaKey, digest: Digest | undefined, message: Uint8Array, signature: Uint8Array, options: RsaOptions, hashed = false): boolean {
   const mode = modeOf(key, digest, options, 'verify', 'crypto.verify')
   if (publicKeyFault(key) !== undefined) return false
   const size = sizeOf(key)
@@ -233,7 +233,7 @@ export function verifyRsa (key: RsaKey, digest: Digest | undefined, message: Uin
   const value = bytesToBigInt(signature)
   if (value >= key.n) return false
   const signed = bigIntToBytes(publicOperation(key, value), size)
-  const hash = mode.digest.hash(message)
+  const hash = hashed ? message : mode.digest.hash(message)
   if (mode.pss) return checkPss(key, mode, hash, signed)
   const expected = encodeV15(mode.digest, hash, size)
   return expected !== undefined && sameBytes(signed, expected)

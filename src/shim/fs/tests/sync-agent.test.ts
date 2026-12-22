@@ -1,7 +1,7 @@
 // The page's synchronous calls past the channel's cap, beside Node: through the helper once it is up, and by a posted
 // write before it is.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as node from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,6 +9,9 @@ import { CAP, openPage, WALK, type Page } from './support/page-sync-agent.js'
 
 let root: string
 let page: Page | undefined
+
+// The compile is paid here, which a loaded machine takes longer over than one test may.
+beforeAll(async () => { await import('../fs.js'); vi.resetModules() }, 240_000)
 
 beforeEach(() => {
   root = node.mkdtempSync(join(tmpdir(), 'orivon-sync-agent-'))
@@ -79,8 +82,11 @@ describe('with the helper up', () => {
 
   it('removes the folders of helpers that are gone', async () => {
     node.mkdirSync(join(root, '.orivon-shim-sync', 'gone'), { recursive: true })
+    node.writeFileSync(join(root, '.orivon-shim-sync', 'large'), '')
     await load(true)
     await vi.waitFor(() => { expect(node.readdirSync(join(root, '.orivon-shim-sync'))).not.toContain('gone') })
+    // The mark that the site holds a file over the cap is no helper's folder.
+    expect(node.existsSync(join(root, '.orivon-shim-sync', 'large'))).toBe(true)
   })
 
   it('gives up on a helper that stops answering', async () => {
@@ -104,7 +110,8 @@ describe('before the helper is up', () => {
     const data = bytes(size)
     fs.writeFileSync('file', data)
     expect(onDisk('file').equals(data)).toBe(true)
-    expect(node.readdirSync(root)).toEqual(['file'])
+    // Beside the file is the shim's own index of the root's names (root-index.ts).
+    expect(node.readdirSync(root).filter((name) => name !== '.orivon-shim-root')).toEqual(['file'])
   })
 
   it('reports a missing folder and a folder in the way as Node does, touching nothing', async () => {
@@ -123,4 +130,53 @@ describe('before the helper is up', () => {
     expect(() => fs.readFileSync('file')).toThrow(expect.objectContaining({ code: 'limit' }))
     wait.mockRestore()
   })
+})
+
+describe('a helper that fails', () => {
+  const worker = (): { made: Array<{ onmessage: ((event: MessageEvent) => void) | null }>, create: () => never } => {
+    const made: Array<{ onmessage: ((event: MessageEvent) => void) | null }> = []
+    const create = (): never => {
+      const one = { onmessage: null, onerror: null, postMessage: () => {}, terminate: () => {} }
+      made.push(one)
+      return one as never
+    }
+    return { made, create }
+  }
+
+  it('lets the wait go on where its first file call is refused', async () => {
+    node.writeFileSync(join(root, '.orivon-shim-sync'), 'a file where its folder goes')
+    page = openPage(root)
+    const agent = await import('../sync-agent.js')
+    agent.startSyncAgent(page.create)
+    await agent.syncAgentReady()
+    expect((await import('../fs.js')).existsSync('.orivon-shim-sync')).toBe(true)
+  }, 8_000)
+
+  it('lets the wait go on where it says nothing, and is not forked again', async () => {
+    const agent = await import('../sync-agent.js')
+    const { made, create } = worker()
+    vi.useFakeTimers()
+    try {
+      agent.startSyncAgent(create)
+      let settled = false
+      void agent.syncAgentReady().then(() => { settled = true })
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(settled).toBe(true)
+      agent.startSyncAgent()
+      expect(made).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  }, 60_000)
+
+  it('is replaced at the next call where it ended after it was up', async () => {
+    const agent = await import('../sync-agent.js')
+    const { made, create } = worker()
+    agent.startSyncAgent(create)
+    made[0]!.onmessage!({ data: { type: 'ipc', message: { ready: true } } } as MessageEvent)
+    await agent.syncAgentReady()
+    made[0]!.onmessage!({ data: { type: 'exit', code: 1 } } as MessageEvent)
+    agent.startSyncAgent()
+    expect(made).toHaveLength(2)
+  }, 60_000)
 })

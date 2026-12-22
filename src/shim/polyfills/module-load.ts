@@ -12,7 +12,7 @@ import { codedError } from '../node-errors.js'
 import { hasBuiltin, loadBuiltin } from './cjs-builtins.js'
 import { makeRequire, parseJson, processOf, type CjsRequire } from './cjs-loader.js'
 import { debug, loaderState, Module, updateChildren, type ExtensionHandler } from './module-class.js'
-import { loadWithHooks, resolveWithHooks, type LoadResult } from './module-hooks.js'
+import { compileImports, loadWithHooks, resolveWithHooks, type LoadResult } from './module-hooks.js'
 import { readSource } from './module-resolve.js'
 import { appPathname } from './page-file-url.js'
 import { fileURLToPath } from './url.js'
@@ -217,10 +217,13 @@ export function _preloadModules (requests: unknown): void {
   loaderState.preloading = false
 }
 
-/** `Module._debug`: Node's logger for the `module` section of `NODE_DEBUG`, which prints nothing unless that section is on. Named as Node's is. */
+/** `Module._debug`: the logger of the `module` section of `NODE_DEBUG` (the shim's `util.debuglog`), which prints nothing unless that section is on. */
 export function deprecated (...args: unknown[]): void {
   (debug as (...parts: unknown[]) => void)(...args)
 }
+
+// A bundler renames the function above when another module has a `deprecated` of its own; Node's is named deprecated.
+Object.defineProperty(deprecated, 'name', { value: 'deprecated' })
 
 const MISSING = new Set(['ENOENT', 'EISDIR', 'ENOTDIR'])
 
@@ -249,12 +252,17 @@ function inEsModulePackage (file: string): boolean {
   }
 }
 
-/** `runMain(main = process.argv[1])`: `main` loaded as the main module (`require.main`, `process.mainModule`). An ES module entry is refused: nothing here evaluates one. */
+/**
+ * `runMain(main = process.argv[1])`: `main` loaded as the main module (`require.main`, `process.mainModule`). An ES
+ * module entry is linked and run after this returns, as in Node, with `import.meta.main` true; what it throws is the
+ * program's uncaught exception.
+ */
 export function runMain (main: string = processOf()?.argv?.[1] as string): void {
   const resolved = Module._findPath(resolve(main), null, true)
   if (resolved !== false && !resolved.endsWith('.cjs') && (resolved.endsWith('.mjs') || (resolved.endsWith('.js') && inEsModulePackage(resolved)))) {
-    throw refuseShim('module.runMain', 'not-applicable',
-      `runMain loads a CommonJS entry, and '${resolved}' is an ES module (a .mjs file, or a file of a package of "type": "module"): import it instead`)
+    // module-import.ts sets it, and is loaded whenever `module` is.
+    compileImports.runEsm!(resolved)
+    return
   }
   Module._load(main, null, true)
 }

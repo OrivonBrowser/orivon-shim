@@ -12,17 +12,20 @@ import { refuseShim } from '../errors.js'
 import { readFileSync } from '../fs/fs.js'
 import fsPromises from '../fs/promises.js'
 import { codedError } from '../node-errors.js'
+import { FORK_LIVENESS_SYMBOL } from '../worker/symbols.js'
 import { hasBuiltin, loadBuiltin } from './cjs-builtins.js'
 import { parseJson, stripBOM } from './cjs-loader.js'
 import { Module } from './module-class.js'
 import { hasImportHooks, loadImportThroughHooks, resolveImportThroughHooks } from './module-customization.js'
 import { defaultResolve, type EsmContext } from './module-esm-resolve.js'
+import { carried } from './module-carry.js'
 import { looksLikeModule, rewriteDynamicImports, transformModule, type TransformedModule } from './module-esm-transform.js'
 import { compileImports } from './module-hooks.js'
 import { getPackageScopeConfig } from './module-package-json.js'
 import { loadChain, resolveChain, type LoaderHooks } from './module-register.js'
 import { canBeRequiredWithoutScheme, shimResolveFs } from './module-resolve-statics.js'
 import { stripTypeScriptTypes } from './module-typescript.js'
+import { throwUncaught } from '../uncaught.js'
 import { fileURLToPath, pathToFileURL } from './url.js'
 import { runInThisContext } from './vm.js'
 
@@ -44,6 +47,8 @@ interface ModuleRecord {
   readonly requests: ReadonlyArray<{ specifier: string, attributes: Attributes }>
   /** Runs a module that is not an ES module, and fills its namespace. */
   readonly execute?: () => void | Promise<void>
+  /** The default load step gave this format, so a later import's attributes are held to it, as Node's are. */
+  checked?: boolean
   deps: ModuleRecord[]
   linking?: Promise<ModuleRecord[]>
   generator?: Generator<unknown, unknown> | AsyncGenerator<unknown, unknown>
@@ -69,6 +74,8 @@ interface Loader {
 const registered: LoaderHooks[] = []
 let registering: Promise<void> = Promise.resolve()
 let registrationFailure: { error: unknown } | undefined
+/** The modules of the hooks, apart from the app's. */
+const hookModules: Pick<Loader, 'records' | 'made'> = { records: new Map(), made: new Map() }
 
 /** Loaded at the first import and not with this file: some of those builtins read `Module` as they load. */
 async function registerMoreBuiltins (): Promise<void> {
@@ -111,13 +118,27 @@ function fillNamespace (record: ModuleRecord, getters: ReadonlyMap<string, () =>
 
 // ---- resolve
 
-function defaultResolution (specifier: string, parentURL: string): { url: string, format?: string } {
+/** The format Node's default resolve answers with the URL: what the name and the package say, null where only the load can tell. */
+function resolvedFormat (url: string): string | null {
+  if (!url.startsWith('file:')) return null
+  const path = fileURLToPath(url)
+  try {
+    const format = formatByName(url, path)
+    return format === undefined || format === 'typescript' ? null : format
+  } catch {
+    // The load says what is wrong with the file.
+    return null
+  }
+}
+
+function defaultResolution (specifier: string, parentURL: string): { url: string, format: string | null } {
   const bare = specifier.startsWith('node:') ? specifier.slice(5) : specifier
   if (specifier.startsWith('node:') || canBeRequiredWithoutScheme(specifier)) {
     if (!hasBuiltin(bare)) throw codedError(Error, 'ERR_UNKNOWN_BUILTIN_MODULE', `No such built-in module: ${specifier}`)
-    return { url: `node:${bare}`, format: 'builtin' }
+    return { url: `node:${bare}`, format: specifier.startsWith('node:') ? null : 'builtin' }
   }
-  return { url: defaultResolve(resolution, specifier, parentURL) }
+  const url = defaultResolve(resolution, specifier, parentURL)
+  return { url, format: resolvedFormat(url) }
 }
 
 type Resolution = ReturnType<typeof resolveImportThroughHooks>
@@ -139,7 +160,7 @@ async function answered<T> (run: () => Promise<T>): Promise<() => T> {
 
 async function resolveModule (loader: Loader, specifier: string, parentURL: string, attributes: Attributes): Promise<{ url: string, format?: string | null | undefined }> {
   const hooks = loader.hooks()
-  const plain = (request: string, parent: string | undefined): { url: string, format?: string | undefined } => defaultResolution(request, parent ?? parentURL)
+  const plain = (request: string, parent: string | undefined): { url: string, format: string | null } => defaultResolution(request, parent ?? parentURL)
   let step = (request: string, parent: string | undefined): Resolution => plain(request, parent)
   if (hooks.some((hook) => hook.resolve !== undefined)) {
     const chain = async (): Promise<Resolution> => await resolveChain(hooks, specifier, { conditions: IMPORT_CONDITIONS, importAttributes: attributes, parentURL },
@@ -153,7 +174,7 @@ async function resolveModule (loader: Loader, specifier: string, parentURL: stri
 
 // ---- load
 
-interface Source { format: string, source: unknown }
+interface Source { format: string, source: unknown, responseURL?: string }
 
 function dataUrl (url: string): { mime: string, bytes: Uint8Array } {
   const match = /^data:([^,]*?)(;base64)?,([\s\S]*)$/.exec(url)
@@ -172,7 +193,7 @@ function formatByName (url: string, path: string): string | undefined {
   if (extension === '.cjs') return 'commonjs'
   if (extension === '.json') return 'json'
   if (extension === '.wasm') return 'wasm'
-  const type = (): unknown => (getPackageScopeConfig(shimResolveFs, url) as { type?: unknown }).type
+  const type = (): unknown => getPackageScopeConfig(shimResolveFs, url).type
   if (extension === '.ts' || extension === '.mts' || extension === '.cts') {
     if (path.includes('/node_modules/')) throw codedError(Error, 'ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING', `Stripping types is currently unsupported for files under node_modules, for "${url}"`)
     if (extension === '.mts') return 'module-typescript'
@@ -211,22 +232,30 @@ function withFormat (url: string, hint: string | null | undefined, read: () => U
   return { format, source }
 }
 
-async function loadSource (loader: Loader, url: string, hint: string | null | undefined, attributes: Attributes): Promise<Source> {
+/** A module's format and source, and whether the default step gave that format: only it checks the import attributes. */
+async function loadSource (loader: Loader, url: string, hint: string | null | undefined, attributes: Attributes): Promise<Source & { checked: boolean }> {
   // Read ahead of the chain, whose synchronous hooks take it as it is. `fs/promises` has no size limit on a page.
   let bytes: Uint8Array | undefined
   if (url.startsWith('file:')) bytes = await (fsPromises.readFile(fileURLToPath(url)) as unknown as Promise<Uint8Array>).catch(() => undefined)
   const read = (at: string): Uint8Array => at === url && bytes !== undefined ? bytes : readFileSync(fileURLToPath(at)) as unknown as Uint8Array
-  const plain = (at: string, format: string | null | undefined): Source => withFormat(at, format, () => read(at))
+  let byDefault: string | undefined
+  const plain = (at: string, format: string | null | undefined): Source => {
+    const { format: found, source } = withFormat(at, format, () => read(at))
+    checkAttributes(at, found, attributes)
+    byDefault = found
+    return { format: found, responseURL: at, source }
+  }
+  const answer = (given: Source): Source & { checked: boolean } => ({ ...given, checked: given.format === byDefault })
   const hooks = loader.hooks()
   let step = plain
   if (hooks.some((hook) => hook.load !== undefined)) {
-    const chain = async (): Promise<Source> => await loadChain(hooks, url, { conditions: IMPORT_CONDITIONS, format: hint ?? undefined, importAttributes: attributes },
+    const chain = async (): Promise<Source> => await loadChain(hooks, url, { conditions: IMPORT_CONDITIONS, format: hint, importAttributes: attributes },
       async (next, context) => plain(next, context.format)) as Source
-    if (!hasImportHooks('load')) return await chain()
+    if (!hasImportHooks('load')) return answer(await chain())
     const given = await answered(chain)
     step = (at, format) => at === url ? given() : plain(at, format)
   }
-  return loadImportThroughHooks(url, hint ?? undefined, attributes, (next, context) => step(next, context.format)) as Source
+  return answer(loadImportThroughHooks(url, hint, attributes, (next, context) => step(next, context.format)) as Source)
 }
 
 // ---- records
@@ -320,7 +349,7 @@ function makeRecord (loader: Loader, url: string, loaded: Source): ModuleRecord 
   }
   let module: TransformedModule
   try {
-    module = transformModule(text)
+    module = transformModule(carried(text))
   } catch (error) {
     throw syntaxError(url, error)
   }
@@ -330,6 +359,7 @@ function makeRecord (loader: Loader, url: string, loaded: Source): ModuleRecord 
 async function createRecord (loader: Loader, url: string, hint: string | null | undefined, attributes: Attributes): Promise<ModuleRecord> {
   const loaded = await loadSource(loader, url, hint, attributes)
   const made = loaded.format === 'wasm' ? await webAssemblyRecord(url, loaded.source as BufferSource) : makeRecord(loader, url, loaded)
+  made.checked = loaded.checked
   loader.made.set(url, made)
   return made
 }
@@ -366,7 +396,7 @@ async function moduleFor (loader: Loader, specifier: string, parentURL: string, 
     found.catch(() => { loader.records.delete(url) })
   }
   const made = await found
-  checkAttributes(url, made.format, attributes)
+  if (made.checked === true) checkAttributes(url, made.format, attributes)
   return made
 }
 
@@ -400,6 +430,18 @@ async function linkGraph (loader: Loader, root: ModuleRecord): Promise<ModuleRec
   return graph
 }
 
+/** The entry `runMain` is running, the one module whose `import.meta.main` is true. */
+let mainUrl: string | undefined
+
+function runEsm (filename: string): void {
+  const url = pathToFileURL(filename).href
+  mainUrl = url
+  void (async () => {
+    await mainLoader.ready()
+    await load(mainLoader, await moduleFor(mainLoader, url, url, {}))
+  })().catch((error: unknown) => { throwUncaught(error) })
+}
+
 function metaOf (url: string): object {
   const meta = Object.create(null) as Record<string, unknown>
   if (url.startsWith('file:')) {
@@ -407,7 +449,7 @@ function metaOf (url: string): object {
     meta.dirname = dirname(path)
     meta.filename = path
   }
-  meta.main = false
+  meta.main = url === mainUrl
   meta.resolve = function resolve (specifier: unknown): string { return defaultResolution(String(specifier), url).url }
   meta.url = url
   return meta
@@ -416,17 +458,24 @@ function metaOf (url: string): object {
 // ---- require() of an ES module
 
 /** The record a `require()` needs at once: the synchronous hooks are the only ones that can answer it. */
-function recordNow (url: string, format: string | undefined, attributes: Attributes): ModuleRecord {
+function recordNow (url: string, format: string | null | undefined, attributes: Attributes): ModuleRecord {
   let made = mainLoader.made.get(url)
   if (made === undefined) {
     const read = (): Uint8Array => readFileSync(fileURLToPath(url)) as unknown as Uint8Array
-    const loaded = loadImportThroughHooks(url, format, attributes, (next, context) => withFormat(next, context.format, next === url ? read : () => readFileSync(fileURLToPath(next)) as unknown as Uint8Array)) as Source
+    let byDefault: string | undefined
+    const loaded = loadImportThroughHooks(url, format, attributes, (next, context) => {
+      const found = withFormat(next, context.format, next === url ? read : () => readFileSync(fileURLToPath(next)) as unknown as Uint8Array)
+      checkAttributes(next, found.format, attributes)
+      byDefault = found.format
+      return found
+    }) as Source
     if (loaded.format === 'wasm') throw requireAsync(url)
     made = makeRecord(mainLoader, url, loaded)
+    made.checked = loaded.format === byDefault
     mainLoader.made.set(url, made)
     mainLoader.records.set(url, Promise.resolve(made))
   }
-  checkAttributes(url, made.format, attributes)
+  if (made.checked === true) checkAttributes(url, made.format, attributes)
   return made
 }
 
@@ -576,7 +625,16 @@ function checkImports (target: ModuleRecord): void {
     const { specifier } = target.requests[request] as { specifier: string }
     if (found === null) throw new SyntaxError(`The requested module '${specifier}' contains conflicting star exports for name '${name}'`)
     if (dep.format === 'commonjs' || dep.format === 'commonjs-typescript') {
-      throw new SyntaxError(`Named export '${name}' not found. The requested module '${specifier}' is a CommonJS module, which may not support all module.exports as named exports.\nCommonJS modules can always be imported via the default export, for example using:\n\nimport pkg from '${specifier}';\nconst ${braces ?? `{${name}}`} = pkg;\n`)
+      // Node's message, joined from lines: written as one string, a minified script would start a line with `import`.
+      const lines = [
+        `Named export '${name}' not found. The requested module '${specifier}' is a CommonJS module, which may not support all module.exports as named exports.`,
+        'CommonJS modules can always be imported via the default export, for example using:',
+        '',
+        `import pkg from '${specifier}';`,
+        `const ${braces ?? `{${name}}`} = pkg;`,
+        ''
+      ]
+      throw new SyntaxError(lines.join('\n'))
     }
     throw new SyntaxError(`The requested module '${specifier}' does not provide an export named '${name}'`)
   }
@@ -669,10 +727,42 @@ async function load (loader: Loader, root: ModuleRecord): Promise<Record<string,
   return root.namespace
 }
 
+/**
+ * A forked child or a thread ends once nothing holds it, and a load on its way is what Node's own event loop waits for:
+ * without a hold, a child exits 0 before a refused `import()` is heard. The hold is let go a task later, after the
+ * platform has reported a rejection nothing handled.
+ */
+async function held<T> (load: () => Promise<T>): Promise<T> {
+  const liveness = (globalThis as unknown as Record<symbol, { ref: () => void, unref: () => void } | undefined>)[FORK_LIVENESS_SYMBOL]
+  liveness?.ref()
+  try {
+    return await load()
+  } finally {
+    if (liveness !== undefined) setTimeout(() => { liveness.unref() }, 0)
+  }
+}
+
 /** `import(specifier, options)` as the module at `parentURL` writes it. */
+/** What the build holds, unrun, for the script at `specifier` (bundler/child-modules.ts), in the shape `import()` of a CommonJS file gives. */
+function bundledModule (specifier: unknown): { readonly value: unknown } | undefined {
+  const held = (globalThis as unknown as Record<symbol, Map<string, () => unknown> | undefined>)[Symbol.for('orivon.module.bundled')]
+  if (held === undefined) return undefined
+  const text = String(specifier)
+  const load = held.get(text.startsWith('file://') ? decodeURIComponent(text.slice(7)) : text)
+  if (load === undefined) return undefined
+  const found = load()
+  return { value: { ...(typeof found === 'object' && found !== null ? found : {}), default: (found as { __esModule?: unknown, default?: unknown } | null)?.__esModule === true ? (found as { default?: unknown }).default : found } }
+}
+
 async function importModule (loader: Loader, specifier: unknown, parentURL: string, options: unknown): Promise<unknown> {
+  const bundled = bundledModule(specifier)
+  if (bundled !== undefined) return bundled.value
+  return await held(async () => await importAs(loader, specifier, parentURL, options))
+}
+
+async function importAs (loader: Loader, specifier: unknown, parentURL: string, options: unknown): Promise<unknown> {
   const request = `${specifier as string}`
-  if (ENGINE_SPECIFIER.test(request)) return await import(request)
+  if (ENGINE_SPECIFIER.test(request)) return await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ request)
   const attributes = attributesOf(options)
   await loader.ready()
   return await load(loader, await moduleFor(loader, request, parentURL, attributes))
@@ -688,6 +778,10 @@ function directoryUrl (): string {
  * path or a bare name that names none of the app's files, since the site or an import map may serve it.
  */
 export async function importFromBundle (native: Native, specifier: unknown, options?: unknown): Promise<unknown> {
+  return await held(async () => await fromBundle(native, specifier, options))
+}
+
+async function fromBundle (native: Native, specifier: unknown, options: unknown): Promise<unknown> {
   const request = `${specifier as string}`
   const engine = async (): Promise<unknown> => await (options === undefined ? native(request) : native(request, options))
   if (ENGINE_SPECIFIER.test(request) || /^\.\.?(?:\/|$)/.test(request)) return await engine()
@@ -698,16 +792,42 @@ export async function importFromBundle (native: Native, specifier: unknown, opti
     root = await moduleFor(mainLoader, request, directoryUrl(), attributes)
   } catch (error) {
     const servable = isAbsolute(request) || !/^[a-z][a-z0-9+.-]*:/i.test(request)
+    // A scheme the loader does not serve, `ipfs:` or `web3:` among them, is the engine's to answer.
+    if ((error as { code?: string }).code === 'ERR_UNSUPPORTED_ESM_URL_SCHEME') return await engine()
     if (!servable || (error as { code?: string }).code !== 'ERR_MODULE_NOT_FOUND') throw error
     return await engine().catch(() => { throw error })
   }
   return await load(mainLoader, root)
 }
 
+/** What `specifier` in a module at `parentURL` names: its URL, as the app's imports resolve it before any hook. */
+export function resolveImport (specifier: string, parentURL: string): { url: string, format?: string | null } {
+  return defaultResolution(specifier, parentURL)
+}
+
+/** `import(specifier)` of a module at `parentURL`, through the app's module map and hooks. */
+export async function importModuleFrom (specifier: string, parentURL: string): Promise<unknown> {
+  return await importModule(mainLoader, specifier, parentURL, undefined)
+}
+
 // ---- register
 
 interface RegisterOptions { parentURL?: string | URL, data?: unknown, transferList?: Transferable[] }
 interface HookModule { resolve?: LoaderHooks['resolve'], load?: LoaderHooks['load'], initialize?: (data: unknown) => unknown }
+
+/**
+ * The clone of `data` a hook's `initialize` is given. A port of `worker_threads` is not one the engine can transfer, and
+ * the hooks run on this thread, so data with a transfer list the engine refuses is given as it is.
+ */
+function cloneFor (data: unknown, transfer: Transferable[] | undefined): unknown {
+  if (transfer === undefined) return structuredClone(data)
+  try {
+    return structuredClone(data, { transfer })
+  } catch (error) {
+    if ((error as Error).name !== 'DataCloneError') throw error
+    return data
+  }
+}
 
 /**
  * `module.register(specifier, parentURL, options)`: the module's `resolve` and `load` join the chain every later
@@ -722,7 +842,7 @@ export function register (specifier: unknown, parentURL: unknown = undefined, op
   if (typeof specifier !== 'string' && !(specifier instanceof URL)) throw invalidArgType('specifier', 'of type string', specifier)
   const name = `${specifier as string}`
   const parent = parentURL === undefined || parentURL === null ? 'data:' : `${parentURL as string}`
-  const data = options?.data === undefined ? undefined : structuredClone(options.data, options.transferList === undefined ? undefined : { transfer: options.transferList })
+  const data = options?.data === undefined ? undefined : cloneFor(options.data, options.transferList)
   // The hook module among the app's files is the one Node would load; the one the bundle holds answers when there is none.
   let bundled = (globalThis as { [HOOK_MODULES]?: Map<string, () => Promise<unknown>> })[HOOK_MODULES]?.get(name)
   let url: string | undefined
@@ -733,9 +853,10 @@ export function register (specifier: unknown, parentURL: unknown = undefined, op
     if (bundled === undefined) throw error
   }
   registering = registering.then(async () => {
-    // A hook module meets the hooks registered before it, in a module map of its own, as on Node's loader thread.
+    // A hook module meets the hooks registered before it, in the one module map of the hooks, as on Node's loader thread:
+    // a module registered twice is one instance, whose `initialize` runs again.
     const earlier = registered.slice()
-    const own: Loader = { records: new Map(), made: new Map(), hooks: () => earlier, ready: registerMoreBuiltins }
+    const own: Loader = { ...hookModules, hooks: () => earlier, ready: registerMoreBuiltins }
     const loaded = await (bundled === undefined ? load(own, await moduleFor(own, url as string, parent, {})) : bundled()) as HookModule
     if (typeof loaded.initialize === 'function') await loaded.initialize(data)
     registered.push({ name, resolve: loaded.resolve, load: loaded.load })
@@ -745,4 +866,5 @@ export function register (specifier: unknown, parentURL: unknown = undefined, op
 compileImports.rewrite = rewriteDynamicImports
 compileImports.isModule = looksLikeModule
 compileImports.requireEsm = requireEsm
+compileImports.runEsm = runEsm
 compileImports.from = (filename) => async (specifier, options) => await importModule(mainLoader, specifier, pathToFileURL(filename).href, options)

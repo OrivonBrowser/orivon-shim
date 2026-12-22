@@ -9,8 +9,15 @@
 // (TcpServer.connections) is pumped instead, one handle per chunk. A call
 // marked `sync` is answered through sync-channel.ts instead of a message.
 
+import { pageFs, type PageMail, whileWaiting } from './page-wait.js'
+import { decode, Mailbox } from './port-mailbox.js'
 import { type WireError, toWireError } from './protocol.js'
-import { ReplyWriter, encodeReply } from './sync-channel.js'
+import { CALL_BY, LATE, NOTICES, ReplyWriter, STORE_CHANGE, STORE_SHARED, type SharesNames, encodeReply } from './sync-channel.js'
+
+/** The `orivon.fs` calls the page's blocking twin has a form of. */
+const BLOCKING_FS = new Set(['stat', 'readFile', 'writeFile', 'mkdir', 'readdir', 'rm', 'rename', 'open'])
+/** What a file the page's blocking side holds open answers, under the names of `FileHandle`. */
+const BLOCKING_HANDLE = ['read', 'write', 'stat', 'truncate', 'sync', 'close']
 
 /** Streams whose chunks are handles, which structured clone cannot carry. */
 const HANDLE_STREAMS = new Set(['connections'])
@@ -28,12 +35,14 @@ export type CallBody =
    * is a Worker blocked on its grandchild, never a postMessage.
    */
   | { readonly spawnSync: unknown }
+  /** A change to the store of links, made by this realm's own `fs` (STORE_CHANGE, sync-channel.ts). */
+  | { readonly storeChange: unknown }
 
 /** `abandonable`: the Worker's call carried an AbortSignal, which cannot cross the port; a later `{ abandon: id }` stands for its abort (ADR-0071). */
-export type CallRequest = CallBody & { readonly id: number, readonly sync?: true, readonly abandonable?: true }
+export type CallRequest = CallBody & { readonly id: number, readonly sync?: true, readonly abandonable?: true, /** Not to be made after this time (CALL_BY). */ readonly by?: number, /** STORE_SHARED, as the Worker knows it. */ readonly shared?: true }
 
-/** Everything call() dispatches through target() -- CallRequest minus the spawnSync variant, which call() answers through runSpawnSync instead. */
-type OrivonCallRequest = Exclude<CallRequest, { readonly spawnSync: unknown }>
+/** Everything call() dispatches through target() -- CallRequest minus the variants that are no orivon.* call. */
+type OrivonCallRequest = Exclude<CallRequest, { readonly spawnSync: unknown } | { readonly storeChange: unknown }>
 
 /**
  * child_process's spawnSync/execSync/execFileSync, served where a Worker's
@@ -53,6 +62,8 @@ export type Request =
   | { readonly abandon: number }
   | { readonly syncBuffer: SharedArrayBuffer }
   | { readonly syncMore: true }
+  /** The next request is in the thread's memory (`PageMail`), where a page that is waiting reads it too. */
+  | { readonly 'orivon.req': true }
 
 export interface HandleDescriptor {
   readonly __orivonHandle: number
@@ -63,8 +74,9 @@ export interface HandleDescriptor {
 }
 
 export type ServerMessage =
-  | { readonly id: number, readonly ok: true, readonly value: unknown }
-  | { readonly id: number, readonly ok: false, readonly error: WireError & { readonly platformCode?: string } }
+  /** `shared`: STORE_SHARED (sync-channel.ts). */
+  | { readonly id: number, readonly ok: true, readonly value: unknown, readonly shared?: true }
+  | { readonly id: number, readonly ok: false, readonly error: WireError & { readonly platformCode?: string }, readonly shared?: true }
   | { readonly closed: number, readonly error?: WireError & { readonly platformCode?: string } }
   | { readonly stream: number, readonly chunk?: unknown, readonly done?: true, readonly error?: WireError & { readonly platformCode?: string } }
 
@@ -112,6 +124,31 @@ function notSynchronous (): Error {
   return Object.assign(new Error('a stream cannot be returned by a synchronous call'), { name: 'OrivonShimError', reason: 'not-applicable' })
 }
 
+/**
+ * Set by a Worker that made the site's first hard link by itself, which it does where the page has no `fs` to ask, and by the
+ * notice of another tab's, posted before that tab moves a byte: the Workers served here are told from here.
+ */
+let heard = false
+let listening: BroadcastChannel | undefined
+
+function hear (): void {
+  heard = true
+  ;(globalThis as SharesNames)[STORE_SHARED]?.(true)
+  listening?.close()
+}
+
+function listen (): void {
+  if (heard || listening !== undefined || typeof BroadcastChannel === 'undefined') return
+  listening = new BroadcastChannel(NOTICES)
+  // Node's channel keeps its process alive; a page's has no such method.
+  ;(listening as { unref?: () => void }).unref?.()
+  listening.onmessage = ({ data }: MessageEvent<{ readonly t: string, readonly change?: { readonly kind: string, readonly hard?: boolean } }>) => {
+    if (data.t === 'store' && data.change?.kind === 'links' && data.change.hard === true) hear()
+  }
+}
+
+const sharing = (): { shared?: true } => heard || (globalThis as SharesNames)[STORE_SHARED]?.() === true ? { shared: true } : {}
+
 function isPlainData (value: unknown): boolean {
   return typeof value !== 'object' || value === null || ArrayBuffer.isView(value) || value instanceof ArrayBuffer
 }
@@ -145,7 +182,7 @@ function channelOf (buffer: unknown): ReplyWriter | undefined {
   }
 }
 
-export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: RunSpawnSync): OrivonServer {
+export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: RunSpawnSync, mail?: PageMail): OrivonServer {
   const handles = new Map<number, LiveHandle>()
   const readers = new Map<number, ReadableStreamDefaultReader<unknown>>()
   /** Every spawnSync grandchild currently running on this server's behalf -- killed by dispose(), never otherwise (each entry removes itself once its own call finishes, win or lose). */
@@ -157,6 +194,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
   let disposed = false
 
   const post = (message: ServerMessage, transfer: Transferable[] = []): void => { port.postMessage(message, transfer) }
+  listen()
 
   const encode = (value: unknown, transfer: Transferable[]): unknown => {
     if (isStream(value)) { transfer.push(value as unknown as Transferable); return value }
@@ -240,8 +278,17 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
     }
   }
 
+  /** `run`, unless the time its call had is over. A serving Worker's own call to its page has the same time. */
+  const inTime = (by: number | undefined, run: () => unknown): unknown => {
+    if (by === undefined) return run()
+    if (Date.now() > by) throw Object.assign(new Error('the call came too late to be made'), { name: 'OrivonShimError', code: LATE })
+    const further = (orivon as { [CALL_BY]?: (by: number, run: () => unknown) => unknown })[CALL_BY]
+    return further === undefined ? run() : further(by, run)
+  }
+
   const call = async (request: CallRequest): Promise<void> => {
     const sync = request.sync === true
+    if (request.shared === true && !heard) hear()
     const transfer: Transferable[] = []
     let reply: ServerMessage
     // What a SUCCESSFUL reply's `value` encodes, kept so a refused reply can release it --
@@ -258,6 +305,8 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
         } finally {
           if (kill !== undefined) liveSpawnSync.delete(kill)
         }
+      } else if ('storeChange' in request) {
+        value = await (globalThis as { [STORE_CHANGE]?: (order: unknown) => Promise<unknown> })[STORE_CHANGE]?.(request.storeChange)
       } else {
         const { fn, self } = target(request)
         if (typeof fn !== 'function') throw new TypeError(`orivon has no method ${'path' in request ? request.path.join('.') : request.method}`)
@@ -269,7 +318,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
           args[0] = { ...args[0], signal: controller.signal }
         }
         try {
-          value = await (fn as (...args: unknown[]) => unknown).apply(self, args)
+          value = await inTime(request.by, () => (fn as (...args: unknown[]) => unknown).apply(self, args))
         } finally {
           abandoning.delete(request.id)
         }
@@ -286,9 +335,9 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
         throw notSynchronous()
       }
       carried = value
-      reply = { id: request.id, ok: true, value: encode(value, transfer) }
+      reply = { id: request.id, ok: true, value: encode(value, transfer), ...sharing() }
     } catch (error) {
-      reply = { id: request.id, ok: false, error: wireErrorOf(error) }
+      reply = { id: request.id, ok: false, error: wireErrorOf(error), ...sharing() }
     }
     if (sync) {
       // Released at most once, and only for a SUCCESSFUL reply: whichever of encodeSync's own
@@ -320,9 +369,9 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
     } else post(reply, transfer)
   }
 
-  port.onmessage = (event: MessageEvent<Request>) => {
-    const request = event.data
-    if ('pull' in request) void pull(request.pull)
+  const dispatch = (request: Request): void => {
+    if ('orivon.req' in request) drain(dispatch)
+    else if ('pull' in request) void pull(request.pull)
     else if ('cancel' in request) { void readers.get(request.cancel)?.cancel(); readers.delete(request.cancel) }
     else if ('abandon' in request) abandoning.get(request.abandon)?.abort()
     else if ('syncBuffer' in request) replies = channelOf(request.syncBuffer)
@@ -330,9 +379,72 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
     else void call(request)
   }
 
+  // ---- while the page waits (page-wait.ts) ----------------------------
+
+  const queue = mail === undefined ? undefined : new Mailbox(mail.requests)
+  queue?.attach()
+  if (mail !== undefined) replies = channelOf(mail.replies)
+  /** Files opened while the page waited: their methods are called at once, with no turn of the event loop. */
+  const blockingFiles = new Set<number>()
+
+  const drain = (each: (request: Request) => void): void => {
+    for (let record = queue?.peek(); record !== undefined; record = queue?.peek()) {
+      queue?.shift()
+      each(decode(record.bytes) as Request)
+    }
+  }
+
+  /** `request` answered now from the page's blocking `fs`, or false where that has no form of it. */
+  const answerNow = (request: CallRequest): boolean => {
+    const blocking = pageFs()
+    if (blocking === undefined || 'spawnSync' in request || 'storeChange' in request) return false
+    let run: (...args: unknown[]) => unknown
+    let opens = false
+    if ('handle' in request) {
+      if (!blockingFiles.has(request.handle)) return false
+      const file = handles.get(request.handle)?.handle
+      run = (...args) => (file?.[request.method] as (...all: unknown[]) => unknown)(...args)
+    } else {
+      const [name, member] = request.path
+      if (name !== 'fs' || member === undefined || !BLOCKING_FS.has(member) || blocking.fs() === undefined) return false
+      opens = member === 'open'
+      const fs = (opens ? blocking.forFiles() : blocking.fs()) as unknown as Record<string, (...all: unknown[]) => unknown>
+      run = (...args) => fs[member]!(...args)
+    }
+    let reply: ServerMessage
+    try {
+      let value = blocking.retried(() => run(...request.args))
+      if (opens) {
+        const id = nextId++
+        const file = value as Record<string, (...all: unknown[]) => unknown>
+        handles.set(id, { handle: Object.fromEntries(BLOCKING_HANDLE.map((method) => [method, (...args: unknown[]) => file[method]!(...args)])) })
+        blockingFiles.add(id)
+        value = { __orivonHandle: id, methods: BLOCKING_HANDLE, data: {}, pumped: {} } satisfies HandleDescriptor
+      }
+      reply = { id: request.id, ok: true, value }
+    } catch (error) {
+      reply = { id: request.id, ok: false, error: wireErrorOf(error) }
+    }
+    if (request.sync === true) replies?.send(encodeSync(reply))
+    else post(reply)
+    if ('handle' in request && request.method === 'close') {
+      handles.delete(request.handle)
+      blockingFiles.delete(request.handle)
+      post({ closed: request.handle })
+    }
+    return true
+  }
+
+  const stopWaiting = queue === undefined
+    ? undefined
+    : whileWaiting(() => { drain((request) => { if (!('id' in request) || !answerNow(request)) dispatch(request) }) })
+
+  port.onmessage = (event: MessageEvent<Request>) => { dispatch(event.data) }
+
   return {
     dispose: async () => {
       disposed = true
+      stopWaiting?.()
       port.onmessage = null
       port.close()
       for (const reader of readers.values()) void reader.cancel().catch(() => {})

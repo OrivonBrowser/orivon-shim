@@ -85,7 +85,17 @@ function rewriteForProxiedHttp (request: ClientRequest, options: RequestOptions)
   request.path = url.href
 }
 
+/** What `netLog` is told of a request, where one is logging (`src/shim-electron/net-observer.ts` says what is set here). */
+export type Observed = undefined | {
+  sent: (method: string, url: string, headers: Array<[string, string]>) => void
+  answered: (status: number, statusText: string, httpVersion: string, headers: Array<[string, string]>) => void
+  body: (bytes: Uint8Array) => void
+  done: (error?: unknown) => void
+}
+const observe = (): Observed => (globalThis as { [key: symbol]: { request?: () => Observed } | undefined })[Symbol.for('orivon.net.observer')]?.request?.()
+
 class HttpClientRequest extends OutgoingMessage {
+  readonly observed = observe()
   declare agent: Agent | null | undefined
   declare method: string
   declare path: string
@@ -274,6 +284,15 @@ class HttpClientRequest extends OutgoingMessage {
     return told
   }
 
+  override _storeHeader (firstLine: string, headers?: Parameters<OutgoingMessage['_storeHeader']>[1]): void {
+    super._storeHeader(firstLine, headers)
+    if (this.observed === undefined) return
+    const sent = String(this._header).split('\r\n').slice(1).filter((line) => line !== '')
+    const pairs = sent.map((line): [string, string] => { const at = line.indexOf(': '); return [line.slice(0, at), line.slice(at + 2)] })
+    const host = pairs.find(([name]) => name.toLowerCase() === 'host')?.[1] ?? this.host
+    this.observed.sent(this.method, `${this.protocol}//${host}${this.path}`, pairs)
+  }
+
   override _implicitHeader (): void {
     if (this._header !== null) throw headersSentError('write')
     this._storeHeader(`${this.method} ${this.path} HTTP/1.1\r\n`)
@@ -306,6 +325,7 @@ class HttpClientRequest extends OutgoingMessage {
     this.destroyed = true
     const settle = (cause: Error | null | undefined): void => {
       const reported = cause ?? (this.aborted ? undefined : connResetError('socket hang up'))
+      this.observed?.done(reported)
       if (reported) this.emit('error', reported)
       this._closed = true
       this.emit('close')

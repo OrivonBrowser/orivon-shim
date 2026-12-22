@@ -28,8 +28,18 @@ export function setOrivon (orivon: Orivon): void {
   override = orivon
 }
 
+/** Whether `getOrivon()` has an `orivon` to return, which it has not where the shim's globals run outside a Web3site's tab. */
+export function hasOrivon (): boolean {
+  return (override ?? (globalThis as { orivon?: Orivon }).orivon) !== undefined
+}
+
+/** The same, `undefined` where there is none: for a question whose answer is then no. */
+export function orivonIfAny (): Orivon | undefined {
+  return override ?? (globalThis as { orivon?: Orivon }).orivon
+}
+
 export function getOrivon (): Orivon {
-  const found = override ?? (globalThis as { orivon?: Orivon }).orivon
+  const found = orivonIfAny()
   if (found === undefined) {
     throw new Error(
       'orivon-node-shim: window.orivon is not present -- this module only works inside a ' +

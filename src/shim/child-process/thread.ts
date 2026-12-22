@@ -10,6 +10,7 @@
 // own, as a Web Worker may start Web Workers; every thread is filed with the
 // process's thread hub (../worker/thread-hub.ts) under its id.
 
+import { processDirectory } from './directory.js'
 import { EventEmitter } from 'events'
 import type { Readable, Writable } from 'stream'
 import { invalidArgType, invalidOption, outOfRangeError, receivedText } from '../arg-errors.js'
@@ -18,27 +19,48 @@ import type { ProcessResources } from '../globals-types.js'
 import { codedError } from '../node-errors.js'
 import { refuseUncloneable } from '../uncloneable.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
+import { endedPipeBuffer, STDIN_PIPE, type PublishedStdin } from '../worker/stdin-pipe.js'
+import { hasSharedMemory } from '../worker/sync-channel.js'
 import { refuseUntransferable } from '../untransferable.js'
 import { createWarnOnce } from '../warn-once.js'
-import { transferredAway, unwrapPorts, wrapPort } from '../worker/node-port.js'
+import { createPortMail, setPortMail, transferredAway, unwrapTransferred, wrapPort } from '../worker/node-port.js'
 import { mapDeep, unwrapPortsDeep } from '../worker/deep-ports.js'
 import { carrySignals } from '../worker/signal-transfer.js'
-import { FORK_LIVENESS_SYMBOL } from '../worker/symbols.js'
 import { snapshotEnvironmentData } from '../worker/environment-data.js'
+import { hostedWorker, serveHostedWorkers } from '../worker/hosted-workers.js'
+import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL } from '../worker/symbols.js'
+import type { LinkedWorker } from '../worker/linked-worker.js'
+import { pageWaits, takeThreadWorker, threadEnded } from '../worker/page-wait.js'
+import { startSpares } from '../worker/spares.js'
+import { ThreadEnd } from '../worker/thread-end.js'
 import { threadHub, type ThreadAllocation } from '../worker/thread-hub.js'
 import type { HostStart } from '../worker/host-protocol.js'
 import { ChildProcess } from './child.js'
-import { moduleUrl } from './fork.js'
+import { moduleAddress } from './module-address.js'
+import { inFolder } from './node-program.js'
 import { environmentOf, launchChild, type SpawnOptions } from './spawn.js'
 import { checkExecArgv } from './worker-exec-argv.js'
 import { type ResourceLimits, settledResourceLimits, startingResourceLimits } from './worker-resource-limits.js'
 
 const warnOnce = createWarnOnce('orivon worker_threads.Worker')
+
+// A page whose bundle also waits has its threads made where the wait does not hold them, and answers their files while it
+// waits. Not in a thread, which may block and whose threads its root makes.
+if ((globalThis as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL] === undefined) startSpares()
 const SHARE_ENV = Symbol.for('nodejs.worker_threads.SHARE_ENV')
 
 /** The name a thread has when `name` is not given, and the one a script given as a string runs under. */
 const DEFAULT_THREAD_NAME = 'WorkerThread'
 const EVAL_FILENAME = '[worker eval]'
+
+/** `start` with the text of `file` as the thread's script, where the site's folder holds that file; `start` as it is where not. */
+async function writtenScript<T extends object> (file: string, start: T): Promise<T | (T & { evalSource: string })> {
+  if (!await inFolder(file)) return start
+  const fs = await import('../fs/promises.js')
+  const source = String(await fs.default.readFile(file, 'utf8'))
+  const names = `var __filename = ${JSON.stringify(file)}, __dirname = ${JSON.stringify(file.slice(0, file.lastIndexOf('/')))};`
+  return { ...start, evalSource: `${names}${source.startsWith('#!') ? '//' : ''}${source}` }
+}
 
 /** Node throws `DataCloneError` synchronously from `new Worker()` for anything `workerData`/
  * `transferList` cannot actually carry (a function, a Symbol, ...); this shim's own send happens
@@ -84,6 +106,9 @@ export interface HeapStatistics {
   external_memory: number
 }
 
+/** What a thread's runtime publishes; absent in the root. */
+const registeredAsThread = (): unknown => (globalThis as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL]
+
 /** A signal means the thread was killed (terminate(), or a revoked grant): Node reports that as exit code 1, never the signal itself, since worker_threads has no OS signals. */
 function exitCodeOf (child: ChildProcess): number {
   return child.signalCode !== null ? 1 : (child.exitCode ?? 0)
@@ -105,14 +130,14 @@ function idFields (allocation: ThreadAllocation): { idBlock?: ThreadAllocation['
   }
 }
 
-/** The directory this realm's `process` is in, which a thread starts in (and then follows, ../worker/thread-hub.ts); the virtual root where the realm's `process` is not the shim's, whose directory is no path of the app's files. */
-function processDirectory (): string {
-  const directory = (globalThis as { process?: { cwd?: () => string } }).process?.cwd?.()
-  return directory !== undefined && (directory === VIRTUAL_ROOT || directory.startsWith(`${VIRTUAL_ROOT}/`)) ? directory : VIRTUAL_ROOT
-}
-
 /** The realm's list of pending resources, which `process` registers when it installs; none where no `process` was installed. */
 const processResources = (): ProcessResources | undefined => (globalThis as Record<symbol, ProcessResources | undefined>)[Symbol.for('orivon.process.resources')]
+
+/** A thread's descriptor 0 is the process's, as Node's is, whatever its `process.stdin` is fed by. */
+function threadStdin (): { stdinPipe?: SharedArrayBuffer } {
+  if (!hasSharedMemory()) return {}
+  return { stdinPipe: (globalThis as unknown as Record<symbol, PublishedStdin | undefined>)[STDIN_PIPE]?.buffer ?? endedPipeBuffer() }
+}
 
 /** Node's `validateNumber(value, name, 0, Number.MAX_SAFE_INTEGER)` of one field of `worker.cpuUsage(prev)`. */
 function validateCpuField (value: unknown, name: string): void {
@@ -152,6 +177,8 @@ export class Worker extends EventEmitter {
     const origin = globalThis.location?.origin
     let url = ''
     let path = EVAL_FILENAME
+    let file: string | undefined
+    let built = false
     if (options.eval) {
       if (typeof filename !== 'string') {
         throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The property 'options.eval' must be false when 'filename' is not a string. Received ${String(options.eval)}`)
@@ -160,12 +187,12 @@ export class Worker extends EventEmitter {
       if (filename.protocol === 'data:') {
         throw refuseShim('worker_threads.Worker', 'unimplemented', 'a data: URL as the thread\'s script is not supported: pass a module path, or the code as a string with eval: true')
       }
-      url = moduleUrl(filename, origin as string, 'worker_threads.Worker', 'a thread')
+      ;({ url, file, built } = moduleAddress(filename, processDirectory(), origin as string, 'worker_threads.Worker', 'a thread'))
       path = new URL(url).pathname
     } else if (typeof filename !== 'string') {
       throw invalidArgType('filename', 'of type string or an instance of URL', filename)
     } else if (filename.startsWith('/') || /^\.\.?[\\/]/.test(filename)) {
-      url = moduleUrl(filename, origin as string, 'worker_threads.Worker', 'a thread')
+      ;({ url, file, built } = moduleAddress(filename, processDirectory(), origin as string, 'worker_threads.Worker', 'a thread'))
       path = new URL(url).pathname
     } else {
       throw codedError(TypeError, 'ERR_WORKER_PATH', `The worker script or module filename must be an absolute path or a relative path starting with './' or '../'. Received "${filename}"`)
@@ -191,7 +218,7 @@ export class Worker extends EventEmitter {
 
     const execArgv = (options.execArgv ?? []).map(String)
     checkExecArgv(execArgv)
-    if (execArgv.length > 0) {
+    if (execArgv.some((flag) => !flag.replace(/_/g, '-').startsWith('--unhandled-rejections='))) {
       warnOnce('execArgv', 'a thread runs in a Web Worker, which takes no native runtime flags')
     }
     if (options.resourceLimits !== undefined) {
@@ -210,7 +237,7 @@ export class Worker extends EventEmitter {
     refuseUncloneable(options.workerData)
     const signals = carrySignals(options.workerData, options.transferList ?? [])
     const workerData = unwrapPortsDeep(signals.value)
-    const transferList = signals.list.map(unwrapPorts) as Transferable[]
+    const transferList = signals.list.map(unwrapTransferred) as Transferable[]
     refuseUntransferable(transferList)
     assertCloneable(workerData, transferList)
     signals.commit()
@@ -228,21 +255,34 @@ export class Worker extends EventEmitter {
       this.emit('online')
     })
     child.on('error', (error: unknown) => { this.emit('error', error) })
-    child.on('crash', (error: unknown) => { this.emit('error', error) })
+    // The root offers to make its threads' threads where they can block: a thread is told, and tells its own.
+    const hostsThreads = (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated === true && (hub.requestWorker !== undefined || registeredAsThread() === undefined)
+    if (hostsThreads && hub.requestWorker === undefined) serveHostedWorkers(hub)
     const control = new MessageChannel()
     hub.register(this.#threadId, control.port1)
     this.#releaseFromHub = hub.adopt(() => { void this.terminate() })
     // 'close' always fires, unlike 'exit': a start that never gets going (`fail()`, or the
     // host-routed 'failed' path) skips 'exit' entirely, and used to leave this thread's own ref on
     // its outer fork forever, which kept that fork from ever exiting on its own.
+    // The thread's uncaught error follows its last message and comes before 'exit', as Node's does.
+    let crashed: { error: unknown } | undefined
+    child.on('crash', (error: unknown) => { crashed = { error } })
+    child.on('endmarked', () => { end.announced = true })
     child.once('close', () => {
-      this.#exitCode = exitCodeOf(child)
-      this.#exited = true
-      this.#releaseOuterRef()
-      this.#releaseFromHub()
-      if (this.#listed !== undefined) processResources()?.remove(this.#listed)
-      hub.unregister(this.#threadId)
-      this.emit('exit', this.#exitCode)
+      end.wait(() => {
+        this.#exitCode = exitCodeOf(child)
+        this.#exited = true
+        this.#releaseOuterRef()
+        this.#releaseFromHub()
+        threadEnded(child)
+        if (this.#listed !== undefined) processResources()?.remove(this.#listed)
+        hub.unregister(this.#threadId)
+        try {
+          if (crashed !== undefined) this.emit('error', crashed.error)
+        } finally {
+          this.emit('exit', this.#exitCode)
+        }
+      })
     })
 
     this.stdin = options.stdin === true ? child.stdin : null
@@ -256,8 +296,12 @@ export class Worker extends EventEmitter {
     if (options.stderr !== true) child.stderr?.on('data', (chunk: Uint8Array) => { parentProcess?.stderr.write(chunk) })
 
     const portChannel = new MessageChannel()
-    this.#port = wrapPort(portChannel.port1)
-    this.#port.on('message', (value: unknown) => { this.emit('message', value) })
+    const mail = createPortMail()
+    if (mail !== undefined) setPortMail(portChannel.port1, mail[0])
+    // This end holds nothing by itself: what keeps the creator running is the Worker, until `unref`.
+    this.#port = wrapPort(portChannel.port1, () => {})
+    const end = new ThreadEnd(this.#port, (value) => { this.emit('message', value) })
+    this.#port.on('message', (value: unknown) => { end.receive(value) })
     this.#port.on('messageerror', (value: unknown) => { this.emit('messageerror', value) })
     // What `process.getActiveResourcesInfo()` and `_getActiveHandles()` list for a Worker in Node is its public port, held only while the
     // Worker is ref'd, running and has a 'message' listener; this handle answers that, and ref and unref go to the Worker as the port's do.
@@ -277,6 +321,7 @@ export class Worker extends EventEmitter {
       type: 'thread' as const,
       url,
       argv: threadArgv,
+      execArgv: options.execArgv !== undefined ? execArgv : [...((globalThis.process as { execArgv?: readonly string[] }).execArgv ?? [])],
       env,
       cwd: processDirectory(),
       threadId: this.#threadId,
@@ -287,10 +332,14 @@ export class Worker extends EventEmitter {
       resourceLimits: settledResourceLimits(options.resourceLimits),
       environmentData,
       parentPort: portChannel.port2,
+      ...(mail !== undefined ? { parentMail: mail[1] } : {}),
+      endMark: end.token,
       stdin: options.stdin === true,
       stdout: options.stdout === true,
       stderr: options.stderr === true,
+      ...threadStdin(),
       control: control.port2,
+      ...(hostsThreads ? { hostsThreads } : {}),
       ...idFields(allocation),
       ...(options.eval ? { evalSource: filename as string } : {})
     }
@@ -301,7 +350,16 @@ export class Worker extends EventEmitter {
     // the only reader of its `hostStart` argument, never runs when `viaHost`
     // is false, so the cast below never has to be a real `HostStart` --
     // `HostStart` no longer has a thread member at all.
-    void launchChild(child, label, threadStart as unknown as HostStart, () => threadStart, [portChannel.port2, control.port2, ...transferList], false)
+    // Where a root makes this realm's threads (../worker/hosted-workers.ts), the request leaves before `new Worker` returns.
+    const request = hub.requestWorker
+    let createWorker = request === undefined ? undefined : (workerName: string): globalThis.Worker | LinkedWorker => hostedWorker(request, workerName)
+    // On a page that waits, the thread is asked for before `new Worker` returns, of a realm the wait does not hold.
+    if (createWorker === undefined && pageWaits()) createWorker = (workerName) => takeThreadWorker(child, workerName)
+    // A file the program wrote in the site's folder is run from its text. A page that waits starts its thread before
+    // `new Worker` returns, and reads nothing first.
+    const written = file !== undefined && !built && createWorker === undefined && file.startsWith(`${VIRTUAL_ROOT}/`) ? file : undefined
+    const local = written === undefined ? () => threadStart : async () => await writtenScript(written, threadStart)
+    void launchChild(child, label, threadStart as unknown as HostStart, local, [portChannel.port2, control.port2, ...transferList], false, createWorker, createWorker !== undefined)
   }
 
   /** The thread's id, one counter per process, and -1 once it has exited, as Node's. */

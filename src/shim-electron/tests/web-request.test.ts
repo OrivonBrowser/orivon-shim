@@ -156,7 +156,8 @@ describe('session.webRequest, for the requests the shim sends', () => {
     ])
     const tab = electron.BrowserWindow.getAllWindows()[0].webContents
     expect(new Set(heard.map(([, details]) => details.id)).size).toBe(1)
-    expect(heard[0]?.[1]).toMatchObject({ method: 'GET', resourceType: 'xhr', referrer: '', webContentsId: tab.id, webContents: tab, initiatorOrigin: SITE, timestamp: expect.any(Number) })
+    expect(heard[0]?.[1]).toMatchObject({ method: 'GET', resourceType: 'xhr', referrer: '', webContentsId: tab.id, initiatorOrigin: SITE, timestamp: expect.any(Number) })
+    expect(heard[0]?.[1].webContents).toBe(tab)
     expect(heard[4]?.[1]).toMatchObject({ redirectURL: `${other.origin}/landed`, statusCode: 302, statusLine: 'HTTP/1.1 302 Found', fromCache: false, responseHeaders: { location: ['/landed'] } })
     expect(heard[10]?.[1]).toMatchObject({ statusCode: 200, statusLine: 'HTTP/1.1 200 OK', fromCache: false, error: 'net::OK', responseHeaders: { 'content-type': ['text/plain'] } })
   })
@@ -239,13 +240,33 @@ describe('session.webRequest, for the requests the browser sends', () => {
     return called
   }
 
-  it('the page of a window that keeps web security fetches with the browser\'s own fetch, which never shows a request to a hook', async () => {
+  it('the page of a window that keeps web security has its fetch to another origin shown to the hooks, and its own left alone', async () => {
     const other = await server(routes())
     const { electron, realm, asked } = page([other], true)
     const called = listenEverywhere(electron)
     await expect(realm.fetch(`${other.origin}/x`)).rejects.toThrow('Failed to fetch')
     await expect((await realm.fetch('/own')).text()).resolves.toBe('from the site')
-    expect([asked, called, other.seen]).toEqual([[[`${other.origin}/x`], ['/own']], [], []])
+    expect([asked, called, other.seen]).toEqual([[['/own']], ['onBeforeRequest', 'onErrorOccurred'], []])
+  })
+
+  it('judges CORS after onHeadersReceived, so a listener that adds Access-Control-Allow-Origin lets the page read', async () => {
+    const other = await server(routes())
+    const { electron, realm } = page([other], true)
+    const { webRequest } = electron.session.defaultSession
+    webRequest.onBeforeSendHeaders((details: { requestHeaders: Record<string, string> }, callback: (response: unknown) => void) => { callback({ requestHeaders: details.requestHeaders }) })
+    await expect(realm.fetch(`${other.origin}/x`)).rejects.toThrow('Failed to fetch')
+    webRequest.onHeadersReceived((details: { responseHeaders: Record<string, string[]> }, callback: (response: unknown) => void) => {
+      callback({ responseHeaders: { ...details.responseHeaders, 'access-control-allow-origin': ['*'] } })
+    })
+    await expect((await realm.fetch(`${other.origin}/x`)).text()).resolves.toBe('answer of /x')
+  })
+
+  it('takes only the requests a filter hears: any other stays the browser\'s', async () => {
+    const other = await server(routes())
+    const { electron, realm, asked } = page([other], true)
+    electron.session.defaultSession.webRequest.onBeforeRequest({ urls: ['https://elsewhere.test/*'] }, (_details: unknown, callback: (response: unknown) => void) => { callback({}) })
+    await expect(realm.fetch(`${other.origin}/x`)).rejects.toThrow('Failed to fetch')
+    expect([asked, other.seen]).toEqual([[[`${other.origin}/x`]], []])
   })
 
   it('net.fetch to the site\'s own origin, and a page without web security asking its own origin, are the browser\'s too', async () => {

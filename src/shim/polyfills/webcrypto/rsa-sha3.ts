@@ -1,9 +1,14 @@
 // RSASSA-PKCS1-v1_5, RSA-PSS and RSA-OAEP with a SHA-3 hash (RFC 8017), which the platform's RSA has none of.
-// A key's material is its JWK. The arithmetic is BigInt's, which is not constant-time.
+// A key's material is its JWK. The private operation is crypto-rsa-signature.ts's, blinded and checked against a
+// fault, and no public operation runs on a key OpenSSL runs none with. BigInt's arithmetic is not constant-time.
 
 import { Buffer } from 'buffer'
 import { codedError } from '../../node-errors.js'
+import { power } from '../crypto-curves.js'
+import type { RsaKey } from '../crypto-key-encoding.js'
 import { createPrivateKey, createPublicKey, type KeyObject } from '../crypto-key-object.js'
+import { privateOperation, publicKeyFault } from '../crypto-rsa-signature.js'
+import { firstElement } from './der.js'
 import { cannotExport, cannotImport, dataError, operationError } from './errors.js'
 import { SHA3 } from './mac.js'
 import { platform } from './platform.js'
@@ -35,38 +40,27 @@ const toBig = (bytes: Uint8Array): bigint => bytes.length === 0 ? 0n : BigInt(`0
 const toBytes = (value: bigint, length: number): Uint8Array => new Uint8Array(Buffer.from(value.toString(16).padStart(length * 2, '0'), 'hex'))
 const field = (jwk: JsonWebKey, name: 'n' | 'e' | 'd' | 'p' | 'q' | 'dp' | 'dq' | 'qi'): bigint => toBig(fromBase64Url(jwk[name] as string))
 
-function power (base: bigint, exponent: bigint, modulus: bigint): bigint {
-  let result = 1n
-  for (const bit of exponent.toString(2)) {
-    result = result * result % modulus
-    if (bit === '1') result = result * base % modulus
-  }
-  return result
-}
-
 interface Rsa { readonly length: number, readonly bits: number, readonly apply: (input: Uint8Array) => Uint8Array | undefined }
 
-/** The key's operation on a block as long as the modulus, or `undefined` for a block that is not below it. */
+/**
+ * The key's operation on a block as long as the modulus, or `undefined` for a block that is not below it and for a
+ * public key OpenSSL runs no operation with.
+ */
 function rsaOf (record: KeyRecord): Rsa {
   const jwk = record.material as JsonWebKey
-  const n = field(jwk, 'n')
-  const bits = n.toString(2).length
+  const key: RsaKey = { kind: 'rsa', n: field(jwk, 'n'), e: field(jwk, 'e') }
+  if (record.type === 'private') key.secret = { d: field(jwk, 'd'), p: field(jwk, 'p'), q: field(jwk, 'q'), dp: field(jwk, 'dp'), dq: field(jwk, 'dq'), qi: field(jwk, 'qi') }
+  const refused = key.secret === undefined && publicKeyFault(key) !== undefined
+  const bits = key.n.toString(2).length
   const length = Math.ceil(bits / 8)
-  const run = record.type === 'public'
-    ? (x: bigint): bigint => power(x, field(jwk, 'e'), n)
-    : (x: bigint): bigint => {
-        const p = field(jwk, 'p')
-        const q = field(jwk, 'q')
-        const low = power(x, field(jwk, 'dq'), q)
-        const high = power(x, field(jwk, 'dp'), p)
-        return low + q * ((((high - low) * field(jwk, 'qi')) % p + p) % p)
-      }
   return {
     bits,
     length,
     apply: (input) => {
+      if (refused || input.length !== length) return undefined
       const x = toBig(input)
-      return input.length !== length || x >= n ? undefined : toBytes(run(x), length)
+      if (x >= key.n) return undefined
+      return toBytes(key.secret === undefined ? power(x, key.e, key.n) : privateOperation(key, x), length)
     }
   }
 }
@@ -123,9 +117,8 @@ function pssVerify (hash: Hash, digest: Uint8Array, saltLength: number, key: Rsa
 const failed = (cause?: Error): DOMException => operationError('The operation failed for an operation-specific reason', cause)
 
 /** Node's refusal of a salt that does not fit beside the digest in the modulus. */
-function saltLengthOf (algorithm: NormalizedAlgorithm, key: Rsa, digest: Uint8Array): number {
-  const length = algorithm.saltLength as number
-  const max = Math.ceil((key.bits - 1) / 8) - digest.length - 2
+export function saltLengthWithin (length: number, modulusBits: number, digestLength: number): number {
+  const max = Math.ceil((modulusBits - 1) / 8) - digestLength - 2
   if (length <= max) return length
   throw failed(codedError(RangeError, 'ERR_OUT_OF_RANGE', `The value of "algorithm.saltLength" is out of range. It must be >= 0 && <= ${max}. Received ${length}`))
 }
@@ -149,16 +142,34 @@ function oaep (decrypting: boolean, algorithm: NormalizedAlgorithm, record: KeyR
   if (block === undefined || key.length < 2 * size + 2) throw failed()
   const maskedDb = block.subarray(1 + size)
   const seed = xor(block.subarray(1, 1 + size), mask(run, maskedDb, size))
-  const db = xor(maskedDb, mask(run, seed, maskedDb.length))
-  let at = size
-  while (at < db.length && db[at] === 0) at++
-  if (block[0] !== 0 || !equal(db.subarray(0, size), label) || db[at] !== 1) throw failed()
-  return db.slice(at + 1)
+  return openOaep(block[0] as number, xor(maskedDb, mask(run, seed, maskedDb.length)), label)
+}
+
+/**
+ * The message in a decrypted OAEP block: a first byte of zero, then `db`, which is `label hash || 00.. || 01 ||
+ * message`. Every byte is read and the findings are gathered into one flag, so that neither the time taken nor the
+ * error says which part of the padding was wrong.
+ */
+export function openOaep (first: number, db: Uint8Array, label: Uint8Array): Uint8Array {
+  let bad = first
+  for (let at = 0; at < label.length; at++) bad |= (db[at] as number) ^ (label[at] as number)
+  let looking = 1
+  let start = 0
+  for (let at = label.length; at < db.length; at++) {
+    const byte = db[at] as number
+    const zero = (byte - 1) >>> 31
+    const one = ((byte ^ 1) - 1) >>> 31
+    start |= (at + 1) & -(looking & one)
+    bad |= looking & (zero ^ 1) & (one ^ 1)
+    looking &= one ^ 1
+  }
+  if ((bad | looking) !== 0) throw failed()
+  return db.slice(start)
 }
 
 function keyObject (type: ShimKeyType, format: ShimKeyFormat, data: Uint8Array | JsonWebKey): Exportable {
   const make = type === 'public' ? createPublicKey : createPrivateKey
-  const key = format === 'jwk' ? { key: data, format } : { key: Buffer.from(data as Uint8Array), format: 'der', type: format }
+  const key = format === 'jwk' ? { key: data, format } : { key: Buffer.from(firstElement(data as Uint8Array)), format: 'der', type: format }
   return make(key) as Exportable
 }
 
@@ -232,7 +243,7 @@ export const rsaSha3: AlgorithmImplementation = {
     const hash = hashOf(held.algorithm)
     const key = rsaOf(held)
     const digest = hash.run(data)
-    const block = algorithm.name === 'RSA-PSS' ? pssSign(hash.run, digest, saltLengthOf(algorithm, key, digest), key) : pkcs1(hash.name, digest, key.length)
+    const block = algorithm.name === 'RSA-PSS' ? pssSign(hash.run, digest, saltLengthWithin(algorithm.saltLength as number, key.bits, digest.length), key) : pkcs1(hash.name, digest, key.length)
     const out = key.apply(block)
     if (out === undefined) throw failed()
     return out
@@ -241,9 +252,11 @@ export const rsaSha3: AlgorithmImplementation = {
     const hash = hashOf(held.algorithm)
     const key = rsaOf(held)
     const digest = hash.run(data)
-    const saltLength = algorithm.name === 'RSA-PSS' ? saltLengthOf(algorithm, key, digest) : undefined
+    const saltLength = algorithm.name === 'RSA-PSS' ? saltLengthWithin(algorithm.saltLength as number, key.bits, digest.length) : undefined
     const block = key.apply(signature)
     if (block === undefined) return false
+    // A modulus too small for the digest holds no such signature.
+    if (saltLength === undefined && key.length < (DIGEST_INFO[hash.name] as number[]).length + digest.length + 11) return false
     if (saltLength !== undefined) return pssVerify(hash.run, digest, saltLength, key, block)
     return equal(block, pkcs1(hash.name, digest, key.length))
   },

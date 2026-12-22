@@ -3,7 +3,10 @@
 // socket calls going to the page's orivon and its stdio to the page's
 // ChildProcess streams.
 
-import { createWasiHost, type WasiFs } from '../wasi/host.js'
+import type { Orivon } from '../../contracts/capability-api.js'
+import { namedFs } from '../fs/named-fs.js'
+import { setOrivon } from '../orivon-global.js'
+import { createWasiHost } from '../wasi/host.js'
 import { runCommand, suspendingImports } from '../wasi/instantiate.js'
 import type { StdinSource } from '../wasi/stdio.js'
 import { WasiTerminated } from '../wasi/termination.js'
@@ -13,6 +16,7 @@ import { InputStream, OutputStream } from '../wasi-p2/io.js'
 import { type Instantiate, instantiateComponent } from '../wasi-p2/run.js'
 import { createOrivonClient } from './orivon-client.js'
 import { OutputAcks, type ParentChannel } from './parent.js'
+import { PipeReader } from './stdin-pipe.js'
 import type { SpawnProgram, SpawnStart, StreamName } from './protocol.js'
 
 /** stdin as the program reads it: chunks from the page, until it ends the stream. */
@@ -46,11 +50,12 @@ export type LoadComponent = (glue: string) => Promise<Instantiate>
 const importComponent: LoadComponent = async (glue) => ((await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ glue)) as { instantiate: Instantiate }).instantiate
 
 export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: typeof WebAssembly = WebAssembly, loadComponent: LoadComponent = importComponent): Promise<void> {
-  const stdin = new StdinQueue()
+  const queued = new StdinQueue()
+  const stdin: StdinSource = start.stdinPipe === undefined ? queued : new PipeReader(start.stdinPipe)
   const acks = new OutputAcks()
   parent.onMessage((message) => {
-    if (message.type === 'stdin') stdin.push(message.data)
-    else if (message.type === 'stdin-end') stdin.end()
+    if (message.type === 'stdin') queued.push(message.data)
+    else if (message.type === 'stdin-end') queued.end()
     else if (message.type === 'ack') acks.ack(message.stream)
   })
   // A copy crosses, never `data` itself: the host still reads `data.length` for nwritten.
@@ -61,6 +66,8 @@ export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: 
     await acked
   }
   const orivon = createOrivonClient(start.orivon)
+  // The link store (fs/links.ts) reaches the app's files as the rest of `fs` does; a program's Worker has no other orivon.
+  if ((globalThis as { orivon?: unknown }).orivon === undefined) setOrivon(orivon as unknown as Orivon)
   const io = { stdin, stdout: sink('stdout'), stderr: sink('stderr') }
   let run: () => Promise<number>
   try {
@@ -82,13 +89,13 @@ export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: 
 }
 
 interface ChildIo {
-  readonly stdin: StdinQueue
+  readonly stdin: StdinSource
   readonly stdout: (data: Uint8Array) => Promise<void>
   readonly stderr: (data: Uint8Array) => Promise<void>
 }
 
 async function prepareProgram (start: SpawnStart, program: Extract<SpawnProgram, { kind: 'core' }>, orivon: Record<string, unknown>, io: ChildIo, wasm: typeof WebAssembly): Promise<() => Promise<number>> {
-  const host = createWasiHost({ fs: orivon.fs as WasiFs, args: start.args, env: start.env, preopens: start.preopens, ...io })
+  const host = createWasiHost({ fs: namedFs(orivon.fs as Orivon['fs']), args: start.args, env: start.env, preopens: start.preopens, ...io })
   let instance: WebAssembly.Instance
   try {
     instance = await wasm.instantiate(program.module, { wasi_snapshot_preview1: suspendingImports(host, wasm) } as WebAssembly.Imports)
@@ -100,7 +107,7 @@ async function prepareProgram (start: SpawnStart, program: Extract<SpawnProgram,
 
 async function prepareComponent (start: SpawnStart, program: Extract<SpawnProgram, { kind: 'component' }>, orivon: Record<string, unknown>, io: ChildIo, wasm: typeof WebAssembly, loadComponent: LoadComponent): Promise<() => Promise<number>> {
   const imports = componentImports({
-    fs: orivon.fs as WasiFs,
+    fs: namedFs(orivon.fs as Orivon['fs']),
     net: orivon.net as SocketNet,
     preopens: start.preopens,
     args: start.args,

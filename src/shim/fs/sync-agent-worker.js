@@ -8,6 +8,8 @@ const ROOT = '.orivon-shim-sync'
 const LOCK = 'orivon-shim-sync:'
 /** A reply file: the request's number (written last), 0 or 1 for done or failed, the body's length, then the body. */
 const HEADER = 12
+/** The most one answer carries, so the page reads the reply file in one call. */
+const PART = 2 * 1024 * 1024 - HEADER
 
 const fs = () => globalThis.orivon.fs
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -32,9 +34,12 @@ let source
 async function removeStale (own) {
   const locks = globalThis.navigator?.locks
   if (locks === undefined) return
+  // Listed before the locks are asked: a helper that starts in between holds its lock and is not in the list.
+  const names = await admitted(() => fs().readdir(ROOT))
   const held = new Set((await locks.query()).held.map((lock) => lock.name))
-  for (const name of await admitted(() => fs().readdir(ROOT))) {
-    if (name !== own && !held.has(LOCK + name)) await admitted(() => fs().rm(`${ROOT}/${name}`, { recursive: true })).catch(() => {})
+  for (const name of names) {
+    // `large` is no helper's folder: it records that the site holds a file over the page's cap (sync-agent.ts).
+    if (name !== own && name !== 'large' && !held.has(LOCK + name)) await admitted(() => fs().rm(`${ROOT}/${name}`, { recursive: true })).catch(() => {})
   }
 }
 
@@ -60,7 +65,136 @@ async function read ({ path, position, length }) {
   return bytes
 }
 
+/** The result of the last synchronous child, asked for in parts. */
+let result
+
+/** The module that runs a child (child-process/sync-run.ts, built beside this file). */
+async function runner (modules) {
+  let failure
+  for (const url of modules) {
+    try {
+      return await import(url)
+    } catch (error) {
+      failure = error
+    }
+  }
+  throw new Error(`no synchronous child can run: the site serves no orivon-shim-sync-run.js, which its manifest lists in assets (${String(failure?.message ?? failure)})`)
+}
+
+/** Runs a child, counting in bytes 4 to 8 of the reply file while it does, so the page knows the helper is alive. */
+async function runChild ({ modules, spawn }) {
+  const { run: start } = await runner(modules)
+  await reply.truncate(HEADER)
+  let beats = 1
+  let beating = Promise.resolve()
+  const timer = setInterval(() => {
+    const count = new Uint8Array(4)
+    new DataView(count.buffer).setUint32(0, ++beats)
+    beating = beating.then(() => write(4, count)).catch(() => {})
+  }, 2000)
+  try {
+    result = await start(spawn)
+  } finally {
+    clearInterval(timer)
+    await beating
+  }
+  const first = result.subarray(0, PART - 4)
+  const body = new Uint8Array(4 + first.length)
+  new DataView(body.buffer).setUint32(0, result.length)
+  body.set(first, 4)
+  return body
+}
+
+/** The open files of the page's descriptors, by the page's number for each, and the first failure of each. */
+const files = new Map()
+
+const wire = (error) => ({ code: error?.code, platformCode: error?.platformCode, message: error?.message })
+
+async function openFile ({ id, path, flags }) {
+  const file = { handle: undefined, error: undefined }
+  files.set(id, file)
+  file.handle = await admitted(() => fs().open(path, flags))
+}
+
+async function readAll (handle, position, length) {
+  const out = new Uint8Array(length)
+  let done = 0
+  while (done < length) {
+    const bytes = await admitted(() => handle.read({ position: position + done, length: length - done }))
+    if (bytes.length === 0) break
+    out.set(bytes, done)
+    done += bytes.length
+  }
+  return out.subarray(0, done)
+}
+
+async function writeAll (handle, position, data) {
+  for (let done = 0; done < data.length;) done += await admitted(() => handle.write({ position: position + done, data: data.subarray(done) }))
+}
+
+/** A call on a descriptor's handle. A failure the file already holds is thrown in place of the call, once. */
+async function onFile (request) {
+  if (request.op === 'barrier') {
+    const failed = []
+    for (const [id, file] of files) {
+      if (file.error !== undefined) failed.push([id, wire(file.error)])
+      file.error = undefined
+    }
+    return new TextEncoder().encode(JSON.stringify(failed))
+  }
+  if (request.op === 'open') {
+    await openFile(request)
+    return new Uint8Array(0)
+  }
+  const file = files.get(request.id)
+  if (file === undefined) throw Object.assign(new Error('bad file descriptor'), { code: 'invalid', platformCode: 'EBADF' })
+  if (request.op === 'close') files.delete(request.id)
+  const held = file.error
+  if (held !== undefined) {
+    file.error = undefined
+    if (request.op === 'close') await file.handle?.close().catch(() => {})
+    throw held
+  }
+  const { handle } = file
+  if (request.op === 'pread') return await readAll(handle, request.position, request.length)
+  if (request.op === 'pwrite') await writeAll(handle, request.position, request.data)
+  else if (request.op === 'ftruncate') await admitted(() => handle.truncate(request.length))
+  else if (request.op === 'fsync') await admitted(() => handle.sync())
+  else if (request.op === 'close') await handle.close()
+  else {
+    const { size, isFile, isDirectory, mtimeMs } = await admitted(() => handle.stat())
+    return new TextEncoder().encode(JSON.stringify({ size, isFile, isDirectory, mtimeMs }))
+  }
+  return new Uint8Array(0)
+}
+
+const FILE_OPS = new Set(['barrier', 'open', 'pread', 'pwrite', 'fstat', 'ftruncate', 'fsync', 'close'])
+
+/** A message nothing waits for: its failure is kept for the next call on the descriptor. */
+async function posted (request) {
+  try {
+    await onFile(request)
+  } catch (error) {
+    const file = files.get(request.id)
+    if (file !== undefined) file.error ??= error
+  }
+}
+
+/** The page is gone: what it posted is done, then this child ends, unless something more arrives meanwhile. */
+let arrived = 0
+
+async function end () {
+  const seen = arrived
+  await pause(1000)
+  if (seen !== arrived) return
+  for (const file of files.values()) await file.handle?.close().catch(() => {})
+  process.exit(0)
+}
+
 async function run (request) {
+  if (FILE_OPS.has(request.op)) return await onFile(request)
+  if (request.op === 'run') return await runChild(request)
+  if (request.op === 'more') return result.subarray(request.position, request.position + PART)
   if (request.op === 'read') return await read(request)
   if (request.op === 'write') await admitted(() => fs().writeFile(request.path, request.data))
   else if (request.op === 'rm') await admitted(() => fs().rm(request.path, { recursive: true }))
@@ -88,10 +222,27 @@ async function answer (seq, failed, body) {
 let queue = Promise.resolve()
 
 process.on('message', (request) => {
+  arrived += 1
+  if (request.op === 'bye') {
+    queue.then(end).catch(() => {})
+    return
+  }
   queue = queue.then(async () => {
     if (request.op === 'hello') {
-      await hello(request.name)
+      try {
+        await hello(request.name)
+      } catch (error) {
+        // Said, and ended: the page waits for one of the two.
+        console.error('orivon shim sync helper:', error)
+        process.send({ ready: false })
+        setTimeout(() => process.exit(1), 100)
+        return
+      }
       process.send({ ready: true })
+      return
+    }
+    if (request.seq === undefined) {
+      await posted(request)
       return
     }
     try {

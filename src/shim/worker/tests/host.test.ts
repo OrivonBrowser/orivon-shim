@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { FromWorker, ToWorker } from '../protocol.js'
+import type { ForkStart, FromWorker, ToWorker } from '../protocol.js'
+import { PipeReader } from '../stdin-pipe.js'
 import type { StartChildMessage } from '../host-protocol.js'
 
 interface Posted { readonly message: unknown, readonly transfer: readonly Transferable[] | undefined }
@@ -86,7 +87,28 @@ function waitFor (predicate: () => boolean, description: string): Promise<void> 
   })
 }
 
+/** The pipe the host gave the child's Worker to read. */
+function inputOf (worker: FakeWorker): PipeReader {
+  return new PipeReader((worker.posted[0]?.message as ForkStart).stdinPipe as SharedArrayBuffer)
+}
+
+const inputEnded = (worker: FakeWorker): boolean => worker.posted.length > 0 && inputOf(worker).readNow(1)?.length === 0
+
 describe('createChildHost', () => {
+  it('gives a fork a maker port for its threads where the host is cross-origin isolated', async () => {
+    vi.stubGlobal('crossOriginIsolated', true)
+    const { page, hostSide } = pagePortPair()
+    createChildHost({} as never).addPage(hostSide)
+    const { message } = startChildMessage({ type: 'fork', url: `${HOST_ORIGIN}/app.js`, argv: [], env: {}, cwd: '/', serialization: 'json' })
+    page.postMessage(message, [message.port])
+    await waitFor(() => createdWorkers[0]?.posted.length === 1, 'the start message')
+    const start = createdWorkers[0]!.posted[0]!
+    const maker = (start.message as { threadMaker?: MessagePort }).threadMaker
+    expect(maker instanceof MessagePort).toBe(true)
+    expect(start.transfer?.includes(maker!)).toBe(true)
+    vi.unstubAllGlobals()
+  })
+
   it('starts a fork, relays its FromWorker messages back to the page', async () => {
     const host = createChildHost({} as never)
     const { page, hostSide } = pagePortPair()
@@ -122,6 +144,14 @@ describe('createChildHost', () => {
     childPage.postMessage({ type: 'ipc', message: { hello: 1 } } satisfies ToWorker)
     await waitFor(() => worker.posted.some((p) => (p.message as ToWorker).type === 'ipc'), 'the ipc message to reach the Worker')
     expect(worker.posted.at(-1)?.message).toEqual({ type: 'ipc', message: { hello: 1 } })
+
+    // stdin goes into the shared pipe, which a blocked Worker can read, never as a message.
+    const input = inputOf(worker)
+    childPage.postMessage({ type: 'stdin', data: new Uint8Array([4, 5]) } satisfies ToWorker)
+    childPage.postMessage({ type: 'stdin-end' } satisfies ToWorker)
+    expect([...await input.read(10)]).toEqual([4, 5])
+    expect([...await input.read(10)]).toEqual([])
+    expect(worker.posted.some((p) => (p.message as ToWorker).type.startsWith('stdin'))).toBe(false)
   })
 
   it('loads a spawned program itself, then starts a Worker with it', async () => {
@@ -175,10 +205,7 @@ describe('createChildHost', () => {
     release()
     await waitFor(() => createdWorkers.length === 1, 'the Worker to be created once loading finishes')
     const worker = createdWorkers[0] as FakeWorker
-    await waitFor(
-      () => worker.posted.some((p) => (p.message as ToWorker).type === 'stdin-end'),
-      'the buffered stdin-end to reach the Worker, not be lost'
-    )
+    await waitFor(() => inputEnded(worker), 'the buffered stdin-end to reach the Worker, not be lost')
   })
 
   it('a page port closed while a spawn\'s own program is still loading orphans the child once it starts, rather than losing the close', async () => {
@@ -199,7 +226,7 @@ describe('createChildHost', () => {
     release()
     await waitFor(() => createdWorkers.length === 1, 'the Worker to be created despite the page already being gone')
     const worker = createdWorkers[0] as FakeWorker
-    await waitFor(() => worker.posted.some((p) => (p.message as ToWorker).type === 'stdin-end'), 'stdin-end for the already-orphaned child')
+    await waitFor(() => inputEnded(worker), 'the end of stdin for the already-orphaned child')
     expect(worker.terminated).toBe(false) // the child still starts and keeps running (ADR-0046)
   })
 
@@ -282,7 +309,7 @@ describe('createChildHost', () => {
     childPage.close() // the page went away -- ordinary, not a kill
 
     await waitFor(
-      () => worker.posted.some((p) => (p.message as ToWorker).type === 'stdin-end') &&
+      () => inputEnded(worker) &&
         worker.posted.some((p) => (p.message as ToWorker).type === 'disconnect'),
       'stdin-end and disconnect to reach the still-running Worker'
     )

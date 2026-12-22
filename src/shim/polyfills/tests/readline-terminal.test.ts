@@ -3,7 +3,11 @@
 // transcripts (what was written to the output, each event, what the interface holds after each step) must be equal.
 
 import { describe, expect, it } from 'vitest'
-import { type Rig, type Scenario, implementations, outcome, runBoth, settle } from './readline-support.js'
+import nodeReadline from 'node:readline'
+import nodePromises from 'node:readline/promises'
+import shimReadline from '../readline.js'
+import shimPromises from '../readline-promises.js'
+import { type Readline, type Rig, type Scenario, implementations, makeRig, outcome, runBoth, settle, withTerm } from './readline-support.js'
 
 async function same (scenario: Scenario, term?: string | undefined): Promise<unknown[]> {
   const { node, shim } = await runBoth(scenario, term)
@@ -40,6 +44,19 @@ async function play (rig: Rig, log: (...entry: unknown[]) => void, steps: Step[]
 
 const terminal = (options: Record<string, unknown> = {}, columns: number | undefined = 80): { options: Record<string, unknown>, columns?: number } =>
   columns === undefined ? { options: { terminal: true, ...options } } : { options: { terminal: true, ...options }, columns }
+
+/** `process.platform` and `process.kill` as given for the length of `run`. */
+async function withProcess (platform: string, kill: unknown, run: () => Promise<void>): Promise<void> {
+  const original = { platform: Object.getOwnPropertyDescriptor(process, 'platform')!, kill: Object.getOwnPropertyDescriptor(process, 'kill')! }
+  Object.defineProperty(process, 'platform', { configurable: true, enumerable: true, writable: true, value: platform })
+  Object.defineProperty(process, 'kill', { configurable: true, enumerable: true, writable: true, value: kill })
+  try { await run() } finally {
+    // orivon:locked-global -- puts back the descriptors process.platform and process.kill had, a test's own process and not a page's global
+    Object.defineProperty(process, 'platform', original.platform)
+    // orivon:locked-global -- puts back the descriptors process.platform and process.kill had, a test's own process and not a page's global
+    Object.defineProperty(process, 'kill', original.kill)
+  }
+}
 
 const lines = (transcript: unknown[]): unknown[] => transcript.filter((entry) => Array.isArray(entry) && entry[0] === 'event' && entry[1] === 'line').map((entry) => (entry as unknown[])[2])
 
@@ -292,13 +309,69 @@ describe('what the interface does with the input and signals', () => {
     expect(transcript).toContainEqual(['closed', true])
   })
 
+  // Both interfaces read `process.platform`: Node's own on a Windows host would answer `win32` and do nothing on ctrl-z, where a
+  // page's `process` is Linux's, so the process is Linux's for the length of the case.
   it('emits SIGTSTP when it has a listener, on ctrl-z', async () => {
-    const transcript = await same(async (rigFor, log) => {
-      const rig = rigFor(terminal())
-      rig.listen('SIGTSTP')
-      await play(rig, log, ['a', KEY.ctrl('z'), 'b'])
+    let transcript: unknown[] = []
+    await withProcess('linux', process.kill, async () => {
+      transcript = await same(async (rigFor, log) => {
+        const rig = rigFor(terminal())
+        rig.listen('SIGTSTP')
+        await play(rig, log, ['a', KEY.ctrl('z'), 'b'])
+      })
     })
     expect(transcript).toContainEqual(['event', 'SIGTSTP'])
+  })
+
+  // Node on Linux and macOS stops its own process here, which a test beside Node cannot do. Node on Windows does nothing,
+  // so Node's interface is run with `process.platform` set to `win32` and the page's with the platform it has, and a
+  // `process.kill` that records its calls (a page has none at all, so that case is run as well) is what keeps either from
+  // stopping this process.
+  describe.each([
+    ['readline', nodeReadline as unknown as Readline, shimReadline as unknown as Readline],
+    ['readline/promises', nodePromises as unknown as Readline, shimPromises as unknown as Readline]
+  ])('ctrl-z with no SIGTSTP listener, in %s', (_name, nodeImpl, shimImpl) => {
+    /** Types into a terminal interface across three ctrl-z, and says what it did and what it left. */
+    async function typeAcrossCtrlZ (impl: Readline, platform: string, kill: unknown): Promise<{ log: unknown[], line: string, cursor: number, raw: unknown[], killed: unknown[][], sigcont: number[], error?: string }> {
+      const log: unknown[] = []
+      const killed: unknown[][] = []
+      const sigcont = [process.listenerCount('SIGCONT')]
+      let line = ''
+      let cursor = -1
+      let raw: unknown[] = []
+      let error: string | undefined
+      await withTerm('xterm', async () => {
+        await withProcess(platform, kill === undefined ? undefined : (...args: unknown[]) => { killed.push(args); return true }, async () => {
+          const rig = makeRig(impl, { options: { terminal: true }, columns: 80 }, log)
+          rig.listen('SIGCONT', 'close', 'line')
+          try {
+            for (const step of ['ab', KEY.ctrl('z'), 'cd', KEY.ctrl('z'), KEY.left, 'X', KEY.ctrl('z')]) await rig.feed(step)
+          } catch (caught) { error = String(caught) }
+          line = rig.rl.line
+          cursor = rig.rl.cursor
+          raw = log.filter((entry) => Array.isArray(entry) && entry[0] === 'setRawMode')
+          sigcont.push(process.listenerCount('SIGCONT'))
+          try { await rig.feed(KEY.enter) } catch (caught) { error ??= String(caught) }
+          rig.rl.close()
+        })
+      })
+      return { log, line, cursor, raw, killed, sigcont, ...(error === undefined ? {} : { error }) }
+    }
+
+    it.each([['a process.kill that records its calls', true], ['no process.kill, as on a page', undefined]])('does what Node does on Windows, with %s', async (_label, kill) => {
+      const windows = await typeAcrossCtrlZ(nodeImpl, 'win32', kill)
+      const page = await typeAcrossCtrlZ(shimImpl, 'linux', kill)
+      expect(windows.error).toBeUndefined()
+      expect(page.error).toBeUndefined()
+      // The line goes on being edited, raw mode is asked for once and never given back, nothing is asked of the process
+      // and no listener is left on it.
+      expect([page.line, page.cursor]).toEqual(['abcXd', 4])
+      expect(page.raw).toEqual([['setRawMode', true]])
+      expect(page.killed).toEqual([])
+      expect(page.sigcont[1]).toBe(page.sigcont[0])
+      expect(page.log).toContainEqual(['event', 'line', 'abcXd'])
+      expect(page).toEqual(windows)
+    })
   })
 
   it('answers the end of its input with the line it holds, then closes', async () => {

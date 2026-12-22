@@ -7,6 +7,12 @@ of calling JavaScript (`wasm32-wasip1`), and `node-wasi.ts`, Node's `WASI` class
 never authority ([`ADR-0040`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0040-native-shaped-node-features-run-as-webassembly.md)).
 Durable: it depends on no Electron API, only on JSPI, which Chromium ships from version 137.
 
+`support.json` is the table of what works, function by function, for a program built with WASIX, which imports
+preview1 and 93 functions of its own (`wasix_32v1`). This host has none of those, and the C library of WASIX puts
+eight of them in every program, so no WASIX program starts here; the preview1 rows hold for any `wasm32-wasip1`
+program. `wasix-functions.json` is the recorded list, and `tests/support.test.ts` fails when the table, the list and
+the host disagree: a function added to the host needs its row changed.
+
 **What it depends on.** [`../../contracts/`](../../contracts/), and within the shim
 `fs/paths.ts` and `fs/root.ts` (so a Node program and a WASI program in one app see the same
 files), `orivon-global.ts`, `node-errors.ts`, `errors.ts`, `warn-once.ts` and
@@ -21,6 +27,17 @@ preview1 conformance suite, 63 of 72 programs pass under each driver; the nine t
 links or file times.
 [`tests/conformance.test.ts`](tests/conformance.test.ts) runs it when `ORIVON_WASI_TESTSUITE`
 names a checkout.
+
+## `node:wasi`
+
+`node-wasi.ts` is Node's class, `node-wasi-imports.ts` its `wasiImport` table and `node-wasi-stdio.ts` what `stdin`,
+`stdout` and `stderr` name: the process's streams for 0, 1 and 2, a descriptor of the shim's `fs` for any other number.
+Where the thread has synchronous files (`fs/sync-orivon.ts`) the table holds plain functions over the synchronous driver,
+so a caller instantiates the module itself and `start()` returns a number. The table's `fd_read` answers stdin itself,
+since the synchronous driver's stdin is always at its end, and `node-wasi-files.ts` answers a regular file given as one of
+the three, which the host's table knows only as a stream. Elsewhere the table holds suspending imports and `start()` and
+`initialize()` return promises. A forked child's piped stdin cannot be waited for by a blocked thread: it reads what has
+arrived and then `EAGAIN`.
 
 ## Design notes
 

@@ -1,7 +1,7 @@
 // What keeps a forked child alive, as Node's event loop decides it: a Node
 // child ends on its own once nothing is pending, with no timer, request or
 // handle left and its IPC channel closed. Each source takes a reference while
-// it is pending; when the count reaches zero, `onIdle` runs a turn later if
+// it is pending; when the count reaches zero, `onIdle` runs two turns later if
 // nothing took a new one meanwhile.
 
 export class Liveness {
@@ -24,12 +24,16 @@ export class Liveness {
 
   get idle (): boolean { return this.#refs === 0 }
 
+  // Two turns: Chromium reports a rejection nothing handled between one timer and the next, and a child that ended
+  // after one would exit 0 where Node exits 1.
   #check (): void {
     if (this.#refs !== 0 || this.#checking) return
     this.#checking = true
     this.#later(() => {
-      this.#checking = false
-      if (this.#refs === 0) this.#onIdle()
+      this.#later(() => {
+        this.#checking = false
+        if (this.#refs === 0) this.#onIdle()
+      })
     })
   }
 }
@@ -42,6 +46,32 @@ interface TimerScope {
   fetch?: (...args: never[]) => Promise<unknown>
   setImmediate?: (handler: () => void, ...args: unknown[]) => unknown
   clearImmediate?: (id: unknown) => void
+  crypto?: { subtle?: object }
+  Blob?: { prototype: object }
+  Response?: { prototype: object }
+  Request?: { prototype: object }
+}
+
+/** What Node's loop waits for and the platform answers with a bare promise: WebCrypto, and reading a body or a blob. */
+const SUBTLE = ['encrypt', 'decrypt', 'sign', 'verify', 'digest', 'generateKey', 'deriveKey', 'deriveBits', 'importKey', 'exportKey', 'wrapKey', 'unwrapKey']
+const READS = ['arrayBuffer', 'blob', 'bytes', 'formData', 'json', 'text']
+
+/** Each of `names` on `target` holds the child while its promise is pending. */
+function holdWhilePending (target: object | undefined, names: readonly string[], liveness: Liveness): void {
+  const members = target as Record<string, unknown> | undefined
+  for (const name of names) {
+    const raw = members?.[name]
+    if (members === undefined || typeof raw !== 'function') continue
+    const held = function (this: unknown, ...args: unknown[]): unknown {
+      const result = Reflect.apply(raw, this, args) as Promise<unknown>
+      liveness.ref()
+      const release = (): void => { liveness.unref() }
+      // The caller's own promise: what rejects with nothing handling it is still reported.
+      return result.then((value) => { release(); return value }, (error: unknown) => { release(); throw error })
+    }
+    // orivon:locked-global -- a method of the Worker's own SubtleCrypto or body prototype, put back as writable and configurable as it was
+    Object.defineProperty(members, name, { value: held, configurable: true, writable: true })
+  }
 }
 
 /**
@@ -127,7 +157,7 @@ class Tracked {
 }
 
 /**
- * Makes the scope's timers and fetch take a reference while pending. Returns
+ * Makes the scope's timers, fetch, WebCrypto and body reads take a reference while pending. Returns
  * the unwrapped setTimeout, for scheduling that must not keep the child alive.
  */
 export function trackScope (scope: TimerScope, liveness: Liveness): (run: () => void) => void {
@@ -168,5 +198,7 @@ export function trackScope (scope: TimerScope, liveness: Liveness): (run: () => 
       }
     }
   }
+  holdWhilePending(scope.crypto?.subtle, SUBTLE, liveness)
+  for (const type of [scope.Blob, scope.Response, scope.Request]) holdWhilePending(type?.prototype, READS, liveness)
   return (run) => { (setTimeoutRaw ?? ((next: () => void) => { queueMicrotask(next) }))(run, 0) }
 }

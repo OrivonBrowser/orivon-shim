@@ -5,16 +5,24 @@
 // posting, process.exit ending only the child, and uncaught-error handling.
 // IPC (send/connected/disconnect) is fork-only, since a thread has none.
 
+import { rejectionHandler, rejectionMode, type RejectingProcess } from './rejection-mode.js'
 import { Buffer } from 'buffer'
 import { Readable } from 'stream'
+import { HandleChannel, sendArguments } from '../child-process/send-handle.js'
+import { installSignals } from '../child-signals.js'
+import { asksForGc, exposeGc } from '../expose-gc.js'
+import { useMaker } from './child-threads.js'
 import { installGlobals } from '../globals.js'
 import { Console } from '../polyfills/console-class.js'
 import { createRequire } from '../polyfills/module.js'
-import type { GlobalsTarget, ProcessHost, ShimProcess } from '../globals-types.js'
+import type { GlobalsTarget, ProcessHost, ProcessResources, ShimProcess } from '../globals-types.js'
 import { NODE_IDENTITY } from '../node-identity.js'
 import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../virtual-root.js'
 import { Liveness, trackScope } from './liveness.js'
+import { loadModule } from './missing-module.js'
 import { createOrivonClient } from './orivon-client.js'
+import { pipeStdin, publishStdin } from './stdin-stream.js'
+import type { PageMail } from './page-wait.js'
 import type { ParentChannel } from './parent.js'
 import { FORK_LIVENESS_SYMBOL } from './symbols.js'
 import { isInternalMessage, type ForkStart, type StreamName, type ToWorker } from './protocol.js'
@@ -29,7 +37,7 @@ export interface ForkScope extends GlobalsTarget {
   addEventListener (type: 'error' | 'unhandledrejection', listener: (event: Event) => void): void
 }
 
-type SendCallback = (error: Error | null) => void
+import type { SendCallback } from '../child-process/send-handle.js'
 
 /** Thrown by process.exit to unwind the code after it; the runtime swallows it. */
 class ChildExit extends Error {}
@@ -57,7 +65,29 @@ export interface ChildProcessSetup {
   /** Posts 'exit' and closes the scope; each caller decides what still counts as pending. */
   readonly end: (code: number | null, signal?: string | null) => void
   /** An uncaught error or rejection: the capture callback or an app 'uncaughtException' listener may take it, otherwise it ends the child with code 1. */
-  readonly crash: (error: unknown, fromPromise?: boolean) => void
+  readonly crash: (error: unknown, fromPromise?: boolean) => boolean
+}
+
+/** Standard input holds the child while it is being read and has not ended, as Node's pipe does; `pause()` lets go. */
+function holdWhileRead (stdin: Readable, liveness: Liveness): void {
+  const reference = { held: false, referenced: true }
+  const listed = {}
+  const sync = (): void => {
+    const wanted = reference.referenced && !stdin.readableEnded && !stdin.destroyed && (stdin.readableFlowing === true || stdin.listenerCount('readable') > 0)
+    if (wanted === reference.held) return
+    reference.held = wanted
+    const resources = (globalThis as unknown as Record<symbol, ProcessResources | undefined>)[Symbol.for('orivon.process.resources')]
+    if (wanted) { liveness.ref(); resources?.add('PipeWrap', listed) } else { liveness.unref(); resources?.remove(listed) }
+  }
+  // 'resume' comes a tick after the call; the others are told at once, so the count is read once the call is done.
+  for (const event of ['resume', 'pause', 'end', 'close', 'newListener', 'removeListener'] as const) {
+    stdin.on(event, () => { queueMicrotask(sync) })
+  }
+  // A pipe's own, which Node's `process.stdin` has.
+  Object.assign(stdin, {
+    ref: () => { reference.referenced = true; sync(); return stdin },
+    unref: () => { reference.referenced = false; sync(); return stdin }
+  })
 }
 
 function serialize (message: unknown, serialization: ForkStart['serialization']): unknown {
@@ -72,7 +102,7 @@ function serialize (message: unknown, serialization: ForkStart['serialization'])
  * caller's own ref counts as still open (an IPC channel for a fork, a ref'd
  * parentPort listener for a thread).
  */
-export function setupChildProcess (scope: ForkScope, parent: ParentChannel, start: { type: 'fork' | 'thread', argv: readonly string[], env: Readonly<Record<string, string>>, cwd: string, pid?: number, ppid?: number, orivon: MessagePort }): ChildProcessSetup {
+export function setupChildProcess (scope: ForkScope, parent: ParentChannel, start: { type: 'fork' | 'thread', argv: readonly string[], env: Readonly<Record<string, string>>, cwd: string, pid?: number, ppid?: number, orivon: MessagePort, stdinPipe?: SharedArrayBuffer, orivonMail?: PageMail, execArgv?: readonly string[] }): ChildProcessSetup {
   // The runtime installed these before its polyfills loaded (early-globals.ts); a test scope has none yet.
   if (scope.process === undefined) installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, scope)
   const proc = scope.process as BaseProcess
@@ -87,7 +117,7 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
     end(code)
   }, (run) => { later(run) })
   const later = trackScope(scope as Parameters<typeof trackScope>[0], liveness)
-  scope.orivon = createOrivonClient(start.orivon, liveness)
+  scope.orivon = createOrivonClient(start.orivon, liveness, start.orivonMail)
   scope.Buffer = Buffer
   // esbuild's `__require` helper reads a global `require` when its call runs; the module
   // set-up runs before any of the app's code, so a bundle's dynamic require finds this one.
@@ -114,7 +144,11 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
   proc.env = { ...start.env }
   proc.stdout.write = write('stdout') as typeof proc.stdout.write
   proc.stderr.write = write('stderr') as typeof proc.stderr.write
-  proc.stdin = new Readable({ read () {} })
+  // A thread's descriptor 0 is the process's, and its `process.stdin` is fed by messages (runtime-thread.ts).
+  const piped = start.type === 'fork' ? start.stdinPipe : undefined
+  proc.stdin = piped === undefined ? new Readable({ read () {} }) : pipeStdin(piped, liveness)
+  if (start.stdinPipe !== undefined) publishStdin(scope, start.stdinPipe, start.type === 'fork', liveness)
+  if (piped === undefined) holdWhileRead(proc.stdin, liveness)
   // `process.exit` (which emits 'exit' and calls reallyExit), `reallyExit`, `abort` and a signal sent to the process end
   // only this child, with an exit code as Node's, or the signal and no code (globals.ts); the child starts in its directory.
   const host = (proc.reallyExit as unknown as Record<symbol, ProcessHost>)[Symbol.for('orivon.process.host')] as ProcessHost
@@ -124,9 +158,9 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
     throw new ChildExit()
   }
 
-  const crash = (error: unknown, fromPromise = false): void => {
-    if (error instanceof ChildExit || exited) return
-    if (proc._fatalException(error, fromPromise)) return
+  const crash = (error: unknown, fromPromise = false): boolean => {
+    if (error instanceof ChildExit || exited) return false
+    if (proc._fatalException(error, fromPromise)) return true
     if (start.type === 'thread') {
       // Raw, not a WireError: a worker_threads.Worker relays this as its own 'error' event
       // (child.ts's 'crash'). Node prints nothing to stderr for a thread's own uncaught error,
@@ -145,14 +179,18 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
       write('stderr')(`${String((error as Error)?.stack ?? error)}\n`)
     }
     end(1)
+    return false
   }
+  const rejected = rejectionHandler(rejectionMode(start.execArgv ?? [], start.env['NODE_OPTIONS']) ?? 'throw', proc as unknown as RejectingProcess, crash)
   scope.addEventListener('error', (event) => { event.preventDefault(); crash((event as ErrorEvent).error) })
   scope.addEventListener('unhandledrejection', (event) => {
     event.preventDefault()
-    const { reason } = event as PromiseRejectionEvent
+    const { reason, promise } = event as PromiseRejectionEvent
     const carrier = (globalThis as { $oc$?: { inFailureFrame: (reason: unknown, fn: () => void) => void } }).$oc$
-    if (carrier === undefined) crash(reason, true)
-    else carrier.inFailureFrame(reason, () => { crash(reason, true) })
+    // A `process.exit` from a listener ends the child by throwing, which is not an error of the program's.
+    const run = (): void => { try { rejected(reason, promise) } catch (error) { crash(error) } }
+    if (carrier === undefined) run()
+    else carrier.inFailureFrame(reason, run)
   })
 
   return { proc, liveness, write, end, crash }
@@ -184,10 +222,22 @@ export function routeConsole (target: Record<string, unknown> | undefined, proc:
 }
 
 export async function runFork (start: ForkStart, parent: ParentChannel, scope: ForkScope, load: (url: string) => Promise<unknown>): Promise<void> {
-  const { proc: baseProc, liveness, crash } = setupChildProcess(scope, parent, start)
+  const { proc: baseProc, liveness, crash, end } = setupChildProcess(scope, parent, start)
+  if (rejectionMode(start.execArgv ?? [], start.env['NODE_OPTIONS']) === undefined) {
+    // Node does not start on a mode it does not have.
+    baseProc.stderr.write(`${start.argv[0] ?? 'node'}: invalid value for --unhandled-rejections\n`)
+    end(9)
+    return
+  }
   routeConsole(scope.console, baseProc)
   const proc = baseProc as ForkProcess
+  if (start.threadMaker !== undefined) useMaker(start.threadMaker)
   ;(scope as unknown as Record<symbol, Liveness>)[FORK_LIVENESS_SYMBOL] = liveness
+  if (start.argv0 !== undefined) proc.argv0 = start.argv0
+  if (start.execArgv !== undefined) proc.execArgv = [...start.execArgv]
+  if (start.title !== undefined) proc.title = start.title
+  if (start.stderr !== undefined) proc.stderr.write(start.stderr)
+  if (asksForGc([...(start.execArgv ?? []), ...(start.env['NODE_OPTIONS'] ?? '').split(' ')])) exposeGc(scope)
   proc.connected = true
   proc._handleQueue = null
   proc._pendingMessage = null
@@ -216,11 +266,12 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
       else proc.nextTick(() => callback(error))
       return false
     }
-    parent.post({ type: 'ipc', message: serialize(message, start.serialization) })
-    if (callback !== undefined) proc.nextTick(() => callback(null))
-    return true
+    const sent = sendArguments(message, handle, options, done)
+    return passing.send(serialize(message, start.serialization), sent)
   }
+  const passing = new HandleChannel((message) => { if (proc.connected) parent.post({ type: 'ipc', message }) })
   proc.send = (message: unknown, handle?: unknown, options?: unknown, callback?: unknown): boolean => proc._send(message, handle, options, callback)
+  installSignals(proc)
   const closeChannel = (): void => {
     if (!proc.connected) return
     proc.connected = false
@@ -228,6 +279,7 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
   }
   proc._disconnect = () => {
     if (!proc.connected) return
+    passing.flush()
     parent.post({ type: 'disconnect' })
     closeChannel()
   }
@@ -241,12 +293,13 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
   }
 
   const deliver = (message: ToWorker): void => {
-    if (message.type === 'ipc') { proc.emit(isInternalMessage(message.message) ? 'internalMessage' : 'message', message.message); syncChannel() }
+    if (message.type === 'ipc' && passing.receive(message.message, (msg, handle) => { proc.emit('message', msg, handle) })) syncChannel()
+    else if (message.type === 'ipc') { proc.emit(isInternalMessage(message.message) ? 'internalMessage' : 'message', message.message); syncChannel() }
     else if (message.type === 'stdin') proc.stdin.push(Buffer.from(message.data))
     else if (message.type === 'stdin-end') proc.stdin.push(null)
     else if (message.type === 'disconnect') closeChannel()
   }
-  // Held until the module has run, or until it listens for 'message', which a
+  // IPC is held until the module has run, or until it listens for 'message', which a
   // module with top-level await may do before its import settles: in Node a
   // child's top level runs before any IPC message is processed.
   let held: ToWorker[] | undefined = []
@@ -255,7 +308,8 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
     held = undefined
     for (const message of early ?? []) deliver(message)
   }
-  parent.onMessage((message) => { if (held === undefined) deliver(message); else held.push(message) })
+  // Input is a pipe the program reads when it likes, so it is never held: a module may await it at its top.
+  parent.onMessage((message) => { if (held === undefined || message.type === 'stdin' || message.type === 'stdin-end') deliver(message); else held.push(message) })
   for (const method of ['on', 'addListener', 'once', 'prependListener', 'prependOnceListener', 'off', 'removeListener', 'removeAllListeners'] as const) {
     const register = (proc as unknown as Record<string, unknown>)[method] as ((event: string, ...rest: unknown[]) => unknown) | undefined
     if (register === undefined) continue
@@ -270,7 +324,7 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
   parent.post({ type: 'started' })
   liveness.ref()
   try {
-    await load(start.url)
+    await loadModule(start.url, load)
   } catch (error) {
     crash(error)
   }

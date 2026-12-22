@@ -56,6 +56,9 @@ afterEach(() => {
   delete (globalThis as Scope).noBootPage
 })
 
+/** The exports Electron on Linux has as `undefined` in a main process. */
+const UNDEFINED_ON_LINUX = new Set(['parentPort', 'IpcMainServiceWorker'])
+
 describe('the electron module entry point', () => {
   it('throws naming window.orivon when imported outside a Web3site', async () => {
     vi.stubGlobal('orivon', undefined)
@@ -83,7 +86,8 @@ describe('the electron module entry point', () => {
     const mod = await import('../index.js') as unknown as Record<string, unknown> & { default: Record<string, unknown> }
     for (const { name } of EXPORT_DATA.exports) {
       expect(Object.hasOwn(mod, name), name).toBe(true)
-      expect(mod[name], name).toBeDefined()
+      if (UNDEFINED_ON_LINUX.has(name)) expect(mod[name], name).toBeUndefined()
+      else expect(mod[name], name).toBeDefined()
       expect(mod[name], name).toBe(mod.default[name])
     }
     expect(mod.remote).toBe(mod.default)
@@ -104,11 +108,11 @@ describe('the electron module entry point', () => {
     }
   })
 
-  it('Menu and Tray are built when reached through the composed module, and show nothing', async () => {
+  it('Menu and Tray are built when reached through the composed module', async () => {
     vi.stubGlobal('orivon', fakeOrivon())
     const mod = await import('../index.js')
     expect(new mod.Menu().items).toEqual([])
-    expect(mod.Menu.getApplicationMenu()).toBeNull()
+    expect(mod.Menu.getApplicationMenu()?.items.map((item: { role?: string }) => item.role)).toEqual(['filemenu', 'editmenu', 'viewmenu', 'windowmenu'])
     expect(new mod.Tray('/orivon/app/icon.png').setToolTip('Example')).toBeUndefined()
   })
 
@@ -143,14 +147,14 @@ describe('powerSaveBlocker and ipcRenderer.sendSync', () => {
 })
 
 describe('clipboard and shell', () => {
-  it('are built, not whole-module refusals: writeText and openExternal exist and the rest refuse by name', async () => {
+  it('are built, not whole-module refusals: writeText, openExternal and openPath exist, and the rest of clipboard refuses by name', async () => {
     vi.stubGlobal('orivon', fakeOrivon())
     const mod = await import('../index.js')
-    expect(mod.clipboard.readText()).toBe('')
-    expect(() => mod.clipboard.writeText('x')).not.toThrow()
+    await expect(mod.clipboard.readText()).resolves.toBe('')
+    await expect(mod.clipboard.writeText('x')).resolves.toBeUndefined()
     await expect(mod.shell.openExternal('not a url')).rejects.toThrow(mod.ElectronShimError)
-    expect(() => (mod.shell as unknown as Record<string, () => void>).openPath!()).toThrow(mod.ElectronShimError)
-    expect(() => (mod.clipboard as unknown as Record<string, () => void>).read!()).toThrow(mod.ElectronShimError)
+    await expect(mod.shell.openPath('/orivon/app/none')).resolves.toBe('Failed to open path')
+    expect(() => (mod.clipboard as unknown as Record<string, () => void>).writeBookmark!()).toThrow(mod.ElectronShimError)
   })
 })
 
@@ -172,27 +176,17 @@ describe('the default export', () => {
     expect(mod.default.shell).toBe(mod.shell)
   })
 
-  it('an export of Electron no file implements is a stand-in on the namespace too: reading it is safe, using it throws by name', async () => {
+  it('a built export answers on the namespace as on the default export: a name Electron does not have is undefined', async () => {
     vi.stubGlobal('orivon', fakeOrivon())
     const mod = await import('../index.js')
-    expect(typeof mod.systemPreferences).toBe('object')
-    expect(mod.default.systemPreferences).toBe(mod.systemPreferences)
-    expect(() => mod.systemPreferences.getColor).not.toThrow()
-    try {
-      mod.systemPreferences.getColor('window')
-      throw new Error('expected a throw')
-    } catch (error) {
-      expect(error).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'systemPreferences.getColor' })
-    }
-    expect(() => new mod.BrowserView()).toThrow(mod.ElectronShimError)
+    expect(mod.default.webFrameMain).toBe(mod.webFrameMain)
+    expect((mod.webFrameMain as unknown as Record<string, unknown>).fromNothing).toBeUndefined()
   })
 
-  it('a name Electron does not have throws by name when called off the default export, and reads undefined off the namespace', async () => {
+  it('a name Electron does not have reads undefined off the default export and the namespace', async () => {
     vi.stubGlobal('orivon', fakeOrivon())
     const mod = await import('../index.js')
-    const asAny = mod.default as unknown as Record<string, () => unknown>
-    expect(() => asAny.notAnElectronExport).not.toThrow()
-    expect(() => asAny.notAnElectronExport!()).toThrow(mod.ElectronShimError)
+    expect((mod.default as unknown as Record<string, unknown>).notAnElectronExport).toBeUndefined()
     expect((mod as unknown as Record<string, unknown>).notAnElectronExport).toBeUndefined()
   })
 })

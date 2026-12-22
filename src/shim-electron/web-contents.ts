@@ -8,13 +8,20 @@
 // What other files add to `electron` (`session`, `webFrame`) is read off the realm's `electron` module, which the
 // env answers, at each use: a part imports no other file's exports.
 
+import { documentStarting } from './document-starting.js'
+import { cookieAccess } from './session-cookies.js'
+import { runEditCommand, type EditCommand } from './edit-commands.js'
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
+import { addStyle } from './insert-css.js'
 import { createNavigationHistory, createPageHistory, type NavigationHistory, type PageHistory } from './navigation-history.js'
+import { createContentsEvents, type ContentsEvents } from './web-contents-events.js'
+import { createMainFrame, type WebFrameMain } from './web-frame-main.js'
 import { createDebugger, type ElectronDebugger } from './web-contents-debugger.js'
-import type { CreateWindowModel, IpcMainLike, IpcSide, RealmGlobal, SenderFrame, WebContentsLike } from './seams.js'
+import { createPageAudio, type PageAudio } from './page-audio.js'
+import type { CreateWindowModel, EventName, IpcMainLike, IpcSide, Listener, RealmGlobal, WebContentsLike } from './seams.js'
 import { unimplementedMember } from './unimplemented.js'
-import { createPageLoad, fileAddress, type LoadFileOptions, type PageLoad, type PageSeat, type PageWindow } from './window-load.js'
+import { APP_ADDRESS, createPageLoad, fileAddress, type LoadFileOptions, type PageLoad, type PageSeat, type PageWindow } from './window-load.js'
 
 /** What the window model's factory is given. */
 export type WindowEnv = Parameters<CreateWindowModel>[0]
@@ -33,7 +40,9 @@ interface State {
   /** The moves and counts of the page's history (`navigation-history.ts`). */
   readonly history: PageHistory
   /** What `insertCSS` added, by the key it answered. */
-  readonly styles: Map<string, { remove: () => void }>
+  readonly styles: Map<string, () => void>
+  readonly audio: PageAudio
+  events: ContentsEvents | undefined
   opener: OpenHandler | undefined
   /** The realm whose `open` and clicks are put to `opener`. */
   watched: RealmGlobal | undefined
@@ -43,6 +52,8 @@ interface State {
   noSession: object | undefined
   /** `true` once `close()` took a view's page away. */
   destroyed: boolean
+  /** Cuts the page's side of the IPC bus, as its document goes. */
+  readonly leave: () => void
   /** `debugger`, made at the first read. */
   debug: ReturnType<typeof createDebugger> | undefined
   /** The session the window's `webPreferences` names: `session` itself, or the `partition` it names; neither for the default one. */
@@ -171,13 +182,16 @@ function watchOpens (state: State): void {
   })
 }
 
+/** A session's member for a download one of its pages asks for (`session.ts`). */
+const DOWNLOAD_FOR = Symbol.for('orivon.electron.sessionDownloadFor')
+
 export class WebContents extends EventEmitter implements WebContentsLike {
   /** 1 for the tab's, counting up. */
   readonly id: number
   /** Hears this page's messages before `ipcMain` does. */
   readonly ipc: IpcMainLike
-  /** Also `event.senderFrame` of this page's messages. Its `url` is `getURL()`; one page is one frame, in a process of its own as far as an app can tell. */
-  readonly mainFrame: SenderFrame
+  /** The page as a frame (`web-frame-main.ts`), also `event.senderFrame` of its messages. Its `url` is `getURL()`; each `webContents` is a process of its own. */
+  readonly mainFrame: WebFrameMain
   /** The entries of the site in the tab's history, and the moves through them. */
   readonly navigationHistory: NavigationHistory
   readonly [STATE]: State
@@ -186,9 +200,19 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     super()
     const url = (): string => this.getURL()
     this.id = id
-    this.mainFrame = { get url () { return url() }, routingId: id, processId: id }
+    this.mainFrame = createMainFrame({
+      id,
+      page: () => seat.realm(),
+      url,
+      destroyed: () => this.isDestroyed(),
+      send: (channel, ...args) => { this.send(channel, ...args) },
+      postMessage: (channel, message, transfer) => { this.postMessage(channel, message, transfer) },
+      ipc: () => this.ipc,
+      execute: async (code) => await this.executeJavaScript(code),
+      reload: () => { this.reload() }
+    })
     // The page of a later window is in another realm, which the bus asks for each time a message crosses.
-    const side = env.ipc.join(this, seat.foreign ? () => seat.realm() : undefined)
+    const side = env.ipc.join(this, () => seat.foreign ? seat.realm() : env.global)
     this.ipc = side.ipc
     let opened = false
     const open = (): void => {
@@ -196,13 +220,17 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       opened = true
       side.open()
     }
+    const leave = (): void => { opened = false; side.reset() }
     const state: State = {
       env,
+      leave,
       seat,
       side,
       url,
       history: createPageHistory(() => seat.realm()),
-      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open }),
+      audio: createPageAudio(() => seat.realm()),
+      events: undefined,
+      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open, leave, starting: () => { state.debug?.newDocument(); documentStarting(env.app, this) }, before: () => cookieAccess((this.session as { cookies?: unknown } | undefined)?.cookies)?.loading(), ready: () => { state.events?.loaded() } }),
       styles: new Map(),
       opener: undefined,
       watched: undefined,
@@ -214,13 +242,38 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       chosen: {}
     }
     this[STATE] = state
-    this.navigationHistory = createNavigationHistory(() => seat.realm())
+    state.events = createContentsEvents({
+      contents: this,
+      seat,
+      url,
+      frame: () => this.mainFrame,
+      starting: () => state.load.address === '' || state.load.loading,
+      quiet: () => state.load.moving,
+      audible: () => state.audio.isAudible(),
+      report: env.report
+    })
+    this.navigationHistory = createNavigationHistory(() => seat.realm(), url)
+    seat.onMove?.(() => {
+      state.watched = undefined
+      watchOpens(state)
+      state.audio.moved()
+      state.events?.sync()
+    })
     // A page nothing holds loads by itself, whether or not main ever loads a window: what it is sent flows from its own DOM ready.
     const host = seat.host()
     if (host !== undefined && !host.held) void host.whenDomReady().then(open)
     // A handler set before the frame of a later window exists takes effect as the frame joins, ahead of the frame's scripts.
-    if (seat.foreign) void seat.whenHost().then(() => { watchOpens(state) })
+    if (seat.foreign) void seat.whenHost().then(() => { watchOpens(state); state.audio.moved() }, () => {})
   }
+
+  // What puts the page's listeners in place as a listener for one of its events comes and goes (`web-contents-events.ts`).
+  override on (event: EventName, listener: Listener): this { super.on(event, listener); return heard(this) }
+  override addListener (event: EventName, listener: Listener): this { super.addListener(event, listener); return heard(this) }
+  override once (event: EventName, listener: Listener): this { super.once(event, listener); return heard(this) }
+  override prependListener (event: EventName, listener: Listener): this { super.prependListener(event, listener); return heard(this) }
+  override prependOnceListener (event: EventName, listener: Listener): this { super.prependOnceListener(event, listener); return heard(this) }
+  override removeListener (event: EventName, listener: Listener): this { super.removeListener(event, listener); return heard(this) }
+  override removeAllListeners (...which: [event?: EventName]): this { super.removeAllListeners(...which); return heard(this) }
 
   /**
    * The address the window was loaded with, as it was given; `''` before the first load. Once the page runs, its
@@ -231,6 +284,10 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     const { address } = load
     // The page of an `about:` or `data:` address answers that address: the `location` of the frame it was written into is not it.
     if (address === '' || /^(about|data):/i.test(address) || seat.host()?.held !== false) return address
+    // A served page's history moves its address as Electron's does (`served-page.ts`).
+    const realm = seat.realm() as { location?: { href?: string }, [APP_ADDRESS]?: (href: string) => string } | undefined
+    const own = realm?.location?.href === undefined ? undefined : realm[APP_ADDRESS]?.(realm.location.href)
+    if (own !== undefined) return own
     const hash = seat.realm()?.location?.hash
     if (hash === undefined) return address
     const at = address.indexOf('#')
@@ -272,6 +329,13 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     return load.load(fileAddress(env.app.app.getAppPath(), String(path), (options ?? {}) as LoadFileOptions))
   }
 
+  /** A download of `url` in the window's session, as a click on a download link of the page makes one. */
+  downloadURL (url: string, options?: { readonly headers?: Record<string, string> }): void {
+    if (this[STATE].destroyed) throw destroyedError('webContents.downloadURL')
+    const session = this.session as { [DOWNLOAD_FOR]?: (url: string, contents: WebContents, options?: object) => void }
+    session[DOWNLOAD_FOR]?.(String(url), this, options)
+  }
+
   /** `true` from the call of `loadURL` until `did-stop-loading`. */
   isLoading (): boolean { return this[STATE].load.loading }
 
@@ -290,6 +354,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     const state = this[STATE]
     if (state.seat.close === undefined || state.destroyed) return
     state.destroyed = true
+    state.events?.stop()
     state.seat.close()
     try {
       state.debug?.closed()
@@ -302,7 +367,8 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   /** The page's DevTools protocol, as far as a page in a tab carries it out (`web-contents-debugger.ts`). */
   get debugger (): ElectronDebugger {
     const state = this[STATE]
-    state.debug ??= createDebugger({ emulate: state.seat.emulate })
+    // The seat is asked at each command: the page may be in another realm by then.
+    state.debug ??= createDebugger({ emulate: state.seat.emulate, contents: this, page: () => state.seat.realm() })
     return state.debug.debugger
   }
 
@@ -315,31 +381,46 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     const { env, seat, load } = this[STATE]
     if (this[STATE].destroyed) throw destroyedError('webContents.executeJavaScript')
     await new Promise<void>((resolve) => { env.task(resolve) })
-    if (load.loading || seat.host()?.held !== false) await new Promise<void>((resolve) => { this.once('did-stop-loading', () => { resolve() }) })
+    // After a load that failed with no page there, no load is coming to wait for.
+    const stuck = (): boolean => load.failed && !load.loading && seat.host()?.held !== false
+    if (!stuck() && (load.loading || seat.host()?.held !== false)) await new Promise<void>((resolve) => { this.once('did-stop-loading', () => { resolve() }) })
     const page = seat.realm() as PageWindow | undefined
-    if (typeof page?.eval !== 'function') throw refuse('webContents.executeJavaScript', 'invalid-usage', 'the page of this webContents has no eval to run the code with.')
+    if (stuck() || typeof page?.eval !== 'function') throw refuse('webContents.executeJavaScript', 'invalid-usage', 'the page of this webContents has no eval to run the code with.')
     return await page.eval(String(code))
   }
 
-  /** Adds `css` to the page as a style element at the end of its head, and answers the key that removes it. The options are not read. */
+  /** Adds `css` to the page, past any policy of its own (`insert-css.ts`), and answers the key that removes it. The options are not read. */
   async insertCSS (css: string, _options?: unknown): Promise<string> {
     const state = this[STATE]
-    const document = state.seat.realm()?.document
-    if (document === undefined) throw refuse('webContents.insertCSS', 'invalid-usage', 'this webContents has no page yet to add the style to.')
-    const style = document.createElement('style')
-    style.textContent = String(css)
-    ;(document.head ?? document.documentElement).appendChild(style)
+    const remove = state.seat.style?.(String(css)) ?? addStyle(state.seat.realm(), String(css))
+    if (remove === undefined) throw refuse('webContents.insertCSS', 'invalid-usage', 'this webContents has no page yet to add the style to.')
     const key = `orivon-css-${String(++inserted)}`
-    state.styles.set(key, style)
+    state.styles.set(key, remove)
     return key
   }
 
   /** Removes what `insertCSS` added under `key`. A key it never answered removes nothing. */
   async removeInsertedCSS (key: string): Promise<void> {
     const { styles } = this[STATE]
-    styles.get(key)?.remove()
+    styles.get(key)?.()
     styles.delete(key)
   }
+
+  /** The editing commands of the page's focused document (`edit-commands.ts`). */
+  undo (): void { edit(this, 'undo') }
+  redo (): void { edit(this, 'redo') }
+  cut (): void { edit(this, 'cut') }
+  copy (): void { edit(this, 'copy') }
+  paste (): void { edit(this, 'paste') }
+  pasteAndMatchStyle (): void { edit(this, 'pasteAndMatchStyle') }
+  delete (): void { edit(this, 'delete') }
+  selectAll (): void { edit(this, 'selectAll') }
+  unselect (): void { edit(this, 'unselect') }
+
+  /** The page's own sound (`page-audio.ts`). */
+  setAudioMuted (muted: boolean): void { this[STATE].audio.setMuted(Boolean(muted)) }
+  isAudioMuted (): boolean { return this[STATE].audio.isMuted() }
+  isCurrentlyAudible (): boolean { return this[STATE].audio.isAudible() }
 
   /** The browser's DevTools are the person's to open: these four do nothing, and none is ever open. */
   openDevTools (_options?: unknown): void {}
@@ -371,11 +452,18 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   goToOffset (offset: number): void { this[STATE].history.goToOffset(offset) }
   goToIndex (index: number): void { this[STATE].history.goToIndex(index) }
 
-  /** Reloads the page. For the tab that starts the app over: main runs again. */
-  reload (): void { this[STATE].seat.realm()?.location?.reload() }
+  /** Reloads the page: main goes on running. The tab's own page cannot be reloaded without it, so there the app starts over. */
+  reload (): void {
+    const { seat } = this[STATE]
+    if (seat.reload !== undefined) seat.reload()
+    else seat.realm()?.location?.reload()
+  }
+
+  reloadIgnoringCache (): void { this.reload() }
 
   getZoomFactor (): number {
     const state = this[STATE]
+    if (state.seat.zoom !== undefined) return state.zoom
     return throughWebFrame(state, (webFrame) => Number(webFrame.getZoomFactor())) ?? state.zoom
   }
 
@@ -384,6 +472,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     if (typeof factor !== 'number' || !(factor > 0)) throw refuse('webContents.setZoomFactor', 'invalid-usage', "'zoomFactor' must be a double greater than 0.0")
     const state = this[STATE]
     state.zoom = factor
+    if (state.seat.zoom !== undefined) { state.seat.zoom(factor); return }
     if (throughWebFrame(state, (webFrame) => { webFrame.setZoomFactor(factor); return true }) === true) return
     state.seat.realm()?.document?.documentElement?.style.setProperty('zoom', String(factor))
   }
@@ -416,9 +505,26 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   }
 }
 
+function edit (contents: WebContents, command: EditCommand): void { runEditCommand(contents[STATE].seat.realm(), command) }
+
+function heard<T extends WebContents> (contents: T): T {
+  // The emitter may be called before the constructor has made the state.
+  contents[STATE]?.events?.sync()
+  return contents
+}
+
 /** What a closed view's `webContents` refuses with. */
 function destroyedError (api: string): Error {
   return refuse(api, 'invalid-usage', 'this webContents was closed: its page is gone. A view that needs a page again is made anew.')
+}
+
+/** Ends the document of `contents`'s page, as a crash does; `false` for the tab's own page, which only loses its messages. */
+export function dropDocument (contents: WebContents): boolean {
+  const { seat, leave } = contents[STATE]
+  leave()
+  if (seat.crash === undefined) return false
+  seat.crash()
+  return true
 }
 
 /** Puts `contents` in the session its window's `webPreferences` names (`session` or `partition`), as the window is constructed. */
@@ -428,3 +534,8 @@ export function chooseSession (contents: WebContents, preferences: SessionChoice
 
 /** A `webContents`'s end of the IPC bus: its `ipcRenderer` is what the code of its page gets. */
 export function sideOf (contents: WebContents): IpcSide { return contents[STATE].side }
+
+/** The realm of the page a `webContents` holds, `undefined` while it has none. */
+export function realmOf (contents: unknown): RealmGlobal | undefined {
+  return (contents as Partial<WebContents>)[STATE]?.seat.realm()
+}

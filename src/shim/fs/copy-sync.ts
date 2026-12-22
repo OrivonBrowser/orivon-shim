@@ -4,14 +4,19 @@
 // file over 2 MiB is refused there (the limit of every synchronous call on the page).
 
 import { asCopyFileError, copyfileError, copyFileMode, COPYFILE_EXCL, COPYFILE_FICLONE_FORCE, validatedPath } from './copy-arguments.js'
-import { confineSync, fsError, toConfinedPath, type PathLike } from './paths.js'
+import { fsError, toConfinedPath, type PathLike } from './paths.js'
+import { isPicked, syncTarget } from './sync-target.js'
 import { ancestorOf } from './ancestors.js'
-import { findStatSync } from './core-sync.js'
+import { openSideSync } from './handle.js'
+import { writeByPathSync } from './names.js'
+import { assertParentFolderSync, findStatSync } from './core-sync.js'
 import type { Found } from './core.js'
 import { announceWrite, watchersExist } from './notices.js'
 import { READ_CHUNK } from './picked.js'
 import { guardedSync, syncFs, type SyncFileHandleWire, type SyncOrivonFs } from './sync-orivon.js'
-import { dropTimesUnder } from './times.js'
+import { FILE_MODE, keepNewMode, modeOf } from './modes.js'
+import { flushRecordsSync, setRecord } from './records.js'
+import { keyOf } from './store-keys.js'
 
 const API = 'fs.copyFileSync'
 
@@ -48,9 +53,12 @@ function removeQuietly (fs: SyncOrivonFs, path: string): void {
 }
 
 function copySync (from: string, to: string, flags: number): void {
-  const fs = syncFs(API)
-  toConfinedPath(from, 'copyfile')
-  toConfinedPath(to, 'copyfile')
+  const picked = isPicked(from) || isPicked(to)
+  if (!picked) {
+    syncFs(API)
+    toConfinedPath(from, 'copyfile')
+    toConfinedPath(to, 'copyfile')
+  }
   const source = findStatSync(from, 'copyfile', API, true)
   // A folder above the app's files is answered here and never reaches orivon.fs, so it is refused before the destination is looked at.
   if (ancestorOf(from) !== undefined) throw copyfileError('EISDIR', from, to)
@@ -60,26 +68,30 @@ function copySync (from: string, to: string, flags: number): void {
     if (target.stat.isDirectory) throw copyfileError('EISDIR', from, to)
     if (target.identity === source.identity) return
   }
-  const confinedTo = confineSync(to, 'copyfile', API)
+  const written = syncTarget(to, 'copyfile', API)
+  const confinedTo = written.at
+  const fs = written.fs
+  const readFs = syncTarget(from, 'copyfile', API).fs
   const call = { syscall: 'copyfile', path: from, dest: to }
   const exclusive = (flags & COPYFILE_EXCL) !== 0
   const refusal = source.stat.isDirectory ? copyfileError('EISDIR', from, to) : (flags & COPYFILE_FICLONE_FORCE) !== 0 ? copyfileError('ENOTSUP', from, to) : undefined
-  const existed = target !== undefined || !watchersExist()
-  if (fs.open === undefined) {
-    // The page: a file refused is made and removed, as libuv makes and removes it, then the whole file is read and written.
+  const existed = target !== undefined || written.picked || !watchersExist()
+  if (target === undefined) assertParentFolderSync(fs, confinedTo, to)
+  if (picked || fs.open === undefined) {
+    // The page, and a pick: a file refused is made and removed, as libuv makes and removes it, then the whole file is read and written.
     if (refusal !== undefined) {
       guardedSync(() => { fs.writeFile(confinedTo, new Uint8Array(0)) }, call)
       removeQuietly(fs, confinedTo)
       throw refusal
     }
-    const bytes = guardedSync(() => fs.readFile(source.identity), call)
-    guardedSync(() => { fs.writeFile(confinedTo, bytes) }, call)
+    const bytes = guardedSync(() => readFs.readFile(source.identity), call)
+    writeByPathSync(API, to, confinedTo, bytes, call, (at) => { guardedSync(() => { fs.writeFile(at, bytes) }, call) })
   } else {
     const open = fs.open.bind(fs)
     const reader = source.stat.isDirectory ? undefined : guardedSync(() => open(source.identity, 'r'), call)
     let writer: SyncFileHandleWire
     try {
-      writer = guardedSync(() => open(confinedTo, exclusive ? 'wx' : 'w'), call)
+      writer = openSideSync(to, confinedTo, exclusive ? 'wx' : 'w', call).blocking
     } catch (error) {
       closeQuietly(reader)
       throw error
@@ -96,7 +108,12 @@ function copySync (from: string, to: string, flags: number): void {
     }
     closeQuietly(reader)
   }
-  if (target !== undefined) dropTimesUnder(target.identity)
+  // A pick keeps no record of times or modes.
+  if (written.picked) return
+  if (target !== undefined) setRecord(keyOf(target.identity), null)
+  const mode = modeOf(source.identity, false)
+  if (mode !== FILE_MODE) keepNewMode(confinedTo, mode)
+  flushRecordsSync(API)
   announceWrite(confinedTo, existed)
 }
 

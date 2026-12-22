@@ -51,6 +51,22 @@ describe('the reply encoding', () => {
     expect(Buffer.compare(received, reply)).toBe(0)
     expect(asked).toBe(2)
   })
+
+  it('waits on when it is woken with no reply written: the late notify of the call before', () => {
+    const buffer = createChannelBuffer()
+    const writer = new ReplyWriter(buffer)
+    // The first wait returns as a late notify makes it, before the page has answered; the answer comes during the second.
+    const wait = vi.spyOn(Atomics, 'wait')
+      .mockImplementationOnce(() => 'ok')
+      .mockImplementationOnce(() => { writer.send(new Uint8Array([2])); return 'ok' })
+    try {
+      writer.send(new Uint8Array([1]))
+      const received = awaitReply(buffer, () => {}, () => {})
+      expect([...received]).toEqual([2])
+    } finally {
+      wait.mockRestore()
+    }
+  })
 })
 
 async function bundledEntry (): Promise<string> {

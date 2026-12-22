@@ -16,6 +16,7 @@
 // whichever `stream` a socket is built on (the page's, or Node's in a test): a
 // socket whose both sides ended emits 'close' and releases its broker handle.
 
+import '../child-signals-install.js'
 import { Duplex } from 'stream'
 import type { ConnectOptions } from '../../contracts/capability-api.js'
 import type { TcpSocket } from '../../contracts/handles.js'
@@ -37,6 +38,7 @@ import { adoptable, callable } from '../callable-class.js'
 import { born, callIn, gone, inFrame, inThisFrame, rootFrame } from './frames.js'
 import { holdHandle, ownLiveness, trackHandle } from './handle-ref.js'
 import { OnRead, onReadOption } from './onread.js'
+import { registerHandleClass } from './passable.js'
 
 export type NetDialFn = (opts: ConnectOptions) => Promise<TcpSocket>
 
@@ -91,6 +93,7 @@ class NetSocket extends adoptable(Duplex) {
   localPort: number | undefined
   connecting = false
   bytesRead = 0
+  private observed: { connected: () => void, closed: (error: unknown, received: number, sent: number) => void } | undefined
   /** Node's `socket.timeout`: the idle timeout last set with setTimeout(), undefined until one is. */
   timeout: number | undefined
   /** The `address:port` of every address a connect that resolved its host tried, once it tried several; absent otherwise, as in Node. */
@@ -236,6 +239,8 @@ class NetSocket extends adoptable(Duplex) {
       gone(resolving)
     }
     this.connectPromise = promise
+    // Told to `netLog` where one is logging (`src/shim-electron/net-observer.ts`).
+    this.observed = (globalThis as { [key: symbol]: { socket?: (host: string, port: number) => Socket['observed'] } | undefined })[Symbol.for('orivon.net.observer')]?.socket?.(host, port)
     // Two-argument then(): a throw from a 'connect' listener is the app's own
     // uncaught exception (../uncaught.ts), never caught here to destroy the socket.
     promise.then((handle) => {
@@ -243,6 +248,7 @@ class NetSocket extends adoptable(Duplex) {
       resolved()
       if (this.destroyed) { handle.close().catch(() => {}); return }
       this.attachHandle(handle)
+      this.observed?.connected()
       this.connecting = false
       this.refreshIdleTimer()
       callIn(attempt ?? frameHere(), () => {
@@ -596,6 +602,8 @@ class NetSocket extends adoptable(Duplex) {
 
   override _destroy (error: Error | null, callback: (error?: Error | null) => void): void {
     this.clearIdleTimer()
+    this.observed?.closed(error, this.bytesRead, this.bytesWritten)
+    this.observed = undefined
     this.hadError = error !== null
     this.connecting = false
     this.dialAbort?.abort()
@@ -797,3 +805,4 @@ export function createConnectFactory (dial: NetDialFn): (...args: readonly unkno
   return Object.defineProperty(made, 'name', { value: 'connect' })
 }
 
+registerHandleClass('net.Socket', Socket)

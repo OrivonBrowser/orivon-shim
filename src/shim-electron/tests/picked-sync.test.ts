@@ -1,12 +1,11 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync, promises } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { holdEmptyFile, holdPickedDirectory, holdPickedFile, readdirPickedSync, readPickedSync, statPickedSync, writePickedSync, HOLD_LIMITS } from '../picked-sync.js'
 import { resolvePickedPath } from '../picked-paths.js'
 import type { DirectoryHandle, FileHandle } from '../../contracts/handles.js'
-
-// The handles are over a real folder, so what is held and written is judged against what Node reads of the same files.
+import { directoryHandle, fileHandle, stat } from './support/disk-handles.js'
 
 const made: string[] = []
 function folder (files: Record<string, string>): string {
@@ -19,52 +18,6 @@ function folder (files: Record<string, string>): string {
   return root
 }
 afterEach(() => { for (const root of made.splice(0)) rmSync(root, { recursive: true, force: true }) })
-
-const stat = (at: string) => {
-  const stats = statSync(at)
-  return { size: stats.size, isFile: stats.isFile(), isDirectory: stats.isDirectory(), mtimeMs: stats.mtimeMs }
-}
-
-function fileHandle (at: string): FileHandle {
-  return {
-    id: at,
-    closed: new Promise<void>(() => {}),
-    close: async () => {},
-    stat: async () => stat(at),
-    read: async ({ position, length }: { position: number, length: number }) => new Uint8Array(readFileSync(at).subarray(position, position + length)),
-    write: async ({ position, data }: { position: number, data: Uint8Array }) => {
-      const before = readFileSync(at)
-      const out = new Uint8Array(Math.max(before.length, position + data.length))
-      out.set(before)
-      out.set(data, position)
-      writeFileSync(at, out)
-      return data.length
-    },
-    truncate: async (length: number) => { await promises.truncate(at, length) },
-    sync: async () => {}
-  } as unknown as FileHandle
-}
-
-function directoryHandle (root: string): DirectoryHandle {
-  const of = (path = ''): string => join(root, path)
-  return {
-    id: root,
-    closed: new Promise<void>(() => {}),
-    close: async () => {},
-    readdir: async (path?: string) => readdirSync(of(path)),
-    stat: async (path?: string) => stat(of(path)),
-    readFile: async (path: string) => new Uint8Array(await promises.readFile(of(path))),
-    writeFile: async (path: string, data: Uint8Array) => { await promises.writeFile(of(path), data) },
-    mkdir: async (path: string, opts?: { recursive?: boolean }) => { await promises.mkdir(of(path), opts) },
-    rm: async (path: string, opts?: { recursive?: boolean }) => { await promises.rm(of(path), opts) },
-    rename: async (from: string, to: string) => { await promises.rename(of(from), of(to)) },
-    open: async (path: string, flags: string) => {
-      const handle = await promises.open(of(path), flags)
-      await handle.close()
-      return fileHandle(of(path))
-    }
-  } as unknown as DirectoryHandle
-}
 
 const text = (bytes: Uint8Array | undefined): string => new TextDecoder().decode(bytes)
 const bytes = (value: string): Uint8Array => new TextEncoder().encode(value)
@@ -195,11 +148,13 @@ describe('a picked folder', () => {
 
   it('lists no further than its entries and keeps no more than its bytes', async () => {
     const root = folder({ 'a': '12345', 'b': '12345', 'sub/x': '1', 'sub/y': '2' })
-    const path = await holdPickedDirectory(directoryHandle(root), report, { fileBytes: 8, folderBytes: 8, entries: 4 })
+    const path = await holdPickedDirectory(directoryHandle(root), report, { ...HOLD_LIMITS, fileBytes: 8, folderBytes: 8, entries: 4 })
     expect(readdirPickedSync(path)).toEqual(['a', 'b', 'sub'])
     expect(() => readdirPickedSync(`${path}/sub`)).toThrow(/ENOSYS.*fs\.promises\.readdir/)
     const read = ['a', 'b'].map((name) => codeOf(() => readPickedSync(`${path}/${name}`)))
-    expect(read.sort()).toEqual(['ENOSYS', undefined])
+    // The one past the folder's bytes is read when it is asked for.
+    expect(read.sort()).toEqual(['EAGAIN', undefined])
+    await vi.waitFor(() => { expect(['a', 'b'].map((name) => text(readPickedSync(`${path}/${name}`)))).toEqual(['12345', '12345']) })
     expect(statPickedSync(`${path}/b`)?.size).toBe(5)
   })
 })

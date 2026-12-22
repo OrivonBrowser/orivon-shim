@@ -114,11 +114,15 @@ export async function loadChain (
 ): Promise<Loaded> {
   const result = await runChain(hooks, 'load', url, context as unknown as Record<string, unknown>, defaultStep)
   const { format, source } = result
-  if (typeof format !== 'string') throw invalidReturnProperty('a string', 'load', 'format', format)
+  // A format left out is refused when the module is made, as an unknown one.
+  if (format !== undefined && format !== null && typeof format !== 'string') throw invalidReturnProperty('a string', 'load', 'format', format)
   // A builtin has no text, and a CommonJS module with none is read from its file.
   const optional = format === 'builtin' || format === 'commonjs' || format === 'addon'
-  if (!(optional && (source === null || source === undefined)) && typeof source !== 'string' && !isAnyArrayBuffer(source) && !isArrayBufferView(source)) {
-    throw codedError(TypeError, 'ERR_INVALID_RETURN_PROPERTY_VALUE', `Expected string, array buffer, or typed array to be returned for the "source" from the "load" hook but got ${String(source)}.`)
+  if (source === null || source === undefined) {
+    if (!optional) throw codedError(TypeError, 'ERR_INVALID_RETURN_PROPERTY_VALUE', `Expected string, array buffer, or typed array to be returned for the "source" from the "load" hook but got ${String(source)}.`)
+  } else if (typeof source !== 'string' && !isAnyArrayBuffer(source) && !isArrayBufferView(source)) {
+    const name = `${(hooks.find((hook) => hook.load !== undefined) as LoaderHooks).name} 'load'`
+    throw invalidReturnProperty('a string, an ArrayBuffer, or a TypedArray', name, 'source', source)
   }
   return result
 }

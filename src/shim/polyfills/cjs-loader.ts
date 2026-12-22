@@ -1,14 +1,15 @@
 // What a run-time `require` does with a file's text, and the `require` function a module is handed. The class and the
 // loading order live in module-class.ts and module-load.ts; this file is the part that evaluates. A file is
-// evaluated by vm.compileFunction, which needs the served CSP's 'unsafe-eval' (the same CSP a page and a child host
-// carry); where a CSP refuses it the call fails with a named error, never silently. A shebang and a byte-order mark
-// are stripped, since the engine reads neither at the head of a function body, and a JSON file that does not parse
-// names its file.
+// evaluated by vm.runInThisContext, as a function expression Node's own wrapper writes, which needs the served CSP's
+// 'unsafe-eval' (the same CSP a page and a child host carry); where a CSP refuses it the call fails with a named error,
+// never silently. A shebang and a byte-order mark are stripped, since the engine reads neither at the head of a function
+// body, and a JSON file that does not parse names its file.
 
 import { refuseShim } from '../errors.js'
 import { invalidArgType } from '../arg-errors.js'
 import type { Module, ModuleConstructor, ResolveOptions } from './module-class.js'
-import { compileFunction, runInThisContext } from './vm.js'
+import { pathToFileURL } from './url.js'
+import { runInThisContext } from './vm.js'
 
 export interface CjsRequire {
   (id: string): unknown
@@ -36,17 +37,30 @@ export function stripBOM (content: string): string {
   return content.charCodeAt(0) === 0xFEFF ? content.slice(1) : content
 }
 
-const PARAMETERS = ['exports', 'require', 'module', '__filename', '__dirname']
+/** Node's `Module.wrapper`: the text a file's own text goes between. The head ends on the file's first line, so no line comes before it. */
+export const WRAPPER: readonly [head: string, tail: string] = ['(function (exports, require, module, __filename, __dirname) { ', '\n});']
 
 /**
- * The function a file's text is: its body with `(exports, require, module, __filename, __dirname)` as parameters.
+ * What an engine names a file by in a stack frame: its file URL. The `sourceURL` comment that carries it ends at white space and
+ * is dropped at a quote, so a space, a `#`, a `%` and a character outside ASCII are escaped as a URL escapes them, and `'` too.
+ */
+export function sourceUrlOf (filename: string): string {
+  return pathToFileURL(String(filename)).href.replace(/'/g, '%27')
+}
+
+/**
+ * The function a file's text is: its body with `(exports, require, module, __filename, __dirname)` as parameters. The text is
+ * evaluated as a function expression with its head on the file's first line, so a line of the file is the line a stack frame
+ * names (a compiled function body would put it two lines lower); only a column on the first line counts the head's characters.
  * `wrapped` is the whole text of a `Module.wrap` an app replaced (a function expression to run), which is used as it is.
  */
 export function compileWrapper (filename: string, content: string, wrapped?: string, extra: readonly string[] = []): (...args: unknown[]) => unknown {
-  const sourceUrl = `\n//# sourceURL=file://${filename}`
+  const sourceUrl = `\n//# sourceURL=${sourceUrlOf(filename)}`
+  // The names `extra` adds go into the head, on the file's first line, so no line of the file moves.
+  const head = extra.length === 0 ? WRAPPER[0] : WRAPPER[0].replace('__dirname)', `__dirname, ${extra.join(', ')})`)
+  const text = wrapped ?? `${head}${stripBOM(content).replace(/^#!/, '//')}${WRAPPER[1]}`
   try {
-    if (wrapped !== undefined) return runInThisContext(`${wrapped}${sourceUrl}`) as (...args: unknown[]) => unknown
-    return compileFunction(`${stripBOM(content).replace(/^#!/, '//')}${sourceUrl}`, [...PARAMETERS, ...extra])
+    return runInThisContext(`${text}${sourceUrl}`) as (...args: unknown[]) => unknown
   } catch (error) {
     if (error instanceof EvalError) {
       throw refuseShim('module.require', 'not-applicable',

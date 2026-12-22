@@ -17,6 +17,7 @@
 // name Electron does not have reads as a function that throws by that name when called.
 
 import { createContextBridge } from './context-bridge.js'
+import { createWebFrame } from './web-frame.js'
 import EXPORT_DATA from './generated/electron-exports.json'
 import { ElectronShimError, refuse } from './errors.js'
 import { getOrivon } from './get-orivon.js'
@@ -82,7 +83,8 @@ export function createElectronRuntime (seed: RuntimeSeed, factories: RuntimeFact
     app: app.app,
     ipcMain: ipc.ipcMain,
     ipcRenderer: windows.ipcRenderer,
-    BrowserWindow: windows.BrowserWindow
+    BrowserWindow: windows.BrowserWindow,
+    ...(windows.BaseWindow === undefined ? {} : { BaseWindow: windows.BaseWindow })
   }
   for (const module of factories.modules) Object.assign(members, module(parts))
 
@@ -108,7 +110,8 @@ export function createElectronRuntime (seed: RuntimeSeed, factories: RuntimeFact
 /** The module over `members`, given its own `remote`. A name not among them reads as a function that throws by name. */
 function electronModule (members: Readonly<Record<string, unknown>>): ElectronModule {
   const own = { ...members }
-  const electron = refusingProxy(own, notConsidered)
+  // Every export of Electron is a member, a stand-in where no part gives one, so no name is left to refuse.
+  const electron = refusingProxy(own, notConsidered, [])
   addRemote(own, electron)
   return electron
 }
@@ -128,7 +131,7 @@ function refusingCallable (name: string): unknown {
   // A `function`, never an arrow: an arrow has no prototype, so `new` and `extends` would fail with a bare TypeError.
   const callable = function (): never { throw notConsidered(name) }
   Object.defineProperty(callable, 'name', { value: name, configurable: true })
-  return refusingProxy(callable, (member) => notConsidered(`${name}.${member}`))
+  return refusingProxy(callable, (member) => notConsidered(`${name}.${member}`), 'any')
 }
 
 /** `RuntimeApi.process`: the realm's own `process` for every role but main, whose own object inherits from it. */
@@ -137,7 +140,10 @@ function roleProcesses (parts: RuntimeParts): RuntimeApi['process'] {
   return (role) => {
     const own = realmProcess(parts.global)
     if (role !== 'main') return own
-    main ??= mainProcess(own, parts)
+    if (main === undefined) {
+      main = mainProcess(own, parts)
+      boxUncaughtOfMain(main, parts)
+    }
     return main
   }
 }
@@ -164,6 +170,28 @@ function mainProcess (own: ProcessLike, parts: RuntimeParts): ProcessLike {
   return main
 }
 
+/**
+ * Electron shows a box for a throw of main's that no listener takes. Main and the page are one realm here, so a throw
+ * is main's where it names main's bundle. While the page is held the boot shows the error itself. A rejection shows
+ * none, as in Electron's main.
+ */
+function boxUncaughtOfMain (main: ProcessLike, parts: RuntimeParts): void {
+  const url = parts.config?.main.url
+  const { global } = parts
+  const listen = global.addEventListener as ((type: 'error', listener: (event: ErrorEvent) => void) => void) | undefined
+  if (url === undefined || global.location === undefined || listen === undefined) return
+  const file = new URL(url, `${global.location.origin}/`).href
+  const asked = main as ProcessLike & { listenerCount?: (event: string) => number, hasUncaughtExceptionCaptureCallback?: () => boolean }
+  listen.call(global, 'error', (event) => {
+    if (parts.page.held || event.filename !== file) return
+    if ((asked.listenerCount?.('uncaughtException') ?? 0) > 0 || asked.hasUncaughtExceptionCaptureCallback?.() === true) return
+    const error = event.error as { stack?: string, name?: string, message?: string } | null | undefined
+    const shown = error?.stack ?? (error == null ? event.message : `${error.name}: ${error.message}`)
+    const dialog = parts.electron().dialog as { showErrorBox: (title: string, content: string) => void }
+    dialog.showErrorBox('A JavaScript error occurred in the main process', `Uncaught Exception:\n${shown}`)
+  })
+}
+
 /** The members of `ipcRenderer` that copy what they are sent, as Electron's IPC copies a message. */
 const IPC_SENDS = ['send', 'invoke', 'sendSync', 'postMessage'] as const
 
@@ -171,7 +199,7 @@ const IPC_SENDS = ['send', 'invoke', 'sendSync', 'postMessage'] as const
  * The runtime of a hidden frame's own realm, composed by the runtime script as it is evaluated there: a table of
  * modules of the frame's own, which the script fills with the built-ins it evaluated in the frame, and an `electron`
  * of the frame's own over the app the tab runs. `tab.adopt` seats the frame's window first. Of `electron`, the
- * frame's own are `ipcRenderer` (the window's side of the bus), `contextBridge` (it exposes on the frame's `window`,
+ * frame's own are `webFrame` (the frame's page), `ipcRenderer` (the window's side of the bus), `contextBridge` (it exposes on the frame's `window`,
  * and refuses what the tab's refuses), `getCurrentWindow()` and `getCurrentWebContents()` (the frame's window and
  * its `webContents`), `getOrivon`, `ElectronShimError` and `remote`; every other member is the tab's. Each value of
  * the tab's it reaches, those members and the window among them, is a stand-in of the frame's realm, and what passes
@@ -194,6 +222,7 @@ function joinTab (env: BootEnv, tab: RuntimeApi): RuntimeApi {
     ElectronShimError,
     ipcRenderer: standIn(offer.ipcRenderer),
     contextBridge: { ...(members.contextBridge as object | undefined), ...createContextBridge(global) },
+    webFrame: createWebFrame(global),
     getCurrentWindow: () => window,
     getCurrentWebContents: () => window.webContents
   })
@@ -226,6 +255,19 @@ export function startSharedRuntime (factories: RuntimeFactories, global: RealmGl
 /** The runtime each realm started for a page with no boot. */
 const pageRuntimes = new WeakMap<object, RuntimeApi>()
 
+/** The step a page with no boot takes between its app being loaded and made ready, as the boot takes its own. */
+const readySteps = new WeakMap<object, (runtime: RuntimeApi) => Promise<void>>()
+
+/** Has `step` run before `ready` in a page with no boot; called as the page's modules are evaluated, before `ready` can fire. */
+export function beforePageReady (step: (runtime: RuntimeApi) => Promise<void>, global: RealmGlobal = realm()): void {
+  readySteps.set(global, step)
+}
+
+/** The runtime started for a page with no boot, or `undefined` in one a boot started. */
+export function pageRuntimeOf (global: RealmGlobal = realm()): RuntimeApi | undefined {
+  return pageRuntimes.get(global)
+}
+
 /**
  * The runtime of a page that imports `electron` and has no boot. Answers the boot's where one runs, and the one it
  * started before in this realm. Otherwise builds an env with no config over a page host that holds nothing, composes
@@ -244,7 +286,10 @@ export function startPageRuntime (factories: RuntimeFactories, createPageHost: C
   const runtime = createElectronRuntime({ ...base, page }, factories)
   pageRuntimes.set(global, runtime)
   const { app, report } = runtime.parts
-  void app.load().then(() => { app.ready() }).catch(report)
+  void app.load()
+    .then(async () => { await readySteps.get(global)?.(runtime).catch(report) })
+    .then(() => { app.ready() })
+    .catch(report)
   return runtime
 }
 

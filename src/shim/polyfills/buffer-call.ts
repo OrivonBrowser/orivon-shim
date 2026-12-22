@@ -47,6 +47,7 @@ export function nodeBufferClass (PackageClass: BufferClassLike): BufferClassLike
 
   const statics = Object.getOwnPropertyDescriptors(PackageClass)
   for (const key of FUNCTION_OWN) delete statics[key]
+  // orivon:locked-global -- the class this function builds, given the statics of the `buffer` package's class; no page global
   Object.defineProperties(NodeClass, statics)
   Object.setPrototypeOf(NodeClass, Object.getPrototypeOf(PackageClass) as object)
   NodeClass.prototype = PackageClass.prototype
@@ -54,8 +55,10 @@ export function nodeBufferClass (PackageClass: BufferClassLike): BufferClassLike
   Object.defineProperty(PackageClass.prototype, 'constructor', { value: NodeClass })
   // A bundle renames a function whose name another module of it holds.
   Object.defineProperty(NodeClass, 'name', { value: 'Buffer', configurable: true })
-  // orivon:locked-global -- a registry symbol on two classes, which every copy of this module reads; no page global
-  for (const target of [PackageClass, NodeClass]) Object.defineProperty(target, NODE_CLASS, { value: NodeClass, configurable: true })
+  for (const holder of [PackageClass, NodeClass]) {
+    // orivon:locked-global -- a registry symbol on two classes, which every copy of this module reads; no page global
+    Object.defineProperty(holder, NODE_CLASS, { value: NodeClass, configurable: true })
+  }
   return NodeClass
 }
 

@@ -209,7 +209,7 @@ function normalizeEncoding (value: unknown): Encoding | undefined {
   return typeof value === 'string' ? encodingOf(value) : undefined
 }
 
-/** The length of the string `count` bytes read as under `encoding`, where the bytes settle it: UTF-8's is at most `count`. */
+/** The length of the string `count` bytes read as under `encoding`; for UTF-8, the byte count Node limits. */
 function textLength (count: number, encoding: Encoding): number {
   switch (encoding) {
     case 'ucs2': return count >> 1
@@ -224,14 +224,9 @@ const stringTooLong = (): Error => codedError(Error, 'ERR_STRING_TOO_LONG', `Can
 
 function decodeString (bytes: Uint8Array, encoding: Encoding, start: number, end: number): string {
   const length = textLength(end - start, encoding)
-  if (length <= K_STRING_MAX_LENGTH) return decodeBytes(bytes, encoding, start, end)
-  if (encoding !== 'utf8') throw stringTooLong()
-  // More bytes than the longest string may still decode to a string that fits.
-  try {
-    return decodeBytes(bytes, encoding, start, end)
-  } catch {
-    throw stringTooLong()
-  }
+  // UTF-8 is refused on its byte count too, as Node refuses it: Chromium's `TextDecoder` answers '' rather than throwing.
+  if (length > K_STRING_MAX_LENGTH) throw stringTooLong()
+  return decodeBytes(bytes, encoding, start, end)
 }
 
 function sliceMethod (encoding: Encoding): AnyFunction {

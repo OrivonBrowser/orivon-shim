@@ -45,9 +45,10 @@ function consumer (specifier: string, call: string): string {
 }
 
 describe('a bundled CommonJS require() names the gap (A287)', () => {
-  it('module: require(\'module\').register() refuses by name', async () => {
+  it('module: require(\'module\').register is built, and refuses a call with no specifier', async () => {
     const result = await runBundledConsumer(consumer('module', 'mod.register()'))
-    expect(result).toMatchObject({ name: 'OrivonShimError', api: 'module.register' })
+    expect(result.name).toBe('TypeError')
+    expect(result.message).toContain('specifier')
   })
 
   it('vm: require(\'vm\') hands out the members vm gained: measureMemory answers with a Promise and constants is the frozen pair of symbols', async () => {

@@ -22,6 +22,9 @@ function install (): void {
         if (!present.has(path)) throw notFound()
         return new Uint8Array(0)
       },
+      writeFile: async () => undefined,
+      mkdir: async () => undefined,
+      rm: async () => undefined,
       open: async (path: string) => {
         if (!present.has(path)) throw notFound()
         return { read: async () => new Uint8Array(0), write: async () => 0, close: async () => undefined, stat: async () => ({ size: 0, isFile: true, isDirectory: false, mtimeMs: 0 }), truncate: async () => undefined, sync: async () => undefined }

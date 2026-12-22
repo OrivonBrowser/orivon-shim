@@ -41,6 +41,8 @@ export interface OptionHooks {
   readonly shared: ((specifier: string, args: OnResolveArgs) => OnResolveResult | undefined) | undefined
   /** With `standIns`, what an unmapped built-in resolves to when a package imports it; undefined for the app's own file. */
   readonly standIn: ((args: OnResolveArgs) => OnResolveResult | undefined) | undefined
+  /** Where a module's file is, as the bundle names it. */
+  readonly placeOf: PlaceOf
 }
 
 /**
@@ -51,11 +53,13 @@ export interface OptionHooks {
 export function registerOptions (build: PluginBuild, options: ShimPluginOptions, shimTree: (file: string) => boolean, packageSources: string, virtualRoot: string): OptionHooks {
   const steps: SourceStep[] = []
   if (options.dirname !== undefined) steps.push(dirnameStep(build, options.dirname, options.appRoot))
+  const placeOf = placeIn(build, options.dirname, options.appRoot, virtualRoot)
   // A preload runs beside the page's own program, which it does not name.
-  if (options.role !== 'preload') steps.push(identityStep(build, placeIn(build, options.dirname, options.appRoot, virtualRoot), packageSources))
+  if (options.role !== 'preload') steps.push(identityStep(build, placeOf, packageSources))
   steps.push(runtimeImportStep(build, shimTree))
   return {
     steps,
+    placeOf,
     shared: options.modules === 'shared' ? registerShared(build, options.role ?? 'page') : undefined,
     standIn: options.standIns === undefined ? undefined : registerStandIns(build, options.standIns)
   }
@@ -206,6 +210,27 @@ function dirnameStep (build: PluginBuild, mode: NonNullable<ShimPluginOptions['d
       if (free.length === 0) return undefined
       const scope = values(file)
       return afterPrologue(source, `var ${free.map((name) => `${name} = ${scope[name]}`).join(', ')};`)
+    }
+  }
+}
+
+/**
+ * With no `dirname` option, `__dirname` and `__filename` are the file's place below the app's folder under the virtual
+ * root, as `import.meta.dirname` and `fork` have them. It runs after the step that reads `fork` and `spawn` targets,
+ * which reads the two names as the source writes them. A CommonJS output, and any but an ES module built for the
+ * `node` platform, keeps the free names, which the Node that runs it answers; an `.mjs` file has none in Node.
+ */
+export function virtualDirnameStep (build: PluginBuild, appRoot: string | undefined, virtualRoot: string): SourceStep {
+  const place = placeIn(build, undefined, appRoot, virtualRoot)
+  const { format, platform } = build.initialOptions
+  const nodeRuns = format === 'cjs' || (platform === 'node' && format !== 'esm')
+  return {
+    wants: (source, file) => !nodeRuns && build.initialOptions.bundle === true && !/\.m[jt]s$/.test(file) && SCOPED.some((name) => source.includes(name)),
+    apply: async (source, file, loader) => {
+      const free = await freeNames(build, source, loader)
+      if (free.length === 0) return undefined
+      const at = place(file)
+      return afterPrologue(source, `var ${free.map((name) => `${name} = ${name === '__dirname' ? at.dirname : at.filename}`).join(', ')};`)
     }
   }
 }

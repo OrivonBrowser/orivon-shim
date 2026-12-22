@@ -128,7 +128,7 @@ export function memberProblems (surface: Surface, module: string, member: string
 }
 
 /** A page `orivon` that answers every path with a function that does nothing, enough for the Electron module to load. */
-function fakeOrivon (): unknown {
+export function fakeOrivon (): unknown {
   const handler: ProxyHandler<() => void> = { get: () => new Proxy(() => {}, handler), apply: () => undefined }
   return new Proxy(() => {}, handler)
 }
@@ -169,7 +169,9 @@ export async function electronProblems (electron: Record<string, unknown>, row: 
   const where = `${row.module}.${row.member}`
   const owner = row.module === 'electron' ? '' : row.module.slice('electron.'.length)
   const exportName = owner === '' ? row.member : owner
-  if (electron[exportName] === undefined || electron[exportName] === null) return [`${where}: the module has no export ${exportName}`]
+  // An inert export Electron's main reads as `undefined` (`parentPort`) is there when the module names it.
+  const namedUndefined = owner === '' && row.behaviour === 'inert' && exportName in electron
+  if ((electron[exportName] === undefined || electron[exportName] === null) && !namedUndefined) return [`${where}: the module has no export ${exportName}`]
   let found: ReturnType<typeof rowTarget>
   try {
     found = rowTarget(electron, { owner, member: row.member, kind: row.kind })
@@ -188,5 +190,7 @@ export async function electronProblems (electron: Record<string, unknown>, row: 
   // A property an inert row says reads `undefined` (a dock on Linux) is there when its object has it.
   const present = row.behaviour === 'inert' && found.holder !== undefined && found.name in found.holder
   if (value === undefined && !present) return [`${where}: marked ${row.behaviour ?? row.level} but reads undefined`]
+  // Electron's own call throws a `TypeError` on Linux, which `dialog.test.ts` holds against the recorded fact.
+  if (where === 'electron.dialog.showCertificateTrustDialog') return []
   return bodyIsRefusal(value) ? [`${where}: marked ${row.behaviour ?? row.level} but it is a refusal`] : []
 }

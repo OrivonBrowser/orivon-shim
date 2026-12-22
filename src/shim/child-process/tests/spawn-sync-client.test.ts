@@ -8,10 +8,15 @@
 // never runs one.
 
 import { Buffer } from 'buffer'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { SPAWN_SYNC } from '../../worker/sync-channel.js'
 import type { SpawnSyncRequest, SpawnSyncWireResult } from '../spawn-sync.js'
+
+// The first import of a test compiles the module and everything under it, which a loaded machine takes seconds over.
+vi.setConfig({ testTimeout: 30_000 })
+// The compile is paid here: a test cut off by its own limit would go on into the next one's fake.
+beforeAll(async () => { await import('../index.js'); vi.resetModules() }, 240_000)
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
@@ -106,12 +111,15 @@ describe('over the synchronous channel', () => {
     })
   })
 
-  it('execSync splits the command into a program and arguments, and refuses one that needs a shell', async () => {
+  it('execSync sends the line to a shell, and options.shell names it for the others, as in Node', async () => {
     const calls = installFakeSpawnSync(() => ({ pid: 1, stdout: new Uint8Array(0), stderr: new Uint8Array(0), status: 0, signal: null }))
     const cp = await import('../index.js')
-    cp.execSync('/bin/echo "an argument"')
-    expect(calls[0]).toMatchObject({ command: '/bin/echo', args: ['an argument'] })
-    expect(() => cp.execSync('/bin/echo | grep x')).toThrow(/needs a shell/)
+    cp.execSync('/bin/echo "an argument" | grep x')
+    cp.execSync('echo x', { shell: '/bin/bash' })
+    cp.spawnSync('echo', ['a', 'b'], { shell: true })
+    expect(calls.map((call) => [call.command, call.args])).toEqual([
+      ['/bin/sh', ['-c', '/bin/echo "an argument" | grep x']], ['/bin/bash', ['-c', 'echo x']], ['/bin/sh', ['-c', 'echo a b']]
+    ])
   })
 
   it('spawnSync itself never throws on a non-zero status -- only .error is exceptional', async () => {
@@ -194,10 +202,15 @@ describe('stdio: pipe/ignore/inherit are honoured; anything else refuses by name
     expect(cp.execFileSync('/bin/echo', [], { stdio: 'inherit' })).toBeNull()
   })
 
-  it('a per-stream array, a stream or a bare fd refuses by name, never reaching the wire', async () => {
-    const calls = installFakeSpawnSync(() => { throw new Error('must not be called') })
+  it('takes a mode for each stream, hands each where it goes, and refuses a value Node refuses', async () => {
+    const calls = installFakeSpawnSync(() => ({ pid: 1, stdout: new TextEncoder().encode('out'), stderr: new TextEncoder().encode('err'), status: 0, signal: null }))
     const cp = await import('../index.js')
-    expect(() => cp.spawnSync('/bin/echo', [], { stdio: ['pipe', 'pipe', 'pipe'] })).toThrow(/pipe.*ignore.*inherit/)
-    expect(calls).toEqual([])
+    const mixed = cp.spawnSync('/bin/echo', [], { stdio: ['pipe', 'pipe', 'ignore'] })
+    expect(mixed.stdout?.toString()).toBe('out')
+    expect(mixed.stderr).toBeNull()
+    expect(calls[0]?.stdio).toBe('pipe')
+    expect(() => cp.spawnSync('/bin/echo', [], { stdio: ['ipc'] })).toThrow(expect.objectContaining({ code: 'ERR_IPC_SYNC_FORK' }))
+    expect(() => cp.spawnSync('/bin/echo', [], { stdio: 'foo' as 'pipe' })).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_VALUE' }))
+    expect(calls).toHaveLength(1)
   })
 })

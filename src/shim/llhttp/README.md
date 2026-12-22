@@ -15,7 +15,7 @@ messages with it too ([`../http/parser.ts`](../http/parser.ts)).
 | [`../../../scripts/build-llhttp-engine.ts`](../../../scripts/build-llhttp-engine.ts), [`../../../scripts/llhttp-glue.c`](../../../scripts/llhttp-glue.c) | Build the module from llhttp's release sources, with the callback table Node's binding has |
 
 **What it depends on.** [`../errors.ts`](../errors.ts), [`../arg-errors.ts`](../arg-errors.ts), `buffer` and
-`browserify-zlib` (to inflate the module). **What it must never import.** `electron`, or
+`pako` (to inflate the module). **What it must never import.** `electron`, or
 [`../../broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker).
 
 ## What differs from Node's

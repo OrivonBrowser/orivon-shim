@@ -146,6 +146,10 @@ streams and events, running code (`child_process`, `worker_threads`, WebAssembly
 globals and `process`. A member the shim does not build throws a named `OrivonShimError` when
 called, never when read, so feature detection keeps working.
 
+[`src/shim/wasi/support.json`](src/shim/wasi/support.json), served as `@orivon/shim/wasi/support.json`, is the same
+table for WebAssembly programs: the 140 functions a WASIX program can import, 46 of which are WASI preview 1's.
+`src/shim/wasi/tests/support.test.ts` holds it to the host and to the recorded list of functions.
+
 ## This repository and Orivon
 
 This repository is the shim's source of truth. Orivon pins a version of `@orivon/shim`, and an app
@@ -203,10 +207,10 @@ test run) or its command, then review the diff; never edit it by hand:
 
 | Switch or command | Rewrites |
 |---|---|
-| `ORIVON_WRITE_PLUGIN_JS=1` | `src/shim/bundler/index.js` and `index.d.ts`, the package's entry, from `esbuild-plugin.ts`, `plugin-options.ts` and `load-env.ts` |
+| `ORIVON_WRITE_PLUGIN_JS=1` | `src/shim/bundler/index.js` and `index.d.ts`, the package's entry, from `esbuild-plugin.ts` and the files it imports from its folder |
 | `ORIVON_WRITE_ALIAS_TABLE=1` | `src/shim/bundler/alias-table.generated.json`, from `module-map.ts` |
 | `ORIVON_WRITE_SHARED_NAMES=1` | `src/shim/bundler/shared-names.generated.json`, the names an `import` of a shared module is given, from the modules' own exports and `node-builtin-exports.generated.json` |
-| `ORIVON_WRITE_SHIM_REFUSALS=1` | each `generated/` folder's refusal stand-ins |
+| `ORIVON_WRITE_SHIM_REFUSALS=1` | each `generated/` folder's refusal stand-ins; with `src/shim/tests/refused-names.test.ts`, the names each refusing proxy answers (`src/shim/refused-names.generated.ts`, `src/shim-electron/generated/refused-members.ts`) |
 | `ORIVON_WRITE_NODE_BUILTIN_EXPORTS=1` | `src/shim/node-builtin-exports.generated.json` |
 | `ORIVON_WRITE_PROCESS_IDENTITY=1` | `src/shim/process-identity.generated.json`, what Node says of its own build (`process.release`, `versions`, `config`, `features`, `moduleLoadList`, the flags of `allowedNodeEnvironmentFlags`), recorded from the Node that runs the test |
 | `ORIVON_WRITE_ZSTD_ENGINE=1` | `src/shim/zstd/engine-wasm.generated.ts` and `LICENSE.zstd` beside it: the zstd library compiled to WebAssembly by `scripts/build-zstd-engine.ts` (`WASI_SDK_PATH` names a wasi-sdk) |
@@ -218,6 +222,7 @@ test run) or its command, then review the diff; never edit it by hand:
 | `node scripts/build-support.ts` | the `electron.*` modules and `missing.electron` of `src/shim/support.json`, from `src/shim-electron/support-rows.ts` (`npm run check:support`) |
 | `node scripts/electron-exports.mjs <electron.d.ts>` | `scripts/data/electron-dts-excerpt.txt`, the lines of the `electron.d.ts` of the Electron the shim follows that the script reads, and from it `src/shim-electron/generated/electron-exports.json` and `exports.ts` (`npm run check:electron-exports`) |
 | `node scripts/root-certificates.mjs` | `src/shim/net/root-certificates.generated.ts`, the list `tls.rootCertificates` holds in the Node that runs it (`npm run check:root-certificates`, which compares only under the Node release the file names) |
+| `node scripts/wasix-functions.mjs <commit of WebAssembly/WASI> <commit of wasix-org/wasix-witx>` | `src/shim/wasi/wasix-functions.json`, every function a WASIX program can import, from the definitions at those commits (`--check` reads them again; needs the network) |
 
 Each folder under `src/` has a `README.md`: what is in it, what it may depend on, what it must
 never import.

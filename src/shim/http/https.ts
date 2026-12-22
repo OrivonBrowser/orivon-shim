@@ -8,6 +8,7 @@ import { createHttpModule } from './client.js'
 import { otherHttpMember } from './unsupported.js'
 import { Server, createServer } from './https-server.js'
 import { HttpsAgent as Agent, httpsGlobalAgent as globalAgent } from './https-agent.js'
+import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 import type { Agent as HttpAgent } from './agent.js'
 
@@ -32,5 +33,5 @@ export * from './generated/https.js'
 
 // A135: anything else read off this default export names the gap instead of
 // reading `undefined` -- see http/unsupported.ts.
-const moduleExports = refusingProxy({ request, get, Server, createServer, Agent, globalAgent }, otherHttpMember('https'))
+const moduleExports = refusingProxy({ request, get, Server, createServer, Agent, globalAgent }, otherHttpMember('https'), REFUSED_NAMES.https ?? [])
 export default moduleExports

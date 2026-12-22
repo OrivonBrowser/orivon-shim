@@ -33,11 +33,13 @@ import { basename, dirname, isAbsolute, join, resolve } from 'path/posix'
 import { GLOBSTAR, Minimatch, type MinimatchOptions, type ParseReturnFiltered } from 'minimatch'
 import { invalidArgType, invalidOption } from '../arg-errors.js'
 import { fromEventLoop } from '../uncaught.js'
-import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { doReaddir, doStat } from './core.js'
 import { doLstatSync, doReaddirSync } from './core-sync.js'
+import { ancestorStat } from './ancestors.js'
+import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import { pathText } from './errors.js'
-import { direntOf as direntFrom, type NodeDirent, type NodeStats } from './stats.js'
+import { workingDirectory } from './paths.js'
+import { direntOf as direntFrom, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
 
 export interface GlobOptions {
   /** Where a relative pattern starts, and what the results are relative to: a path, or a `file:` URL. The app's root when missing. */
@@ -71,8 +73,11 @@ function createMatcher (pattern: string): Minimatch {
 /** `path.resolve(root, path)` against the app's root, never the page's: a relative `root` or `path` starts where every fs path does. */
 function resolveIn (root: unknown, path: string): string {
   if (typeof root !== 'string') throw invalidArgType('paths[0]', 'of type string', root)
-  return resolve(VIRTUAL_ROOT, root, path)
+  return resolve(workingDirectory(), root, path)
 }
+
+/** The folder a picked one is named in: the walk of a pattern under a pick passes through it, and it lists nothing. */
+const isPickList = (path: string): boolean => resolvePickedPath(path)?.status === 'list'
 
 /** The entry Node's `DirentFromStats` makes of an `lstat`. */
 function direntOf (path: string, stat: NodeStats): Entry {
@@ -277,8 +282,9 @@ class Glob {
     if (ask.ask === 'readdir') {
       try {
         return doReaddirSync(ask.path, { withFileTypes: true })
-      } catch (error) {
-        return unlistable(ask.path, error)
+      } catch {
+        // Node's walk reads a folder it may not open as an empty one.
+        return []
       }
     }
     return undefined
@@ -287,7 +293,7 @@ class Glob {
   async #answerAsync (ask: Ask): Promise<unknown> {
     if (ask.ask === 'stat') {
       try {
-        return direntOf(ask.path, await doStat(ask.path, 'lstat'))
+        return direntOf(ask.path, isPickList(ask.path) ? toNodeStats(ancestorStat()) : await doStat(ask.path, 'lstat'))
       } catch {
         return null
       }
@@ -295,8 +301,8 @@ class Glob {
     if (ask.ask === 'readdir') {
       try {
         return await doReaddir(ask.path, { withFileTypes: true })
-      } catch (error) {
-        return unlistable(ask.path, error)
+      } catch {
+        return []
       }
     }
     return undefined
@@ -308,7 +314,7 @@ class Glob {
     if (cached !== undefined) return cached
     let entry: Entry | null
     try {
-      entry = direntOf(path, doLstatSync(path))
+      entry = isPickList(path) ? direntOf(path, toNodeStats(ancestorStat())) : direntOf(path, doLstatSync(path))
     } catch (error) {
       if ((error as { code?: string }).code !== 'ENOENT') throw error
       entry = null
@@ -520,16 +526,6 @@ class Glob {
       }
     }
   }
-}
-
-/**
- * What a folder the walk could not list gives: nothing, as Node's walk reads a folder it may not open. The app's root is the
- * one folder this shim cannot list at all (orivon.fs refuses it), and an empty answer there would read as a folder with no
- * match, so that failure is thrown, as `readdir` throws it.
- */
-function unlistable (path: string, error: unknown): readonly Entry[] {
-  if (resolve(VIRTUAL_ROOT, path) === VIRTUAL_ROOT) throw error
-  return []
 }
 
 export function globSync (pattern: string | readonly string[], options: GlobOptions & { withFileTypes: true }): NodeDirent[]

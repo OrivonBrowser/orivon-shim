@@ -9,6 +9,7 @@ type Method = (...args: never[]) => number
 
 /** SQLite's own function of the C API, as the package's `capi` exposes it. */
 export interface SqliteCapi {
+  readonly SQLITE_BUSY: number
   readonly SQLITE_CANTOPEN: number
   readonly SQLITE_ERROR: number
   readonly SQLITE_IOERR: number
@@ -22,10 +23,12 @@ export interface SqliteCapi {
   readonly SQLITE_IOERR_SHORT_READ: number
   readonly SQLITE_IOERR_TRUNCATE: number
   readonly SQLITE_IOERR_WRITE: number
+  readonly SQLITE_NOTADB: number
   readonly SQLITE_NOTFOUND: number
   readonly SQLITE_OPEN_CREATE: number
   readonly SQLITE_OPEN_DELETEONCLOSE: number
   readonly SQLITE_OPEN_EXCLUSIVE: number
+  readonly SQLITE_OPEN_MAIN_DB: number
   readonly SQLITE_OPEN_READWRITE: number
   readonly SQLITE_UTF8: number
   readonly SQLITE_DETERMINISTIC: number
@@ -47,6 +50,8 @@ export interface SqliteCapi {
   sqlite3_busy_timeout (db: Pointer, milliseconds: number): number
   sqlite3_get_autocommit (db: Pointer): number
   sqlite3_db_filename (db: Pointer, name: string): string | null
+  /** The name of the `index`th database of `db` (`main`, `temp`, then the attached ones), or `null` past the last. */
+  sqlite3_db_name (db: Pointer, index: number): string | null
   sqlite3_changes64 (db: Pointer): number | bigint
   sqlite3_last_insert_rowid (db: Pointer): number | bigint
   sqlite3_prepare_v2 (db: Pointer, sql: string, length: number, out: Pointer, tail: number): number
@@ -77,6 +82,18 @@ export interface SqliteStruct {
 
 /** The engine's own exports: the C functions, called with raw pointers and 64-bit integers as `bigint`. */
 export interface SqliteExports {
+  /** The C stack pointer: the engine's own export, read to see how much of the stack a nested call has left. */
+  emscripten_stack_get_current (): Pointer
+  /** Frees a buffer SQLite allocated and handed over (a changeset). */
+  sqlite3_free (pointer: Pointer): void
+  /** The session extension: `schema` and `table` are C strings, and `table` is 0 for every table. */
+  sqlite3session_create (db: Pointer, schema: Pointer, out: Pointer): number
+  sqlite3session_attach (session: Pointer, table: Pointer): number
+  sqlite3session_changeset (session: Pointer, sizeOut: Pointer, bytesOut: Pointer): number
+  sqlite3session_patchset (session: Pointer, sizeOut: Pointer, bytesOut: Pointer): number
+  sqlite3session_delete (session: Pointer): void
+  /** `filter` takes `(context, table: Pointer)` and answers 0 to skip the table; `conflict` takes `(context, kind, iterator)` and answers the resolution. */
+  sqlite3changeset_apply_v2 (db: Pointer, size: number, changeset: Pointer, filter: Pointer, conflict: Pointer, context: Pointer, rebaseOut: Pointer, rebaseSizeOut: Pointer, flags: number): number
   sqlite3_step (statement: Pointer): number
   sqlite3_reset (statement: Pointer): number
   sqlite3_clear_bindings (statement: Pointer): number
@@ -107,7 +124,10 @@ export interface SqliteExports {
   sqlite3_result_zeroblob (context: Pointer, length: number): void
   sqlite3_result_error (context: Pointer, message: Pointer, length: number): void
   sqlite3_result_error_code (context: Pointer, code: number): void
+  sqlite3_aggregate_context (context: Pointer, bytes: number): Pointer
+  sqlite3_create_window_function (db: Pointer, name: Pointer, argc: number, flags: number, userData: Pointer, xStep: Pointer, xFinal: Pointer, xValue: Pointer, xInverse: Pointer, xDestroy: Pointer): number
   sqlite3_create_function_v2 (db: Pointer, name: Pointer, argc: number, flags: number, userData: Pointer, xFunc: Pointer, xStep: Pointer, xFinal: Pointer, xDestroy: Pointer): number
+  sqlite3_set_authorizer (db: Pointer, xAuth: Pointer, userData: Pointer): number
 }
 
 export interface SqliteWasm {
@@ -120,6 +140,7 @@ export interface SqliteWasm {
   uninstallFunction (pointer: Pointer): void
   peekPtr (pointer: Pointer): Pointer
   peek8 (pointer: Pointer): number
+  peek32 (pointer: Pointer): number
   poke32 (pointer: Pointer, value: number): void
   poke64 (pointer: Pointer, value: bigint): void
   poke (pointer: Pointer, value: number | bigint, type: 'double' | 'i64'): void

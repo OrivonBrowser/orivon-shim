@@ -32,6 +32,10 @@ import { isInvokedDirectly, trackedFiles } from './cli.mjs'
 /** Directories whose code can write to a page's global object. */
 export const SCANNED_DIRECTORIES = ['src/shim/', 'src/shim-electron/']
 
+// Other projects' code bundled by a script, which runs in the shell's Worker and installs on no page global. Its minified
+// defines name no property the rule can read; a generated `.json` bundle is not read either.
+const THIRD_PARTY_BUNDLES = new Set(['src/shim/shell/engine.generated.mjs'])
+
 /**
  * Names Orivon owns outright rather than borrowing from the platform. The
  * rule does not reach them: nothing tries to shadow `orivon`, the platform
@@ -281,7 +285,7 @@ export function checkPageGlobals (root) {
 
   for (const file of files) {
     if (!SCANNED_DIRECTORIES.some((dir) => file.startsWith(dir))) continue
-    if (DECLARATION_FILE.test(file) || !SOURCE_EXTENSION.test(file)) continue
+    if (DECLARATION_FILE.test(file) || !SOURCE_EXTENSION.test(file) || THIRD_PARTY_BUNDLES.has(file)) continue
 
     let text
     try {

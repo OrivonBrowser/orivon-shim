@@ -11,7 +11,7 @@
 // datagram was refused (the DNS client) read `refusals` through `refusalsOf`, which an app cannot reach.
 
 import { EventEmitter } from 'events'
-import type { SendRefusal, UdpSocket } from '../../contracts/handles.js'
+import type { Datagram, SendRefusal, UdpSocket } from '../../contracts/handles.js'
 import { LIMITS } from '../../contracts/limits.js'
 import { abortSignalListener } from './dgram-signal.js'
 import { invalidArgType, invalidProperty } from '../arg-errors.js'
@@ -30,6 +30,7 @@ import type { BindScope } from '../../contracts/index.js'
 import { frameHere, fromEventLoop } from '../uncaught.js'
 import { holdHandle } from './handle-ref.js'
 import { born, callIn, gone } from './frames.js'
+import { kAdopt, kShare, registerHandleClass } from './passable.js'
 // One of the eight approved core-polyfill packages (module-map.ts) --
 // imported directly rather than relying on a global `Buffer`. bencode
 // (underneath bittorrent-dht) calls Buffer.isBuffer() on what a 'message'
@@ -101,6 +102,14 @@ function bindError (error: unknown, host: string | undefined, port: number): Ret
   return toNodeError(error, { syscall: 'bind', address: host ?? '0.0.0.0', port })
 }
 
+/** A datagram socket's share with other processes (`child.send(message, socket)`). */
+export interface DatagramShare {
+  /** Gives a datagram to another process when its turn has come; false leaves it to this socket. */
+  offer: (datagram: Datagram, socket: Socket) => boolean
+  /** True while another process still receives: `handle` is then closed by the share, not by this socket. */
+  keep: (handle: UdpSocket) => boolean
+}
+
 /** The bound handle of each socket, read by `refusalsOf` and by nothing an app can call. */
 const handles = new WeakMap<object, UdpSocket>()
 
@@ -139,6 +148,7 @@ export class Socket extends adoptable(EventEmitter) {
   private readonly made = born('UDPWRAP', this) ?? frameHere()
   private refed = true
   readonly type: string
+  declare [kShare]?: DatagramShare
 
   constructor (bindFn: UdpBindFn, lookupFn: UdpLookupFn = defaultLookup, settings: Partial<SocketOptions> = {}, messageListener?: (msg: Buffer, rinfo: unknown) => void) {
     super()
@@ -329,6 +339,7 @@ export class Socket extends adoptable(EventEmitter) {
           // A connected socket hears its peer only.
           if (this.peer !== null && (value.address !== this.peer.address || value.port !== this.peer.port)) continue
           if (blocks(this.settings.receiveBlockList, value.address)) continue
+          if (this[kShare]?.offer(value, this) === true) continue
           const rinfo: RemoteInfo = { address: value.address, family: value.family, port: value.port, size: value.data.length }
           // A 'message' listener that throws stops neither this loop nor the socket, as in Node.
           callIn(this.made, () => { this.emit('message', Buffer.from(value.data), rinfo) })
@@ -337,6 +348,16 @@ export class Socket extends adoptable(EventEmitter) {
         if (!this.closing) callIn(this.made, () => { this.emit('error', toNodeError(error)) })
       }
     })()
+  }
+
+  [kAdopt] (handle: UdpSocket): void {
+    this.bindState = 'bound'
+    this.handle = handle
+    this.bindPromise = Promise.resolve(handle)
+    handles.set(this, handle)
+    holdHandle(handle, this.refed)
+    this.writer = handle.writable.getWriter()
+    this._pumpMessages(handle)
   }
 
   /** Node's `send`, in the forms `dgram-args.ts` reads. A send before the bind binds, and waits for it. */
@@ -400,7 +421,7 @@ export class Socket extends adoptable(EventEmitter) {
     this.closing = true
     const handle = this.handle
     const pending = handle !== null
-      ? handle.close()
+      ? (this[kShare]?.keep(handle) === true ? Promise.resolve() : handle.close())
       : (this.bindPromise?.then(async (bound) => { await bound?.close() }) ?? Promise.resolve())
     const released = pending.catch(() => {})
     // A bind on this port in this realm waits until the broker has let it go.
@@ -460,3 +481,4 @@ export class Socket extends adoptable(EventEmitter) {
 
 // Node's name, whatever a bundler calls the class beside `net`'s.
 Object.defineProperty(Socket, 'name', { value: 'Socket' })
+registerHandleClass('dgram.Socket', Socket)

@@ -12,22 +12,33 @@
 // so each function below is core.ts's matching do*() with `await` and
 // `confine`'s tmpdir Promise both replaced by their synchronous equivalents.
 
-import { direntOf, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
-import { dropTimesUnder, keepTimes, moveTimes } from './times.js'
+import { direntNamed, direntOf, lazyDirent, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
+import { checkTimes, dropTimesUnder, keepTimes, moveTimes } from './times.js'
+import { creationMode, keepNewMode } from './modes.js'
+import { flushRecordsSync, setRecord } from './records.js'
+import { touches, touchSync } from './touch.js'
+import { dataKeyOf } from './store-keys.js'
+import { followRemoval, followRename } from './open-paths.js'
+import { isKeptLinkSync } from './open-links.js'
 import {
-  assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootReaddirError, rootStat
+  assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootStat
 } from './root.js'
-import { asReadlinkError, confineSync, fsError, noSuchLinkError, notALinkError, pathText, toConfinedPath, type PathLike } from './paths.js'
-import {
-  dropLink, dropLinksUnder, flushTableSync, forgetMissing, keyOf, linkAt, linkTargetOfSync, makeLinkSync, meetsNewLinkSync, moveLinks,
-  touchesLinks
-} from './links.js'
+import { asReadlinkError, confineSync, fsError, noSuchLinkError, notALinkError, pathText, throughNewLinksSync, toConfinedPath, type PathLike } from './paths.js'
+import { entryAt, forgetMissing, isEmptyFile, isShared, keyOf, linkTargetOfSync, refreshSync, tableVersion } from './links.js'
+import { didPlainly } from './link-changes.js'
+import { changeForSync, removeOneSync, removeTreeSync, renameOneSync, ROUNDS, writeByPathSync } from './names.js'
 import { isSocketEntrySync } from './socket-entries.js'
 import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestors.js'
 import { entryStatSync } from './entry-kinds.js'
+import { nameIn } from './entry-name.js'
+import { kindOf, rememberStat } from './kind-cache.js'
+import { isPicked, syncTarget, type SyncTarget } from './sync-target.js'
+import { openHandleSync, SyncNodeFileHandle } from './handle.js'
 import { pickedExistsSync, pickedPresenceSync } from './picked.js'
-import { openHandleSync } from './handle.js'
+import { systemAccess, systemExists, systemFound, systemListing, systemMkdir, systemRealpath } from './system-bin.js'
 import { announce, announceWrite, watchersExist } from './notices.js'
+import { markRoot } from './root-index.js'
+import { listRootSync } from './root-list.js'
 import { guardedSync, syncFs, trySyncFs, tryStatSync, type SyncOrivonFs } from './sync-orivon.js'
 import type { FsCall } from './errors.js'
 import { toNodeError } from '../node-errors.js'
@@ -43,29 +54,54 @@ import { dirname, join } from 'path/posix'
 
 /** core.ts's findStat, blocking: `api` names the call that asked in the refusal where there is no synchronous channel. */
 export function findStatSync (path: PathLike, syscall: string, api: string, follows: boolean): Found {
+  const installed = systemFound(path, syscall)
+  if (installed !== undefined) return installed
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) return { stat: ancestorStat(), identity: ancestor.path }
+  if (isPicked(path)) {
+    const target = syncTarget(path, syscall, api)
+    return { stat: guardedSync(() => target.fs.stat(target.at), { syscall, path }), identity: target.at }
+  }
   let confined = confineSync(path, syscall, api, follows)
   if (isRootPath(confined)) return { stat: rootStat(), identity: confined }
-  if (!follows) {
-    let stat: FileStat
+  const statAt = (at: string): FileStat => {
     try {
-      stat = guardedSync(() => syncFs(api).stat(confined), { syscall, path })
+      return isRootPath(at) ? rootStat() : guardedSync(() => syncFs(api).stat(at), { syscall, path })
     } catch (error) {
-      forgetMissing(keyOf(confined))
+      if (!follows) forgetMissing(keyOf(at))
       throw error
     }
-    return { stat, identity: confined, linkTarget: linkTargetOfSync(keyOf(confined), stat), socket: isSocketEntrySync(confined, stat) }
   }
-  const statAt = (at: string): FileStat => guardedSync(() => syncFs(api).stat(at), { syscall, path })
-  let stat = statAt(confined)
-  if (meetsNewLinkSync(keyOf(confined), stat)) {
-    // The empty file is a link another realm made: follow it now that the table names it.
-    confined = confineSync(path, syscall, api)
-    if (isRootPath(confined)) return { stat: rootStat(), identity: confined }
-    stat = statAt(confined)
+  if (!follows) return nameStatSync(path, syscall, api, confined, statAt)
+  // An empty file may be a link another realm made: it is followed once the table names it.
+  const found = throughNewLinksSync(path, syscall, api, confined, statAt, isEmptyFile)
+  const { value: stat } = found
+  confined = found.confined
+  markRoot(confined)
+  const socket = isSocketEntrySync(confined, stat)
+  if (!socket) rememberStat(confined, stat)
+  return { stat, identity: confined, socket }
+}
+
+/** core.ts's nameStat, blocking. */
+function nameStatSync (path: PathLike, syscall: string, api: string, confined: string, statAt: (at: string) => FileStat): Found {
+  for (let round = 0; ; round += 1) {
+    const { value: stat } = throughNewLinksSync(path, syscall, api, confined, statAt, undefined, false)
+    const key = keyOf(confined)
+    markRoot(confined)
+    const linkTarget = linkTargetOfSync(key, stat)
+    const socket = isSocketEntrySync(confined, stat)
+    const group = entryAt(key)?.hard
+    if (group === undefined) return { stat, identity: confined, linkTarget, socket }
+    const identity = dataKeyOf(group)
+    if (linkTarget !== undefined) return { stat, identity, linkTarget, socket }
+    try {
+      return { stat: statAt(identity), identity, socket }
+    } catch (error) {
+      // The bytes went back under the last name since the store was asked.
+      if ((error as { code?: string }).code !== 'ENOENT' || round === ROUNDS) throw error
+    }
   }
-  return { stat, identity: confined, socket: isSocketEntrySync(confined, stat) }
 }
 
 export function doStatSync (path: PathLike): NodeStats {
@@ -81,36 +117,64 @@ export function doLstatSync (path: PathLike): NodeStats {
 
 /** doUtimes, blocking: the same checks and the same table of times (times.ts). */
 export function doUtimesSync (path: PathLike, atime: number, mtime: number, syscall: 'utime' | 'lutime'): void {
-  const { stat, identity } = findStatSync(path, syscall, syscall === 'utime' ? 'fs.utimesSync' : 'fs.lutimesSync', syscall === 'utime')
+  const api = syscall === 'utime' ? 'fs.utimesSync' : 'fs.lutimesSync'
+  const found = findStatSync(path, syscall, api, syscall === 'utime')
+  const { identity } = found
+  let { stat } = found
+  checkTimes(atime, mtime, syscall, pathText(path))
+  if (stat.isDirectory && touches(identity, mtime) && touchSync(syncFs(api), identity)) stat = guardedSync(() => syncFs(api).stat(identity), { syscall, path })
   keepTimes(identity, stat, atime, mtime, syscall, pathText(path))
+  flushRecordsSync(api)
 }
 
 export function doWriteFileSync (path: PathLike, data: unknown, options: WriteFileOptions | string | null | undefined): void {
   const bytes = encode(data, encodingOf(options))
   const flag = typeof options === 'object' && options !== null ? options.flag : undefined
-  if (flag !== undefined && flag !== 'w') { writeThroughHandleSync(path, bytes, flag); return }
+  const mode = typeof options === 'object' && options !== null ? options.mode : undefined
+  if (flag !== undefined && flag !== 'w') { writeThroughHandleSync(path, bytes, flag, mode); return }
+  if (isPicked(path)) {
+    const target = syncTarget(path, 'open', 'fs.writeFileSync')
+    guardedSync(() => { target.fs.writeFile(target.at, bytes) }, { syscall: 'open', path })
+    return
+  }
   const confined = confineSync(path, 'open', 'fs.writeFileSync')
   if (isRootPath(confined)) rootIsDirectoryError('open')
-  const existed = !watchersExist() || tryStatSync(confined) !== false
-  guardedSync(() => { syncFs('fs.writeFileSync').writeFile(confined, bytes) }, { syscall: 'open', path })
+  const kept = creationMode(mode, false)
+  const made = kept !== undefined && tryStatSync(confined) === false
+  const existed = kept === undefined ? !watchersExist() || tryStatSync(confined) !== false : !made
+  assertParentFolderSync(syncFs('fs.writeFileSync'), confined, path)
+  const call = { syscall: 'open', path }
+  writeByPathSync('fs.writeFileSync', path, confined, bytes, call, (at) => { guardedSync(() => { syncFs('fs.writeFileSync').writeFile(at, bytes) }, call) })
+  if (made) { keepNewMode(confined, kept); flushRecordsSync('fs.writeFileSync') }
   announceWrite(confined, existed)
+}
+
+/** The host's whole-file write makes the folders above a file, where Node fails `ENOENT`: a nested path's folder is asked for first. */
+export function assertParentFolderSync (fs: SyncOrivonFs, confined: string, path: PathLike): void {
+  const folder = dirname(confined)
+  if (folder === '.' || folder === '/' || isRootPath(folder)) return
+  const stat = guardedSync(() => fs.stat(folder), { syscall: 'open', path })
+  if (!stat.isDirectory) throw fsError('ENOTDIR', 'not a directory', 'open', pathText(path))
 }
 
 export function doAppendFileSync (path: PathLike, data: unknown, options: WriteFileOptions | string | null | undefined): void {
   const flag = typeof options === 'object' && options !== null ? options.flag : undefined
-  writeThroughHandleSync(path, encode(data, encodingOf(options)), flag ?? 'a')
+  const mode = typeof options === 'object' && options !== null ? options.mode : undefined
+  writeThroughHandleSync(path, encode(data, encodingOf(options)), flag ?? 'a', mode)
 }
 
 /** core.ts's writeThroughHandle, blocking: one open plus one cursor-relative write, over fs/handle.ts's SyncNodeFileHandle. */
-function writeThroughHandleSync (path: PathLike, bytes: Uint8Array, flags: string | number): void {
-  const handle = openHandleSync(path, flags)
+function writeThroughHandleSync (path: PathLike, bytes: Uint8Array, flags: string | number, mode?: unknown): void {
+  const handle = openHandleSync(path, flags, mode)
   try {
     handle.write(bytes, 0, bytes.length)
   } catch (error) {
     try { handle.close() } catch { /* the original error is the one that matters */ }
     throw error
   }
+  const { path: at, flags: opened } = SyncNodeFileHandle.fileOf(handle)
   handle.close()
+  if (opened.startsWith('a')) didPlainly(keyOf(at), 'appended')
 }
 
 /** core.ts's firstFolderMade, blocking: the folder `mkdir` with `recursive` makes first, or `undefined` when the path exists. */
@@ -127,6 +191,11 @@ function firstFolderMadeSync (text: string, exists: (spelling: string) => boolea
 function folderOrFileExistsSync (spelling: string): boolean {
   if (ancestorOf(spelling) !== undefined) return true
   try {
+    if (isPicked(spelling)) {
+      const target = syncTarget(spelling, 'mkdir', 'fs.mkdirSync')
+      guardedSync(() => { target.fs.stat(target.at) }, { syscall: 'mkdir', path: spelling })
+      return true
+    }
     const confined = confineSync(spelling, 'mkdir', 'fs.mkdirSync')
     if (isRootPath(confined)) return true
     guardedSync(() => { syncFs('fs.mkdirSync').stat(confined) }, { syscall: 'mkdir', path: spelling })
@@ -138,21 +207,54 @@ function folderOrFileExistsSync (spelling: string): boolean {
 
 /** core.ts's doMkdir, blocking: the same answer, the first folder made when `recursive` made any. */
 export function doMkdirSync (path: PathLike, opts: MkdirOptions | undefined, call: FsCall = { syscall: 'mkdir', path }): string | undefined {
+  if (systemMkdir(path, opts)) return undefined
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) { assertAncestorMkdirAllowed(ancestor, opts); return undefined }
+  if (isPicked(path)) {
+    const target = syncTarget(path, 'mkdir', 'fs.mkdirSync')
+    const recursive = opts?.recursive === true
+    const first = recursive ? firstFolderMadeSync(pathText(path), folderOrFileExistsSync) : undefined
+    guardedSync(() => { target.fs.mkdir(target.at, recursive ? { recursive: true } : undefined) }, call)
+    return first
+  }
+  const recursive = opts?.recursive === true
   const confined = confineSync(path, 'mkdir', 'fs.mkdirSync')
   if (isRootPath(confined)) { assertRootMkdirAllowed(opts); return undefined }
-  const recursive = opts?.recursive === true
+  if (!recursive && isKeptLinkSync(path, 'mkdir', 'fs.mkdirSync')) throw fsError('EEXIST', 'file already exists', call.syscall, pathText(path))
   const first = recursive ? firstFolderMadeSync(pathText(path), folderOrFileExistsSync) : undefined
   guardedSync(() => { syncFs('fs.mkdirSync').mkdir(confined, recursive ? { recursive: true } : undefined) }, call)
-  if (!recursive || first !== undefined) announce(confined, 'rename')
+  if (!recursive || first !== undefined) {
+    const kept = creationMode(opts?.mode, true)
+    if (kept !== undefined) {
+      const top = recursive ? confineSync(first as string, 'mkdir', 'fs.mkdirSync') : confined
+      for (let folder = confined; ; folder = dirname(folder)) {
+        keepNewMode(folder, kept)
+        if (folder === top || folder === dirname(folder) || folder === '.') break
+      }
+      flushRecordsSync('fs.mkdirSync')
+    }
+    announce(confined, 'rename')
+  }
   return first
+}
+
+/** core.ts's listWhole, blocking. */
+function listWholeSync (list: () => readonly string[]): readonly string[] {
+  for (let round = 0; ; round += 1) {
+    const before = tableVersion()
+    const names = list()
+    if (!isShared() || round === ROUNDS) return names
+    refreshSync()
+    if (tableVersion() === before) return names
+  }
 }
 
 /** core.ts's doReaddir, blocking: `syscall` and `api` name the call that asked (`readdirSync`, `opendirSync`) in its errors and in the refusal where there is no synchronous channel. */
 export function doReaddirSync (path: PathLike, options: ReaddirOptions & { withFileTypes: true }, syscall?: string, api?: string): readonly NodeDirent[]
 export function doReaddirSync (path: PathLike, options: ReaddirOptions | string | null | undefined, syscall?: string, api?: string): ReadonlyArray<string | Uint8Array | NodeDirent>
 export function doReaddirSync (path: PathLike, options: ReaddirOptions | string | null | undefined, syscall = 'scandir', api = 'fs.readdirSync'): ReadonlyArray<string | Uint8Array | NodeDirent> {
+  const installed = systemListing(path, options, syscall)
+  if (installed !== undefined) return installed
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) {
     const entry = ancestor.child
@@ -161,45 +263,88 @@ export function doReaddirSync (path: PathLike, options: ReaddirOptions | string 
     }
     return encodingOf(options) === 'buffer' ? [Buffer.from(entry)] : [entry]
   }
-  const confined = confineSync(path, syscall, api)
-  if (isRootPath(confined)) rootReaddirError(syscall)
+  if (isPicked(path)) return readPickedFolderSync(syncTarget(path, syscall, api), path, options, syscall)
+  let confined = confineSync(path, syscall, api)
   const fs = syncFs(api)
-  const names = guardedSync(() => fs.readdir(confined), { syscall, path })
+  const root = isRootPath(confined) ? listRootSync(syscall, api) : undefined
+  let names: readonly string[]
+  if (root !== undefined) names = [...root.keys()]
+  else {
+    const listed = throughNewLinksSync(path, syscall, api, confined, (at) => listWholeSync(() => guardedSync(() => fs.readdir(at), { syscall, path })))
+    confined = listed.confined
+    names = listed.value
+    markRoot(confined)
+  }
   if (typeof options === 'object' && options?.withFileTypes === true) {
     const parentPath = typeof path === 'string' ? path : confined
     return names.map((name) => {
-      const stat = entryStatSync(() => fs.stat(join(confined, name)), { syscall: 'lstat', path: join(parentPath, name) })
-      return direntOf(name, parentPath, stat, stat !== undefined && linkTargetOfSync(keyOf(join(confined, name)), stat) !== undefined,
-        stat !== undefined && isSocketEntrySync(join(confined, name), stat))
+      const at = join(confined, name)
+      const rootStatOfName = root?.get(name)
+      const kind = rootStatOfName === undefined ? kindOf(at) : undefined
+      // What a stat of this listing or an earlier call has already answered is taken; any other entry is asked when it is looked at.
+      const entry = rootStatOfName !== undefined
+        ? direntOf(name, parentPath, rootStatOfName, linkTargetOfSync(keyOf(at), rootStatOfName, true) !== undefined, isSocketEntrySync(at, rootStatOfName))
+        : kind !== undefined
+          ? direntOf(name, parentPath, { size: 0, isFile: kind === 'file', isDirectory: kind === 'dir', mtimeMs: 0 })
+          : lazyDirent(name, parentPath, () => {
+            const stat = entryStatSync(() => fs.stat(at), { syscall: 'lstat', path: join(parentPath, name) })
+            const link = stat !== undefined && linkTargetOfSync(keyOf(at), stat, true) !== undefined
+            const socket = stat !== undefined && isSocketEntrySync(at, stat)
+            if (!link && !socket) rememberStat(at, stat)
+            return { stat, link, socket }
+          })
+      return direntNamed(entry, nameIn(name, encodingOf(options)), parentPath)
     })
+  }
+  return names.map((name) => nameIn(name, encodingOf(options)))
+}
+
+/** doReaddirSync over what is held of a pick. */
+function readPickedFolderSync (target: SyncTarget, path: PathLike, options: ReaddirOptions | string | null | undefined, syscall: string): ReadonlyArray<string | Uint8Array | NodeDirent> {
+  const { at, fs } = target
+  const names = guardedSync(() => fs.readdir(at), { syscall, path })
+  if (typeof options === 'object' && options?.withFileTypes === true) {
+    const parentPath = typeof path === 'string' ? path : at
+    return names.map((name) => direntOf(name, parentPath, entryStatSync(() => fs.stat(join(at, name)), { syscall: 'lstat', path: join(parentPath, name) })))
   }
   return encodingOf(options) === 'buffer' ? names.map((name) => Buffer.from(name)) : names
 }
 
 export function doRmSync (path: PathLike, opts: unknown): void {
   const options = removalOptions(opts, true)
+  if (isPicked(path)) {
+    const target = syncTarget(path, 'rm', 'fs.rmSync', false)
+    try {
+      if (!options.recursive && guardedSync(() => target.fs.stat(target.at), { syscall: 'lstat', path }).isDirectory) throw pathIsDirectoryError(path)
+      guardedSync(() => { target.fs.rm(target.at, { recursive: options.recursive }) }, { syscall: 'lstat', path })
+    } catch (error) {
+      if (!options.force || (error as { code?: string }).code !== 'ENOENT') throw error
+    }
+    return
+  }
   const confined = confineSync(path, 'rm', 'fs.rmSync', false)
   if (isRootPath(confined)) rootNotRemovableError('rm')
   const brokerOpts = { recursive: options.recursive }
   try {
     if (!options.recursive && guardedSync(() => syncFs('fs.rmSync').stat(confined), { syscall: 'lstat', path }).isDirectory) throw pathIsDirectoryError(path)
     // Node's rm reports a missing path from the lstat it makes first.
-    guardedSync(() => { syncFs('fs.rmSync').rm(confined, brokerOpts) }, { syscall: 'lstat', path })
+    const call = { syscall: 'lstat', path }
+    const plainly = (): void => { guardedSync(() => { syncFs('fs.rmSync').rm(confined, brokerOpts) }, call) }
+    if (options.recursive) removeTreeSync('fs.rmSync', confined, call, plainly)
+    else removeOneSync('fs.rmSync', confined, call, plainly)
   } catch (error) {
     if (options.force && (error as { code?: string }).code === 'ENOENT') return
     throw error
   }
-  dropTimesUnder(confined)
-  forgetLinksUnder(confined)
-  announce(confined, 'rename')
+  dropRecordsUnderSync(confined)
+  announce(confined, 'rename', true)
 }
 
-/** A removal took `confined` and what was inside it: the links the table kept there go too. */
-function forgetLinksUnder (confined: string): void {
-  const key = keyOf(confined)
-  if (!touchesLinks(key)) return
-  dropLinksUnder(key)
-  try { flushTableSync('fs.rmSync') } catch { /* kept for the next write of the table */ }
+/** A removal took `confined` and what was inside it: the times and modes kept there go too. */
+function dropRecordsUnderSync (confined: string): void {
+  followRemoval(confined)
+  dropTimesUnder(confined)
+  try { flushRecordsSync('fs.rmSync') } catch { /* kept for the next write */ }
 }
 
 /**
@@ -215,6 +360,14 @@ function forgetLinksUnder (confined: string): void {
 export function doRmdirSync (path: PathLike, opts: unknown): void {
   const options = removalOptions(opts, false)
   if (options.recursive) warnRecursiveRmdir()
+  if (isPicked(path)) {
+    const target = syncTarget(path, 'rmdir', 'fs.rmdirSync', false)
+    const call = { syscall: 'rmdir', path }
+    if (!guardedSync(() => target.fs.stat(target.at), call).isDirectory) throw fsError('ENOTDIR', 'not a directory', 'rmdir', pathText(path))
+    if (!options.recursive && guardedSync(() => target.fs.readdir(target.at), call).length > 0) throw fsError('ENOTEMPTY', 'directory not empty', 'rmdir', pathText(path))
+    guardedSync(() => { target.fs.rm(target.at, { recursive: true }) }, call)
+    return
+  }
   const confined = confineSync(path, 'rmdir', 'fs.rmdirSync', false)
   if (isRootPath(confined)) rootNotRemovableError('rmdir')
   const fs = syncFs('fs.rmdirSync')
@@ -222,72 +375,88 @@ export function doRmdirSync (path: PathLike, opts: unknown): void {
   if (options.recursive) {
     const found = guardedSync(() => fs.stat(confined), { syscall: 'lstat', path })
     if (!found.isDirectory) throw fsError('ENOTDIR', 'not a directory', 'rmdir', pathText(path))
-    guardedSync(() => { fs.rm(confined, { recursive: true }) }, call)
-    dropTimesUnder(confined)
-    forgetLinksUnder(confined)
-    announce(confined, 'rename')
+    removeTreeSync('fs.rmdirSync', confined, call, () => { guardedSync(() => { fs.rm(confined, { recursive: true }) }, call) })
+    dropRecordsUnderSync(confined)
+    announce(confined, 'rename', true)
     return
   }
   const stat = guardedSync(() => fs.stat(confined), call)
   if (!stat.isDirectory) throw fsError('ENOTDIR', 'not a directory', 'rmdir', pathText(path))
   const entries = guardedSync(() => fs.readdir(confined), call)
   if (entries.length > 0) throw fsError('ENOTEMPTY', 'directory not empty', 'rmdir', pathText(path))
-  guardedSync(() => { fs.rm(confined, { recursive: true }) }, call)
-  dropTimesUnder(confined)
-  forgetLinksUnder(confined)
-  announce(confined, 'rename')
+  removeTreeSync('fs.rmdirSync', confined, call, () => { guardedSync(() => { fs.rm(confined, { recursive: true }) }, call) })
+  dropRecordsUnderSync(confined)
+  announce(confined, 'rename', true)
 }
 
 /** doRealpath's synchronous twin (core.ts's own doc comment has the detail): confirms the confined path, its links already followed, exists (over the twin's `stat`), then returns its normalised absolute path under the virtual root. */
 export function doRealpathSync (path: PathLike): string {
+  const installed = systemRealpath(path)
+  if (installed !== undefined) return installed
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) return ancestor.path
-  const confined = confineSync(path, 'lstat', 'fs.realpathSync')
-  if (!isRootPath(confined)) guardedSync(() => { syncFs('fs.realpathSync').stat(confined) }, { syscall: 'lstat', path })
-  return isRootPath(confined) ? VIRTUAL_ROOT : join(VIRTUAL_ROOT, confined)
+  if (isPicked(path)) {
+    const target = syncTarget(path, 'lstat', 'fs.realpathSync')
+    guardedSync(() => { target.fs.stat(target.at) }, { syscall: 'lstat', path })
+    return target.at
+  }
+  const confined = confineSync(path, 'lstat', 'fs.realpathSync', 'names')
+  if (isRootPath(confined)) return VIRTUAL_ROOT
+  const found = throughNewLinksSync(path, 'lstat', 'fs.realpathSync', confined, (at) => guardedSync(() => syncFs('fs.realpathSync').stat(at), { syscall: 'lstat', path }), undefined, 'names')
+  return join(VIRTUAL_ROOT, found.confined)
 }
 
 export function doRenameSync (from: PathLike, to: PathLike): void {
+  if (isPicked(from) || isPicked(to)) {
+    const source = isPicked(from) ? syncTarget(from, 'rename', 'fs.renameSync') : undefined
+    const dest = isPicked(to) ? syncTarget(to, 'rename', 'fs.renameSync') : undefined
+    guardedSync(() => { (source ?? dest)!.fs.rename(source?.at ?? pathText(from), dest?.at ?? pathText(to)) }, { syscall: 'rename', path: from, dest: to })
+    return
+  }
   toConfinedPath(from, 'rename')
   toConfinedPath(to, 'rename')
   const source = confineSync(from, 'rename', 'fs.renameSync', false)
   const target = confineSync(to, 'rename', 'fs.renameSync', false)
   if (isRootPath(source) || isRootPath(target)) rootNotRemovableError('rename')
-  guardedSync(() => { syncFs('fs.renameSync').rename(source, target) }, { syscall: 'rename', path: from, dest: to })
+  const call = { syscall: 'rename', path: from, dest: to }
+  if (!renameOneSync('fs.renameSync', source, target, call, () => { guardedSync(() => { syncFs('fs.renameSync').rename(source, target) }, call) })) return
+  followRename(source, target)
   moveTimes(source, target)
-  const [oldKey, newKey] = [keyOf(source), keyOf(target)]
-  if (touchesLinks(oldKey) || touchesLinks(newKey)) {
-    moveLinks(oldKey, newKey)
-    try { flushTableSync('fs.renameSync') } catch { /* kept for the next write of the table */ }
-  }
-  announce(source, 'rename')
+  try { flushRecordsSync('fs.renameSync') } catch { /* kept for the next write */ }
+  announce(source, 'rename', true)
   announce(target, 'rename')
 }
 
 export function doUnlinkSync (path: PathLike): void {
+  if (isPicked(path)) {
+    const target = syncTarget(path, 'unlink', 'fs.unlinkSync', false)
+    guardedSync(() => { target.fs.rm(target.at) }, { syscall: 'unlink', path })
+    return
+  }
   const confined = confineSync(path, 'unlink', 'fs.unlinkSync', false)
   if (isRootPath(confined)) rootNotRemovableError('unlink')
-  guardedSync(() => { syncFs('fs.unlinkSync').rm(confined) }, { syscall: 'unlink', path })
-  dropTimesUnder(confined)
-  if (linkAt(keyOf(confined)) !== undefined) {
-    dropLink(keyOf(confined))
-    try { flushTableSync('fs.unlinkSync') } catch { /* kept for the next write of the table */ }
-  }
-  announce(confined, 'rename')
+  const call = { syscall: 'unlink', path }
+  removeOneSync('fs.unlinkSync', confined, call, () => { guardedSync(() => { syncFs('fs.unlinkSync').rm(confined) }, call) })
+  followRemoval(confined)
+  setRecord(keyOf(confined), null)
+  try { flushRecordsSync('fs.unlinkSync') } catch { /* kept for the next write */ }
+  announce(confined, 'rename', true)
 }
 
-export function doAccessSync (path: PathLike, syscall = 'access', api = 'fs.accessSync'): void {
+export function doAccessSync (path: PathLike, syscall = 'access', api = 'fs.accessSync', mode?: unknown): void {
+  if (systemAccess(path, syscall, mode)) return
   if (ancestorOf(pathText(path)) !== undefined) return
+  if (isPicked(path)) {
+    const target = syncTarget(path, syscall, api)
+    guardedSync(() => { target.fs.stat(target.at) }, { syscall, path })
+    return
+  }
   const confined = confineSync(path, syscall, api)
   if (isRootPath(confined)) return
-  guardedSync(() => { syncFs(api).stat(confined) }, { syscall, path })
+  throughNewLinksSync(path, syscall, api, confined, (at) => { if (!isRootPath(at)) guardedSync(() => syncFs(api).stat(at), { syscall, path }) })
 }
 
-/**
- * doReadlink's synchronous twin (core.ts's own doc comment has the detail). A pick has no synchronous wire, so the table
- * of picks answers what it can (its own paths are present, a stale pick or another name in a picked file's folder is
- * absent) and the rest meets the same ENOSYS every *Sync call on a pick does.
- */
+/** doReadlink's synchronous twin (core.ts's own doc comment has the detail). */
 export function doReadlinkSync (path: PathLike, options?: ReadFileOptions | string | null): string | Buffer {
   const text = pathText(path)
   const encoding = encodingOf(options)
@@ -295,17 +464,24 @@ export function doReadlinkSync (path: PathLike, options?: ReadFileOptions | stri
   const presence = pickedPresenceSync(path)
   if (presence === 'present') throw notALinkError(text)
   if (presence === 'absent') throw noSuchLinkError(text)
+  if (systemAccess(path, 'readlink')) throw notALinkError(text)
   try {
+    // A pick holds no links: what is there is EINVAL, what is not is ENOENT.
+    if (isPicked(path)) {
+      doAccessSync(path, 'readlink', 'fs.readlinkSync')
+      throw notALinkError(text)
+    }
     if (ancestorOf(text) !== undefined) throw notALinkError(text)
     const confined = confineSync(path, 'readlink', 'fs.readlinkSync', false)
     if (isRootPath(confined)) throw notALinkError(text)
-    let stat: FileStat
-    try {
-      stat = guardedSync(() => syncFs('fs.readlinkSync').stat(confined), { syscall: 'readlink', path })
-    } catch (error) {
-      forgetMissing(keyOf(confined))
-      throw error
-    }
+    const { value: stat } = throughNewLinksSync(path, 'readlink', 'fs.readlinkSync', confined, (at) => {
+      try {
+        return guardedSync(() => syncFs('fs.readlinkSync').stat(at), { syscall: 'readlink', path })
+      } catch (error) {
+        forgetMissing(keyOf(at))
+        throw error
+      }
+    }, undefined, false)
     const target = linkTargetOfSync(keyOf(confined), stat)
     if (target === undefined) throw notALinkError(text)
     return linkTargetResult(target, encoding)
@@ -314,7 +490,7 @@ export function doReadlinkSync (path: PathLike, options?: ReadFileOptions | stri
   }
 }
 
-/** doSymlink's synchronous twin (core.ts's own doc comment has the detail). The empty file is made exclusively where the twin can open one (a Worker's), and written where it cannot (the page's). */
+/** doSymlink's synchronous twin (core.ts's own doc comment has the detail). */
 export function doSymlinkSync (target: PathLike, path: PathLike): void {
   const to = pathText(target)
   const at = pathText(path)
@@ -324,36 +500,7 @@ export function doSymlinkSync (target: PathLike, path: PathLike): void {
   if (ancestorOf(at) !== undefined) throw refuse('EEXIST', 'file already exists')
   const confined = confineSync(path, 'symlink', 'fs.symlinkSync', false)
   if (isRootPath(confined)) throw refuse('EEXIST', 'file already exists')
-  const fs = syncFs('fs.symlinkSync')
-  const call = { syscall: 'symlink', path: target, dest: path }
-  const present = (where: string): FileStat | undefined => {
-    try {
-      return guardedSync(() => fs.stat(where), call)
-    } catch (error) {
-      if ((error as { code?: string }).code === 'ENOENT') return undefined
-      throw error
-    }
-  }
-  if (present(confined) !== undefined) throw refuse('EEXIST', 'file already exists')
-  const folder = dirname(confined)
-  if (!isRootPath(folder)) {
-    const parent = present(folder)
-    if (parent === undefined) throw refuse('ENOENT', 'no such file or directory')
-    if (!parent.isDirectory) throw refuse('ENOTDIR', 'not a directory')
-  }
-  const key = keyOf(confined)
-  if (!makeLinkSync('fs.symlinkSync', key, to)) throw refuse('EEXIST', 'file already exists')
-  try {
-    guardedSync(() => {
-      const twin = trySyncFs()
-      if (twin?.open === undefined) fs.writeFile(confined, new Uint8Array(0))
-      else twin.open(confined, 'wx').close()
-    }, call)
-  } catch (error) {
-    dropLink(key)
-    try { flushTableSync('fs.symlinkSync') } catch { /* kept for the next write of the table */ }
-    throw error
-  }
+  changeForSync('fs.symlinkSync', { syscall: 'symlink', path: target, dest: path }, ['symlinking', keyOf(confined), to])
   announce(confined, 'rename')
 }
 
@@ -394,10 +541,18 @@ export function doMkdtempSync (prefix: PathLike, options?: unknown): string | Bu
   const call = { syscall: 'mkdtemp', path: `${text}XXXXXX` }
   for (let attempt = 0; attempt < MKDTEMP_ATTEMPTS; attempt++) {
     const path = `${text}${randomSuffix()}`
+    if (isPicked(path)) {
+      const target = syncTarget(path, 'mkdtemp', 'fs.mkdtempSync')
+      guardedSync(() => { target.fs.mkdir(target.at) }, call)
+      return linkTargetResult(path, encoding)
+    }
     const confined = confineSync(path, 'mkdtemp', 'fs.mkdtempSync')
     try {
       guardedSync(() => { fs.mkdir(confined) }, call)
       announce(confined, 'rename')
+      // Node makes the folder 0o700, whatever the umask.
+      keepNewMode(confined, 0o700)
+      flushRecordsSync('fs.mkdtempSync')
       return linkTargetResult(path, encoding)
     } catch (error) {
       // guardedSync already mapped this to a Node-shaped error -- checking
@@ -432,16 +587,28 @@ export function randomSuffix (): string {
 export function existsSyncCore (path: PathLike, readFileSyncFallback: (confined: string) => Uint8Array): boolean {
   const pickedAnswer = pickedExistsSync(path)
   if (pickedAnswer !== undefined) return pickedAnswer
+  const installed = systemExists(path)
+  if (installed !== undefined) return installed
   let confined: string
   try {
+    if (isPicked(path)) {
+      try { doAccessSync(path) } catch (error) { return (error as { there?: boolean }).there === true }
+      return true
+    }
     if (ancestorOf(pathText(path)) !== undefined) return true
     confined = confineSync(path, 'access', 'fs.existsSync')
   } catch {
     return false
   }
   if (isRootPath(confined)) return true
-  const inWorker = tryStatSync(confined)
-  if (inWorker !== undefined) return inWorker
+  if (trySyncFs() !== undefined) {
+    try {
+      throughNewLinksSync(path, 'access', 'fs.existsSync', confined, (at) => isRootPath(at) || guardedSync(() => syncFs('fs.existsSync').stat(at), { syscall: 'access' }))
+      return true
+    } catch {
+      return false
+    }
+  }
   try {
     readFileSyncFallback(confined)
     return true

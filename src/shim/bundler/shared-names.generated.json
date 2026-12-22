@@ -1,6 +1,6 @@
 {
   "read": {
-    "child_process": ["_forkChild"]
+
   },
   "none": {
 

@@ -18,10 +18,18 @@ beforeEach(() => {
   fs.install()
   fs.files.set('backups/keep.txt', { bytes: new Uint8Array([1]), length: 1 })
 })
-afterEach(() => { fs.uninstall() })
+afterEach(() => {
+  // A connection to a file still open would refuse the next test's open of the same file (vfs.ts keeps the engine's open files).
+  for (const db of leftOpen.splice(0)) if (db.open) db.close()
+  fs.uninstall()
+})
+
+/** The databases of `filled` a test did not close. */
+const leftOpen: Array<InstanceType<typeof Database>> = []
 
 function filled (path = SOURCE, rows = 50): InstanceType<typeof Database> {
   const db = new Database(path)
+  leftOpen.push(db)
   db.exec('create table t (id integer primary key, body text); create index t_body on t (body)')
   db.pragma('user_version = 7')
   db.pragma('application_id = 1234')
@@ -81,6 +89,8 @@ describe('the copy', () => {
   it('leaves no other file beside it', async () => {
     const db = filled()
     await db.backup(COPY)
+    // An open database has its lock folder; closing removes it.
+    db.close()
     expect([...fs.files.keys()].sort()).toEqual(['backups/copy.sqlite3', 'backups/keep.txt', 'data/main.sqlite3'])
   })
 
@@ -94,6 +104,7 @@ describe('the copy', () => {
   it('copies a database opened read-only', async () => {
     filled().close()
     const readonly = new Database(SOURCE, { readonly: true })
+    leftOpen.push(readonly)
     await readonly.backup(COPY)
     expect(counted(COPY)).toBe(50)
   })
@@ -137,10 +148,13 @@ describe('a copy that cannot be made', () => {
     db.prepare('insert into t (body) values (?)').run('pending')
     expect(await rejected(async () => await db.backup('/orivon/app/backups/old.sqlite3'))).toMatchObject({ name: 'SqliteError', message: 'cannot back up a database from within a transaction' })
     expect(fs.contents('backups/old.sqlite3')).toEqual(before)
-    expect([...fs.files.keys()].sort()).toEqual(['backups/keep.txt', 'backups/old.sqlite3', 'data/main.sqlite3', 'data/main.sqlite3-journal'].filter((key) => fs.files.has(key)))
+    const besides = [...fs.files.keys()].filter((key) => !key.startsWith('data/main.sqlite3.lock/'))
+    expect(besides.sort()).toEqual(['backups/keep.txt', 'backups/old.sqlite3', 'data/main.sqlite3', 'data/main.sqlite3-journal'].filter((key) => fs.files.has(key)))
     db.exec('rollback')
     await db.backup(COPY)
     expect(counted(COPY)).toBe(50)
+    db.close()
+    expect([...fs.files.keys()].filter((key) => key.includes('.lock'))).toEqual([])
   })
 
   it('of an attached database that does not exist rejects with the engine\'s error', async () => {
@@ -165,7 +179,7 @@ describe('a copy that cannot be made', () => {
     }
     expect(fs.contents('data/main.sqlite3')).toEqual(before)
     db.prepare('insert into t (body) values (?)').run('still the open file')
-    expect(new Database('data/main.sqlite3').prepare('select count(*) from t').pluck().get()).toBe(51)
+    expect(db.prepare('select count(*) from t').pluck().get()).toBe(51)
   })
 
   it('over another database attached to the connection is refused', async () => {
@@ -228,5 +242,62 @@ describe('a copy that cannot be made', () => {
     const db = new Database(':memory:')
     fs.uninstall()
     expect(await rejected(async () => await db.backup(COPY))).toMatchObject({ name: 'OrivonShimError', reason: 'not-built' })
+  })
+})
+
+describe('a destination that is a file already', () => {
+  const rejected = async (run: () => Promise<unknown>): Promise<unknown> => {
+    try { await run() } catch (error) { return error }
+    return undefined
+  }
+  const names = (prefix: string): string[] => [...fs.files.keys()].filter((key) => key.startsWith(prefix)).sort()
+
+  it('that is not a database is refused with SQLITE_NOTADB and left as it was', async () => {
+    const junk = new TextEncoder().encode('this is not a database, only text. '.repeat(30))
+    fs.files.set('backups/junk.sqlite3', { bytes: junk, length: junk.length })
+    const db = filled()
+    expect(await rejected(async () => await db.backup('/orivon/app/backups/junk.sqlite3'))).toMatchObject({ name: 'SqliteError', code: 'SQLITE_NOTADB', message: 'file is not a database' })
+    expect(fs.contents('backups/junk.sqlite3')).toEqual(junk)
+    expect(names('backups/junk')).toEqual(['backups/junk.sqlite3'])
+  })
+
+  it('that is the source\'s own -wal is refused with SQLITE_NOTADB, and the source keeps what only its log holds', async () => {
+    const db = filled()
+    db.pragma('journal_mode = wal')
+    db.pragma('wal_autocheckpoint = 0')
+    db.prepare('insert into t (body) values (?)').run('only in the log')
+    expect(await rejected(async () => await db.backup(`${SOURCE}-wal`))).toMatchObject({ name: 'SqliteError', code: 'SQLITE_NOTADB' })
+    const crashed = fs.snapshot()
+    db.close()
+    fs.restore(crashed)
+    expect(counted(SOURCE)).toBe(51)
+  })
+
+  it('that another connection has open is refused, and that connection is left whole', async () => {
+    const other = filled('/orivon/app/data/other.sqlite3', 5)
+    const before = fs.contents('data/other.sqlite3')
+    const db = new Database(':memory:')
+    db.exec('create table t (id integer primary key, body text)')
+    expect(await rejected(async () => await db.backup('/orivon/app/data/other.sqlite3'))).toEqual(new TypeError('Cannot save backup over a database this connection has open'))
+    expect(await rejected(async () => await db.backup('/orivon/app/data/other.sqlite3-wal'))).toMatchObject({ name: 'SqliteError', code: 'SQLITE_NOTADB' })
+    expect(fs.contents('data/other.sqlite3')).toEqual(before)
+    other.prepare('insert into t (body) values (?)').run('still works')
+    expect(other.prepare('select count(*) from t').pluck().get()).toBe(6)
+  })
+
+  it('that was a database with a log a crash left beside it is recovered first, so the result is the copy alone', async () => {
+    const old = new Database('/orivon/app/backups/stale.sqlite3')
+    old.pragma('journal_mode = wal')
+    old.pragma('wal_autocheckpoint = 0')
+    old.exec("create table old (x); insert into old values ('o1'), ('o2')")
+    const crashed = fs.snapshot()
+    old.close()
+    fs.restore(crashed)
+    expect(names('backups/stale')).toEqual(['backups/stale.sqlite3', 'backups/stale.sqlite3-wal'])
+    await filled().backup('/orivon/app/backups/stale.sqlite3')
+    expect(names('backups/stale')).toEqual(['backups/stale.sqlite3'])
+    const copy = new Database('/orivon/app/backups/stale.sqlite3', { readonly: true })
+    expect(copy.prepare("select name from sqlite_master where type = 'table' order by name").pluck().all()).toEqual(['t'])
+    copy.close()
   })
 })

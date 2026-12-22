@@ -5,10 +5,12 @@
 // Where shared memory exists, a synchronous twin of the same shape sits
 // under SYNCHRONOUS: each call blocks until the page answers.
 
+import type { PageMail } from './page-wait.js'
+import { encode, Mailbox, PLATFORM } from './port-mailbox.js'
 import type { CallBody, HandleDescriptor, Request, ServerMessage } from './orivon-server.js'
 import type { WireError } from './protocol.js'
-import { kHandleRef, trackHandle } from '../net/handle-ref.js'
-import { SPAWN_SYNC, SYNCHRONOUS, awaitReply, createChannelBuffer, decodeReply, hasSharedMemory } from './sync-channel.js'
+import { holdHandle, kHandleRef, trackHandle } from '../net/handle-ref.js'
+import { CALL_BY, SPAWN_SYNC, STORE_CHANGE, STORE_SHARED, SYNCHRONOUS, type SharesNames, type StoreChanger, awaitReply, createChannelBuffer, decodeReply, hasSharedMemory } from './sync-channel.js'
 
 interface Pending { resolve: (value: unknown) => void, reject: (error: unknown) => void }
 
@@ -37,26 +39,55 @@ export interface ClientActivity {
   unref (): void
 }
 
-export function createOrivonClient (port: MessagePort, activity?: ClientActivity): Record<string, unknown> {
+export function createOrivonClient (port: MessagePort, activity?: ClientActivity, mail?: PageMail): Record<string, unknown> {
   const pending = new Map<number, Pending>()
   const closedHandles = new Map<number, { resolve: () => void, reject: (error: unknown) => void }>()
   const streams = new Map<number, ReadableStreamDefaultController<unknown>>()
   let nextId = 1
 
-  const send = (request: Request): void => { port.postMessage(request) }
+  const queue = mail === undefined ? undefined : new Mailbox(mail.requests)
+  /** A request goes in the memory a waiting page reads, with the port saying so; one the memory cannot hold, on the port. */
+  const send = (request: Request): void => {
+    const bytes = queue === undefined ? undefined : encode(request)
+    if (bytes === undefined || queue!.write(PLATFORM, bytes) === undefined) port.postMessage(request)
+    else port.postMessage({ 'orivon.req': true } satisfies Request)
+  }
+
+  /** A reply said that files of the site have several names (STORE_SHARED). */
+  let shared = false
+
+  /** The time after which the calls started now must not be made (CALL_BY). */
+  let limit: number | undefined
+  const callBy = (by: number, run: () => unknown): unknown => {
+    const before = limit
+    limit = by
+    try {
+      return run()
+    } finally {
+      limit = before
+    }
+  }
+  const timed = (body: CallBody): CallBody & { by?: number, shared?: true } => {
+    const shares = (globalThis as SharesNames)[STORE_SHARED]?.() === true
+    return limit === undefined && !shares ? body : { ...body, ...(limit === undefined ? {} : { by: limit }), ...(shares ? { shared: true } : {}) }
+  }
 
   /** `signal`, the Worker's AbortSignal (it cannot cross the port): its abort is sent as `{ abandon: id }` (ADR-0071). */
   const call = async (body: CallBody, signal?: AbortSignal): Promise<unknown> => {
     const id = nextId++
+    const request = timed(body)
     const onAbort = (): void => { send({ abandon: id }) }
     activity?.ref()
     try {
-      return await new Promise((resolve, reject) => {
+      const value = await new Promise((resolve, reject) => {
         pending.set(id, { resolve, reject })
-        send({ ...body, id, ...(signal === undefined ? {} : { abandonable: true as const }) })
+        send({ ...request, id, ...(signal === undefined ? {} : { abandonable: true as const }) })
         signal?.addEventListener('abort', onAbort, { once: true })
         if (signal?.aborted === true) onAbort()
       })
+      // An open file keeps nothing running, as in Node: only its calls in flight do.
+      if ('path' in body && body.path[0] === 'fs' && typeof value === 'object' && value !== null) holdHandle(value, false)
+      return value
     } finally {
       signal?.removeEventListener('abort', onAbort)
       activity?.unref()
@@ -104,6 +135,7 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
       else if (message.done === true) { controller?.close(); streams.delete(message.stream) }
       else controller?.enqueue(decode(message.chunk))
     } else {
+      if (message.shared === true) shared = true
       const waiter = pending.get(message.id)
       pending.delete(message.id)
       if (message.ok) waiter?.resolve(decode(message.value))
@@ -111,7 +143,7 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
     }
   }
 
-  let channel: SharedArrayBuffer | undefined
+  let channel: SharedArrayBuffer | undefined = mail?.replies
   const callSync = (body: CallBody): unknown => {
     if (channel === undefined) {
       const created = createChannelBuffer()
@@ -119,8 +151,9 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
       channel = created
     }
     const buffer = channel
-    const reply = decodeReply(awaitReply(buffer, () => { send({ ...body, id: nextId++, sync: true }) }, () => { send({ syncMore: true }) })) as ServerMessage
+    const reply = decodeReply(awaitReply(buffer, () => { send({ ...timed(body), id: nextId++, sync: true }) }, () => { send({ syncMore: true }) })) as ServerMessage
     if (!('id' in reply)) throw new TypeError('a synchronous call was answered with something other than its reply')
+    if (reply.shared === true) shared = true
     if (!reply.ok) throw toError(reply.error)
     return decodeSync(reply.value)
   }
@@ -147,11 +180,18 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
   /** Set only where a Worker can block (hasSharedMemory()): child_process.spawnSync's own route, over the same channel, never an orivon.* path. */
   const spawnSync = hasSharedMemory() ? (payload: unknown) => callSync({ spawnSync: payload }) : undefined
 
+  const storeChange: StoreChanger = {
+    ask: async (order) => await call({ storeChange: order }),
+    block: hasSharedMemory() ? (order) => callSync({ storeChange: order }) : undefined
+  }
+
   return namespaces((name, member) => {
     if (name === 'fs' && member === 'readFileSync') return synchronous === undefined ? syncUnavailable : (path: string) => callSync({ path: ['fs', 'readFile'], args: [path] })
     if (name === 'net' && (member === 'connect' || member === 'connectSecure')) return async (opts: unknown) => await callAbandonable([name, member], opts)
     return async (...args: unknown[]) => await call({ path: [name, member], args })
-  }, synchronous, spawnSync)
+  }, new Map<symbol, () => unknown>([
+    [SYNCHRONOUS, () => synchronous], [SPAWN_SYNC, () => spawnSync], [CALL_BY, () => callBy], [STORE_CHANGE, () => storeChange], [STORE_SHARED, () => shared]
+  ]))
 }
 
 /**
@@ -169,17 +209,16 @@ function ownFromGet (read: (key: string) => unknown): Pick<ProxyHandler<object>,
   }
 }
 
-/** An orivon-shaped object whose every `orivon.<name>.<member>` is `method(name, member)`. */
-function namespaces (method: (name: string, member: string) => unknown, synchronous?: object, spawnSync?: (payload: unknown) => unknown): Record<string, unknown> {
+/** An orivon-shaped object whose every `orivon.<name>.<member>` is `method(name, member)`; `beside` is what it answers for a symbol. */
+function namespaces (method: (name: string, member: string) => unknown, beside?: ReadonlyMap<symbol, () => unknown>): Record<string, unknown> {
   const namespace = (name: string): object => {
     // Never a thenable, a primitive or anything awaited by accident.
     const member = (key: string | symbol): unknown => typeof key !== 'string' || key === 'then' ? undefined : method(name, key)
     return new Proxy({}, { get: (_target, key) => member(key), ...ownFromGet(member) })
   }
   const top = (name: string | symbol): unknown => {
-    if (name === SYNCHRONOUS) return synchronous
-    if (name === SPAWN_SYNC) return spawnSync
-    if (typeof name !== 'string' || name === 'then') return undefined
+    if (typeof name === 'symbol') return beside?.get(name)?.()
+    if (name === 'then') return undefined
     if (name === 'version') return 0
     return namespace(name)
   }

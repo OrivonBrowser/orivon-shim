@@ -31,6 +31,7 @@ import { refusedConnect } from './refused.js'
 import { refuseShim, type OrivonShimError } from '../errors.js'
 import { otherTlsMember } from './module-refusals.js'
 import { frameHere, fromEventLoop, throwUncaught } from '../uncaught.js'
+import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 import { checkServerIdentity } from './tls-identity.js'
 import { SecureContext, convertALPNProtocols, getCiphers, tlsExports } from './tls-context.js'
@@ -74,9 +75,14 @@ interface HandshakeState {
 function secureDial (dial: SecureDialFn, plan: TlsPlan | OrivonShimError, state: HandshakeState, servernameNow: () => unknown): NetDialFn {
   return async ({ host, port, signal }) => {
     if (plan instanceof Error) throw plan
-    const handle = await dial({ ...plan.broker, host, port, ...(signal === undefined ? {} : { signal }) })
-    // Node checks identity against `servername || host`.
     const servername = servernameNow()
+    // `app.importCertificate`'s choice (`src/shim-electron/client-certificates.ts`), for a connection that brings none.
+    const choose = plan.broker.cert === undefined && plan.broker.pfx === undefined
+      ? (globalThis as { [key: symbol]: ((host: string, port: number) => Promise<{ pfx: Uint8Array, passphrase: string } | undefined>) | undefined })[Symbol.for('orivon.tls.clientCertificate')]
+      : undefined
+    const chosen = choose === undefined ? undefined : await choose(typeof servername === 'string' && servername !== '' ? servername : host, port)
+    const handle = await dial({ ...plan.broker, ...chosen, host, port, ...(signal === undefined ? {} : { signal }) })
+    // Node checks identity against `servername || host`.
     const identity = typeof servername === 'string' && servername !== '' ? servername : host
     const verdict = verdictFor(handle, plan, identity)
     state.handle = handle
@@ -666,6 +672,7 @@ function tlsDefaultExport (): typeof tlsExports {
   })
   // A minified bundle drops function names; Node's stay (its getCiphers has none).
   for (const name of ['connect', 'createServer', 'checkServerIdentity', 'convertALPNProtocols', 'createSecureContext', 'getCACertificates', 'setDefaultCACertificates'] as const) {
+    // orivon:locked-global -- the name of a function of the tls object, which is no page global
     Object.defineProperty(exported[name], 'name', { value: name, configurable: true })
   }
   // orivon:locked-global -- the property of the tls object that Node defines as an accessor that cannot be redefined or deleted; the object is no page global
@@ -673,4 +680,4 @@ function tlsDefaultExport (): typeof tlsExports {
   return exported
 }
 
-export default /* @__PURE__ */ refusingProxy(/* @__PURE__ */ tlsDefaultExport(), otherTlsMember)
+export default /* @__PURE__ */ refusingProxy(/* @__PURE__ */ tlsDefaultExport(), otherTlsMember, REFUSED_NAMES.tls ?? [])

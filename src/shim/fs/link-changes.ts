@@ -1,0 +1,627 @@
+// The changes to the link store (links.ts holds its table, link-lock.ts its token): a hard link, a symbolic link, and the
+// removal or rename of a path that is a name of one. Each is one function of steps that runs holding the token, first
+// bringing the table to what the store is, then writing what it is about to do, then doing it. orivon.fs has no hard link,
+// so the bytes of a file with several names are in a hidden file of the store's folder and each name is an empty file whose
+// entry leads there. The last name left gets the bytes back and is an ordinary file again.
+//
+// The order of the steps is what a holder that dies leaves behind: at every step the bytes are at a name or in the hidden
+// file, and what was written before the first step tells the next holder how to finish (`recover`). A name whose file is
+// missing was removed, so its entry goes; the one exception is the file whose bytes were being moved to the hidden file.
+
+import { dirname } from 'path/posix'
+import { announceStore, onStore } from './notices.js'
+import { flushRecords, flushRecordsSync, loadRecords, setRecord } from './records.js'
+import { moveTimes } from './times.js'
+import { dataIdOf, dataKeyOf, LINK_DIR, under } from './store-keys.js'
+import { isRootPath } from './root.js'
+import { encodeEntry, isEntryName, isMissing, nameAt, parseEntry, type LinkEntry } from './link-store.js'
+import { STORE_CHANGE } from '../worker/sync-channel.js'
+import {
+  changing, changingSync, changingThere, changingThereSync, discard, listFolder, makeFile, moveFile, newId, readBytes, recoverWith, removeFile, statOf, writeBytes,
+  looking, type Answer, type Change, type Doing, type Hold, type State, type Steps
+} from './link-lock.js'
+import {
+  adoptWith, advance, arrived, bury, deadEntries, entryAt, follows, heardOf, isEmptyFile, isShared, linkOf, liveEntries, namesOf, refresh, refreshSync, replaceAll, type Entry, type Link
+} from './links.js'
+import { VIRTUAL_ROOT } from '../virtual-root.js'
+
+/** What a change came to: the errno Node gives the call, or what its caller still has to do. */
+export interface Outcome {
+  readonly errno?: 'ENOENT' | 'EEXIST' | 'ENOTDIR' | 'EPERM'
+  /** Files that moved, for the times and modes kept of them. */
+  readonly moved?: ReadonlyArray<readonly [string, string]>
+  /** Files that are gone, for the same. */
+  readonly gone?: readonly string[]
+  /** A removed folder, moved out of the way whole: to be deleted. */
+  readonly trash?: string
+  /** The change was the call's own and is done; without it nothing in the store was in its way and the caller makes its plain call. */
+  readonly done?: true
+  /** A rename of one name of a file onto another of the same file: nothing was done. */
+  readonly same?: true
+}
+
+const NOTHING = new Uint8Array(0)
+
+const fileOf = (name: string): string => `${LINK_DIR}/${name}`
+const groupOf = (id: string): Link => ({ target: `${VIRTUAL_ROOT}/${dataKeyOf(id)}`, hard: id })
+/** The id of the hidden file `link` leads to: none for a symbolic link, with two names or one. */
+const bytesOf = (link: Link | undefined): string | undefined => link?.soft === true ? undefined : link?.hard
+
+const removal = (key: string, entry: Entry): Change => ({ name: entry.file, path: key, target: null })
+
+/** The change that gives `key` the entry `link`: over the file its entry has, or a new one of the first free name of its series. */
+function setting (key: string, link: Link, used: Set<string>): Change {
+  let name = (entryAt(key) ?? deadEntries().get(key))?.file
+  for (let index = 0; name === undefined; index += 1) {
+    const free = nameAt(key, index)
+    if (!used.has(free)) name = free
+  }
+  used.add(name)
+  return { name, path: key, ...linkOf(link) }
+}
+
+const usedNames = (): Set<string> => new Set([...liveEntries().values(), ...deadEntries().values()].map(({ file }) => file))
+
+function * entryIn (name: string): Steps<LinkEntry | undefined> {
+  try {
+    return parseEntry(yield * readBytes(fileOf(name)))
+  } catch (error) {
+    if (isMissing(error)) return undefined
+    throw error
+  }
+}
+
+/** Makes one change on the entry files. An entry written over keeps its old content until the new one is whole. */
+function * put (hold: Hold, change: Change): Steps<void> {
+  const { name, path, target } = change
+  if (target === null) {
+    // Something that does not hold the token may have given the name to another path.
+    if ((yield * entryIn(name))?.path === path) yield * discard(fileOf(name))
+    return
+  }
+  const data = encodeEntry({ ...change, path, target } as LinkEntry)
+  if (!usedNames().has(name)) {
+    yield * writeBytes(fileOf(name), data)
+    return
+  }
+  const whole = fileOf(`t${newId()}`)
+  yield * writeBytes(whole, data)
+  yield * moveFile(whole, fileOf(name))
+}
+
+// ---- Beginning and ending a change ------------------------------------------------------------------------------------
+
+function * readAll (hold: Hold): Steps<void> {
+  const found: Array<readonly [string, LinkEntry]> = []
+  for (const name of yield * listFolder(LINK_DIR)) {
+    if (!isEntryName(name)) continue
+    const entry = parseEntry(yield * readBytes(fileOf(name)))
+    if (entry !== undefined) found.push([name, entry])
+  }
+  replaceAll(found, hold.state)
+}
+
+const begun = new WeakSet<Hold>()
+
+recoverWith(function * (hold) {
+  yield * readAll(hold)
+  const doing = hold.halfDone()
+  if (doing !== undefined) yield * putRight(hold, doing)
+})
+
+/** Brings the table to what the store is. */
+function * begin (hold: Hold): Steps<void> {
+  if (!begun.has(hold)) {
+    begun.add(hold)
+    if (!advance(hold.state)) yield * readAll(hold)
+  }
+  yield * clean(hold)
+}
+
+function told (hold: Hold, changes: readonly Change[]): void {
+  const { gen, seq, hard } = hold.state
+  announceStore({ kind: 'links', gen, seq, hard, at: hold.taken, names: changes.filter((change) => change.target !== null && bytesOf(change as Link) !== undefined).map(({ path }) => path) })
+}
+
+/** Writes what is about to be done, then runs `steps`; what they leave undone when one fails is put right before the failure goes on. */
+function * making<T> (hold: Hold, changes: readonly Change[], doing: Doing, steps: () => Steps<T>): Steps<T> {
+  const hard = changes.some((change) => change.target !== null && bytesOf(change as Link) !== undefined)
+  const first = hard && !hold.state.hard
+  yield * hold.plan(changes, hard, doing)
+  // A site's first hard link is announced before a byte moves: from here on its realms, and the Workers this one answers, ask before they trust their tables.
+  heardOf(hold.state)
+  if (first) told(hold, changes)
+  let value: T
+  try {
+    value = yield * steps()
+  } catch (error) {
+    try {
+      yield * putRight(hold, doing)
+    } catch {
+      // The store cannot be put right now: the token is left as a dead holder leaves it, for the next one to do it.
+      hold.abandon()
+    }
+    throw error
+  }
+  follows(hold.state, changes)
+  told(hold, changes)
+  yield * hold.forgetDoing()
+  return value
+}
+
+/** Finishes or undoes what `doing` says was half done, from what the files are, and has every realm read the entries again. */
+function * putRight (hold: Hold, doing: Doing): Steps<void> {
+  yield * readAll(hold)
+  if (doing.op === 'rename' && doing.from !== undefined && doing.to !== undefined && (yield * statOf(doing.from)) === undefined && (yield * statOf(doing.to)) !== undefined) {
+    for (const change of doing.changes ?? []) yield * put(hold, change)
+    yield * readAll(hold)
+  }
+  for (const id of doing.groups) yield * settle(hold, id, doing.op === 'link' ? doing.from : undefined)
+  for (const key of doing.keys) {
+    const entry = entryAt(key)
+    if (entry === undefined || bytesOf(entry) !== undefined) continue
+    const at = yield * statOf(key)
+    if (at === undefined || !isEmptyFile(at)) yield * put(hold, removal(key, entry))
+  }
+  yield * hold.restart()
+  yield * readAll(hold)
+  told(hold, [])
+}
+
+/** Puts the group `id` right: `source` is the name whose bytes were being moved to the hidden file, the one name that is made again when it is missing. */
+function * settle (hold: Hold, id: string, source: string | undefined): Steps<void> {
+  const data = dataKeyOf(id)
+  const hidden = yield * statOf(data)
+  const left: string[] = []
+  for (const key of namesOf(id)) {
+    const entry = entryAt(key) as Entry
+    const at = yield * statOf(key)
+    if (hidden !== undefined && at === undefined && key === source && (yield * makeFile(key))) left.push(key)
+    else if (hidden !== undefined && at !== undefined && isEmptyFile(at)) left.push(key)
+    else yield * put(hold, removal(key, entry))
+  }
+  if (hidden === undefined || left.length > 1) return
+  const [sole] = left
+  if (sole === undefined) {
+    yield * discard(data)
+    return
+  }
+  yield * moveFile(data, sole)
+  putBack.push([data, sole])
+  yield * put(hold, removal(sole, entryAt(sole) as Entry))
+}
+
+/** The bytes a dead holder's change left to be put back under the last name of their file: their times and modes follow. */
+const putBack: Array<readonly [string, string]> = []
+
+/**
+ * Hard links from before the store kept a state: whatever made them left them whole or half made, so each file with names is
+ * put right, and the site is one that has a hard link from here on.
+ */
+function adopting (): (hold: Hold) => Steps<Outcome> {
+  return function * (hold) {
+    yield * begin(hold)
+    if (hold.state.hard) return {}
+    const ids = new Set([...liveEntries().values()].flatMap((entry) => bytesOf(entry) ?? []))
+    for (const id of ids) {
+      const [only, ...others] = namesOf(id)
+      yield * settle(hold, id, others.length === 0 ? only : undefined)
+    }
+    yield * hold.restart()
+    yield * readAll(hold)
+    told(hold, [])
+    return {}
+  }
+}
+
+/** Removes the entries this realm found to lead nowhere, unless their file is a link's again. */
+function * clean (hold: Hold): Steps<void> {
+  if (deadEntries().size === 0) return
+  const dead: Array<[string, Entry]> = []
+  for (const [key, entry] of deadEntries()) {
+    const at = yield * statOf(key)
+    if (at === undefined || !isEmptyFile(at)) dead.push([key, entry])
+    else follows(hold.state, [{ name: entry.file, path: key, ...linkOf(entry) }])
+  }
+  if (dead.length === 0) return
+  const rest = yield * leaving(new Set(dead.map(([key]) => key)), dead)
+  const changes = [...dead.map(([key, entry]) => removal(key, entry)), ...rest.changes]
+  yield * making(hold, changes, { op: 'check', keys: dead.map(([key]) => key), groups: rest.groups }, function * () {
+    for (const [key, entry] of dead) yield * put(hold, removal(key, entry))
+    yield * rest.run(hold)
+  })
+}
+
+/** What removing names means for the names they shared bytes with. */
+interface Leaving {
+  readonly groups: readonly string[]
+  readonly changes: readonly Change[]
+  readonly moved: ReadonlyArray<readonly [string, string]>
+  readonly gone: readonly string[]
+  readonly run: (hold: Hold) => Steps<void>
+}
+
+/** With one name left the bytes go back under it, in one rename over its empty file; with none they go. `keep` are names that stay but move. */
+function * leaving (keys: ReadonlySet<string>, from: ReadonlyArray<readonly [string, Entry]>, keep: ReadonlySet<string> = new Set()): Steps<Leaving> {
+  const groups = [...new Set(from.flatMap(([, entry]) => bytesOf(entry) ?? []))]
+  const changes: Change[] = []
+  const moved: Array<readonly [string, string]> = []
+  const gone: string[] = []
+  for (const id of groups) {
+    const data = dataKeyOf(id)
+    const rest = namesOf(id).filter((key) => !keys.has(key))
+    const [sole] = rest
+    if (rest.length > 1 || (sole !== undefined && keep.has(sole))) continue
+    if (sole !== undefined) {
+      const at = yield * statOf(sole)
+      changes.push(removal(sole, entryAt(sole) as Entry))
+      if (at !== undefined && isEmptyFile(at)) {
+        moved.push([data, sole])
+        continue
+      }
+    }
+    gone.push(data)
+  }
+  return {
+    groups,
+    changes,
+    moved,
+    gone,
+    run: function * (hold) {
+      for (const [data, sole] of moved) yield * moveFile(data, sole)
+      for (const data of gone) yield * discard(data)
+      for (const change of changes) yield * put(hold, change)
+    }
+  }
+}
+
+// ---- The changes ------------------------------------------------------------------------------------------------------
+
+/** Node's checks of the place a new name goes to, after its source's: it must be free, in a folder that exists. */
+function * refusedAt (to: string): Steps<Outcome | undefined> {
+  if ((yield * statOf(to)) !== undefined) return { errno: 'EEXIST' }
+  bury(to)
+  const folder = dirname(to)
+  if (isRootPath(folder)) return undefined
+  const parent = yield * statOf(folder)
+  return parent === undefined ? { errno: 'ENOENT' } : parent.isDirectory ? undefined : { errno: 'ENOTDIR' }
+}
+
+/**
+ * A second name for the file at `from`. A file with one name has its bytes moved to a hidden file first: its entry is
+ * written (it leads nowhere while the file still holds its bytes), the file is renamed, an empty one is made in its place.
+ * A file that is open meanwhile stays the same file. A symbolic link gets a second name with the same target.
+ */
+export function linking (from: string, to: string): (hold: Hold) => Steps<Outcome> {
+  return function * (hold) {
+    yield * begin(hold)
+    const source = yield * statOf(from)
+    if (source === undefined) {
+      bury(from)
+      return { errno: 'ENOENT' }
+    }
+    const refused = yield * refusedAt(to)
+    if (refused !== undefined) return refused
+    if (source.isDirectory) return { errno: 'EPERM' }
+    if (!isEmptyFile(source)) bury(from)
+    const held = entryAt(from)
+    const group = held?.hard !== undefined ? held : held !== undefined ? { target: held.target, hard: newId(), soft: true } : groupOf(newId())
+    const used = usedNames()
+    const [first, second] = [held?.hard === undefined ? setting(from, group, used) : undefined, setting(to, group, used)]
+    const id = bytesOf(group)
+    const data = id === undefined || held !== undefined ? undefined : dataKeyOf(id)
+    const changes = first === undefined ? [second] : [first, second]
+    const taken = yield * making(hold, changes, { op: 'link', keys: [to], groups: id === undefined ? [] : [id], from }, function * () {
+      if (first !== undefined) yield * put(hold, first)
+      if (data !== undefined) {
+        yield * moveFile(from, data)
+        yield * makeFile(from)
+      }
+      yield * put(hold, second)
+      if (yield * makeFile(to)) return false
+      // Something that does not go through the store took the name since it was looked at.
+      const at = yield * statOf(to)
+      return at === undefined || !isEmptyFile(at)
+    })
+    if (!taken) return { done: true, ...(data === undefined ? {} : { moved: [[from, data]] }) }
+    bury(to)
+    yield * clean(hold)
+    return { errno: 'EEXIST' }
+  }
+}
+
+/** A symbolic link at `key`: its entry first, so an empty file another realm finds there has one. */
+export function symlinking (key: string, target: string): (hold: Hold) => Steps<Outcome> {
+  return function * (hold) {
+    yield * begin(hold)
+    const refused = yield * refusedAt(key)
+    if (refused !== undefined) return refused
+    const change = setting(key, { target }, usedNames())
+    const made = yield * making(hold, [change], { op: 'check', keys: [key], groups: [] }, function * () {
+      yield * put(hold, change)
+      return yield * makeFile(key)
+    })
+    if (made) return { done: true }
+    const at = yield * statOf(key)
+    if (at === undefined || !isEmptyFile(at)) bury(key)
+    yield * clean(hold)
+    return { errno: 'EEXIST' }
+  }
+}
+
+/** The removal of the one path `key`. */
+export function unlinking (key: string): (hold: Hold) => Steps<Outcome> {
+  return function * (hold) {
+    yield * begin(hold)
+    const entry = entryAt(key)
+    if (entry === undefined) {
+      yield * removeFile(key)
+      return { done: true }
+    }
+    const at = yield * statOf(key)
+    if (at === undefined || !isEmptyFile(at)) {
+      bury(key)
+      yield * clean(hold)
+      if (at === undefined) return { errno: 'ENOENT' }
+      yield * removeFile(key)
+      return { done: true }
+    }
+    const rest = yield * leaving(new Set([key]), [[key, entry]])
+    const gone = removal(key, entry)
+    yield * making(hold, [gone, ...rest.changes], { op: 'check', keys: [key], groups: rest.groups }, function * () {
+      yield * removeFile(key)
+      yield * put(hold, gone)
+      yield * rest.run(hold)
+    })
+    return { done: true, moved: rest.moved, gone: rest.gone }
+  }
+}
+
+/** A rename: the entries at and inside `from` go to `to`, and any at or inside `to` are gone. */
+export function renaming (from: string, to: string): (hold: Hold) => Steps<Outcome> {
+  return function * (hold) {
+    yield * begin(hold)
+    const [here, there] = [entryAt(from), entryAt(to)]
+    // Two names of one file: Node does nothing.
+    if (from !== to && here?.hard !== undefined && here.hard === there?.hard) return { done: true, same: true }
+    const moving = from === to ? [] : [...liveEntries()].filter(([key]) => under(key, from))
+    const losing = from === to ? [] : [...liveEntries()].filter(([key]) => under(key, to) && !under(key, from))
+    if (moving.length + losing.length === 0) {
+      yield * moveFile(from, to)
+      return { done: true }
+    }
+    if ((yield * statOf(from)) === undefined) {
+      bury(from)
+      return { errno: 'ENOENT' }
+    }
+    const used = usedNames()
+    const made = moving.map(([key, entry]) => setting(`${to}${key.slice(from.length)}`, entry, used))
+    const kept = new Set(made.map(({ path }) => path))
+    const dropped = [...moving, ...losing].filter(([key]) => !kept.has(key)).map(([key, entry]) => removal(key, entry))
+    const rest = yield * leaving(new Set(losing.map(([key]) => key)), losing, new Set(moving.map(([key]) => key)))
+    const own = [...made, ...dropped]
+    const changes = [...own, ...rest.changes]
+    yield * making(hold, changes, { op: 'rename', keys: [], groups: rest.groups, from, to, changes: own }, function * () {
+      yield * moveFile(from, to)
+      for (const change of own) yield * put(hold, change)
+      yield * rest.run(hold)
+    })
+    return { done: true, moved: rest.moved, gone: rest.gone }
+  }
+}
+
+/**
+ * The removal of `key` and everything in it. With a name in it the folder is moved out of the way whole, so a holder that
+ * dies leaves either the folder with its names or neither; the caller deletes what was moved.
+ */
+export function clearing (key: string): (hold: Hold) => Steps<Outcome> {
+  return function * (hold) {
+    yield * begin(hold)
+    const inside = [...liveEntries()].filter(([name]) => under(name, key))
+    if (inside.length === 0 || (yield * statOf(key)) === undefined) return {}
+    const keys = inside.map(([name]) => name)
+    const rest = yield * leaving(new Set(keys), inside)
+    const own = inside.map(([name, entry]) => removal(name, entry))
+    const trash = fileOf(`t${newId()}`)
+    const away = yield * making(hold, [...own, ...rest.changes], { op: 'check', keys, groups: rest.groups }, function * () {
+      let there = true
+      try {
+        yield * moveFile(key, trash)
+      } catch {
+        // Windows moves no folder with a file open in it.
+        yield * removeFile(key, true)
+        there = false
+      }
+      for (const change of own) yield * put(hold, change)
+      yield * rest.run(hold)
+      return there
+    })
+    return { done: true, gone: rest.gone, moved: rest.moved, ...(away ? { trash } : {}) }
+  }
+}
+
+// ---- What was done by path before a realm knew of a link ----------------------------------------------------------------
+
+/** What this realm last did to a path as a plain file, when it last wrote it whole, and where it moved it. */
+interface Plain {
+  readonly did: 'removed' | 'moved' | 'wrote' | 'appended'
+  readonly wroteAt?: number
+  readonly to?: string | undefined
+}
+
+/**
+ * What this realm did by path on a site it knows no hard link of: kept in memory alone, so it costs the site nothing. When
+ * another realm says it had linked such a path before this one did it, `mending` puts it right.
+ */
+const plain = new Map<string, Plain>()
+const PLAIN_LIMIT = 512
+
+/** Remembers what this realm did by path; true when it learned with the answer that names share bytes, and has to put it right now. */
+export function didPlainly (key: string, did: Plain['did'], to?: string): boolean {
+  if (isShared()) return true
+  const wroteAt = did === 'wrote' ? Date.now() : did === 'appended' ? plain.get(key)?.wroteAt : undefined
+  plain.delete(key)
+  plain.set(key, { did, to, ...(wroteAt === undefined ? {} : { wroteAt }) })
+  if (plain.size > PLAIN_LIMIT) plain.delete(plain.keys().next().value as string)
+  return false
+}
+
+/** The bytes a plain write left in a name's own file go to the hidden one, and the name's file is empty again. */
+function * absorb (hold: Hold, key: string, id: string, appended: boolean): Steps<void> {
+  const data = dataKeyOf(id)
+  const written = yield * readBytes(key)
+  const before = appended ? yield * readBytes(data) : NOTHING
+  const whole = new Uint8Array(before.length + written.length)
+  whole.set(before)
+  whole.set(written, before.length)
+  yield * writeBytes(data, whole)
+  yield * writeBytes(key, NOTHING)
+}
+
+/**
+ * Puts right what this realm did to `key`, or to the folder `key` with names in it, by path after another one had made the
+ * names, `linkedAt` by the clock they share.
+ */
+function mending (key: string, { did, to, wroteAt }: Plain, linkedAt: number): (hold: Hold) => Steps<Outcome> {
+  return function * (hold) {
+    yield * begin(hold)
+    for (const [name, entry] of [...liveEntries()].filter(([name]) => under(name, key))) {
+      const id = bytesOf(entry)
+      if (id === undefined) continue
+      const at = yield * statOf(name)
+      if (at !== undefined) {
+        if (!at.isFile || at.size === 0) continue
+        // Bytes this realm wrote before the name was made went to the hidden file with it: what is here is another's to put right.
+        if (did === 'appended') yield * absorb(hold, name, id, wroteAt === undefined || wroteAt <= linkedAt)
+        else if (did === 'wrote' && (wroteAt === undefined || wroteAt >= linkedAt)) yield * absorb(hold, name, id, false)
+        continue
+      }
+      const target = did === 'moved' && to !== undefined ? `${to}${name.slice(key.length)}` : undefined
+      const moved = target === undefined ? undefined : yield * statOf(target)
+      if (target === undefined || moved === undefined || !isEmptyFile(moved) || entryAt(target) !== undefined) {
+        bury(name)
+        continue
+      }
+      const changes = [setting(target, entry, usedNames()), removal(name, entry)]
+      yield * making(hold, changes, { op: 'check', keys: [], groups: [id] }, function * () {
+        for (const change of changes) yield * put(hold, change)
+      })
+    }
+    yield * clean(hold)
+    return {}
+  }
+}
+
+/**
+ * A whole-file write this realm made to a path that was a name of the group `id` without its knowing: the bytes went to the
+ * name's own file, wherever that is by now. They go to the hidden one, and the names' files are empty again. Not `done`
+ * when the group is no more: the call is made again.
+ */
+export function absorbing (id: string, bytes: Uint8Array): (hold: Hold) => Steps<Outcome> {
+  return function * (hold) {
+    yield * begin(hold)
+    const names = namesOf(id)
+    if (names.length === 0) return {}
+    yield * writeBytes(dataKeyOf(id), bytes)
+    for (const key of names) {
+      const at = yield * statOf(key)
+      if (at?.isFile === true && at.size > 0) yield * writeBytes(key, NOTHING)
+    }
+    return { done: true }
+  }
+}
+
+/**
+ * A whole write to `key`, a path as its caller resolved it: into the hidden file when it is one or is a name of it now. No link
+ * is made of the file, and no name of it goes, between the look and the write. Not `done` when the path leads elsewhere by now.
+ */
+export function writing (key: string, bytes: Uint8Array): (hold: Hold) => Steps<Outcome> {
+  return function * (hold) {
+    yield * begin(hold)
+    const group = dataIdOf(key)
+    if (group !== undefined && namesOf(group).length === 0) return {}
+    const entry = entryAt(key)
+    const at = entry === undefined ? undefined : yield * statOf(key)
+    const id = at !== undefined && isEmptyFile(at) ? bytesOf(entry) : undefined
+    if (at !== undefined && isEmptyFile(at) && id === undefined) return {}
+    if (entry !== undefined && id === undefined) {
+      bury(key)
+      yield * clean(hold)
+    }
+    yield * writeBytes(id === undefined ? key : dataKeyOf(id), bytes)
+    return { done: true }
+  }
+}
+
+onStore((notice) => {
+  if (notice.kind !== 'links' || plain.size === 0) return
+  for (const name of notice.names) {
+    for (let key = name; ; key = dirname(key)) {
+      const what = plain.get(key)
+      if (what !== undefined) {
+        plain.delete(key)
+        change(['mending', key, what, notice.at]).catch(() => {})
+        break
+      }
+      if (dirname(key) === key || dirname(key) === '.') break
+    }
+  }
+})
+
+// ---- Running a change ---------------------------------------------------------------------------------------------------
+
+/** Moves and drops the times and modes kept of what the change moved and removed. */
+function followRecords ({ moved = [], gone = [] }: Outcome): boolean {
+  for (const [from, to] of moved) moveTimes(from, to)
+  for (const data of gone) setRecord(data, null)
+  return moved.length + gone.length > 0
+}
+
+/** What this realm put back for a dead holder joins what its own change moved. */
+const withPutBack = (outcome: Outcome): Outcome => putBack.length === 0 ? outcome : { ...outcome, moved: [...outcome.moved ?? [], ...putBack.splice(0)] }
+
+const BODIES = { adopting, linking, symlinking, unlinking, renaming, clearing, writing, absorbing, mending }
+
+/** A change by its name and arguments, so that the realm which serves a Worker can be asked for it. */
+export type Order = { [K in keyof typeof BODIES]: readonly [K, ...Parameters<(typeof BODIES)[K]>] }[keyof typeof BODIES]
+
+const bodyOf = ([name, ...args]: Order): (hold: Hold) => Steps<Outcome> => (BODIES[name] as (...rest: unknown[]) => (hold: Hold) => Steps<Outcome>)(...args)
+
+/** Has the Workers this realm serves ask it for their changes. */
+;(globalThis as { [STORE_CHANGE]?: (order: Order | readonly ['looking']) => Promise<Answer> })[STORE_CHANGE] = async (order) => {
+  const further = await changingThere(order)
+  if (further !== undefined) {
+    if (!arrived(further.state)) await refresh()
+    return further
+  }
+  let state: State | undefined
+  const body = order[0] === 'looking' ? looking() : bodyOf(order)
+  const outcome = await changing<unknown>(function * (hold) {
+    const came = yield * (body as (hold: Hold) => Steps<unknown>)(hold)
+    state = hold.state
+    return order[0] === 'looking' ? came : withPutBack(came as Outcome)
+  })
+  return { outcome, state: state as State }
+}
+
+adoptWith({ ask: async () => { await change(['adopting']) }, block: () => { changeSync('fs', ['adopting']) } })
+
+export async function change (order: Order): Promise<Outcome> {
+  const there = await changingThere(order)
+  if (there !== undefined && !arrived(there.state)) await refresh()
+  const outcome = there === undefined ? withPutBack(await changing(bodyOf(order))) : there.outcome as Outcome
+  if ((outcome.moved?.length ?? 0) > 0) await loadRecords()
+  if (followRecords(outcome)) await flushRecords().catch(() => {})
+  return outcome
+}
+
+/** `change`, blocking. */
+export function changeSync (api: string, order: Order): Outcome {
+  const there = changingThereSync(order)
+  if (there !== undefined && !arrived(there.state)) refreshSync()
+  const outcome = there === undefined ? withPutBack(changingSync(api, bodyOf(order))) : there.outcome as Outcome
+  if (followRecords(outcome)) {
+    try { flushRecordsSync(api) } catch { /* kept for the next write */ }
+  }
+  return outcome
+}
