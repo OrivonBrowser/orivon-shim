@@ -413,12 +413,9 @@ describe('what the page refuses by name', () => {
     expect(refusal(() => shim.createPublicKey(pem(publicKey)))).toEqual({ name: 'OrivonShimError', api: 'crypto.createPublicKey' })
   })
 
-  it('a CryptoKey, in createPublicKey and in KeyObject.from, and toCryptoKey', async () => {
+  it('a CryptoKey of the page\'s own crypto.subtle, whose material it does not keep', async () => {
     const cryptoKey = await globalThis.crypto.subtle.generateKey({ name: 'HMAC', hash: 'SHA-256' }, true, ['sign']) as CryptoKey
-    expect(refusal(() => shim.createPublicKey(cryptoKey as never))).toEqual({ name: 'OrivonShimError', api: 'crypto.createPublicKey' })
-    expect(refusal(() => shim.KeyObject.from(cryptoKey as never))).toEqual({ name: 'OrivonShimError', api: 'crypto.KeyObject.from' })
-    expect(refusal(() => shim.createSecretKey(Buffer.from('a')).toCryptoKey('HMAC' as never, true, ['sign']))).toEqual({ name: 'OrivonShimError', api: 'crypto.KeyObject#toCryptoKey' })
-    expect(refusal(() => shim.createPublicKey(pems.rsaPub).toCryptoKey({ name: 'RSA-OAEP', hash: 'SHA-256' } as never, true, ['encrypt']))).toEqual({ name: 'OrivonShimError', api: 'crypto.KeyObject#toCryptoKey' })
+    expect(() => shim.KeyObject.from(cryptoKey as never)).toThrow(/made by crypto\.webcrypto\.subtle/)
   })
 
   it('a protected private key written under a cipher the page has no code for', () => {

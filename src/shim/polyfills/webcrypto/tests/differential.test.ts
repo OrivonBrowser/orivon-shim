@@ -1,8 +1,8 @@
 // `crypto.subtle` of the shim beside Node's: the same calls on both, the same answer or the same error.
 
-import { createSecretKey as nodeCreateSecretKey, KeyObject as NodeKeyObject, webcrypto as node } from 'node:crypto'
+import { createPrivateKey as nodeCreatePrivateKey, createPublicKey as nodeCreatePublicKey, createSecretKey as nodeCreateSecretKey, KeyObject as NodeKeyObject, webcrypto as node } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { createPublicKey, createSecretKey, KeyObject } from '../../crypto-key-object.js'
+import { createPrivateKey, createPublicKey, createSecretKey, KeyObject } from '../../crypto-key-object.js'
 import { types } from '../../util.js'
 import { subtle } from '../index.js'
 
@@ -397,4 +397,20 @@ it('words a wrong usage of toCryptoKey on an RSA key as Node does', async () => 
   }
   const input = { key: spki, format: 'der' as const, type: 'spki' as const }
   expect(said(createPublicKey(input) as Subtle)).toBe(said(NodeKeyObject.from(pair.publicKey) as Subtle))
+})
+
+it('takes a CryptoKey in createPublicKey and createPrivateKey as Node does', async () => {
+  const made = async (api: Subtle, create: (key: never) => unknown, half: 'publicKey' | 'privateKey'): Promise<string> => {
+    const pair = await api.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])
+    try {
+      const object = create(pair[half] as never) as { type: string, asymmetricKeyType: string }
+      return `${object.type} ${object.asymmetricKeyType}`
+    } catch (error) {
+      return `${(error as { code?: string }).code}`
+    }
+  }
+  for (const half of ['publicKey', 'privateKey'] as const) {
+    expect(await made(shim, createPublicKey, half)).toBe(await made(real, nodeCreatePublicKey, half))
+    expect(await made(shim, createPrivateKey, half)).toBe(await made(real, nodeCreatePrivateKey, half))
+  }
 })
