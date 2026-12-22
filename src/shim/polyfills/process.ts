@@ -9,7 +9,11 @@ import { pinNames } from '../pin-names.js'
 
 type Call = (...args: unknown[]) => unknown
 const current = (): Record<string, Call> => globalThis.process as unknown as Record<string, Call>
-const forward = (name: string): Call => (...args) => current()[name]!(...args)
+/** A forwarder named as the member it forwards to: a bundle renames the binding an anonymous function takes its name from. */
+function forward (name: string): Call {
+  const call: Call = (...args) => current()[name]!(...args)
+  return pinNames({ call }, { call: name }).call
+}
 
 const proc = globalThis.process
 
@@ -90,47 +94,5 @@ export const listenerCount = forward('listenerCount')
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/process.js'
 
-// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
-export default pinNames(proc, {
-  _debugEnd: '_debugEnd',
-  _debugProcess: '_debugProcess',
-  _getActiveHandles: '_getActiveHandles',
-  _getActiveRequests: '_getActiveRequests',
-  _kill: '_kill',
-  _linkedBinding: '_linkedBinding',
-  _rawDebug: '_rawDebug',
-  _tickCallback: 'runNextTicks',
-  abort: 'abort',
-  availableMemory: 'availableMemory',
-  binding: 'binding',
-  chdir: 'chdir',
-  constrainedMemory: 'constrainedMemory',
-  cpuUsage: 'cpuUsage',
-  cwd: 'wrappedCwd',
-  emitWarning: 'emitWarning',
-  exit: 'exit',
-  getActiveResourcesInfo: 'getActiveResourcesInfo',
-  getBuiltinModule: 'getBuiltinModule',
-  getegid: 'getegid',
-  geteuid: 'geteuid',
-  getgid: 'getgid',
-  getgroups: 'getgroups',
-  getuid: 'getuid',
-  hasUncaughtExceptionCaptureCallback: 'hasUncaughtExceptionCaptureCallback',
-  hrtime: 'hrtime',
-  initgroups: 'initgroups',
-  kill: 'kill',
-  loadEnvFile: 'loadEnvFile',
-  memoryUsage: 'memoryUsage',
-  nextTick: 'nextTick',
-  reallyExit: 'reallyExit',
-  ref: 'ref',
-  resourceUsage: 'resourceUsage',
-  setSourceMapsEnabled: 'setSourceMapsEnabled',
-  setUncaughtExceptionCaptureCallback: 'setUncaughtExceptionCaptureCallback',
-  setgroups: 'setgroups',
-  threadCpuUsage: 'threadCpuUsage',
-  umask: 'wrappedUmask',
-  unref: 'unref',
-  uptime: 'uptime'
-})
+// Node builds `chdir` as an anonymous or a `wrappedChdir` function depending on how the process starts, so it takes the name of its key.
+export default pinNames(proc, { chdir: 'chdir' })
