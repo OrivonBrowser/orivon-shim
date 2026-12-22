@@ -142,6 +142,8 @@ export interface Thread extends Waitable {
   readonly worker: GuestWorker
   readonly entry: Entry
   ended: boolean
+  /** Set while a child that has no thread of its own runs on this one (vfork): the calls it makes are that child's. */
+  borrowed?: Process | undefined
   /** Ends the call the thread waits in, if it waits in one, with INTR; true when there was one. */
   interrupt (): boolean
 }
@@ -221,6 +223,8 @@ export interface NewProcess {
   /** Given by `fork`: a copy of the parent's memory, and where the child goes on. A new memory and `main` otherwise. */
   readonly memory?: WebAssembly.Memory
   readonly entry?: Entry
+  /** A child that has no thread of its own until it starts a program (vfork): another thread answers for it meanwhile. */
+  readonly threadless?: boolean
 }
 
 export interface Kernel {

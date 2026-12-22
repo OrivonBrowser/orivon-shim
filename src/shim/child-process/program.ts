@@ -8,6 +8,7 @@
 
 import { isJcoOutput, transpileCommand, unmarkedAsyncImports } from '../wasi-p2/run.js'
 import type { SpawnProgram } from '../worker/protocol.js'
+import { threadedProgram } from './program-threaded.js'
 
 const WASM_MAGIC = [0x00, 0x61, 0x73, 0x6d]
 /** The version field after the magic: 1 for a core module, layer 1 version 0xd for a component. */
@@ -22,6 +23,7 @@ const NATIVE_MAGICS: ReadonlyArray<readonly number[]> = [
 ]
 
 const compiled = new Map<string, Promise<WebAssembly.Module>>()
+const threaded = new Map<string, SpawnProgram>()
 /** A component's jco output by its URL, or undefined where there is none. */
 const components = new Map<string, Promise<SpawnProgram | undefined>>()
 
@@ -109,6 +111,8 @@ export async function loadProgram (command: string, args: readonly string[], ori
   if (urls.length === 0) throw spawnError('EACCES', command, args, 'a program must come from the app\'s own origin')
   const component = await loadComponent(componentGlueUrl(urls[0] as string), command, args)
   if (component !== undefined) return component
+  const known = urls.map((url) => threaded.get(url)).find((entry) => entry !== undefined)
+  if (known !== undefined) return known
   const cached = urls.map((url) => compiled.get(url)).find((entry) => entry !== undefined)
   if (cached !== undefined) return { kind: 'core', module: await cached }
   const fetched = await fetchProgram(urls, command, args)
@@ -121,7 +125,12 @@ export async function loadProgram (command: string, args: readonly string[], ori
   compiled.set(url, module)
   module.catch(() => compiled.delete(url))
   try {
-    return { kind: 'core', module: await module }
+    const ready = await module
+    const program = threadedProgram(url, ready, bytes)
+    if (program === undefined) return { kind: 'core', module: ready }
+    threaded.set(url, program)
+    compiled.delete(url)
+    return program
   } catch (error) {
     throw spawnError('ENOEXEC', command, args, `not a valid WebAssembly program: ${String(error)}`)
   }
