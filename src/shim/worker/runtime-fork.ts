@@ -8,6 +8,7 @@
 import { Buffer } from 'buffer'
 import { Readable } from 'stream'
 import { installSignals } from '../child-signals.js'
+import { useMaker } from './child-threads.js'
 import { installGlobals } from '../globals.js'
 import { Console } from '../polyfills/console-class.js'
 import { createRequire } from '../polyfills/module.js'
@@ -187,6 +188,7 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
   const { proc: baseProc, liveness, crash } = setupChildProcess(scope, parent, start)
   routeConsole(scope.console, baseProc)
   const proc = baseProc as ForkProcess
+  if (start.threadMaker !== undefined) useMaker(start.threadMaker)
   ;(scope as unknown as Record<symbol, Liveness>)[FORK_LIVENESS_SYMBOL] = liveness
   proc.connected = true
   proc._handleQueue = null

@@ -15,6 +15,7 @@
 // end with it.
 
 import { Buffer } from 'buffer'
+import { useMaker } from './child-threads.js'
 import type { ParentChannel } from './parent.js'
 import type { ThreadStart } from './protocol.js'
 import { type ForkScope, setupChildProcess } from './runtime-fork.js'
@@ -57,6 +58,7 @@ export type LoadThreadBuiltins = () => Promise<Readonly<Record<string, unknown>>
 
 export async function runThread (start: ThreadStart, parent: ParentChannel, scope: ForkScope, load: (url: string) => Promise<unknown>, loadBuiltins?: LoadThreadBuiltins): Promise<void> {
   const hub = installLinkHub(scope, start.control, start)
+  if (start.maker !== undefined) useMaker(start.maker)
   // The threads this one started end with it, whichever way it ends, as Node's do.
   const ending: ParentChannel = {
     post: (message, transfer) => {

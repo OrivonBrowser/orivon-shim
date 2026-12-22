@@ -11,7 +11,7 @@ import { abortError, codedError } from '../node-errors.js'
 import { getOrivon } from '../orivon-global.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { createChildWorker } from '../worker/launch.js'
-import type { HostedWorker } from '../worker/hosted-workers.js'
+import { childThreads, type HostedWorker } from '../worker/hosted-workers.js'
 import { serveOrivon } from '../worker/orivon-server.js'
 import { createPageMail, pageWaits, type PageMail } from '../worker/page-wait.js'
 import type { ToWorker } from '../worker/protocol.js'
@@ -194,17 +194,22 @@ export async function launchChild (
   else child.input.useMessages()
   if (stdinPipe !== undefined) base = { ...base, stdinPipe } as typeof base
 
+  const threads = (base as { type?: string }).type === 'fork' ? childThreads() : undefined
   try {
-    worker.postMessage({ ...base, orivon: channel.port2, ...(mail === undefined ? {} : { orivonMail: mail }) } as ToWorker, [channel.port2, ...extraTransfer])
+    worker.postMessage(
+      { ...base, orivon: channel.port2, ...(mail === undefined ? {} : { orivonMail: mail }), ...(threads === undefined ? {} : { threadMaker: threads.port }) } as ToWorker,
+      [channel.port2, ...(threads === undefined ? [] : [threads.port]), ...extraTransfer]
+    )
   } catch (error) {
     // Neither leaked: nothing else will ever terminate this Worker or dispose this server once
     // `child.fail()` has already reported the start as never having happened.
     worker.terminate()
     void server.dispose()
+    threads?.end()
     child.fail(error as Error)
     return
   }
-  child.attach(worker, server)
+  child.attach(worker, threads === undefined ? server : { dispose: async () => { threads.end(); await server.dispose() } })
 }
 
 /**

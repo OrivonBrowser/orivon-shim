@@ -40,6 +40,8 @@ export interface ForkStart {
   /** The shared-memory pipe descriptor 0 reads (stdin-pipe.ts), in a cross-origin isolated app; without one, input comes as messages. */
   readonly stdinPipe?: SharedArrayBuffer
   readonly orivon: MessagePort
+  /** The child's maker port (child-threads.ts). */
+  readonly threadMaker?: MessagePort
 }
 
 /** The four limits Node reports a running thread under (`worker_threads.resourceLimits`). */
@@ -77,6 +79,8 @@ export interface ThreadStart {
   readonly control?: MessagePort
   /** The root makes the threads this thread starts, so one it blocks on after starting does run (hosted-workers.ts). */
   readonly hostsThreads?: boolean
+  /** The thread's own maker port, set by the realm that makes its Web Worker (hosted-workers.ts). */
+  readonly maker?: MessagePort
   /** The ids this thread may give the threads it starts, where the site is not cross-origin isolated. */
   readonly idBlock?: ThreadIdBlock
   /** The counter every thread of the process takes ids from, where the site is cross-origin isolated. */
