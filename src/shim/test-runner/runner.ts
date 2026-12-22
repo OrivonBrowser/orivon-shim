@@ -28,6 +28,7 @@ export interface FileThread {
   on: (event: string, listener: (value: any) => void) => unknown
   terminate: () => unknown
   stdout?: { on: (event: string, listener: (chunk: unknown) => void) => unknown } | null
+  stderr?: { on: (event: string, listener: (chunk: unknown) => void) => unknown } | null
 }
 
 export type StartFileThread = (run: FileRun) => Promise<FileThread>
@@ -38,7 +39,7 @@ require('node:test')[Symbol.for('orivon.test.file')](workerData, parentPort)`
 const startThread: StartFileThread = async (run) => {
   const { default: threads } = await import('../polyfills/worker-threads.js')
   const Worker = (threads as unknown as { Worker: new (script: string, options: object) => FileThread }).Worker
-  return new Worker(THREAD_SCRIPT, { eval: true, workerData: run, env: { ...globalThis.process.env }, stdout: true })
+  return new Worker(THREAD_SCRIPT, { eval: true, workerData: run, env: { ...globalThis.process.env }, stdout: true, stderr: true })
 }
 
 function requireArray (value: unknown, name: string): asserts value is unknown[] {
@@ -115,6 +116,7 @@ async function runTestFile (harness: Harness, file: string, options: Record<stri
           }
         })
         thread.stdout?.on('data', (chunk) => { subtest.addToReport({ type: 'test:stdout', data: { __proto__: null, file, message: String(chunk) } }) })
+        thread.stderr?.on('data', (chunk) => { subtest.addToReport({ type: 'test:stderr', data: { __proto__: null, file, message: String(chunk) } }) })
         thread.on('error', (error) => { failure = error })
         // A thread that ends before it says so (`process.exit`, a crash) ends the file with its code.
         thread.on('exit', (value) => {

@@ -26,6 +26,10 @@ export interface FilePort {
   on: (event: string, listener: () => void) => unknown
 }
 
+function importsOf (execArgv: readonly string[]): string[] {
+  return execArgv.flatMap((one, i) => one === '--import' ? execArgv.slice(i + 1, i + 2) : one.startsWith('--import=') ? [one.slice(9)] : [])
+}
+
 export async function runTestFileInThread (run: FileRun, port: FilePort): Promise<void> {
   port.on('message', () => {})
   const host = globalThis.process as unknown as { env: Record<string, string>, argv: string[], execArgv: string[] }
@@ -40,7 +44,7 @@ export async function runTestFileInThread (run: FileRun, port: FilePort): Promis
     commandLine: true,
     reporters: [{ reporter, destination: { write: () => true } }],
     entryFile: run.file,
-    only: run.only,
+    ...(run.only ? { only: true } : {}),
     ...(run.testNamePatterns === null ? {} : { testNamePatterns: run.testNamePatterns }),
     ...(run.testSkipPatterns === null ? {} : { testSkipPatterns: run.testSkipPatterns }),
     ...(run.timeout === undefined ? {} : { timeout: run.timeout }),
@@ -49,6 +53,8 @@ export async function runTestFileInThread (run: FileRun, port: FilePort): Promis
   }
   setDefaultOptions(options)
   try {
+    // `--import` preloads, in order, before the file; the other flags that change a test are read from `execArgv`.
+    for (const specifier of importsOf(run.execArgv)) await importFrom(specifier, run.cwd)
     await importFrom(pathToFileURL(run.file).href, run.cwd)
   } catch (error) {
     port.postMessage({ type: 'stderr', message: `${(error as Error)?.stack ?? String(error)}\n` })
