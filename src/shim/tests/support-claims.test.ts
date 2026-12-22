@@ -564,8 +564,8 @@ describe('where a member works but not as Node does', () => {
     expect(seen).toEqual([3])
   })
 
-  it('worker_threads.BroadcastChannel is the platform\'s, so it has no ref or unref where Node\'s has both, and its row says so', async () => {
-    // A page's own channel, which has neither method. The shim's is made over whatever the platform has, so it adds none.
+  it('worker_threads.BroadcastChannel is the platform\'s with ref and unref added, over a platform channel that has neither', async () => {
+    // A page's own channel, which has neither method. The shim's adds Node's.
     class PageBroadcastChannel extends EventTarget {
       constructor (readonly name: string) { super() }
       postMessage (): void {}
@@ -576,7 +576,7 @@ describe('where a member works but not as Node does', () => {
     try {
       const shim = await import('../polyfills/worker-threads.js')
       const channel = new shim.BroadcastChannel('claims') as unknown as { ref?: unknown, unref?: unknown }
-      expect([typeof channel.ref, typeof channel.unref]).toEqual(['undefined', 'undefined'])
+      expect([typeof channel.ref, typeof channel.unref]).toEqual(['function', 'function'])
       // Whatever the platform's channel reaches, this one reaches: it is a subclass, so it is no narrower than the platform's.
       expect(Object.getPrototypeOf(shim.BroadcastChannel)).toBe(PageBroadcastChannel)
     } finally {
@@ -586,7 +586,7 @@ describe('where a member works but not as Node does', () => {
     const node = new NodeBroadcastChannel('claims')
     expect([typeof node.ref, typeof node.unref]).toEqual(['function', 'function'])
     node.close()
-    // The row files it where the difference is: `different`, the origin-wide reach and the missing methods said.
+    // The row files it where the difference is: `different`, the origin-wide reach said, with ref() and unref().
     const table = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'support.json'), 'utf8')) as { modules: Array<{ name: string, rows: Array<{ level: string, members: string[], note: string, report: string }> }> }
     const row = table.modules.find((module) => module.name === 'worker_threads')?.rows.find((each) => each.members.includes('BroadcastChannel'))
     expect(row).toMatchObject({ level: 'different', members: ['BroadcastChannel'] })

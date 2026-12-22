@@ -16,3 +16,19 @@ export function isKeyObject (value: unknown): boolean {
 }
 // Node's name for it, which a bundle would rename where `crypto`'s own `isKeyObject` is in it too.
 Object.defineProperty(isKeyObject, 'name', { value: 'isKeyObject', configurable: true })
+
+const REVIVE_KEY = Symbol.for('orivon.crypto.revive-key')
+
+/** Makes the `KeyObject` over the bytes a key crossed a channel as (`../worker/key-transfer.ts`). */
+export type KeyReviver = (type: 'secret' | 'public' | 'private', bytes: Uint8Array) => object
+
+type Holder = Record<symbol, KeyReviver | undefined>
+
+/** `crypto`'s key objects say how one is made; the copy loaded last is the one a key arriving in this realm comes from. */
+export function registerKeyReviver (revive: KeyReviver): void {
+  ;(globalThis as unknown as Holder)[REVIVE_KEY] = revive
+}
+
+export function keyReviver (): KeyReviver | undefined {
+  return (globalThis as unknown as Holder)[REVIVE_KEY]
+}
