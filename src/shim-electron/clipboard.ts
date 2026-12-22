@@ -169,7 +169,7 @@ export function createClipboard (deps: ClipboardDeps): ElectronClipboard {
   const known = named(facade(deps, mirror, system.write))
   const other = named(facade(deps, selectionMirror(deps.document), async () => {}))
   if (deps.electron < ASYNC_FROM) takeType(known, other)
-  const selection = refusingProxy(other, (member) => notConsidered(`clipboard.selection.${member}`))
+  const selection = refusingProxy(other, (member) => notConsidered(`clipboard.selection.${member}`), REFUSED_MEMBERS['clipboard.selection'] ?? [])
   Object.defineProperty(known, 'selection', { value: selection, enumerable: true })
   return refusingProxy(known, (member) => notConsidered(`clipboard.${member}`), REFUSED_MEMBERS.clipboard ?? [])
 }

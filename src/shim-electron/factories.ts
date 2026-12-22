@@ -110,7 +110,7 @@ function readAppFile (global: RealmGlobal, path: string): Uint8Array | undefined
 const nativeImageModule: ModuleFactory = ({ global, app }) => {
   const images = imagesOf(global)
   Object.assign(app.app, { getFileIcon: createGetFileIcon(images) })
-  return { nativeImage: refusingProxy(images, (member) => notConsidered(`nativeImage.${member}`)) }
+  return { nativeImage: refusingProxy(images, (member) => notConsidered(`nativeImage.${member}`), REFUSED_MEMBERS.nativeImage ?? []) }
 }
 
 /** The version of the Electron the app was built for, which the boot or the identity script states; the newest where neither did. */
@@ -450,7 +450,7 @@ function contentsOf (windows: Parameters<ModuleFactory>[0]['windows']): unknown[
 /** `electron.webFrameMain`: the frames of those pages (`web-frame-main.ts`). */
 const webFrameMainModule: ModuleFactory = ({ windows }) => ({
   webFrameMain: refusingProxy(createWebFrameMain(() => contentsOf(windows).map((contents) => (contents as { mainFrame: WebFrameMain }).mainFrame)),
-    (member) => notConsidered(`webFrameMain.${member}`))
+    (member) => notConsidered(`webFrameMain.${member}`), REFUSED_MEMBERS.webFrameMain ?? [])
 })
 
 /**
