@@ -19,7 +19,7 @@ import { splitCommand } from './command-line.js'
 import { DEFAULT_MAX_BUFFER } from './exec.js'
 import { checkUser, environmentOf, validateCommand, type SpawnOptions } from './spawn.js'
 import { readStdio, writeTo, type Redirect, type Stdio } from './stdio.js'
-import { readFileSync, writeSync } from '../fs/fs.js'
+import { readSync, writeSync } from '../fs/fs.js'
 import { _forkChild } from './fork-child.js'
 import type { SpawnSyncRequest, SpawnSyncWireError, SpawnSyncWireResult } from './spawn-sync.js'
 import { ChildProcess } from './child.js'
@@ -105,6 +105,14 @@ function inputBytes (input: SpawnSyncOptions['input']): Uint8Array | undefined {
   return typeof input === 'string' ? new Uint8Array(Buffer.from(input, 'utf8')) : new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
 }
 
+/** What is left of the file a descriptor names, as a child reading it gets. */
+function readDescriptor (fd: number): Uint8Array {
+  const chunks: Buffer[] = []
+  const chunk = Buffer.alloc(65536)
+  for (let read = readSync(fd, chunk, 0, chunk.length, null); read > 0; read = readSync(fd, chunk, 0, chunk.length, null)) chunks.push(Buffer.from(chunk.subarray(0, read)))
+  return new Uint8Array(Buffer.concat(chunks))
+}
+
 function spawnSyncCore (
   api: string, asyncApi: string, command: string, args: readonly string[], options: SpawnSyncOptions, forwardStderr: boolean
 ): SpawnSyncReturns {
@@ -113,7 +121,7 @@ function spawnSyncCore (
   const stdio = syncStdio(options.stdio)
   const request = spawnSyncRequest(api, asyncApi)
   const from = stdio.redirects[0]
-  const input = inputBytes(options.input) ?? (from?.kind === 'fd' ? new Uint8Array(readFileSync(from.fd) as Uint8Array) : undefined)
+  const input = inputBytes(options.input) ?? (from?.kind === 'fd' ? readDescriptor(from.fd) : undefined)
   const wire = request({
     command,
     args,
