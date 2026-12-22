@@ -1,7 +1,7 @@
 // A listening `net.Server` given to the other end of an IPC channel. The side that holds the listener accepts, and gives
 // each connection in turn to itself and to those it shared the server with, as `cluster`'s round robin does; a
-// connection for another process travels as a passed socket (passed-socket.ts). Both ends talk over a `BroadcastChannel`
-// with a random name.
+// connection for another process travels as a passed socket (passed-socket.ts). Both ends talk over a channel of the app
+// (../origin-channel.ts) with a random name.
 
 import type { TcpServer, TcpSocket } from '../../contracts/handles.js'
 import { randomName } from '../cluster/relay-link.js'
@@ -11,6 +11,7 @@ import { callIn } from '../net/frames.js'
 import { handleClass, kAdopt, kRelease, kShare } from '../net/passable.js'
 import { Server, type ServerShare } from '../net/server.js'
 import { Socket } from '../net/socket.js'
+import { originChannel, type OriginChannel } from '../origin-channel.js'
 import { carriedHandle, carrySocket, type Held, type PassedSocket } from './passed-socket.js'
 
 export interface PassedServer { readonly channel: string, readonly address: string, readonly port: number }
@@ -23,7 +24,7 @@ type Frame =
 /** A connection given to another process. */
 interface Given { readonly passed: PassedSocket, readonly held: Held, to: Peer }
 
-interface Peer { readonly bus: BroadcastChannel, ready: boolean, readonly given: Set<Given> }
+interface Peer { readonly bus: OriginChannel<Frame>, ready: boolean, readonly given: Set<Given> }
 
 class Share implements ServerShare {
   readonly peers = new Set<Peer>()
@@ -95,11 +96,11 @@ export function carryServer (server: Server): { passed: PassedServer, held: Held
   const share = host[kShare] ?? new Share()
   host[kShare] = share
   const channel = `orivon-handle:${randomName()}`
-  const peer: Peer = { bus: new BroadcastChannel(channel), ready: false, given: new Set() }
+  const peer: Peer = { bus: originChannel(channel, 'pair'), ready: false, given: new Set() }
   share.peers.add(peer)
-  peer.bus.onmessage = (event: MessageEvent<Frame>) => {
-    if (event.data.t === 'hello') peer.ready = true
-    else if (event.data.t === 'bye') {
+  peer.bus.onmessage = ({ data }) => {
+    if (data.t === 'hello') peer.ready = true
+    else if (data.t === 'bye') {
       share.drop(peer)
       // What it opened before it closed says so on a channel of its own, which is let through first.
       setTimeout(() => { share.pass(peer, server) }, 50)
@@ -117,7 +118,7 @@ export function carryServer (server: Server): { passed: PassedServer, held: Held
 
 /** The listening `net.Server` of a server the other end holds. */
 export function receiveServer (passed: PassedServer): { server: Server, held: Held } {
-  const bus = new BroadcastChannel(passed.channel)
+  const bus = originChannel<Frame>(passed.channel, 'pair')
   const reference = trackHandle(ownLiveness())
   let accepted!: ReadableStreamDefaultController<TcpSocket>
   let settle!: () => void
@@ -143,10 +144,11 @@ export function receiveServer (passed: PassedServer): { server: Server, held: He
   const made = handleClass('net.Server', Server)
   const server = new made(async () => handle)
   server[kAdopt](handle)
-  bus.onmessage = (event: MessageEvent<Frame>) => {
-    if (event.data.t !== 'conn' || !open) return
-    accepted.enqueue(carriedHandle(event.data.socket, () => {}))
+  bus.onmessage = ({ data }) => {
+    if (data.t !== 'conn' || !open) return
+    accepted.enqueue(carriedHandle(data.socket, () => {}))
   }
+  bus.onaway = () => { server.close() }
   bus.postMessage({ t: 'hello' } satisfies Frame)
   return { server, held: { id: passed.channel, peerGone: () => { server.close() } } }
 }

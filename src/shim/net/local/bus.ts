@@ -1,12 +1,14 @@
 // The wire of local sockets: how one part of an app (the page, a Worker, a forked child) reaches a server another part
-// holds, over `BroadcastChannel`, which is scoped to the app's origin. A server registers its key; a connect asks on
-// one channel every part hears, and the connection that follows has a channel of its own, which carries the bytes, the
-// half-close and the credit that keeps a fast writer behind a slow reader. Web Locks, where the platform has them,
-// say whether a key has a live server and whether the other end of a connection is still there, so a Worker that is
-// ended is noticed as a process that exits is.
+// holds, over the app's channels (../../origin-channel.ts). A server registers its key; a connect asks on one channel
+// every part hears, and the connection that follows has a channel of its own, which carries the bytes, the half-close
+// and the credit that keeps a fast writer behind a slow reader. Web Locks, where the platform has them, say whether a
+// key has a live server and whether the other end of a connection is still there, so a Worker that is ended is noticed
+// as a process that exits is. A page and its forked child see none of each other's locks: between them a server is
+// there while its own channel is open, and an end while the connection's is.
 
 import type { TcpSocket } from '../../../contracts/handles.js'
 import { codedError } from '../../node-errors.js'
+import { originChannel, originHub, type OriginChannel } from '../../origin-channel.js'
 import { kHandleRef, ownLiveness, trackHandle } from '../handle-ref.js'
 
 const REGISTRY = 'orivon.net.local'
@@ -35,12 +37,7 @@ interface Locks {
 
 const locks = (): Locks | undefined => (globalThis as { navigator?: { locks?: Locks } }).navigator?.locks
 
-function channel (name: string): BroadcastChannel {
-  const opened = new BroadcastChannel(name)
-  // Node's channel keeps its process alive; a page's has no such method.
-  ;(opened as { unref?: () => void }).unref?.()
-  return opened
-}
+const wireOf = (id: string): OriginChannel<Message> => originChannel<Message>(`${REGISTRY}.${id}`, 'pair')
 
 /** Holds `name` until the returned function is called, or `null` when another part holds it. Without locks: a no-op. */
 async function hold (name: string): Promise<(() => void) | null> {
@@ -74,13 +71,16 @@ async function claim (name: string): Promise<(() => void) | null> {
 const serverLock = (key: string): string => `${REGISTRY}:server:${key}`
 const endLock = (id: string, side: 'a' | 'b'): string => `${REGISTRY}:end:${id}:${side}`
 
+/** Whether a part this one shares no lock manager with serves `key`. */
+const servedAcross = async (key: string): Promise<boolean> => await originHub().askAcross(serverLock(key))
+
 /** A systemError-shaped failure a write on a socket whose peer is gone gets. */
 function brokenPipe (): Error {
   return Object.assign(codedError(Error, 'EPIPE', 'write EPIPE'), { errno: -32, syscall: 'write' })
 }
 
-/** One end of a connection, as the `TcpSocket` a `net.Socket` reads and writes. */
-function endpoint (id: string, wire: BroadcastChannel, side: 'a' | 'b', release: () => void): TcpSocket {
+/** One end of a connection, as the `TcpSocket` a `net.Socket` reads and writes. `across`: the other end is in the other partition. */
+function endpoint (id: string, wire: OriginChannel<Message>, side: 'a' | 'b', release: () => void, across: boolean): TcpSocket {
   const queue: Uint8Array[] = []
   let wanted = false
   let peerEnded = false
@@ -123,8 +123,7 @@ function endpoint (id: string, wire: BroadcastChannel, side: 'a' | 'b', release:
     serve()
   }
 
-  wire.onmessage = (event: MessageEvent) => {
-    const message = event.data as Message
+  wire.onmessage = ({ data: message }) => {
     if (message.t === 'data') {
       queue.push(message.b)
       serve()
@@ -142,10 +141,11 @@ function endpoint (id: string, wire: BroadcastChannel, side: 'a' | 'b', release:
     }
   }
 
-  const all = locks()
-  all?.request(endLock(id, side === 'a' ? 'b' : 'a'), { signal: watch.signal }, () => {
-    setTimeout(() => { if (!closed && !peerGone) peerLeft() }, LAST_WORDS_MS)
-  }).catch(() => {})
+  const lost = (): void => { setTimeout(() => { if (!closed && !peerGone) peerLeft() }, LAST_WORDS_MS) }
+  if (across) {
+    wire.onaway = lost
+    if (!wire.across) lost()
+  } else locks()?.request(endLock(id, side === 'a' ? 'b' : 'a'), { signal: watch.signal }, lost).catch(() => {})
 
   const finish = (): void => {
     if (closed) return
@@ -206,27 +206,26 @@ export interface LocalRegistration {
 }
 
 /** This realm's servers by key: what an ask on the registry channel is answered from. */
-const owned = new Map<string, (id: string) => void>()
-let registry: BroadcastChannel | undefined
+const owned = new Map<string, (id: string, across: boolean) => void>()
+let registry: OriginChannel<Ask> | undefined
 
-function registryChannel (): BroadcastChannel {
+function registryChannel (): OriginChannel<Ask> {
   if (registry === undefined) {
-    registry = channel(REGISTRY)
-    registry.onmessage = (event: MessageEvent) => {
-      const ask = event.data as Ask
-      if (ask.t === 'connect') owned.get(ask.key)?.(ask.id)
-    }
+    registry = originChannel<Ask>(REGISTRY)
+    registry.onmessage = ({ data: ask, across }) => { if (ask.t === 'connect') owned.get(ask.key)?.(ask.id, across) }
   }
   return registry
 }
 
 /** Takes `key` as a server, or `null` when a server of this app holds it. */
 export async function register (key: string): Promise<LocalRegistration | null> {
-  if (owned.has(key)) return null
+  if (owned.has(key) || await servedAcross(key)) return null
   const release = await claim(serverLock(key))
   if (release === null) return null
   if (owned.has(key)) { release(); return null }
   registryChannel()
+  // Nothing is posted on it: that it is open is what the other partition reads.
+  const served = originChannel(serverLock(key))
   const waiting: TcpSocket[] = []
   let controller!: ReadableStreamDefaultController<TcpSocket>
   let wanted = false
@@ -241,12 +240,12 @@ export async function register (key: string): Promise<LocalRegistration | null> 
     start (c) { controller = c },
     pull () { wanted = true; serve() }
   }, new CountQueuingStrategy({ highWaterMark: 0 }))
-  owned.set(key, (id) => {
-    const wire = channel(`${REGISTRY}.${id}`)
+  owned.set(key, (id, across) => {
+    const wire = wireOf(id)
     void hold(endLock(id, 'b')).then((releaseEnd) => {
       if (!open || releaseEnd === null) { wire.close(); releaseEnd?.(); return }
-      waiting.push(endpoint(id, wire, 'b', releaseEnd))
-      wire.postMessage({ t: 'accept' } satisfies Message)
+      waiting.push(endpoint(id, wire, 'b', releaseEnd, across))
+      wire.postMessage({ t: 'accept' })
       serve()
     })
   })
@@ -256,6 +255,7 @@ export async function register (key: string): Promise<LocalRegistration | null> 
       if (!open) return
       open = false
       owned.delete(key)
+      served.close()
       release()
       for (const socket of waiting.splice(0)) await socket.close()
       controller.close()
@@ -267,11 +267,13 @@ let counter = 0
 
 /** A connection to the server of `key`, or `null` when this app has none. */
 export async function connectTo (key: string, signal: AbortSignal): Promise<TcpSocket | null> {
-  if (!owned.has(key) && !await isHeld(serverLock(key))) return null
+  const isServed = async (): Promise<boolean> => owned.has(key) || await isHeld(serverLock(key)) || await servedAcross(key)
+  if (!await isServed()) return null
   const id = `${Math.random().toString(36).slice(2)}-${String(counter++)}`
   const release = await hold(endLock(id, 'a'))
   if (release === null) return null
-  const wire = channel(`${REGISTRY}.${id}`)
+  const wire = wireOf(id)
+  let across = false
   const found = await new Promise<boolean>((resolve) => {
     let timer: ReturnType<typeof setTimeout>
     const settle = (value: boolean): void => {
@@ -282,23 +284,27 @@ export async function connectTo (key: string, signal: AbortSignal): Promise<TcpS
     const abandon = (): void => { settle(false) }
     const check = (): void => {
       if (locks() === undefined) { settle(false); return }
-      void isHeld(serverLock(key)).then((held) => {
-        if (held) timer = setTimeout(check, CHECK_MS)
+      void isServed().then((served) => {
+        if (served) timer = setTimeout(check, CHECK_MS)
         else settle(false)
       })
     }
-    wire.onmessage = (event: MessageEvent) => { if ((event.data as Message).t === 'accept') settle(true) }
+    wire.onmessage = (message) => {
+      if (message.data.t !== 'accept') return
+      across = message.across
+      settle(true)
+    }
     signal.addEventListener('abort', abandon, { once: true })
     timer = setTimeout(check, locks() === undefined ? ANSWER_WAIT_MS : CHECK_MS)
     const here = owned.get(key)
-    if (here !== undefined) here(id)
-    else registryChannel().postMessage({ t: 'connect', key, id } satisfies Ask)
+    if (here !== undefined) here(id, false)
+    else registryChannel().postMessage({ t: 'connect', key, id })
   })
   if (!found) {
-    wire.postMessage({ t: 'gone' } satisfies Message)
+    wire.postMessage({ t: 'gone' })
     wire.close()
     release()
     return null
   }
-  return endpoint(id, wire, 'a', release)
+  return endpoint(id, wire, 'a', release, across)
 }

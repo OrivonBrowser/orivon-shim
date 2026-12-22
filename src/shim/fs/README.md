@@ -395,8 +395,9 @@ one Node 24 throws.
 **`fs.watch` hears only the writes made through this shim** ([`watch.ts`](watch.ts),
 [`notices.ts`](notices.ts)). `orivon.fs` has no change feed, so every mutating call here
 (`core.ts`, `core-sync.ts`, `handle.ts`, and the streams over it) announces the confined path
-it changed: directly to the watchers of its own context, and on a per-app `BroadcastChannel`
-to every other context of the same app (a channel never crosses an origin). A watcher filters by
+it changed: directly to the watchers of its own context, and on a channel of the app
+([`../origin-channel.ts`](../origin-channel.ts)) to every other, a forked child's or its page's too (a channel never crosses
+an origin). A watcher filters by
 path: a watched file sees its own name; a watched directory sees its direct children by name, or
 every descendant by relative path with `recursive`. Created, removed, renamed and made things are
 `'rename'`; a content write is `'change'`. **What it does not see:** a write made outside the
@@ -409,7 +410,7 @@ telling it from a rewrite costs a `stat`, which a writer pays only while some co
 be watching. Contexts learn that from a count each posts on the same channel and repeats every ten
 seconds while it holds a watcher; a count not repeated for thirty seconds lapses, so a context that died
 without saying so is forgotten. A context's first announcement, made before it has heard from the
-others, reads `'change'` alone. Once a context has had one beat's time to hear from every watcher and
+others, reads `'change'` alone; a forked child, which starts knowing what its page has open, asks from its first. Once a context has had one beat's time to hear from every watcher and
 none is known, it stops posting its notices; a watcher that subscribes later announces itself and the
 posting resumes. A persistent
 watcher (the default) keeps a forked child alive until `close()` or `unref()`, as it keeps a Node

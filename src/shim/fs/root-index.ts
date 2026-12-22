@@ -3,11 +3,13 @@
 // each other's. Every change the shim announces (notices.ts) marks or forgets a name, and a `stat` or `readdir` under a
 // name marks it, so a site whose files are older than the index fills it in as it reads them.
 //
-// A name is written once in a realm. A realm that removes one tells the others, over a BroadcastChannel, so that they
-// write it again when they next make it. Where the synchronous channel is there and there is no document (a Worker, which
-// may never return to its event loop) the mark is written before the call returns; a page writes it behind the call.
+// A name is written once in a realm. A realm that removes one tells the others, over a channel (../origin-channel.ts), so
+// that they write it again when they next make it. Where the synchronous channel is there and there is no document (a
+// Worker, which may never return to its event loop) the mark is written before the call returns; a page writes it behind
+// the call.
 
 import { retryLimited, storeQueue } from '../limit-retry.js'
+import { originChannel, type OriginChannel } from '../origin-channel.js'
 import { storeFs } from './link-store.js'
 import { isShimFolder, ROOT_INDEX_DIR } from './shim-folders.js'
 import { trySyncFs } from './sync-orivon.js'
@@ -17,7 +19,7 @@ const EMPTY = new Uint8Array(0)
 
 const known = new Set<string>()
 let pending: Promise<void> = Promise.resolve()
-let channel: BroadcastChannel | undefined
+let channel: OriginChannel<{ readonly gone: string }> | undefined
 let attempted = false
 
 /** The names this realm has marked or been told of, which a listing adds to what the folder holds: a mark still on its way counts. */
@@ -31,13 +33,12 @@ function firstName (confined: string): { readonly name: string, readonly whole: 
   return { name, whole: parts.length === 1 }
 }
 
-function open (): BroadcastChannel | undefined {
+function open (): typeof channel {
   if (attempted) return channel
   attempted = true
   if (typeof BroadcastChannel === 'undefined') return undefined
-  channel = new BroadcastChannel(CHANNEL_NAME)
-  ;(channel as { unref?: () => void }).unref?.()
-  channel.onmessage = (event: MessageEvent<{ readonly gone: string }>) => { known.delete(event.data.gone) }
+  channel = originChannel(CHANNEL_NAME)
+  channel.onmessage = ({ data }) => { known.delete(data.gone) }
   return channel
 }
 

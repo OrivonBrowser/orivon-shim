@@ -1,6 +1,6 @@
 // A connected socket given to the other end of an IPC channel. A page has no handle to give away, so the side that holds
-// the real socket keeps it and carries its bytes and events over a relay link (../cluster/relay-link.ts, a
-// `BroadcastChannel` with a random name), and the other side makes a `net.Socket` over that link.
+// the real socket keeps it and carries its bytes and events over a relay link (../cluster/relay-link.ts), under a random
+// name, and the other side makes a `net.Socket` over that link.
 
 import type { TcpSocket } from '../../contracts/handles.js'
 import { randomName, RelayLink } from '../cluster/relay-link.js'

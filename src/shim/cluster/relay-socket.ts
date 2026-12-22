@@ -29,6 +29,15 @@ export function relayedSocket (channel: string, addresses: RelayedAddresses, con
     if (owed > 0) link.ack(owed)
     owed = 0
   }
+  const closedByPeer = (resetByPeer: boolean): void => {
+    if (!readEnded) {
+      readEnded = true
+      if (resetByPeer) controller.error(reset())
+      else controller.close()
+    }
+    writeEnded = true
+    finish()
+  }
   const link: RelayLink = new RelayLink(channel, {
     open: () => {},
     data: (bytes) => {
@@ -43,15 +52,8 @@ export function relayedSocket (channel: string, addresses: RelayedAddresses, con
       controller.close()
       finish()
     },
-    close: (resetByPeer) => {
-      if (!readEnded) {
-        readEnded = true
-        if (resetByPeer) controller.error(reset())
-        else controller.close()
-      }
-      writeEnded = true
-      finish()
-    }
+    close: closedByPeer,
+    away: () => { closedByPeer(true) }
   })
   const readable = new ReadableStream<Uint8Array>({
     start (started) { controller = started },
