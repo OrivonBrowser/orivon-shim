@@ -414,3 +414,11 @@ it('takes a CryptoKey in createPublicKey and createPrivateKey as Node does', asy
     expect(await made(shim, createPrivateKey, half)).toBe(await made(real, nodeCreatePrivateKey, half))
   }
 })
+
+it.each(['SHA3-256', 'SHA3-512'])('refuses an RSA-PSS salt that does not fit, with %s, as Node does', async (hash) => {
+  const said = async (api: Subtle): Promise<unknown> => {
+    const pair = await api.generateKey({ name: 'RSA-PSS', modulusLength: 1024, publicExponent: Uint8Array.of(1, 0, 1), hash }, false, ['sign', 'verify'])
+    return await api.sign({ name: 'RSA-PSS', saltLength: 1000 }, pair.privateKey, data).then(() => 'done', (error: Error & { cause?: { code?: string, message?: string } }) => [error.name, error.message, error.cause?.code, error.cause?.message])
+  }
+  expect(await said(shim)).toEqual(await said(real))
+})

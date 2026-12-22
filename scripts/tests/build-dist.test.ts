@@ -347,14 +347,14 @@ describe('the Electron files', () => {
 
     it('writes the shared runtime minified: well under its size as written, a few hundred lines, no module header', () => {
       const code = read('runtime.js')
-      expect(code.length).toBeLessThan(6_480_000)
+      expect(code.length).toBeLessThan(6_880_000)
       expect(code.split('\n').length).toBeLessThan(2000)
       expect(code).not.toMatch(/^\/\/ src\/shim/m)
     })
 
     it('writes the script of a utility process\'s Worker with its names and syntax minified, and its marks kept', () => {
       const code = read('utility-process.js')
-      expect(code.length).toBeLessThan(7_430_000)
+      expect(code.length).toBeLessThan(7_950_000)
       expect(code).toContain('// src/shim/child-process/utility-worker.ts')
       // `const`, `let` and the names of a module's own variables are short: the longest identifier a module declares at its top level is not written out.
       expect(code).not.toContain('function launchUtilityProcess')

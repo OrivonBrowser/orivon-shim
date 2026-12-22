@@ -2,6 +2,7 @@
 // A key's material is its JWK. The arithmetic is BigInt's, which is not constant-time.
 
 import { Buffer } from 'buffer'
+import { codedError } from '../../node-errors.js'
 import { createPrivateKey, createPublicKey, type KeyObject } from '../crypto-key-object.js'
 import { cannotExport, cannotImport, dataError, operationError } from './errors.js'
 import { SHA3 } from './mac.js'
@@ -96,7 +97,6 @@ const pssHash = (hash: Hash, digest: Uint8Array, salt: Uint8Array): Uint8Array =
 function pssSign (hash: Hash, digest: Uint8Array, saltLength: number, key: Rsa): Uint8Array {
   const emLength = Math.ceil((key.bits - 1) / 8)
   const dbLength = emLength - digest.length - 1
-  if (saltLength > dbLength - 1) throw operationError('The operation failed for an operation-specific reason')
   const salt = randomBytes(saltLength)
   const seed = pssHash(hash, digest, salt)
   const db = join(new Uint8Array(dbLength - saltLength - 1), [1], salt)
@@ -109,7 +109,7 @@ function pssVerify (hash: Hash, digest: Uint8Array, saltLength: number, key: Rsa
   const emLength = Math.ceil((key.bits - 1) / 8)
   const dbLength = emLength - digest.length - 1
   const em = block.subarray(key.length - emLength)
-  if (block.subarray(0, key.length - emLength).some((byte) => byte !== 0) || saltLength > dbLength - 1 || em[emLength - 1] !== 0xbc) return false
+  if (block.subarray(0, key.length - emLength).some((byte) => byte !== 0) || em[emLength - 1] !== 0xbc) return false
   const top = 0xff >>> (8 * emLength - key.bits + 1)
   if (((em[0] as number) & ~top) !== 0) return false
   const seed = em.subarray(dbLength, emLength - 1)
@@ -120,7 +120,15 @@ function pssVerify (hash: Hash, digest: Uint8Array, saltLength: number, key: Rsa
   return equal(pssHash(hash, digest, db.subarray(start)), seed)
 }
 
-const failed = (): DOMException => operationError('The operation failed for an operation-specific reason')
+const failed = (cause?: Error): DOMException => operationError('The operation failed for an operation-specific reason', cause)
+
+/** Node's refusal of a salt that does not fit beside the digest in the modulus. */
+function saltLengthOf (algorithm: NormalizedAlgorithm, key: Rsa, digest: Uint8Array): number {
+  const length = algorithm.saltLength as number
+  const max = Math.ceil((key.bits - 1) / 8) - digest.length - 2
+  if (length <= max) return length
+  throw failed(codedError(RangeError, 'ERR_OUT_OF_RANGE', `The value of "algorithm.saltLength" is out of range. It must be >= 0 && <= ${max}. Received ${length}`))
+}
 
 function oaep (decrypting: boolean, algorithm: NormalizedAlgorithm, record: KeyRecord, data: Uint8Array): Uint8Array {
   const { run } = hashOf(record.algorithm)
@@ -159,7 +167,7 @@ function record (type: ShimKeyType, key: Exportable, algorithm: NormalizedAlgori
   const exponent = publicExponent.toString(16)
   return {
     type,
-    algorithm: { name: algorithm.name, modulusLength, publicExponent: toBytes(publicExponent, Math.ceil(exponent.length / 2)), hash: { name: hashOf(algorithm).name } } as KeyAlgorithm,
+    algorithm: { name: algorithm.name, modulusLength, publicExponent: toBytes(publicExponent, Math.ceil(exponent.length / 2)), hash: { name: hashOf(algorithm).name } },
     extractable,
     usages: [...usages],
     material: key.export({ format: 'jwk' }) as JsonWebKey
@@ -224,7 +232,7 @@ export const rsaSha3: AlgorithmImplementation = {
     const hash = hashOf(held.algorithm)
     const key = rsaOf(held)
     const digest = hash.run(data)
-    const block = algorithm.name === 'RSA-PSS' ? pssSign(hash.run, digest, algorithm.saltLength as number, key) : pkcs1(hash.name, digest, key.length)
+    const block = algorithm.name === 'RSA-PSS' ? pssSign(hash.run, digest, saltLengthOf(algorithm, key, digest), key) : pkcs1(hash.name, digest, key.length)
     const out = key.apply(block)
     if (out === undefined) throw failed()
     return out
@@ -232,10 +240,11 @@ export const rsaSha3: AlgorithmImplementation = {
   verify (algorithm, held, signature, data) {
     const hash = hashOf(held.algorithm)
     const key = rsaOf(held)
+    const digest = hash.run(data)
+    const saltLength = algorithm.name === 'RSA-PSS' ? saltLengthOf(algorithm, key, digest) : undefined
     const block = key.apply(signature)
     if (block === undefined) return false
-    const digest = hash.run(data)
-    if (algorithm.name === 'RSA-PSS') return pssVerify(hash.run, digest, algorithm.saltLength as number, key, block)
+    if (saltLength !== undefined) return pssVerify(hash.run, digest, saltLength, key, block)
     return equal(block, pkcs1(hash.name, digest, key.length))
   },
   encrypt: (algorithm, held, data) => oaep(false, algorithm, held, data),
@@ -243,6 +252,6 @@ export const rsaSha3: AlgorithmImplementation = {
   async getPublicKey (held, usages) {
     const jwk = held.material as JsonWebKey
     checkUsages(usages, allowed(held.algorithm.name, 'public'), 'Unsupported key usage for a RSA key')
-    return record('public', keyObject('public', 'jwk', { kty: 'RSA', n: jwk.n as string, e: jwk.e as string }), held.algorithm as unknown as NormalizedAlgorithm, true, usages)
+    return record('public', keyObject('public', 'jwk', { kty: 'RSA', n: jwk.n as string, e: jwk.e as string }), held.algorithm, true, usages)
   }
 }
