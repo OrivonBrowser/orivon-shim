@@ -3,6 +3,7 @@
 // MessagePort that carries the Worker's orivon.* calls to the page
 // (orivon-server.ts, orivon-client.ts).
 
+import type { Prepared } from '../wasix/kernel/programs/prepare.js'
 import type { ThreadIdBlock } from './thread-hub.js'
 
 /** What a Worker is handed to run: a compiled preview1 module, or where a component's jco output is. */
@@ -10,8 +11,8 @@ export type SpawnProgram =
   | { readonly kind: 'core', readonly module: WebAssembly.Module }
   /** `glue` is the output's JavaScript, `base` the URL its core modules are named against. */
   | { readonly kind: 'component', readonly glue: string, readonly base: string }
-  /** A WASIX program, which imports a shared memory and runs on the kernel (../wasix/); `bytes` are the module's own. */
-  | { readonly kind: 'threaded', readonly bytes: Uint8Array, readonly path: string }
+  /** A WASIX program, which imports a shared memory and runs on the kernel (../wasix/); `bytes` are the module's own, `prepared` what the kernel would make of them. */
+  | { readonly kind: 'threaded', readonly bytes: Uint8Array, readonly path: string, readonly prepared?: Prepared }
 
 /** Runs a WASI program: a preview1 module compiled on the page, or a component's jco output the Worker imports. */
 export interface SpawnStart {

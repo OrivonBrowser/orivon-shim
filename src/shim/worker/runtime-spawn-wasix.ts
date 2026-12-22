@@ -69,7 +69,7 @@ export async function runThreaded (start: SpawnStart, program: Extract<SpawnProg
       pid: start.pid ?? 1,
       wasm
     })
-    const loaded = await programOf(kernel, program.path, program.bytes)
+    const loaded = await programOf(kernel, program.path, program.bytes, program.prepared)
     kernel.run(loaded, start.args, Object.entries(start.env).map(([key, value]) => `${key}=${value}`), start.preopens['.'] ?? '/')
   } catch (error) {
     kernel?.close()
