@@ -25,10 +25,10 @@ serve pages or an API to themselves, and a ported one cannot run without `http.c
 **Connections.** A request asks its agent for a socket (`agent.addRequest`), so an agent that overrides `addRequest`,
 `createSocket` or `createConnection`, a proxy agent among them, decides where it goes. The global agents keep
 connections alive (`keepAlive`, 5 s idle), as Node 24's do. `socket.ref()` and `socket.unref()` do nothing. `https`
-connects with `tls.connect`, so a TLS option it cannot honour fails the request by name; TLS over an existing socket is
-not available, so a proxy tunnel for an `https` request fails and the request is never sent straight out. No session is
-resumed and no `'keylog'` or `'session'` event comes. A `socketPath` reaches a server this app listens on at that path, over `http`
-only. A socket the agent reuses runs each response's events in that request's async context.
+connects with `tls.connect`, so a TLS option it cannot honour fails the request by name, and a proxy agent's tunnel is
+TLS over the socket the agent made. A connection the browser made resumes no session and reports no `'keylog'` or
+`'session'` event. A `socketPath` reaches a server this app listens on at that path, over `http` or `https`.
+A socket the agent reuses runs each response's events in that request's async context.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
 [`../node-errors.ts`](../node-errors.ts),

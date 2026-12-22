@@ -195,10 +195,6 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
    */
   listen (...args: readonly unknown[]): this {
     const { port, host, path, exclusive, callback, fd } = parseListenArgs(args)
-    if (path !== undefined && this.socketOptions[kSecureAccept] !== undefined) {
-      throw refuseShim('tls.Server#listen(path)', 'not-applicable',
-        `TLS over a local socket at '${path}' is not available: the browser makes TLS connections over TCP only.`)
-    }
     const wanted = scopeForHost(host)
     if (this.listener !== null || this.pending !== null) {
       throw codedError(Error, 'ERR_SERVER_ALREADY_LISTEN', 'Listen method has been called more than once without closing.')

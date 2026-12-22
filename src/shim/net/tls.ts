@@ -160,7 +160,6 @@ class NodeTLSSocket extends Socket {
       this.upgrade(wrapped)
     } else {
       this.idle = true
-      this.connecting = (wrapped as { connecting?: boolean }).connecting === true
     }
   }
 
@@ -196,11 +195,15 @@ class NodeTLSSocket extends Socket {
 
   /** Runs the handshake over `wrapped`, which may still be connecting. */
   private upgrade (wrapped: DuplexLike): void {
-    const raw = wrapped as DuplexLike & { connecting?: boolean, once?: (event: string, listener: () => void) => void }
+    const raw = wrapped as DuplexLike & { connecting?: boolean, once?: (event: string, listener: (error?: Error) => void) => void }
     if (raw.connecting === true) raw.once?.('connect', () => { this.connecting = false; this.emit('connect') })
     // An error before the engine has loaded ends the handshake, as one after does; it is never the process's own.
     wrapped.on('error', () => {})
-    this.dialThrough(async (signal) => await this.engineDial('', 0, signal), '', 0)
+    this.dialThrough(async (signal) => {
+      // The socket under it failing to connect is this socket's error, the engine's handshake never begun.
+      if (raw.connecting === true) await connected(raw).catch((error: Error) => { this.state.failure = error; throw error })
+      return await this.engineDial('', 0, signal)
+    }, '', 0)
     // As Node, an upgraded socket is connecting only while the one under it is: the handshake is not part of it, and
     // code that waits for 'connect' while `connecting` would wait for ever.
     this.connecting = raw.connecting === true
@@ -423,6 +426,15 @@ class NodeTLSSocket extends Socket {
 export const TLSSocket = callable(NodeTLSSocket, 'TLSSocket', 2)
 export type TLSSocket = NodeTLSSocket
 
+/** Resolves when a connecting socket connects; rejects with what ended it first. */
+async function connected (raw: { once?: (event: string, listener: (error?: Error) => void) => void }): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    raw.once?.('connect', () => { resolve() })
+    raw.once?.('error', (error) => { reject(error!) })
+    raw.once?.('close', () => { reject(codedError(Error, 'ECONNRESET', 'socket hang up')) })
+  })
+}
+
 /** The addresses of the socket an upgrade wraps, which the upgraded socket reports as its own. */
 function pickAddresses (from: DuplexLike): Record<string, unknown> {
   const picked: Record<string, unknown> = {}
@@ -446,7 +458,7 @@ let warnedUnverified = false
  * `rejectUnauthorized` then does not verify, and the process is warned once.
  */
 function environmentDefaults (options: TlsConnectOptions): TlsConnectOptions {
-  if ((options as { rejectUnauthorized?: unknown }).rejectUnauthorized !== undefined || process.env?.NODE_TLS_REJECT_UNAUTHORIZED !== '0') return options
+  if ('rejectUnauthorized' in options || process.env?.NODE_TLS_REJECT_UNAUTHORIZED !== '0') return options
   if (!warnedUnverified) {
     warnedUnverified = true
     process.emitWarning?.("Setting the NODE_TLS_REJECT_UNAUTHORIZED environment variable to '0' makes TLS connections and HTTPS requests insecure by disabling certificate verification.")
@@ -454,9 +466,16 @@ function environmentDefaults (options: TlsConnectOptions): TlsConnectOptions {
   return { ...options, rejectUnauthorized: false } as TlsConnectOptions
 }
 
+/** A local socket or pipe name is dialled as `net` dials it, and the shim's own TLS runs over that connection. */
+function overLocalSocket (options: TlsConnectOptions): TlsConnectOptions {
+  const { path, socket, [kDial]: dial } = options as TlsConnectOptions & { path?: unknown, socket?: unknown }
+  if (typeof path !== 'string' || path === '' || dial !== undefined || (socket !== undefined && socket !== null)) return options
+  return { ...options, path: undefined, socket: new Socket().connect({ path }) } as TlsConnectOptions
+}
+
 /** tls.connect with already-normalised options; https.request dials through this too. The callback listens for 'secureConnect', as in Node. */
 export function connectTls (given: TlsConnectOptions, callback?: () => void): TLSSocket {
-  const options = environmentDefaults(given)
+  const options = overLocalSocket(environmentDefaults(given))
   const socket = new TLSSocket(undefined, { ...options, [kStart]: true } as TlsConnectOptions)
   if (callback !== undefined) socket.once('secureConnect', callback)
   const refusal = socket.planRefusal()

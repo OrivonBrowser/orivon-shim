@@ -265,11 +265,11 @@ describe('a pooled socket runs each response in its request\'s context, not in t
 })
 
 describe('https over a socketPath', () => {
-  it('is refused by the TLS socket, and never sent to the host instead', async () => {
+  it('dials the local socket, ENOENT where nothing listens there, and never the host instead', async () => {
     const dialed: unknown[] = []
     ;(globalThis as { orivon?: unknown }).orivon = { net: { connect: async (opts: unknown) => { dialed.push(opts); throw new Error('dialed') }, connectSecure: async (opts: unknown) => { dialed.push(opts); throw new Error('dialed') } } }
-    const error = await new Promise<Error>((resolve) => { shimHttps.get({ host: 'example.com', socketPath: '/s', path: '/' }).on('error', resolve) })
-    expect(error.message).toContain("TLS over the local socket '/s'")
+    const error = await new Promise<NodeJS.ErrnoException>((resolve) => { shimHttps.get({ host: 'example.com', socketPath: '/s', path: '/' }).on('error', resolve) })
+    expect(error.code).toBe('ENOENT')
     expect(dialed).toEqual([])
   })
 })

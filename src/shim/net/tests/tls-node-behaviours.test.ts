@@ -6,7 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as nodeTls from 'node:tls'
 import * as nodeHttps from 'node:https'
 import * as nodeNet from 'node:net'
-import { Duplex } from 'node:stream'
+import { Duplex, PassThrough } from 'node:stream'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { connectViaRealSocket } from '../../tests/support/real-tcp-connect.js'
 import { listenViaRealSocket } from '../../tests/support/real-tcp-listen.js'
 import * as certs from '../../tls-engine/tests/fixtures/certs.js'
@@ -119,7 +122,7 @@ describe('a socket upgraded with tls.connect({ socket })', () => {
       raw.on('end', () => { under.push(null) })
     }
     await new Promise<void>((resolve) => {
-      const socket = tls.connect({ socket: under, ca: certs.CA_CERT, servername: 'localhost' }, () => { log.push(`secure connecting=${String(socket.connecting)}`); socket.end('x') })
+      const socket = tls.connect({ socket: under, ca: certs.CA, servername: 'localhost' }, () => { log.push(`secure connecting=${String(socket.connecting)}`); socket.end('x') })
       log.push(`made connecting=${String(socket.connecting)} ${socket.readyState} pending=${String(socket.pending)}`)
       socket.on('connect', () => { log.push('connect') })
       socket.on('data', (data) => { log.push(`data ${String(data)}`) })
@@ -150,4 +153,63 @@ describe('a secure server given something that is not options', () => {
         expect(refusal(() => shim[name].createServer(given as never))).toBe(expected)
       }
     })
+})
+
+describe('a client side made by hand', () => {
+  it('sends nothing until it is written to, as Node\'s does', async () => {
+    const heard = async ({ tls }: Modules): Promise<string[]> => {
+      const log: string[] = []
+      const server = nodeNet.createServer((socket) => { socket.on('error', () => {}); socket.once('data', (data) => { log.push(`handshake record ${String(data[0])}`) }) })
+      await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
+      const raw = nodeNet.connect((server.address() as nodeNet.AddressInfo).port, '127.0.0.1')
+      closers.push(() => { raw.destroy(); server.close() })
+      const socket = new tls.TLSSocket(raw)
+      socket.on('error', () => {})
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      log.push(`connecting=${String(socket.connecting)} then write`)
+      socket.write('x')
+      await vi.waitFor(() => { expect(log).toHaveLength(2) }, { timeout: 30_000 })
+      return log
+    }
+    const expected = await heard(node)
+    expect(await heard(await shimModules())).toEqual(expected)
+  })
+
+  it('gives the class that makes a socket of any stream, which got takes when it loads', async () => {
+    const echoed = async ({ tls }: Modules): Promise<string[]> => {
+      const socket = new tls.TLSSocket(new PassThrough() as never) as unknown as { _handle: { _parentWrap: object } }
+      const Wrapper = socket._handle._parentWrap.constructor as new (stream: PassThrough) => nodeNet.Socket & { _handle: object }
+      const wrapped = new Wrapper(new PassThrough())
+      const log = [Wrapper.name, typeof wrapped._handle, wrapped.readyState]
+      wrapped.on('data', (data) => { log.push(`data ${String(data)}`) })
+      wrapped.on('end', () => { log.push('end') })
+      await new Promise<void>((resolve) => { wrapped.on('close', () => { resolve() }); wrapped.end('hey') })
+      return log
+    }
+    const expected = await echoed(node)
+    expect(await echoed(await shimModules())).toEqual(expected)
+  })
+})
+
+describe('TLS over a local socket path', () => {
+  async function asked ({ https }: Modules, path: string): Promise<string> {
+    const server = https.createServer(PAIR, (request, response) => { response.end(`local ${String(request.url)}`) })
+    await new Promise<void>((resolve) => { server.listen(path, resolve) })
+    closers.push(() => { server.closeAllConnections(); server.close() })
+    return await new Promise((resolve) => {
+      https.get({ socketPath: path, path: '/x', ca: certs.CA, servername: 'localhost', agent: false }, (response) => {
+        let body = ''
+        response.on('data', (data) => { body += String(data) })
+        response.on('end', () => { resolve(body) })
+      }).on('error', (error: NodeJS.ErrnoException) => { resolve(String(error.code)) })
+    })
+  }
+
+  it('serves and asks as Node does', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'tls-local-'))
+    closers.push(() => { rmSync(folder, { recursive: true, force: true }) })
+    const expected = await asked(node, join(folder, 'node.sock'))
+    expect(expected).toBe('local /x')
+    expect(await asked(await shimModules(), join(folder, 'shim.sock'))).toBe(expected)
+  })
 })
