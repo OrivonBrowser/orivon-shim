@@ -27,7 +27,7 @@ describe('which inputs want more, beside Node 24.11.1', () => {
       if (JSON.stringify(shim) !== JSON.stringify(node)) mismatches.push(`${JSON.stringify(code)}: node ${JSON.stringify(node.out)} shim ${JSON.stringify(shim.out)}`)
     }
     expect(mismatches).toEqual([])
-  }, 120000)
+  }, 400_000) // 160 REPL sessions, one after another.
 })
 
 describe('Recoverable and isValidSyntax', () => {

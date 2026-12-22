@@ -62,7 +62,7 @@ describe('what the step rewrites', () => {
   })
 
   it('wraps a literal of register() in a file that imports module, when the build finds it', async () => {
-    expect(await rewritten("import { register } from 'node:module'\nregister('./hooks.mjs', import.meta.url)")).toContain('.set(\'./hooks.mjs\',()=>import(\'./hooks.mjs\')),\'./hooks.mjs\')')
+    expect(await rewritten("import { register } from 'node:module'\nregister('./hooks.mjs', import.meta.url)")).toMatch(/\.set\('\.\/hooks\.mjs',\(\)=>import\((?:\/\* [^*]+ \*\/ )*'\.\/hooks\.mjs'\)\),'\.\/hooks\.mjs'\)/)
     for (const source of ["import { register } from 'node:module'\nregister('./missing', here)", "server.register('./hooks.mjs')"]) expect(await rewritten(source)).toBe(source)
   })
 
@@ -108,7 +108,8 @@ describe('a built app', () => {
   })
 
   for (const [kind, minify] of [['an ES module', false], ['a CommonJS file', true]] as const) {
-    it(`loads its own files by a name made at run time, from ${kind}${minify ? ', minified' : ''}`, async () => {
+    // The app is run from this machine's disk here, by file addresses a drive letter breaks; a page's are web addresses.
+    it.skipIf(process.platform === 'win32')(`loads its own files by a name made at run time, from ${kind}${minify ? ', minified' : ''}`, async () => {
       const call = "async (names) => { const seen = []; for (const name of names) seen.push((await import(name)).default); return seen }"
       const entry = join(dir, `app${minify ? '-cjs.cjs' : '.mjs'}`)
       writeFileSync(entry, minify ? `module.exports = ${call}` : `export default ${call}`)

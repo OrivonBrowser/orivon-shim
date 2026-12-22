@@ -48,7 +48,7 @@ describe('allowExtension, as Node', () => {
       const load = db.loadExtension.bind(db) as Call
       const enable = db.enableLoadExtension.bind(db) as Call
       // The shim words a library that cannot be opened as Linux's loader does; macOS's names another file.
-      const open = (path: string): unknown[] => process.platform === 'darwin' && 'allowExtension' in options ? [] : [outcome(() => load(path))]
+      const open = (path: string): unknown[] => process.platform !== 'linux' && 'allowExtension' in options ? [] : [outcome(() => load(path))]
       return [
         ...open('/nope.so'), outcome(() => enable(true)), outcome(() => enable(1)), outcome(() => load(1)),
         outcome(() => enable(false)), ...open('/nope')
@@ -56,7 +56,7 @@ describe('allowExtension, as Node', () => {
     }, options)
   }
 
-  describe.skipIf(process.platform === 'darwin')('in the words of Linux\'s loader', () => {
+  describe.skipIf(process.platform !== 'linux')('in the words of Linux\'s loader', () => {
     same('a library that cannot be opened', (db) => (db.loadExtension as Call).call(db, '/nope.so'), { allowExtension: true })
   })
 

@@ -202,7 +202,8 @@ globalThis.out = {
 }
 `
 
-  it('answers as Node does where it builds a binding, and refuses a handle as Node refuses a name it lacks', async () => {
+  // The names and numbers of a binding are the system's: the shim's are Linux's.
+  it.skipIf(process.platform === 'win32')('answers as Node does where it builds a binding, and refuses a handle as Node refuses a name it lacks', async () => {
     const built = await run({ 'app.mjs': probe })
     const node = spawnSync(process.execPath, ['--no-warnings', '-e', `${probe.replace("b('tcp_wrap')", "b('nope')")};console.log(JSON.stringify(globalThis.out))`], { encoding: 'utf8' })
     const expected = JSON.parse(node.stdout) as Record<string, unknown> & { cares: unknown[] }

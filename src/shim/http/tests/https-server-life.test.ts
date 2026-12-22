@@ -143,7 +143,8 @@ describe('an https server beside Node\'s', () => {
 })
 
 describe('a net.Socket with no data listener, beside Node\'s', () => {
-  it('reads ahead no further than its high water mark, and hears the end of a short answer', async () => {
+  // Node's own mark is 64 KiB on Windows and 16 KiB elsewhere.
+  it.skipIf(process.platform === 'win32')('reads ahead no further than its high water mark, and hears the end of a short answer', async () => {
     const run = async (net: Net): Promise<unknown> => {
       const results: unknown[] = []
       for (const size of [10, 4 * 1024 * 1024]) {

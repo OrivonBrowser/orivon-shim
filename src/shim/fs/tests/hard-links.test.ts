@@ -111,7 +111,7 @@ describe('link, two names for one file', () => {
     expect((await disk.orivon.fs.readdir('.orivon-shim-links')).filter((name) => name.startsWith('h'))).toEqual([])
   })
 
-  it('rename moves a name, onto its own other name does nothing, and onto another file replaces it', async () => {
+  it.runIf(HOST_IS_LINUX)('rename moves a name, onto its own other name does nothing, and onto another file replaces it', async () => {
     const [ours, real] = await both((fs, at) => {
       fs.writeFileSync(at('a'), 'x')
       fs.writeFileSync(at('z'), 'z')

@@ -4,7 +4,7 @@
 // holds one copy of the package, whichever way each file imports it.
 // Like the plugin, this file is erasable TypeScript that imports only `node:` modules.
 
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, relative } from 'node:path'
 import type { PluginBuild } from 'esbuild'
@@ -74,7 +74,8 @@ export function registerNodeDefaultExport (build: PluginBuild): void {
     if (resolved.errors.length > 0 || resolved.external || resolved.namespace !== 'file' || !/\.m?js$/.test(resolved.path)) return undefined
     if (!hasNodeCondition(resolved.path) || !isEsmWithoutDefault(resolved.path) || !commonjsInNode(args.path, args.importer)) return undefined
     // A bundle names each module by its path: one from the build's own folder, so that it names none of the machine's.
-    const named = relative(build.initialOptions.absWorkingDir ?? process.cwd(), resolved.path).replaceAll('\\', '/')
+    // esbuild answers with the file's real path, so the folder is made real too: a project reached through a link keeps short names.
+    const named = relative(realpathSync(build.initialOptions.absWorkingDir ?? process.cwd()), resolved.path).replaceAll('\\', '/')
     return { path: `${named}?default.mjs`, namespace: NAMESPACE, pluginData: resolved.path, sideEffects: resolved.sideEffects }
   })
   build.onResolve({ filter: /^\.\/orivon-default-real$/, namespace: NAMESPACE }, (args) => ({ path: args.pluginData as string, namespace: 'file' }))

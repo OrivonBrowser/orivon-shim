@@ -1,6 +1,6 @@
 // Generated from esbuild-plugin.ts and the files it imports, which hold the comments, by tests/plugin-js.test.ts (ORIVON_WRITE_PLUGIN_JS=1). Do not edit.
 // esbuild-plugin.ts
-import { existsSync as existsSync6, readFileSync as readFileSync10, realpathSync as realpathSync7, statSync as statSync5 } from "node:fs";
+import { existsSync as existsSync6, readFileSync as readFileSync10, realpathSync as realpathSync8, statSync as statSync5 } from "node:fs";
 import { builtinModules as builtinModules4, createRequire as createRequire6 } from "node:module";
 import { dirname as dirname11, join as join9, relative as relative5, resolve as resolve7, sep as sep3 } from "node:path";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
@@ -2199,7 +2199,7 @@ module.exports = require(${JSON.stringify(found.commonjs)})
 }
 
 // node-default-export.ts
-import { existsSync as existsSync4, readFileSync as readFileSync8 } from "node:fs";
+import { existsSync as existsSync4, readFileSync as readFileSync8, realpathSync as realpathSync6 } from "node:fs";
 import { createRequire as createRequire5 } from "node:module";
 import { dirname as dirname9, join as join7, relative as relative4 } from "node:path";
 var NAMESPACE2 = "orivon-node-default";
@@ -2246,7 +2246,7 @@ function registerNodeDefaultExport(build) {
     const resolved = await build.resolve(args.path, { kind: args.kind, resolveDir: args.resolveDir, importer: args.importer, pluginData: MARK2 });
     if (resolved.errors.length > 0 || resolved.external || resolved.namespace !== "file" || !/\.m?js$/.test(resolved.path)) return void 0;
     if (!hasNodeCondition(resolved.path) || !isEsmWithoutDefault(resolved.path) || !commonjsInNode(args.path, args.importer)) return void 0;
-    const named = relative4(build.initialOptions.absWorkingDir ?? process.cwd(), resolved.path).replaceAll("\\", "/");
+    const named = relative4(realpathSync6(build.initialOptions.absWorkingDir ?? process.cwd()), resolved.path).replaceAll("\\", "/");
     return { path: `${named}?default.mjs`, namespace: NAMESPACE2, pluginData: resolved.path, sideEffects: resolved.sideEffects };
   });
   build.onResolve({ filter: /^\.\/orivon-default-real$/, namespace: NAMESPACE2 }, (args) => ({ path: args.pluginData, namespace: "file" }));
@@ -2261,7 +2261,7 @@ export default namespace
 }
 
 // sync-agent.ts
-import { copyFileSync, existsSync as existsSync5, mkdirSync, readFileSync as readFileSync9, realpathSync as realpathSync6, statSync as statSync4 } from "node:fs";
+import { copyFileSync, existsSync as existsSync5, mkdirSync, readFileSync as readFileSync9, realpathSync as realpathSync7, statSync as statSync4 } from "node:fs";
 import { dirname as dirname10, extname as extname4, join as join8, resolve as resolve6, sep as sep2 } from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 var SYNC_NAMES = {
@@ -2317,7 +2317,7 @@ function entryFile(build, path) {
   const base = resolve6(build.initialOptions.absWorkingDir ?? process.cwd(), path);
   const extensions = build.initialOptions.resolveExtensions ?? [".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs", ".mts", ".cts"];
   const found = [base, ...extensions.map((ext) => base + ext), ...extensions.map((ext) => join8(base, `index${ext}`))].find((candidate) => existsSync5(candidate) && statSync4(candidate).isFile());
-  return found === void 0 ? void 0 : realpathSync6(found);
+  return found === void 0 ? void 0 : realpathSync7(found);
 }
 var IMPORTS = /(?:\brequire\s*\(\s*|\bimport\s*\(\s*|\bimport\s*|\bfrom\s*)(["'])((?:(?!\1)[^\n\\])+)\1/g;
 async function readSource(build, file) {
@@ -2522,7 +2522,7 @@ var ELECTRON_ROW = "../shim-electron/index.js";
 var PAGE_ELECTRON_MODULE = `${HERE}page-electron.ts`;
 var PACKAGE_RESOLVE_MARK = "orivon-shim-package-resolve";
 var REQUIRE_NAMESPACE = "orivon-shim-require";
-var PACKAGE_SOURCES = `${join9(realpathSync7(PACKAGE_ROOT), "src")}${sep3}`;
+var PACKAGE_SOURCES = `${join9(realpathSync8(PACKAGE_ROOT), "src")}${sep3}`;
 var PROBE = "orivon-shim-lookup";
 var lookups = /* @__PURE__ */ new Map();
 function lookupPaths(fromDir) {
@@ -2536,7 +2536,7 @@ function lookupPaths(fromDir) {
 function installedAt(name, fromDir) {
   for (const base of lookupPaths(fromDir)) {
     const candidate = join9(base, name);
-    if (existsSync6(join9(candidate, "package.json"))) return realpathSync7(candidate);
+    if (existsSync6(join9(candidate, "package.json"))) return realpathSync8(candidate);
   }
   return void 0;
 }
@@ -2824,7 +2824,7 @@ function orivonShimPlugin(options = {}) {
       }
       const sourcemap = build.initialOptions.sourcemap === void 0 || build.initialOptions.sourcemap === false ? false : "inline";
       build.onLoad({ filter: /\.[cm]?ts$/, namespace: "file" }, async (args) => {
-        if (!realpathSync7(args.path).startsWith(PACKAGE_SOURCES)) return void 0;
+        if (!realpathSync8(args.path).startsWith(PACKAGE_SOURCES)) return void 0;
         const source = readFileSync10(args.path, "utf8");
         try {
           const { code } = await build.esbuild.transform(source, { loader: "ts", tsconfigRaw: shimTsconfigRaw, sourcefile: args.path, sourcemap });

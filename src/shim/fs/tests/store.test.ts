@@ -103,7 +103,8 @@ describe('times and modes outlive the realm', () => {
 })
 
 describe('the mode a file or folder is made with, and a copy\'s', () => {
-  it('is kept less the umask, as Node keeps it', async () => {
+  // Windows keeps no mode but read-only.
+  it.skipIf(process.platform === 'win32')('is kept less the umask, as Node keeps it', async () => {
     const fs = await load()
     const node = nodeDir()
     const umask = process.umask()
