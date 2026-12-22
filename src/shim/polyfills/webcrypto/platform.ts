@@ -1,6 +1,7 @@
 // The half of `subtle` the platform computes as Node does, with what Node takes and it does not filled in:
 // Node's newer format names, and the material of every key it makes, kept beside the key.
 
+import { Buffer } from 'buffer'
 import { firstElement } from './der.js'
 import { cannotExport, cannotImport, notSupportedError } from './errors.js'
 import { keyFacts, shimEntry, type ShimEntry } from './keys.js'
@@ -17,6 +18,24 @@ export function platform (): SubtleCrypto {
 const bytes = (data: ArrayBuffer): Uint8Array => new Uint8Array(data)
 const raw = (data: Uint8Array): Uint8Array<ArrayBuffer> => data as Uint8Array<ArrayBuffer>
 
+const RSA_NUMBERS = ['n', 'e', 'd', 'p', 'q', 'dp', 'dq', 'qi'] as const
+
+/** An RSA JWK number without the zero bytes it begins with, which Node reads and Chromium refuses (RFC 7518 forbids them). */
+function trimmed (value: unknown): unknown {
+  if (typeof value !== 'string' || !value.startsWith('A')) return value
+  const given = Buffer.from(value, 'base64url')
+  let start = 0
+  while (start < given.length - 1 && given[start] === 0) start++
+  return start === 0 ? value : given.subarray(start).toString('base64url')
+}
+
+function withoutLeadingZeros (jwk: JsonWebKey): JsonWebKey {
+  if (jwk.kty !== 'RSA') return jwk
+  const copy: Record<string, unknown> = { ...jwk }
+  for (const name of RSA_NUMBERS) if (copy[name] !== undefined) copy[name] = trimmed(copy[name])
+  return copy
+}
+
 export async function platformImport (format: ShimKeyFormat, data: Uint8Array | JsonWebKey, algorithm: NormalizedAlgorithm, extractable: boolean, usages: readonly KeyUsage[]): Promise<CryptoKey> {
   const name = algorithm.name
   const symmetric = name === 'HMAC' || name.startsWith('AES-')
@@ -25,7 +44,7 @@ export async function platformImport (format: ShimKeyFormat, data: Uint8Array | 
   if (format === 'raw-secret' || (format === 'raw-public' && !symmetric)) as = 'raw'
   const known = as === 'jwk' || (as === 'raw' && !name.startsWith('RSA')) || (!symmetric && name !== 'HKDF' && name !== 'PBKDF2' && (as === 'spki' || as === 'pkcs8'))
   if (!known) throw cannotImport(name, as)
-  const given = as === 'spki' || as === 'pkcs8' ? firstElement(data as Uint8Array) : data
+  const given = as === 'spki' || as === 'pkcs8' ? firstElement(data as Uint8Array) : as === 'jwk' && name.startsWith('RSA') ? withoutLeadingZeros(data as JsonWebKey) : data
   const asked = { operation: 'importKey', algorithm, format, data } as const
   const key = await asNode(asked, async () => await platform().importKey(as as 'raw', given as Uint8Array<ArrayBuffer>, algorithm, extractable, [...usages]))
   return remember(key, format, given)
