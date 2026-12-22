@@ -13,7 +13,7 @@ import { writtenPage, type WrittenPage } from './document-starting.js'
 import { refuse } from './errors.js'
 import { FRAME_SIZE_ATTRIBUTE, layFrame, paintFrame, zoomFrame } from './frame-box.js'
 import { FRAME_MARK, FRAME_SIZE, openHiddenFrame } from './hidden-frame.js'
-import type { Emitter, FrameJoin, PageHost, RealmGlobal } from './seams.js'
+import type { Emitter, FrameJoin, IpcSide, PageHost, RealmGlobal } from './seams.js'
 import type { ShownListener } from './shown-events.js'
 import { openShownPage, refuseUnlisted, type ShownPage } from './shown-page.js'
 import { openIsolatedPage, type IsolatedDocument } from './isolated-page.js'
@@ -57,6 +57,8 @@ export interface FramedSeatOptions {
   readonly served?: ServedPages | undefined
   /** The address of the runtime script, which an isolated page starts with. */
   readonly runtime?: string | undefined
+  /** The window's end of the message bus where its `webPreferences` give the page Node: what a `data:` page has of it. */
+  readonly ipc?: (() => IpcSide | undefined) | undefined
   /** Gives a page of `origin` the way its requests take to other sites. */
   readonly network?: ((page: RealmGlobal, origin: string) => void) | undefined
   readonly report: (error: unknown) => void
@@ -281,8 +283,8 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     seatShown(page)
   }
 
-  /** A document with an origin of its own. */
-  const showIsolated = (page: IsolatedDocument): void => {
+  /** A document with an origin of its own; `ipc` for one that has `ipcRenderer`. */
+  const showIsolated = (page: IsolatedDocument, ipc?: IpcSide): void => {
     seatShown(openIsolatedPage({
       tab,
       runtime: options.runtime,
@@ -294,6 +296,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       network: options.network,
       schemes: options.schemes,
       go: (url) => { leave(url) },
+      ipc,
       report
     }, page))
   }
@@ -353,7 +356,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       return
     }
     if (next.kind === 'isolated') {
-      showIsolated(next.page)
+      showIsolated(next.page, options.ipc?.())
       return
     }
     if (next.kind === 'extension') {

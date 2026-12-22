@@ -13,6 +13,7 @@
 import { ISOLATED_ATTRIBUTE, HELLO, type AgentOptions, type AskedAnswer, type FromFrame, type FromTab } from './isolated-channel.js'
 import { evaluateHeld } from './held-script.js'
 import { addStyle } from './insert-css.js'
+import { createIsolatedNode } from './isolated-ipc.js'
 import { otherOriginXhr } from './other-origins-xhr.js'
 import { createPageHost, freshScript } from './page-hold.js'
 import type { BootConfig } from './boot-contract.js'
@@ -28,16 +29,21 @@ export function isolatedTag (view: View): HTMLScriptElement | undefined {
 
 export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
   const { document } = view
-  const { based } = JSON.parse(tag.getAttribute(ISOLATED_ATTRIBUTE) ?? '{}') as AgentOptions
+  const { based, key, node: hasNode } = JSON.parse(tag.getAttribute(ISOLATED_ATTRIBUTE) ?? '{}') as AgentOptions
   tag.remove()
   const { port1: port, port2 } = new view.MessageChannel()
-  view.parent.postMessage({ [HELLO]: true }, '*', [port2])
+  view.parent.postMessage({ [HELLO]: key }, '*', [port2])
   const tell = (message: FromFrame, transfer: Transferable[] = []): void => { port.postMessage(message, transfer) }
 
   let asked = 0
   const waiting = new Map<number, { resolve: (value: unknown) => void, reject: (error: unknown) => void }>()
   const answerTo = (id: number): Promise<unknown> => new Promise((resolve, reject) => { waiting.set(id, { resolve, reject }) })
   const styles = new Map<number, () => void>()
+  const node = hasNode
+    ? createIsolatedNode(view as unknown as RealmGlobal, { tell, ask: async (make) => { const id = ++asked; tell(make(id)); return await answerTo(id) } })
+    : undefined
+  // A plain assignment, as Electron's is: the page may replace it.
+  if (node !== undefined) (view as unknown as { require: unknown }).require = node.require
 
   const run = async (id: number, code: string): Promise<void> => {
     try {
@@ -48,8 +54,9 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
     }
   }
 
-  port.onmessage = ({ data }: MessageEvent<FromTab>): void => {
-    if (data.say === 'run') void run(data.id, data.code)
+  port.onmessage = ({ data, ports }: MessageEvent<FromTab>): void => {
+    if (data.say === 'message') node?.heard(data.channel, data.args, ports)
+    else if (data.say === 'run') void run(data.id, data.code)
     else if (data.say === 'style') {
       const remove = addStyle(view as unknown as RealmGlobal, data.css)
       if (remove !== undefined) styles.set(data.key, remove)

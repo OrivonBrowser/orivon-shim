@@ -3,18 +3,19 @@
 // `allow-same-origin`, so the browser keeps the app, its `orivon`, the site's storage and the preload's bridge out of
 // its reach, and it out of the tab's. What a `webContents` does with such a page goes through the agent that is the
 // document's first script (`isolated-agent.ts`): `executeJavaScript`, `insertCSS`, its title, its printing, the windows
-// and the addresses it asks for, and its requests, which the tab sends as a page of `origin` sends them.
+// and the addresses it asks for, and its requests, which the tab sends as a page of `origin` sends them. The page of a
+// window that gives its page Node has `ipcRenderer` too, over the agent's port (`isolated-ipc.ts`), and nothing more of it.
 //
 // The document is a `blob:` the tab makes of the HTML, its scripts held, and inherits the site's policy.
 
 import { refuse } from './errors.js'
 import { holdScripts } from './held-script.js'
 import { PAGE_STYLE } from './insert-css.js'
-import { HELLO, ISOLATED_ATTRIBUTE, type AskedAnswer, type AskedRequest, type FromFrame, type FromTab } from './isolated-channel.js'
+import { HELLO, ISOLATED_ATTRIBUTE, type AgentOptions, type AskedAnswer, type AskedRequest, type FromFrame, type FromRenderer, type FromTab } from './isolated-channel.js'
 import { opaqueAnswer } from './client-fetch.js'
 import { allowsOrigin } from './other-origins.js'
 import type { SchemeTable } from './protocol.js'
-import type { RealmGlobal } from './seams.js'
+import type { IpcSide, RealmGlobal } from './seams.js'
 import type { ShownPage } from './shown-page.js'
 import { browserOpen } from './window-open.js'
 
@@ -40,6 +41,8 @@ export interface IsolatedFrame {
   /** Gives `page.fetch` the way to other sites that a page of `origin` has (`other-origins.ts`). */
   readonly network?: ((page: RealmGlobal, origin: string) => void) | undefined
   readonly schemes?: (() => SchemeTable | undefined) | undefined
+  /** The window's end of the message bus, for a page that has `ipcRenderer`; without it the page has no `require` and its messages are not heard. */
+  readonly ipc?: IpcSide | undefined
   /** The page asks to be taken to `address`. */
   readonly go?: ((address: string) => void) | undefined
   readonly report: (error: unknown) => void
@@ -66,7 +69,7 @@ function runsInline (document: Document): boolean {
 }
 
 /** The document's text: its scripts held, its base, and the agent first. */
-function compose (tab: RealmGlobal, given: IsolatedDocument, runtime: string | undefined): string {
+function compose (tab: RealmGlobal, given: IsolatedDocument, runtime: string | undefined, options: Omit<AgentOptions, 'based'>): string {
   const parsed = new (tab as unknown as { DOMParser: typeof DOMParser }).DOMParser().parseFromString(given.html, 'text/html')
   if (runtime !== undefined && runsInline(parsed)) holdScripts(parsed)
   const own = parsed.querySelector('base[href]')
@@ -80,7 +83,7 @@ function compose (tab: RealmGlobal, given: IsolatedDocument, runtime: string | u
   if (runtime !== undefined) {
     const agent = parsed.createElement('script')
     agent.setAttribute('src', runtime)
-    agent.setAttribute(ISOLATED_ATTRIBUTE, JSON.stringify({ based: parsed.querySelector('base[href]') !== null }))
+    agent.setAttribute(ISOLATED_ATTRIBUTE, JSON.stringify({ ...options, based: parsed.querySelector('base[href]') !== null } satisfies AgentOptions))
     parsed.head.prepend(agent)
   }
   return (parsed.doctype === null ? '' : '<!doctype html>') + parsed.documentElement.outerHTML
@@ -94,6 +97,7 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
   const { Blob: TabBlob = Blob, URL: TabURL = URL } = tab as unknown as { Blob?: typeof Blob, URL?: typeof URL }
   const element = document.createElement('iframe')
   const [dom, painted, loaded] = [latch(), latch(), latch()]
+  const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
   let port: MessagePort | undefined
   /** Whether the document that last loaded has an agent. */
   let greeted = false
@@ -195,7 +199,23 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
     } catch { return undefined }
   }
 
-  const hear = ({ data }: MessageEvent<FromFrame>): void => {
+  /** A message of the page's `ipcRenderer`, sent on as the window's own. Answered on the port it came by: the document may have gone. */
+  const relay = async ({ ipcRenderer }: IpcSide, data: FromRenderer, ports: readonly MessagePort[]): Promise<void> => {
+    const from = port
+    const channel = String(data.channel)
+    const args = Array.isArray(data.args) ? data.args : []
+    // What the bus refuses to carry, the agent has refused at the send: a page that writes such a message by hand hears nothing.
+    try {
+      if (data.say === 'send') ipcRenderer.send(channel, ...args)
+      else if (data.say === 'post') ipcRenderer.postMessage(channel, args[0], [...ports])
+    } catch {}
+    if (data.say !== 'invoke') return
+    let answer: FromTab
+    try { answer = { say: 'answer', id: data.id, value: await ipcRenderer.invoke(channel, ...args) } } catch (error) { answer = { say: 'answer', id: data.id, error } }
+    if (port === from) tell(answer)
+  }
+
+  const hear = ({ data, ports }: MessageEvent<FromFrame>): void => {
     if (gone) return
     switch (data.say) {
       case 'dom': dom.open(); break
@@ -208,6 +228,9 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
       case 'open': page.open(String(data.url), String(data.name), String(data.features)); break
       case 'go': frame.go?.(String(data.url)); break
       case 'stop': sending.get(data.id)?.abort(); break
+      case 'send': case 'post': case 'invoke':
+        if (frame.ipc !== undefined) void relay(frame.ipc, data, ports)
+        break
       case 'ask':
         if ('request' in data) void answerRequest(data.id, data.request)
         else void scriptOf(String(data.script)).then((value) => { tell({ say: 'answer', id: data.id, value }) })
@@ -229,7 +252,7 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
     sending.clear()
   }
   const greet = (event: MessageEvent): void => {
-    if (event.source !== element.contentWindow || (event.data as Record<string, unknown> | null)?.[HELLO] !== true || greeted) return
+    if (event.source !== element.contentWindow || (event.data as Record<string, unknown> | null)?.[HELLO] !== key || greeted) return
     const [given] = event.ports
     if (given === undefined) return
     // A document of the frame's that comes after the first (a reload of its own) has an agent of its own.
@@ -241,6 +264,7 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
   }
   const view = tab as unknown as Window
   view.addEventListener('message', greet)
+  frame.ipc?.relay((channel, args, ports) => { tell({ say: 'message', channel, args }, ports as Transferable[]) })
   element.addEventListener('load', () => {
     // The agent says so before its document has loaded: one that loaded without a word has none.
     if (!greeted) {
@@ -252,7 +276,7 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
 
   frame.lay(element)
   element.setAttribute('sandbox', ISOLATED_SANDBOX)
-  const text = compose(tab, given, frame.runtime)
+  const text = compose(tab, given, frame.runtime, { key, node: frame.ipc !== undefined })
   const address = TabURL.createObjectURL(new TabBlob([text], { type: 'text/html;charset=utf-8' }))
   element.setAttribute('src', address)
   document.documentElement.appendChild(element)
@@ -272,6 +296,7 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
       if (gone) return
       gone = true
       view.removeEventListener('message', greet)
+      frame.ipc?.relay(undefined)
       letGo()
       TabURL.revokeObjectURL(address)
     }

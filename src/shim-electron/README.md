@@ -172,7 +172,12 @@ writes there (`scheme-elements.ts`). A `blob:` or `data:` document in an `<ifram
 its inline scripts run. An isolated frame (`isolated-page.ts`) is such a frame that the window's `webContents`
 drives: the first script of its document is the runtime script, whose first module (`isolated-start.ts`) starts an agent
 and evaluates nothing else. The agent runs the page's scripts and main's `executeJavaScript`, and tells the tab the title,
-the loads, the windows and links the page asks for, and its requests, all over one `MessagePort`. A site served from
+the loads, the windows and links the page asks for, and its requests, all over one `MessagePort`. The tab takes that port
+only with the key it wrote into the document, so a page the frame goes to by itself gets none. In a window whose
+`webPreferences` give the page Node (`nodeIntegration: true`, `contextIsolation: false`, no sandbox), a `data:` page's
+`require('electron')` answers `ipcRenderer` alone over the same port (`isolated-ipc.ts`): the window's end of the bus hands
+the page what main sends (`IpcSide.relay`) and hears what it sends as that window's own. Any other window's page has no
+`require`, and the tab does not hear such a message from it. A site served from
 `127.0.0.1` shows the page without its agent: Chromium keeps a frame of no origin from that address. An `<embed>` cannot be
 sandboxed, so another site's document in one fails; a picture, a video or a PDF is given as it is.
 

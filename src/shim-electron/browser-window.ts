@@ -69,7 +69,15 @@ interface WindowOptions {
    * `webSecurity: false` takes the same-origin policy off the window's page; any other value keeps it. `session`, or
    * else the partition `partition` names, is the window's session.
    */
-  readonly webPreferences?: { readonly preload?: unknown, readonly webSecurity?: unknown, readonly session?: unknown, readonly partition?: unknown } | null
+  readonly webPreferences?: {
+    readonly preload?: unknown
+    readonly webSecurity?: unknown
+    readonly session?: unknown
+    readonly partition?: unknown
+    readonly nodeIntegration?: unknown
+    readonly contextIsolation?: unknown
+    readonly sandbox?: unknown
+  } | null
 }
 
 /** What the window model is given beside its env. */
@@ -89,6 +97,10 @@ export interface WindowModelOptions {
   /** Puts a document a handler of `protocol` serves in a frame. */
   readonly served?: ServedPages
 }
+
+/** Whether `preferences` give the page itself `require`, as Electron decides it: isolation from the preload, or a sandbox, leaves it none. */
+const pageHasNode = (preferences: WindowOptions['webPreferences']): boolean =>
+  preferences?.nodeIntegration === true && preferences.contextIsolation === false && preferences.sandbox !== true
 
 /** Where the windows are painted, for what the shim draws over one: a menu, a message box. */
 export interface WindowPlaces {
@@ -240,6 +252,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     schemes: beside.schemes,
     served: beside.served,
     runtime: runtimeAddress,
+    ipc: () => pageHasNode((window[STATE].options as WindowOptions).webPreferences) ? sideOf(window.webContents) : undefined,
     network: (page, origin) => { beside.openToOtherOrigins?.(page, window.webContents, { origin, cors: window[STATE].webSecurity, apart: true }) },
     register: (element, path, join) => {
       frames.set(element, { owner: window, contents: window.webContents, webSecurity: window[STATE].webSecurity, path, join })

@@ -17,7 +17,8 @@ export const OWN: readonly SupportRow[] = [
     '`webPreferences.webSecurity`, `session` and `partition`, and `autoHideMenuBar`, `frame` and `titleBarStyle`, which its menu bar reads. A later window is painted inside the tab while it ' +
     'is shown (`show` left out shows it), at its size and place, over its `parent`, with `modal`, `alwaysOnTop` and its other window options; one ' +
     'made with `show: false` and never shown runs laid out and never painted. Its page is any the build lists, the one the first ' +
-    'window shows among them, which then runs a second copy of it, with its preload, over the one main; `about:blank`; a `data:` address of HTML, whose scripts have no `require` whatever `nodeIntegration` says; ' +
+    'window shows among them, which then runs a second copy of it, with its preload, over the one main; `about:blank`; a `data:` address of HTML, which runs apart from the app, with no preload, and where ' +
+    '`nodeIntegration: true` with `contextIsolation: false` and no `sandbox: true` gives `require(\'electron\').ipcRenderer`, without `sendSync`, and nothing else of Electron or Node (any other module refuses by name, and there is no `process`); ' +
     'or, under `web.embed`, another site. Any other address fails to load (`did-fail-load`) with an error that names it, and that window ' +
     'is not painted. `webPreferences.session`, or else `partition`, puts the window in that session. With ' +
     '`webSecurity: false` the window\'s page reads other sites\' answers, as in Electron: its `fetch`, and its asynchronous `XMLHttpRequest`, send a ' +
