@@ -169,7 +169,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'own page cannot be resized: its root element is held to the size, and `vw` and CSS width media queries do not follow. CSS `@media` rules ' +
     'on `device-width` and `resolution` stay the browser\'s.', 'the tab\'s own page keeps its CSS media queries'),
   ...each('webContents')('partial', 'startDrag', 'Fills the drag the browser is making, so it works only while the `dragstart` that sent the ' +
-    'message is being dispatched: main must call it with no `await` before. The files are dropped in a page as `File`s; onto a folder or another ' +
+    'message is being dispatched: main must call it with no `await` before. A drop inside the app reads the files from `dataTransfer`; onto a folder or another ' +
     'program only the first one goes, and as a copy.', 'only inside dragstart; one file leaves the app'),
   ...each('webContents')('works', 'adjustSelection centerSelection replace scrollToTop scrollToBottom', '', ''),
   ...each('webContents')('different', 'replaceMisspelling', 'Replaces the selection: the browser does not tell a page which word it marked.', 'replaces the selection'),

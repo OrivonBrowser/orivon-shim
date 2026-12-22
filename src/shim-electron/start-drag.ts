@@ -2,8 +2,9 @@
 // dispatched: the listener calls `preventDefault()` and sends main a message. A page cannot start a drag of its own
 // after that event, so the shim fills the drag the browser is already making: `dragstart` is watched, a message sent
 // during it reaches main at once (`ipc.ts`), and a `preventDefault()` is held back until the dispatch ends, then
-// applied only if no `startDrag` came. The files go on the drag as `File`s, which a drop in a page reads, and the first
-// as `DownloadURL`, which the browser drops onto a folder or another program.
+// applied only if no `startDrag` came. The first file goes on the drag as `DownloadURL`, which the browser drops onto a
+// folder or another program. A drop inside the app is told the files by the shim, as the browser drops none that a page
+// put on a drag: `dataTransfer.files`, `items` and `types` of its drag events answer them.
 
 import { typeOfPath } from './file-response.js'
 
@@ -31,8 +32,11 @@ interface Transfer {
   setData: (type: string, value: string) => void
   setDragImage: (image: Element, x: number, y: number) => void
   effectAllowed: string
-  readonly items: { add: (file: File) => unknown }
+  readonly types: readonly string[]
 }
+
+/** Marks a drag as one of `startDrag`'s. */
+const MARK = 'application/x-orivon-start-drag'
 
 interface DragEventLike {
   readonly dataTransfer: Transfer | null
@@ -62,6 +66,8 @@ interface Gesture {
 
 let current: Gesture | undefined
 const watched = new WeakSet<object>()
+/** The files of the drag under way, until it ends. */
+let carried: File[] | undefined
 
 /** Whether a `dragstart` is being dispatched, when a message to main is delivered within it. */
 export const draggingNow = (): boolean => current !== undefined
@@ -73,6 +79,20 @@ export function watchDrags (realm: object | undefined): void {
   watched.add(page)
   page.addEventListener('dragstart', (event: DragEventLike) => { begin(event, page) }, true)
   page.addEventListener('dragstart', () => { current?.end() })
+  for (const type of ['dragenter', 'dragover', 'drop']) page.addEventListener(type, showFiles, true)
+  page.addEventListener('dragend', () => { carried = undefined }, true)
+}
+
+/** Has a drag event over a page of the app answer the files the drag carries. */
+function showFiles (event: { readonly dataTransfer: Transfer | null }): void {
+  const transfer = event.dataTransfer
+  const files = carried
+  if (files === undefined || transfer === null || !transfer.types.includes(MARK)) return
+  const list = Object.assign([...files], { item: (at: number) => files[at] ?? null })
+  const items = files.map((file) => ({ kind: 'file', type: file.type, getAsFile: () => file }))
+  for (const [name, value] of [['files', list], ['items', items], ['types', ['Files']]] as const) {
+    Object.defineProperty(transfer, name, { configurable: true, get: () => value })
+  }
 }
 
 function begin (event: DragEventLike, realm: DragRealm): void {
@@ -164,7 +184,8 @@ export function startDrag (item: DragItem, deps: DragDeps): void {
   gesture.started = true
   transfer.clearData()
   transfer.effectAllowed = 'copy'
-  for (const file of files) transfer.items.add(file)
+  carried = files as File[]
+  transfer.setData(MARK, '')
   const first = files[0] as File
   const address = PageURL.createObjectURL(new PageBlob([first], { type: first.type }))
   transfer.setData('DownloadURL', `${first.type}:${first.name.replace(/:/g, '_')}:${address}`)

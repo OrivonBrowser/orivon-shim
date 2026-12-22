@@ -61,19 +61,27 @@ describe('device emulation', () => {
 describe('startDrag', () => {
   const deps = { readFile: () => new TextEncoder().encode('hi'), imageAt: () => ({ isEmpty: () => true, getSize: () => ({ width: 0, height: 0 }), toDataURL: () => '', toBitmap: () => new Uint8Array(0) }) }
 
-  function dragged (listener: () => void): { added: File[], data: Record<string, string>, prevented: boolean } {
+  /** The names the files of a drop answer, for a drag that carries the marker `data` holds. */
+  function dropped (data: Record<string, string>): string[] {
+    const event = new window.Event('drop', { bubbles: true })
+    const transfer = { types: Object.keys(data), files: [] as File[] }
+    Object.defineProperty(event, 'dataTransfer', { value: transfer })
+    window.document.body.dispatchEvent(event)
+    return Array.from(transfer.files, (file) => file.name)
+  }
+
+  function dragged (listener: () => void): { data: Record<string, string>, prevented: boolean } {
     const page = window as unknown as Window
     watchDrags(page)
-    const added: File[] = []
     const data: Record<string, string> = {}
     const event = new window.Event('dragstart', { bubbles: true, cancelable: true })
-    Object.defineProperty(event, 'dataTransfer', { value: { clearData: () => {}, setData: (type: string, value: string) => { data[type] = value }, setDragImage: () => {}, items: { add: (file: File) => added.push(file) } } })
+    Object.defineProperty(event, 'dataTransfer', { value: { clearData: () => {}, setData: (type: string, value: string) => { data[type] = value }, setDragImage: () => {}, types: [] } })
     const target = window.document.createElement('div')
     window.document.body.appendChild(target)
     target.addEventListener('dragstart', (e) => { e.preventDefault(); listener() })
     const passed = target.dispatchEvent(event)
     target.remove()
-    return { added, data, prevented: !passed }
+    return { data, prevented: !passed }
   }
 
   it('fills the drag of the dragstart it is called in, and cancels nothing', () => {
@@ -82,7 +90,8 @@ describe('startDrag', () => {
       startDrag({ file: '/a/notes.md', icon: deps.imageAt() }, deps)
     })
     expect(got.prevented).toBe(false)
-    expect(got.added.map((file) => file.name)).toEqual(['notes.md'])
+    expect(dropped(got.data)).toEqual(['notes.md'])
+    expect(dropped({ 'text/plain': 'x' })).toEqual([])
     expect(got.data['DownloadURL']).toMatch(/^application\/octet-stream:notes\.md:blob:/)
   })
 
