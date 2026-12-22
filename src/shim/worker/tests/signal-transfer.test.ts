@@ -145,6 +145,25 @@ function refusals (side: Side): unknown[] {
   ]
 }
 
+/** A port and a signal in one message: the port arrives as a port that carries messages, the signal as one that aborts. */
+async function withPort (side: Side, signalFirst: boolean): Promise<unknown> {
+  const controller = side.controller()
+  const { port1, port2 } = channel(side)
+  const carried = channel(side)
+  const { signal } = controller
+  const list = signalFirst ? [signal, carried.port1] : [carried.port1, signal]
+  port1.postMessage({ s: signal, deep: [new Map([['p', carried.port1]])] }, list)
+  const received = await side.read(port2) as { s: AbortSignal, deep: Array<Map<string, Port>> }
+  const port = received.deep[0]!.get('p')!
+  opened.push(port)
+  const methods = ['on', 'postMessage', 'close'].map((name) => typeof (port as unknown as Record<string, unknown>)[name])
+  port.postMessage('through')
+  const through = await side.read(carried.port2)
+  controller.abort('down')
+  await sleep()
+  return [methods, through, received.s.aborted, received.s.reason]
+}
+
 describe.each([['the same realm', inRealm], ['a web channel', overWeb]])('a transferable signal through a port in %s', (_name, shim) => {
   it('arrives as a signal that aborts with the source and carries its reason, as in Node', async () => {
     expect(await arrival(shim)).toEqual(await arrival(node))
@@ -160,6 +179,10 @@ describe.each([['the same realm', inRealm], ['a web channel', overWeb]])('a tran
 
   it('carries a timeout signal', async () => {
     expect(await timeouts(shim)).toEqual(await timeouts(node))
+  })
+
+  it.each([true, false])('arrives beside a port of the same message, which still works (signal listed first: %s)', async (signalFirst) => {
+    expect(await withPort(shim, signalFirst)).toEqual(await withPort(node, signalFirst))
   })
 
   it('is refused by name as Node refuses it', () => {
