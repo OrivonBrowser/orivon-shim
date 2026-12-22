@@ -9,6 +9,7 @@
 import { isJcoOutput, transpileCommand, unmarkedAsyncImports } from '../wasi-p2/run.js'
 import type { SpawnProgram } from '../worker/protocol.js'
 import { threadedProgram } from './program-threaded.js'
+import { prepareProgram } from '../wasix/kernel/programs/prepare.js'
 
 const WASM_MAGIC = [0x00, 0x61, 0x73, 0x6d]
 /** The version field after the magic: 1 for a core module, layer 1 version 0xd for a component. */
@@ -79,9 +80,15 @@ async function compileProgram (urls: readonly string[]): Promise<Loaded | undefi
   const { url, bytes, native } = fetched
   if (native) return { refused: 'is a native program, and an app runs only WebAssembly programs', excluded: true }
   if (isComponent(bytes)) return { refused: `is a WASI 0.2 component, which runs here as jco's output beside it: ${transpileCommand(new URL(url).pathname)}` }
+  const threaded = threadedProgram(url, bytes)
+  if (threaded !== undefined) {
+    // Compiled here, where it is remembered; what cannot be is left to the kernel to refuse with its own reason.
+    const prepared = await prepareProgram(bytes).catch(() => undefined)
+    if (prepared !== undefined) return { program: { ...threaded, prepared } }
+  }
   try {
     const module = await WebAssembly.compile(bytes as Uint8Array<ArrayBuffer>)
-    return { program: threadedProgram(url, bytes) ?? { kind: 'core', module } }
+    return { program: threaded ?? { kind: 'core', module } }
   } catch (error) {
     return { refused: `is not a valid WebAssembly program: ${String(error)}` }
   }

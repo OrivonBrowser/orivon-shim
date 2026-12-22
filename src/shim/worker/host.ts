@@ -133,7 +133,7 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
 
   let worker: ReturnType<typeof createChildWorker>
   try {
-    worker = createChildWorker(workerNameFor(start))
+    worker = createChildWorker(workerNameFor(start), base.type === 'spawn' && base.program.kind === 'threaded')
   } catch (error) {
     void server.dispose()
     port.postMessage(failedMessage(error))

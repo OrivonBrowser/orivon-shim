@@ -36,7 +36,7 @@ describe('os', () => {
     expect(os.arch()).toBe('x64')
   })
 
-  it('has every name Node\'s os has, and a name Node\'s os lacks reads undefined, as in Node', () => {
+  it('has every name Node\'s os has, and a name Node\'s os lacks is undefined, as in Node', () => {
     expect(Object.keys(nodeOs).filter((name) => !(name in os))).toEqual([])
     expect((os as unknown as { notAnOsMember?: unknown }).notAnOsMember).toBeUndefined()
   })

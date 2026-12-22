@@ -19,6 +19,8 @@ export type LinkEntry =
   | { readonly op: 'slots', readonly count: number }
   /** A closure was prepared in a slot; the types are wasm_value_type_t numbers. */
   | { readonly op: 'closure', readonly slot: number, readonly backing: number, readonly environment: number, readonly parameters: readonly number[], readonly results: readonly number[] }
+  /** A closure slot was freed by a thread that had not reserved it. */
+  | { readonly op: 'free', readonly slot: number }
   /** An entry that a later one replaced. */
   | { readonly op: 'nothing' }
 

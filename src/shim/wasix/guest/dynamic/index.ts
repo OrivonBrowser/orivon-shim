@@ -20,6 +20,7 @@ export async function instantiateDynamic (guest: Guest, link: Link): Promise<Web
   guest.table = session.linker.table
   guest.stackPointer = session.linker.stackPointer
   guest.publishClosure = (...closure) => session.publishClosure(...closure)
+  guest.publishClosureFree = (slot) => session.publishClosureFree(slot)
   session.start()
   return session.linker.mainInstance
 }

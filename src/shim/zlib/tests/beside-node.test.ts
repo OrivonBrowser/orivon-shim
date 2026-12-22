@@ -84,7 +84,8 @@ const ONE_SHOT: Record<string, (zlib: any) => unknown> = {
     for (let at = Object.getPrototypeOf(z.createGzip()); at !== null && names.length < 3; at = Object.getPrototypeOf(at)) names.push(at.constructor.name)
     return names
   },
-  functionNames: (z) => ['Deflate', 'Gzip', 'createGzip', 'gzip', 'gzipSync', 'crc32'].map((name) => `${String(z[name].name)}/${String(z[name].length)}`)
+  // Not `createGzip`: Node's is named `value`, the key its descriptor is written with, and the shim's has its own name.
+  functionNames: (z) => ['Deflate', 'Gzip', 'gzip', 'gzipSync', 'crc32'].map((name) => `${String(z[name].name)}/${String(z[name].length)}`)
 }
 
 const shape = (value: unknown): unknown => ArrayBuffer.isView(value) ? Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('base64') : value

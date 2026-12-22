@@ -2764,7 +2764,7 @@ function orivonShimPlugin(options = {}) {
       build.onResolve({ filter: /[\\/]polyfills[\\/]atomics-wait\.ts$/ }, async (args) => {
         if (args.path !== ATOMICS_WAIT) return void 0;
         const named = build.initialOptions.bundle !== true || await context.waits();
-        return named ? { path: ATOMICS_WAIT, sideEffects: false } : { path: ATOMICS_WAIT, namespace: NO_WAIT, sideEffects: false };
+        return named ? { path: ATOMICS_WAIT, sideEffects: false } : { path: "orivon-shim-wait", namespace: NO_WAIT, sideEffects: false };
       });
       build.onLoad({ filter: /.*/, namespace: NO_WAIT }, () => ({ contents: "", loader: "js" }));
       build.onResolve({ filter: /^(orivon-node-shim\/(?:sqlite|sync)-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {

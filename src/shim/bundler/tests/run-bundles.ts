@@ -7,6 +7,7 @@
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 export interface Bundle { readonly text: string, readonly format: 'iife' | 'esm' }
 
@@ -149,4 +150,17 @@ export function runBundles (dir: string, bundles: readonly Bundle[], runtime: 'w
   })
   const parsed = ran.status === 0 ? JSON.parse(ran.stdout) as { out: unknown, asked?: string[], defined?: string[] } : { out: undefined }
   return { out: parsed.out, asked: parsed.asked, defined: parsed.defined, status: ran.status, stderr: ran.stderr }
+}
+
+/**
+ * What Node printed as JSON of a program run from `root`, with that folder read as the app's virtual root. Each string
+ * is read before its folder is replaced: JSON writes a Windows path's backslashes doubled.
+ */
+export function inAppPaths (stdout: string, root: string): unknown {
+  const url = pathToFileURL(root).href
+  return JSON.parse(stdout, (_key, value: unknown) => {
+    if (typeof value !== 'string') return value
+    const named = value.replaceAll(url, 'file:///orivon/app')
+    return named.includes(root) ? named.replaceAll(root, '/orivon/app').replaceAll('\\', '/') : named
+  })
 }
