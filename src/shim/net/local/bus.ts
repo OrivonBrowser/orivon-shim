@@ -169,7 +169,8 @@ function endpoint (id: string, wire: BroadcastChannel, side: 'a' | 'b', release:
       if (closed || peerGone) throw brokenPipe()
       // In pieces, so a reader that stops holds the writer at the window whatever size it wrote.
       for (let at = 0; at < chunk.byteLength; at += PIECE) {
-        const piece = chunk.slice(at, at + PIECE)
+        // A copy, as a `Buffer`'s slice is a view: posting one clones the whole buffer behind it, for every piece.
+        const piece = Uint8Array.prototype.slice.call(chunk, at, at + PIECE)
         outstanding += piece.byteLength
         send({ t: 'data', b: piece })
         if (outstanding > WINDOW) await new Promise<void>((resolve, reject) => { drain.push({ resolve, reject }) })

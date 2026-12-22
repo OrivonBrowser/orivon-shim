@@ -460,6 +460,16 @@ export class Socket extends Duplex {
     return this
   }
 
+  /** Node's: ends the socket and destroys it once everything written is sent. */
+  destroySoon (): void {
+    if (this.writable) this.end()
+    if (this.writableFinished) this.destroy()
+    else this.once('finish', () => { this.destroy() })
+  }
+
+  /** Node's: the characters waiting to be written, while the socket has a handle. */
+  get bufferSize (): number | undefined { return this.handle === null || this.destroyed ? undefined : this.writableLength }
+
   /** Sends an RST instead of a FIN, once connected. */
   resetAndDestroy (): this {
     if (this.isLocal) throw codedError(TypeError, 'ERR_INVALID_HANDLE_TYPE', 'This handle type cannot be sent')

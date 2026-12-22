@@ -1,6 +1,6 @@
 // The `net.connect` row of support.json says which members of a `net.Socket` read `undefined`. A shim `Socket` is held to
 // Node's own here: every public member a Node `Socket` has with a value, it has with a value of the same kind, but
-// `destroySoon` and `server` (a client socket's is `null` there). The stream members Node 24 added (`map`, `toArray`,
+// `server` (a client socket's is `null` there). The stream members Node 24 added (`map`, `toArray`,
 // `closed`, `writableEnded`) are on it, which socket-stream-members.test.ts proves, so the row does not name them.
 
 import { readFileSync } from 'node:fs'
@@ -30,15 +30,15 @@ describe('a net.Socket\'s members that read undefined', () => {
     ;(real as unknown as RealSocket).destroy()
   })
 
-  it('are those Node\'s socket has with a value, besides `bufferSize`, which Node\'s reads only once connected', () => {
+  it('is `server` alone', () => {
     const lacking = publicNames(real).filter((name) => real[name] !== undefined && typeof shim[name] !== typeof real[name])
-    expect(lacking).toEqual(['destroySoon', 'server'])
+    expect(lacking).toEqual(['server'])
   })
 
   it('are the ones the net.connect row of support.json names, and no stream member', () => {
     const table = JSON.parse(readFileSync(fileURLToPath(new URL('../../support.json', import.meta.url)), 'utf8')) as Table
     const row = table.modules.find((module) => module.name === 'net')?.rows.find((candidate) => candidate.members.includes('connect'))
-    expect(row?.note).toContain('`bufferSize`, `destroySoon` and `server` read `undefined`')
+    expect(row?.note).toContain('`server` reads `undefined`')
     for (const name of ['map', 'toArray', 'closed', 'writableEnded']) expect(row?.note).not.toMatch(new RegExp(`\`${name}\`[^.]*\`undefined\``))
   })
 })
