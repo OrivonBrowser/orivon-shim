@@ -5,7 +5,8 @@ import { installClosedPromise } from '../stream-web-closed.js'
 const IS_CLOSED = Symbol.for('nodejs.webstream.isClosedPromise')
 
 // Node's own web streams carry the property on each instance; a page's carry none. These classes stand for the page's.
-class PageReadable extends ReadableStream {
+const Readable = ReadableStream as unknown as new (source?: UnderlyingSource) => ReadableStream<any>
+class PageReadable extends Readable {
   constructor (source?: UnderlyingSource) { super(source); delete (this as any)[IS_CLOSED] }
 }
 class PageWritable extends WritableStream {
@@ -14,7 +15,7 @@ class PageWritable extends WritableStream {
 installClosedPromise(PageReadable as never, PageWritable as never)
 
 const ended = async (web: object): Promise<string> => await new Promise((resolve) => { stream.finished(web as never, (error) => { resolve(error == null ? 'ended' : String(error)) }) })
-const chunks = (): PageReadable => new PageReadable({ start (c) { c.enqueue('a'); c.close() } })
+const chunks = (): PageReadable => new PageReadable({ start (c: any) { c.enqueue('a'); c.close() } })
 const read = async (web: ReadableStream): Promise<void> => { const reader = web.getReader(); while (!(await reader.read()).done); }
 
 describe('finished on a web stream with no closed promise of its own', () => {
