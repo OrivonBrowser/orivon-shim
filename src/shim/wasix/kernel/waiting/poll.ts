@@ -6,6 +6,7 @@ import { unsigned } from '../../../wasi/memory.js'
 import { fromMonotonic, fromRealtime } from '../clock.js'
 import { E, fail } from '../errno.js'
 import type { Call, OpenFile } from '../types.js'
+import { Positioned } from '../vfs/positioned.js'
 
 const SUBSCRIPTION_SIZE = 48
 const EVENT_SIZE = 32
@@ -64,6 +65,17 @@ function eventOf (subscription: Subscription, now: number): Event | undefined {
   return { ...quiet, error, available: type === FD_READ ? state.available : 0, hangup: state.hangup }
 }
 
+/** A read of a regular file is told of as the bytes left in it, which only the store knows. */
+async function countFiles (subscriptions: readonly Subscription[], events: Event[]): Promise<void> {
+  for (const [index, event] of events.entries()) {
+    const file = subscriptions.find((sub) => sub.type === FD_READ && sub.userdata === event.userdata)
+    if (event.type !== FD_READ || file?.type !== FD_READ || !(file.file instanceof Positioned)) continue
+    const at = file.file
+    const left = await at.size().then((size) => Math.max(0, size - at.tell()), () => 0)
+    events[index] = { ...event, available: left }
+  }
+}
+
 export async function poll (call: Call, inPtr: number, outPtr: number, count: number, countPtr: number): Promise<void> {
   const total = unsigned(count)
   if (total === 0) throw fail(E.INVAL)
@@ -82,6 +94,7 @@ export async function poll (call: Call, inPtr: number, outPtr: number, count: nu
   const events = await call.wait(files, () => look(performance.now()), { until }) ??
     look(Math.max(until, performance.now())) ?? []
 
+  await countFiles(subscriptions, events)
   events.forEach((event, index) => {
     const at = unsigned(outPtr) + index * EVENT_SIZE
     call.memory.bytes(at, EVENT_SIZE).fill(0)

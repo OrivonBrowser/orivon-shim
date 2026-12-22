@@ -2,6 +2,7 @@
 // preopens), so one file has two spellings; the devices and the few folders a Linux program expects are answered here
 // and are in no store.
 
+import { isShimFolder } from '../../../wasi/root-marks.js'
 import { VIRTUAL_ROOT } from '../../../virtual-root.js'
 
 /** The folder above the virtual root: it is walked by every path under it. */
@@ -41,7 +42,10 @@ const VIRTUAL_FOLDERS: ReadonlySet<string> = new Set([ABOVE_ROOT, '/dev', '/dev/
 /** `path` is absolute and holds no `.`, `..` or empty part (walk.ts makes it so). */
 export function placeOf (path: string): Place {
   if (path === VIRTUAL_ROOT || path === '/') return { kind: 'files', key: '.' }
-  if (path.startsWith(`${VIRTUAL_ROOT}/`)) return { kind: 'files', key: path.slice(VIRTUAL_ROOT.length + 1) }
+  if (path.startsWith(`${VIRTUAL_ROOT}/`)) {
+    const key = path.slice(VIRTUAL_ROOT.length + 1)
+    return isShimFolder(key) ? { kind: 'none' } : { kind: 'files', key }
+  }
   if (VIRTUAL_FOLDERS.has(path)) return { kind: 'virtual', path }
   if (path.startsWith(`${ABOVE_ROOT}/`)) return { kind: 'none' }
   const descriptor = /^\/(?:dev|proc\/self)\/fd\/(\d{1,6})$/.exec(path)
@@ -55,6 +59,7 @@ export function placeOf (path: string): Place {
   }
   if (path === '/proc' || path.startsWith('/proc/')) return { kind: 'none' }
   const key = path.slice(1)
+  if (isShimFolder(key)) return { kind: 'none' }
   return EXPECTED_FOLDERS.includes(key) ? { kind: 'files', key, expected: true } : { kind: 'files', key }
 }
 

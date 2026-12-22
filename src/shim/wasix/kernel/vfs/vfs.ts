@@ -13,8 +13,10 @@ import { DirectoryFile, type ListingEntry } from './directory.js'
 import { fail, isErrno } from './errno.js'
 import { FILES_DEVICE, Filetypes, type FullFilestat } from './filestat.js'
 import { fileStatOf } from './file.js'
+import { Freshness } from './fresh.js'
+import { Handles } from './handles.js'
 import { ask, statIfPresent } from './host.js'
-import { linkAt, linksOver, loadLinks, targetOf } from './links.js'
+import { linkAt, Links, linksOver, loadLinks } from './links.js'
 import { MemoryFs } from './memory.js'
 import { type Times, Nodes, timesOf } from './nodes.js'
 import { ABOVE_ROOT, DEVICE_NAMES, EXPECTED_FOLDERS, MEMORY_MOUNTS, type Place, placeOf } from './places.js'
@@ -64,16 +66,24 @@ const utf8 = new TextEncoder()
 export class Vfs {
   readonly fs: WasiFs
   readonly nodes = new Nodes()
+  readonly fresh = new Freshness()
+  readonly handles: Handles
+  readonly links: Links
   readonly rootNames: RootNames
   readonly directories = new Set<DirectoryFile>()
   readonly #memory = new Map(MEMORY_MOUNTS.map((mount) => [mount, new MemoryFs()]))
 
   readonly served: Served | undefined
 
+  /** Told when a rename moved a folder of the site, so that working folders follow it. */
+  onMoved: (moved: (path: string) => string) => void = () => {}
+
   constructor (fs: WasiFs, served?: Served) {
     this.served = served
     this.fs = fs
     this.rootNames = new RootNames(fs)
+    this.handles = new Handles(fs, this.nodes)
+    this.links = new Links(fs, this.fresh)
     linksOver(fs)
   }
 
@@ -81,13 +91,20 @@ export class Vfs {
     return this.#memory.get(place.mount) as MemoryFs
   }
 
-  /** The folders open at `from`, and in it, are now at `to`. */
-  movedDirectories (from: string, to: string): void {
-    for (const directory of this.directories) {
-      if (directory.path === from || directory.path?.startsWith(`${from}/`) === true) {
-        directory.path = `${to}${directory.path.slice(from.length)}`
-      }
-    }
+  /** What is at `from`, folders open and working folders included, is now at `to`; both are absolute paths. */
+  movedFolder (from: string, to: string): void {
+    const source = placeOf(from)
+    const target = placeOf(to)
+    const moved = source.kind === 'files' && target.kind === 'files'
+      // By the key in the site's files: the root has two spellings, and what is open keeps its own.
+      ? (path: string) => {
+          const place = placeOf(path)
+          if (place.kind !== 'files' || (place.key !== source.key && !place.key.startsWith(`${source.key}/`))) return path
+          return `${path.slice(0, path.length - place.key.length)}${target.key}${place.key.slice(source.key.length)}`
+        }
+      : (path: string) => path === from || path.startsWith(`${from}/`) ? `${to}${path.slice(from.length)}` : path
+    for (const directory of this.directories) if (directory.path !== undefined) directory.path = moved(directory.path)
+    this.onMoved(moved)
   }
 
   /** The folder at `path` is gone: what had it open has no folder to resolve a path in. */
@@ -111,8 +128,39 @@ export class Vfs {
 
   async resolve (base: string, path: string, followLast: boolean): Promise<Found> {
     await loadLinks()
-    const walked = walk(base, path, followLast, (place) => this.#linkTarget(place))
-    return { ...walked, place: placeOf(walked.path) }
+    // A link followed may have been changed, and a folder passed through may be a link made since: then walked again.
+    for (let round = 0; ; round++) {
+      const followed = new Set<string>()
+      const walked = walk(base, path, followLast, (place) => {
+        const target = this.#linkTarget(place)
+        if (target !== undefined && place.kind === 'files') followed.add(place.key)
+        return target
+      })
+      const last = round >= 2
+      if (!last && await this.links.recheck(followed)) continue
+      if (!await this.#areFolders(walked.folders, last)) continue
+      return { ...walked, place: placeOf(walked.path) }
+    }
+  }
+
+  /** Refuses a `..` taken after what is no folder, as Linux does. False when one of them is a link not yet followed. */
+  async #areFolders (folders: readonly string[], last: boolean): Promise<boolean> {
+    for (const path of folders) {
+      const place = placeOf(path)
+      if (place.kind === 'none') fail('ENOENT')
+      if (place.kind === 'device' || place.kind === 'exe') fail('ENOTDIR')
+      if (place.kind === 'memory' && this.memory(place).need(place.key).kind !== 'directory') fail('ENOTDIR')
+      if (place.kind !== 'files' || place.key === '.') continue
+      const stat = await statIfPresent(this.fs, place.key)
+      if (stat === undefined) {
+        if (place.expected === true) continue
+        fail('ENOENT')
+      }
+      if (stat.isDirectory) continue
+      if (!last && await this.links.targetOf(place.key, stat) !== undefined) return false
+      fail('ENOTDIR')
+    }
+    return true
   }
 
   /**
@@ -136,7 +184,7 @@ export class Vfs {
       const stat = await statIfPresent(this.fs, place.key)
       if (stat === undefined) return false
       if (stat.isDirectory) continue
-      return await targetOf(place.key, stat) !== undefined
+      return await this.links.targetOf(place.key, stat) !== undefined
     }
     return false
   }
@@ -185,7 +233,7 @@ export class Vfs {
     }
     this.rootNames.meet(key)
     if (stat.isDirectory) return this.#directoryStat(key, stat)
-    const target = await targetOf(key, stat)
+    const target = await this.links.targetOf(key, stat)
     if (target === undefined) return fileStatOf(this.nodes.find(key), this.nodes.inoOf(key), stat)
     if (follow || trailingSlash) return undefined
     return {
@@ -218,7 +266,7 @@ export class Vfs {
       if (place.kind !== 'files' || place.key === '.') fail('EINVAL')
       const stat = await statIfPresent(this.fs, place.key)
       if (stat === undefined) fail(place.expected === true ? 'EINVAL' : 'ENOENT')
-      return await targetOf(place.key, stat) ?? fail('EINVAL')
+      return await this.links.targetOf(place.key, stat) ?? fail('EINVAL')
     })
   }
 
@@ -237,7 +285,7 @@ export class Vfs {
         if (place.expected !== true) fail('ENOENT')
         return
       }
-      if (follow && await targetOf(place.key, stat) !== undefined) return await this.setTimes(base, path, follow, set)
+      if (follow && await this.links.targetOf(place.key, stat) !== undefined) return await this.setTimes(base, path, follow, set)
       const node = this.nodes.of(place.key)
       node.set = { ...timesAsked(timesOf(node, stat), set), size: stat.size, hostMtimeMs: stat.mtimeMs }
     })

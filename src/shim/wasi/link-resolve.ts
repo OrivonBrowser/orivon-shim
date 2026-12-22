@@ -7,11 +7,13 @@ import type { FileStat } from '../../contracts/handles.js'
 import {
   flushTable, flushTableSync, keyOf, linkAt, linkTargetOf, linkTargetOfSync, loadTable, loadTableSync
 } from '../fs/links.js'
+import { hasNamedLinkFs } from '../fs/link-store.js'
 import { getOrivon } from '../orivon-global.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import type { HostContext } from './context.js'
 import { type Op, shimCall } from './effects.js'
 import { Errno } from './errno.js'
+import { isShimFolder } from './root-marks.js'
 import { type DirectoryEntry, PathError, type ResolvedPath, resolveGuestPath } from './fds.js'
 
 /** Linux's bound on the links one path may pass through. */
@@ -19,6 +21,7 @@ const MAX_FOLLOWED = 40
 
 /** The link store needs the app's orivon; a host with no such thing (a unit test) has no links. */
 export function hasLinkStore (): boolean {
+  if (hasNamedLinkFs()) return true
   try {
     getOrivon()
     return true
@@ -104,6 +107,7 @@ export function * resolveAt (
   yield * loadLinks()
   const deep = followLast || lexical.trailingSlash
   const path = follow(ctx, base.path, guestPath, deep) ?? lexical.path
+  if (isShimFolder(path)) throw new PathError(Errno.NOENT)
   return {
     path,
     trailingSlash: lexical.trailingSlash,

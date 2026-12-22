@@ -23,6 +23,9 @@ export function useLinkFs (fs: OrivonFs): void {
   named = fs
 }
 
+/** Whether a host named the fs, for a realm that has no `orivon` of its own. */
+export function hasNamedLinkFs (): boolean { return named !== undefined }
+
 const linkFs = (): OrivonFs => named ?? getOrivon().fs
 
 /** The folder of entry files, at the app's root. Nothing lists the root, so no listing shows it. */

@@ -66,8 +66,9 @@ describe('the calls a file costs', () => {
     expect(calls).toEqual(['open'])
     calls.length = 0
     await (await open(vfs, 'sub.o', Oflags.CREAT | Oflags.TRUNC, 64n)).release()
-    // The second and third keep the name for a listing of the root, which orivon.fs does not give.
-    expect(calls.filter((name) => !name.startsWith('handle.'))).toEqual(['open', 'open'])
+    // The second keeps the name for a listing of the root, which orivon.fs does not give. The third looks for a link
+    // another program made at the name that was just emptied.
+    expect(calls.filter((name) => !name.startsWith('handle.'))).toEqual(['open', 'open', 'readdir'])
   })
 })
 

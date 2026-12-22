@@ -15,6 +15,9 @@ export function vfsFor (kernel: Kernel): Vfs {
   let vfs = systems.get(kernel)
   if (vfs === undefined) {
     vfs = new Vfs(kernel.options.fs, new Served(kernel.options.fetchFile))
+    vfs.onMoved = (moved) => {
+      for (const process of kernel.processes.values()) (process as { cwd: string }).cwd = moved(process.cwd)
+    }
     systems.set(kernel, vfs)
   }
   return vfs

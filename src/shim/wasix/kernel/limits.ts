@@ -8,6 +8,8 @@ export const LIMITS = {
   threads: 512,
   /** Descriptors open in one process. */
   descriptors: 1024,
+  /** Real file handles held at once; the browser gives a site 64, the page's own included (vfs/handles.ts). */
+  fileHandles: 40,
   /** Guest Workers kept waiting for the next thread. */
   idleWorkers: 8,
   /** The most bytes one read or one write moves; a program that asks for more is answered short. */
