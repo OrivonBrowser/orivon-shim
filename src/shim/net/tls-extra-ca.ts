@@ -28,7 +28,9 @@ function read (path: string): Uint8Array | string {
 }
 
 function load (): readonly string[] {
-  const env = globalThis.process?.env
+  // In two steps: a preload build's define turns the one chain into a plain read.
+  const host = globalThis.process
+  const env = host?.env
   const path = env?.NODE_EXTRA_CA_CERTS
   if (path === undefined || path === '') return []
   let text: string
