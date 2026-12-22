@@ -108,7 +108,7 @@ function parseListenArgs (args: readonly unknown[]): ParsedListen {
       return { port: 0, host: undefined, path: opts.path, exclusive, callback }
     }
     return {
-      port: opts.port === undefined ? 0 : validatePort(opts.port),
+      port: opts.port === undefined || opts.port === null ? 0 : validatePort(opts.port),
       host: named(opts.host),
       path: undefined,
       exclusive,
@@ -185,6 +185,8 @@ export class Server extends EventEmitter implements ListenerOwner {
   private refed = true
   /** Node's: whether an accepted socket keeps its writable side once its peer ended. */
   allowHalfOpen: boolean
+  /** Node's: an accepted socket reads nothing until `resume()`. */
+  pauseOnConnect: boolean
   private readonly connections = new Set<Socket>()
 
   constructor (listenFn: NetListenFn, opts: ServerOptions = {}, connectionListener?: (socket: Socket) => void) {
@@ -193,6 +195,7 @@ export class Server extends EventEmitter implements ListenerOwner {
     const { blockList: _list, ...forAccepted } = opts
     this.socketOptions = forAccepted
     this.allowHalfOpen = opts.allowHalfOpen || false
+    this.pauseOnConnect = (opts as { pauseOnConnect?: unknown }).pauseOnConnect === true
     if (connectionListener !== undefined) this.on('connection', connectionListener)
     const blockList = blockListOption(opts)
     if (blockList !== undefined) this.blockList = blockList
@@ -301,7 +304,8 @@ export class Server extends EventEmitter implements ListenerOwner {
     const socket = secure !== undefined ? secure.accept(handle, options) : Socket.fromAccepted(handle, options)
     if (this.maxConnections !== undefined && this.connections.size >= this.maxConnections) {
       socket.destroy()
-      this.emit('drop', { localAddress: handle.localAddress, localPort: handle.localPort, remoteAddress: handle.remoteAddress, remotePort: handle.remotePort })
+      const { localAddress, localPort, localFamily, remoteAddress, remotePort, remoteFamily } = socket
+      this.emit('drop', { localAddress, localPort, localFamily, remoteAddress, remotePort, remoteFamily })
       return
     }
     // After the cap, as in Node: a peer the list holds is closed with no 'connection' and no 'drop'.
@@ -318,6 +322,7 @@ export class Server extends EventEmitter implements ListenerOwner {
       if (released !== undefined) this.released = released
       this.emitCloseIfDrained()
     })
+    if (this.pauseOnConnect) socket.pause()
     this.emit('connection', socket)
     secure?.announce(this, socket)
   }

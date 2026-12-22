@@ -22,6 +22,7 @@ import type { TcpSocket } from '../../contracts/handles.js'
 import { abortError, codedError, systemError, toNodeError } from '../node-errors.js'
 import { toBytes } from '../stream-bytes.js'
 import { refuseShim } from '../errors.js'
+import { invalidArgType } from '../arg-errors.js'
 import { dialQueue, retryLimited } from '../limit-retry.js'
 import { getOrivon } from '../orivon-global.js'
 import { isIP } from './isip.js'
@@ -411,7 +412,9 @@ export class Socket extends Duplex {
 
   /** Node's idle timeout: 'timeout' fires after `msecs` with no read or write, once per idle period, and never destroys. 0 disables it. */
   setTimeout (msecs: number, callback?: () => void): this {
-    if (typeof msecs !== 'number' || !Number.isFinite(msecs) || msecs < 0) {
+    if (typeof msecs !== 'number') throw invalidArgType('msecs', 'of type number', msecs)
+    if (callback !== undefined && typeof callback !== 'function') throw invalidArgType('callback', 'of type function', callback)
+    if (!Number.isFinite(msecs) || msecs < 0) {
       throw codedError(RangeError, 'ERR_OUT_OF_RANGE',
         `The value of "msecs" is out of range. It must be a non-negative finite number. Received ${String(msecs)}`)
     }
@@ -474,7 +477,7 @@ export class Socket extends Duplex {
   }
 
   /** Node's: the characters waiting to be written, while the socket has a handle. */
-  get bufferSize (): number | undefined { return this.handle === null || this.destroyed ? undefined : this.writableLength }
+  get bufferSize (): number | undefined { return (this.handle === null && !this.connecting) || this.destroyed ? undefined : this.writableLength }
 
   /** Sends an RST instead of a FIN, once connected. */
   resetAndDestroy (): this {
@@ -498,7 +501,8 @@ export class Socket extends Duplex {
 
   get remoteFamily (): 'IPv4' | 'IPv6' | undefined { return familyOf(this.remoteAddress) }
   get localFamily (): 'IPv4' | 'IPv6' | undefined { return familyOf(this.localAddress) }
-  get bytesWritten (): number { return this.written }
+  /** As Node's: what was sent and what still waits. */
+  get bytesWritten (): number { return this.written + this.writableLength }
   get pending (): boolean { return this.handle === null || this.connecting }
 
   get readyState (): 'opening' | 'open' | 'readOnly' | 'writeOnly' | 'closed' {

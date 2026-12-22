@@ -45,7 +45,7 @@ describe('dgram.Socket over a fake UdpSocket', () => {
     const buf = new Uint8Array([0xaa, 0xbb, 0xcc, 0xdd])
     const cb = vi.fn()
     socket.send(buf, 1, 2, 6881, '5.6.7.8', cb)
-    await vi.waitFor(() => expect(cb).toHaveBeenCalledWith(null))
+    await vi.waitFor(() => expect(cb).toHaveBeenCalledWith(null, 2))
 
     const [datagram] = fake.sent
     expect(datagram).toBeDefined()
@@ -59,7 +59,7 @@ describe('dgram.Socket over a fake UdpSocket', () => {
     const cb = vi.fn()
     socket.send(new Uint8Array([1]), 6881, '9.9.9.9', cb)
     await vi.waitFor(() => expect(fake.sent).toHaveLength(1))
-    expect(cb).toHaveBeenCalledWith(null)
+    expect(cb).toHaveBeenCalledWith(null, 1)
   })
 
   it('bind() forwards every argument shape k-rpc-socket\'s bind.apply can produce', async () => {
