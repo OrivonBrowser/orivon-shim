@@ -84,7 +84,7 @@ describe('nested epoll sets', () => {
     expect(await lines(['nested'])).toEqual([
       '1 deep: 0 1', '2 deep: 0 1', '3 deep: 0 1', '4 deep: 0 1', '5 deep: 0 1'
     ])
-  }, 10_000)
+  }, 30_000)
 })
 
 describe('sock_status', () => {

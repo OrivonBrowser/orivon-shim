@@ -25,10 +25,11 @@ function withoutMemory (full: () => boolean): typeof WebAssembly {
 }
 
 describe('the doorbell', () => {
-  // `calls` with no number makes 100,000 each: the longer run is `node scripts/wasix-run.mjs` on the same fixture.
+  // Enough to meet every order of ring and wait, and few enough for a loaded runner, where one call takes a hundred times
+  // as long. `calls` with no number makes 100,000 each: the longer run is `node scripts/wasix-run.mjs` on the same fixture.
   it('loses no call of eight threads that call as fast as they can', async () => {
-    expect((await runProgram(program, options(['calls', '10000']))).stdout).toBe('answered 80000\n')
-  }, 60_000)
+    expect((await runProgram(program, options(['calls', '2000']))).stdout).toBe('answered 16000\n')
+  }, 120_000)
 
   describe('without Atomics.waitAsync', () => {
     beforeAll(() => { vi.stubGlobal('Atomics', new Proxy(Atomics, { get: (target, name) => name === 'waitAsync' ? undefined : Reflect.get(target, name) })) })

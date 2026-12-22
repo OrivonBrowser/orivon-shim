@@ -166,7 +166,7 @@ export async function renamePath (vfs: Vfs, fromBase: string, from: string, toBa
       if (toKey.startsWith(`${fromKey}/`)) fail('EINVAL')
       await vfs.handles.pin(toKey)
       try {
-        await intoExpected(vfs, target.path, async () => { await ask(async () => { await vfs.fs.rename(fromKey, toKey) }) })
+        await intoExpected(vfs, target.path, async () => { await move(vfs, fromKey, toKey) })
       } catch (error) {
         throw await renameError(vfs, fromKey, toKey, error)
       }
@@ -177,6 +177,32 @@ export async function renamePath (vfs: Vfs, fromBase: string, from: string, toBa
       await vfs.rootNames.made(toKey)
     })
   })
+}
+
+/**
+ * Linux moves a file onto one that is open, and a folder with open files in it. Windows refuses both, so there the open file
+ * is moved out of the way and removed once its name is taken, and the folder's files are given back and opened again by
+ * their new names when next used. Between the two moves of the first the name leads nowhere, which another program can see.
+ */
+async function move (vfs: Vfs, from: string, to: string): Promise<void> {
+  const rename = async (source: string, target: string): Promise<void> => { await ask(async () => { await vfs.fs.rename(source, target) }) }
+  try {
+    await rename(from, to)
+  } catch (error) {
+    if (!isErrno(error, 'EPERM') && !isErrno(error, 'EACCES') && !isErrno(error, 'EBUSY')) throw error
+    if (vfs.handles.holds(to)) {
+      const aside = `${to}.replaced-${crypto.randomUUID()}`
+      await rename(to, aside)
+      try {
+        await rename(from, to)
+      } catch (again) {
+        await rename(aside, to)
+        throw again
+      }
+      await ask(async () => { await vfs.fs.rm(aside) })
+    } else if (await vfs.handles.giveBackIn(from)) await rename(from, to)
+    else throw error
+  }
 }
 
 /** Why a rename failed, as Linux says it: a host system may word the same refusal otherwise. */

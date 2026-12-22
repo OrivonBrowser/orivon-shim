@@ -32,7 +32,7 @@ describe('a program with threads', () => {
     ['grow', 'written past the old end\n']
   ])('%s', async (name, stdout) => {
     expect(await run(name)).toMatchObject({ stdout, code: 0 })
-  }, 15_000)
+  }, 30_000)
 
   it('ends with the code a thread exits with while others wait', async () => {
     expect(await run('exit-thread')).toMatchObject({ stdout: 'thread exits the program\n', code: 7 })

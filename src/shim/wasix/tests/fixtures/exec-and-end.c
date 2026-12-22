@@ -68,7 +68,7 @@ int main(int argc, char **argv) {
   // Two threads exec at once; the parent then kills what is left and says how many programs ran.
   if (!strcmp(what, "exec-twice")) {
     pid_t pid = start("race", NULL);
-    usleep(600000);
+    usleep(3000000);
     kill(pid, SIGKILL);
     waitpid(pid, &st, 0);
     printf("killed %d\n", WTERMSIG(st)); fflush(stdout);

@@ -164,23 +164,48 @@ describe('links another program made or changed', () => {
 })
 
 describe('appending', () => {
-  it('loses nothing when two families and a Node program write one file at once', async () => {
-    const one = await world()
-    const two = new Vfs(one.disk.orivon.fs)
+  const line = (who: string, at: number): string => `${who} ${String(at).padStart(3, '0')}\n`
+  const LINES = 40
+
+  /** Every line two families, and whoever `beside` is, append to one file at once. */
+  async function appended (one: World, beside: () => Promise<void> = async () => {}, site: WasiFs = one.disk.orivon.fs): Promise<string[]> {
+    const two = new Vfs(site)
     const files = await Promise.all([one.vfs, two].map(async (vfs) => await open(vfs, '/log', CREAT, WRITE, Fdflags.APPEND)))
-    const line = (who: string, at: number): string => `${who} ${String(at).padStart(3, '0')}\n`
     await Promise.all([
       ...files.map(async (file, who) => {
-        for (let at = 0; at < 40; at++) await file.write(noCall, bytes(line(`p${who}`, at)))
+        for (let at = 0; at < LINES; at++) await file.write(noCall, bytes(line(`p${who}`, at)))
       }),
-      (async () => {
-        const handle = await one.disk.orivon.fs.open('log', 'a')
-        for (let at = 0; at < 40; at++) await handle.write({ position: 0, data: bytes(line('nd', at)) })
-        await handle.close()
-      })()
+      beside()
     ])
     for (const file of files) await done(file)
-    expect((await readFile(join(one.root, 'log'), 'utf8')).split('\n').filter(Boolean)).toHaveLength(120)
+    return (await readFile(join(one.root, 'log'), 'utf8')).split('\n').filter(Boolean)
+  }
+
+  it('loses nothing when two families write one file at once', async () => {
+    expect(await appended(await world())).toHaveLength(2 * LINES)
+  })
+
+  // macOS has no write that goes to the end wherever that is by then, and a Node program does not take the kernel's lock.
+  it.skipIf(process.platform === 'darwin')('loses nothing when a Node program writes it too', async () => {
+    const one = await world()
+    expect(await appended(one, async () => {
+      const handle = await one.disk.orivon.fs.open('log', 'a')
+      for (let at = 0; at < LINES; at++) await handle.write({ position: 0, data: bytes(line('nd', at)) })
+      await handle.close()
+    })).toHaveLength(3 * LINES)
+  })
+
+  it('writes at the end where the system writes where it is told, as macOS does', async () => {
+    vi.stubGlobal('navigator', { platform: 'MacIntel', locks: navigator.locks })
+    try {
+      // A handle opened to append that takes the position it is given at its word.
+      const told = (fs: WasiFs): WasiFs => ({ ...fs, open: async (path, flags) => await fs.open(path, flags.startsWith('a') ? 'r+' : flags) })
+      const one = await world(told)
+      await put(one.vfs, '/log', 'before\n')
+      expect(await appended(one, undefined, told(one.disk.orivon.fs))).toHaveLength(1 + 2 * LINES)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
 

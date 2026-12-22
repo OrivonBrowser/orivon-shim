@@ -241,7 +241,7 @@ export class Linker {
     const imports: Record<string, Record<string, unknown>> = {}
     for (const entry of symbols.info.imports) {
       const from = imports[entry.module] ??= {}
-      from[entry.name] = this.#import(handle, entry, symbols, placement, unresolved)
+      from[entry.name] = this.#importOf(handle, entry, symbols, placement, unresolved)
     }
     return new this.#wasm.Instance(module, imports as WebAssembly.Imports)
   }
@@ -250,7 +250,7 @@ export class Linker {
     return new this.#wasm.Global({ value, mutable }, value === 'i64' ? BigInt(initial) as unknown as number : initial)
   }
 
-  #import (handle: number, entry: ImportInfo, symbols: ModuleSymbols, placement: Placement, unresolved: Unresolved[]): unknown {
+  #importOf (handle: number, entry: ImportInfo, symbols: ModuleSymbols, placement: Placement, unresolved: Unresolved[]): unknown {
     const { module, name } = entry
     if (module === 'env') {
       if (entry.kind === 'memory') return this.#memory

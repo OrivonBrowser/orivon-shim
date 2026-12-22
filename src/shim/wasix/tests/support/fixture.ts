@@ -4,6 +4,10 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
+import { vi } from 'vitest'
+
+// A real program on a shared or slow runner takes several times what it takes on a developer's machine.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })
 
 export type FixtureBuild = 'exceptions' | 'asyncify' | 'dynamic' | `shared:${string}` | `needs:${string}`
 

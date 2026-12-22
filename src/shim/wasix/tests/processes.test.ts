@@ -57,11 +57,14 @@ describe('exec and posix_spawn', () => {
   })
 
   it('gives the new program the environment it was handed, and the caller\'s own when handed none', async () => {
-    expect(lines(await run(['env', 'exec']))).toEqual([
-      'spawn=0', 'A=1 FROM_PARENT=-', 'child=exit 0',
-      'spawn-empty=0', 'A=- FROM_PARENT=-', 'child=exit 0',
-      'spawn-null=0', 'A=- FROM_PARENT=yes', 'child=exit 0',
-      'A=1 FROM_PARENT=-'
+    const printed = lines(await run(['env', 'exec']))
+    // Which of a parent and its new child prints first is nobody's promise: each three lines are one start.
+    const starts = [0, 3, 6, 9].map((from) => printed.slice(from, from + 3).sort())
+    expect(starts).toEqual([
+      ['A=1 FROM_PARENT=-', 'child=exit 0', 'spawn=0'],
+      ['A=- FROM_PARENT=-', 'child=exit 0', 'spawn-empty=0'],
+      ['A=- FROM_PARENT=yes', 'child=exit 0', 'spawn-null=0'],
+      ['A=1 FROM_PARENT=-']
     ])
   })
 

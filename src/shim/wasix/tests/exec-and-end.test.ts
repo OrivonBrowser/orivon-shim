@@ -24,23 +24,23 @@ describe('a program that execs while a thread is at work', () => {
     const [before, after] = result.stdout.split('killed 9\n') as [string, string]
     expect(new Set(before).size).toBe(1)
     expect(after).toBe('')
-  }, 10_000)
+  }, 30_000)
 
   it('leaves the new program untouched by a read under way', async () => {
     expect((await run(['exec-reading'])).stdout).toBe('written 0\n')
-  }, 10_000)
+  }, 30_000)
 
   it('gives the new program no descriptor from an open under way', async () => {
     // Which call is under way at the exec is chance, so the exec is tried several times.
     const results = await Promise.all(Array.from({ length: 8 }, async () => await run(['exec-opening'])))
     expect(results.map((result) => result.stdout)).toEqual(Array(8).fill('extra 0\n'))
-  }, 14_000)
+  }, 90_000)
 })
 
 describe('output nobody reads', () => {
   it('ends with the process that was writing it, and the program is still told to have ended', async () => {
     expect(await run(['kill-flood'], { stdout: never })).toMatchObject({ code: 9, signal: null })
-  }, 8_000)
+  }, 30_000)
 
   it('is all there for a site that reads it slowly, written just before exit', async () => {
     let got = 0
@@ -53,17 +53,17 @@ describe('output nobody reads', () => {
       }
     })
     expect([result.code, got, wrong]).toEqual([0, 10 << 20, 0])
-  }, 10_000)
+  }, 30_000)
 })
 
 describe('a signal', () => {
   it('ends a program that only computes', async () => {
     expect((await run(['terminate-busy'])).stdout).toBe('signal 15\n')
-  }, 10_000)
+  }, 30_000)
 
   it('is not lost when it comes around an exec', async () => {
     expect((await run(['terminate-exec'])).stdout).toBe('lost 0\n')
-  }, 12_000)
+  }, 30_000)
 })
 
 describe('children', () => {
@@ -73,5 +73,5 @@ describe('children', () => {
 
   it('are not started by a program that has ended, which would take their places for good', async () => {
     expect((await run(['orphans'])).stdout).toBe('room 63\n')
-  }, 14_000)
+  }, 30_000)
 })

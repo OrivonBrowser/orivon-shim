@@ -1,7 +1,7 @@
 # src/shim/wasix: a WASIX host
 
 Runs a program compiled to WASIX (WASI plus processes, threads, sockets and signals) as
-`child_process.spawn` runs it: a module that imports a shared memory is this host's, any other stays with
+`child_process.spawn` runs it: a module that imports a shared memory, the WASIX calls or `wasi_unstable` is this host's, any other stays with
 the preview1 host (`../wasi/`). It translates; it holds no authority.
 
 ## What is here

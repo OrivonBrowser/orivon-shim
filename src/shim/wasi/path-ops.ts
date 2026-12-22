@@ -208,6 +208,8 @@ export function * renamePath (ctx: HostContext, from: ResolvedPath, to: Resolved
   const source = yield * ctx.stat(from.path)
   assertTrailingSlashFits(from, source)
   if (to.trailingSlash && !source.isDirectory) throw new PathError(Errno.NOTDIR)
+  // Windows would put the folder in the file's place and lose the file.
+  if (source.isDirectory && (yield * ctx.statIfExists(to.path))?.isDirectory === false) throw new PathError(Errno.NOTDIR)
   yield * fsCall('rename', from.path, to.path)
   yield * unmarkName(from.path)
   yield * markName(to.path)
