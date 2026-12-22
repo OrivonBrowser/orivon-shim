@@ -262,7 +262,7 @@ describe('every name a module\'s namespace exports', () => {
     const names = listed.out as Record<string, string[]>
     expect(Object.keys(names)).toEqual(SPECIFIERS)
     // Every module has names to read, the refused ones among them.
-    expect(names.net).toContain('_createServerHandle')
+    expect(names.child_process).toContain('_forkChild')
     expect(names.electron).toContain('BrowserWindow')
     for (const specifier of SPECIFIERS) expect(names[specifier]?.length, specifier).toBeGreaterThan(0)
 
