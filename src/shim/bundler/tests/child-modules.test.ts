@@ -153,7 +153,7 @@ describe('the target of a logging transport', () => {
 
   it('is held by the thread that loads it, though it is in a package', async () => {
     const result = await esbuild.build({ entryPoints: ['src/logs.js'], absWorkingDir: root, outdir: 'out', bundle: true, format: 'esm', write: false, logLevel: 'silent', plugins: [orivonShimPlugin()] })
-    const worker = result.outputFiles.find((output) => output.path.endsWith('pino/worker.mjs'))?.text ?? ''
+    const worker = result.outputFiles.find((output) => output.path.replaceAll('\\', '/').endsWith('pino/worker.mjs'))?.text ?? ''
     for (const path of ['node_modules/pino/file.js', 'node_modules/pino/multi.js', 'node_modules/pretty/index.js', 'src/own.js']) expect(worker).toContain(`("/orivon/app/${path}"`)
   })
 })

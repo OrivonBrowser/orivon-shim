@@ -6,12 +6,11 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import esbuild from 'esbuild'
 import type { BuildOptions } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { orivonShimPlugin } from '../esbuild-plugin.js'
-import { runBundles } from './run-bundles.js'
+import { inAppPaths, runBundles } from './run-bundles.js'
 
 let dir = ''
 beforeAll(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'orivon-require-'))) })
@@ -30,13 +29,7 @@ function inNode (root: string, entry: string): unknown {
   const report = "data:text/javascript,process.on('exit', () => process.stdout.write(JSON.stringify(globalThis.out)))"
   const ran = spawnSync(process.execPath, ['--import', report, join(root, entry)], { encoding: 'utf8' })
   expect(ran.stderr).toBe('')
-  // Each string is read before its folder is replaced: JSON writes a Windows path's backslashes doubled.
-  const url = pathToFileURL(root).href
-  return JSON.parse(ran.stdout, (_key, value: unknown) => {
-    if (typeof value !== 'string') return value
-    const named = value.replaceAll(url, 'file:///orivon/app')
-    return named.includes(root) ? named.replaceAll(root, '/orivon/app').replaceAll('\\', '/') : named
-  })
+  return inAppPaths(ran.stdout, root)
 }
 
 /** A site's files where nothing was written: what a `require` of the bundle's run time reads. */
