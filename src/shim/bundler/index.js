@@ -1698,7 +1698,8 @@ var NODE_CALL = /(?<![\w$]|function\s)(?:spawn|spawnSync|execFile|execFileSync)\
 var LITERAL = String.raw`(?:'[^'\\\n]*'|"[^"\\\n]*"|` + "`[^`\\\\$\\n]*`)";
 var RELATIVE_LITERAL = String.raw`(?:'\.\.?\/[^'\\\n]*'|"\.\.?\/[^"\\\n]*")`;
 var JOIN = String.raw`(?:\(\s*0\s*,\s*[\w$]+\s*\.\s*(?:join|resolve)\s*\)|(?<![\w$.])(?:[\w$]+\s*\.\s*)?(?:join|resolve))`;
-var DIR = String.raw`(?:__dirname|import\.meta\.dirname|(?:path\s*\.\s*)?dirname\s*\(\s*fileURLToPath\s*\(\s*import\.meta\.url\s*\)\s*\))`;
+var META_URL2 = String.raw`(?:(?:import\s*\.\s*meta|__orivonImportMeta)\s*\.\s*url|\(\s*"file:\/\/\/[^"\n]*"\s*\)|"file:\/\/\/[^"\n]*")`;
+var DIR = String.raw`(?:__dirname|import\.meta\.dirname|(?:path\s*\.\s*)?dirname\s*\(\s*fileURLToPath\s*\(\s*(?:import\.meta|__orivonImportMeta)\.url\s*\)\s*\))`;
 var ANYWHERE = [
   // join(__dirname, 'a', 'b.js'), path.resolve(import.meta.dirname, '../b.js')
   { pattern: `${JOIN}\\s*\\(\\s*${DIR}\\s*,\\s*(${LITERAL}(?:\\s*,\\s*${LITERAL})*)\\s*,?\\s*\\)`, at: (parts, { folder }) => join5(folder, ...parts) },
@@ -1707,9 +1708,9 @@ var ANYWHERE = [
   { pattern: `\`\\$\\{${DIR}\\}([^\`$]*)\``, at: ([name], { folder }) => join5(folder, name) },
   // require.resolve('./b'), new URL('./b.js', import.meta.url), and fileURLToPath of it
   { pattern: `require\\s*\\.\\s*resolve\\s*\\(\\s*(${RELATIVE_LITERAL})\\s*\\)`, at: ([name], { folder }) => resolve4(folder, name), replaced: "path" },
-  { pattern: `new\\s+URL\\s*\\(\\s*(${LITERAL})\\s*,\\s*import\\.meta\\.url\\s*\\)`, at: ([name], { folder }) => resolve4(folder, name), replaced: "url" },
+  { pattern: `new\\s+URL\\s*\\(\\s*(${LITERAL})\\s*,\\s*${META_URL2}\\s*\\)`, at: ([name], { folder }) => resolve4(folder, name), replaced: "url" },
   // fileURLToPath(import.meta.url + '/../b.js')
-  { pattern: `fileURLToPath\\s*\\(\\s*import\\.meta\\.url\\s*\\+\\s*(${LITERAL})\\s*\\)`, at: ([name], { file }) => join5(file, name), replaced: "path" }
+  { pattern: `fileURLToPath\\s*\\(\\s*${META_URL2}\\s*\\+\\s*(${LITERAL})\\s*\\)`, at: ([name], { file }) => join5(file, name), replaced: "path" }
 ];
 var AS_ARGUMENT = [
   ...ANYWHERE.slice(0, 3),
@@ -1718,10 +1719,11 @@ var AS_ARGUMENT = [
   { pattern: `(?:path\\s*\\.\\s*)?resolve\\s*\\(\\s*(${LITERAL})\\s*\\)`, at: ([name], { root }) => resolve4(root, name), replaced: "path" },
   { pattern: "__filename", at: (_parts, { file }) => file },
   { pattern: `require\\s*\\.\\s*resolve\\s*\\(\\s*(${LITERAL})\\s*\\)`, at: ([name], { folder }) => resolve4(folder, name), replaced: "path" },
-  { pattern: `(?:fileURLToPath\\s*\\(\\s*)?new\\s+URL\\s*\\(\\s*(${LITERAL})\\s*,\\s*import\\.meta\\.url\\s*\\)\\s*\\)?`, at: ([name], { folder }) => resolve4(folder, name), replaced: "path" }
+  { pattern: `(?:fileURLToPath\\s*\\(\\s*)?new\\s+URL\\s*\\(\\s*(${LITERAL})\\s*,\\s*${META_URL2}\\s*\\)\\s*\\)?`, at: ([name], { folder }) => resolve4(folder, name), replaced: "path" }
 ];
 var THREADED = /worker|thread|child_process|piscina|tinypool|synckit/i;
-var TARGET = /\btarget\s*:\s*(['"])((?:@[\w.-]+\/)?[\w.-]+(?:\/[\w./-]+)?)\1/g;
+var PINO = /['"]pino['"]/;
+var TARGET = /\btarget\s*:\s*('[^'\n]*'|"[^"\n]*"|[A-Za-z_$][\w$]*(?=\s*[,})]))/g;
 function argument(source, mask, from) {
   let depth = 0;
   for (let at = from; at < mask.length; at++) {
@@ -1774,7 +1776,26 @@ function forkTargets(source, file, root) {
       break;
     }
   }
-  if (!THREADED.test(source)) return found;
+  const logs = PINO.test(source) || /[\\/]node_modules[\\/]pino[\\/]/.test(file);
+  if (logs) {
+    for (const match of source.matchAll(TARGET)) {
+      if (!isCode(match.index)) continue;
+      const written = match[1];
+      const quoted = /^['"]/.test(written);
+      const text = quoted ? written : constant(source, mask, written);
+      const name = text === void 0 ? void 0 : /^(['"])((?:@[\w.-]+\/)?[\w.-]+(?:\/[\w./-]+)?)\1$/.exec(text)?.[2];
+      if (name === void 0) continue;
+      let path;
+      try {
+        path = createRequire3(file).resolve(name);
+      } catch {
+        continue;
+      }
+      const at = match.index + match[0].lastIndexOf(written);
+      found.push(name.startsWith("pino/") ? { path, guessed: true, held: true } : { path, span: [at, at + written.length], as: "path", guessed: true, held: true });
+    }
+  }
+  if (!logs && !THREADED.test(source)) return found;
   for (const form of ANYWHERE) {
     for (const match of source.matchAll(new RegExp(form.pattern, "g"))) {
       const start = match.index;
@@ -1784,21 +1805,8 @@ function forkTargets(source, file, root) {
       const path = read2(form, match, place);
       if (path === void 0) continue;
       taken.push([start, end]);
-      found.push(form.replaced === void 0 ? { path, guessed: true } : { path, span: [start, end], as: form.replaced, guessed: true });
-    }
-  }
-  if (/['"]pino['"]/.test(source)) {
-    for (const match of source.matchAll(TARGET)) {
-      const name = match[2];
-      if (name.startsWith("pino/") || !isCode(match.index)) continue;
-      let path;
-      try {
-        path = createRequire3(file).resolve(name);
-      } catch {
-        continue;
-      }
-      const at = match.index + match[0].indexOf(match[1]);
-      found.push({ path, span: [at, at + name.length + 2], as: "path", guessed: true });
+      const held = logs ? { held: true } : {};
+      found.push(form.replaced === void 0 ? { path, guessed: true, ...held } : { path, span: [start, end], as: form.replaced, guessed: true, ...held });
     }
   }
   return found;
@@ -1819,12 +1827,13 @@ function registerChildModules(build, options, virtualRoot2, signals, plugin) {
   const children = shared?.found ?? /* @__PURE__ */ new Map();
   const from = shared?.from ?? "";
   const listed2 = (options.forks || []).map((name) => resolve4(root, name));
-  const add = (path, guessed = false) => {
+  const add = (path, guessed = false, held = false) => {
     const file = fileAt(path);
     if (file === void 0 || !/\.[cm]?[jt]sx?$/.test(file)) return void 0;
     const known = children.get(path);
     const child = known ?? { path, file, guessed };
     if (!guessed) child.guessed = false;
+    if (held) child.held = true;
     children.set(path, child);
     return child;
   };
@@ -1842,14 +1851,15 @@ function registerChildModules(build, options, virtualRoot2, signals, plugin) {
     setup(child) {
       child.onResolve({ filter: new RegExp(`^${DATA}$`) }, () => ({ path: DATA, namespace: DATA }));
       child.onLoad({ filter: /.*/, namespace: DATA }, () => {
-        const others = [...children.values()].filter((one) => one.path !== own && !one.guessed).concat([...children.values()].filter((one) => one.path !== own && one.guessed && !/[\\/]node_modules[\\/]/.test(one.path)));
-        const lines = others.map((one) => `held.set(${served(one.path)}, () => require(${JSON.stringify(one.file)}))`);
+        const others = [...children.values()].filter((one) => one.path !== own && (!one.guessed || one.held === true || !/[\\/]node_modules[\\/]/.test(one.path)));
+        const lines = others.map((one) => `hold(${served(one.path)}, () => require(${JSON.stringify(one.file)}))`);
         const contents = lines.length === 0 ? "" : [
-          "import { createRequire } from 'node:module'",
+          // `require()` of the path answers it (polyfills/bundle-require.ts), and `import()` of it reads the map.
+          "import { bundleRequire } from 'orivon-node-shim/bundle-require'",
           'const held = (globalThis[Symbol.for("orivon.module.bundled")] ??= new Map())',
-          ...lines,
-          // A `require()` of a path made as the program runs reaches the global, which a thread of Node's has not: it answers only here.
-          `globalThis.require ??= (id) => held.get(String(id).replace(/^file:\\/\\//, ''))?.() ?? createRequire(${JSON.stringify(`${virtualRoot2}/index.js`)})(id)`
+          `const { known } = bundleRequire(${JSON.stringify(`${virtualRoot2}/index.js`)})`,
+          "const hold = (path, take) => { held.set(path, take); known(path, take) }",
+          ...lines
         ].join("\n");
         return { contents, loader: "js", resolveDir: root };
       });
@@ -1888,9 +1898,9 @@ function registerChildModules(build, options, virtualRoot2, signals, plugin) {
   const skips = options.forks === false;
   return {
     step: {
-      wants: (source) => !skips && (THREADED.test(source) || /['"]pino['"]/.test(source) || /\b(?:spawn|execFile)(?:Sync)?\s*\(|\bfork\s*\(/.test(source)),
+      wants: (source) => !skips && (THREADED.test(source) || PINO.test(source) || /\b(?:spawn|execFile)(?:Sync)?\s*\(|\bfork\s*\(/.test(source)),
       apply: async (source, file) => {
-        const found = forkTargets(source, file, root).filter(({ path, guessed }) => add(path, guessed) !== void 0);
+        const found = forkTargets(source, file, root).filter(({ path, guessed, held }) => add(path, guessed, held) !== void 0);
         const all = [.../* @__PURE__ */ new Set([...found.map(({ path }) => path), ...listed2])];
         if (all.length === 0) return void 0;
         let text = source;
@@ -1915,6 +1925,8 @@ var BUILTINS2 = new Set(builtinModules3);
 var WANTS2 = /(?<![\w$.])require\s*(?:\(\s*(?!(?:'[^'\n]*'|"[^"\n]*")\s*\))|\.\s*(?:resolve|cache|extensions)(?![\w$])|\[\s*['"](?:resolve|cache|extensions)['"])/;
 var EVAL_REQUIRE = /(?<![\w$.])eval\s*\(\s*(['"`])(?:(?!\1)[^\n])*?(?<![\w$.])require(?![\w$])/;
 var EVAL_MAIN = /(?<![\w$.])eval\s*\(\s*(['"`])(?:(?!\1)[^\n])*?(?<![\w$.])require\s*\.\s*main(?![\w$])/;
+var EVAL_FILE = /(?<![\w$.])eval\s*\(\s*(['"`])(?:(?!\1)[^\n])*?(?<![\w$.])__(?:dirname|filename)(?![\w$])/;
+var NAMES_FILE = /(?<![\w$.])__(?:dirname|filename)(?![\w$])/;
 var MODULE_FIELDS = /(?<![\w$.])module\s*\.\s*(?:paths|filename|id|path|loaded|children|require)(?![\w$])|\{[^{}]*\}\s*=\s*module(?![\w$.])/g;
 var META_RESOLVE = /(?:import\s*\.\s*meta|__orivonImportMeta)\s*\.\s*resolve\s*\(/;
 var READS_CACHE = /(?<![\w$.])require\s*(?:\.\s*cache(?![\w$])|\[\s*['"]cache['"]\s*\])/g;
@@ -1964,6 +1976,7 @@ function programReadsCache(entries, shimTree) {
 }
 var stringOf = (node) => node?.type === "Literal" && typeof node.value === "string" ? node.value : node?.type === "TemplateLiteral" && node.expressions.length === 0 ? node.quasis[0].value.cooked : void 0;
 var namesModuleFields = (source, mask) => [...source.matchAll(MODULE_FIELDS)].some((match) => mask[match.index] !== " ");
+var evalOfRequire = (node) => node.callee.type === "Identifier" && node.callee.name === "eval" && node.arguments.length === 1 && stringOf(node.arguments[0]) === "require";
 function declaresRequire2(nodes) {
   const names = (node) => node !== null && node !== void 0 && (node.type === "Identifier" && node.name === "require" || node.type === "AssignmentPattern" && names(node.left) || node.type === "RestElement" && names(node.argument));
   return nodes.some((node) => (node.type === "VariableDeclarator" || node.type === "FunctionDeclaration" || node.type === "ClassDeclaration") && names(node.id) || /Function/.test(node.type) && node.params.some(names) || node.type === "CatchClause" && names(node.param) || (node.type === "ImportSpecifier" || node.type === "ImportDefaultSpecifier") && names(node.local));
@@ -2047,6 +2060,13 @@ function requireMembersStep(build, placeOf, packageSources, shimTree) {
         const callee = node.callee;
         const argument2 = node.arguments[0];
         const request = stringOf(argument2);
+        if (callee.type === "CallExpression" && request !== void 0 && evalOfRequire(callee)) {
+          replace(callee, "require");
+          handled.add(callee);
+          await child(node, request);
+          continue;
+        }
+        if (handled.has(node)) continue;
         const ofModule = !ownModule && callee.type === "MemberExpression" && callee.computed !== true && callee.object.name === "module" && callee.property.name === "require";
         if ((isRequire(callee) || ofModule) && argument2 !== void 0) {
           if (request === void 0) {
@@ -2058,6 +2078,10 @@ function requireMembersStep(build, placeOf, packageSources, shimTree) {
         } else if (callee.type === "Identifier" && callee.name === "eval" && node.arguments.length === 1 && request !== void 0 && /(?<![\w$.])require(?![\w$])/.test(request) && !/(?<![\w$.])var\s/.test(request)) {
           insert2(node.start, `${HELPER}.seen((require) => `);
           insert2(node.end, ")");
+        } else if (callee.type === "Identifier" && callee.name === "eval" && node.arguments.length === 1 && request !== void 0 && NAMES_FILE.test(request) && !/(?<![\w$.])var\s/.test(request)) {
+          const own = placeOf(file);
+          insert2(node.start, "((__dirname, __filename) => ");
+          insert2(node.end, `)(${own.dirname}, ${own.filename})`);
         } else if (member(callee) === "resolve" && request !== void 0 && node.arguments.length <= 2) {
           const found = await resolvedChanges(node, request, source, file);
           if (found.length === 0) continue;
@@ -2071,7 +2095,7 @@ function requireMembersStep(build, placeOf, packageSources, shimTree) {
     return changes;
   };
   return {
-    wants: (source) => build.initialOptions.bundle === true && (cached || WANTS2.test(source) || EVAL_REQUIRE.test(source) || source.search(MODULE_FIELDS) !== -1 || META_RESOLVE.test(source) || CREATED_RESOLVE.test(source)),
+    wants: (source) => build.initialOptions.bundle === true && (cached || WANTS2.test(source) || EVAL_REQUIRE.test(source) || EVAL_FILE.test(source) || source.search(MODULE_FIELDS) !== -1 || META_RESOLVE.test(source) || CREATED_RESOLVE.test(source)),
     apply: async (source, file, loader) => {
       if (shimTree(file) || extname3(file) === ".json") return void 0;
       const compiled = loader === "js" ? source : await toJavaScript(build, source, file, loader);
@@ -2080,7 +2104,7 @@ function requireMembersStep(build, placeOf, packageSources, shimTree) {
       const ownModule = OWN_MODULE.test(mask);
       const wrap = !esm && (cached || namesModuleFields(compiled, mask) || EVAL_MAIN.test(compiled)) && !ownModule && !/\b(?:const|let|class)\s+exports(?![\w$])/.test(mask);
       const changes = await metaChanges(compiled, mask, file);
-      if (!esm && (wrap || WANTS2.test(compiled) || EVAL_REQUIRE.test(compiled))) changes.push(...await requireChanges(compiled, file, wrap, ownModule) ?? []);
+      if (!esm && (wrap || WANTS2.test(compiled) || EVAL_REQUIRE.test(compiled) || EVAL_FILE.test(compiled))) changes.push(...await requireChanges(compiled, file, wrap, ownModule) ?? []);
       if (CREATED_RESOLVE.test(compiled)) changes.push(...await createdChanges(compiled, file));
       const usesHelper = changes.some((change) => change.text.includes(HELPER));
       const wraps = wrap && parseJavaScript(compiled) !== void 0;
