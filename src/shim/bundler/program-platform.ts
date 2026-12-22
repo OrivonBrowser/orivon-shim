@@ -54,11 +54,11 @@ export function nodeExportOf (dir: string): string | undefined {
  * that runs one takes the pool's Node build too, and both ends speak through `worker_threads`.
  */
 export const THREAD_POOLS = /^(?:workerpool|threads)(?:\/|$)/
-const IN_THREAD_POOL = /[\/]node_modules[\/](?:workerpool|threads)[\/]/
+const IN_THREAD_POOL = /[\\/]node_modules[\\/](?:workerpool|threads)[\\/]/
 
 /** The keys of the `browser` map of the package at `dir`: what esbuild would swap or leave out for a page. */
 function browserKeys (file: string): ReadonlySet<string> {
-  const dir = /^.*[\/]node_modules[\/](?:workerpool|threads)(?=[\/])/.exec(file)?.[0]
+  const dir = /^.*[\\/]node_modules[\\/](?:workerpool|threads)(?=[\\/])/.exec(file)?.[0]
   if (dir === undefined) return new Set()
   const { browser } = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { browser?: unknown }
   return new Set(typeof browser === 'object' && browser !== null ? Object.keys(browser) : [])
@@ -81,7 +81,7 @@ export function registerThreadPools (build: PluginBuild): void {
     const relative = /^\.\.?(?:\/|$)/.test(args.path)
     if (!relative && !browserKeys(args.importer).has(args.path)) return undefined
     const path = relative ? fileAt(resolve(dirname(args.importer), args.path)) : asNode(args.path, dirname(args.importer))
-    return path === undefined || !/[\/]/.test(path) ? undefined : { path }
+    return path === undefined || !/[\\/]/.test(path) ? undefined : { path }
   })
 }
 
@@ -106,7 +106,7 @@ function optionalFor (importer: string, name: string): boolean {
 export function registerAbsentOptional (build: PluginBuild, installed: (name: string, fromDir: string) => string | undefined): void {
   build.onResolve({ filter: /^(?:@[\w.-]+\/)?[\w.-]+(?:\/|$)/ }, (args) => {
     if (args.kind !== 'require-call' && args.kind !== 'dynamic-import') return undefined
-    if (!/[\/]node_modules[\/]/.test(args.importer)) return undefined
+    if (!/[\\/]node_modules[\\/]/.test(args.importer)) return undefined
     const name = args.path.split('/').slice(0, args.path.startsWith('@') ? 2 : 1).join('/')
     return installed(name, dirname(args.importer)) === undefined && optionalFor(args.importer, name) ? { path: args.path, namespace: ABSENT_NAMESPACE } : undefined
   })

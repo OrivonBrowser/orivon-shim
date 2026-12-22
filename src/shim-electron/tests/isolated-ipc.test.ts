@@ -66,7 +66,7 @@ describe('a data: page of a window that gives its page Node', () => {
       await new BrowserWindow({ webPreferences: ${JSON.stringify(NODE)} }).loadURL(${JSON.stringify(page('window.early = [typeof process, typeof Buffer, typeof require, process.env.SET_BY_MAIN].join(" ")'))})`)
     expect(await run(it, 2, 'window.early')).toBe('object function function yes')
     expect(await run(it, 2, '[typeof process, global === window, typeof setImmediate, typeof module.exports, exports === module.exports, typeof process.nextTick, typeof process.versions.node]')).toEqual(['object', true, 'function', 'object', true, 'function', 'string'])
-    expect(await run(it, 2, 'require("node:path").join("a", "b") + " " + require("util").format("%s", Buffer.from("hi").toString("hex")) + " " + typeof require("events")')).toBe('a/b 6869 function')
+    expect(await run(it, 2, 'require("node:path").posix.join("a", "b") + " " + require("util").format("%s", Buffer.from("hi").toString("hex")) + " " + typeof require("events")')).toBe('a/b 6869 function')
     expect(await run(it, 2, 'new Promise((resolve) => process.nextTick(() => setImmediate(() => resolve("ran"))))')).toBe('ran')
     // A function of main's written out by toString() has the build's names for process and Buffer.
     expect(await run(it, 2, '(() => [process2.versions.node === process.versions.node, Buffer3.from("a").length])()')).toEqual([true, 1])

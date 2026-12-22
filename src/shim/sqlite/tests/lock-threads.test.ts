@@ -23,6 +23,8 @@ let disk: RealDiskFs
 let threads: Array<{ end: () => Promise<void> }>
 /** Set by a test: a write of this many bytes or more to the database file is never answered. */
 let stall: (() => void) | undefined
+/** Set by a test: how many of the next folders in the lock's folder Windows refuses to make, while one of that name is still going. */
+let inUse = 0
 
 beforeAll(async () => {
   const built = await esbuild.build({
@@ -36,7 +38,7 @@ beforeAll(async () => {
   writeFileSync(entry, built.outputFiles[0]?.text ?? '')
 })
 afterAll(() => { rmSync(scratch, { recursive: true, force: true }) })
-beforeEach(async () => { disk = await createRealDiskFs(); threads = []; stall = undefined })
+beforeEach(async () => { disk = await createRealDiskFs(); threads = []; stall = undefined; inUse = 0 })
 afterEach(async () => { for (const thread of threads) await thread.end(); await disk.cleanup() })
 
 /** The disk, with a database write that can be made to hang: where a test stops a thread in mid-commit. */
@@ -58,7 +60,11 @@ function stalling (orivon: Orivon): Orivon {
       }
     }
   }
-  return { ...orivon, fs: { ...orivon.fs, open } }
+  const mkdir: Orivon['fs']['mkdir'] = async (path, options) => {
+    if (path.includes('.lock/') && inUse-- > 0) throw Object.assign(new Error('the filesystem operation failed'), { name: 'OrivonError', code: 'internal', platformCode: 'EPERM' })
+    await orivon.fs.mkdir(path, options)
+  }
+  return { ...orivon, fs: { ...orivon.fs, open, mkdir } }
 }
 
 interface Thread {
@@ -135,6 +141,19 @@ describe('two threads on one database file', () => {
     await a.run('exec', 'begin immediate; insert into t (body) values (2)')
     expect(await b.run('all', COUNT)).toEqual([{ n: 1 }])
     await a.run('exec', 'commit')
+    expect(await b.run('all', COUNT)).toEqual([{ n: 2 }])
+  })
+
+  it('a file of the lock that is in use for a moment makes the lock busy, and timeout waits it out', async () => {
+    const [, b] = await seeded()
+    inUse = 1
+    expect(await b.run('exec', 'begin immediate')).toEqual(busy)
+    expect(inUse).toBeLessThan(1)
+    expect(await b.run('exec', 'begin immediate; rollback')).toBeUndefined()
+    await b.run('close')
+    await b.run('open', DB, { timeout: 5000 })
+    inUse = 3
+    expect(await b.run('exec', 'insert into t (body) values (2)')).toBeUndefined()
     expect(await b.run('all', COUNT)).toEqual([{ n: 2 }])
   })
 

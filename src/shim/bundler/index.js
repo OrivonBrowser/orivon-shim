@@ -1706,9 +1706,9 @@ function nodeExportOf(dir) {
   return file === void 0 ? void 0 : join4(dir, file);
 }
 var THREAD_POOLS = /^(?:workerpool|threads)(?:\/|$)/;
-var IN_THREAD_POOL = /[\/]node_modules[\/](?:workerpool|threads)[\/]/;
+var IN_THREAD_POOL = /[\\/]node_modules[\\/](?:workerpool|threads)[\\/]/;
 function browserKeys(file) {
-  const dir = /^.*[\/]node_modules[\/](?:workerpool|threads)(?=[\/])/.exec(file)?.[0];
+  const dir = /^.*[\\/]node_modules[\\/](?:workerpool|threads)(?=[\\/])/.exec(file)?.[0];
   if (dir === void 0) return /* @__PURE__ */ new Set();
   const { browser } = JSON.parse(readFileSync5(join4(dir, "package.json"), "utf8"));
   return new Set(typeof browser === "object" && browser !== null ? Object.keys(browser) : []);
@@ -1730,7 +1730,7 @@ function registerThreadPools(build) {
     const relative6 = /^\.\.?(?:\/|$)/.test(args.path);
     if (!relative6 && !browserKeys(args.importer).has(args.path)) return void 0;
     const path = relative6 ? fileAt(resolve4(dirname6(args.importer), args.path)) : asNode(args.path, dirname6(args.importer));
-    return path === void 0 || !/[\/]/.test(path) ? void 0 : { path };
+    return path === void 0 || !/[\\/]/.test(path) ? void 0 : { path };
   });
 }
 var ABSENT_NAMESPACE = "orivon-shim-absent";
@@ -1750,7 +1750,7 @@ function optionalFor(importer, name) {
 function registerAbsentOptional(build, installed) {
   build.onResolve({ filter: /^(?:@[\w.-]+\/)?[\w.-]+(?:\/|$)/ }, (args) => {
     if (args.kind !== "require-call" && args.kind !== "dynamic-import") return void 0;
-    if (!/[\/]node_modules[\/]/.test(args.importer)) return void 0;
+    if (!/[\\/]node_modules[\\/]/.test(args.importer)) return void 0;
     const name = args.path.split("/").slice(0, args.path.startsWith("@") ? 2 : 1).join("/");
     return installed(name, dirname6(args.importer)) === void 0 && optionalFor(args.importer, name) ? { path: args.path, namespace: ABSENT_NAMESPACE } : void 0;
   });
