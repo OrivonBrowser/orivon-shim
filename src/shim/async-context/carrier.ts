@@ -1,4 +1,4 @@
-// What the running code's execution context is, and how it crosses an `await`. The build half (../bundler/context-../bundler/context-transform.ts) rewrites
+// What the running code's execution context is, and how it crosses an `await`. The build half (../bundler/context-transform.ts) rewrites
 // an app's async functions to call the short methods of `$oc$` below at each suspension and resumption; async_hooks
 // reads and writes the same frame. No engine carries context across a native `await`, so the code that awaits does.
 //
@@ -50,12 +50,27 @@ export interface Run {
   held: Frame | undefined
   /** What to put back when its resumed part ends; undefined in the part that runs in its caller's frame. */
   restore: Frame | undefined
-  /** The async generator this run is, when a next, return or throw call started or resumed it. */
-  generator: object | undefined
+  /** The calls the async generator this run is was asked for; undefined for any other function. */
+  asked: Asked | undefined
+  /** Counts its suspensions, so that what is learnt of one is not taken for another. */
+  stops: number
+  /** The generator waits at a `yield` with no call left to answer: the next call resumes it at once, in its caller's frame. */
+  parked: boolean
+  /** It was taken to have answered a call, by what its `yield*` was given, which may turn out to end the `yield*` instead. */
+  guessed: boolean
+  /** The frame of the `return()` that resumed it: the engine awaits the value first, and only then runs what the return unwinds. */
+  returned: Frame | undefined
   /** The id `before` was told for and `after` was not yet, or 0. */
   open: number
   /** The function's own promise, told to the hooks: its resource is a stand-in, as the function cannot reach it. */
   own?: Frame | undefined
+}
+
+/** What an async generator was asked for by next, return and throw. */
+interface Asked {
+  /** The calls not answered yet. */
+  waiting: number
+  run: Run | undefined
 }
 
 type Callable = (this: unknown, ...args: unknown[]) => unknown
@@ -104,24 +119,25 @@ export interface Carrier {
   resuming: <R>(generator: unknown, method: string, call: () => R) => R
   // The methods the transform writes calls to.
   n: () => Run
-  a: (value: unknown, run: Run) => unknown
+  a: (value: unknown, run: Run, yields?: 1) => unknown
+  s: <T>(value: T, run: Run) => T
   r: <T>(value: T, run: Run) => T
   y: <T>(value: T, run: Run) => T
   c: (run: Run) => void
   k: <T>(error: T, run: Run) => T
   e: (run: Run) => void
-  t: <T>(value: T) => T
-  x: (executor: unknown) => unknown
-  f: (iterable: unknown, run: Run) => unknown
+  t: <T>(value: T, later?: 1) => T
+  x: (executor: unknown, constructor: unknown) => unknown
+  f: (iterable: unknown, run: Run, delegate?: 1) => unknown
+  u: (run: Run) => object
 }
 
 function create (): Carrier {
   const root: Frame = { stores: new Map(), asyncId: 1, triggerId: 0, resource: {} }
   let frame = root
-  /** The async generator whose next, return or throw is on the stack and that has not resumed yet. */
-  let entering: object | undefined
-  /** A generator told to return: the engine awaits the value first, then runs its finally blocks in the caller's frame. */
-  const returning = new WeakMap<object, Frame>()
+  /** The calls of the async generator whose next or throw is on the stack and that has not resumed yet. */
+  let entering: Asked | undefined
+  const generators = new WeakMap<object, Asked>()
   const failures = new WeakMap<object, Frame>()
   const promiseIds = new WeakMap<object, number>()
   const parents = new WeakMap<object, object>()
@@ -180,19 +196,76 @@ function create (): Carrier {
     carrier.bridge!.before(run.open)
   }
 
-  /** A thenable's `then` runs in a later microtask: it carries the frame of the code that awaited, returned or resolved with it. */
-  function thenable<T> (value: T): T {
+  /**
+   * A thenable's `then` runs in a later microtask: it carries the frame of the code that awaited, returned or resolved
+   * with it. `heard` is told what it resolves with, before the engine is.
+   */
+  function thenable<T> (value: T, heard?: (value: unknown) => void): T {
     if (!carrier.active || !keyed(value)) return value
     let then: unknown
     try {
-      if (Object.getPrototypeOf(value) === proto && (value as { constructor?: unknown }).constructor === NativePromise) return value
+      if (native(value)) return value
       then = (value as { then?: unknown }).then
     } catch {
       return value // The engine reads it again and rejects with what it throws.
     }
     if (typeof then !== 'function') return value
     const held = frame
-    return { then (resolve: unknown, reject: unknown) { return within(held, then as Callable, value, [resolve, reject]) } } as T
+    return {
+      then (resolve: (answer: unknown) => void, reject: unknown) {
+        const told = heard === undefined ? resolve : (answer: unknown) => { heard(answer); resolve(answer) }
+        return within(held, then as Callable, value, [told, reject])
+      }
+    } as T
+  }
+
+  /** A promise the engine awaits as it is, with no call of its `then`. */
+  function native (value: object): boolean {
+    try {
+      return Object.getPrototypeOf(value) === proto && (value as { constructor?: unknown }).constructor === NativePromise
+    } catch {
+      return false
+    }
+  }
+
+  /** Whether `then` can be read before the engine reads it: a plain property is the same then, and a getter or a proxy is the app's code. */
+  function steady (value: unknown): boolean {
+    if (!carrier.active || !keyed(value)) return false
+    try {
+      for (let at: object | null = value; at !== null; at = Object.getPrototypeOf(at) as object | null) {
+        const found = Object.getOwnPropertyDescriptor(at, 'then')
+        if (found !== undefined) return typeof found.value === 'function'
+      }
+    } catch { /* A proxy that refuses to be looked at. */ }
+    return false
+  }
+
+  const soon = (fn: () => void): void => { void Reflect.apply(nativeThen, settled, [fn]) }
+
+  /**
+   * Answers what to tell the operand of a `yield` to, once it is known: the run is then marked parked in the turn before
+   * the engine leaves it so. A `return()` called earlier waits in line, and the generator goes on in its own frame. The
+   * value a `yield*` over a `synchronous` iterator is given takes one turn more.
+   */
+  function parking (run: Run, delegate: boolean, synchronous: boolean): (operand: unknown) => void {
+    const { asked, stops } = run
+    if (asked === undefined || !carrier.active) {
+      run.parked = true
+      if (asked !== undefined) asked.waiting = 0
+      return () => {}
+    }
+    const mark = (): void => {
+      if (run.held === undefined || run.stops !== stops) return
+      run.stops++
+      asked.waiting = Math.max(0, asked.waiting - 1)
+      run.parked = asked.waiting === 0
+      run.guessed = delegate
+    }
+    const next = synchronous ? () => { soon(mark) } : mark
+    return (operand) => {
+      if (keyed(operand) && native(operand)) void Reflect.apply(nativeThen, operand, [next, () => {}])
+      else soon(next)
+    }
   }
 
   function failed (reason: unknown): void {
@@ -201,23 +274,37 @@ function create (): Carrier {
     carrier.failures?.note(reason)
   }
 
+  /** What the engine did to a suspended run is known now: the `yield*` that seemed to answer a call has ended. */
+  function going (run: Run): void {
+    run.parked = false
+    if (!run.guessed) return
+    run.guessed = false
+    if (run.asked !== undefined) run.asked.waiting++
+  }
+
   /** The start of a catch or a finally, and the end of a loop: nothing unless the function was suspended when it got here. */
   function resume (run: Run): void {
     if (run.held === undefined) return
+    going(run)
     if (entering !== undefined) {
+      // A generator that ran before anything replaced its methods is known from here on.
+      if (run.asked === undefined) (run.asked = entering).run = run
       entering = undefined
       run.held = undefined
       return
     }
     run.restore = frame
-    frame = (run.generator === undefined ? undefined : returning.get(run.generator)) ?? run.held
+    frame = run.returned ?? run.held
+    run.returned = undefined
     run.held = undefined
     start(run)
   }
 
   /** Before a suspension: keeps the frame and ends the running part. */
-  function suspend (value: unknown, run: Run): unknown {
-    const given = thenable(value)
+  function suspend<T> (value: T, run: Run, heard?: (value: unknown) => void): T {
+    // Code the transform cannot put a call in front of (an iterator a pattern closes) may have run since the last one.
+    resume(run)
+    const given = thenable(value, heard)
     // While a hook is enabled, the code after an await is a resource of its own.
     if (hooking() === undefined) run.held = frame
     else {
@@ -225,6 +312,7 @@ function create (): Carrier {
       if (run.own !== undefined) parents.set(resource, run.own.resource)
       run.held = born('PROMISE', resource, (keyed(value) ? promiseIds.get(value) : undefined) ?? frame.asyncId)
     }
+    run.stops++
     shut(run)
     if (run.restore !== undefined) {
       frame = run.restore
@@ -234,39 +322,65 @@ function create (): Carrier {
   }
 
   /**
-   * The iterable of a `for await`, `yield*`: its next and return are where the loop suspends. The engine still awaits
-   * what they answer, so no tick is added.
+   * The iterable of a `for await`, or of a `yield*` (`delegate`): its methods are where the run suspends. The engine
+   * still awaits what they answer, so no tick is added. It awaits every call of a synchronous iterator, one that throws
+   * and one of a method the iterator does not have among them.
    */
-  function wrapIterable (iterable: unknown, run: Run): unknown {
+  function wrapIterable (iterable: unknown, run: Run, delegate = false): unknown {
     if (iterable === undefined || iterable === null) return iterable
-    const end = (value: unknown): unknown => suspend(value, run)
-    /** The engine awaits each value of a synchronous iterator itself, so a thenable among them carries the frame too. */
-    const stepped = (result: unknown): unknown => !keyed(result) ? result : { done: (result as IteratorResult<unknown>).done, value: thenable((result as IteratorResult<unknown>).value) }
-    const over = (inner: unknown, one: (result: unknown) => unknown): object => {
+    const over = (inner: unknown, synchronous: boolean): unknown => {
+      if (!keyed(inner)) return inner // The engine says what is wrong with it.
       const source = inner as { next: Callable, return?: Callable | null, throw?: Callable | null }
       const next = source.next
-      return {
-        next (...args: unknown[]) { return end(one(Reflect.apply(next, source, args))) },
-        get return () {
-          const method = source.return
-          if (method === undefined || method === null) return method
-          return function (...args: unknown[]) {
-            // The engine calls this before any catch of the function runs, so the frame resumes first.
-            resume(run)
-            return end(Reflect.apply(method, source, args))
-          }
-        },
-        get throw () {
-          const method = source.throw
-          if (method === undefined || method === null) return method
-          return function (...args: unknown[]) { return end(Reflect.apply(method, source, args)) }
+      /** A `yield*` told to throw, over an iterator that cannot: it is closed. */
+      let closing = false
+      /** Runs `fn`, which the engine calls before any catch or finally of the function runs: the frame resumes first. */
+      const running = <R>(fn: () => R): R => {
+        run.guessed = false
+        resume(run)
+        if (!synchronous) return fn()
+        try {
+          return fn()
+        } catch (error) {
+          suspend(undefined, run)
+          throw error
         }
+      }
+      const called = (method: Callable, args: unknown[]): unknown => running(() => {
+        const result = Reflect.apply(method, source, args)
+        if (!synchronous) {
+          let park: ((operand: unknown) => void) | undefined
+          const given = suspend(result, run, delegate ? (answer) => { park!(answer) } : undefined)
+          if (delegate) {
+            park = parking(run, true, false)
+            if (given === result) park(given)
+          }
+          return given
+        }
+        // The engine awaits the value itself, so a thenable there carries the frame too.
+        const step = keyed(result) ? { done: (result as IteratorResult<unknown>).done, value: thenable((result as IteratorResult<unknown>).value) } : result
+        suspend(undefined, run)
+        if (delegate && keyed(step)) parking(run, true, true)((step as { value: unknown }).value)
+        return step
+      })
+      const found = (name: 'return' | 'throw'): unknown => {
+        const method = running(() => source[name])
+        if (method !== undefined && method !== null) return function (...args: unknown[]) { return called(method, args) }
+        if (synchronous) suspend(undefined, run)
+        else if (name === 'throw') closing = true
+        else if (delegate && !closing) suspend(undefined, run) // The value of the return() is awaited.
+        return method
+      }
+      return {
+        next (...args: unknown[]) { return called(next, args) },
+        get return () { return found('return') },
+        get throw () { return found('throw') }
       }
     }
     const method = (iterable as { [Symbol.asyncIterator]?: unknown })[Symbol.asyncIterator]
-    if (method !== undefined && method !== null) return { [Symbol.asyncIterator]: () => over(Reflect.apply(method as Callable, iterable, []), (result) => result) }
+    if (method !== undefined && method !== null) return { [Symbol.asyncIterator]: () => over(Reflect.apply(method as Callable, iterable, []), false) }
     const sync = (iterable as { [Symbol.iterator]?: unknown })[Symbol.iterator]
-    return typeof sync === 'function' ? { [Symbol.iterator]: () => over(Reflect.apply(sync, iterable, []), stepped) } : iterable
+    return typeof sync === 'function' ? { [Symbol.iterator]: () => over(Reflect.apply(sync, iterable, []), true) } : iterable
   }
 
   const carrier: Carrier = {
@@ -343,10 +457,17 @@ function create (): Carrier {
       })
     },
     resuming (generator, method, call) {
-      if (keyed(generator)) {
-        if (method === 'return') returning.set(generator, frame)
-        entering = generator
+      if (!keyed(generator)) return call()
+      let asked = generators.get(generator)
+      if (asked === undefined) generators.set(generator, asked = { waiting: 0, run: undefined })
+      const { run } = asked
+      if (run?.parked === true) {
+        run.parked = run.guessed = false
+        if (method === 'return') run.returned = frame
       }
+      asked.waiting++
+      // A return() runs nothing before its value is awaited.
+      if (method !== 'return') entering = asked
       try {
         return call()
       } finally {
@@ -354,16 +475,30 @@ function create (): Carrier {
       }
     },
     n () {
-      const generator = entering
+      const asked = entering
       entering = undefined
-      const run: Run = { held: undefined, restore: undefined, generator, open: 0 }
-      if (generator === undefined && hooking() !== undefined) run.own = born('PROMISE', standIn())
+      const run: Run = { held: undefined, restore: undefined, asked, stops: 0, parked: false, guessed: false, returned: undefined, open: 0 }
+      if (asked !== undefined) asked.run = run
+      if (asked === undefined && hooking() !== undefined) run.own = born('PROMISE', standIn())
       return run
     },
-    a: suspend,
+    a (value, run, yields) {
+      if (yields === undefined) return suspend(value, run)
+      let park: ((operand: unknown) => void) | undefined
+      const given = suspend(value, run, (answer) => { park!(answer) })
+      park = parking(run, false, false)
+      if (given === value) park(given)
+      return given
+    },
+    s (value, run) {
+      suspend(undefined, run)
+      return value
+    },
     r (value, run) {
       if (run.held !== undefined) {
-        run.restore = frame
+        going(run)
+        // An await goes on in a turn of its own, where the stack under it is empty.
+        run.restore = root
         frame = run.held
         run.held = undefined
         start(run)
@@ -383,6 +518,7 @@ function create (): Carrier {
     },
     e (run) {
       run.held = undefined
+      run.parked = false
       const own = run.own
       run.own = undefined
       if (own !== undefined) carrier.bridge?.resolve(own.asyncId)
@@ -393,9 +529,10 @@ function create (): Carrier {
         run.restore = undefined
       }
     },
-    t: thenable,
-    x (executor) {
-      if (!carrier.active || typeof executor !== 'function') return executor
+    t: (value, later) => later === undefined || steady(value) ? thenable(value) : value,
+    x (executor, constructor) {
+      // Another library's Promise may hand its executor more, and tells its own promises apart.
+      if (!carrier.active || constructor !== NativePromise || typeof executor !== 'function') return executor
       return (resolve: (value: unknown) => void, reject: (reason: unknown) => void) => {
         const made = hooking() === undefined ? undefined : born('PROMISE', standIn())
         let told = made === undefined
@@ -413,9 +550,38 @@ function create (): Carrier {
         }
       }
     },
-    f: wrapIterable
+    f: (iterable, run, delegate) => wrapIterable(iterable, run, delegate !== undefined),
+    u (run) {
+      const dispose = (Symbol as { dispose?: symbol }).dispose ?? Symbol.for('Symbol.dispose')
+      return { [dispose] () { resume(run) } }
+    }
   }
   return carrier
+}
+
+/**
+ * What `$oc$` is in a function's text: the carrier, or in a realm that has none, calls that answer what they are given.
+ * It starts with a name and holds no quote, as text that goes after a line with no `;`, or into an attribute, needs.
+ */
+const STAND_IN = 'Object(typeof $oc$===typeof void 0?new Proxy({},{get:()=>v=>v}):$oc$)'
+
+/**
+ * A program may send a function to another realm as text (`new Worker` of a blob, `iframe.contentWindow.eval`, Electron's
+ * `executeJavaScript`), where nothing is called `$oc$`: the text of a rewritten one asks for it and does without.
+ */
+function carryText (): void {
+  const { prototype } = Function
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- applied below.
+  const native = prototype.toString
+  const own = {
+    toString (this: unknown): string {
+      const text = Reflect.apply(native, this === own ? native : this, []) as string
+      return text.includes('$oc$') ? text.replace(/\$oc\$(?=[.[])/g, () => STAND_IN) : text
+    }
+  }.toString
+  try {
+    prototype.toString = own
+  } catch { /* A frozen prototype keeps its own. */ }
 }
 
 function install (): Carrier {
@@ -424,6 +590,7 @@ function install (): Carrier {
   const made = create()
   // orivon:locked-global -- the transformed code of every script of the realm names it; not enumerable, so no app lists it
   Object.defineProperty(globalThis, '$oc$', { value: made, configurable: true })
+  carryText()
   return made
 }
 
