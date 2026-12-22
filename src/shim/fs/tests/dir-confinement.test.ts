@@ -1,7 +1,7 @@
 // A recursive `opendir` stays inside the app's files and never follows a link. Each folder met is listed through `readdir`, so
 // confinement, links and the folders above the root behave as they do for `readdir`, and a link is a symlink `Dirent`: it is
 // listed and never opened, whether it points inside the folder, outside the app's files or above its root. Held beside Node's
-// own walk, which lists the same entries for the same tree, and for the root of the app, which the walk refuses as `readdir` does.
+// own walk, which lists the same entries for the same tree, and for the root of the app, which the walk lists from the shim's index of it.
 
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, posix, sep } from 'node:path'
@@ -110,22 +110,14 @@ describe('a recursive opendir over links', () => {
     }
   })
 
-  it('stops at the app\'s root, which it refuses as readdir does: EACCES naming opendir, from the folder above it and from the root itself', async () => {
+  it('walks into the app\'s root from the folder above it, listing what the shim has seen there', async () => {
     const loaded = await loadShim('page')
     await growShim(loaded.fs)
-    const failure = { code: 'EACCES', syscall: 'opendir' }
-    // `/orivon` lists as `readdir` lists it, the one entry toward the root, and the walk fails where it meets that entry.
-    const above = await loaded.fs.promises.opendir('/orivon', { recursive: true })
-    await expect(above.read()).rejects.toMatchObject(failure)
-    expect(await above.read()).toBeNull()
-    await above.close()
-    const aboveSync = loaded.fs.opendirSync('/orivon', { recursive: true })
-    expect(() => aboveSync.readSync()).toThrow(expect.objectContaining(failure))
-    expect(aboveSync.readSync()).toBeNull()
-    aboveSync.closeSync()
-    await expect(loaded.fs.promises.opendir(VIRTUAL_ROOT, { recursive: true })).rejects.toMatchObject(failure)
-    expect(() => loaded.fs.opendirSync(VIRTUAL_ROOT, { recursive: true })).toThrow(expect.objectContaining(failure))
-    await expect(loaded.fs.promises.opendir('.', { recursive: true })).rejects.toMatchObject(failure)
+    const walked = await walkAsync('/orivon', await loaded.fs.promises.opendir('/orivon', { recursive: true }) as never)
+    expect(walked.slice(0, 3)).toEqual(['app:dir', 'app/top:dir', 'app/top/folder-link:link'])
+    expect(walkSync('/orivon', loaded.fs.opendirSync('/orivon', { recursive: true }) as never)).toEqual(walked)
+    const fromRoot = await walkAsync(VIRTUAL_ROOT, await loaded.fs.promises.opendir(VIRTUAL_ROOT, { recursive: true }) as never)
+    expect(fromRoot.map((name) => `app/${name}`)).toEqual(walked.slice(1))
   })
 
   it('does not list what a link points at: the folder above the root is not reached through up-link, nor /etc through out-link', async () => {
