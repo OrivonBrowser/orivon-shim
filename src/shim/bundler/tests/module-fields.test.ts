@@ -54,6 +54,16 @@ const BUILDS: ReadonlyArray<readonly [string, BuildOptions]> = [
 ]
 
 const PROGRAMS: Readonly<Record<string, Record<string, string>>> = {
+  'a request and the folder of the module inside a direct eval': {
+    'main.js': `
+const out = []
+out.push(eval('require')('./other.js'))
+out.push(typeof eval("require")('events'))
+out.push(eval('__dirname') === __dirname, eval('__filename') === __filename)
+globalThis.out = out
+`,
+    'other.js': 'module.exports = 7\n'
+  },
   'require in a direct eval': {
     'main.js': `
 const out = []

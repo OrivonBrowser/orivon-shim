@@ -33,6 +33,9 @@ const WANTS = /(?<![\w$.])require\s*(?:\(\s*(?!(?:'[^'\n]*'|"[^"\n]*")\s*\))|\.\
 const EVAL_REQUIRE = /(?<![\w$.])eval\s*\(\s*(['"`])(?:(?!\1)[^\n])*?(?<![\w$.])require(?![\w$])/
 /** One that compares `require.main`, which answers for a module only where it is a `Module` of its own. */
 const EVAL_MAIN = /(?<![\w$.])eval\s*\(\s*(['"`])(?:(?!\1)[^\n])*?(?<![\w$.])require\s*\.\s*main(?![\w$])/
+/** An `eval` of a string that names the module's `__dirname` or `__filename`. */
+const EVAL_FILE = /(?<![\w$.])eval\s*\(\s*(['"`])(?:(?!\1)[^\n])*?(?<![\w$.])__(?:dirname|filename)(?![\w$])/
+const NAMES_FILE = /(?<![\w$.])__(?:dirname|filename)(?![\w$])/
 /** A field of `module` that esbuild's own module object, `{ exports }`, does not have. */
 const MODULE_FIELDS = /(?<![\w$.])module\s*\.\s*(?:paths|filename|id|path|loaded|children|require)(?![\w$])|\{[^{}]*\}\s*=\s*module(?![\w$.])/g
 const META_RESOLVE = /(?:import\s*\.\s*meta|__orivonImportMeta)\s*\.\s*resolve\s*\(/
@@ -91,6 +94,10 @@ const stringOf = (node: AnyNode | undefined): string | undefined =>
 
 /** Whether the code, outside its strings and comments, names a field of `module` of a wrapped file. */
 const namesModuleFields = (source: string, mask: string): boolean => [...source.matchAll(MODULE_FIELDS)].some((match) => mask[match.index] !== ' ')
+
+/** `eval('require')`, whose value is the module's `require`. */
+const evalOfRequire = (node: AnyNode): boolean =>
+  (node.callee as AnyNode).type === 'Identifier' && (node.callee as AnyNode).name === 'eval' && (node.arguments as AnyNode[]).length === 1 && stringOf(node.arguments[0] as AnyNode) === 'require'
 
 /** Whether the file has a `require` of its own, which is then not the one this is about. */
 function declaresRequire (nodes: readonly AnyNode[]): boolean {
@@ -198,6 +205,14 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
         const callee = node.callee as AnyNode
         const argument = (node.arguments as AnyNode[])[0]
         const request = stringOf(argument)
+        if (callee.type === 'CallExpression' && request !== undefined && evalOfRequire(callee)) {
+          // `eval('require')('name')` is a literal request, which the build bundles.
+          replace(callee, 'require')
+          handled.add(callee)
+          await child(node, request)
+          continue
+        }
+        if (handled.has(node)) continue
         const ofModule = !ownModule && callee.type === 'MemberExpression' && callee.computed !== true && callee.object.name === 'module' && callee.property.name === 'require'
         if ((isRequire(callee) || ofModule) && argument !== undefined) {
           if (request === undefined) {
@@ -211,6 +226,12 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
           // The parameter is what the string's `require` names; a name, not `(`, leads, so no line before it is called.
           insert(node.start, `${HELPER}.seen((require) => `)
           insert(node.end, ')')
+        } else if (callee.type === 'Identifier' && callee.name === 'eval' && node.arguments.length === 1 && request !== undefined &&
+          NAMES_FILE.test(request) && !/(?<![\w$.])var\s/.test(request)) {
+          // esbuild writes `__dirname` and `__filename` into the code, which a string run by `eval` is not.
+          const own = placeOf(file)
+          insert(node.start, '((__dirname, __filename) => ')
+          insert(node.end, `)(${own.dirname}, ${own.filename})`)
         } else if (member(callee) === 'resolve' && request !== undefined && node.arguments.length <= 2) {
           const found = await resolvedChanges(node, request, source, file)
           if (found.length === 0) continue
@@ -225,7 +246,7 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
   }
 
   return {
-    wants: (source) => build.initialOptions.bundle === true && (cached || WANTS.test(source) || EVAL_REQUIRE.test(source) || source.search(MODULE_FIELDS) !== -1 || META_RESOLVE.test(source) || CREATED_RESOLVE.test(source)),
+    wants: (source) => build.initialOptions.bundle === true && (cached || WANTS.test(source) || EVAL_REQUIRE.test(source) || EVAL_FILE.test(source) || source.search(MODULE_FIELDS) !== -1 || META_RESOLVE.test(source) || CREATED_RESOLVE.test(source)),
     apply: async (source, file, loader) => {
       if (shimTree(file) || extname(file) === '.json') return undefined
       const compiled = loader === 'js' ? source : await toJavaScript(build, source, file, loader)
@@ -234,7 +255,7 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
       const ownModule = OWN_MODULE.test(mask)
       const wrap = !esm && (cached || namesModuleFields(compiled, mask) || EVAL_MAIN.test(compiled)) && !ownModule && !/\b(?:const|let|class)\s+exports(?![\w$])/.test(mask)
       const changes = await metaChanges(compiled, mask, file)
-      if (!esm && (wrap || WANTS.test(compiled) || EVAL_REQUIRE.test(compiled))) changes.push(...await requireChanges(compiled, file, wrap, ownModule) ?? [])
+      if (!esm && (wrap || WANTS.test(compiled) || EVAL_REQUIRE.test(compiled) || EVAL_FILE.test(compiled))) changes.push(...await requireChanges(compiled, file, wrap, ownModule) ?? [])
       if (CREATED_RESOLVE.test(compiled)) changes.push(...await createdChanges(compiled, file))
       const usesHelper = changes.some((change) => change.text.includes(HELPER))
       const wraps = wrap && parseJavaScript(compiled) !== undefined
