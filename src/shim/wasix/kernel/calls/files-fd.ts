@@ -1,0 +1,156 @@
+// The calls on an open file that have a position, a size, times or names to list. Reading and writing at the position,
+// and the descriptors themselves, are io.ts.
+
+import { encodeDirent, unsigned } from '../../../wasi/memory.js'
+import type { Call, CallFamily } from '../types.js'
+import { DirectoryFile, type ListingEntry } from '../vfs/directory.js'
+import { fail, isErrno } from '../vfs/errno.js'
+import { RegularFile } from '../vfs/file.js'
+import { writeFilestat } from '../vfs/filestat.js'
+import { vfsFor } from '../vfs/index.js'
+import { timesOf } from '../vfs/nodes.js'
+import { Positioned } from '../vfs/positioned.js'
+import { timesAsked, type Vfs } from '../vfs/vfs.js'
+import { fileOf, iovecsOf, offsetOf } from './files-args.js'
+
+const SUCCESS = 0
+const MAX_ADVICE = 5
+const DIRENT_BYTES = 24
+const utf8 = new TextEncoder()
+
+/** A file with a position and a size: a pipe, a socket or the terminal has neither. */
+function positioned (call: Call, fd: number): Positioned {
+  const file = fileOf(call, fd)
+  if (file instanceof Positioned) return file
+  return fail(file instanceof DirectoryFile ? 'EISDIR' : 'ESPIPE')
+}
+
+async function seek (call: Call, fd: number, offset: bigint, whence: number): Promise<number> {
+  const file = fileOf(call, fd)
+  if (file instanceof Positioned) return await file.seek(offset, whence)
+  if (!(file instanceof DirectoryFile)) fail('ESPIPE')
+  // A folder has a position and no end.
+  if (whence !== 0 && whence !== 1) fail('EINVAL')
+  file.position = offsetOf((whence === 0 ? 0n : BigInt(file.position)) + offset)
+  return file.position
+}
+
+async function sync (call: Call, fd: number): Promise<number> {
+  const file = fileOf(call, fd)
+  if (file instanceof Positioned) await file.sync()
+  else if (!(file instanceof DirectoryFile)) fail('EINVAL')
+  return SUCCESS
+}
+
+/** An entry's number and kind, or undefined when it has gone since the folder was listed. */
+async function describe (vfs: Vfs, call: Call, entry: ListingEntry): Promise<{ ino: bigint, filetype: number } | undefined> {
+  try {
+    const { ino, filetype } = await vfs.stat('/', entry.path, false, call)
+    return { ino, filetype: entry.filetype ?? filetype }
+  } catch (error) {
+    if (isErrno(error, 'ENOENT')) return undefined
+    throw error
+  }
+}
+
+async function readDirectory (call: Call, fd: number, bufPtr: number, bufLen: number, cookie: bigint, usedPtr: number): Promise<number> {
+  const directory = fileOf(call, fd)
+  if (!(directory instanceof DirectoryFile)) fail('ENOTDIR')
+  const vfs = vfsFor(call.kernel)
+  if (cookie === 0n || directory.listing === undefined) directory.listing = await vfs.list(directory.base(), call)
+  const listing = directory.listing
+  const room = unsigned(bufLen)
+  call.memory.bytes(bufPtr, room)
+  let used = 0
+  let index = offsetOf(cookie)
+  while (used < room && index < listing.length) {
+    // As many as would fill what is left, looked at together.
+    const batch: ListingEntry[] = []
+    for (let size = 0; index + batch.length < listing.length && size < room - used;) {
+      const entry = listing[index + batch.length] as ListingEntry
+      batch.push(entry)
+      size += DIRENT_BYTES + utf8.encode(entry.name).length
+    }
+    const found = await Promise.all(batch.map(async (entry) => await describe(vfs, call, entry)))
+    for (const [at, entry] of batch.entries()) {
+      const info = found[at]
+      if (info === undefined) continue
+      const bytes = encodeDirent(BigInt(index + at + 1), info.ino, utf8.encode(entry.name), info.filetype)
+      // The last entry is cut at the end of the buffer: a full buffer is how the program knows to ask again.
+      const part = bytes.subarray(0, room - used)
+      call.memory.bytes(unsigned(bufPtr) + used, part.length).set(part)
+      used += part.length
+      if (used === room) break
+    }
+    index += batch.length
+  }
+  call.memory.u32(usedPtr, used)
+  return SUCCESS
+}
+
+export const fileDescriptorCalls: CallFamily = {
+  async fd_filestat_get (call: Call, fd: number, ptr: number) {
+    writeFilestat(call.memory, ptr, await fileOf(call, fd).stat(call))
+    return SUCCESS
+  },
+  async fd_filestat_set_size (call: Call, fd: number, size: bigint) {
+    const file = fileOf(call, fd)
+    if (!(file instanceof Positioned) || !file.writable) fail('EINVAL')
+    await file.setSize(offsetOf(size))
+    return SUCCESS
+  },
+  async fd_filestat_set_times (call: Call, fd: number, atim: bigint, mtim: bigint, flags: number) {
+    const file = fileOf(call, fd)
+    const set = { atim: BigInt.asUintN(64, atim), mtim: BigInt.asUintN(64, mtim), flags }
+    if (file instanceof RegularFile) {
+      const stat = await file.current()
+      file.node.set = { ...timesAsked(timesOf(file.node, stat), set), size: stat.size, hostMtimeMs: stat.mtimeMs }
+    } else if (file instanceof DirectoryFile) {
+      await vfsFor(call.kernel).setTimes('/', file.base(), true, set)
+    } else if (file.kind !== 'device' && file.kind !== 'terminal') {
+      fail('EINVAL')
+    }
+    return SUCCESS
+  },
+  async fd_seek (call: Call, fd: number, offset: bigint, whence: number, ptr: number) {
+    call.memory.u64(ptr, BigInt(await seek(call, fd, offset, whence)))
+    return SUCCESS
+  },
+  fd_tell (call: Call, fd: number, ptr: number) {
+    const file = fileOf(call, fd)
+    if (file instanceof Positioned) call.memory.u64(ptr, BigInt(file.tell()))
+    else if (file instanceof DirectoryFile) call.memory.u64(ptr, BigInt(file.position))
+    else fail('ESPIPE')
+    return SUCCESS
+  },
+  async fd_pread (call: Call, fd: number, iovsPtr: number, iovsLen: number, offset: bigint, nreadPtr: number) {
+    const file = positioned(call, fd)
+    const iovecs = iovecsOf(call.memory, iovsPtr, iovsLen)
+    const data = await file.readAt(offsetOf(offset), iovecs.reduce((sum, iov) => sum + iov.len, 0))
+    call.memory.u32(nreadPtr, call.memory.scatter(iovecs, data))
+    return SUCCESS
+  },
+  async fd_pwrite (call: Call, fd: number, iovsPtr: number, iovsLen: number, offset: bigint, nwrittenPtr: number) {
+    const file = positioned(call, fd)
+    const data = call.memory.gather(iovecsOf(call.memory, iovsPtr, iovsLen))
+    call.memory.u32(nwrittenPtr, await file.writeAt(offsetOf(offset), data))
+    return SUCCESS
+  },
+  async fd_sync (call: Call, fd: number) { return await sync(call, fd) },
+  async fd_datasync (call: Call, fd: number) { return await sync(call, fd) },
+  async fd_allocate (call: Call, fd: number, offset: bigint, len: bigint) {
+    const file = fileOf(call, fd)
+    if (!(file instanceof Positioned) || !file.writable) fail('EBADF')
+    if (len <= 0n) fail('EINVAL')
+    const end = offsetOf(offsetOf(offset) === 0 ? len : offset + len)
+    if (end > await file.size()) await file.setSize(end)
+    return SUCCESS
+  },
+  fd_advise (call: Call, fd: number, offset: bigint, len: bigint, advice: number) {
+    const file = fileOf(call, fd)
+    if (!(file instanceof Positioned) && !(file instanceof DirectoryFile)) fail('ESPIPE')
+    if (advice < 0 || advice > MAX_ADVICE || offset < 0n || len < 0n) fail('EINVAL')
+    return SUCCESS
+  },
+  fd_readdir: readDirectory
+}
