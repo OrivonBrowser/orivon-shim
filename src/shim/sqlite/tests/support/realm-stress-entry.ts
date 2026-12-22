@@ -14,7 +14,7 @@ import { loadSqliteEngine } from '../../engine.js'
 import { lockTiming } from '../../lock-timing.js'
 import { installDiskSyncFs } from './disk-sync-fs.js'
 
-export interface RealmData { kind: 'page' | 'page with its helper' | 'thread' | 'child', name: string, root: string, wasmPath: string, path: string, ms: number, staleMs: number, port?: MessagePort }
+export interface RealmData { kind: 'page' | 'page with its helper' | 'thread' | 'child', name: string, root: string, wasmPath: string, path: string, /** The least a row's text is long. */ row: number, ms: number, staleMs: number, port?: MessagePort }
 export interface RealmSays { committed?: string, read?: true, busy?: true, torn?: string, error?: string, over?: true }
 
 const data = (workerData ?? JSON.parse(process.argv[2] ?? '{}')) as RealmData
@@ -49,7 +49,7 @@ for (let round = 0; Date.now() < until; round++) {
       if (Math.random() < 0.3) db.prepare('select count(*) from a').get()
       for (const table of ['a', 'b']) {
         const insert = db.prepare(`insert into ${table} (tag, body) values (?, ?)`)
-        for (let i = 0; i < (many ? 30 : 1); i++) insert.run(tag, 'x'.repeat(200 + round % 900))
+        for (let i = 0; i < (many ? 30 : 1); i++) insert.run(tag, 'x'.repeat(data.row + round % (data.row * 4)))
       }
       db.exec(Math.random() < 0.1 ? 'rollback; begin; commit' : 'commit')
       if ((db.prepare('select count(*) as n from a where tag = ?').get(tag) as { n: number }).n !== 0) say({ committed: tag })

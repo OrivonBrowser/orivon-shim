@@ -223,7 +223,8 @@ and exclusive states among themselves ([`database-file.ts`](database-file.ts)), 
 7. A realm drops what it remembers of the files when the sequence moved. SQLite's change counter does the same for its pages.
 8. A mark is written again within a quarter of 20 s while a lock is held. One 20 s old is a dead realm's: it is moved aside,
    and cleared only if its time has not moved, so one that woke up either finds its mark gone or is seen awake.
-9. A realm that was silent for 5 s looks for its mark before it reads or writes again, and fails when it is gone.
+9. A realm that was silent for 5 s looks for its mark before each file call and after each read, and when it is gone fails
+   until its transaction has ended: it never joins the folder again in the middle of one, with pages it read before.
 10. Each change made under a lock carries the time it stops being good (15 s after the mark was written): the page and the
     helper refuse one that reaches them later ([`../worker/call-deadline.ts`](../worker/call-deadline.ts)).
 

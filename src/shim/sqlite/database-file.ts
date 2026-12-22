@@ -136,7 +136,11 @@ export class DatabaseFile {
     const writer = this.#writer()
     if (writer !== undefined && writer !== connection) return false
     // The first step above SHARED takes the writers' mutex for the realm.
-    if (writer === undefined && !this.#alone && !this.#folder.reserve(level === LOCK_RESERVED)) return false
+    if (writer === undefined && !this.#alone) {
+      if (!this.#folder.reserve(level === LOCK_RESERVED)) return false
+      // Without RESERVED it is to play back a journal, looked for again now: the writer it was seen beside may have ended it since.
+      if (level !== LOCK_RESERVED) this.#events.changed(this.path)
+    }
     if (level === LOCK_RESERVED) {
       this.#reserved = connection
       connection.level = LOCK_RESERVED

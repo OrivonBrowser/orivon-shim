@@ -57,6 +57,8 @@ describe.each(['page', 'page with its helper'] as const)('a %s, two threads and 
     const start = (kind: RealmData['kind']): Running => {
       const data: RealmData = {
         kind, name: `${kind[0] ?? ''}${String(++count)}`, root: disk.root, path: DB, staleMs: STALE_MS,
+        // Without the helper a page holds a database of 2 MiB at most, which a minute of the longer rows passes.
+        row: page === 'page' ? 40 : 220,
         wasmPath: require.resolve('@sqlite.org/sqlite-wasm/sqlite3.wasm'), ms: Math.max(until - Date.now(), 0)
       }
       let end = (): void => {}

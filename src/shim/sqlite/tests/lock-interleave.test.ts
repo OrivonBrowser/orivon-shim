@@ -248,6 +248,22 @@ describe.each(KINDS)('a %s beside a %s', (one, two) => {
     expect(a.run(() => a.open().prepare('select body from t').all())).toEqual([{ body: 'b' }])
   })
 
+  it('a read finds its answer when the other rolls back before any file call of it', async () => {
+    const [a, b] = [await realm(one), await realm(two)]
+    expect(attempt(a, `${SCHEMA}; insert into t (body) values ('a')`)).toBe('done')
+    for (let k = 0, over = false; !over; k++) {
+      expect(attempt(b, "begin immediate; insert into t (body) values ('b')")).toBe('done')
+      let calls = 0
+      atCall = (caller) => { if (caller === a && calls++ === k) attempt(b, 'rollback') }
+      // The journal it saw is gone when it goes to play it back.
+      expect({ k, read: attempt(a, 'select * from t') }).toEqual({ k, read: 'done' })
+      atCall = () => {}
+      over = calls <= k
+      attempt(b, 'rollback')
+      expect(a.run(() => a.open().prepare('select body from t').all())).toEqual([{ body: 'a' }])
+    }
+  })
+
   it('a write-ahead log is one realm\'s until it closes the database', async () => {
     const [a, b] = [await realm(one), await realm(two)]
     expect(attempt(a, SCHEMA)).toBe('done')
