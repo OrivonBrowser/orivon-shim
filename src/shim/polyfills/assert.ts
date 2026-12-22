@@ -252,7 +252,7 @@ export default pinNames(assertModule, {
   'Assert#strictEqual': 'strictEqual',
   'Assert#throws': 'throws',
   AssertionError: 'AssertionError',
-  CallTracker: 'CallTracker',
+  CallTracker: 'deprecated',
   deepEqual: 'deepEqual',
   deepStrictEqual: 'deepStrictEqual',
   doesNotMatch: 'doesNotMatch',
