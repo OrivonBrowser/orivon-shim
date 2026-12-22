@@ -535,7 +535,8 @@ next call that needs one, and what waits for one that cannot start goes on witho
 large-file call and that never needs it forks nothing. Starting it takes a turn of the event loop, so the plugin holds a page's entry until it answers where a first
 call would need it ([`sync-hold.ts`](sync-hold.ts), [`../bundler/README.md`](../bundler/README.md)): always for a
 synchronous child or database, and for large-file calls where the empty file `.orivon-shim-sync/large` says the site
-holds a file over 2 MiB. Any realm's read or write of one writes it. A bundle built without the
+holds a file over 2 MiB. Any realm's read or write of one writes it, as does a write or truncation that takes a file past
+2 MiB: a child's or a thread's synchronous one before the call returns. A bundle built without the
 plugin imports `orivon-node-shim/sync-ready` (`sync-ready.ts`) for the same wait. It keeps its files in `.orivon-shim-sync/` in the site's folder, and removes the folders whose helper is gone.
 
 **The first load, before the site is marked.** The page is not held, so three things cover what the hold would:

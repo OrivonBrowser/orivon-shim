@@ -13,6 +13,7 @@ import { assertParentFolderSync, findStatSync } from './core-sync.js'
 import type { Found } from './core.js'
 import { announceWrite, watchersExist } from './notices.js'
 import { READ_CHUNK } from './picked.js'
+import { noteLarge, PAGE_CAP } from './sync-agent.js'
 import { guardedSync, syncFs, type SyncFileHandleWire, type SyncOrivonFs } from './sync-orivon.js'
 import { FILE_MODE, keepNewMode, modeOf } from './modes.js'
 import { flushRecordsSync, setRecord } from './records.js'
@@ -100,6 +101,7 @@ function copySync (from: string, to: string, flags: number): void {
       if (refusal !== undefined || reader === undefined) throw refusal ?? copyfileError('EISDIR', from, to)
       streamBytes(reader, writer, source.stat.size)
       writer.close()
+      if (source.stat.size > PAGE_CAP) noteLarge()
     } catch (error) {
       closeQuietly(writer)
       closeQuietly(reader)

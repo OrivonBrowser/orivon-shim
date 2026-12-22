@@ -40,6 +40,7 @@ import { systemAccess, systemExists, systemFound, systemListing, systemMkdir, sy
 import { announce, announceWrite, watchersExist } from './notices.js'
 import { markRoot } from './root-index.js'
 import { listRootSync } from './root-list.js'
+import { noteLarge, PAGE_CAP } from './sync-agent.js'
 import { guardedSync, syncFs, trySyncFs, tryStatSync, type SyncOrivonFs } from './sync-orivon.js'
 import type { FsCall } from './errors.js'
 import { toNodeError } from '../node-errors.js'
@@ -146,6 +147,7 @@ export function doWriteFileSync (path: PathLike, data: unknown, options: WriteFi
   assertParentFolderSync(syncFs('fs.writeFileSync'), confined, path)
   const call = { syscall: 'open', path }
   writeByPathSync('fs.writeFileSync', path, confined, bytes, call, (at) => { guardedSync(() => { syncFs('fs.writeFileSync').writeFile(at, bytes) }, call) })
+  if (bytes.length > PAGE_CAP) noteLarge()
   if (made) { keepNewMode(confined, kept); flushRecordsSync('fs.writeFileSync') }
   announceWrite(confined, existed)
 }

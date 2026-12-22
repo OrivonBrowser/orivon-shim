@@ -17,7 +17,7 @@
 // FileHandle#createReadStream/createWriteStream make the stream classes of streams.ts over the handle itself, which they
 // keep open until they end (hold/release below), as Node's do.
 
-import { helperMayBeWaitedFor, largeSeen, PAGE_CAP } from './sync-agent.js'
+import { helperMayBeWaitedFor, largeSeen, noteLarge, PAGE_CAP } from './sync-agent.js'
 import { Buffer } from 'buffer'
 import { EventEmitter } from 'events'
 import type { FileHandle, FileStat } from '../../contracts/handles.js'
@@ -472,6 +472,7 @@ export class NodeFileHandle extends EventEmitter {
     await this.call('ftruncate', async () => {
       if (this.isRoot) rootTruncateError()
       await guarded(async () => { await this.handle.truncate(length) }, { syscall: 'ftruncate' })
+      if (length > PAGE_CAP) await largeSeen()
       if (this.file.detached !== true) announce(this.file.path, 'change')
     })
   }
@@ -1091,7 +1092,9 @@ export class SyncNodeFileHandle {
     if (this.isRoot) rootWriteError()
     const data = offset === 0 && length === buffer.length ? buffer : buffer.subarray(offset, offset + length)
     const bytesWritten = guardedSync(() => this.file.cursor.runSync(position, (at) => {
-      const written = this.handle.write({ position: seeksEnd(this.file) ? this.handle.stat().size : at, data })
+      const position = seeksEnd(this.file) ? this.handle.stat().size : at
+      const written = this.handle.write({ position, data })
+      if (position + written > PAGE_CAP) noteLarge()
       return readsAfterAppend(this.file) ? { bytes: written, end: this.handle.stat().size } : written
     }, data.length), { syscall: 'write' })
     if (NodeFileHandle.isSynchronous(this.file.handle)) guardedSync(() => { this.handle.sync() }, { syscall: 'fsync' })
@@ -1115,6 +1118,7 @@ export class SyncNodeFileHandle {
   truncate (length: number): void {
     if (this.isRoot) rootTruncateError()
     guardedSync(() => { this.handle.truncate(length) }, { syscall: 'ftruncate' })
+    if (length > PAGE_CAP) noteLarge()
     if (this.file.detached !== true) announce(this.file.path, 'change')
   }
 
