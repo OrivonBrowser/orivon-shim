@@ -513,3 +513,8 @@ export function chooseSession (contents: WebContents, preferences: SessionChoice
 
 /** A `webContents`'s end of the IPC bus: its `ipcRenderer` is what the code of its page gets. */
 export function sideOf (contents: WebContents): IpcSide { return contents[STATE].side }
+
+/** The realm of the page a `webContents` holds, `undefined` while it has none. */
+export function realmOf (contents: unknown): RealmGlobal | undefined {
+  return (contents as Partial<WebContents>)[STATE]?.seat.realm()
+}

@@ -84,5 +84,13 @@ export const MEMBERS: readonly SupportRow[] = [
     'icon.', 'a drawn icon'),
   ...of('app')('different', 'getGPUInfo', 'Answers one `gpuDevice` read from WebGL: the vendor and, where the renderer names it, the device id, and no ' +
     'driver. `complete` adds `auxAttributes` with the renderer\'s strings. Rejects, as Electron does with the GPU off, where the page has no WebGL.',
-    'reads the graphics card from WebGL')
+    'reads the graphics card from WebGL'),
+  ...of('app')('different', 'getAccessibilitySupportFeatures getApplicationNameForProtocol', 'Answer an empty list and `\'\'`: a page cannot ask the system.', 'answers empty'),
+  ...of('app')('works', 'getApplicationInfoForProtocol', 'Rejects with Electron\'s message, as Linux does for an address nothing handles.', ''),
+  ...of('app')('different', 'resolveProxy', 'Answers `DIRECT`: a page does not know the route its requests take.', 'always DIRECT'),
+  ...of('app')('partial', 'setProxy', 'Is `session.defaultSession.setProxy`.', 'as session.setProxy'),
+  ...of('app')('different', 'importCertificate', 'Calls back with `net::ERR_FAILED` (`-2`): a page adds no certificate.', 'always fails', { level: 'unsupported' }),
+  ...of('app')('inert', 'configureHostResolver setAccessibilitySupportEnabled setAccessibilitySupportFeatures setClientCertRequestPasswordHandler', 'Do nothing: name resolution and accessibility are the browser\'s, and it asks for a certificate password ' +
+    'itself.', 'does nothing'),
+  ...of('app')('inert', 'configureWebAuthn getCurrentActivityType getJumpListSettings invalidateCurrentActivity isActive isHidden isInApplicationsFolder isSecureKeyboardEntryEnabled moveToApplicationsFolder resignCurrentActivity setActivationPolicy setJumpList setSecureKeyboardEntryEnabled setToastActivatorCLSID setUserActivity showEmojiPanel startAccessingSecurityScopedResource startAppShimServer stopAppShimServer updateCurrentActivity', 'Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.', '', { level: 'full' })
 ]

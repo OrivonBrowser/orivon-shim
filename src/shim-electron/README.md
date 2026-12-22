@@ -463,3 +463,11 @@ wrote, so `writeFile`, `appendFile` and a finished write stream are on disk when
 write at an offset keeps the rest; `writeFile` empties the file first. A failed web call is turned into an error with the closed code the Node shim maps
 (`NotAllowedError` to `denied`, `NotFoundError` to `notFound`, `QuotaExceededError` to `limit`). The browser's picker creates the file empty as soon as the
 person chooses it, which Electron's does not.
+
+**What no other file builds is `unlisted.ts`'s (`webUtils`, `Notification`, `BrowserView`, the exports of macOS and
+Windows, and the members of a window, a `webContents`, `app` and a session that nothing else gives).** Each was measured in
+a running Electron (the `exports-*` and `notification` cases). A name Electron has on macOS or Windows alone reads
+`undefined`, as on Linux. `webUtils.getPathForFile` answers a picked path (`picked-paths.ts`) over the file's own bytes, so a
+dropped file is read and never written. A `Notification` is a card in the page layer: a site that holds grants is refused
+the browser's own. `findInPage` marks with the CSS highlight API, and `sendInputEvent` dispatches untrusted events and does
+by hand what the browser does on real input.

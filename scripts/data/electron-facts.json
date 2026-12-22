@@ -2123,6 +2123,1556 @@
         true,
         false
       ]
+    },
+    "exports-classes": {
+      "shareMenu": "object",
+      "shareMenuPopup": "undefined",
+      "touchBar": "object",
+      "touchBarItems": {
+        "TouchBarButton": "function",
+        "TouchBarColorPicker": "function",
+        "TouchBarGroup": "function",
+        "TouchBarLabel": "function",
+        "TouchBarOtherItemsProxy": "function",
+        "TouchBarPopover": "function",
+        "TouchBarScrubber": "function",
+        "TouchBarSegmentedControl": "function",
+        "TouchBarSlider": "function",
+        "TouchBarSpacer": "function"
+      },
+      "setTouchBar": "undefined",
+      "imageView": "object",
+      "netLogCurrentlyLogging": false,
+      "accent": 0,
+      "accentFormat": false,
+      "systemPreferencesOn": "function",
+      "inAppPurchaseOn": "function",
+      "pushOn": "function",
+      "autoResize": {
+        "none": {
+          "from": [
+            400,
+            300
+          ],
+          "to": [
+            500,
+            360
+          ],
+          "bounds": {
+            "x": 10,
+            "y": 20,
+            "width": 100,
+            "height": 100
+          }
+        },
+        "size": {
+          "from": [
+            400,
+            300
+          ],
+          "to": [
+            500,
+            360
+          ],
+          "bounds": {
+            "x": 10,
+            "y": 20,
+            "width": 200,
+            "height": 160
+          }
+        },
+        "widthOnly": {
+          "from": [
+            400,
+            300
+          ],
+          "to": [
+            500,
+            360
+          ],
+          "bounds": {
+            "x": 10,
+            "y": 20,
+            "width": 200,
+            "height": 100
+          }
+        },
+        "horizontal": {
+          "from": [
+            400,
+            300
+          ],
+          "to": [
+            500,
+            360
+          ],
+          "bounds": {
+            "x": 13,
+            "y": 20,
+            "width": 125,
+            "height": 100
+          }
+        },
+        "vertical": {
+          "from": [
+            400,
+            300
+          ],
+          "to": [
+            500,
+            360
+          ],
+          "bounds": {
+            "x": 10,
+            "y": 24,
+            "width": 100,
+            "height": 120
+          }
+        }
+      }
+    },
+    "exports-names": {
+      "types": {
+        "app": {
+          "configureHostResolver": "function",
+          "configureWebAuthn": "undefined",
+          "getAccessibilitySupportFeatures": "function",
+          "getApplicationInfoForProtocol": "function",
+          "getApplicationNameForProtocol": "function",
+          "getCurrentActivityType": "undefined",
+          "getJumpListSettings": "undefined",
+          "importCertificate": "function",
+          "invalidateCurrentActivity": "undefined",
+          "isActive": "undefined",
+          "isHidden": "undefined",
+          "isInApplicationsFolder": "undefined",
+          "isSecureKeyboardEntryEnabled": "undefined",
+          "moveToApplicationsFolder": "undefined",
+          "resignCurrentActivity": "undefined",
+          "resolveProxy": "function",
+          "setAccessibilitySupportEnabled": "function",
+          "setAccessibilitySupportFeatures": "function",
+          "setActivationPolicy": "undefined",
+          "setClientCertRequestPasswordHandler": "function",
+          "setJumpList": "undefined",
+          "setProxy": "function",
+          "setSecureKeyboardEntryEnabled": "undefined",
+          "setToastActivatorCLSID": "undefined",
+          "setUserActivity": "undefined",
+          "showEmojiPanel": "undefined",
+          "startAccessingSecurityScopedResource": "undefined",
+          "startAppShimServer": "undefined",
+          "stopAppShimServer": "undefined",
+          "updateCurrentActivity": "undefined"
+        },
+        "BrowserWindowStatic": {
+          "fromBrowserView": "function"
+        },
+        "window": {
+          "addBrowserView": "function",
+          "addTabbedWindow": "undefined",
+          "blurWebView": "function",
+          "capturePage": "function",
+          "closeFilePreview": "function",
+          "focusOnWebView": "function",
+          "getAccentColor": "undefined",
+          "getBackgroundColor": "function",
+          "getMediaSourceId": "function",
+          "getNativeWindowHandle": "function",
+          "getRepresentedFilename": "function",
+          "getWindowButtonPosition": "undefined",
+          "hookWindowMessage": "undefined",
+          "invalidateShadow": "undefined",
+          "isHiddenInMissionControl": "undefined",
+          "isNormal": "function",
+          "isSnapped": "undefined",
+          "isWindowMessageHooked": "undefined",
+          "mergeAllWindows": "undefined",
+          "moveTabToNewWindow": "undefined",
+          "previewFile": "function",
+          "removeBrowserView": "function",
+          "selectNextTab": "undefined",
+          "selectPreviousTab": "undefined",
+          "setAccentColor": "undefined",
+          "setBrowserView": "function",
+          "setHiddenInMissionControl": "undefined",
+          "setShape": "function",
+          "setTopBrowserView": "function",
+          "setWindowButtonPosition": "undefined",
+          "showAllTabs": "undefined",
+          "showDefinitionForSelection": "function",
+          "toggleTabBar": "undefined",
+          "unhookAllWindowMessages": "undefined",
+          "unhookWindowMessage": "undefined"
+        },
+        "webContents": {
+          "addWorkSpace": "function",
+          "adjustSelection": "function",
+          "beginFrameSubscription": "function",
+          "capturePage": "function",
+          "centerSelection": "function",
+          "clone": "function",
+          "copyImageAt": "function",
+          "copyVideoFrameAt": "function",
+          "disableDeviceEmulation": "function",
+          "downloadURL": "function",
+          "enableDeviceEmulation": "function",
+          "endFrameSubscription": "function",
+          "executeJavaScriptInIsolatedWorld": "function",
+          "findInPage": "function",
+          "forcefullyCrashRenderer": "function",
+          "getAllSharedWorkers": "function",
+          "getBackgroundThrottling": "function",
+          "getDevToolsTitle": "function",
+          "getFrameRate": "function",
+          "getMediaSourceId": "function",
+          "getOrCreateDevToolsTargetId": "function",
+          "getOSProcessId": "function",
+          "getPrintersAsync": "function",
+          "getProcessId": "function",
+          "getType": "function",
+          "getWebRTCIPHandlingPolicy": "function",
+          "getWebRTCUDPPortRange": "function",
+          "getZoomMode": "function",
+          "insertText": "function",
+          "inspectElement": "function",
+          "inspectServiceWorker": "function",
+          "inspectSharedWorker": "function",
+          "inspectSharedWorkerById": "function",
+          "invalidate": "function",
+          "isCaretBrowsingEnabled": "function",
+          "isPainting": "function",
+          "isWaitingForResponse": "function",
+          "print": "function",
+          "printToPDF": "function",
+          "reloadIgnoringCache": "function",
+          "removeWorkSpace": "function",
+          "replace": "function",
+          "replaceMisspelling": "function",
+          "savePage": "function",
+          "saveVideoFrameAs": "function",
+          "scrollToBottom": "function",
+          "scrollToTop": "function",
+          "sendInputEvent": "function",
+          "sendToFrame": "function",
+          "setCaretBrowsingEnabled": "function",
+          "setDevToolsTitle": "function",
+          "setDevToolsWebContents": "function",
+          "setVisualZoomLevelLimits": "function",
+          "setWebRTCUDPPortRange": "function",
+          "setZoomMode": "function",
+          "showDefinitionForSelection": "function",
+          "startDrag": "function",
+          "startPainting": "function",
+          "stopFindInPage": "function",
+          "stopPainting": "function",
+          "takeHeapSnapshot": "function"
+        },
+        "session": {
+          "clearSharedDictionaryCache": "function",
+          "clearSharedDictionaryCacheForIsolationKey": "function",
+          "forceReloadProxyConfig": "function",
+          "getBlobData": "function",
+          "getCacheSize": "function",
+          "getSharedDictionaryInfo": "function",
+          "getSharedDictionaryUsageInfo": "function",
+          "listWordsInSpellCheckerDictionary": "function",
+          "loadExtension": "function",
+          "resolveHost": "function",
+          "resolveProxy": "function"
+        }
+      },
+      "exports": {
+        "BrowserView": {
+          "type": "function",
+          "members": [
+            "getBounds",
+            "ownerWindow",
+            "setAutoResize",
+            "setBackgroundColor",
+            "setBounds",
+            "webContents",
+            "webContentsView"
+          ]
+        },
+        "ClipboardItem": {
+          "type": "function",
+          "members": [
+            "getType",
+            "types"
+          ]
+        },
+        "contentTracing": {
+          "type": "object",
+          "members": [
+            "enableHeapProfiling",
+            "getCategories",
+            "getTraceBufferUsage",
+            "startRecording",
+            "stopRecording"
+          ]
+        },
+        "ImageView": {
+          "type": "function",
+          "members": [
+            "addChildView",
+            "children",
+            "getBounds",
+            "getVisible",
+            "removeChildView",
+            "setBackgroundBlur",
+            "setBackgroundColor",
+            "setBorderRadius",
+            "setBounds",
+            "setImage",
+            "setLayout",
+            "setVisible"
+          ]
+        },
+        "inAppPurchase": {
+          "type": "object",
+          "members": []
+        },
+        "IpcMainServiceWorker": {
+          "type": "undefined",
+          "members": []
+        },
+        "netLog": {
+          "type": "object",
+          "members": [
+            "currentlyLogging",
+            "startLogging",
+            "stopLogging"
+          ]
+        },
+        "Notification": {
+          "type": "function",
+          "members": [
+            "actions",
+            "body",
+            "close",
+            "closeButtonText",
+            "groupId",
+            "groupTitle",
+            "hasReply",
+            "id",
+            "replyPlaceholder",
+            "show",
+            "silent",
+            "sound",
+            "subtitle",
+            "timeoutType",
+            "title",
+            "toastXml",
+            "urgency"
+          ]
+        },
+        "parentPort": {
+          "type": "undefined",
+          "members": []
+        },
+        "pushNotifications": {
+          "type": "object",
+          "members": []
+        },
+        "sharedTexture": {
+          "type": "object",
+          "members": [
+            "importSharedTexture",
+            "sendSharedTexture",
+            "subtle"
+          ]
+        },
+        "ShareMenu": {
+          "type": "function",
+          "members": [
+            "closePopup",
+            "popup"
+          ]
+        },
+        "systemPreferences": {
+          "type": "object",
+          "members": [
+            "getAccentColor",
+            "getAnimationSettings"
+          ]
+        },
+        "TouchBar": {
+          "type": "function",
+          "members": [
+            "escapeItem"
+          ]
+        },
+        "webFrameMain": {
+          "type": "object",
+          "members": [
+            "fromFrameToken",
+            "fromId"
+          ]
+        },
+        "WebSocket": {
+          "type": "undefined",
+          "members": []
+        },
+        "webUtils": {
+          "type": "undefined",
+          "members": []
+        }
+      },
+      "answers": {
+        "app.isActive": {
+          "undefined": true
+        },
+        "app.isHidden": {
+          "undefined": true
+        },
+        "app.isInApplicationsFolder": {
+          "undefined": true
+        },
+        "app.getApplicationNameForProtocol": {
+          "value": ""
+        },
+        "app.getApplicationInfoForProtocol": {
+          "threw": "Error: Unable to retrieve installation path to app"
+        },
+        "app.resolveProxy": {
+          "value": "DIRECT"
+        },
+        "app.getAccessibilitySupportFeatures": {
+          "value": []
+        },
+        "app.importCertificate": "function",
+        "window.getBackgroundColor": {
+          "value": "#FFFFFF"
+        },
+        "window.isNormal": {
+          "value": true
+        },
+        "window.isSnapped": {
+          "undefined": true
+        },
+        "window.getMediaSourceId": {
+          "value": "window:N:N"
+        },
+        "window.getNativeWindowHandle": {
+          "value": {
+            "buffer": 4
+          }
+        },
+        "window.getAccentColor": {
+          "undefined": true
+        },
+        "window.getRepresentedFilename": {
+          "value": ""
+        },
+        "window.isHiddenInMissionControl": {
+          "undefined": true
+        },
+        "window.isWindowMessageHooked": {
+          "undefined": true
+        },
+        "window.getWindowButtonPosition": {
+          "undefined": true
+        },
+        "webContents.getType": {
+          "value": "window"
+        },
+        "webContents.getZoomMode": {
+          "value": "default"
+        },
+        "webContents.getFrameRate": {
+          "value": 0
+        },
+        "webContents.getBackgroundThrottling": {
+          "value": true
+        },
+        "webContents.getWebRTCIPHandlingPolicy": {
+          "value": "default"
+        },
+        "webContents.getWebRTCUDPPortRange": {
+          "value": {
+            "min": 0,
+            "max": 0
+          }
+        },
+        "webContents.isCaretBrowsingEnabled": {
+          "value": false
+        },
+        "webContents.isPainting": {
+          "value": false
+        },
+        "webContents.isWaitingForResponse": {
+          "value": false
+        },
+        "webContents.getOSProcessId": {
+          "value": "number"
+        },
+        "webContents.getProcessId": {
+          "value": "number"
+        },
+        "webContents.getDevToolsTitle": {
+          "value": "Developer Tools"
+        },
+        "webContents.getMediaSourceId": {
+          "value": "xoIkBNzdJGFtNFBNCNsNVg=="
+        },
+        "session.getCacheSize": {
+          "value": "number"
+        },
+        "session.resolveProxy": {
+          "value": "DIRECT"
+        },
+        "session.getSharedDictionaryInfo": {
+          "value": []
+        },
+        "session.getSharedDictionaryUsageInfo": {
+          "value": []
+        },
+        "session.listWordsInSpellCheckerDictionary": {
+          "value": []
+        },
+        "session.getBlobData": {
+          "threw": "Error: Could not get blob data handle"
+        },
+        "session.forceReloadProxyConfig": {
+          "undefined": true
+        }
+      },
+      "systemPreferences": {
+        "animation": {
+          "value": {
+            "shouldRenderRichAnimation": true,
+            "scrollAnimationsEnabledBySystem": true,
+            "prefersReducedMotion": false
+          }
+        },
+        "accent": {
+          "value": "string"
+        },
+        "color": {
+          "undefined": true
+        },
+        "mediaStatus": {
+          "undefined": true
+        },
+        "dark": {
+          "undefined": true
+        },
+        "userDefault": {
+          "undefined": true
+        },
+        "swipe": {
+          "undefined": true
+        },
+        "askAccess": {
+          "value": "undefined"
+        },
+        "trusted": {
+          "undefined": true
+        }
+      },
+      "browserView": {
+        "isBrowserView": "browserView",
+        "before": [],
+        "getBefore": null,
+        "two": [
+          "a",
+          "b"
+        ],
+        "getTwo": {
+          "threw": "Error: This BrowserWindow has multiple BrowserViews - use getBrowserViews() instead"
+        },
+        "topA": [
+          "b",
+          "a"
+        ],
+        "fromView": true,
+        "removed": [
+          "b"
+        ],
+        "fromRemoved": null,
+        "set": [
+          "a"
+        ],
+        "getSet": true,
+        "cleared": [],
+        "getCleared": null,
+        "bounds": {
+          "x": 10,
+          "y": 20,
+          "width": 100,
+          "height": 100
+        },
+        "resized": {
+          "x": 10,
+          "y": 20,
+          "width": 150,
+          "height": 168
+        },
+        "proportional": {
+          "x": 20,
+          "y": 20,
+          "width": 300,
+          "height": 323
+        },
+        "fromViewStatic": {
+          "value": false
+        },
+        "all": {
+          "undefined": true
+        }
+      }
+    },
+    "exports-page": {
+      "find": [
+        {
+          "id": 1,
+          "got": [
+            {
+              "requestId": 1,
+              "matches": 6,
+              "selectionArea": "rect",
+              "activeMatchOrdinal": 1,
+              "finalUpdate": true
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "got": [
+            {
+              "requestId": 2,
+              "matches": 6,
+              "selectionArea": "rect",
+              "activeMatchOrdinal": 2,
+              "finalUpdate": true
+            }
+          ]
+        },
+        {
+          "id": 3,
+          "got": [
+            {
+              "requestId": 3,
+              "matches": 6,
+              "selectionArea": "rect",
+              "activeMatchOrdinal": 3,
+              "finalUpdate": true
+            }
+          ]
+        },
+        {
+          "id": 4,
+          "got": [
+            {
+              "requestId": 4,
+              "matches": 6,
+              "selectionArea": "rect",
+              "activeMatchOrdinal": 2,
+              "finalUpdate": true
+            }
+          ]
+        },
+        {
+          "id": 5,
+          "got": [
+            {
+              "requestId": 5,
+              "matches": 3,
+              "selectionArea": "rect",
+              "activeMatchOrdinal": 2,
+              "finalUpdate": true
+            }
+          ]
+        },
+        {
+          "id": 6,
+          "got": [
+            {
+              "requestId": 6,
+              "matches": 0,
+              "selectionArea": "rect",
+              "activeMatchOrdinal": 0,
+              "finalUpdate": true
+            }
+          ]
+        },
+        {
+          "id": 7,
+          "got": [
+            {
+              "requestId": 7,
+              "matches": 0,
+              "selectionArea": "rect",
+              "activeMatchOrdinal": 0,
+              "finalUpdate": true
+            }
+          ]
+        },
+        {
+          "id": 8,
+          "got": [
+            {
+              "requestId": 8,
+              "matches": 2,
+              "selectionArea": "rect",
+              "activeMatchOrdinal": 1,
+              "finalUpdate": true
+            }
+          ]
+        }
+      ],
+      "findEmpty": "TypeError: Must provide a non-empty search content",
+      "insert": {
+        "promise": true,
+        "answered": null,
+        "value": "aXYbc",
+        "events": [
+          [
+            "beforeinput",
+            true,
+            null,
+            null,
+            "insertText",
+            "XY",
+            null,
+            0,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "t"
+          ],
+          [
+            "input",
+            true,
+            null,
+            null,
+            "insertText",
+            "XY",
+            null,
+            0,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "t"
+          ]
+        ]
+      },
+      "keys": [
+        [
+          "keydown",
+          true,
+          "a",
+          "KeyA",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "keypress",
+          true,
+          "a",
+          "KeyA",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "beforeinput",
+          true,
+          null,
+          null,
+          "insertText",
+          "a",
+          null,
+          0,
+          null,
+          null,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "input",
+          true,
+          null,
+          null,
+          "insertText",
+          "a",
+          null,
+          0,
+          null,
+          null,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "keyup",
+          true,
+          "a",
+          "KeyA",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ]
+      ],
+      "keyDownOnly": [
+        [
+          "keydown",
+          true,
+          "b",
+          "KeyB",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ]
+      ],
+      "keyDownValue": "",
+      "shifted": [
+        [
+          "keydown",
+          true,
+          "A",
+          "KeyA",
+          null,
+          null,
+          null,
+          0,
+          true,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "keypress",
+          true,
+          "A",
+          "KeyA",
+          null,
+          null,
+          null,
+          0,
+          true,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "beforeinput",
+          true,
+          null,
+          null,
+          "insertText",
+          "A",
+          null,
+          0,
+          null,
+          null,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "input",
+          true,
+          null,
+          null,
+          "insertText",
+          "A",
+          null,
+          0,
+          null,
+          null,
+          null,
+          null,
+          null,
+          "i"
+        ]
+      ],
+      "enter": [
+        [
+          "keydown",
+          true,
+          "Enter",
+          "Enter",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "b"
+        ],
+        [
+          "keypress",
+          true,
+          "Enter",
+          "Enter",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "b"
+        ],
+        [
+          "click",
+          true,
+          null,
+          null,
+          null,
+          null,
+          0,
+          0,
+          false,
+          false,
+          null,
+          0,
+          0,
+          "b"
+        ],
+        [
+          "keyup",
+          true,
+          "Enter",
+          "Enter",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "b"
+        ]
+      ],
+      "named": [
+        [
+          "keydown",
+          true,
+          "ArrowUp",
+          "ArrowUp",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "keydown",
+          true,
+          "Escape",
+          "Escape",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "keydown",
+          true,
+          "Backspace",
+          "Backspace",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "beforeinput",
+          true,
+          null,
+          null,
+          "deleteContentBackward",
+          null,
+          null,
+          0,
+          null,
+          null,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "keydown",
+          true,
+          "Delete",
+          "Delete",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "beforeinput",
+          true,
+          null,
+          null,
+          "deleteContentForward",
+          null,
+          null,
+          0,
+          null,
+          null,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "keydown",
+          true,
+          "Tab",
+          "Tab",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "i"
+        ],
+        [
+          "keydown",
+          true,
+          "F5",
+          "F5",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "f"
+        ],
+        [
+          "keydown",
+          true,
+          " ",
+          "Space",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "f"
+        ],
+        [
+          "keydown",
+          true,
+          "PageDown",
+          "PageDown",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "f"
+        ],
+        [
+          "keydown",
+          true,
+          "Enter",
+          "Enter",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "f"
+        ],
+        [
+          "keydown",
+          true,
+          "+",
+          "Equal",
+          null,
+          null,
+          null,
+          0,
+          true,
+          false,
+          null,
+          null,
+          null,
+          "f"
+        ],
+        [
+          "keydown",
+          true,
+          "1",
+          "Digit1",
+          null,
+          null,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          null,
+          "f"
+        ]
+      ],
+      "button": {
+        "x": 449,
+        "y": 53
+      },
+      "click": [
+        [
+          "mousedown",
+          true,
+          null,
+          null,
+          null,
+          null,
+          0,
+          1,
+          false,
+          false,
+          null,
+          449,
+          53,
+          "b"
+        ],
+        [
+          "mouseup",
+          true,
+          null,
+          null,
+          null,
+          null,
+          0,
+          1,
+          false,
+          false,
+          null,
+          449,
+          53,
+          "b"
+        ],
+        [
+          "click",
+          true,
+          null,
+          null,
+          null,
+          null,
+          0,
+          1,
+          false,
+          false,
+          null,
+          449,
+          53,
+          "b"
+        ]
+      ],
+      "rightClick": [
+        [
+          "mousedown",
+          true,
+          null,
+          null,
+          null,
+          null,
+          2,
+          1,
+          false,
+          false,
+          null,
+          449,
+          53,
+          "b"
+        ],
+        [
+          "contextmenu",
+          true,
+          null,
+          null,
+          null,
+          null,
+          2,
+          0,
+          false,
+          false,
+          null,
+          449,
+          53,
+          "b"
+        ],
+        [
+          "mouseup",
+          true,
+          null,
+          null,
+          null,
+          null,
+          2,
+          1,
+          false,
+          false,
+          null,
+          449,
+          53,
+          "b"
+        ]
+      ],
+      "doubleClick": [
+        [
+          "mousedown",
+          true,
+          null,
+          null,
+          null,
+          null,
+          0,
+          2,
+          false,
+          false,
+          null,
+          449,
+          53,
+          "b"
+        ],
+        [
+          "mouseup",
+          true,
+          null,
+          null,
+          null,
+          null,
+          0,
+          2,
+          false,
+          false,
+          null,
+          449,
+          53,
+          "b"
+        ],
+        [
+          "click",
+          true,
+          null,
+          null,
+          null,
+          null,
+          0,
+          2,
+          false,
+          false,
+          null,
+          449,
+          53,
+          "b"
+        ],
+        [
+          "dblclick",
+          true,
+          null,
+          null,
+          null,
+          null,
+          0,
+          2,
+          false,
+          false,
+          null,
+          449,
+          53,
+          "b"
+        ]
+      ],
+      "wheel": [
+        [
+          "wheel",
+          true,
+          null,
+          null,
+          null,
+          null,
+          0,
+          0,
+          false,
+          false,
+          120,
+          50,
+          50,
+          "i"
+        ]
+      ],
+      "wheelScrolled": true,
+      "move": [
+        [
+          "mousemove",
+          true,
+          null,
+          null,
+          null,
+          null,
+          0,
+          0,
+          false,
+          false,
+          null,
+          30,
+          30,
+          ""
+        ]
+      ],
+      "bottom": true,
+      "top": 0,
+      "webUtils": {
+        "picked": true,
+        "sliced": {
+          "value": ""
+        },
+        "constructed": {
+          "value": ""
+        },
+        "blob": {
+          "value": ""
+        },
+        "string": {
+          "threw": "TypeError: getPathForFile expected to receive a File object but one was not provided"
+        },
+        "nothing": {
+          "threw": "TypeError: getPathForFile expected to receive a File object but one was not provided"
+        }
+      },
+      "zoomMode": "default",
+      "printers": 1
+    },
+    "notification": {
+      "supported": true,
+      "defaults": {
+        "title": "",
+        "subtitle": "",
+        "body": "",
+        "silent": false,
+        "hasReply": false,
+        "timeoutType": "",
+        "urgency": "",
+        "actions": [],
+        "replyPlaceholder": "",
+        "closeButtonText": "",
+        "sound": "",
+        "toastXml": "",
+        "groupId": "",
+        "groupTitle": ""
+      },
+      "given": {
+        "title": "t",
+        "subtitle": "s",
+        "body": "b",
+        "silent": true,
+        "hasReply": true,
+        "timeoutType": "never",
+        "urgency": "critical",
+        "actions": [
+          {
+            "text": "A",
+            "type": "button"
+          }
+        ],
+        "replyPlaceholder": "r",
+        "closeButtonText": "c",
+        "sound": "",
+        "toastXml": "",
+        "groupId": "",
+        "groupTitle": ""
+      },
+      "idType": "string",
+      "idLength": 36,
+      "static": {
+        "getHistory": "function",
+        "handleActivation": "undefined",
+        "remove": "function",
+        "removeAll": "function",
+        "removeGroup": "function"
+      },
+      "badOptions": "ok",
+      "show": [
+        {
+          "name": "show",
+          "args": [],
+          "keys": []
+        }
+      ],
+      "showTwice": [
+        {
+          "name": "show",
+          "args": [],
+          "keys": []
+        },
+        {
+          "name": "show",
+          "args": [],
+          "keys": []
+        }
+      ],
+      "closeShown": [
+        {
+          "name": "show",
+          "args": [],
+          "keys": []
+        }
+      ],
+      "closeUnshown": [],
+      "closeTwice": [
+        {
+          "name": "show",
+          "args": [],
+          "keys": []
+        }
+      ],
+      "click": [
+        {
+          "name": "show",
+          "args": [],
+          "keys": []
+        },
+        {
+          "name": "click",
+          "args": [],
+          "keys": []
+        }
+      ],
+      "dismiss": [
+        {
+          "name": "show",
+          "args": [],
+          "keys": []
+        },
+        {
+          "name": "close",
+          "args": [],
+          "keys": []
+        }
+      ],
+      "action": [
+        {
+          "name": "show",
+          "args": [],
+          "keys": []
+        },
+        {
+          "name": "action",
+          "args": [
+            0,
+            -1
+          ],
+          "keys": [
+            "actionIndex",
+            "selectionIndex"
+          ]
+        }
+      ],
+      "sent": [
+        "notify plain default",
+        "notify twice default",
+        "close 2",
+        "notify twice default",
+        "notify closing default",
+        "close 4",
+        "notify again default",
+        "close 5",
+        "notify click default",
+        "notify dismiss default",
+        "notify action default,0,1"
+      ]
     }
   }
 }

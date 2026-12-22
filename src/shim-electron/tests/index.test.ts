@@ -56,6 +56,9 @@ afterEach(() => {
   delete (globalThis as Scope).noBootPage
 })
 
+/** The exports Electron on Linux has as `undefined` in a main process. */
+const UNDEFINED_ON_LINUX = new Set(['parentPort', 'IpcMainServiceWorker'])
+
 describe('the electron module entry point', () => {
   it('throws naming window.orivon when imported outside a Web3site', async () => {
     vi.stubGlobal('orivon', undefined)
@@ -83,7 +86,8 @@ describe('the electron module entry point', () => {
     const mod = await import('../index.js') as unknown as Record<string, unknown> & { default: Record<string, unknown> }
     for (const { name } of EXPORT_DATA.exports) {
       expect(Object.hasOwn(mod, name), name).toBe(true)
-      expect(mod[name], name).toBeDefined()
+      if (UNDEFINED_ON_LINUX.has(name)) expect(mod[name], name).toBeUndefined()
+      else expect(mod[name], name).toBeDefined()
       expect(mod[name], name).toBe(mod.default[name])
     }
     expect(mod.remote).toBe(mod.default)
@@ -175,16 +179,16 @@ describe('the default export', () => {
   it('an export of Electron no file implements is a stand-in on the namespace too: reading it is safe, using it throws by name', async () => {
     vi.stubGlobal('orivon', fakeOrivon())
     const mod = await import('../index.js')
-    expect(typeof mod.systemPreferences).toBe('object')
-    expect(mod.default.systemPreferences).toBe(mod.systemPreferences)
-    expect(() => mod.systemPreferences.getColor).not.toThrow()
+    expect(typeof mod.webFrameMain).toBe('object')
+    expect(mod.default.webFrameMain).toBe(mod.webFrameMain)
+    expect(() => mod.webFrameMain.fromId).not.toThrow()
     try {
-      mod.systemPreferences.getColor('window')
+      mod.webFrameMain.fromId(1, 1)
       throw new Error('expected a throw')
     } catch (error) {
-      expect(error).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'systemPreferences.getColor' })
+      expect(error).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'webFrameMain.fromId' })
     }
-    expect(() => new mod.BrowserView()).toThrow(mod.ElectronShimError)
+    expect(() => new mod.ClipboardItem()).toThrow(mod.ElectronShimError)
   })
 
   it('a name Electron does not have throws by name when called off the default export, and reads undefined off the namespace', async () => {

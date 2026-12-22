@@ -103,5 +103,10 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('session')('inert', 'getSpellCheckerLanguages', 'Answers an empty list.', 'always empty', { returns: [] }),
   ...each('session')('works', 'isPersistent', '', ''),
   ...each('session')('different', 'getStoragePath storagePath', 'The folder of the session in the app\'s private files, or `null` for one kept ' +
-    'in memory.', 'a folder of the private files')
+    'in memory.', 'a folder of the private files'),
+  ...each('session')('different', 'clearSharedDictionaryCache clearSharedDictionaryCacheForIsolationKey forceReloadProxyConfig', 'Resolve: there is no dictionary or proxy configuration of the app\'s to clear or read again.', 'resolves; nothing to clear'),
+  ...each('session')('different', 'getCacheSize getSharedDictionaryInfo getSharedDictionaryUsageInfo listWordsInSpellCheckerDictionary', 'Answer `0` and empty lists: what the browser keeps is not told to a page.', 'answers empty'),
+  ...each('session')('different', 'resolveProxy', 'Answers `DIRECT`: a page does not know the route its requests take.', 'always DIRECT'),
+  ...each('session')('works', 'getBlobData', 'Rejects as Electron does for an unknown identifier: no request body of the app\'s is a blob here.', ''),
+  ...each('session')('rejects', 'loadExtension', 'Rejects with an error that names it: the browser\'s extensions are the person\'s.', 'rejects: extensions are the person\'s')
 ]

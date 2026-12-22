@@ -137,5 +137,32 @@ export const MEMBERS: readonly SupportRow[] = [
     'and typed in, which works only where the browser lets the site read the clipboard; else nothing is pasted and the console says so.',
     'pastes only where the site may read the clipboard'),
   ...each('webContents')('different', 'downloadURL', 'A download in the window\'s session, as `session.downloadURL` makes one: its `will-download` ' +
-    'fires, and unless prevented the file is saved where its listener says, or handed to the browser.', 'through the session\'s will-download')
+    'fires, and unless prevented the file is saved where its listener says, or handed to the browser.', 'through the session\'s will-download'),
+  ...each('webContents')('different', 'findInPage stopFindInPage', 'Finds in the page\'s visible text and marks the matches with the CSS highlight API, firing `found-in-page` ' +
+    'with the count and the active match. Text inside form fields is not searched.', 'finds in visible text, not in form fields'),
+  ...each('webContents')('different', 'insertText', 'Types the text at the focus. The page gets `input` and no `beforeinput`, which Electron fires first.', 'no beforeinput'),
+  ...each('webContents')('different', 'sendInputEvent', 'Dispatches the events on the page and does what the browser does with them: types, deletes, moves the ' +
+    'focus, clicks, scrolls. The events are untrusted, so what needs a person\'s gesture stays refused, and ' +
+    '`:hover` does not follow.', 'untrusted events on the page'),
+  ...each('webContents')('partial', 'print', 'Opens the browser\'s print dialog, whatever the options say (`silent` too), and answers success once it ' +
+    'has closed, a cancel included.', 'opens the print dialog; options are not applied'),
+  ...each('webContents')('rejects', 'printToPDF capturePage takeHeapSnapshot', 'Reject with an error that names the function: a page cannot make a PDF or a picture of itself, or a heap ' +
+    'snapshot.', 'rejects: the browser does not give a page this'),
+  ...each('webContents')('partial', 'savePage', 'Writes the document\'s markup to the path, whatever the save type: no images, styles or scripts beside it.', 'writes the markup alone'),
+  ...each('webContents')('partial', 'copyImageAt copyVideoFrameAt saveVideoFrameAs', 'Copy or save the picture at the point. A picture of another origin with no CORS cannot be read, and ' +
+    'copying needs a click just before.', 'other origins cannot be read; needs a click'),
+  ...each('webContents')('works', 'adjustSelection centerSelection replace scrollToTop scrollToBottom', '', ''),
+  ...each('webContents')('different', 'replaceMisspelling', 'Replaces the selection: the browser does not tell a page which word it marked.', 'replaces the selection'),
+  ...each('webContents')('different', 'executeJavaScriptInIsolatedWorld', 'Runs the scripts in the page\'s one world, which the page\'s own globals are in.', 'runs in the page\'s world'),
+  ...each('webContents')('different', 'sendToFrame', 'Sends to the main frame, the only one there is to send to.', 'the main frame only'),
+  ...each('webContents')('different', 'reloadIgnoringCache', 'Reloads as `reload` does: the browser keeps its cache.', 'reloads, with the cache'),
+  ...each('webContents')('works', 'getType isWaitingForResponse isPainting getBackgroundThrottling getFrameRate getWebRTCIPHandlingPolicy getWebRTCUDPPortRange getDevToolsTitle setDevToolsTitle isCaretBrowsingEnabled', '', ''),
+  ...each('webContents')('different', 'getOSProcessId getProcessId getMediaSourceId getOrCreateDevToolsTargetId', 'Answer a number or a name of the app\'s own: a tab is one process, and nothing outside the page reads ' +
+    'them.', 'an id of the page\'s own'),
+  ...each('webContents')('different', 'getZoomMode setZoomMode setCaretBrowsingEnabled setVisualZoomLevelLimits', 'Keep what they are given and change nothing: zoom and caret browsing are the browser\'s.', 'kept, not applied'),
+  ...each('webContents')('different', 'getPrintersAsync getAllSharedWorkers', 'Answer an empty list: a page cannot list them.', 'always empty'),
+  ...each('webContents')('inert', 'addWorkSpace removeWorkSpace inspectElement inspectServiceWorker inspectSharedWorker inspectSharedWorkerById invalidate setDevToolsWebContents showDefinitionForSelection startPainting stopPainting endFrameSubscription setWebRTCUDPPortRange disableDeviceEmulation', 'Do nothing: the DevTools are the browser\'s, and there is no offscreen painting or device emulation to ' +
+    'stop.', 'does nothing'),
+  ...each('webContents')('throws', 'beginFrameSubscription clone forcefullyCrashRenderer startDrag enableDeviceEmulation', 'Throw an error that names the function: a page cannot read its own frames, copy itself, crash itself, ' +
+    'start a native drag or change the size the browser reports.', 'throws: the browser does not give a page this')
 ]
