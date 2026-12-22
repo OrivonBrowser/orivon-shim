@@ -14,6 +14,7 @@ import { ClipboardItem } from './clipboard-item.js'
 import { createClipboard, ASYNC_FROM } from './clipboard.js'
 import { createCookieStorage, type CookieFs } from './cookie-storage.js'
 import { contextBridgeModule } from './context-bridge.js'
+import { watchDownloads, type WatchedFs } from './downloads-watch.js'
 import { createDesktopCapturer, type LegacyNavigator } from './desktop-capturer.js'
 import { createDialog, dialogDeps } from './dialog.js'
 import type { DialogWindow } from './message-box.js'
@@ -183,6 +184,23 @@ const menuModule: ModuleFactory = ({ global, windows, app, page, electron, repor
   })
 })
 
+/** `app.getPath('downloads')` starts the watch that hands what is written there to the browser. It adds no export. */
+const downloadsModule: ModuleFactory = ({ global, app }) => {
+  const paths = app.app as unknown as { getPath: (name: string) => string }
+  const answer = paths.getPath.bind(paths)
+  const watched = new Set<string>()
+  paths.getPath = (name) => {
+    const folder = answer(name)
+    const fs = runtimeModule<WatchedFs>(global, 'fs')
+    if (name === 'downloads' && !watched.has(folder) && fs !== undefined && global.document !== undefined) {
+      watched.add(folder)
+      watchDownloads(folder, fs, global.document, warn)
+    }
+    return folder
+  }
+  return {}
+}
+
 const trayModule: ModuleFactory = () => ({ Tray })
 
 /**
@@ -339,27 +357,30 @@ const windowModel: CreateWindowModel = (env) => {
  * realm's `electron` when used. The cookies with an expiry of a persistent session are kept in the session folder of
  * the app's own files, a partition's in its folder there.
  */
-const sessionModule: ModuleFactory = ({ global, electron, report }) => {
+const sessionModule: ModuleFactory = ({ global, electron, app, report }) => {
+  const created = (session: ElectronSession): void => { app.app.emit('session-created', session) }
   const sessionData = (): string => (electron().app as { getPath: (name: string) => string }).getPath('sessionData').replace(/\/+$/, '')
-  return {
-    session: createSession({
-      userAgent: () => global.navigator?.userAgent ?? '',
-      fetchOf: (session: ElectronSession) => createSessionFetch(global as NetRealm, 'session.fetch', sessionNetwork(global, electron, () => session)),
-      listening: () => { pageRequests.get(global)?.arm() },
-      dns: () => runtimeModule<Lookup>(global, 'dns'),
-      protocol: () => electron().protocol,
-      storage: (folder) => createCookieStorage({
-        fs: () => runtimeFs(global),
-        folder: () => folder === '' ? sessionData() : folder.startsWith('/') ? folder : `${sessionData()}/${folder}`
-      }),
-      sessionData,
-      pages: () => sessionPages.get(global),
-      ownOrigin: () => global.location?.origin,
-      report,
-      warn: (message) => { warn(message) },
-      bytes: (data) => asBuffer(global, data)
+  const module = createSession({
+    created,
+    userAgent: () => global.navigator?.userAgent ?? '',
+    fetchOf: (session: ElectronSession) => createSessionFetch(global as NetRealm, 'session.fetch', sessionNetwork(global, electron, () => session)),
+    listening: () => { pageRequests.get(global)?.arm() },
+    dns: () => runtimeModule<Lookup>(global, 'dns'),
+    protocol: () => electron().protocol,
+    storage: (folder) => createCookieStorage({
+      fs: () => runtimeFs(global),
+      folder: () => folder === '' ? sessionData() : folder.startsWith('/') ? folder : `${sessionData()}/${folder}`
+    }),
+    sessionData,
+    pages: () => sessionPages.get(global),
+    ownOrigin: () => global.location?.origin,
+    report,
+    warn: (message) => { warn(message) },
+    bytes: (data) => asBuffer(global, data)
     })
-  }
+  // The default session is made before the app can listen for it.
+  app.app.once('will-finish-launching', () => { created(module.defaultSession) })
+  return { session: module }
 }
 
 /** A scheme's handler is asked through the table of this module; the site's own `fetch` is the one there before any wrapping. */
@@ -466,7 +487,7 @@ const MODULES: readonly ModuleFactory[] = [
   ipcModule, contextBridgeModule, fileUrlsModule, dialogModule, safeStorageModule, clipboardModule, shellModule,
   powerSaveBlockerModule, nativeImageModule, desktopCapturerModule, webContentsModule, webFrameMainModule, viewsModule, remoteModule,
   menuModule, trayModule, sessionModule, protocolModule, nativeThemeModule, webFrameModule, netModule, screenModule, utilityProcessModule,
-  powerMonitorModule, gpuInfoModule,
+  powerMonitorModule, gpuInfoModule, downloadsModule,
   ownAddressModule
 ]
 

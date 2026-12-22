@@ -53,6 +53,8 @@ export interface SessionDeps {
   readonly ownOrigin?: (() => string | undefined) | undefined
   /** Where an error goes that no caller is left to catch (a throwing `changed` or `webRequest` listener). */
   readonly report?: ((error: unknown) => void) | undefined
+  /** Told of every session as it is made, the default one excepted. */
+  readonly created?: ((session: ElectronSession) => void) | undefined
   /** Told each time a `webRequest` listener is set in any session. */
   readonly listening?: (() => void) | undefined
   /** The realm's `dns`, for `resolveHost`. */
@@ -347,6 +349,7 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
   }
 
   const defaultSession = refusing(new Session('', undefined), 'session')
+  const made = (session: ElectronSession): ElectronSession => { deps.created?.(session); return session }
   /** The partitions asked for, by `persist:` and name or by name alone. */
   const partitions = new Map<string, ElectronSession>()
 
@@ -361,6 +364,7 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
       const folder = partitionFolder(name)
       found = refusing(new Session(persistent ? `Partitions/${folder}` : undefined, folder), 'session')
       partitions.set(key, found)
+      made(found)
     }
     return found
   }
@@ -375,6 +379,7 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
       // A name no partition's folder has: that one escapes `%` in every name.
       found = refusing(new Session(folder, `%path${partitionFolder(folder)}`), 'session')
       partitions.set(key, found)
+      made(found)
     }
     return found
   }

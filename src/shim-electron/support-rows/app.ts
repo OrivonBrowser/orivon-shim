@@ -14,13 +14,13 @@ export const ABOUT = 'The site\'s own details, its folders and the links it open
 export const MEMBERS: readonly SupportRow[] = [
   ...of('app')('works', 'whenReady isReady setName', '', ''),
   ...of('app')('different', LISTEN,
-    '`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `open-url`, `second-instance`, `browser-window-focus` and ' +
+    '`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `session-created`, `open-url`, `second-instance`, `browser-window-focus` and ' +
     '`browser-window-blur` fire. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its ' +
     'window, and as the page is reloaded or left. A tab, window or browser that the person closes runs no script of the page, so none of them ' +
     'fires then: save what must be kept as it changes. `activate`, `open-file` and the other events of macOS never fire, and nor do the ones ' +
     'only a dock or a file association gives.',
     'closing the tab or browser fires no quit event', { events: ['will-finish-launching', 'ready', 'web-contents-created', 'browser-window-created',
-    'open-url', 'second-instance', 'browser-window-focus', 'browser-window-blur', 'before-quit', 'will-quit', 'quit', 'window-all-closed'] }),
+    'session-created', 'open-url', 'second-instance', 'browser-window-focus', 'browser-window-blur', 'before-quit', 'will-quit', 'quit', 'window-all-closed'] }),
   ...of('app')('works', EMITTER, '', ''),
   ...of('app')('different', 'getVersion', NAME_AND_VERSION, 'answers from the manifest'),
   ...of('app')('different', 'getName', NAME_AND_VERSION, 'answers from package.json, else from the manifest'),
@@ -34,8 +34,9 @@ export const MEMBERS: readonly SupportRow[] = [
     'Every name `getPath` has on Linux answers at once, before `ready` too, with a folder inside the site\'s private folder: `userData`, ' +
     '`appData`, `home` and `sessionData` are that folder, and `temp`, `desktop`, `documents`, `downloads`, `music`, `pictures`, `videos`, ' +
     '`logs` and `crashDumps` are folders in it. None is a folder of the person\'s computer. `setPath` keeps the path it is given, and ' +
-    '`getAppPath` answers where the build installed the app\'s files.',
-    'a folder inside the site\'s private folder'),
+    '`getAppPath` answers where the build installed the app\'s files. A file written straight into `downloads`, once it has been quiet for half a ' +
+    'second, is also handed to the browser as a download, once per content; `.part`, `.tmp` and `.crdownload` files are not.',
+    'a folder in the site; downloads files are also downloaded'),
   ...of('app')('different', 'isPackaged', 'Reads `true`, as in a packaged app.', 'always true'),
   ...of('app')('different', 'getLocale getSystemLocale getPreferredSystemLanguages getLocaleCountryCode',
     'Answer from the browser\'s languages (`navigator.language`, `navigator.languages`).',
