@@ -1,4 +1,4 @@
-// Sockets, pipes and epoll where more than one thing happens at once (fixtures/rev3.c): two receivers on one socket,
+// Sockets, pipes and epoll where more than one thing happens at once (fixtures/concurrent-io.c): two receivers on one socket,
 // bytes still going out when a program closes or ends, sendfile into a full socket, nested epoll sets, listeners that
 // nobody may be left holding.
 
@@ -14,9 +14,9 @@ import { runProgram, type RunOptions, type RunResult } from './support/run-progr
 let guestSource = ''
 beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
 
-const program = fixture('rev3')
+const program = fixture('concurrent-io')
 const run = async (args: string[], options: Partial<RunOptions> = {}): Promise<RunResult> =>
-  await runProgram(program, { guestSource, args: ['rev3.wasm', ...args], ...options })
+  await runProgram(program, { guestSource, args: ['concurrent-io.wasm', ...args], ...options })
 const lines = async (args: string[], options: Partial<RunOptions> = {}): Promise<string[]> => (await run(args, options)).stdout.trimEnd().split('\n')
 
 const ADDRESSES = { remoteAddress: '127.0.0.1', remotePort: 443, localAddress: '127.0.0.1', localPort: 55_555, setNoDelay: async () => {}, setKeepAlive: async () => {} }

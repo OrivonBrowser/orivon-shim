@@ -1,4 +1,4 @@
-// The kernel and the guest, with real programs (fixtures/base.c): arguments, exit codes, a trap, threads, descriptors,
+// The kernel and the guest, with real programs (fixtures/program.c): arguments, exit codes, a trap, threads, descriptors,
 // a call answered while another waits, and the end of a program whose threads are each in a different wait.
 
 import esbuild from 'esbuild'
@@ -10,9 +10,9 @@ import { runProgram, type RunOptions, type RunResult } from './support/run-progr
 let guestSource = ''
 beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
 
-const program = fixture('base')
+const program = fixture('program')
 const run = async (args: string[], options: Partial<RunOptions> = {}): Promise<RunResult> =>
-  await runProgram(program, { guestSource, args: ['base.wasm', ...args], ...options })
+  await runProgram(program, { guestSource, args: ['program.wasm', ...args], ...options })
 
 describe('a program on the WASIX host', () => {
   it('runs from start to exit', async () => {
@@ -21,7 +21,7 @@ describe('a program on the WASIX host', () => {
 
   it('is given its arguments, its environment and the number the site knows it by', async () => {
     const result = await run(['args', 'b c'], { env: ['GREETING=hi'], pid: 41 })
-    expect(result.stdout).toBe('arg base.wasm\narg args\narg b c\nenv hi unset\npid 41\n')
+    expect(result.stdout).toBe('arg program.wasm\narg args\narg b c\nenv hi unset\npid 41\n')
   })
 
   it('ends with the status it exits with', async () => {
@@ -72,7 +72,7 @@ describe('a program on the WASIX host', () => {
   })
 
   it('runs the build made for fork the same way', async () => {
-    const result = await runProgram(fixture('base', 'asyncify'), { guestSource, args: ['base.wasm', 'threads'] })
+    const result = await runProgram(fixture('program', 'asyncify'), { guestSource, args: ['program.wasm', 'threads'] })
     expect(result.stdout).toBe('sum 56\n')
   })
 })

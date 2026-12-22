@@ -1,4 +1,4 @@
-// What a thread's side of the host gets right: contexts, vfork, signals while a program only reads the clock or retries a futex, fork while
+// What a thread's own side of the host holds to: contexts, vfork, signals while a program only reads the clock or retries a futex, fork while
 // the memory grows, a signal handler below call_dynamic, a guest that cannot be made.
 
 import esbuild from 'esbuild'
@@ -17,7 +17,7 @@ let guestSource = ''
 beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
 
 const run = async (what: string, build: FixtureBuild = 'exceptions'): Promise<RunResult> =>
-  await runProgram(fixture('rev2', build), { guestSource, args: ['rev2', what] })
+  await runProgram(fixture('thread-side', build), { guestSource, args: ['thread-side', what] })
 
 describe('a thread\'s own side of the host', () => {
   it('keeps each context on its own stack after one was destroyed inside call_dynamic', async () => {
@@ -48,7 +48,7 @@ describe('a thread\'s own side of the host', () => {
   }, 15_000)
 
   it('ends by a trap a program that recurses without end through an import', async () => {
-    const result = await runProgram(fixture('rev2-recurse'), { guestSource })
+    const result = await runProgram(fixture('deep-recursion'), { guestSource })
     expect(result.stdout).toBe('')
     expect(result.stderr).toMatch(/call stack/i)
     expect(result.signal).toBe(6)

@@ -12,8 +12,8 @@ import { runProgram, type RunOptions } from './support/run-program.js'
 let guestSource = ''
 beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
 
-const program = fixture('base')
-const options = (args: string[], more: Partial<RunOptions> = {}): RunOptions => ({ guestSource, args: ['base', ...args], ...more })
+const program = fixture('program')
+const options = (args: string[], more: Partial<RunOptions> = {}): RunOptions => ({ guestSource, args: ['program', ...args], ...more })
 
 /** A namespace whose memory runs out, as a browser's does at about 124 shared memories. */
 function withoutMemory (full: () => boolean): typeof WebAssembly {

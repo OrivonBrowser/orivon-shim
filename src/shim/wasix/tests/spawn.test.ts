@@ -23,11 +23,11 @@ beforeAll(async () => {
   Object.assign(globalThis, { self: { location: { origin: 'https://app.test' } } })
 }, 30_000)
 
-const bytes = fixture('base')
+const bytes = fixture('program')
 
 /** Spawns the fixture as the page would, answering each chunk of output, and reports what it sent back. */
 async function spawned (args: string[], input: string): Promise<{ stdout: string, last: FromWorker }> {
-  const program = threadedProgram('https://app.test/base.wasm', bytes)
+  const program = threadedProgram('https://app.test/program.wasm', bytes)
   if (program === undefined) throw new Error('the fixture was not taken for a threaded program')
   const channel = new MessageChannel()
   let say: (message: ToWorker) => void = () => {}
@@ -47,7 +47,7 @@ async function spawned (args: string[], input: string): Promise<{ stdout: string
       }
     }
   }
-  await runSpawn({ type: 'spawn', program, args: ['base', ...args], env: {}, preopens: { '.': '/' }, orivon: channel.port2, pid: 2 }, parent)
+  await runSpawn({ type: 'spawn', program, args: ['program', ...args], env: {}, preopens: { '.': '/' }, orivon: channel.port2, pid: 2 }, parent)
   channel.port1.close()
   channel.port2.close()
   return { stdout, last }
@@ -75,7 +75,7 @@ describe('child_process.spawn of such a program', () => {
     disk = await createRealDiskFs()
     vi.stubGlobal('location', { origin: 'https://app.test' })
     vi.stubGlobal('orivon', disk.orivon as Orivon)
-    vi.stubGlobal('fetch', async (url: string | URL) => new URL(url).pathname === '/bin/base.wasm' ? new Response(bytes as Uint8Array<ArrayBuffer>) : new Response(null, { status: 404 }))
+    vi.stubGlobal('fetch', async (url: string | URL) => new URL(url).pathname === '/bin/program.wasm' ? new Response(bytes as Uint8Array<ArrayBuffer>) : new Response(null, { status: 404 }))
   })
   afterAll(async () => {
     vi.unstubAllGlobals()
@@ -83,7 +83,7 @@ describe('child_process.spawn of such a program', () => {
   })
 
   const ran = async (args: string[], input?: string): Promise<{ out: string, code: number | null, signal: string | null, pid: number | undefined }> => {
-    const child = spawn('/bin/base', args)
+    const child = spawn('/bin/program', args)
     let out = ''
     child.stdout?.on('data', (chunk: Buffer) => { out += chunk.toString() })
     child.stdin?.end(input)

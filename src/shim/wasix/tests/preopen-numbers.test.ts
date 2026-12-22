@@ -1,5 +1,5 @@
 // A program may put a file of its own on the number of a folder it started with (`exec 3<file`) and close it, and paths
-// go on being resolved in the folder; and a program that cannot be run is refused with its errno (fixtures/fix1.c).
+// go on being resolved in the folder; and a program that cannot be run is refused with its errno (fixtures/preopen-numbers.c).
 
 import esbuild from 'esbuild'
 import { beforeAll, describe, expect, it } from 'vitest'
@@ -10,12 +10,12 @@ import { runProgram, type RunResult } from './support/run-program.js'
 let guestSource = ''
 beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
 
-const program = fixture('fix1')
+const program = fixture('preopen-numbers')
 const run = async (what: string): Promise<RunResult> =>
   await runProgram(program, {
     guestSource,
-    args: ['/fix1.wasm', what],
-    files: { file: 'alpha\nbeta\n', 'fix1.wasm': program, 'cut.wasm': program.subarray(0, 100) }
+    args: ['/preopen-numbers.wasm', what],
+    files: { file: 'alpha\nbeta\n', 'preopen-numbers.wasm': program, 'cut.wasm': program.subarray(0, 100) }
   })
 
 describe('the numbers of the folders a program starts with', () => {

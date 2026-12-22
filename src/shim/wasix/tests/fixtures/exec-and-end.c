@@ -1,6 +1,6 @@
 // builds: exceptions dynamic
 // What goes wrong when a program ends, execs or names a size no program should, one subcommand a case. The program runs
-// itself as /rev1.wasm.
+// itself as /exec-and-end.wasm.
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -23,7 +23,7 @@ void proc_exec2(const char *n, int nl, const char *args, int al, const char *env
 __attribute__((import_module("wasix_32v1"), import_name("dlopen")))
 int raw_dlopen(const char *p, int pl, int flags, char *err, int errl, const char *lp, int lpl, uint32_t *out);
 
-#define SELF "/rev1.wasm"
+#define SELF "/exec-and-end.wasm"
 static pid_t start(const char *what, const char *more) {
   char *argv[] = { SELF, (char *)what, (char *)more, NULL };
   pid_t pid = 0;

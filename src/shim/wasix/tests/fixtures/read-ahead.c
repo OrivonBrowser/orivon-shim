@@ -1,4 +1,4 @@
-// Reads that are answered from what was read before, and what must still be seen: perf.wasm <case>
+// Reads that are answered from what was read before, and what must still be seen: read-ahead.wasm <case>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>

@@ -133,9 +133,9 @@ extern char **environ;
 /* Children that each touch 100 MB, one after another. */
 static int children(int many) {
   for (int i = 0; i < many; i++) {
-    char *arguments[] = { "rev2", "big", NULL };
+    char *arguments[] = { "thread-side", "big", NULL };
     pid_t child;
-    if (posix_spawn(&child, "/rev2.wasm", NULL, NULL, arguments, environ) != 0) return perror("spawn"), 1;
+    if (posix_spawn(&child, "/thread-side.wasm", NULL, NULL, arguments, environ) != 0) return perror("spawn"), 1;
     int status;
     waitpid(child, &status, 0);
     if (status != 0) return printf("child status %d\n", status), 1;

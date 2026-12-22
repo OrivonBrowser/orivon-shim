@@ -1,4 +1,4 @@
-// What a program that execs, ends or is signalled leaves behind (fixtures/rev1.c): a call under way reaches nothing of
+// What a program that execs, ends or is signalled leaves behind (fixtures/exec-and-end.c): a call under way reaches nothing of
 // the program that comes after, output nobody reads holds nothing up, and a signal that ends always ends.
 
 import esbuild from 'esbuild'
@@ -10,9 +10,9 @@ import { runProgram, type RunOptions, type RunResult } from './support/run-progr
 let guestSource = ''
 beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
 
-const program = fixture('rev1')
+const program = fixture('exec-and-end')
 const run = async (args: string[], options: Partial<RunOptions> = {}): Promise<RunResult> =>
-  await runProgram(program, { guestSource, args: ['/rev1.wasm', ...args], files: { 'rev1.wasm': program }, ...options })
+  await runProgram(program, { guestSource, args: ['/exec-and-end.wasm', ...args], files: { 'exec-and-end.wasm': program }, ...options })
 
 /** A sink that never takes what it is handed, as a site that reads nothing. */
 const never = async (): Promise<void> => await new Promise<void>(() => {})

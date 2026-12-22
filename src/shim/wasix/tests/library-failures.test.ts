@@ -10,10 +10,10 @@ import { runProgram, type RunResult } from './support/run-program.js'
 let guestSource = ''
 beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
 
-const lib = (name: string): Uint8Array => fixture('rev2-dl', `shared:${name}`)
+const lib = (name: string): Uint8Array => fixture('library-failures', `shared:${name}`)
 
 async function run (build: FixtureBuild, what: string, files: Record<string, Uint8Array>): Promise<RunResult> {
-  return await runProgram(fixture('rev2-dl', build), { guestSource, files, args: ['rev2-dl', what] })
+  return await runProgram(fixture('library-failures', build), { guestSource, files, args: ['library-failures', what] })
 }
 
 describe('a program whose libraries fail', () => {

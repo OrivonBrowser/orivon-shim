@@ -169,7 +169,7 @@ describe('a program on the host', () => {
   const folders: string[] = []
   afterEach(() => { for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true }) })
   const folderWith = (content: string): string => {
-    const folder = mkdtempSync(join(tmpdir(), 'orivon-wasix-perf-'))
+    const folder = mkdtempSync(join(tmpdir(), 'orivon-wasix-read-ahead-'))
     folders.push(folder)
     writeFileSync(join(folder, 'data'), content)
     return folder
@@ -179,9 +179,9 @@ describe('a program on the host', () => {
     const dir = folderWith('old!old!')
     const stdin = new InputQueue()
     let out = ''
-    const result = await runProgram(fixture('perf'), {
+    const result = await runProgram(fixture('read-ahead'), {
       guestSource: await buildGuest(esbuild),
-      args: ['perf.wasm', 'told'],
+      args: ['read-ahead.wasm', 'told'],
       dir,
       stdin,
       stdout: (data) => {
@@ -199,7 +199,7 @@ describe('a program on the host', () => {
 
   it('sees what its other descriptors wrote, appended and cut', async () => {
     const dir = folderWith('')
-    const result = await runProgram(fixture('perf'), { guestSource: await buildGuest(esbuild), args: ['perf.wasm', 'own'], dir })
+    const result = await runProgram(fixture('read-ahead'), { guestSource: await buildGuest(esbuild), args: ['read-ahead.wasm', 'own'], dir })
     expect(result.stdout).toBe(['a 2 ab', 'a 2 XY', 'a 4 efgh', 'end 0 ', 'tail 2 ij', 'size 8 10', 'cut 1 a', ''].join('\n'))
   })
 })

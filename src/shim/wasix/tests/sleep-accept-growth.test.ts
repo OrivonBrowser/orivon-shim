@@ -1,4 +1,4 @@
-// Three things real programs ran into (fixtures/fix4.c): a sleep a handler interrupts, an accept that asks not to wait
+// What threaded and event-driven programs lean on (fixtures/sleep-accept-growth.c): a sleep a handler interrupts, an accept that asks not to wait
 // on a listener left blocking, and a thread using memory another has only just grown.
 
 import esbuild from 'esbuild'
@@ -11,9 +11,9 @@ let guestSource = ''
 beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
 
 const run = async (which: string): Promise<RunResult> =>
-  await runProgram(fixture('fix4'), { guestSource, args: ['fix4.wasm', which] })
+  await runProgram(fixture('sleep-accept-growth'), { guestSource, args: ['sleep-accept-growth.wasm', which] })
 
-describe('what threaded and event-driven programs need', () => {
+describe('sleeps, accepts and growing memory', () => {
   it('sleeps on until its time through handlers, and ends a poll on a file', async () => {
     const result = await run('sleeps')
     expect(result.stdout).toBe([

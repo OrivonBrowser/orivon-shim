@@ -15,14 +15,14 @@ import { runProgram, type RunResult } from './support/run-program.js'
 let guestSource = ''
 beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
 
-const program = fixture('rev1')
+const program = fixture('exec-and-end')
 const run = async (args: string[]): Promise<RunResult> =>
-  await runProgram(program, { guestSource, args: ['/rev1.wasm', ...args], files: { 'rev1.wasm': program } })
+  await runProgram(program, { guestSource, args: ['/exec-and-end.wasm', ...args], files: { 'exec-and-end.wasm': program } })
 
 describe('sizes a program names', () => {
   it('are refused for a library path or name too long to search', async () => {
-    const library = fixture('rev1', 'dynamic')
-    const result = await runProgram(library, { guestSource, args: ['/rev1.wasm', 'long-library-path'], files: { 'rev1.wasm': library } })
+    const library = fixture('exec-and-end', 'dynamic')
+    const result = await runProgram(library, { guestSource, args: ['/exec-and-end.wasm', 'long-library-path'], files: { 'exec-and-end.wasm': library } })
     const refused = 'failed to load module: a name or a library path is too long\n'
     expect(result.stdout).toBe(refused + refused)
   }, 10_000)

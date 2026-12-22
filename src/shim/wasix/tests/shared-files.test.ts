@@ -1,5 +1,5 @@
-// The file system when other writers work in the same site, and past the browser's bound on open files: each case is
-// one way a program lost data, was told something untrue or was refused what Linux gives.
+// The file system when other writers work in the same site, and past the browser's bound on open files: no data is
+// lost, a program is told what is true, and it is given what Linux gives.
 
 import { existsSync } from 'node:fs'
 import { readFile, rm, stat, writeFile } from 'node:fs/promises'

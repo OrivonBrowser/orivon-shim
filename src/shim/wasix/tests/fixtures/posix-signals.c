@@ -1,5 +1,5 @@
 // builds: asyncify
-// The corners of signals and mmap that the Open POSIX tests hold a host to, one per first argument.
+// Signals and mmap as the Open POSIX tests hold a host to them, one case per first argument.
 
 #include <errno.h>
 #include <fcntl.h>
