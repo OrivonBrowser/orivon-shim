@@ -43,7 +43,7 @@ import { checkTimes, keepTimes } from './times.js'
 import { changeMode, creationMode, keepNewMode } from './modes.js'
 import { flushRecords, flushRecordsSync, loadRecord } from './records.js'
 import { keyOf } from './store-keys.js'
-import { isShared } from './links.js'
+import { isShared, tableVersion } from './links.js'
 import { againFlags, openedElsewhere, openedElsewhereSync, ROUNDS } from './names.js'
 import { touch, touches, touchSync } from './touch.js'
 import {
@@ -563,12 +563,13 @@ Object.defineProperty(NodeFileHandle, 'name', { value: 'FileHandle', configurabl
 /** Both sides of the file `path` is, opened at `confined`, or where it is by now when names share its bytes (names.ts): before a byte goes through them. */
 async function openSides (path: PathLike, confined: string, flags: string): Promise<{ at: string, handle: FileHandle, cursor: LocalCursor, blocking: SyncFileHandleWire | undefined, refused: unknown }> {
   for (let at = confined, asked = flags, round = 0; ; round += 1) {
+    const since = tableVersion()
     let handle: FileHandle
     try {
       const [where, how] = [at, asked]
       handle = await guarded(async () => await openFlagged(async (to, mode) => await getOrivon().fs.open(to, mode), where, how), { syscall: 'open', path })
     } catch (error) {
-      const elsewhere = (error as { code?: string }).code === 'ENOENT' && round < ROUNDS ? await openedElsewhere(path, at, false) : undefined
+      const elsewhere = (error as { code?: string }).code === 'ENOENT' && round < ROUNDS ? await openedElsewhere(path, at, false, since) : undefined
       if (elsewhere === undefined) throw error
       at = elsewhere
       continue
@@ -581,7 +582,7 @@ async function openSides (path: PathLike, confined: string, flags: string): Prom
     try {
       if (isShared() && round < ROUNDS) {
         const empty = async (): Promise<boolean> => (await handle.stat()).size === 0 || (blocking !== undefined && syncFsHasOpen() && blocking.stat().size === 0)
-        const elsewhere = await guarded(empty, { syscall: 'open', path }) ? await openedElsewhere(path, at, true) : undefined
+        const elsewhere = await guarded(empty, { syscall: 'open', path }) ? await openedElsewhere(path, at, true, since) : undefined
         if (elsewhere !== undefined) {
           await closing()
           at = elsewhere
@@ -956,17 +957,18 @@ function initialCursorSync (handle: SyncFileHandleWire, flags: string): number {
 function openSideSync (path: PathLike, confined: string, flags: string): { at: string, blocking: SyncFileHandleWire } {
   const call = { syscall: 'open', path }
   for (let at = confined, asked = flags, round = 0; ; round += 1) {
+    const since = tableVersion()
     let blocking: SyncFileHandleWire
     try {
       const [where, how] = [at, asked]
       blocking = guardedSync(() => openFlaggedSync((to, mode) => syncFsForFiles('fs.openSync').open(to, mode), where, how), call)
     } catch (error) {
-      const elsewhere = (error as { code?: string }).code === 'ENOENT' && round < ROUNDS ? openedElsewhereSync('fs.openSync', path, at, false) : undefined
+      const elsewhere = (error as { code?: string }).code === 'ENOENT' && round < ROUNDS ? openedElsewhereSync('fs.openSync', path, at, false, since) : undefined
       if (elsewhere === undefined) throw error
       at = elsewhere
       continue
     }
-    const elsewhere = isShared() && round < ROUNDS && guardedSync(() => blocking.stat().size, call) === 0 ? openedElsewhereSync('fs.openSync', path, at, true) : undefined
+    const elsewhere = isShared() && round < ROUNDS && guardedSync(() => blocking.stat().size, call) === 0 ? openedElsewhereSync('fs.openSync', path, at, true, since) : undefined
     if (elsewhere === undefined) return { at, blocking }
     try { blocking.close() } catch { /* another file's side */ }
     at = elsewhere

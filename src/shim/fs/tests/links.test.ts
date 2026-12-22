@@ -689,7 +689,8 @@ describe('with no link, nothing more is asked of the broker', () => {
     await fs.promises.access('.')
     await fs.promises.stat('.')
     expect(calls).toEqual([
-      'writeFile d/a.txt', 'readFile d/a.txt', 'stat d/a.txt', 'stat d/a.txt', 'readdir d', 'rename d/a.txt', 'rm d/b.txt', 'rm d'
+      // The folder is looked at first: orivon.fs makes a missing one for a whole write, and Node does not.
+      'stat d', 'writeFile d/a.txt', 'readFile d/a.txt', 'stat d/a.txt', 'stat d/a.txt', 'readdir d', 'rename d/a.txt', 'rm d/b.txt', 'rm d'
     ])
   })
 
@@ -859,7 +860,7 @@ describe('the entry files', () => {
 })
 
 describe('reading only what is needed', () => {
-  it('lists the folder once and reads each entry once, and a reread reads only the entries it has not read', async () => {
+  it('reads the folder\'s state and each entry once, and a link made since costs one read of the state', async () => {
     notTold()
     const { fs, calls } = await load()
     await fs.promises.writeFile('t', 'x')
@@ -868,14 +869,15 @@ describe('reading only what is needed', () => {
     const second = await anotherRealm()
     calls.length = 0
     await second.promises.stat('t')
-    expect(calls.filter((call) => call.startsWith('readdir'))).toEqual([`readdir ${LINK_DIR}`])
+    // The folder is listed again after its state is read: the entries are then as new as the state, or newer.
+    expect(calls.filter((call) => call.startsWith('readdir'))).toEqual([`readdir ${LINK_DIR}`, `readdir ${LINK_DIR}`])
     expect(calls.filter((call) => call.startsWith('readFile')).sort()).toEqual(
-      [`readFile ${LINK_DIR}/${entryNameFor('l1')}`, `readFile ${LINK_DIR}/${entryNameFor('l2')}`].sort())
+      [`readFile ${LINK_DIR}/${entryNameFor('l1')}`, `readFile ${LINK_DIR}/${entryNameFor('l2')}`, `readFile ${LINK_DIR}/lock/free`].sort())
 
     await fs.promises.symlink('t', 'l3')
     calls.length = 0
     expect((await second.promises.lstat('l3')).isSymbolicLink()).toBe(true)
-    expect(calls).toEqual(['stat l3', `readdir ${LINK_DIR}`, `readFile ${LINK_DIR}/${entryNameFor('l3')}`])
+    expect(calls).toEqual(['stat l3', `readFile ${LINK_DIR}/lock/free`])
   })
 
   it('without a synchronous channel a realm follows the links an asynchronous call loaded, and reads a link it knows nothing of as the empty file', async () => {

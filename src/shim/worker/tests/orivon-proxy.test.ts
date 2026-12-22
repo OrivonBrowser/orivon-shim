@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createOrivonClient } from '../orivon-client.js'
 import { type OrivonServer, type RunSpawnSync, serveOrivon } from '../orivon-server.js'
-import { createChannelBuffer, decodeReply } from '../sync-channel.js'
+import { CALL_BY, LATE, STORE_CHANGE, createChannelBuffer, decodeReply } from '../sync-channel.js'
 
 interface FakeHandle { id: string, closed: Promise<void>, close: () => Promise<void>, closedCount: () => number }
 
@@ -31,6 +31,56 @@ function connect (orivon: object): { fs: Record<'readFile' | 'stat' | 'missing' 
   server = serveOrivon(channel.port1, orivon)
   return createOrivonClient(channel.port2) as never
 }
+
+describe('calls that must not be made late', () => {
+  type CallBy = <T>(by: number, run: () => T) => T
+  const callBy = (client: object): CallBy => (client as Record<symbol, CallBy>)[CALL_BY] as CallBy
+
+  it('are made while their time is not over, and refused by the page once it is', async () => {
+    const made: string[] = []
+    const client = connect({ fs: { stat: async (path: string) => { made.push(path) } } })
+    await callBy(client)(Date.now() + 60_000, async () => await client.fs.stat('in time'))
+    await expect(callBy(client)(Date.now() - 1, async () => await client.fs.stat('late'))).rejects.toMatchObject({ code: LATE })
+    await client.fs.stat('without a time')
+    expect(made).toEqual(['in time', 'without a time'])
+  })
+
+  it('keep their time through a Worker that serves another', async () => {
+    const made: string[] = []
+    const inner = connect({ fs: { stat: async (path: string) => { made.push(path) } } })
+    const nested = new MessageChannel()
+    // The Worker in the middle takes the call in time, and its page gets to it after.
+    const nestedServer = serveOrivon(nested.port1, new Proxy(inner, {
+      get: (target, key) => key === CALL_BY ? (by: number, run: () => unknown) => callBy(inner)(by - 120_000, run) : Reflect.get(target, key) as unknown
+    }))
+    try {
+      const grandchild = createOrivonClient(nested.port2) as unknown as { fs: { stat: Method } }
+      await expect(callBy(grandchild)(Date.now() + 60_000, async () => await grandchild.fs.stat('late'))).rejects.toMatchObject({ code: LATE })
+      expect(made).toEqual([])
+    } finally {
+      await nestedServer.dispose()
+      nested.port2.close()
+    }
+  })
+})
+
+describe('a change to the store of links', () => {
+  type Changer = { ask: (order: unknown) => Promise<unknown> }
+  const served = globalThis as { [STORE_CHANGE]?: (order: unknown) => Promise<unknown> }
+
+  it('is made by the realm that serves the Worker, and answers undefined where that realm has no fs', async () => {
+    const before = served[STORE_CHANGE]
+    const client = connect({}) as unknown as Record<symbol, Changer>
+    try {
+      served[STORE_CHANGE] = async (order) => ({ outcome: order })
+      expect(await client[STORE_CHANGE]?.ask(['unlinking', 'a'])).toEqual({ outcome: ['unlinking', 'a'] })
+      delete served[STORE_CHANGE]
+      expect(await client[STORE_CHANGE]?.ask(['unlinking', 'a'])).toBeUndefined()
+    } finally {
+      if (before !== undefined) served[STORE_CHANGE] = before
+    }
+  })
+})
 
 describe('calls', () => {
   it('makes a namespace call on the page and returns its value', async () => {

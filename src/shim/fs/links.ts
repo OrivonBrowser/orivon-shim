@@ -75,6 +75,26 @@ function touched (): void {
   seenPlain.clear()
 }
 
+/** The paths that began or ceased to be a name of a hard link: when, by `version`, and of which. Past a bound all are forgotten, and count as changed then. */
+const renamed = new Map<string, { readonly at: number, readonly id: string }>()
+let renamedFrom = 0
+
+function noteName (path: string, id: string): void {
+  if (renamed.size >= SEEN_LIMIT) {
+    renamed.clear()
+    renamedFrom = version
+  }
+  renamed.set(path, { at: version, id })
+}
+
+const sharedId = (link: Link | undefined): string | undefined => link?.soft === true ? undefined : link?.hard
+
+/** Whether `key` was made a name of a hard link, or ceased to be one, since `tableVersion()` was `since`: what a call found there may have been the name's empty file. */
+export const wasNameSince = (key: string, since: number): boolean => (renamed.get(key)?.at ?? renamedFrom) > since
+
+/** The hard link `key` is a name of, or was last. */
+export const lastGroupOf = (key: string): string | undefined => sharedId(entries.get(key)) ?? renamed.get(key)?.id
+
 /** One change of the store, made in memory. */
 export function take (change: Change): void {
   const { name, path } = change
@@ -91,6 +111,8 @@ export function take (change: Change): void {
     if (before.hard !== undefined && before.soft !== true && namesOf(before.hard).length === 0) renameOpenFiles(dataKeyOf(before.hard), path)
   }
   touched()
+  const id = sharedId(entries.get(path)) ?? sharedId(before)
+  if (id !== undefined) noteName(path, id)
 }
 
 /** The entry of `key` leads nowhere: its file is gone, or is not empty. */
@@ -140,6 +162,10 @@ export function replaceAll (found: ReadonlyArray<readonly [string, LinkEntry]>, 
   behind = false
   loaded = true
   touched()
+  for (const path of new Set([...before.keys(), ...entries.keys()])) {
+    const [was, is] = [sharedId(before.get(path)), sharedId(entries.get(path))]
+    if (was !== is) noteName(path, is ?? was as string)
+  }
 }
 
 /** This realm's own change is on the disk: the tables follow it. */
@@ -171,7 +197,15 @@ async function readStore (): Promise<void> {
   noteListed(names)
   const read = await Promise.all(names.filter(isEntryName).map(async (name) => [name, await readEntry(name)] as const))
   settleRead(read, state)
+  if (state === undefined && namesShared()) await adopt.ask()
 }
+
+/** Hard links with no state beside them: an older version of this package made them. */
+const namesShared = (): boolean => [...entries.values()].some(({ hard, soft }) => hard !== undefined && soft !== true)
+
+/** Gives a store of hard links that has no state one: link-changes.ts's. */
+let adopt: { readonly ask: () => Promise<void>, readonly block: () => void } = { ask: async () => {}, block: () => {} }
+export function adoptWith (given: typeof adopt): void { adopt = given }
 
 function readStoreSync (twin: SyncOrivonFs): void {
   let names = listStoreSync(twin)
@@ -183,6 +217,7 @@ function readStoreSync (twin: SyncOrivonFs): void {
   }
   noteListed(names)
   settleRead(names.filter(isEntryName).map((name) => [name, readEntrySync(twin, name)] as const), state)
+  if (state === undefined && namesShared()) adopt.block()
 }
 
 function settleRead (read: ReadonlyArray<readonly [string, LinkEntry | undefined]>, state: State | undefined): void {

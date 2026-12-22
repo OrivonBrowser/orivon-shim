@@ -30,18 +30,21 @@ const FREE_NAME = 'free'
 const FREE = `${LOCK_DIR}/${FREE_NAME}`
 const HELD = 'held-'
 
-/** A holder that has not been seen to do anything for this long is dead. */
-const STALE_MS = 3000
-/** A holder that has not proven for this long that the token is still its own proves it before its next call. */
-const PROVE_MS = 1000
-/** How often a waiter looks at who holds the token; it asks for the token itself more often. */
-const LOOK_MS = 250
-/** The looks that must have found the same holder, so a waiter that slept (a suspended laptop) does not take a live one for dead. */
-const LOOKS = 8
-/** The longest a call waits for the token, other holders coming and going. */
-const WAIT_MS = 30_000
-/** How long a reader waits for a change in progress before it queues for the token itself, which ends a dead holder's. */
-const READER_WAIT_MS = 300
+/** The waits, in ms, and how many looks. Tests shorten them. */
+export const linkTiming = {
+  /** A holder that has not been seen to do anything for this long is dead. */
+  stale: 3000,
+  /** A holder that has not proven for this long that the token is still its own proves it before its next call. */
+  prove: 1000,
+  /** How often a waiter looks at who holds the token; it asks for the token itself more often. */
+  look: 250,
+  /** The longest a call waits for the token, other holders coming and going. */
+  wait: 30_000,
+  /** How long a reader waits for a change in progress before it queues for the token itself, which ends a dead holder's. */
+  readerWait: 300,
+  /** The looks that must have found the same holder, so a waiter that slept (a suspended laptop) does not take a live one for dead. */
+  looks: 8
+}
 /** The changes the state keeps: a realm further behind reads the entries again. */
 const LOG_LENGTH = 64
 /** The entries of a finished rename that may stay in the state. */
@@ -273,7 +276,7 @@ export class Hold {
   prove (at: number): void { this.proven = at }
 
   /** Whether the token was the holder's own a moment ago, so that a call made now is made before anyone may take it over. */
-  get sureUntil (): number { return this.proven + PROVE_MS }
+  get sureUntil (): number { return this.proven + linkTiming.prove }
   get sure (): boolean { return Date.now() < this.sureUntil }
 
   /** Whether the dead holder this was taken from had written what it was doing: one that had not had changed nothing. */
@@ -426,7 +429,7 @@ function * setUp (): Steps<void> {
 /** The names the token has that is a dead holder's, or `undefined` while there is one to wait for. */
 function * deadHolder (wait: Wait): Steps<readonly string[] | undefined> {
   const now = Date.now()
-  if (now - (wait.looked === 0 && folderSeen ? wait.started : wait.looked) < LOOK_MS) return undefined
+  if (now - (wait.looked === 0 && folderSeen ? wait.started : wait.looked) < linkTiming.look) return undefined
   wait.looked = now
   let names: readonly string[]
   try {
@@ -447,7 +450,7 @@ function * deadHolder (wait: Wait): Steps<readonly string[] | undefined> {
     return undefined
   }
   wait.looks += 1
-  return now - wait.since >= STALE_MS && wait.looks >= LOOKS ? found : undefined
+  return now - wait.since >= linkTiming.stale && wait.looks >= linkTiming.looks ? found : undefined
 }
 
 /**
@@ -508,13 +511,27 @@ function * started<T> (hold: Hold, others: readonly string[], body: (hold: Hold)
   for (const name of others) yield * discard(`${LOCK_DIR}/${name}`)
   // A state that cannot be read was being written by a holder that died before it changed anything.
   if (!(yield * hold.read())) yield * hold.restart()
+  if (hold.from !== undefined) {
+    try {
+      yield * recover(hold)
+    } catch (error) {
+      hold.abandon()
+      throw error
+    }
+  }
   return yield * body(hold)
 }
+
+/** Finishes or undoes what a dead holder was doing, before anything else is done with the token taken over from it: link-changes.ts's. */
+// eslint-disable-next-line require-yield -- replaced when link-changes.ts loads
+let recover: (hold: Hold) => Steps<void> = function * () {}
+
+export function recoverWith (steps: (hold: Hold) => Steps<void>): void { recover = steps }
 
 const pauseAfter = (tries: number): number => Math.min(40, 1 + tries * 2) * (0.5 + Math.random())
 
 function assertPatience (wait: Wait): void {
-  if (Date.now() - wait.started > WAIT_MS) throw fsError('EBUSY', 'resource busy or locked (the link store is being changed by another tab or thread)', 'open', LINK_DIR)
+  if (Date.now() - wait.started > linkTiming.wait) throw fsError('EBUSY', 'resource busy or locked (the link store is being changed by another tab or thread)', 'open', LINK_DIR)
 }
 
 /** The changes of this realm that wait for the token together: one taking of it serves them all, in order. */
@@ -646,7 +663,7 @@ export async function stateNow (): Promise<State> {
   for (let tries = 0; ; tries += 1) {
     const state = await runAsking(peek())
     if (state !== undefined) return state
-    if (Date.now() - started > READER_WAIT_MS) return (await changingThere(LOOK))?.state ?? await changing(looking())
+    if (Date.now() - started > linkTiming.readerWait) return (await changingThere(LOOK))?.state ?? await changing(looking())
     await new Promise((resolve) => setTimeout(resolve, pauseAfter(tries)))
   }
 }
@@ -656,7 +673,7 @@ export function stateNowSync (twin: SyncOrivonFs): State {
   for (let tries = 0; ; tries += 1) {
     const state = runBlocking(twin, peek())
     if (state !== undefined) return state
-    if (Date.now() - started > READER_WAIT_MS) return changingThereSync(LOOK)?.state ?? changingSync('fs', looking())
+    if (Date.now() - started > linkTiming.readerWait) return changingThereSync(LOOK)?.state ?? changingSync('fs', looking())
     pauseSync(pauseAfter(tries))
   }
 }

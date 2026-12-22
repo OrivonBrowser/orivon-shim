@@ -7,7 +7,7 @@ import { confine, confineSync, guarded, type PathLike } from './paths.js'
 import { fsError, toFsError, type FsCall, type NodeFsError } from './errors.js'
 import { getOrivon } from '../orivon-global.js'
 import { guardedSync, syncFs, trySyncFs, type SyncOrivonFs } from './sync-orivon.js'
-import { hasEntry, isHidden, isShared, keyOf, namesOf, refresh, refreshSync, touchesLinks } from './links.js'
+import { hasEntry, isHidden, isShared, keyOf, lastGroupOf, namesOf, refresh, refreshSync, tableVersion, touchesLinks, wasNameSince } from './links.js'
 import { change, changeSync, didPlainly, type Order, type Outcome } from './link-changes.js'
 import { dataIdOf } from './store-keys.js'
 
@@ -130,13 +130,18 @@ export function renameOneSync (api: string, from: string, to: string, call: FsCa
 
 // ---- Writing a whole file ----------------------------------------------------------------------------------------------
 
+/** The hard link a write to the plain path `at` may have met one name of, when `at` is one now or was one since the table was `since`. */
+const groupMet = (at: string, now: string, since: number): string | undefined =>
+  isHidden(now) || wasNameSince(keyOf(at), since) ? lastGroupOf(keyOf(at)) : undefined
+
 /**
  * Writes `bytes` to `path`, which `confined` is, with `write`; answers where they went. Where names share bytes the path is
- * looked at again after: a path that became a name meanwhile has its bytes taken to the file it is a name of, and one whose
- * bytes had gone back under the name is written there.
+ * looked at again after: a path that was a name when it was written, or became one, has the bytes taken to the file it is a
+ * name of, and one whose bytes had gone back under the name is written there.
  */
 export async function writeByPath (path: PathLike, confined: string, bytes: Uint8Array, call: FsCall, write: (at: string) => Promise<void>): Promise<string> {
   for (let at = confined, round = 0; ; round += 1) {
+    const since = tableVersion()
     await write(at)
     if (!isShared()) {
       didPlainly(keyOf(at), 'wrote')
@@ -144,11 +149,15 @@ export async function writeByPath (path: PathLike, confined: string, bytes: Uint
     }
     await refresh()
     const now = await confine(path, call.syscall)
-    if (now === at || round === ROUNDS) return at
+    if (round === ROUNDS) return at
     if (!isHidden(at)) {
-      if (isHidden(now)) await changeFor(call, ['absorbing', keyOf(at), bytes.length === 0])
-      return now
+      const group = groupMet(at, now, since)
+      if (group === undefined) return now
+      if ((await changeFor(call, ['absorbing', group, bytes])).done === true) return now
+      at = now
+      continue
     }
+    if (now === at) return at
     // The name went elsewhere. Bytes in a hidden file of no group went to one this write had just made.
     if (!isAbandoned(at) || !await getOrivon().fs.rm(at).then(() => true, () => false)) return at
     at = now
@@ -157,6 +166,7 @@ export async function writeByPath (path: PathLike, confined: string, bytes: Uint
 
 export function writeByPathSync (api: string, path: PathLike, confined: string, bytes: Uint8Array, call: FsCall, write: (at: string) => void): string {
   for (let at = confined, round = 0; ; round += 1) {
+    const since = tableVersion()
     write(at)
     if (!isShared()) {
       didPlainly(keyOf(at), 'wrote')
@@ -164,11 +174,15 @@ export function writeByPathSync (api: string, path: PathLike, confined: string, 
     }
     refreshSync()
     const now = confineSync(path, call.syscall, api)
-    if (now === at || round === ROUNDS) return at
+    if (round === ROUNDS) return at
     if (!isHidden(at)) {
-      if (isHidden(now)) changeForSync(api, call, ['absorbing', keyOf(at), bytes.length === 0])
-      return now
+      const group = groupMet(at, now, since)
+      if (group === undefined) return now
+      if (changeForSync(api, call, ['absorbing', group, bytes]).done === true) return now
+      at = now
+      continue
     }
+    if (now === at) return at
     if (!isAbandoned(at) || !removedSync(syncFs(api), at)) return at
     at = now
   }
@@ -185,21 +199,25 @@ function removedSync (fs: SyncOrivonFs, at: string): boolean {
 
 // ---- Opening -----------------------------------------------------------------------------------------------------------
 
-/** Where to open `path` instead of `at`, which was opened and holds nothing or could not be found; `undefined` when `at` is right. */
-export async function openedElsewhere (path: PathLike, at: string, opened: boolean): Promise<string | undefined> {
+/**
+ * Where to open `path` instead of `at`, which was opened and holds nothing or could not be found; `undefined` when `at` is
+ * right. It is `at` itself, again, when that was a name of a hard link since the table was `since`: the file opened may be
+ * the name's empty one, which has gone elsewhere with it.
+ */
+export async function openedElsewhere (path: PathLike, at: string, opened: boolean, since: number): Promise<string | undefined> {
   if (!isShared()) return undefined
   await refresh()
   const now = await confine(path, 'open')
-  if (now === at) return undefined
+  if (now === at) return wasNameSince(keyOf(at), since) ? at : undefined
   if (opened && isAbandoned(at)) await getOrivon().fs.rm(at).catch(() => {})
   return now
 }
 
-export function openedElsewhereSync (api: string, path: PathLike, at: string, opened: boolean): string | undefined {
+export function openedElsewhereSync (api: string, path: PathLike, at: string, opened: boolean, since: number): string | undefined {
   if (!isShared()) return undefined
   refreshSync()
   const now = confineSync(path, 'open', api)
-  if (now === at) return undefined
+  if (now === at) return wasNameSince(keyOf(at), since) ? at : undefined
   const twin = trySyncFs()
   if (opened && isAbandoned(at) && twin !== undefined) removedSync(twin, at)
   return now

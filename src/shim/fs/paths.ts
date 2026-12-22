@@ -15,7 +15,7 @@ import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../virtual-root.js'
 import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import { syncFs } from './sync-orivon.js'
 import { fsError, pathText, toFsError, type FsCall, type NodeFsError, type PathLike } from './errors.js'
-import { followLinks, hasLinks, isHidden, isShared, keyOf, learnLinks, learnLinksSync, loadTable, loadTableSync, namesAnything, refresh, refreshSync, tableVersion } from './links.js'
+import { followLinks, hasLinks, isHidden, isShared, keyOf, learnLinks, learnLinksSync, loadTable, loadTableSync, namesAnything, refresh, refreshSync, tableVersion, wasNameSince } from './links.js'
 import { pageHooks } from './page-hooks.js'
 
 export { fsError, pathText, type FsCall, type NodeFsError, type PathLike }
@@ -239,7 +239,7 @@ type Tried<T> = { readonly value: T } | { readonly error: unknown }
 /**
  * `run` of the confined `path`, and again where the outcome (one of `mayBeALink`'s, or what `unsure` says of the answer)
  * may be a link this realm does not know yet and asking the store changes where the path leads, or shows that the file
- * that was missing was being made a name of a hard link just then.
+ * that was missing, or held nothing, was or became a name of a hard link just then.
  */
 export async function throughNewLinks<T> (path: PathLike, syscall: string, confined: string, run: (at: string) => Promise<T>, unsure: (value: T) => boolean = () => false, followLast: boolean | 'names' = true): Promise<{ readonly value: T, readonly confined: string }> {
   for (let at = confined, round = 0; ; round += 1) {
@@ -247,7 +247,7 @@ export async function throughNewLinks<T> (path: PathLike, syscall: string, confi
     const tried: Tried<T> = await run(at).then((value) => ({ value }), (error: unknown) => ({ error }))
     const asks = round < ROUNDS && ('error' in tried ? mayBeALink(tried.error) : !isHidden(at) && unsure(tried.value))
     const next = asks && await learnLinks(keyOf(at)) ? await confine(path, syscall, followLast) : at
-    if (next !== at || (asks && 'error' in tried && tableVersion() !== before)) {
+    if (next !== at || (asks && ('error' in tried ? tableVersion() !== before : isShared() && wasNameSince(keyOf(at), before)))) {
       at = next
       continue
     }
@@ -267,7 +267,7 @@ export function throughNewLinksSync<T> (path: PathLike, syscall: string, api: st
     }
     const asks = round < ROUNDS && ('error' in tried ? mayBeALink(tried.error) : !isHidden(at) && unsure(tried.value))
     const next = asks && learnLinksSync(keyOf(at)) ? confineSync(path, syscall, api, followLast) : at
-    if (next !== at || (asks && 'error' in tried && tableVersion() !== before)) {
+    if (next !== at || (asks && ('error' in tried ? tableVersion() !== before : isShared() && wasNameSince(keyOf(at), before)))) {
       at = next
       continue
     }

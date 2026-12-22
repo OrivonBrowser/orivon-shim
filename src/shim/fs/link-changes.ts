@@ -17,11 +17,11 @@ import { isRootPath } from './root.js'
 import { encodeEntry, isEntryName, isMissing, nameAt, parseEntry, type LinkEntry } from './link-store.js'
 import { STORE_CHANGE } from '../worker/sync-channel.js'
 import {
-  changing, changingSync, changingThere, changingThereSync, discard, listFolder, makeFile, moveFile, newId, readBytes, removeFile, statOf, writeBytes,
+  changing, changingSync, changingThere, changingThereSync, discard, listFolder, makeFile, moveFile, newId, readBytes, recoverWith, removeFile, statOf, writeBytes,
   looking, type Answer, type Change, type Doing, type Hold, type State, type Steps
 } from './link-lock.js'
 import {
-  advance, arrived, bury, deadEntries, entryAt, follows, isEmptyFile, isShared, linkOf, liveEntries, namesOf, refresh, refreshSync, replaceAll, type Entry, type Link
+  adoptWith, advance, arrived, bury, deadEntries, entryAt, follows, isEmptyFile, isShared, linkOf, liveEntries, namesOf, refresh, refreshSync, replaceAll, type Entry, type Link
 } from './links.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 
@@ -103,13 +103,17 @@ function * readAll (hold: Hold): Steps<void> {
 
 const begun = new WeakSet<Hold>()
 
-/** Brings the table to what the store is, and the store to a whole state where a holder died in the middle of a change. */
+recoverWith(function * (hold) {
+  yield * readAll(hold)
+  const doing = hold.halfDone()
+  if (doing !== undefined) yield * putRight(hold, doing)
+})
+
+/** Brings the table to what the store is. */
 function * begin (hold: Hold): Steps<void> {
   if (!begun.has(hold)) {
     begun.add(hold)
-    if (hold.from !== undefined || !advance(hold.state)) yield * readAll(hold)
-    const doing = hold.halfDone()
-    if (doing !== undefined) yield * putRight(hold, doing)
+    if (!advance(hold.state)) yield * readAll(hold)
   }
   yield * clean(hold)
 }
@@ -182,7 +186,31 @@ function * settle (hold: Hold, id: string, source: string | undefined): Steps<vo
     return
   }
   yield * moveFile(data, sole)
+  putBack.push([data, sole])
   yield * put(hold, removal(sole, entryAt(sole) as Entry))
+}
+
+/** The bytes a dead holder's change left to be put back under the last name of their file: their times and modes follow. */
+const putBack: Array<readonly [string, string]> = []
+
+/**
+ * Hard links from before the store kept a state: whatever made them left them whole or half made, so each file with names is
+ * put right, and the site is one that has a hard link from here on.
+ */
+function adopting (): (hold: Hold) => Steps<Outcome> {
+  return function * (hold) {
+    yield * begin(hold)
+    if (hold.state.hard) return {}
+    const ids = new Set([...liveEntries().values()].flatMap((entry) => bytesOf(entry) ?? []))
+    for (const id of ids) {
+      const [only, ...others] = namesOf(id)
+      yield * settle(hold, id, others.length === 0 ? only : undefined)
+    }
+    yield * hold.restart()
+    yield * readAll(hold)
+    told(hold, [])
+    return {}
+  }
 }
 
 /** Removes the entries this realm found to lead nowhere, unless their file is a link's again. */
@@ -473,16 +501,22 @@ function mending (key: string, { did, to, wroteAt = 0 }: Plain, linkedAt: number
   }
 }
 
-/** A whole-file write this realm made to a path it did not know for a name: what it left in the name's own file. */
-export function absorbing (key: string, emptied: boolean): (hold: Hold) => Steps<Outcome> {
+/**
+ * A whole-file write this realm made to a path that was a name of the group `id` without its knowing: the bytes went to the
+ * name's own file, wherever that is by now. They go to the hidden one, and the names' files are empty again. Not `done`
+ * when the group is no more: the call is made again.
+ */
+export function absorbing (id: string, bytes: Uint8Array): (hold: Hold) => Steps<Outcome> {
   return function * (hold) {
     yield * begin(hold)
-    const id = bytesOf(entryAt(key))
-    if (id === undefined) return {}
-    const at = yield * statOf(key)
-    if (at?.isFile === true && at.size > 0) yield * absorb(hold, key, id, false)
-    else if (emptied) yield * writeBytes(dataKeyOf(id), NOTHING)
-    return {}
+    const names = namesOf(id)
+    if (names.length === 0) return {}
+    yield * writeBytes(dataKeyOf(id), bytes)
+    for (const key of names) {
+      const at = yield * statOf(key)
+      if (at?.isFile === true && at.size > 0) yield * writeBytes(key, NOTHING)
+    }
+    return { done: true }
   }
 }
 
@@ -505,7 +539,10 @@ function followRecords ({ moved = [], gone = [] }: Outcome): boolean {
   return moved.length + gone.length > 0
 }
 
-const BODIES = { linking, symlinking, unlinking, renaming, clearing, absorbing, mending }
+/** What this realm put back for a dead holder joins what its own change moved. */
+const withPutBack = (outcome: Outcome): Outcome => putBack.length === 0 ? outcome : { ...outcome, moved: [...outcome.moved ?? [], ...putBack.splice(0)] }
+
+const BODIES = { adopting, linking, symlinking, unlinking, renaming, clearing, absorbing, mending }
 
 /** A change by its name and arguments, so that the realm which serves a Worker can be asked for it. */
 export type Order = { [K in keyof typeof BODIES]: readonly [K, ...Parameters<(typeof BODIES)[K]>] }[keyof typeof BODIES]
@@ -524,15 +561,17 @@ const bodyOf = ([name, ...args]: Order): (hold: Hold) => Steps<Outcome> => (BODI
   const outcome = await changing<unknown>(function * (hold) {
     const came = yield * (body as (hold: Hold) => Steps<unknown>)(hold)
     state = hold.state
-    return came
+    return order[0] === 'looking' ? came : withPutBack(came as Outcome)
   })
   return { outcome, state: state as State }
 }
 
+adoptWith({ ask: async () => { await change(['adopting']) }, block: () => { changeSync('fs', ['adopting']) } })
+
 export async function change (order: Order): Promise<Outcome> {
   const there = await changingThere(order)
   if (there !== undefined && !arrived(there.state)) await refresh()
-  const outcome = there === undefined ? await changing(bodyOf(order)) : there.outcome as Outcome
+  const outcome = there === undefined ? withPutBack(await changing(bodyOf(order))) : there.outcome as Outcome
   if ((outcome.moved?.length ?? 0) > 0) await loadRecords()
   if (followRecords(outcome)) await flushRecords().catch(() => {})
   return outcome
@@ -542,7 +581,7 @@ export async function change (order: Order): Promise<Outcome> {
 export function changeSync (api: string, order: Order): Outcome {
   const there = changingThereSync(order)
   if (there !== undefined && !arrived(there.state)) refreshSync()
-  const outcome = there === undefined ? changingSync(api, bodyOf(order)) : there.outcome as Outcome
+  const outcome = there === undefined ? withPutBack(changingSync(api, bodyOf(order))) : there.outcome as Outcome
   if (followRecords(outcome)) {
     try { flushRecordsSync(api) } catch { /* kept for the next write */ }
   }
