@@ -53,6 +53,9 @@ other way) or a `node:` module outside `tests/`.
   the thread's stack. `fork` copies the memory with the saved stack in it; a `jmp_buf` holds only the number of
   a snapshot the thread keeps while that number is anywhere in memory; a signal handler's frames are rebuilt by
   calling it again. A `vfork` child has no thread: its parent's answers for it until it execs or calls `_exit`.
+- **A regular file** read on from where the last read ended is asked for 64 KiB at once, and its stat is kept
+  (`kernel/vfs/fresh.ts`): both until the kernel writes the file, until anything from outside reaches the family (a
+  message, a path looked up, a signal), or for 20 ms. Writes go to the store before the call answers.
 - **Limits** are in `kernel/limits.ts`. A browser holds only so many shared memories at once, so a program
   that cannot be given one is refused with ENOMEM, and the family goes on.
 - **Signals**: the C library keeps the handlers and masks; the kernel marks a signal pending, ends the wait with

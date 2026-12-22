@@ -108,3 +108,9 @@ try {
 }
 process.stdin.destroy()
 if (result !== undefined) process.exitCode = result.signal === null ? result.code : 128 + result.signal
+// Node joins its compiler threads before it ends, and the engine may still be optimising a large program that has
+// already ended: seconds of nothing. Replacing this process drops them.
+if (typeof process.execve === 'function' && process.platform !== 'win32') {
+  process.removeAllListeners('warning')
+  process.execve('/bin/sh', ['sh', '-c', `exit ${(process.exitCode ?? 0) & 255}`], {})
+}

@@ -9,6 +9,7 @@ import { DeviceFile } from './devices.js'
 import { DIRECTORY_RIGHTS } from './directory.js'
 import { fail, isErrno } from './errno.js'
 import { BytesFile, RegularFile } from './file.js'
+import { freshnessOf } from './fresh.js'
 import { ask, openHandleAt, statIfPresent } from './host.js'
 import { targetOf } from './links.js'
 import { intoExpected } from './names.js'
@@ -164,7 +165,10 @@ async function openFound (vfs: Vfs, call: Call, request: OpenRequest, found: Fou
     }
     vfs.rootNames.meet(key)
   }
-  return new RegularFile(handle, vfs.nodes.of(key), fdflags, rights, seen)
+  const fresh = freshnessOf(call.kernel)
+  // What opening found is news to the other open files, and what this one holds starts here.
+  fresh.heard()
+  return new RegularFile(handle, vfs.nodes.of(key), fdflags, rights, fresh, seen)
 }
 
 /** `/dev/tty`: the terminal where the program has one, and otherwise its output, so what it writes there is seen. */
