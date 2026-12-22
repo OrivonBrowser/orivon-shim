@@ -17,7 +17,7 @@ import { carryContext as carry, registerContext } from './context-step.ts'
 import { registerOptions, virtualDirnameStep } from './plugin-options.ts'
 import { registerBrowserBuildsWarning } from './browser-builds.ts'
 import { CHILD_FOLDER, registerChildModules } from './child-modules.ts'
-import { NODE_EXPORT_EVERYWHERE, nodeExportOf, takesNodeBuilds, useNodeBuilds } from './program-platform.ts'
+import { NODE_EXPORT_EVERYWHERE, nodeExportOf, registerAbsentOptional, registerThreadPools, THREAD_POOLS, takesNodeBuilds, useNodeBuilds } from './program-platform.ts'
 import { requireMembersStep } from './require-members.ts'
 import { registerRequireEsm } from './require-esm.ts'
 import { registerNodeDefaultExport } from './node-default-export.ts'
@@ -499,6 +499,10 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
         const file = dir === undefined ? undefined : nodeExportOf(dir)
         return file === undefined ? undefined : { path: file }
       })
+      // Where this plugin builds the threads' scripts, for Node, beside a page that would take its browser builds.
+      const pooled = options.builds === undefined && options.dirname === undefined && options.forks !== false && !takesNodeBuilds(options.builds, options.role) && build.initialOptions.platform !== 'node'
+      if (pooled) registerThreadPools(build)
+      registerAbsentOptional(build, installedAt)
       registerRequireEsm(build)
       registerNodeDefaultExport(build)
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))
@@ -525,7 +529,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       // Every change to an app's own files is a step of this one pass, in the order given.
       // An Electron app's processes are listed in its manifest and built by their own builds (`dirname`).
       const forked = options.dirname === undefined ? [registerChildModules(build, options, TABLE.virtualRoot, join(SHIM_DIR, 'child-signals-install.ts'), (each) => [orivonShimPlugin(each)]).step] : []
-      const warned = options.builds === undefined && !takesNodeBuilds(options.builds, options.role) ? [registerBrowserBuildsWarning(build, isShimTree)] : []
+      const warned = options.builds === undefined && !takesNodeBuilds(options.builds, options.role) ? [registerBrowserBuildsWarning(build, isShimTree, pooled ? THREAD_POOLS : undefined)] : []
       registerSourcePass(build, PACKAGE_SOURCES, [...warned, ...optional.steps, ...forked, ...(options.dirname === undefined && options.role !== 'preload' ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : []), namedFeaturesStep(build, options.modules === 'shared', isShimTree), globalBindingsStep(build, isShimTree), requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree), ...(context.step === undefined ? [] : [context.step])])
       build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join(SHIM_DIR, FEATURE_MODULES[args.path as keyof typeof FEATURE_MODULES]) } : undefined)
       const packageRows: Record<string, Promise<Awaited<ReturnType<PluginBuild['resolve']>>>> = {}

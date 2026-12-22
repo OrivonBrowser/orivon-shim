@@ -49,7 +49,7 @@ function isBrowserBuild (dir: string, path: string): boolean {
 }
 
 /** Registers the warning on `build`, and answers the step that sees each file the build loads. It changes none. */
-export function registerBrowserBuildsWarning (build: PluginBuild, shimTree: (file: string) => boolean): SourceStep {
+export function registerBrowserBuildsWarning (build: PluginBuild, shimTree: (file: string) => boolean, taken?: RegExp): SourceStep {
   const loaded = new Set<string>()
   let system = false
   build.onStart(() => { loaded.clear(); system = false })
@@ -58,7 +58,8 @@ export function registerBrowserBuildsWarning (build: PluginBuild, shimTree: (fil
     const names = new Set<string>()
     for (const file of loaded) {
       const found = packageOf(file)
-      if (found !== undefined && isBrowserBuild(found.dir, found.path)) names.add(found.name)
+      // A package in `taken` has its Node build here, which may load a browser file of its own beside the Node one.
+      if (found !== undefined && taken?.test(found.name) !== true && isBrowserBuild(found.dir, found.path)) names.add(found.name)
     }
     if (names.size === 0) return
     const list = [...names].sort().join(', ')
