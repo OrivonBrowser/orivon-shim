@@ -46,6 +46,8 @@ export interface UtilityStart {
   readonly identity: BootConfig['identity']
   /** `process.argv` of the process: the executable, the path `fork` was given, then its arguments. */
   readonly argv: readonly string[]
+  /** `options.execArgv`: `process.execArgv` of the process, and what Node's flags among them change. */
+  readonly execArgv: readonly string[]
   /** `options.env`, or main's `process.env` where none was given. */
   readonly env: Readonly<Record<string, string>>
   /** `options.cwd`. Left out, the launch gives the process the page's own. */
@@ -186,7 +188,7 @@ export function unlistedPreload (api: string, path: string, config: Pick<BootCon
 const API = 'utilityProcess.fork'
 const DEFAULT_NAME = 'Node Utility Process'
 
-/** Electron's `ForkOptions`, as much of it as a tab reads. `execArgv` and the options of a session name things a Worker has none of: they are checked as Electron checks them, then ignored. */
+/** Electron's `ForkOptions`, as much of it as a tab reads. The options of a session name things a Worker has none of: they are ignored. */
 export interface ForkOptions {
   readonly env?: Readonly<Record<string, unknown>>
   readonly cwd?: string
@@ -336,6 +338,7 @@ export function createUtilityProcess (parts: RuntimeParts, launch: () => Utility
         mainDirname: config.mainDirname,
         identity: config.identity,
         argv: [own?.execPath ?? '', modulePath, ...args],
+        execArgv: Array.isArray(options.execArgv) ? options.execArgv.map(String) : [],
         env: environmentOf(options.env ?? own?.env ?? {}),
         cwd: options.cwd !== undefined && options.cwd !== null && options.cwd !== '' ? options.cwd : undefined,
         stdout,
