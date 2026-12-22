@@ -11,6 +11,8 @@ import { openedByName } from '../worker/by-name.js'
 import { pageSqliteFiles } from './page-database-files.js'
 
 const API = 'sqlite.DatabaseSync'
+/** How often a file that is there, and is gone when it is opened, is created again. */
+const CREATE_ATTEMPTS = 10
 
 export type SqliteOpenMode = 'read' | 'readwrite' | 'create' | 'create-exclusive'
 
@@ -128,12 +130,19 @@ export function orivonSqliteFiles (): SqliteFiles {
       if (mode === 'read') return opened('r')
       if (mode === 'readwrite') return opened('r+')
       // A file SQLite may create is opened for reading and writing without truncation: 'wx+' creates it, and 'r+' takes one that exists.
-      try {
-        return opened('wx+')
-      } catch (error) {
-        if (mode === 'create-exclusive' || (error as { code?: string }).code !== 'EEXIST') throw error
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return opened('wx+')
+        } catch (error) {
+          if (mode === 'create-exclusive' || (error as { code?: string }).code !== 'EEXIST') throw error
+        }
+        try {
+          return opened('r+')
+        } catch (error) {
+          // Removed between the two: another realm closed the database last, and took its log away.
+          if (attempt >= CREATE_ATTEMPTS || (error as { code?: string }).code !== 'ENOENT') throw error
+        }
       }
-      return opened('r+')
     },
     exists,
     size: (path) => guardedSync(() => fs.stat(confined(path)).size),

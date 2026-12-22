@@ -143,9 +143,9 @@ native library, so `loadExtension` then throws Node's `ERR_LOAD_SQLITE_EXTENSION
 
 **Different from Node:** a killed thread's lock is cleared late (section Locks); the write-ahead
 log's index is memory in the engine's heap: no `-shm` file is made, SQLite pads each commit in the log to a sector
-with a copy of its last frame, as it does where a file system does not promise powersafe overwrite, and a database in
-that mode is held by one thread for as long as it has it open; `location()` returns the path as given, not resolved against a
-directory; a name is never a `file:` URI; the engine's defaults are its own (8 KiB pages, a 16 MiB page cache, and
+with a copy of its last frame, as it does where a file system does not promise powersafe overwrite, and
+`wal_checkpoint` copies nothing while another realm reads or writes; `location()` returns the path as given, not
+resolved against a directory; a name is never a `file:` URI; the engine's defaults are its own (8 KiB pages, a 16 MiB page cache, and
 temporary tables and sorts in memory unless `pragma temp_store = file`); the three constructors are bound
 functions shaped as Node's are (own keys `length`, `name`, `arguments`, `caller`, `prototype`, `length` 0, Node's error
 for a call or a construction, a subclass through `new.target`), but `String(DatabaseSync)` prints
@@ -258,16 +258,35 @@ What differs from Node:
   to wait is the exception: its answer needs the page's event loop, so the page then waits its `timeout` out.
 - The folder is visible beside the database while a realm has it open.
 
-**WAL** needs memory shared between connections, which realms do not share here, so a database in that mode is one realm's:
-from the first use of its log until its last connection closes, the others get `database is locked`.
-
 **The write-ahead log** is a real file (`-wal`), and its index is regions of the engine's heap that the connections
 to one database share, with SQLite's slot locks between them ([`wal-index.ts`](wal-index.ts)). A commit frame (a frame
 header that gives the database's size) ends the commit, so the write that follows it flushes every open file, and a
 lock released on the index flushes them again, at the end of a checkpoint: a commit is in the files when it returns
 whatever `synchronous` says, and a crash at any file call leaves the commits before it
 ([`tests/wal.test.ts`](tests/wal.test.ts) cuts the log at every point of many commits and of a checkpoint). A database
-a page holds whole has no write-ahead log: `journal_mode = wal` answers the mode it was in.
+a page holds whole has no write-ahead log: `journal_mode = wal` answers the mode it was in, and one that another program
+keeps in that mode is refused by name.
+
+SQLite wants the index in memory that every connection shares, which realms do not have here. Each realm has one of its
+own, and the lock folder says when it is out of date:
+
+1. A read transaction holds the realm's mark from its start to its end, and a write transaction holds `w`. Neither keeps the
+   other out.
+2. A realm that finds the sequence moved makes its index's header void, and SQLite then reads the log and makes the index
+   again, as it does after a crash. A commit cut short fails the log's checksums: nobody reads it, and the next writer
+   goes over it. A write begun on what is not the last commit any more is refused as in Node (`SQLITE_BUSY_SNAPSHOT`).
+   The first write after a writer that was killed is told `SQLITE_BUSY` once, since the log is read again under the lock:
+   with a `timeout` SQLite tries again by itself, and a program that sets none has to.
+3. The log is copied into the database, or emptied, only by `w`'s holder, with PENDING written and no other realm reading.
+   A checkpoint that meets a reader gives up without an error, as SQLite's does. SQLite asks for the same before it writes
+   the log from its start again, and the log is emptied there, so the readers are let in at once.
+   The file is emptied only where the index says so next. `wal_checkpoint(restart)` leaves the index counting every frame,
+   so the file stays as it is: a commit after an emptied file would start past its end, where no other realm finds it.
+4. A log of 32 frames or more that other realms have open is copied and emptied between two statements, where nobody
+   reads it: each of them reads the whole log after a commit that is not its own.
+5. The last connection removes the log only when no other realm has a mark in the folder. One that sleeps has one, however
+   old, and comes back to the log it knew. So has one that was killed, until its mark is cleared: the last close then leaves
+   the `-wal` file, as a crash does. The next opener reads it, and a copy of the database file alone lacks what is in it.
 
 **The journal is durable before the database is touched.** The journal is a real file beside the database, so a crash
 leaves a hot journal that the next open plays back; the tests replay a crash at every file call of a large commit and
@@ -299,10 +318,13 @@ holds the numbers):
 | A `SELECT` on a warm cache | 4: the thread's byte (twice), `state`, the change counter | 0 |
 | A `SELECT` on a cold cache | 7 | 0 |
 | One committed `INSERT` (autocommit, default settings) | 20 | 5: `w` taken and given back, `readdir`, open and `rm` of the journal |
+| The same in write-ahead mode | 11 | 2: `w` taken and given back |
+| A `SELECT` on a warm cache in write-ahead mode | 3, and after another realm's commit the log, 256 KiB at a time | 0 |
 
 Calls that name a path draw on a much smaller budget of the host's (100 a second after a burst of 200), so a thread
-committing one row at a time without pause settles near 20 commits a second: 5 calls each, of which two take `w` and give
-it back, since no call on an open handle can be won by one realm only. A transaction of many statements pays all
+committing one row at a time without pause settles near 20 commits a second, or 50 in write-ahead mode. There the two
+calls are the renames that take `w` and give it back: no call on an open handle can be won by one realm only, and `w`
+kept between commits would refuse another realm's write while nobody writes. A transaction of many statements pays all
 of this once, so batch inserts in `BEGIN` ... `COMMIT`. Opening a database also makes the lock folder, and closing its
 last connection removes it.
 `locking_mode = exclusive` skips the change check and keeps other connections out until this one closes, as in Node.

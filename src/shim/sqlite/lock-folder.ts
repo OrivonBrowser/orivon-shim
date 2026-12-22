@@ -101,6 +101,12 @@ export class FolderLock {
   #beaten = 0
   #beatenAt = 0
   #clean: number | undefined
+  /** The writer and the count the state said when this realm last looked, a writer's that has not ended too. */
+  #seen: string | undefined
+  /** Whether nobody had written since this realm last looked when it took the writers' mutex. */
+  #current = false
+  /** Whether other realms had the database open when this one last kept them out. */
+  #company = false
   /** The state's count of replaced files, as this realm last saw it. */
   #generation: number | undefined
   #timer: ReturnType<typeof setInterval> | undefined
@@ -393,17 +399,44 @@ export class FolderLock {
       state = this.#trySharing()
     }
     this.#keepBeating()
-    const { writer, sequence, replaced } = state
+    const { writer, replaced } = state
     if (writer !== '' && realmOf(writer) !== ownRealm() && !this.#seenAlive.has(realmOf(writer))) this.#probe(realmOf(writer))
-    const clean = writer === '' ? sequence : undefined
     const found = {
-      changed: clean === undefined || clean !== this.#clean,
+      changed: this.#look(state),
       // One that has just joined opened the database before it held any lock.
       replaced: this.#generation === undefined || this.#generation !== replaced
     }
-    this.#clean = clean
     this.#generation = replaced
     return found
+  }
+
+  /** Whether this realm holds the shared lock. */
+  get active (): boolean { return this.#active }
+
+  /**
+   * Asked by a realm that holds the shared lock already: whether a write that has ended since it last looked may have changed
+   * the files. One that has not ended then is told of when it has.
+   */
+  ended (): boolean {
+    const state = this.#read()
+    const seen = state === undefined ? undefined : `${state.writer} ${String(state.sequence)}`
+    const same = seen !== undefined && seen === this.#seen
+    this.#look(state)
+    return !same
+  }
+
+  /** Remembers `state` as the one the files were read under; answers whether a writer may have changed them since the last. */
+  #look (state: State | undefined): boolean {
+    const clean = state === undefined || state.writer !== '' ? undefined : state.sequence
+    const moved = clean === undefined || clean !== this.#clean
+    this.#clean = clean
+    this.#seen = state === undefined ? undefined : `${state.writer} ${String(state.sequence)}`
+    return moved
+  }
+
+  /** Asked by a realm that holds the shared lock already: whether a writer may have changed the files since it last looked. */
+  moved (): boolean {
+    return this.#look(this.#read())
   }
 
   /** Says the database is about to be another file, for a realm that holds EXCLUSIVE: before, so that a realm killed in between is not one whose replacement nobody hears of. */
@@ -435,6 +468,7 @@ export class FolderLock {
     try {
       if (!this.verify()) throw takenOver()
       const before = this.#read() ?? unseen()
+      this.#current = before.writer === '' && before.sequence === this.#clean
       this.#write({ reserved, pending: false, sequence: (before.sequence + 1) >>> 0, writer: this.#join().name, replaced: before.replaced })
     } catch (error) {
       this.#writing = false
@@ -444,6 +478,9 @@ export class FolderLock {
     this.#keepBeating()
     return true
   }
+
+  /** Whether what this realm knew of the files when it took the writers' mutex was what the last writer left. */
+  get current (): boolean { return this.#current }
 
   /** Until when a refusal waits: not at all for one that follows another, as SQLite's busy handler's tries do, so `timeout` keeps its length. */
   #grace (): number {
@@ -455,10 +492,10 @@ export class FolderLock {
    * PENDING, then EXCLUSIVE: `false` while another realm still reads. No new reader starts meanwhile, so one that is
    * in the middle of a statement is given a moment, whatever `timeout` says: a statement is many file calls here.
    */
-  exclude (): boolean {
+  exclude (graceMs = lockTiming.graceMs): boolean {
     const before = this.#read() ?? unseen()
     if (!before.pending) this.#write({ ...before, pending: true, writer: this.#join().name })
-    const until = this.#grace()
+    const until = Math.min(this.#grace(), performance.now() + graceMs)
     for (let attempt = 1; this.#readElsewhere(); attempt++) {
       if (performance.now() >= until) { this.#refused = performance.now(); return false }
       pause(Math.min(attempt, 10))
@@ -466,9 +503,40 @@ export class FolderLock {
     return true
   }
 
-  #readElsewhere (): boolean {
+  /** Lets readers in again, for a writer that keeps the mutex. */
+  admit (): void {
+    this.#write({ ...(this.#read() ?? unseen()), pending: false })
+  }
+
+  /** The shared lock for the realm that keeps every other out, before it lets them in. */
+  hold (): void {
+    this.#active = true
+    this.#keepBeating()
+    if (!this.#beat()) throw takenOver()
+  }
+
+  /** The other realms' marks, reading or not. */
+  #otherMarks (): string[] {
     const own = this.#join().mark.entry
-    const names = this.#files.list(this.#folder).filter((entry) => isMark(entry) && entry !== own)
+    return this.#files.list(this.#folder).filter((entry) => isMark(entry) && entry !== own)
+  }
+
+  hasCompany (): boolean { return this.#otherMarks().length > 0 }
+
+  /** Whether other realms had the database open at the last `exclude`. */
+  get company (): boolean { return this.#company }
+
+  /**
+   * Whether no other realm has the database open. One that only looks idle for long counts: a thread that sleeps does not
+   * write its mark, and comes back to the files it knew. Only one known to have ended does not.
+   */
+  alone (): boolean {
+    return this.#otherMarks().every((entry) => hasEnded(realmOf(nameOf(entry)), entry.startsWith('p-')) && this.#clearIfDead(nameOf(entry)))
+  }
+
+  #readElsewhere (): boolean {
+    const names = this.#otherMarks()
+    this.#company = names.length > 0
     for (const [name, handle] of this.#others) {
       if (!names.includes(name)) { this.#others.delete(name); handle.close() }
     }
