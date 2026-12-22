@@ -17,5 +17,5 @@ export function otherReadlineMember (prop: string): Error {
 
 export function otherHttp2Member (prop: string): Error {
   return refuseShim(`http2.${prop}`, 'not-built',
-    `http2.${prop} is not built: there is no HTTP/2 session over orivon.net, only http and https over HTTP/1.1. See docs/planning/compatibility-matrix.md Table 3.`)
+    `http2.${prop} is not built. See docs/planning/compatibility-matrix.md Table 3.`)
 }
