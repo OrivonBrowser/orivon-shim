@@ -9,7 +9,7 @@ export interface ListingEntry {
   /** The entry's absolute path, or its parent's for `..`. */
   readonly path: string
   /** Known without looking: `.`, `..` and the folders that exist only here. */
-  readonly filetype?: number
+  readonly filetype?: number | undefined
 }
 
 export const DIRECTORY_RIGHTS = 0x1fffffffn
