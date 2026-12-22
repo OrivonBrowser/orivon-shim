@@ -163,7 +163,7 @@
         {
           "level": "different",
           "members": ["watch"],
-          "note": "Sees only the writes your own site made.",
+          "note": "Sees only the writes your own site made. In a folder or file the person picked, where other programs write too, it looks every two seconds instead, at most 200 entries a look, and tells what changed.",
           "report": "writes made outside this site are missed",
           "absent": false
         },
@@ -443,7 +443,7 @@
         {
           "level": "different",
           "members": ["watch"],
-          "note": "Sees only the writes your own site made.",
+          "note": "Sees only the writes your own site made. In a folder or file the person picked, where other programs write too, it looks every two seconds instead, at most 200 entries a look, and tells what changed.",
           "report": "writes made outside this site are missed",
           "absent": false
         },

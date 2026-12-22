@@ -424,6 +424,10 @@ asking which of the path's own spellings, cut at each separator, is missing: one
 without `recursive` fail with Node's errors. `flags.ts` takes the `O_*` bits it can honour (`O_SYNC` and `O_DSYNC` sync after every write,
 `O_DIRECTORY` wants a folder, four more change nothing here) and refuses the others by name.
 
+**A watcher of a picked folder or file looks for itself** ([`watch-picked.ts`](watch-picked.ts)): every two seconds it lists what it
+watches and reads size and time, at most 200 entries a look, and tells what changed as `rename` or `change`. The first look only
+records. Other programs write in a picked folder and nothing announces it.
+
 **`fs.watchFile` polls with `stat`, as Node's does** ([`watch-file.ts`](watch-file.ts)). It is libuv's `uv_fs_poll` told in
 JavaScript: the first `stat` is made at once, the next an `interval` after it began (5007 ms unless given, less the time the
 `stat` took), and the listener hears `(curr, prev)` when the answer differs from the last good one in `ctime`, `mtime`,

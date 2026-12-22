@@ -1,6 +1,8 @@
 // fs.watch and fs.promises.watch, over the notices fs/notices.ts collects:
 // a watcher sees only what was written through this shim, by this context or
-// another of the same app. README.md's Design notes have the limits.
+// another of the same app. In a folder or file the person picked, where other
+// programs write too, it looks every two seconds instead (watch-picked.ts).
+// README.md's Design notes have the limits.
 
 import { EventEmitter } from 'events'
 import { Buffer } from 'buffer'
@@ -10,6 +12,9 @@ import { existsSyncCore } from './core-sync.js'
 import { confineSync, fsError, pathText, type PathLike } from './paths.js'
 import { normalizeNoticePath, subscribe, type WatchKind } from './notices.js'
 import { queueFromEventLoop } from '../uncaught.js'
+import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
+import { pickedPresenceSync, pickedTarget, type PickedTarget } from './picked.js'
+import { pollPicked } from './watch-picked.js'
 
 export interface WatchOptions {
   persistent?: boolean
@@ -45,15 +50,18 @@ export class FSWatcher extends EventEmitter {
   #referenced = false
   #closed = false
 
-  constructor (watched: string, options: WatchOptions) {
+  constructor (watched: string, options: WatchOptions, picked?: PickedTarget) {
     super()
     this.#watched = watched
     this.#recursive = options.recursive === true
     this.#buffer = options.encoding === 'buffer'
-    this.#unsubscribe = subscribe((path, kind) => {
-      const filename = filenameFor(this.#watched, path, this.#recursive)
-      if (filename !== undefined) this.emit('change', kind, this.#buffer ? Buffer.from(filename) : filename)
-    })
+    const tell = (kind: WatchKind, filename: string): void => { this.emit('change', kind, this.#buffer ? Buffer.from(filename) : filename) }
+    this.#unsubscribe = picked !== undefined
+      ? pollPicked(picked, this.#recursive, watched.split('/').pop() ?? watched, (kind, name) => { queueFromEventLoop(() => { if (!this.#closed) tell(kind, name) }) })
+      : subscribe((path, kind) => {
+        const filename = filenameFor(this.#watched, path, this.#recursive)
+        if (filename !== undefined) tell(kind, filename)
+      })
     if (options.persistent !== false) this.ref()
     const { signal } = options
     if (signal !== undefined) {
@@ -99,12 +107,20 @@ function watchedPath (path: PathLike): string {
   return confined
 }
 
+/** What a watcher of `path` is made with: a picked path is polled, any other is told by the notices. */
+function watchedAt (path: PathLike, options: WatchOptions): [string, WatchOptions, PickedTarget?] {
+  const text = pathText(path)
+  if (resolvePickedPath(text) === undefined) return [watchedPath(path), options]
+  if (pickedPresenceSync(path) === 'absent') throw fsError('ENOENT', 'no such file or directory', 'watch', text)
+  return [text, options, pickedTarget(path, 'watch')]
+}
+
 export function watch (path: PathLike, listenerOrOptions?: WatchOptions | string | WatchListener | null, maybeListener?: WatchListener): FSWatcher {
   const listener = typeof listenerOrOptions === 'function' ? listenerOrOptions : maybeListener
   const options: WatchOptions = typeof listenerOrOptions === 'string'
     ? { encoding: listenerOrOptions }
     : (typeof listenerOrOptions === 'object' && listenerOrOptions !== null ? listenerOrOptions : {})
-  const watcher = new FSWatcher(watchedPath(path), options)
+  const watcher = new FSWatcher(...watchedAt(path, options))
   if (listener !== undefined) watcher.on('change', listener)
   return watcher
 }

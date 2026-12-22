@@ -132,7 +132,7 @@ export function watchersExist (): boolean {
 }
 
 export function announce (path: string, kind: WatchKind): void {
-  if (path.startsWith(`${PICKED_ROOT}/`)) return // fs.watch refuses a picked path, so nobody can be told of a change to one
+  if (path.startsWith(`${PICKED_ROOT}/`)) return // a watcher of a picked path looks for itself (watch-picked.ts)
   const normalized = normalizeNoticePath(path)
   dispatch(normalized, kind)
   const opened = open()
