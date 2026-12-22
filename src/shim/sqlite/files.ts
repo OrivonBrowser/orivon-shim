@@ -14,6 +14,9 @@ const API = 'sqlite.DatabaseSync'
 
 export type SqliteOpenMode = 'read' | 'readwrite' | 'create' | 'create-exclusive'
 
+/** Whether the host did not carry a call out: the site has no calls left, asked again for as long as a caller may wait, or it came too late. Nothing is known of the file then. */
+export const isUnanswered = (error: unknown): boolean => ['limit', 'timeout'].includes(String((error as { orivonCode?: unknown } | null)?.orivonCode))
+
 export interface SqliteFile {
   read (position: number, length: number): Uint8Array
   write (position: number, data: Uint8Array): void
@@ -37,6 +40,7 @@ export interface SqliteFiles {
   /** Set where a file held open is not one handle but calls by path (a page): what the lock folder's marks are made with. */
   readonly byPath?: true
   open (path: string, mode: SqliteOpenMode): SqliteFile
+  /** Throws where the call is not answered: that the file is missing is an answer. */
   exists (path: string): boolean
   /** Throws an error whose `code` is `ENOENT` when there is no such file. */
   remove (path: string): void
@@ -101,11 +105,20 @@ export function orivonSqliteFiles (): SqliteFiles {
   }
   const confined = (path: string): string => confineSync(path, 'open', API)
   const exists = (path: string): boolean => {
+    let target: string
     try {
-      fs.stat(confined(path))
-      return true
-    } catch {
+      target = confined(path)
+    } catch (error) {
+      if (isUnanswered(error)) throw error
       return false
+    }
+    try {
+      guardedSync(() => fs.stat(target))
+      return true
+    } catch (error) {
+      // A call that got no answer does not say the file is missing: SQLite would leave a killed program's journal, and read what it had half written.
+      if (['ENOENT', 'ENOTDIR'].includes((error as { code?: string }).code ?? '')) return false
+      throw error
     }
   }
   const files: SqliteFiles = {
