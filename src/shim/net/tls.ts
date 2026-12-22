@@ -257,6 +257,8 @@ class NodeTLSSocket extends Socket {
       // A refused or failed plain dial reads as `net`'s; what the handshake threw is the app's as it is.
       if (error instanceof DialFailure) throw error.error
       this.state.failure = error as Error
+      // As Node, a client whose handshake failed has no server name; a refused certificate came after one.
+      if (this.tlsOptions.isServer !== true && error !== this.state.verdict?.error) (this as { servername: string | false | null }).servername = null
       const at = error as Error & { code?: string, host?: string, port?: number }
       if (at.code === 'ECONNRESET') Object.assign(at, { host: options.host, port: options.port })
       throw error
@@ -485,6 +487,15 @@ function environmentDefaults (options: TlsConnectOptions): TlsConnectOptions {
   return { ...options, rejectUnauthorized: false } as TlsConnectOptions
 }
 
+let warnedIpName = false
+
+/** Node's DEP0123, once: a `servername` that is an address is never sent. */
+function warnIpServername (servername: unknown): void {
+  if (warnedIpName || typeof servername !== 'string' || isIP(servername) === 0) return
+  warnedIpName = true
+  process.emitWarning?.('Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.', 'DeprecationWarning', 'DEP0123')
+}
+
 /** A local socket or pipe name is dialled as `net` dials it, and the shim's own TLS runs over that connection. */
 function overLocalSocket (options: TlsConnectOptions): TlsConnectOptions {
   const { path, socket, [kDial]: dial } = options as TlsConnectOptions & { path?: unknown, socket?: unknown }
@@ -494,6 +505,7 @@ function overLocalSocket (options: TlsConnectOptions): TlsConnectOptions {
 
 /** tls.connect with already-normalised options; https.request dials through this too. The callback listens for 'secureConnect', as in Node. */
 export function connectTls (given: TlsConnectOptions, callback?: () => void): TLSSocket {
+  warnIpServername(given.servername)
   const options = overLocalSocket(environmentDefaults(given))
   const socket = new TLSSocket(undefined, { ...options, [kStart]: true } as TlsConnectOptions)
   if (callback !== undefined) socket.once('secureConnect', callback)
@@ -610,17 +622,23 @@ export function checkServerArgument (value: unknown): void {
  */
 class TlsServer extends NetServer {
   private readonly secure: SecureListenerState
+  /** The `ALPNProtocols` option in its wire form, as Node's server holds it. */
+  declare ALPNProtocols?: Buffer
 
   constructor (optionsOrListener?: Record<string, unknown> | SecureConnectionListener, maybeListener?: SecureConnectionListener) {
     checkServerArgument(optionsOrListener)
     const options = typeof optionsOrListener === 'function' ? {} : optionsOrListener ?? {}
     const listener = typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener
     const secure = secureListener(options)
-    const serverOptions: ServerOptions = { ...acceptedSocketOptions(options), [kSecureAccept]: secure.accept }
+    // As Node's, the handshake is the server's own 'connection' listener, the first: a socket the app emits there
+    // itself (one it took from a net.Server, or any duplex) is served as an accepted one is, so nothing announces.
+    const serverOptions: ServerOptions = { ...acceptedSocketOptions(options), [kSecureAccept]: { accept: secure.accept.accept, announce: () => {} } }
     // `tls.Server` is a `net.Server` in Node, so it takes the list and checks it, though `tls.connect` takes none.
     if (options.blockList) serverOptions.blockList = options.blockList
     super(secure.listen, serverOptions)
     this.secure = secure.state
+    if (options.ALPNProtocols) convertALPNProtocols(options.ALPNProtocols, this)
+    this.on('connection', (socket: Socket) => { secure.accept.announce(this, socket) })
     if (typeof listener === 'function') this.on('secureConnection', listener)
   }
 
