@@ -1,0 +1,8 @@
+preopen 3 /
+close(fd) -> ok
+preopen 4 .
+close(fd) -> ok
+preopen 5 /
+close(fd) -> ok
+cat after: [x] 1
+first free 6

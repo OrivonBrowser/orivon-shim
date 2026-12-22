@@ -29,8 +29,10 @@ export class TcpSocket extends Socket {
   #local: Endpoint | undefined
   #remote: Endpoint | undefined
   #server: TcpServer | undefined
-  /** Why there is no outside listener under a bound socket: 0 where there is one, or none was wanted. */
+  /** Why there is no outside listener under a bound socket: 0 where there is one, or none was asked yet. */
   #refused = 0
+  /** Set while a bound socket has not asked for its outside listener: a bind to a named port asks at listen. */
+  #asked = false
   #releaseHold: (() => void) | undefined
   #withdraw: (() => void) | undefined
   #queue: AcceptQueue | undefined
@@ -100,43 +102,50 @@ export class TcpSocket extends Socket {
     await this.#openPort(at)
   }
 
-  /** Holds the port in the family, and opens the outside listener for it. */
+  /**
+   * Holds the port in the family. A bind to port 0 opens the outside listener at once, for its port; one to a named
+   * port asks at listen, so a socket that only binds (the C library's own probe among them) opens nothing outside.
+   */
   async #openPort (at: Endpoint): Promise<void> {
     const reusePort = this.options.flag(Option.REUSE_PORT)
-    let port = at.port
-    let release: (() => void) | undefined
-    if (port !== 0) release = this.net.hold({ protocol: 'tcp', local: at, owner: this, reusePort })
-    let server: TcpServer | undefined
-    let address = at.address
-    let refused = 0
-    const net = this.net.net
-    if (net === undefined) refused = E.NETUNREACH
-    else {
-      try {
-        await portReleased('tcp', port)
-        server = await openAtScope((scope) => net.listen({ port, scope }), isLoopback(at.address) ? 'local' : 'network')
-        port = server.localPort
-        address = addressGot(at.address, server.localAddress)
-      } catch (error) {
-        const errno = socketErrno(error)
-        // A port the family shares through SO_REUSEPORT is held by the first socket's listener already.
-        if (errno === E.ADDRINUSE && reusePort && this.net.find('tcp', { address: loopbackAddress(familyOf(at.address)), port }) !== undefined) refused = 0
-        else if (errno !== E.ACCES) { release?.(); throw error }
-        else refused = errno
-      }
+    let { port, address } = at
+    let release = port === 0 ? undefined : this.net.hold({ protocol: 'tcp', local: at, owner: this, reusePort })
+    if (port === 0) {
+      ({ port, address } = await this.#listenOutside(at, reusePort))
+      if (port === 0) port = this.net.virtualPort('tcp')
+      release = this.net.hold({ protocol: 'tcp', local: { address, port }, owner: this, reusePort })
     }
-    if (this.released) {
-      if (server !== undefined) releasingPort('tcp', server.localPort, server.close().catch(() => {}))
-      release?.()
-      fail('BADF')
-    }
-    if (port === 0) port = this.net.virtualPort('tcp')
-    release ??= this.net.hold({ protocol: 'tcp', local: { address, port }, owner: this, reusePort })
-    this.#server = server
-    this.#refused = refused
     this.#releaseHold = release
     this.#local = { address, port }
     this.#state = 'bound'
+  }
+
+  /** The listener others reach, or why there is none; answers where it is, port 0 where there is none. */
+  async #listenOutside (at: Endpoint, reusePort: boolean): Promise<Endpoint> {
+    this.#asked = true
+    const net = this.net.net
+    if (net === undefined) {
+      this.#refused = E.NETUNREACH as number
+      return at
+    }
+    let server: TcpServer
+    try {
+      await portReleased('tcp', at.port)
+      server = await openAtScope((scope) => net.listen({ port: at.port, scope }), isLoopback(at.address) ? 'local' : 'network')
+    } catch (error) {
+      const errno = socketErrno(error)
+      // A port the family shares through SO_REUSEPORT is held by the first socket's listener already.
+      if (errno === E.ADDRINUSE && reusePort && this.net.find('tcp', { address: loopbackAddress(familyOf(at.address)), port: at.port }) !== undefined) return at
+      if (errno !== E.ACCES) throw error
+      this.#refused = errno
+      return at
+    }
+    if (this.released) {
+      releasingPort('tcp', server.localPort, server.close().catch(() => {}))
+      fail('BADF')
+    }
+    this.#server = server
+    return { address: addressGot(at.address, server.localAddress), port: server.localPort }
   }
 
   override async listen (_call: Call, backlog: number): Promise<void> {
@@ -145,6 +154,7 @@ export class TcpSocket extends Socket {
     if (this.#state === 'listening') { (this.#queue as AcceptQueue).backlog = backlog; return }
     if (this.#state === 'idle') await this.#openPort({ address: anyAddress(this.#ip()), port: 0 })
     if (this.#state !== 'bound') fail('INVAL')
+    if (!this.#asked) this.#local = await this.#listenOutside(this.#local as Endpoint, this.options.flag(Option.REUSE_PORT))
     const local = this.#local as Endpoint
     // A listener only the family reaches stands for a loopback one; a server meant for others must be told no.
     if (this.#server === undefined && this.#refused !== 0 && !isLoopback(local.address)) fail(this.#refused === E.ACCES ? 'ACCES' : 'NETUNREACH')

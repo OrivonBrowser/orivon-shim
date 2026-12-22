@@ -212,7 +212,7 @@ export class Vfs {
 
   #virtualNames (path: string, call: Call): string[] {
     if (path === ABOVE_ROOT) return ['app']
-    if (path === '/dev') return [...DEVICE_NAMES, 'fd']
+    if (path === '/dev') return [...DEVICE_NAMES, 'fd', 'shm']
     if (path === '/proc') return ['self']
     if (path === '/proc/self') return ['exe', 'fd']
     return [...call.process.fds.entries()].map(([fd]) => String(fd))
