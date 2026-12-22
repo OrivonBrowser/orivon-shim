@@ -381,7 +381,8 @@ export function flushTableSync (api: string): void {
  * realm itself still holds for `key` belongs to a link whose file is gone (the caller found the path free), and is replaced.
  * The other realms are told by `announceLink`, once the link's file is there.
  */
-export async function makeLink (key: string, link: Link): Promise<boolean> {
+export async function makeLink (key: string, target: string, marks: LinkMarks = {}): Promise<boolean> {
+  const link: Link = { target, ...marks }
   return await afterWrites(async () => {
     await applyPending()
     if (entries.has(key) || stale.has(key)) {
@@ -398,7 +399,8 @@ export async function makeLink (key: string, link: Link): Promise<boolean> {
 }
 
 /** makeLink, blocking. */
-export function makeLinkSync (api: string, key: string, link: Link): boolean {
+export function makeLinkSync (api: string, key: string, target: string, marks: LinkMarks = {}): boolean {
+  const link: Link = { target, ...marks }
   const twin = syncFs(api)
   if (pending.length > 0) applyPendingSync(twin)
   if (entries.has(key) || stale.has(key)) {

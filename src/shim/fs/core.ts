@@ -731,7 +731,7 @@ export async function doSymlink (target: PathLike, path: PathLike): Promise<void
     if (!parent.isDirectory) throw refuse('ENOTDIR', 'not a directory')
   }
   const key = keyOf(confined)
-  if (!await makeLink(key, { target: to })) throw refuse('EEXIST', 'file already exists')
+  if (!await makeLink(key, to)) throw refuse('EEXIST', 'file already exists')
   try {
     await guarded(async () => { await (await getOrivon().fs.open(confined, 'wx')).close() }, call)
   } catch (error) {

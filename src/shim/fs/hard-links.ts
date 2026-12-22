@@ -76,7 +76,7 @@ export async function doLink (existingPath: PathLike, newPath: PathLike): Promis
   if (found === undefined || found.isDirectory) throw refusal(from, to)
   const group = await convert(keyOf(source), found, statOf, call)
   const name = keyOf(target)
-  if (!await makeLink(name, group)) throw taken(from, to)
+  if (!await makeLink(name, group.target, group)) throw taken(from, to)
   try {
     await guarded(async () => { await (await getOrivon().fs.open(target, 'wx')).close() }, call)
   } catch (error) {
@@ -101,7 +101,7 @@ async function convert (source: string, found: FileStat, statOf: (at: string) =>
     return group
   }
   let group = groupOf(newId())
-  if (!await makeLink(source, group)) {
+  if (!await makeLink(source, group.target, group)) {
     // Another realm wrote an entry for the source: it is converting it, or left it half done.
     const other = await storedEntry(source)
     if (other?.hard !== undefined && other.soft !== true) group = other
@@ -171,7 +171,7 @@ export function linkSync (existingPath: PathLike, newPath: PathLike): void {
   if (found === undefined || found.isDirectory) throw refusal(from, to)
   const group = convertSync(keyOf(source), found, statOf, call)
   const name = keyOf(target)
-  if (!makeLinkSync(api, name, group)) throw taken(from, to)
+  if (!makeLinkSync(api, name, group.target, group)) throw taken(from, to)
   try {
     makeEmpty(syncFs(api), target, call)
   } catch (error) {
@@ -197,7 +197,7 @@ function convertSync (source: string, found: FileStat, statOf: (at: string) => F
     return group
   }
   let group = groupOf(newId())
-  if (!makeLinkSync(api, source, group)) {
+  if (!makeLinkSync(api, source, group.target, group)) {
     const other = storedEntrySync(api, source)
     if (other?.hard !== undefined && other.soft !== true) group = other
   }

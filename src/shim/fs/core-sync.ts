@@ -384,7 +384,7 @@ export function doSymlinkSync (target: PathLike, path: PathLike): void {
     if (!parent.isDirectory) throw refuse('ENOTDIR', 'not a directory')
   }
   const key = keyOf(confined)
-  if (!makeLinkSync('fs.symlinkSync', key, { target: to })) throw refuse('EEXIST', 'file already exists')
+  if (!makeLinkSync('fs.symlinkSync', key, to)) throw refuse('EEXIST', 'file already exists')
   try {
     guardedSync(() => {
       const twin = trySyncFs()
