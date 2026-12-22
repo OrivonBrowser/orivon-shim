@@ -1,5 +1,5 @@
 // What the plugin's source pass and each of its options add to a build (esbuild-plugin.ts declares them, and README.md
-// says what each is for). Like the plugin, this file is erasable TypeScript that
+// says what each is for); program-identity.ts's step runs with no option. Like the plugin, this file is erasable TypeScript that
 // imports only `node:` modules: index.js is the two files bundled into one.
 
 import { readFileSync, realpathSync } from 'node:fs'
@@ -7,6 +7,8 @@ import { basename, dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Loader, OnResolveArgs, OnResolveResult, PluginBuild } from 'esbuild'
 import type { BundleRole, ShimPluginOptions, StandIn } from './esbuild-plugin.ts'
+import { identityStep } from './program-identity.ts'
+import type { Place, PlaceOf } from './program-identity.ts'
 import { runtimeImportStep } from './runtime-imports.ts'
 import { afterPrologue } from './source-pass.ts'
 import type { SourceStep } from './source-pass.ts'
@@ -43,11 +45,14 @@ export interface OptionHooks {
 
 /**
  * Registers what `options` asks for on `build`, and answers the steps the source pass runs for it; `shimTree` says which
- * files are the shim's or a package it stands on.
+ * files are the shim's or a package it stands on, and `packageSources` is the real path of this package's `src/`, with
+ * a trailing separator.
  */
-export function registerOptions (build: PluginBuild, options: ShimPluginOptions, shimTree: (file: string) => boolean): OptionHooks {
+export function registerOptions (build: PluginBuild, options: ShimPluginOptions, shimTree: (file: string) => boolean, packageSources: string, virtualRoot: string): OptionHooks {
   const steps: SourceStep[] = []
   if (options.dirname !== undefined) steps.push(dirnameStep(build, options.dirname, options.appRoot))
+  // A preload runs beside the page's own program, which it does not name.
+  if (options.role !== 'preload') steps.push(identityStep(build, placeIn(build, options.dirname, options.appRoot, virtualRoot), packageSources))
   steps.push(runtimeImportStep(build, shimTree))
   return {
     steps,
@@ -148,11 +153,43 @@ function mirrored (appRoot: string, file: string): string {
   return relative(appRoot, file).split(/[\\/]/).filter((part) => part !== '..').join('/')
 }
 
-function dirnameStep (build: PluginBuild, mode: NonNullable<ShimPluginOptions['dirname']>, appRoot: string | undefined): SourceStep {
+/** The folder `appRoot` names, by its real path. */
+function rootOf (build: PluginBuild, appRoot: string | undefined): string {
   const given = resolve(appRoot ?? build.initialOptions.absWorkingDir ?? process.cwd())
   let root = given
   // esbuild names a file by its real path, so the folder is compared by its own.
   try { root = realpathSync(given) } catch {}
+  return root
+}
+
+/** What `pathToFileURL` escapes in a path before the URL parser does, so that the two compare equal. */
+const URL_ESCAPED = /[\t\n\r #%?[\\\]^|~]/g
+
+/**
+ * Where each module's file is, for the step that names it: below the virtual root, or below the app path of the boot's
+ * config under the `dirname` option, whose two values these then equal.
+ */
+function placeIn (build: PluginBuild, mode: ShimPluginOptions['dirname'], appRoot: string | undefined, virtualRoot: string): PlaceOf {
+  const root = rootOf(build, appRoot)
+  const config = `${RUNTIME_GLOBAL}.env.config`
+  return (file): Place => {
+    const path = mirrored(root, file)
+    const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
+    if (mode === undefined) {
+      const filename = `${virtualRoot}/${path}`
+      const url = new URL(`file://${filename.replace(URL_ESCAPED, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`)}`)
+      return { filename: JSON.stringify(filename), dirname: JSON.stringify(folder === '' ? virtualRoot : `${virtualRoot}/${folder}`), url: JSON.stringify(url.href) }
+    }
+    const main = mode === 'main-folder'
+    const base = main ? `${config}.mainDirname` : `${config}.appPath`
+    const below = (part: string): string => part === '' ? base : `${base} + ${JSON.stringify(`/${part}`)}`
+    const filename = below(main ? basename(file) : path)
+    return { filename, dirname: below(main ? '' : folder), url: `new URL("file://" + encodeURI(${filename})).href` }
+  }
+}
+
+function dirnameStep (build: PluginBuild, mode: NonNullable<ShimPluginOptions['dirname']>, appRoot: string | undefined): SourceStep {
+  const root = rootOf(build, appRoot)
   const config = `${RUNTIME_GLOBAL}.env.config`
   /** The two values as expressions the bundle evaluates when the module starts: the paths come from the boot's config, never from the build. */
   const values = (file: string): Record<Scoped, string> => {
