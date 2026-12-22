@@ -9,6 +9,7 @@
 
 import { unsigned } from '../../../wasi/memory.js'
 import type { CallName } from '../../abi.js'
+import { unwinding } from '../reentry.js'
 import type { Guest, ImportFunction, LocalFamily } from '../types.js'
 
 const SIGABRT = 6
@@ -68,7 +69,8 @@ export const signalsFunctions: LocalFamily = (guest: Guest) => {
       const before = taken
       takenHarmless = true
       const result = guest.call(name, ...args)
-      if (result !== INTR || taken === before || !goOn()) return result
+      // A handler that left the stack (fork, longjmp) has the call to itself: nothing more is asked while unwinding.
+      if (result !== INTR || taken === before || unwinding(guest) || !goOn()) return result
     }
   }
 
@@ -84,7 +86,7 @@ export const signalsFunctions: LocalFamily = (guest: Guest) => {
       const before = taken
       takenHarmless = true
       const result = call(left)
-      if (result !== INTR || taken === before || !takenHarmless) return result
+      if (result !== INTR || taken === before || !takenHarmless || unwinding(guest)) return result
       const slept = BigInt(Math.round((performance.now() - started) * 1e6))
       left = slept >= nanoseconds ? 0n : nanoseconds - slept
     }

@@ -9,6 +9,7 @@ import type { SavedStack } from '../../messages.js'
 import { contextStack, inFirstContext } from './contexts.js'
 import { deliverSignals, stackState, switcher } from '../reentry.js'
 import { decodeState, encodeState } from '../saved.js'
+import { contextStack, inFirstContext } from './contexts.js'
 import { SNAPSHOT_STRUCT } from '../snapshots.js'
 import type { Guest, LocalFamily } from '../types.js'
 
@@ -17,7 +18,7 @@ const NOEXEC = 45
 const NOMEM = 48
 const OVERFLOW = 61
 /** What Wasmer ends a program with when it restores a stack it does not hold. */
-const UNKNOWN_SNAPSHOT = 255
+const UNKNOWN_SNAPSHOT = 79
 
 /** The program's own memory. */
 function memoryOf (guest: Guest): WebAssembly.Memory {
