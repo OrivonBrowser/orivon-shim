@@ -4,9 +4,11 @@
 // `_NodeFileHandle`. One program is bundled plain and minified, imported in this process over `orivon.fs` on a real
 // temporary folder, and its answers compared with Node's own `fs` run beside it.
 
+import nodeFs from 'node:fs'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import nodeUtil from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import esbuild from 'esbuild'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -16,11 +18,11 @@ import { orivonShimPlugin } from '../esbuild-plugin.js'
 
 const PROGRAM = String.raw`
 import fs from 'fs'
-const real = process.getBuiltinModule('node:fs')
-const util = process.getBuiltinModule('node:util')
+// A stream destroyed at once still opens and closes its file, which must end while 'window.orivon' is there.
+const closed = (stream) => new Promise((done) => { stream.once('close', done); stream.destroy() })
 
 /** What an app can read of each class an instance of one is handed from: its name, and what inspect prints it as. */
-export async function names (api, folder) {
+export async function names (api, folder, real, util) {
   const file = folder + '/probe.txt'
   const handle = await api.promises.open(file)
   const out = { fileHandle: [handle.constructor.name, util.inspect(handle).split(' ')[0]] }
@@ -35,20 +37,22 @@ export async function names (api, folder) {
   out.stats = (await api.promises.stat(file)).constructor.name
   const read = api.createReadStream(file)
   out.readStream = read.constructor.name
-  read.destroy()
+  await closed(read)
   const write = api.createWriteStream(file, { flags: 'a' })
   out.writeStream = write.constructor.name
-  write.destroy()
+  await closed(write)
   // And the classes the module exports itself, by the names Node's module lists them under.
   out.exported = JSON.stringify(Object.fromEntries(Object.keys(real).filter((key) => /^[A-Z]/.test(key) && typeof real[key] === 'function').sort().map((key) => [key, api[key]?.name])))
   return out
 }
-export const shim = (folder) => names(fs, folder)
-export const node = (folder) => names(real, folder)
+export const shim = (folder, real, util) => names(fs, folder, real, util)
+export const node = (folder, real, util) => names(real, folder, real, util)
 `
 
 type Names = Record<string, string | string[]>
-type Program = { shim: (folder: string) => Promise<Names>, node: (folder: string) => Promise<Names> }
+// Node's `fs` and `util` are handed in: a program that asks for them by name makes the bundle carry every module.
+type Run = (folder: string, real: unknown, util: unknown) => Promise<Names>
+type Program = { shim: Run, node: Run }
 
 let dir = ''
 let disk: RealDiskFs
@@ -85,8 +89,8 @@ describe.each([false, true])('fs in a bundle built through the plugin (minified:
     // The shim's `fs` is confined to the folder `orivon.fs` stands on, and Node's reads the same folder by its path.
     await disk.orivon.fs.mkdir('sub', { recursive: true })
     await disk.orivon.fs.writeFile('sub/probe.txt', new TextEncoder().encode('probe'))
-    const real = await program.node(join(disk.root, 'sub'))
-    const shim = await program.shim('sub')
+    const real = await program.node(join(disk.root, 'sub'), nodeFs, nodeUtil)
+    const shim = await program.shim('sub', nodeFs, nodeUtil)
     expect(shim.fileHandle).toEqual(['FileHandle', 'FileHandle'])
     expect(real.fileHandle).toEqual(['FileHandle', 'FileHandle'])
     expect(JSON.parse(real.exported as string)).toMatchObject({ Dir: 'Dir', Dirent: 'Dirent', ReadStream: 'ReadStream', Stats: 'deprecated', WriteStream: 'WriteStream' })
