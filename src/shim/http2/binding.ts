@@ -532,6 +532,8 @@ export class SessionHandle {
       this.writeInProgress = false
       this.clearOutgoing(0)
       this.maybeNotifyGracefulClose()
+      // A pair of streams delivers the peer's answer inside write(), where the write still counts as unfinished.
+      this.resumeReading()
     } else if (syncStatus !== undefined) {
       this.afterWrite(syncStatus)
     }
@@ -553,12 +555,16 @@ export class SessionHandle {
     this.maybeNotifyGracefulClose()
     this.writeInProgress = false
     this.clearOutgoing(status)
-    if (this.readingStopped && !this.writeInProgress && this.alive && engine().exports.h2_want_read(this.pointer)) this.startReading()
+    this.resumeReading()
     if (this.destroyed) {
       this.finish()
       return
     }
     if (!this.writeScheduled) this.maybeScheduleWrite()
+  }
+
+  private resumeReading (): void {
+    if (this.readingStopped && !this.writeInProgress && this.alive && engine().exports.h2_want_read(this.pointer)) this.startReading()
   }
 
   private stopReading (): void {
