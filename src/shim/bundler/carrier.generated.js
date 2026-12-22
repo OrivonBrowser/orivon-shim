@@ -170,7 +170,8 @@ function create() {
       let closing = false;
       const running = (fn) => {
         run.guessed = false;
-        resume(run);
+        if (delegate && run.asked === void 0) run.held = void 0;
+        else resume(run);
         if (!synchronous) return fn();
         try {
           return fn();

@@ -337,7 +337,9 @@ function create (): Carrier {
       /** Runs `fn`, which the engine calls before any catch or finally of the function runs: the frame resumes first. */
       const running = <R>(fn: () => R): R => {
         run.guessed = false
-        resume(run)
+        // A generator nothing told a call of is one the build rewrote for an older engine: whoever called it is running it.
+        if (delegate && run.asked === undefined) run.held = undefined
+        else resume(run)
         if (!synchronous) return fn()
         try {
           return fn()
