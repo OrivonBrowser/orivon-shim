@@ -2,7 +2,7 @@
 // esbuild-plugin.ts
 import { existsSync as existsSync6, readFileSync as readFileSync10, realpathSync as realpathSync7, statSync as statSync5 } from "node:fs";
 import { builtinModules as builtinModules4, createRequire as createRequire6 } from "node:module";
-import { dirname as dirname11, join as join9, relative as relative4, resolve as resolve7, sep as sep3 } from "node:path";
+import { dirname as dirname11, join as join9, relative as relative5, resolve as resolve7, sep as sep3 } from "node:path";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
 
 // source-pass.ts
@@ -902,6 +902,16 @@ async function compile(build, source, file, loader, maps) {
   return one.outputFiles[0].text;
 }
 async function scan2(build, shimNames, isShimPlugin) {
+  return await asks(
+    build,
+    shimNames,
+    isShimPlugin,
+    (path) => CONTEXT_MODULE.test(path) && (path.startsWith("node:") || path !== "test"),
+    // p-queue asks for the module by name at run time, which no import shows.
+    (source) => CONTEXT_WORDS.test(source) || source.includes("getBuiltinModule") && source.includes("async_hooks")
+  );
+}
+async function asks(build, shimNames, isShimPlugin, specifier, text) {
   const { inject: _inject, plugins = [], ...options } = build.initialOptions;
   let needed = false;
   const quiet = () => {
@@ -914,13 +924,12 @@ async function scan2(build, shimNames, isShimPlugin) {
     name: "orivon-shim-scan",
     setup(b) {
       b.onResolve({ filter: /^[^./]/ }, ({ path }) => {
-        if (CONTEXT_MODULE.test(path) && (path.startsWith("node:") || path !== "test")) needed = true;
+        if (specifier(path)) needed = true;
         return path.startsWith("node:") || BUILTINS.has(path) || shimNames.has(path) || PLUGIN_ONLY.test(path) ? { path, external: true } : void 0;
       });
       b.onLoad({ filter: /\.node$/ }, () => ({ contents: "" }));
       b.onLoad({ filter: /\.(?:[cm]?[jt]s|[jt]sx)$/, namespace: "file" }, ({ path }) => {
-        const source = readFileSync2(path, "utf8");
-        if (CONTEXT_WORDS.test(source) || source.includes("getBuiltinModule") && source.includes("async_hooks")) needed = true;
+        if (text(readFileSync2(path, "utf8"))) needed = true;
         return void 0;
       });
     }
@@ -1042,9 +1051,13 @@ if (!${MAIN}) {
   if (argv) {
     let served
     try { served = argv.length > 1 ? new URL(argv[1], globalThis.location?.origin).href : ${own} } catch {}
-    if (argv.length > 1) argv[1] = path
-    else argv.splice(0, argv.length, process.execPath || '/usr/local/bin/node', path)
-    if (served && /^https?:/.test(served)) (globalThis[Symbol.for('orivon.shim.served')] ||= new Map()).set(path, served)
+    // A fork has set argv[1] to what it was asked to run (worker/runtime-fork.ts), which stays, as in Node.
+    if (argv.length <= 1) argv.splice(0, argv.length, process.execPath || '/usr/local/bin/node', path)
+    else if (!globalThis[Symbol.for('orivon.shim.forked')]) argv[1] = path
+    if (served && /^https?:/.test(served)) {
+      const known = (globalThis[Symbol.for('orivon.shim.served')] ||= new Map())
+      known.set(path, served).set(argv[1], served)
+    }
   }
 }
 `;
@@ -1766,11 +1779,11 @@ function forkTargets(source, file, root) {
     for (const form of AS_ARGUMENT) {
       const match = new RegExp(`^(?:${form.pattern})$`).exec(text);
       if (match === null) continue;
-      const relative5 = fromFolder && /^['"`]\./.test(text);
-      const path = relative5 ? resolve4(place.folder, text.slice(1, -1)) : read2(form, match, place);
+      const relative6 = fromFolder && /^['"`]\./.test(text);
+      const path = relative6 ? resolve4(place.folder, text.slice(1, -1)) : read2(form, match, place);
       if (path === void 0) break;
       const at = source.indexOf(written, from);
-      const replaced = relative5 ? "path" : form.replaced;
+      const replaced = relative6 ? "path" : form.replaced;
       taken.push([at, at + written.length]);
       found.push(replaced === void 0 ? { path } : { path, span: [at, at + written.length], as: replaced });
       break;
@@ -2177,9 +2190,10 @@ module.exports = require(${JSON.stringify(found.commonjs)})
 // node-default-export.ts
 import { existsSync as existsSync4, readFileSync as readFileSync8 } from "node:fs";
 import { createRequire as createRequire5 } from "node:module";
-import { dirname as dirname9, join as join7 } from "node:path";
+import { dirname as dirname9, join as join7, relative as relative4 } from "node:path";
 var NAMESPACE2 = "orivon-node-default";
 var MARK2 = "orivon-node-default";
+var REAL = "./orivon-default-real";
 function manifestAbove(file) {
   for (let dir = dirname9(file); ; dir = dirname9(dir)) {
     const manifest = join7(dir, "package.json");
@@ -2221,15 +2235,17 @@ function registerNodeDefaultExport(build) {
     const resolved = await build.resolve(args.path, { kind: args.kind, resolveDir: args.resolveDir, importer: args.importer, pluginData: MARK2 });
     if (resolved.errors.length > 0 || resolved.external || resolved.namespace !== "file" || !/\.m?js$/.test(resolved.path)) return void 0;
     if (!hasNodeCondition(resolved.path) || !isEsmWithoutDefault(resolved.path) || !commonjsInNode(args.path, args.importer)) return void 0;
-    return { path: `${resolved.path}?default.mjs`, namespace: NAMESPACE2, pluginData: resolved.path, sideEffects: resolved.sideEffects };
+    const named = relative4(build.initialOptions.absWorkingDir ?? process.cwd(), resolved.path).replaceAll("\\", "/");
+    return { path: `${named}?default.mjs`, namespace: NAMESPACE2, pluginData: resolved.path, sideEffects: resolved.sideEffects };
   });
+  build.onResolve({ filter: /^\.\/orivon-default-real$/, namespace: NAMESPACE2 }, (args) => ({ path: args.pluginData, namespace: "file" }));
   build.onLoad({ filter: /.*/, namespace: NAMESPACE2 }, (args) => {
     const file = args.pluginData;
-    const real = JSON.stringify(file);
+    const real = JSON.stringify(REAL);
     return { contents: `import * as namespace from ${real}
 export * from ${real}
 export default namespace
-`, loader: "js", resolveDir: dirname9(file) };
+`, loader: "js", resolveDir: dirname9(file), pluginData: file };
   });
 }
 
@@ -2525,12 +2541,13 @@ function classicEngine(source) {
   return url + source.replaceAll("import.meta.url", "__orivonEngineUrl");
 }
 function wrapperName(file) {
-  return relative4(PACKAGE_ROOT, file).split(sep3).join("/");
+  return relative5(PACKAGE_ROOT, file).split(sep3).join("/");
 }
 function requireWrapper(file) {
   return { path: wrapperName(file), namespace: REQUIRE_NAMESPACE, pluginData: file };
 }
 var ATOMICS_WAIT = join9(SHIM_DIR2, "polyfills", "atomics-wait.ts");
+var NAMES_WAIT = /\bAtomics\s*(?:\?\.\s*|\.\s*|(?:\?\.)?\[\s*['"`])wait\b/;
 var SHIM_SUBPATHS = {
   "orivon-node-shim/sqlite-ready": join9(SHIM_DIR2, "sqlite", "ready.ts"),
   "orivon-node-shim/sync-ready": join9(SHIM_DIR2, "fs", "sync-ready.ts")
@@ -2734,7 +2751,16 @@ function orivonShimPlugin(options = {}) {
       build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join9(SHIM_DIR2, FEATURE_MODULES[args.path]) } : void 0);
       const packageRows = {};
       build.initialOptions.inject = [...build.initialOptions.inject ?? [], ATOMICS_WAIT];
-      build.onResolve({ filter: /[\\/]polyfills[\\/]atomics-wait\.ts$/ }, (args) => args.path === ATOMICS_WAIT ? { path: ATOMICS_WAIT, sideEffects: false } : void 0);
+      let waits;
+      build.onStart(() => {
+        waits = void 0;
+      });
+      build.onResolve({ filter: /[\\/]polyfills[\\/]atomics-wait\.ts$/ }, async (args) => {
+        if (args.path !== ATOMICS_WAIT) return void 0;
+        if (options.modules !== "shared" || await (waits ??= asks(build, specifiers, (plugin) => plugin.name === "orivon-shim", () => false, (source) => NAMES_WAIT.test(source)))) return { path: ATOMICS_WAIT, sideEffects: false };
+        return { path: "orivon-shim-wait", namespace: "orivon-shim-no-wait", sideEffects: false };
+      });
+      build.onLoad({ filter: /.*/, namespace: "orivon-shim-no-wait" }, () => ({ contents: "", loader: "js" }));
       build.onResolve({ filter: /^(orivon-node-shim\/(?:sqlite|sync)-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
         const shimPath = SHIM_SUBPATHS[args.path];
         return { path: shimPath ?? sqliteEngine() };
