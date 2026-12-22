@@ -374,12 +374,11 @@ describe('open', () => {
     await same((side) => outcomeOf(() => { const fd = side.fs.openSync!(side.at('.'), side.fs.constants.O_RDONLY! | side.fs.constants.O_DIRECTORY!) as number; side.fs.closeSync!(fd) }), { exact: false })
   })
 
-  it('refuses the O_* bits it cannot honour by name, and honours the ones that change nothing here', async () => {
+  it('honours the O_* bits that change nothing here', async () => {
     const { shim } = await sides()
     shim.fs.writeFileSync!('data.txt', 'x')
-    const { O_RDONLY, O_DIRECT } = shim.fs.constants
-    expect(() => shim.fs.openSync!('data.txt', O_RDONLY! | O_DIRECT!)).toThrow(expect.objectContaining({ message: expect.stringContaining('O_DIRECT') }))
-    for (const name of ['O_NONBLOCK', 'O_NOFOLLOW', 'O_NOCTTY', 'O_NOATIME']) {
+    const { O_RDONLY } = shim.fs.constants
+    for (const name of ['O_DIRECT', 'O_NONBLOCK', 'O_NOFOLLOW', 'O_NOCTTY', 'O_NOATIME']) {
       const fd = shim.fs.openSync!('data.txt', O_RDONLY! | shim.fs.constants[name]!) as number
       shim.fs.closeSync!(fd)
     }

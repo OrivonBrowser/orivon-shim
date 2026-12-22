@@ -7,6 +7,7 @@
 // asynchronous calls read both, and what `orivon.secrets` sealed directly.
 
 import { refuse } from './errors.js'
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import { RUNTIME_GLOBAL, type BootStep } from './seams.js'
 import type { Orivon } from '../contracts/capability-api.js'
@@ -212,7 +213,7 @@ export function createSafeStorage (orivon: Pick<Orivon, 'secrets'>, deps: SafeSt
       return { shouldReEncrypt: false, result }
     }
   }
-  return refusingProxy(known, (prop) => notConsidered(`safeStorage.${prop}`))
+  return refusingProxy(known, (prop) => notConsidered(`safeStorage.${prop}`), REFUSED_MEMBERS.safeStorage ?? [])
 }
 
 /**

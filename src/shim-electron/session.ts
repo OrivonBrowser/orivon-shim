@@ -27,6 +27,7 @@ import type { PermissionHandlers } from './permission-handlers.js'
 import type { SessionContents } from './session-pages.js'
 import { STORAGE_KINDS, type StorageKind } from './session-storage.js'
 import { cookieAccess, createSessionCookies, type CookieStorage, type SessionCookies } from './session-cookies.js'
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import { createWebRequest, type ElectronWebRequest } from './web-request.js'
 
@@ -133,7 +134,8 @@ export interface ElectronSessionModule {
   fromPath: (path: string, options?: unknown) => ElectronSession
 }
 
-const refusing = <T extends object>(known: T, name: string): T => refusingProxy(known, (member) => notConsidered(`${name}.${member}`))
+/** `known` as the object Electron names `name`; `list` for one whose members are not the module's, as a partition's session. */
+const refusing = <T extends object>(known: T, name: string, list: string = name): T => refusingProxy(known, (member) => notConsidered(`${name}.${member}`), REFUSED_MEMBERS[list] ?? [])
 
 const SET_AGENT = Symbol.for('orivon.electron.sessionUserAgent')
 const CONNECTIONS = Symbol.for('orivon.electron.sessionConnections')
@@ -348,7 +350,7 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     }
   }
 
-  const defaultSession = refusing(new Session('', undefined), 'session')
+  const defaultSession = refusing(new Session('', undefined), 'session', 'session.instance')
   const made = (session: ElectronSession): ElectronSession => { deps.created?.(session); return session }
   /** The partitions asked for, by `persist:` and name or by name alone. */
   const partitions = new Map<string, ElectronSession>()
@@ -362,7 +364,7 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     let found = partitions.get(key)
     if (found === undefined) {
       const folder = partitionFolder(name)
-      found = refusing(new Session(persistent ? `Partitions/${folder}` : undefined, folder), 'session')
+      found = refusing(new Session(persistent ? `Partitions/${folder}` : undefined, folder), 'session', 'session.instance')
       partitions.set(key, found)
       made(found)
     }

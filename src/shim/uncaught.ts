@@ -7,9 +7,9 @@
 // and neither the app's 'uncaughtException' listener nor its window 'error' handler hears it.
 //
 // So every promise callback of the shim that runs the app's code (an emit, a stream's push or write callback, a
-// callback the app passed) runs it through `fromEventLoop`, and so does a microtask the shim queues to do the same
-// later (`queueFromEventLoop`): the page reports a throw of a microtask to the window's 'error' event only. It runs
-// where it is, so the order of what happens is unchanged; what it throws leaves the promise or the microtask and is
+// callback the app passed) runs it through `fromEventLoop`, or through `queueFromEventLoop` to do the same on a later
+// tick. It runs where it is, so the order of what happens is unchanged but for the ticks it queues (globals.ts, the
+// tick queue); what it throws leaves the promise or the microtask and is
 // thrown again from the realm's `process.nextTick`, which is where Node emits most of these errors too. The page's
 // process reports a throw from there to an 'uncaughtException' listener, or else to the page's own error handling
 // (`reportError`, window 'error'), as `globals.ts` says; Node's process, in a test, to its own listeners. A realm
@@ -28,16 +28,40 @@ export function throwUncaught (error: unknown, realm: UncaughtRealm = globalThis
   else setTimeout(raise, 0)
 }
 
-/** Runs `run` now, as Node runs a callback of its event loop: what it throws is `throwUncaught`, and stops `run` there. */
-export function fromEventLoop (run: () => void): void {
-  try {
-    run()
-  } catch (error) {
-    throwUncaught(error)
-  }
+/** What this module asks of the context carrier (async-context/carrier.ts), which a bundle holds only when it needs it. */
+interface Carrying {
+  readonly current: () => object
+  readonly within: (frame: object, fn: () => void) => void
 }
 
-/** `queueMicrotask(run)` for code that runs the app's: what `run` throws is `throwUncaught`, not the window's 'error' alone. */
+const carrying = (): Carrying | undefined => (globalThis as unknown as { $oc$?: Carrying }).$oc$
+
+/** The context the running code is in, for a handle to keep and give each of its callbacks; undefined where none is carried. */
+export function frameHere (): object | undefined { return carrying()?.current() }
+
+/**
+ * Runs `run` now, as Node runs a callback of its event loop (the ticks it queues run before the promise reactions it chains): in the context `held`, or else in the one the call is made
+ * in, which ends with the callback, so what it enters stays with it. What it throws is `throwUncaught`, thrown in that
+ * context, and stops `run` there. The ticks it queues run before the promise reactions it chains.
+ */
+export function fromEventLoop (run: () => void, held: object | undefined = frameHere()): void {
+  const process = (globalThis as unknown as { process?: Record<symbol, (() => void) | undefined> }).process
+  process?.[Symbol.for('orivon.process.event')]?.()
+  const attempt = (): void => {
+    try {
+      run()
+    } catch (error) {
+      throwUncaught(error)
+    }
+  }
+  const carrier = carrying()
+  if (carrier === undefined || held === undefined) attempt()
+  else carrier.within(held, attempt)
+}
+
+/** `run` on a later tick, for code that runs the app's: what Node does with `process.nextTick`, so a listener attached after an `await` is in place. What `run` throws is `throwUncaught`, not the window's 'error' alone. */
 export function queueFromEventLoop (run: () => void): void {
-  queueMicrotask(() => { fromEventLoop(run) })
+  const process = (globalThis as unknown as UncaughtRealm).process
+  if (typeof process?.nextTick === 'function') process.nextTick(() => { fromEventLoop(run) })
+  else queueMicrotask(() => { fromEventLoop(run) })
 }

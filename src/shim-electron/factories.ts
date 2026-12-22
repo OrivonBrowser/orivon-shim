@@ -53,6 +53,7 @@ import type { DownloadFs } from './download-item.js'
 import { cookieAccess } from './session-cookies.js'
 import { createShell, type ShellDeps, type TrashFs } from './shell.js'
 import { Tray } from './tray.js'
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import { createUnlisted } from './unlisted.js'
 import { utilityProcessModule } from './utility-process.js'
@@ -178,7 +179,7 @@ const desktopCapturerModule: ModuleFactory = ({ global }) => ({
     images: imagesOf(global),
     onGesture: (run) => { for (const type of ['pointerdown', 'keydown']) global.document?.addEventListener(type, run, true) },
     random: () => crypto.randomUUID()
-  }), (member) => notConsidered(`desktopCapturer.${member}`))
+  }), (member) => notConsidered(`desktopCapturer.${member}`), REFUSED_MEMBERS.desktopCapturer ?? [])
 })
 
 /** `Menu` and `MenuItem`, and what shows them: the application menu a runtime keeps is its own. */
@@ -485,7 +486,7 @@ const webContentsModule: ModuleFactory = ({ windows, global }) => {
       getAllWebContents: all,
       fromId: (id: number) => all().find((contents) => (contents as { id: number }).id === id),
       getFocusedWebContents: () => global.document?.hasFocus?.() === true ? windows.tab : null
-    }, (member) => notConsidered(`webContents.${member}`))
+    }, (member) => notConsidered(`webContents.${member}`), REFUSED_MEMBERS.webContents ?? [])
   }
 }
 

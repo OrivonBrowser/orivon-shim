@@ -78,7 +78,7 @@ export class ParentPort extends EventEmitter {
     this.on('removeListener', (event: unknown) => { if (event === 'message' && this.listenerCount('message') === 0) this.pause() })
   }
 
-  /** Lets the messages through. Called as the first `message` listener is added; what waited reaches it in a microtask, once it is in place. */
+  /** Lets the messages through. Called as the first `message` listener is added; what waited reaches it on the next tick, once it is in place. */
   start (): void {
     if (this.#open) return
     this.#open = true
@@ -86,7 +86,7 @@ export class ParentPort extends EventEmitter {
       this.#started = true
       this.#port.start()
     }
-    queueMicrotask(() => {
+    process.nextTick(() => {
       while (this.#open && this.#waiting.length > 0) this.#deliver(this.#waiting.shift() as MessageEvent)
     })
   }

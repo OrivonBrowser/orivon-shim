@@ -41,7 +41,7 @@ shared `WebAssembly.Memory`/`Module` in its `workerData` never has to cross into
 given back when it ends; `process.kill(pid, signal)` and `process._kill` look the pid up in the realm that started the child (a
 forked child that starts children of its own sees those, never the page's or a sibling's) through the slot
 `Symbol.for('orivon.process.pids')`, since `globals.ts` may not import this folder. A Worker cannot be told to handle a signal, so
-any signal but `0` ends the child as `ChildProcess.kill` does; with no `child_process` loaded the slot is unset and every other pid
+any signal but `0` goes to `ChildProcess.kill`; with no `child_process` loaded the slot is unset and every other pid
 is `ESRCH`. A `worker_threads` thread is no child (`ChildOptions.thread`): it takes no pid, and `process.getActiveResourcesInfo()` and
 `_getActiveHandles()` list the `Worker` as Node does, as one `'MessagePort'` while it is ref'd, running and has a `'message'` listener.
 
@@ -50,7 +50,7 @@ the app's own code holds them at, so a program given a path in either form finds
 (`spawn.ts`'s `preopensFor`).
 
 **What it depends on.** [`../../contracts/`](../../contracts/) (types), [`../worker/`](../worker/),
-[`../wasi/`](../wasi/), [`../wasi-p2/`](../wasi-p2/) (`run.ts`, to check a component's jco output), `../fs/paths.ts`, `../node-errors.ts`, `../errors.ts`,
+[`../wasi/`](../wasi/), [`../wasi-p2/`](../wasi-p2/) (`run.ts`, to check a component's jco output), `../fs/paths.ts`, [`../shell/`](../shell/), `../node-errors.ts`, `../errors.ts`,
 `../orivon-global.ts`, `../warn-once.ts`, `../untransferable.ts`, `../uncaught.ts`, `../polyfills/module-proxy.ts`, and the `buffer`,
 `events` and `stream` polyfills.
 
@@ -120,11 +120,32 @@ own nested thread) exactly as `spawn`/`execFile`/`exec` would there, and only th
 blocks. Elsewhere -- the page, or a Worker with no `SharedArrayBuffer` -- they still refuse by
 name: that thread cannot wait either way.
 
-**Refused by name:** `shell`, `uid`/`gid`, a stream or descriptor as stdio, `'ipc'` in `spawn`, a
-command `exec` could run only through a shell, and a `fork` `execPath` other than the page's own. Of
-these, what Node would run is no throw at the call: `spawn`, `execFile` and `exec` return a child that
-fails with the refusal, as Node's does when its program or shell cannot start (`'error'`, then `'close'`,
-and the callback first). `uid`/`gid` throw at the call, as Node throws `EPERM` there.
+**A shell** ([`../shell/`](../shell/)) runs `exec`'s line, a `spawn` or `execFile` with `shell`, `sh -c`, and a utility
+spawned by name where the app ships no program of that name (`shell.ts` decides which). `execSync` takes a plain command
+only (`command-line.ts`).
+
+**Refused by name:** `'ipc'` in `spawn` of anything but `node`, a stdio entry past stderr, and a `fork` `execPath` that does not name Node. Of these, what Node would run is no throw at the call:
+`spawn`, `execFile` and `exec` return a child that fails with the refusal, as Node's does when its program or shell cannot
+start (`'error'`, then `'close'`, and the callback first). A `uid` or `gid` other than the program's own throws Node's `EPERM`
+at the call.
+
+## `node` as a program
+
+`spawn` of `process.execPath`, `node`, `node.exe` or `/usr/bin/env node` (`node-program.ts`) runs JavaScript in a forked
+child. A script the site serves, with no `-r`, `--import`, `-p` or `-c`, is forked as it is. Everything else (`-e`, `-p`,
+stdin, a file of the site's folder) runs in `node-runner.js`, which `shimAssets()` lists as `orivon-node.js` and the site
+serves at its root or beside its page. The runner is plain JavaScript with no imports and reaches Node's modules through the
+child's `require`, so it works with whatever runtime the child host runs.
+
+## `stdio` and signals
+
+`stdio.ts` reads `stdio` as Node does. A Worker has no descriptor, so a descriptor or a stream is wired in the parent: output
+is written into it (`'exit'` waits for the last write) and input read from it. A child with no input of its own is sent an
+end of input.
+
+A Worker cannot be sent a signal. [`../child-signals-install.ts`](../child-signals-install.ts), which `fs`, `net` and this module import and which the
+Worker's runtime runs itself, and `node-runner.js` tell the parent which signals the child listens for; `kill` then sends such a
+signal as an internal message and the child decides how to end. Every other case ends the Worker at once, as before.
 
 ## Design notes
 
@@ -136,9 +157,9 @@ Node's `flushStdio` does; without it an unread `stderr` would hold `close` forev
 
 **A trap is reported as `exit` with `signalCode: 'SIGABRT'`** and the trap on `stderr`, as Node
 reports a crashed child; a revoked grant is `SIGKILL`. `kill()` terminates the Worker whatever the
-signal named, and `signalCode` reports the name passed.
+signal named, unless the child said it listens for it (below), and `signalCode` reports the name passed.
 
-**`fork`'s `execArgv` is accepted and ignored**: Node flags have nothing to configure in a Worker.
+**`fork`'s `execArgv` is accepted and has no effect**: Node flags have nothing to configure in a Worker.
 
 **`kill()` stops the Worker at once and emits `'exit'` a turn later**, as Node's arrives after the
 operating system reaps the child; code that calls `kill()` and then listens for `'exit'` sees it.

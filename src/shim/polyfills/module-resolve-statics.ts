@@ -5,6 +5,7 @@
 
 import { SHIM_MODULE_MAP } from '../module-map.js'
 import { readFileSync, realpathSync, statSync } from '../fs/fs.js'
+import { hasOrivon } from '../orivon-global.js'
 import { hasBuiltin } from './cjs-builtins.js'
 import {
   findPackageJson, findPath, initPaths, nodeModulePaths, resolveFilename, resolveLookupPaths,
@@ -81,8 +82,19 @@ export function makeShimResolveFs (isLoaded?: (path: string) => boolean): Resolv
       } catch {
         return path
       }
-    }
+    },
+    noFolder: hasNoFolder
   }
+}
+
+/**
+ * Whether a failure of the app's own fs says it has no folder to search: there is no `orivon` at all, or this is a Worker of an app
+ * that is not cross-origin isolated, whose synchronous read refuses by name (a `stat` there falls back to that read).
+ */
+function hasNoFolder (error: unknown): boolean {
+  if (!hasOrivon()) return true
+  const refusal = error as { name?: unknown, api?: unknown, reason?: unknown } | null
+  return refusal?.name === 'OrivonShimError' && refusal.api === 'orivon.fs.readFileSync' && refusal.reason === 'not-applicable'
 }
 
 export const shimResolveFs: ResolveFs = makeShimResolveFs()

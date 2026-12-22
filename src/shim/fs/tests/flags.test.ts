@@ -60,8 +60,8 @@ describe('openRequest', () => {
     }
   })
 
-  it('refuses a bit it cannot honour by its name: O_DIRECT, and O_DIRECTORY on a call that writes', () => {
-    expect(() => openRequest(C.O_RDONLY | C.O_DIRECT)).toThrow(expect.objectContaining({ code: 'EINVAL', message: expect.stringContaining('O_DIRECT') }))
+  it('drops O_DIRECT, and refuses O_DIRECTORY on a call that writes by its name', () => {
+    expect(openRequest(C.O_RDONLY | C.O_DIRECT)).toEqual({ flags: 'r', synchronous: false, directory: false })
     expect(() => openRequest(C.O_RDWR | C.O_DIRECTORY)).toThrow(expect.objectContaining({ code: 'EINVAL' }))
   })
 

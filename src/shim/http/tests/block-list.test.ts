@@ -17,6 +17,7 @@ import { fetchFrom, startServer, stopServers } from '../../tests/support/http-se
 import { Agent } from '../agent.js'
 import { createHttpModule } from '../client.js'
 import * as shimHttps from '../https.js'
+import { kDial, type NetDialFn } from '../../net/socket.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
@@ -70,18 +71,19 @@ async function outcomeOf (start: () => unknown): Promise<unknown> {
 }
 
 /** An `http` module over a stand-in for the browser's dial: every dial is recorded and answers a fake connection that ends at once. */
-function shimHttp (): { http: ReturnType<typeof createHttpModule>, dials: string[] } {
+function shimHttp (): { http: ReturnType<typeof createHttpModule>, dials: string[], DialingAgent: new (options: Record<string, unknown>) => unknown } {
   const dials: string[] = []
-  const http = createHttpModule({
-    defaultPort: 80,
-    connect: async (options) => {
-      dials.push(options.host)
-      const fake = createFakeTcpSocket({ remoteAddress: options.host, remotePort: options.port })
-      fake.push(new TextEncoder().encode('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi'))
-      return fake.socket
-    }
-  })
-  return { http, dials }
+  const connect: NetDialFn = async (options) => {
+    dials.push(options.host)
+    const fake = createFakeTcpSocket({ remoteAddress: options.host, remotePort: options.port })
+    fake.push(new TextEncoder().encode('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi'))
+    return fake.socket
+  }
+  /** An agent of the app's own that dials as the module does: a plain one would reach for the page's broker. */
+  class DialingAgent extends Agent {
+    constructor (options: Record<string, unknown>) { super({ ...options, [kDial]: connect } as never) }
+  }
+  return { http: createHttpModule({ defaultPort: 80, connect }), dials, DialingAgent }
 }
 
 describe('http.request and http.get take the blockList option, as Node does', () => {
@@ -137,8 +139,8 @@ describe('http.request and http.get take the blockList option, as Node does', ()
     ]
     for (const [name, build] of cases) {
       const node = await outcomeOf(() => nodeGet({ host: '127.0.0.1', port, ...build(lists.node, RealAgent as never, other.node) }))
-      const { http } = shimHttp()
-      const shim = await outcomeOf(() => http.get({ host: '127.0.0.1', port, ...build(lists.shim, Agent as never, other.shim) }))
+      const { http, DialingAgent } = shimHttp()
+      const shim = await outcomeOf(() => http.get({ host: '127.0.0.1', port, ...build(lists.shim, DialingAgent, other.shim) }))
       expect([name, shim]).toEqual([name, node])
     }
   })
@@ -254,7 +256,7 @@ describe('https.createServer takes the blockList option as net.createServer does
     expect(events).toEqual(['connection', 'secureConnection', 'request'])
     expect(allowed.closed()).toBe(false)
     server.closeAllConnections()
-    server.close()
+    await new Promise((resolve) => server.close(resolve))
   })
 
   it('serves every client when no list was given', async () => {

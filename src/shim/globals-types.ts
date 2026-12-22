@@ -201,7 +201,7 @@ export interface ProcessIdentityMembers {
   readonly allowedNodeEnvironmentFlags: ReadonlySet<string>
   /** `9229`, or what an app set: validated as Node validates it, and nothing listens. */
   debugPort: number
-  /** Whether a source-map support flag was set: nothing maps a stack. The flag is the registered slot `Symbol.for('orivon.process.sourceMaps')`. */
+  /** Whether a source-map support flag was set: nothing maps a stack. The flag is the registered slot `Symbol.for('orivon.process.sourceMaps')`, the one `module.getSourceMapsSupport` answers. */
   readonly sourceMapsEnabled: boolean
   readonly setSourceMapsEnabled: (enabled: boolean) => void
   readonly finalization: ProcessFinalization
@@ -306,6 +306,7 @@ export interface ShimProcess extends ProcessControlMembers, ProcessIdentityMembe
   readonly uptime: () => number
   readonly memoryUsage: (() => Record<'rss' | 'heapTotal' | 'heapUsed' | 'external' | 'arrayBuffers', number>) & { rss: () => number }
   readonly umask: (mask?: number) => number
+  readonly execve: (execPath: string, args?: readonly string[], env?: Readonly<Record<string, string>>) => never
   /** Emits 'exit' once, as Node does, then `reallyExit`: on a page that throws, as an app tab cannot end its own process. */
   readonly exit: (code?: number) => never
 }
@@ -388,4 +389,7 @@ export interface GlobalsTarget {
   /** An `Immediate`, or the number an earlier `setImmediate` of the shim returned. */
   clearImmediate?: (handle?: unknown) => void
   reportError?: (error: unknown) => void
+  // Methods, not properties, so a realm that types the events it listens for still is one of these.
+  addEventListener?(type: string, listener: Function): void
+  removeEventListener?(type: string, listener: Function): void
 }

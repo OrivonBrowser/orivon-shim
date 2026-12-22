@@ -5,6 +5,7 @@
 // module keeps. The site's own origin is never intercepted: the app's own files are served by the site. A navigation
 // to a scheme, a stylesheet's `url()` and a worker's script are the browser's, which has no such scheme.
 
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { CALLBACK_KINDS, fromCallback, type CallbackDeps, type OldHandler } from './protocol-callbacks.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
@@ -136,5 +137,5 @@ export function createProtocol (deps: ProtocolDeps = unconfigured): ElectronProt
     ...Object.fromEntries([...old('register'), ...old('intercept')])
   }
   // A symbol key: no listing of the object shows it, and the shim's requests read it through the Proxy around the module.
-  return refusingProxy(Object.assign(known, { [TABLE]: table }), (member) => notConsidered(`protocol.${member}`)) as unknown as ElectronProtocol
+  return refusingProxy(Object.assign(known, { [TABLE]: table }), (member) => notConsidered(`protocol.${member}`), REFUSED_MEMBERS.protocol ?? []) as unknown as ElectronProtocol
 }

@@ -2,8 +2,11 @@
 
 **What lives here.** Node's `http` client and server.
 
-- **Client** ([`client.ts`](client.ts), [`agent.ts`](agent.ts), [`https.ts`](https.ts)): every
-  request runs over its own real `net.Socket` (a `TLSSocket` for `https`) and is never pooled.
+- **Client** ([`client.ts`](client.ts) `ClientRequest` and the `request`/`get` factory, [`client-socket.ts`](client-socket.ts)
+  what happens on its socket, [`agent.ts`](agent.ts) and [`https-agent.ts`](https-agent.ts) the pools,
+  [`proxy.ts`](proxy.ts) the `proxyEnv` option, [`options.ts`](options.ts) the argument forms,
+  [`https.ts`](https.ts)): Node's `_http_client`, `_http_agent` and `https.Agent` ported, over a `net.Socket` (a
+  `TLSSocket` for `https`) and llhttp ([`../llhttp/`](../llhttp/)).
 - **Server** ([`server.ts`](server.ts), [`server-connection.ts`](server-connection.ts),
   [`server-response.ts`](server-response.ts), [`outgoing-message.ts`](outgoing-message.ts)):
   `http.createServer` over `net.Server`, hence over `orivon.net.listen`. [`https-server.ts`](https-server.ts)
@@ -19,8 +22,17 @@
 **Why the server exists.** Node apps commonly run a small HTTP server of their own on loopback, to
 serve pages or an API to themselves, and a ported one cannot run without `http.createServer`.
 
+**Connections.** A request asks its agent for a socket (`agent.addRequest`), so an agent that overrides `addRequest`,
+`createSocket` or `createConnection`, a proxy agent among them, decides where it goes. The global agents keep
+connections alive (`keepAlive`, 5 s idle), as Node 24's do. `socket.ref()` and `socket.unref()` do nothing. `https`
+connects with `tls.connect`, so a TLS option it cannot honour fails the request by name; TLS over an existing socket is
+not available, so a proxy tunnel for an `https` request fails and the request is never sent straight out. No session is
+resumed and no `'keylog'` or `'session'` event comes. A `socketPath` reaches a server this app listens on at that path, over `http`
+only. A socket the agent reuses runs each response's events in that request's async context.
+
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
-[`../node-errors.ts`](../node-errors.ts), [`../unimplemented.ts`](../unimplemented.ts),
+[`../node-errors.ts`](../node-errors.ts),
+[`../arg-errors.ts`](../arg-errors.ts), [`../llhttp/`](../llhttp/), [`../polyfills/async-resource.ts`](../polyfills/async-resource.ts), [`../unimplemented.ts`](../unimplemented.ts),
 [`../stream-bytes.ts`](../stream-bytes.ts), [`../uncaught.ts`](../uncaught.ts) and [`../net/`](../net/).
 
 **What it must never import.** `electron`, or [`../../broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker): see the parent
@@ -39,7 +51,8 @@ README's "What it must never import".
 | **Stored only:** `maxHeadersCount`, `maxRequestsPerSocket`, `connectionsCheckingInterval`, `insecureHTTPParser`, `joinDuplicateHeaders`, `highWaterMark` and the other options Node lists | No behaviour hangs on them: no header count or per-connection request cap is applied, and the timeouts below run on their own timers instead of a periodic sweep. |
 | `https.createServer([options][, listener])`, `new https.Server()` | The same server over `orivon.net.listenSecure`: its sockets are `TLSSocket`s, so `req.socket.encrypted` is `true`. The TLS options, and those it refuses by name, are in [`../net/README.md`](../net/README.md). |
 | `http.setMaxIdleHTTPParsers(max)` | Checks `max` as Node does and changes nothing: there is no pool of parsers. |
-| **Not built:** `http._connectionListener`, `Server[Symbol.asyncDispose]` | They refuse by name or are absent. |
+| `http._connectionListener` ([`foreign-server.ts`](foreign-server.ts) for an emitter that is no `http.Server`) | Serves HTTP on any duplex stream for the object it is called on, which is what `mitm` and `httpolyglot` do. A `Server` listens to `'connection'` with it. |
+| **Not built:** `Server[Symbol.asyncDispose]` | Absent. |
 
 ## Design notes
 
@@ -55,16 +68,9 @@ connection ends, and a request cut off part-way goes through `clientError` (400 
 client that sends its request and closes its write side before an asynchronous handler answers
 therefore gets nothing, as it would from Node.
 
-**`close()` waits for requests in flight, where `net.Server.close()` does not.**
-[`../net/server.ts`](../net/server.ts) closes every accepted socket with the listener, because the
-broker closes a server handle's derived sockets. `http.Server` holds that close back until the
-last connection that is answering a request has finished, and closes idle ones at once; the net
-listener stays bound until then, so the port keeps accepting and then closing new connections until
-the last request finishes, where Node would refuse them at the port. `listen()` in that window
-throws `ERR_SERVER_ALREADY_LISTEN` and leaves the pending close alone. Another server's `listen()` on
-that port waits until then, where Node's binds at once, and says so once on the console after three seconds,
-naming the port and the open request ([`../net/README.md`](../net/README.md)). A socket handed over by
-`upgrade` or `connect` counts as connected until it closes.
+**`close()` is `net.Server`'s.** It stops accepting and `'close'` comes once the last connection has
+ended; `http.Server` closes the idle ones at once, and one answering a request is closed after its
+answer ([`../net/README.md`](../net/README.md)).
 
 **The timeouts run on plain timers.** `headersTimeout` and `requestTimeout` answer `408` through
 `clientError`, and `keepAliveTimeout` closes an idle connection, each at the time given, where

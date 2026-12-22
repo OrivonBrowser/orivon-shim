@@ -134,10 +134,10 @@ describe('net/net.ts', () => {
     installFakeOrivon()
     const net = (await import('../net.js')).default as unknown as Record<string, () => unknown>
     const { OrivonShimError } = await import('../../errors.js')
-    expect(() => net._createServerHandle).not.toThrow()
-    expect(() => net._createServerHandle!()).toThrow(OrivonShimError)
+    expect(() => net._setSimultaneousAccepts).not.toThrow()
+    expect(() => net._setSimultaneousAccepts!()).toThrow(OrivonShimError)
     try {
-      net._createServerHandle!()
+      net._setSimultaneousAccepts!()
     } catch (error) {
       expect((error as InstanceType<typeof OrivonShimError>).reason).toBe('unimplemented')
     }
@@ -149,8 +149,8 @@ describe('net/net.ts', () => {
   it('typeof, optional chaining and destructuring over an unbuilt member never throw', async () => {
     installFakeOrivon()
     const net = (await import('../net.js')).default as unknown as Record<string, unknown>
-    expect(typeof net._createServerHandle).toBe('function')
-    expect(() => net._createServerHandle ?? undefined).not.toThrow()
-    expect(() => { const { _createServerHandle } = net as { _createServerHandle?: unknown }; return _createServerHandle }).not.toThrow()
+    expect(typeof net._setSimultaneousAccepts).toBe('function')
+    expect(() => net._setSimultaneousAccepts ?? undefined).not.toThrow()
+    expect(() => { const { _setSimultaneousAccepts } = net as { _setSimultaneousAccepts?: unknown }; return _setSimultaneousAccepts }).not.toThrow()
   })
 })

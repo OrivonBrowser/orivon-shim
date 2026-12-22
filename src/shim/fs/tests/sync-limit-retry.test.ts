@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SYNCHRONOUS } from '../../worker/sync-channel.js'
 import { guardedSync, retriedSync, tryStatSync } from '../sync-orivon.js'
 
@@ -53,9 +53,34 @@ describe('existsSync\'s probe and a rate-limited call', () => {
   })
 })
 
+/** A clock that moves only as it is read, so a spin ends at once. */
+function quickClock (): () => void {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => { now += 50; return now })
+  return () => { clock.mockRestore() }
+}
+
 describe('retriedSync and a thread that may not block', () => {
-  it('lets the refusal through when the pause cannot be made', () => {
-    expect(() => guardedSync(() => { throw Object.assign(new Error('too frequently'), { code: 'limit' }) }, undefined, () => false)).toThrow()
+  it('spins until the budget admits the call, far past a Worker\'s attempts', () => {
+    const restore = quickClock()
+    let refused = 300
+    expect(guardedSync(() => { if (refused-- > 0) throw Object.assign(new Error('this origin is calling too frequently; wait and retry'), { code: 'limit' }); return 'read' }, undefined, () => false)).toBe('read')
+    restore()
+  })
+
+  it('gives up after a minute of spinning', () => {
+    const restore = quickClock()
+    let calls = 0
+    expect(() => guardedSync(() => { calls += 1; throw Object.assign(new Error('this origin is calling too frequently; wait and retry'), { code: 'limit' }) }, undefined, () => false)).toThrow()
+    expect(calls).toBeGreaterThan(500)
+    expect(calls).toBeLessThan(700)
+    restore()
+  })
+
+  it('throws a size or quota refusal at once', () => {
+    let calls = 0
+    expect(() => guardedSync(() => { calls += 1; throw Object.assign(new Error('this write would exceed the declared storage quota'), { code: 'limit' }) }, undefined, () => false)).toThrow()
+    expect(calls).toBe(1)
   })
 
   it('returns the value once a refused call is admitted', () => {

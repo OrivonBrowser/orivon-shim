@@ -4,10 +4,14 @@
 
 import { refuseShim } from '../errors.js'
 import { codedError } from '../node-errors.js'
+import { servedAddress } from '../polyfills/page-file-url.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { createWarnOnce } from '../warn-once.js'
 import { ChildProcess } from './child.js'
-import { type SpawnOptions, applyLifetime, environmentOf, launchChild, normalizeStdio } from './spawn.js'
+import { isNodePath, NODE_PATH } from './node-program.js'
+import { spawnError } from './program.js'
+import { type SpawnOptions, applyLifetime, checkUser, environmentOf, launchChild, missingDirectory } from './spawn.js'
+import { readStdio } from './stdio.js'
 
 const warnOnce = createWarnOnce('orivon child_process.fork')
 
@@ -21,7 +25,9 @@ export interface ForkOptions extends SpawnOptions {
 /** The module's URL on the app's origin, where the app's bundler put it (thread.ts's Worker reuses this for the same reason). */
 export function moduleUrl (modulePath: string | URL, origin: string, api: string, subject: string): string {
   const path = modulePath instanceof URL ? modulePath.pathname : modulePath
-  const url = new URL(path.startsWith('/') ? path : `/${path}`, origin)
+  // A path the program made from its own address (`process.argv[1]`, `__filename`) is loaded from that address.
+  const served = typeof modulePath === 'string' ? servedAddress(path) : undefined
+  const url = new URL(served ?? (path.startsWith('/') ? path : `/${path}`), origin)
   if (url.origin !== new URL(origin).origin) {
     throw refuseShim(api, 'not-applicable', `${subject} must come from the app's own origin`)
   }
@@ -35,7 +41,8 @@ export function fork (modulePath: string | URL, argsOrOptions?: readonly string[
   const args = (Array.isArray(argsOrOptions) ? argsOrOptions as readonly string[] : []).map(String)
   const options: ForkOptions = (Array.isArray(argsOrOptions) || argsOrOptions === undefined || argsOrOptions === null ? maybeOptions : argsOrOptions as ForkOptions) ?? {}
   const execPath = (globalThis as { process?: { execPath?: string } }).process?.execPath
-  if (options.execPath !== undefined && options.execPath !== execPath) {
+  checkUser(options)
+  if (options.execPath !== undefined && options.execPath !== execPath && !isNodePath(options.execPath)) {
     throw refuseShim('child_process.fork options.execPath', 'not-applicable',
       'execPath names a native program to run the module with; a forked module runs in a Web Worker (ADR-0040)')
   }
@@ -43,16 +50,19 @@ export function fork (modulePath: string | URL, argsOrOptions?: readonly string[
     warnOnce('execArgv', 'a forked module runs in a Web Worker, which takes no native runtime flags')
   }
   const stdio = options.stdio ?? (options.silent === true ? ['pipe', 'pipe', 'pipe', 'ipc'] : ['inherit', 'inherit', 'inherit', 'ipc'])
-  const { modes, ipc } = normalizeStdio(stdio, 'child_process.fork')
+  const { modes, redirects, ipc } = readStdio(stdio)
   if (!ipc) throw codedError(Error, 'ERR_CHILD_PROCESS_IPC_REQUIRED', 'Forked processes must have an IPC channel, missing value \'ipc\' in options.stdio')
   const origin = globalThis.location.origin
   const url = moduleUrl(modulePath, origin, 'child_process.fork', 'a forked module')
   const path = new URL(url).pathname
   const serialization = options.serialization ?? 'json'
-  const child = new ChildProcess({ spawnfile: 'node', spawnargs: ['node', ...(options.execArgv ?? []), path, ...args], stdio: modes, ipc: true, serialization })
+  const node = execPath === undefined || execPath === '' ? NODE_PATH : execPath
+  const child = new ChildProcess({ spawnfile: node, spawnargs: [node, ...(options.execArgv ?? []), path, ...args], stdio: modes, redirects, ipc: true, serialization })
   applyLifetime(child, options)
   const env = environmentOf(options.env)
-  const forkStart = { type: 'fork' as const, url, argv: ['node', path, ...args], env, cwd: options.cwd ?? VIRTUAL_ROOT, serialization }
-  void launchChild(child, `child_process fork ${path}`, forkStart, () => forkStart)
+  const forkStart = { type: 'fork' as const, url, argv: [node, path, ...args], env, cwd: options.cwd ?? VIRTUAL_ROOT, serialization, pid: child.pid as number, ppid: globalThis.process.pid }
+  const launch = (): void => { void launchChild(child, `child_process fork ${path}`, forkStart, () => forkStart) }
+  if (options.cwd === undefined) launch()
+  else void missingDirectory(options.cwd).then((missing) => { if (missing) child.fail(spawnError('ENOENT', node, args)); else launch() })
   return child
 }

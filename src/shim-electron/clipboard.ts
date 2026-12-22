@@ -3,6 +3,7 @@
 // image, RTF and buffer calls. Both sets of names exist either way. What is written reaches the system clipboard
 // through `clipboard-system.ts`; what is read is `clipboard-mirror.ts`'s. See README.md's Design notes.
 
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { Buffer } from 'buffer'
 
 import { BOOKMARK, ClipboardItem, type ClipboardValue } from './clipboard-item.js'
@@ -170,5 +171,5 @@ export function createClipboard (deps: ClipboardDeps): ElectronClipboard {
   if (deps.electron < ASYNC_FROM) takeType(known, other)
   const selection = refusingProxy(other, (member) => notConsidered(`clipboard.selection.${member}`))
   Object.defineProperty(known, 'selection', { value: selection, enumerable: true })
-  return refusingProxy(known, (member) => notConsidered(`clipboard.${member}`))
+  return refusingProxy(known, (member) => notConsidered(`clipboard.${member}`), REFUSED_MEMBERS.clipboard ?? [])
 }

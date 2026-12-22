@@ -2,7 +2,7 @@
 // is not, that import, or where the text's shape decides whether an edit still parses the same. The cases follow those
 // of Vite's `ssrTransform`, which rewrites a module for the same reason.
 
-import { describe, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { importSides } from '../../tests/support/import-sides.js'
 import { transformModule } from '../module-esm-transform.js'
 
@@ -85,5 +85,16 @@ describe('a rewritten module', () => {
       // The prologue and the closing brace are the two the generator adds: the first shares line one, the last has its own.
       if (lines(transformModule(text).code) !== lines(text) + 1) throw new Error(`${name} moved a line`)
     }
+  })
+})
+
+describe('an anonymous default function behind a comment that holds a parenthesis', () => {
+  it.each([
+    'export default function /* ( */ (a) { return a }',
+    'export default async function // (\n (a) { return a }',
+    'export default function * /* ( */ (a) { yield a }'
+  ])('%s', (source) => {
+    const { code } = transformModule(source)
+    expect(() => new Function(`return ${code}`)).not.toThrow()
   })
 })

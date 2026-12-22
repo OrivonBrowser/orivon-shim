@@ -3,12 +3,11 @@
 // util.promisify, as Node's own carry. As in Node, a command that cannot run
 // is no throw at the call: only an argument Node itself refuses throws there,
 // and every other failure reaches the callback, then the child's 'error'
-// event. A command that needs a shell (an app has none) is such a failure.
+// event. `exec`'s line is run by the shell (../shell/).
 
 import { Buffer } from 'buffer'
 import { codedError } from '../node-errors.js'
 import { ChildProcess } from './child.js'
-import { splitCommand } from './command-line.js'
 import { type SpawnOptions, spawn, validateCommand } from './spawn.js'
 
 export interface ExecOptions extends SpawnOptions {
@@ -103,27 +102,9 @@ export function exec (command: string, ...rest: unknown[]): ChildProcess {
   const callback = typeof rest[rest.length - 1] === 'function' ? rest.pop() as ExecCallback : undefined
   const options = (rest[0] ?? {}) as ExecOptions
   validateCommand(command)
-  let words: string[]
-  try {
-    words = splitCommand(command)
-  } catch (refusal) {
-    return refusedChild(command, options, callback, refusal as Error)
-  }
-  const [file, ...args] = words
-  if (file === undefined) throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'file' cannot be empty. Received '${command}'`)
-  const child = spawn(file, args, { ...options, shell: false, stdio: 'pipe' })
+  // As Node's: the line goes to a shell, whichever `options.shell` names.
+  const child = spawn(command, [], { ...options, shell: typeof options.shell === 'string' ? options.shell : true, stdio: 'pipe' })
   collect(child, options, command, callback)
-  return child
-}
-
-/**
- * The child of a command `exec` cannot run, as Node's is when its shell cannot start: the shell's file and
- * arguments, `refusal` handed to the callback with the command as `cmd`, then the 'error' event, then 'close'.
- */
-function refusedChild (command: string, options: ExecOptions, callback: ExecCallback | undefined, refusal: Error): ChildProcess {
-  const child = new ChildProcess({ spawnfile: '/bin/sh', spawnargs: ['/bin/sh', '-c', command], stdio: ['pipe', 'pipe', 'pipe'], ipc: false, serialization: 'json' })
-  collect(child, options, command, callback)
-  child.fail(Object.assign(refusal, { cmd: command }))
   return child
 }
 

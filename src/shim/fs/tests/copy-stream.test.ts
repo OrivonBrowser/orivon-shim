@@ -75,7 +75,8 @@ describe('fs.promises.copyFile moves the bytes through handles', () => {
       write: async (call) => { writes.push([call.position, call.data.length]); return await handle.write(call) }
     }))
     await promises.copyFile('big.bin', 'copy.bin')
-    for (const spy of whole) expect(spy).not.toHaveBeenCalled()
+    // The shim's own mark that the site holds a large file (sync-agent.ts) is an empty write of its own.
+    for (const spy of whole) expect(spy.mock.calls.filter(([path]) => !String(path).startsWith('.orivon-shim-'))).toEqual([])
     expect(sameBytes(await promises.readFile('copy.bin'), bytes)).toBe(true)
     expect(reads).toEqual([[0, CHUNK], [CHUNK, CHUNK], [CHUNK * 2, 4097]])
     expect(writes).toEqual(reads)

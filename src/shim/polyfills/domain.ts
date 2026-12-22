@@ -15,13 +15,15 @@
 //
 // What carries a domain, and what does not. Implicit binding is an `async_hooks` hook (`init` marks a resource made while a
 // domain is active, `before` and `after` enter and leave it), so it follows what that module reports: an `AsyncResource`, a
-// timer, an immediate, a tick and a microtask. A native promise's continuation, an `await` and any I/O callback never carry
-// one (the engine does not tell a hook of them). A throw from a timer callback never reaches the domain either: the page
-// reports it to its own error handling and not through `process._fatalException`, which is where the domain takes errors
-// from, as it does for one from a tick, an immediate and an event handler. What Node's `_errorHandler` ends, the domains a
-// throw left entered, the page's `error` event ends. `useDomainTrampoline` and the DEP0097 warning of
-// `MakeCallback` belong to native code, which a page has none of.
+// timer, an immediate, a tick, a microtask, a `then` and an `await` of code the build read. A throw from a timer, which
+// the page would report to its own error handling, is handed to `process._fatalException`, which is where the domain takes
+// errors from, as it does for one from a tick, an immediate and an event handler; a rejection nobody
+// handled goes there inside the domain it was made in. An I/O callback carries one only where the shim's handle keeps the
+// context it was made in. What Node's `_errorHandler` ends, the domains a throw left entered, the page's `error` event
+// ends. `useDomainTrampoline` and the DEP0097 warning of `MakeCallback` belong to native code, which a page has none of.
 
+import { carrier } from '../async-context/carrier.js'
+import { takeThrows, untracked } from './async-hooks-registry.js'
 import { EventEmitter } from 'events'
 import { createHook } from 'async_hooks'
 import { registerBuiltin } from './cjs-builtins.js'
@@ -83,6 +85,7 @@ interface DomainProcess {
   listeners: (event: string) => Array<(...args: never[]) => void>
   setUncaughtExceptionCaptureCallback: (callback: ((error: Er) => unknown) | null) => void
   hasUncaughtExceptionCaptureCallback: () => boolean
+  _fatalException?: (error: Er) => boolean
 }
 
 const kWeak = Symbol('kWeak')
@@ -249,7 +252,8 @@ function install (): void {
         if (domain !== undefined && current.loop) {
           left = { stack: entered }
           updateExceptionCapture()
-          void Promise.resolve().then(forgetLeft)
+          // Untracked: a patched `then` would report a resource, and that hook event would forget at once.
+          untracked(() => { void Promise.resolve().then(forgetLeft) })
         }
       }
     },
@@ -257,6 +261,27 @@ function install (): void {
       pairing.delete(asyncId) // cleaning up
     }
   }).enable()
+
+  // A rejection is heard by the page in a later task, outside every domain: the one it was made in is remembered by
+  // reason, and entered again around the delivery.
+  const failedIn = new WeakMap<object, Domain>()
+  carrier.failures = {
+    note (reason) {
+      const current = proc.domain
+      if (current !== null && current !== undefined) failedIn.set(reason, current)
+    },
+    around (reason, deliver) {
+      const domain = typeof reason === 'object' && reason !== null ? failedIn.get(reason) : undefined
+      domain?.enter()
+      try {
+        deliver()
+      } finally {
+        domain?.exit()
+      }
+    }
+  }
+  // A timer's throw, which the page would report past `process._fatalException`.
+  takeThrows((error) => (left !== null || stack.length > 0) && proc._fatalException?.(error) === true)
 
   // Get the stack trace at the point where the first `Domain` was made.
   domainRequireStack = new Error('require(`domain`) at this point').stack ?? ''

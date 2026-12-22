@@ -13,13 +13,14 @@
 
 | Folder | Holds |
 |---|---|
-| (top level) | `globals.ts`, `virtual-root.ts`, `module-map.ts` (the alias table), `node-errors.ts`, `errors.ts`, `uncaught.ts`, `unimplemented.ts`, `orivon-global.ts`, `bind-scope.ts`, `port-releases.ts`, `stream-bytes.ts`, `encoding.ts`, `warn-once.ts`, `untransferable.ts` (what `markAsUntransferable` marks, and the `DataCloneError` a transfer list naming it gets), `support.json` (the table of what works, member by member, served as `@orivon/shim/support.json`; `support-table.ts` is its type) |
+| (top level) | `globals.ts`, `virtual-root.ts`, `module-map.ts` (the alias table), `node-errors.ts`, `errors.ts`, `uncaught.ts`, `unimplemented.ts`, `orivon-global.ts`, `bind-scope.ts`, `port-releases.ts`, `stream-bytes.ts`, `encoding.ts`, `warn-once.ts`, `untransferable.ts` (what `markAsUntransferable` marks, and the `DataCloneError` a transfer list naming it gets), `transferable-signal.ts` (the signals `util.transferableAbortSignal` marks), `support.json` (the table of what works, member by member, served as `@orivon/shim/support.json`; `support-table.ts` is its type) |
+| [`node-globals/`](node-globals/) | What Node has on `globalThis` and a page lacks, loaded by a bundle that names it |
 | [`fs/`](fs/) | Node's `fs` over `orivon.fs` |
 | [`net/`](net/) | `net`, `tls`, `dgram` and `dns` over `orivon.net` |
 | [`http/`](http/) | `http` and `https`: the client, and `http.createServer` and `https.createServer`, over `net/`'s real socket and listeners |
 | [`polyfills/`](polyfills/) | The core polyfills |
 | [`bundler/`](bundler/) | The esbuild plugin a port bundles with: build tooling, not shim code |
-| [`wasi/`](wasi/) | A WASI preview1 host over `orivon.fs`, and Node's `wasi` module over it |
+| [`wasi/`](wasi/) | A WASI preview1 host over `orivon.fs`, and Node's `wasi` module over it; `support.json` there is the table of what works for a WASI or WASIX program, served as `@orivon/shim/wasi/support.json` |
 | [`wasi-p2/`](wasi-p2/) | A WASI 0.2 host over `orivon.fs` and `orivon.net`, for a component `spawn` runs from jco's output |
 | [`worker/`](worker/) | What a child needs to run in a Web Worker, its `orivon.*` calls carried to the page |
 | [`child-process/`](child-process/) | Node's `child_process` over those Workers |
@@ -115,15 +116,24 @@ with `ORIVON_WRITE_PROCESS_IDENTITY=1`) and handed to `installGlobals` through `
 and `chrome` are never in `versions`. `getuid` and the ten other user and group functions answer the user `os.userInfo()` gives
 (1000, not root, a test holds the two together): the own id changes nothing, any other id is `EPERM`. `process.report` builds
 Node's document from what the page knows and `writeReport` writes it through the registered slot
-`Symbol.for('orivon.process.fs')`, which `fs/` fills when it loads; `process.sourceMapsEnabled` is the registered slot
-`Symbol.for('orivon.process.sourceMaps')`. `globals.ts` may import neither module, so a member that needs one reads its slot.
+`Symbol.for('orivon.process.fs')`, which `fs/` fills when it loads; `process.sourceMapsEnabled` and `process.setSourceMapsEnabled` read and write the registered slot
+`Symbol.for('orivon.process.sourceMaps')`, the one flag `module.getSourceMapsSupport` and `module.setSourceMapsSupport` keep
+([`polyfills/module-source-maps.ts`](polyfills/module-source-maps.ts)): a change through one is seen through the other, and
+the slot holds the frozen object with no prototype Node's `getSourceMapsSupport` answers. `globals.ts` may import neither
+module, so a member that needs one reads its slot.
 
 **Refusing an unbuilt member by name (A135, A169).** `net/net.ts`, `net/dns.ts`, `fs/fs.ts` and
 `http/http.ts`/`https.ts` wrap their default export with `refusingProxy`; every other module does
 it through [`polyfills/module-proxy.ts`](polyfills/module-proxy.ts)'s `nodeModule`. An unbuilt
 member throws a named `OrivonShimError` when **called**, never when read, so feature detection
 (`typeof`, `?.`, destructuring) cannot crash. The cost: `typeof` says `'function'`, which is true
-of real Node for almost all of this surface. A member Node exposes as **data** (`fs.constants`,
+of real Node for almost all of this surface.
+
+**Only a name Node has is stood in for.** Each proxy is given the names its module lacks, from
+`refused-names.generated.ts`; every other name is `undefined`, is not `in` and is not a key, as on
+Node's module, so a library that asks `fs._stat` or `crypto.getFips2` is not handed a function.
+`tests/refused-names.test.ts` generates the list and holds each module's Node exports to the shim's
+own plus the listed ones. A module given a proxy is added to that test's `NODE_PROXIED`. A member Node exposes as **data** (`fs.constants`,
 `dns.promises`) must be listed in `refusingProxy`'s `known` with a real value; a throwing stand-in
 would lie about its type.
 
@@ -162,10 +172,16 @@ lifecycle suites run under the page's stream and under Node's.
 promises, where a throw would only reject the promise: the page would print an unhandled rejection that neither
 `process.on('uncaughtException')` nor the page's window 'error' handler hears. So every promise callback that runs the
 app's code (an emit, an 'error' with no listener among them, a push, a callback the app passed, the callback of an `fs`
-call) runs it through `fromEventLoop`, which keeps its order and throws what it threw again from `process.nextTick`;
-`globals.ts` reports that to an 'uncaughtException' listener, or else to the page's own error handling. A microtask the
-shim queues to run the app's code later goes through `queueFromEventLoop`: the page reports a bare microtask's throw to
-the window's 'error' event alone. What the app's `checkServerIdentity` throws is the same (`net/README.md`).
+call) runs it through `fromEventLoop`, which takes the ticks it queues before the reactions it chains, as Node does, and
+throws what it threw again from `process.nextTick`;
+`globals.ts` reports that to an 'uncaughtException' listener, or else to the page's own error handling. A callback the
+shim runs later goes through `queueFromEventLoop`, on a tick, as Node does. What the app's `checkServerIdentity` throws is the same (`net/README.md`).
+
+**The tick queue** (`globals.ts`) is not the microtask queue. A tick runs after the promise reactions already chained,
+so an event an async function sends on the next tick reaches the listener its caller attaches after `await`. The queue
+waits a fixed 64 microtasks, since a page cannot ask whether its microtask queue is empty; timers, `setImmediate` and
+`fromEventLoop` take an event's ticks first. Shim code that runs the app's callbacks later, where Node uses
+`process.nextTick`, uses it too and never `queueMicrotask`.
 
 **`node-errors.ts` synthesises errnos in Linux numbering** (`d-0078`). Node's differ on macOS and
 Windows, but code branches on `err.code`, and the renderer has no platform table to read.

@@ -6,6 +6,7 @@ import { createBeep, type BeepRealm } from './beep.js'
 import { refuse } from './errors.js'
 import { createOpenPath, type OpenPathDeps, type OpenPathFs } from './open-path.js'
 import { resolvePickedPath } from './picked-paths.js'
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { createTrash, type TrashFs } from './trash.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
@@ -82,5 +83,5 @@ export function createShell (deps: ShellDeps): ElectronShell {
       await trashItem(deps, trash, path)
     }
   }
-  return refusingProxy(known, (prop) => notConsidered(`shell.${prop}`))
+  return refusingProxy(known, (prop) => notConsidered(`shell.${prop}`), REFUSED_MEMBERS.shell ?? [])
 }

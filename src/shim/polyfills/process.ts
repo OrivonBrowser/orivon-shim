@@ -25,7 +25,7 @@ export const unref = forward('unref')
 // Node's build, its user and its diagnostic report.
 // `domain`, `_preload_modules` and `moduleLoadList` are Node's own members, which its type for the process leaves out.
 const described = proc as typeof proc & { domain: null, _preload_modules: string[], moduleLoadList: string[] }
-export const { release, versions, argv0, domain, _preload_modules, config, features, moduleLoadList, allowedNodeEnvironmentFlags, finalization, report } = described
+export const { execPath, release, versions, argv0, domain, _preload_modules, config, features, moduleLoadList, allowedNodeEnvironmentFlags, finalization, report } = described
 export const setSourceMapsEnabled = forward('setSourceMapsEnabled')
 export const getuid = forward('getuid')
 export const geteuid = forward('geteuid')

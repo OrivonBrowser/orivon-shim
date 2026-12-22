@@ -33,10 +33,10 @@ import { basename, dirname, isAbsolute, join, resolve } from 'path/posix'
 import { GLOBSTAR, Minimatch, type MinimatchOptions, type ParseReturnFiltered } from 'minimatch'
 import { invalidArgType, invalidOption } from '../arg-errors.js'
 import { fromEventLoop } from '../uncaught.js'
-import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { doReaddir, doStat } from './core.js'
 import { doLstatSync, doReaddirSync } from './core-sync.js'
 import { pathText } from './errors.js'
+import { workingDirectory } from './paths.js'
 import { direntOf as direntFrom, type NodeDirent, type NodeStats } from './stats.js'
 
 export interface GlobOptions {
@@ -71,7 +71,7 @@ function createMatcher (pattern: string): Minimatch {
 /** `path.resolve(root, path)` against the app's root, never the page's: a relative `root` or `path` starts where every fs path does. */
 function resolveIn (root: unknown, path: string): string {
   if (typeof root !== 'string') throw invalidArgType('paths[0]', 'of type string', root)
-  return resolve(VIRTUAL_ROOT, root, path)
+  return resolve(workingDirectory(), root, path)
 }
 
 /** The entry Node's `DirentFromStats` makes of an `lstat`. */
@@ -277,8 +277,9 @@ class Glob {
     if (ask.ask === 'readdir') {
       try {
         return doReaddirSync(ask.path, { withFileTypes: true })
-      } catch (error) {
-        return unlistable(ask.path, error)
+      } catch {
+        // Node's walk reads a folder it may not open as an empty one.
+        return []
       }
     }
     return undefined
@@ -295,8 +296,8 @@ class Glob {
     if (ask.ask === 'readdir') {
       try {
         return await doReaddir(ask.path, { withFileTypes: true })
-      } catch (error) {
-        return unlistable(ask.path, error)
+      } catch {
+        return []
       }
     }
     return undefined
@@ -520,16 +521,6 @@ class Glob {
       }
     }
   }
-}
-
-/**
- * What a folder the walk could not list gives: nothing, as Node's walk reads a folder it may not open. The app's root is the
- * one folder this shim cannot list at all (orivon.fs refuses it), and an empty answer there would read as a folder with no
- * match, so that failure is thrown, as `readdir` throws it.
- */
-function unlistable (path: string, error: unknown): readonly Entry[] {
-  if (resolve(VIRTUAL_ROOT, path) === VIRTUAL_ROOT) throw error
-  return []
 }
 
 export function globSync (pattern: string | readonly string[], options: GlobOptions & { withFileTypes: true }): NodeDirent[]

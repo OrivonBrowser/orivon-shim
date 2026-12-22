@@ -16,8 +16,8 @@ import { curve448PublicKey, curve448Seed, decapsulatePq, encapsulatePq, isMlKem,
 import type { PqKey } from './crypto-pq-encoding.js'
 import { randomBytes, randomScalar } from './crypto-keygen.js'
 import { validateFunction } from './crypto-keygen-args.js'
-import { type KeyObject, createPrivateKey, createPublicKey, isBinary, isCryptoKey, isKeyObject, bytesOf, wrongType } from './crypto-key-object.js'
-import { cryptoKeyRefusal, materialOf } from './crypto-sign-oneshot.js'
+import { KeyObject, createPrivateKey, createPublicKey, isBinary, isCryptoKey, isKeyObject, bytesOf, wrongType } from './crypto-key-object.js'
+import { materialOf } from './crypto-sign-oneshot.js'
 import { type Digest, digestNamed } from './crypto-sign-digest.js'
 import { operationFailed, runJob } from './crypto-sign-failure.js'
 import { privateOperation, publicKeyFault } from './crypto-rsa-signature.js'
@@ -194,13 +194,13 @@ function keyArgument (key: unknown, need: 'public' | 'private', api: string): ()
   const readFrom = (source: unknown) => (): AsymmetricKey => materialOf(make(source), need)
   const held = (object: KeyObject) => { const material = materialOf(object, need); return () => material }
   if (isKeyObject(key)) return held(key)
-  if (isCryptoKey(key)) throw cryptoKeyRefusal(api)
+  if (isCryptoKey(key)) return held(KeyObject.from(key))
   if (typeof key === 'string' || isBinary(key)) return readFrom(key)
   if (typeof key !== 'object') throw wrongType('key', KEY_TYPES, key)
   if (key === null) throw new TypeError("Cannot destructure property 'key' of 'key' as it is null.")
   const { key: data, format } = key as { key?: unknown, format?: unknown }
   if (isKeyObject(data)) return held(data)
-  if (isCryptoKey(data)) throw cryptoKeyRefusal(api)
+  if (isCryptoKey(data)) return held(KeyObject.from(data))
   if (format !== 'jwk' && typeof data !== 'string' && !isBinary(data)) throw wrongType('key.key', KEY_TYPES, data)
   return readFrom(key)
 }

@@ -13,7 +13,9 @@
 // the calls the shim makes on the originals it holds itself (globals.ts); `require('timers')` and `require('process')`
 // read the globals at call time, so they are.
 
-import { currentFrame, emitDestroy, emitInit, isTracked, newAsyncId, runInScope, untracked, watchHooks } from './async-hooks-registry.js'
+import { replacements } from '../async-context/replacements.js'
+import { carrier } from '../async-context/carrier.js'
+import { currentFrame, emitDestroy, emitInit, isTracked, newAsyncId, runInScope, takeThrown, untracked, watchHooks } from './async-hooks-registry.js'
 import { AsyncResource } from './async-resource.js'
 
 type Fn = (this: unknown, ...args: unknown[]) => unknown
@@ -62,6 +64,9 @@ function scheduler (original: Fn, install: Install, type: 'Timeout' | 'Immediate
     const run = function (this: unknown, ...args: unknown[]): unknown {
       try {
         return runInScope(stores, asyncId, triggerId, resource, () => Reflect.apply(callback, this, args))
+      } catch (error) {
+        if (!takeThrown(error)) throw error
+        return undefined
       } finally {
         if (!repeats) end(handle, record)
       }
@@ -97,8 +102,7 @@ function nextTickWrapper (original: Fn, install: Install): Fn {
         emitDestroy(asyncId)
       }
     }
-    // The shim's own nextTick queues a microtask through the global: that one is the same tick, not a second resource.
-    const result = untracked(() => Reflect.apply(original, this, [run]))
+    const result = Reflect.apply(original, this, [run])
     emitInit(asyncId, 'TickObject', triggerId, tick)
     return result
   }
@@ -165,10 +169,14 @@ function putOn (): void {
   place(globals, 'clearImmediate', canceller, now)
   place(globals, 'queueMicrotask', microtaskWrapper, now)
   place(globals.process as Holder | undefined, 'nextTick', nextTickWrapper, now)
+  carrier.activate(replacements)
 }
 
 function takeOff (): void {
-  if (install !== undefined) install.on = false
+  if (install !== undefined) {
+    install.on = false
+    carrier.deactivate()
+  }
   install = undefined
   for (const { target, name, original, wrapper } of placed) if (target[name] === wrapper) target[name] = original
   placed = []
