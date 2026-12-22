@@ -28,7 +28,7 @@ has none), `electron`, or Orivon's [`src/broker/`](https://github.com/OrivonBrow
 ## Design notes
 
 **The root and every listener are made the first time a test is declared.** The shared runtime evaluates every module of a
-build as the app starts, so evaluating `node:test` only defines functions. `harness.ts`'s `bootstrap` makes the root, the
+build as the app starts, so evaluating `node:test` only defines functions, the `mock` tracker (empty until a mock is made) and the `snapshot` object, which `import { mock, snapshot }` takes by name. `harness.ts`'s `bootstrap` makes the root, the
 reporters and the `process` listeners on the first call of `test()`, `describe()`, `it()` or a hook, as Node's `getGlobalRoot` does.
 `createHarness(options)` builds the same machinery around a root of its own, which is how the unit tests run a suite without
 touching the module's singleton or `process`.
