@@ -622,11 +622,14 @@ class TlsServer extends NetServer {
     const options = typeof optionsOrListener === 'function' ? {} : optionsOrListener ?? {}
     const listener = typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener
     const secure = secureListener(options)
-    const serverOptions: ServerOptions = { ...acceptedSocketOptions(options), [kSecureAccept]: secure.accept }
+    // As Node's, the handshake is the server's own 'connection' listener, the first: a socket the app emits there
+    // itself (one it took from a net.Server, or any duplex) is served as an accepted one is, so nothing announces.
+    const serverOptions: ServerOptions = { ...acceptedSocketOptions(options), [kSecureAccept]: { accept: secure.accept.accept, announce: () => {} } }
     // `tls.Server` is a `net.Server` in Node, so it takes the list and checks it, though `tls.connect` takes none.
     if (options.blockList) serverOptions.blockList = options.blockList
     super(secure.listen, serverOptions)
     this.secure = secure.state
+    this.on('connection', (socket: Socket) => { secure.accept.announce(this, socket) })
     if (typeof listener === 'function') this.on('secureConnection', listener)
   }
 

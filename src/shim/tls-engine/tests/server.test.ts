@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as nodeTls from 'node:tls'
 import type * as nodeNet from 'node:net'
 import { constants } from 'node:crypto'
+import { createServer as createNetServer } from 'node:net'
 import { listenViaRealSocket } from '../../tests/support/real-tcp-listen.js'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import * as certs from './fixtures/certs.js'
@@ -275,5 +276,19 @@ describe('what a server does with what its app answers wrongly', () => {
       return await seen
     })
     expect([node, ours]).toEqual([true, true])
+  })
+})
+
+describe('a socket the app hands the server itself', () => {
+  it('is served as an accepted one is', async () => {
+    const [node, ours] = await both(async (tls) => {
+      const server = tls.createServer(PAIR, echo)
+      const plain = createNetServer((socket) => { server.emit('connection', socket) })
+      await new Promise<void>((resolve) => { plain.listen(0, '127.0.0.1', resolve) })
+      closers.push(() => { plain.close() })
+      return without(await client((plain.address() as nodeNet.AddressInfo).port))
+    })
+    expect(ours).toEqual(node)
+    expect(ours.data).toBe('echo:hi')
   })
 })
