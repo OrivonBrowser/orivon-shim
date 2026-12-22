@@ -24,6 +24,10 @@ const CASES: Record<string, string> = {
   'a write of text with characters beyond the first plane': "process.stdout.write('\\ud83d\\ude00 smile\\n')",
   'a write with a callback, called after the call returns': "process.stdout.write('cb\\n', () => log('callback')); log('after write')",
   'a write with an encoding and a callback': "process.stdout.write('cb\\n', 'utf8', () => log('callback'))",
+  'what the callback of a write is called with': "process.stdout.write('cb\\n', (...args) => log('callback', args)); process.stdout.write('cb\\n', 'utf8', (...args) => log('callback with an encoding', args)); process.stdout.write('', (...args) => log('callback for an empty chunk', args))",
+  'what the callback of a write on stderr is called with': "process.stderr.write('cb\\n', (...args) => log('callback', args)); process.stderr.write('cb\\n', 'utf8', (...args) => log('callback with an encoding', args))",
+  'what the callback of end is called with': "process.stdout.end('bye\\n', (...args) => log('end callback', args))",
+  'what the callbacks of corked writes are called with': "process.stdout.cork(); process.stdout.write('a\\n', (...args) => log('first', args)); process.stdout.write('b\\n', (...args) => log('second', args)); process.stdout.uncork()",
   'a write of an empty string': "log(process.stdout.write('')); process.stdout.write('\\n')",
   'writableLength after writes': "process.stdout.write('a\\n'); process.stdout.write('b\\n'); log(process.stdout.writableLength)",
   'cork holds the writes and uncork lets them out': "process.stdout.cork(); process.stdout.write('a\\n'); process.stdout.write('b\\n'); log('corked', process.stdout._writableState.corked, process.stdout.writableLength); process.stdout.uncork(); log('uncorked', process.stdout._writableState.corked, process.stdout.writableLength)",
@@ -78,6 +82,39 @@ describe('the stdio streams of the page', () => {
     } finally {
       log.mockRestore()
       error.mockRestore()
+    }
+  })
+
+  it('call the callback of a write with null, as Node does, on stdout and on stderr, with and without an encoding', async () => {
+    const { process } = pageProcess(false)
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const calls: unknown[][] = []
+      for (const [name, out] of [['stdout', process.stdout], ['stderr', process.stderr]] as const) {
+        out.write('a\n', (...args: unknown[]) => calls.push([name, 'plain', ...args]))
+        out.write('b\n', 'utf8', (...args: unknown[]) => calls.push([name, 'encoded', ...args]))
+        out.write(new Uint16Array([0x0a0a]), (...args: unknown[]) => calls.push([name, 'a view', ...args]))
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      expect(calls.sort()).toEqual([
+        ['stderr', 'a view', null], ['stderr', 'encoded', null], ['stderr', 'plain', null],
+        ['stdout', 'a view', null], ['stdout', 'encoded', null], ['stdout', 'plain', null]
+      ])
+    } finally {
+      log.mockRestore()
+      error.mockRestore()
+    }
+  })
+
+  it('refuse a chunk that is no text and no bytes as Node does, on stdout and on stderr', () => {
+    const { process } = pageProcess(false)
+    for (const out of [process.stdout, process.stderr]) {
+      let thrown: unknown
+      try { out.write(5 as never) } catch (error) { thrown = error }
+      expect(thrown).toBeInstanceOf(TypeError)
+      expect((thrown as { code: string }).code).toBe('ERR_INVALID_ARG_TYPE')
+      expect((thrown as Error).message).toBe('The "chunk" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received type number (5)')
     }
   })
 

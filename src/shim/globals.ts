@@ -2088,6 +2088,17 @@ export function installGlobals (
     _tickCallback
   }
 
+  // Node's `setTimeout` and `setImmediate` carry the form `util.promisify` hands back under its registry symbol: an enumerable
+  // getter that answers the `timers/promises` function of the same name. That module registers its functions under this slot as
+  // it loads (and `util` loads it), so a realm that has neither answers `undefined` and `promisify` wraps as for any function.
+  const TIMERS_PROMISES_SLOT = Symbol.for('orivon.timers.promises')
+  function promisedTimer (name: 'setTimeout' | 'setImmediate'): unknown {
+    const promises = ((target as unknown as Record<symbol, unknown>)[TIMERS_PROMISES_SLOT] ?? (ambient as unknown as Record<symbol, unknown>)[TIMERS_PROMISES_SLOT]) as Record<string, unknown> | undefined
+    return promises?.[name]
+  }
+  Object.defineProperty(shimSetTimeout, Symbol.for('nodejs.util.promisify.custom'), { get: () => promisedTimer('setTimeout'), enumerable: true, configurable: false })
+  Object.defineProperty(shimSetImmediate, Symbol.for('nodejs.util.promisify.custom'), { get: () => promisedTimer('setImmediate'), enumerable: true, configurable: false })
+
   // Plain assignments, never a locked defineProperty: ADR-0021, an app may
   // shadow or replace any of these (README.md's Design notes).
   target.process = process
