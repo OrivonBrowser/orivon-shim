@@ -803,7 +803,9 @@ Covers:
   src/shim/shell/engine.generated.mjs
   src/shim/shell/LICENSES.engine.txt
 
-Source: src/shim/shell/LICENSES.engine.txt, the licence text of each package the engine is built from. just-bash is under the Apache License
+Source: src/shim/shell/LICENSES.engine.txt, the licence text of each package the engine is built from.
+
+just-bash is under the Apache License
 Version 2.0, whose full text that file holds.
 
 Copyright 2025 Vercel Inc.
