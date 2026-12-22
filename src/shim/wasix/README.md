@@ -86,7 +86,8 @@ other way) or a `node:` module outside `tests/`.
   as under Wasmer; a wait that also watches a file answers INTR. The site sends a signal with `child.kill`. A thread
   takes a signal at its next call; where a signal whose default action ends a program is still untaken after 3 seconds
   (provisional, `kernel/limits.ts`: what real programs compute without a call would settle it), the program is ended by
-  it, handler or not.
+  it, handler or not. A signal from the program's
+  own interval timer does not end it this way.
 - **The terminal** a site asks for (`spawn(..., { terminal })`) edits lines and echoes as a Unix one does
   (`kernel/terminal.ts`).
 - **Run it in plain Node**: `node scripts/wasix-run.mjs program.wasm` (`ORIVON_WASIX_TRACE=1` prints each call).
