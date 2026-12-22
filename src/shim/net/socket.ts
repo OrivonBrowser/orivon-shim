@@ -93,7 +93,9 @@ export class Socket extends Duplex {
   private pendingKeepAlive: { enable: boolean, initialDelay: number } | undefined
 
   constructor (options: SocketOptions & { fd?: unknown } = {}) {
-    super({ allowHalfOpen: options.allowHalfOpen ?? false, autoDestroy: true, emitClose: true })
+    // `writable: false` and `readable: false` are stream.Duplex's own: a side ended from the start.
+    const { writable, readable } = options as { writable?: boolean, readable?: boolean }
+    super({ allowHalfOpen: options.allowHalfOpen ?? false, autoDestroy: true, emitClose: true, ...(writable === false ? { writable } : {}), ...(readable === false ? { readable } : {}) })
     if (options.fd !== undefined) {
       throw refuseShim('net.Socket({ fd })', 'not-applicable',
         'wrapping an existing file descriptor is not available: a renderer holds no OS descriptors, only orivon.net handles.')

@@ -126,9 +126,11 @@ export class IncomingMessage extends Readable {
     if (!this.complete || state._readableState?.endEmitted !== true) {
       this.aborted = true
       this.emit('aborted')
-      if (this.socket !== null && !this.socket.destroyed) this.socket.destroy()
+      // With the error, as Node's: the socket reports it, and so the request.
+      if (this.socket !== null && !this.socket.destroyed) this.socket.destroy(error ?? undefined)
     }
-    callback(this.listenerCount('error') > 0 ? error : null)
+    // A tick later, as Node's, which waits for its socket first: `closed` is still false right after destroy().
+    queueMicrotask(() => { callback(this.listenerCount('error') > 0 ? error : null) })
   }
 }
 

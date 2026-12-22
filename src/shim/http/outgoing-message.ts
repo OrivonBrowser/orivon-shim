@@ -23,10 +23,25 @@ import { kHighWaterMark, kUniqueHeaders } from './outgoing-options.js'
 export type OutgoingSocket = Duplex & { cork?: () => void, uncork?: () => void, setTimeout?: (msecs: number, callback?: () => void) => unknown }
 type WriteCallback = (error?: Error | null) => void
 
+/** A write made before there is a socket, as Node holds it in `outputData`: the head is a latin1 string, which a proxy agent rewrites. */
+export interface QueuedWrite { data: string | Uint8Array, callback: WriteCallback | undefined }
+
 /** Below this a head and its body go out as one socket write; above it the body is not copied. */
 const COALESCE_LIMIT = 64 * 1024
 const LAST_CHUNK = '0\r\n'
 const NOOP = (): void => {}
+
+/** The array form of `headers`: flat name and value pairs, or `[name, value]` entries. */
+function headerPairs (headers: ReadonlyArray<string | readonly [string, HeaderValue]>): Array<{ name: string, value: HeaderValue }> {
+  const pairs: Array<readonly [unknown, unknown]> = Array.isArray(headers[0])
+    ? headers as ReadonlyArray<readonly [string, HeaderValue]> as Array<readonly [string, HeaderValue]>
+    : Array.from({ length: Math.floor(headers.length / 2) }, (_, i) => [headers[i * 2], headers[i * 2 + 1]] as const)
+  return pairs.map(([name, value]) => {
+    validateHeaderName(name as string)
+    validateHeaderValue(name as string, value as HeaderValue)
+    return { name: name as string, value: value as HeaderValue }
+  })
+}
 
 export function headersSentError (verb: 'set' | 'remove' | 'append' | 'write'): Error {
   return codedError(Error, 'ERR_HTTP_HEADERS_SENT', `Cannot ${verb} headers after they are sent to the client`)
@@ -79,17 +94,23 @@ export class OutgoingMessage extends Stream {
   _closed = false
   /** Milliseconds advertised as `Keep-Alive: timeout=`, when the server keeps the connection. */
   _keepAliveTimeout = 0
+  /** What was written before a socket was assigned, flushed by `_flushOutput`. */
+  outputData: QueuedWrite[] = []
+  outputSize = 0
+  /** Set by the client, whose socket comes later: a write without one is held in `outputData` instead of failing. */
+  protected holdsWithoutSocket = false
 
   protected readonly headerBag = new HeaderBag()
   private contentLength: number | null = null
   private removedContentLength = false
   private removedTransferEncoding = false
+  protected removedConnection = false
   private trailer = ''
-  private pendingWrites = 0
-  private needDrain = false
-  private finishEmitted = false
+  protected pendingWrites = 0
+  protected needDrain = false
+  protected finishEmitted = false
   private lastChunkQueued = false
-  private readonly onSocketDrain = (): void => {
+  protected readonly onSocketDrain = (): void => {
     if (!this.needDrain) return
     this.needDrain = false
     this.emit('drain')
@@ -161,6 +182,8 @@ export class OutgoingMessage extends Stream {
     switch (name.toLowerCase()) {
       case 'content-length': this.removedContentLength = true; break
       case 'transfer-encoding': this.removedTransferEncoding = true; break
+      // Node's removed connection header: none is added, and the message still says whether it keeps the connection.
+      case 'connection': this.removedConnection = true; break
     }
     this.headerBag.remove(name)
   }
@@ -176,16 +199,18 @@ export class OutgoingMessage extends Stream {
   }
 
   /** Builds and stores the head: the header bag, then Date, Connection and the body framing Node adds when the app did not. */
-  _storeHeader (firstLine: string): void {
+  _storeHeader (firstLine: string, headers?: ReadonlyArray<string | readonly [string, HeaderValue]>): void {
+    if (/[\r\n]/.test(firstLine.slice(0, -2))) throw codedError(TypeError, 'ERR_INVALID_CHAR', 'Invalid character in the message line')
     const state: HeaderState = { connection: false, contentLength: false, transferEncoding: false, date: false, trailer: false }
     let head = firstLine
-    for (const { name, value } of this.headerBag.entries()) {
+    for (const { name, value } of headers === undefined ? this.headerBag.entries() : headerPairs(headers)) {
       if (Array.isArray(value) && (this[kUniqueHeaders]?.has(name.toLowerCase()) === true || (value.length > 1 && name.toLowerCase() === 'cookie'))) head += `${name}: ${(value as string[]).join('; ')}\r\n`
       else for (const one of Array.isArray(value) ? value as string[] : [value]) head += `${name}: ${String(one)}\r\n`
       this.noteHeader(name.toLowerCase(), Array.isArray(value) ? value.join(', ') : String(value), state)
     }
     if (!state.date && this.sendDate) head += `Date: ${new Date().toUTCString()}\r\n`
-    if (!state.connection) head += this.connectionLine(state)
+    if (this.removedConnection) this._last = !this.shouldKeepAlive
+    else if (!state.connection) head += this.connectionLine(state)
     head += this.framingLine(state)
     this._header = `${head}\r\n`
   }
@@ -213,7 +238,8 @@ export class OutgoingMessage extends Stream {
   }
 
   private connectionLine (state: HeaderState): string {
-    if (!(this.shouldKeepAlive && (state.contentLength || this.useChunkedEncodingByDefault))) {
+    // Node keeps a client's connection when it has an agent, whatever the request's framing.
+    if (!(this.shouldKeepAlive && (state.contentLength || this.useChunkedEncodingByDefault || (this as { agent?: unknown }).agent !== undefined && (this as { agent?: unknown }).agent !== null))) {
       this._last = true
       return 'Connection: close\r\n'
     }
@@ -297,6 +323,14 @@ export class OutgoingMessage extends Stream {
   /** Writes `body`, preceded by the head when it has not gone out yet. */
   private sendHead (body: Uint8Array | null, callback: WriteCallback | undefined): boolean {
     const parts: Uint8Array[] = []
+    if (this.socket === null && this.holdsWithoutSocket && !this.destroyed) {
+      if (!this._headerSent && this._header !== null) {
+        this._headerSent = true
+        const below = this.hold(this._header, body === null ? callback : undefined)
+        if (body === null) return below
+      }
+      if (body !== null) return this.hold(body, callback)
+    }
     if (!this._headerSent && this._header !== null) {
       this._headerSent = true
       parts.push(Buffer.from(this._header, 'latin1'))
@@ -318,6 +352,7 @@ export class OutgoingMessage extends Stream {
 
   private writeSocket (bytes: Uint8Array, callback: WriteCallback | undefined): boolean {
     const socket = this.socket
+    if (socket === null && this.holdsWithoutSocket && !this.destroyed) return this.hold(bytes, callback)
     if (socket === null || socket.destroyed) {
       if (callback !== undefined) queueFromEventLoop(() => { callback(codedError(Error, 'ERR_STREAM_DESTROYED', 'Cannot call write after a stream was destroyed')) })
       return false
@@ -332,11 +367,35 @@ export class OutgoingMessage extends Stream {
     return flushed
   }
 
+  private hold (data: string | Uint8Array, callback: WriteCallback | undefined): boolean {
+    this.outputData.push({ data, callback })
+    this.outputSize += data.length
+    const below = this.outputSize < this.writableHighWaterMark
+    if (!below) this.needDrain = true
+    return below
+  }
+
+  /** Writes what was held to the socket just assigned; true when the socket took it all without asking to wait. */
+  protected _flushOutput (): boolean {
+    const held = this.outputData
+    this.outputData = []
+    this.outputSize = 0
+    let flushed = true
+    for (const { data, callback } of held) flushed = this.writeSocket(typeof data === 'string' ? Buffer.from(data, 'latin1') : data, callback)
+    return flushed
+  }
+
   /** 'finish' once end() ran and every byte has reached the socket, then the socket is let go and 'close' follows. */
   private checkFinished (): void {
-    if (!this.finished || this.finishEmitted || this.pendingWrites > 0 || this.destroyed) return
+    if (!this.finished || this.finishEmitted || this.pendingWrites > 0 || this.outputData.length > 0 || this.destroyed) return
     this.finishEmitted = true
+    this.emit('prefinish')
     this.emit('finish')
+    this.afterFinish()
+  }
+
+  /** A server's response lets its socket go once it is written; a client keeps it for the answer. */
+  protected afterFinish (): void {
     this.detachSocket()
     queueFromEventLoop(() => { this._socketClosed() })
   }

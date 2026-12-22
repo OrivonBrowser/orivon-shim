@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createHttpModule, type ClientRequest } from '../client.js'
 import type { IncomingMessage } from '../message.js'
-import { Socket } from '../../net/socket.js'
+import { kDial, Socket } from '../../net/socket.js'
 import { Agent } from '../agent.js'
 import { createFakeTcpSocket, type FakeTcpSocket } from '../../tests/support/fake-tcp-socket.js'
 import { httpLifecycleSuite } from '../../tests/support/http-lifecycle-suite.js'
@@ -49,7 +49,8 @@ describe('request options', () => {
 
   it('setHost: false sends no Host header; agent, family and localAddress are accepted', async () => {
     const { fake, http } = over()
-    http.get({ host: 'example.com', path: '/', setHost: false, agent: new Agent({ keepAlive: true }), family: 6, localAddress: '::' })
+    const agent = new Agent({ keepAlive: true, [kDial]: async () => fake.socket } as never)
+    http.get({ host: '::1', path: '/', setHost: false, agent, family: 6, localAddress: '::' })
     await vi.waitFor(() => expect(fake.written.length).toBeGreaterThan(0))
     expect(written(fake)).not.toContain('Host:')
   })
@@ -195,7 +196,7 @@ describe('1xx, upgrade and CONNECT', () => {
     const onError = vi.fn()
     req.on('error', onError)
     await sent(fake)
-    fake.push(enc.encode('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n'))
+    fake.push(enc.encode('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n'))
     await new Promise<void>((resolve) => req.once('close', () => resolve()))
     await vi.waitFor(() => expect(fake.closed()).toBe(true))
     expect(onError).not.toHaveBeenCalled()
@@ -217,7 +218,7 @@ describe('request objects reach the caller the Node way', () => {
     const { fake, http } = over()
     const req: ClientRequest = http.get({ host: 'example.com', path: '/' })
     await vi.waitFor(() => expect(fake.written.length).toBeGreaterThan(0))
-    fake.push(enc.encode('HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc'))
+    fake.push(enc.encode('HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc'))
     await new Promise<void>((resolve) => req.once('close', () => resolve()))
     await vi.waitFor(() => expect(fake.closed()).toBe(true))
   })

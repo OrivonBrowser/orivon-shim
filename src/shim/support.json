@@ -917,10 +917,10 @@
           "absent": false
         },
         {
-          "level": "security",
+          "level": "different",
           "members": ["request", "get", "Agent", "ClientRequest", "globalAgent"],
-          "note": "Proxy agents have no effect: a request you meant to send through a proxy goes straight out. Also one connection per request, no pooling, and trailers come back empty. `blockList` is passed to the socket as in Node, an agent's overriding the request's: a listed address ends the request with `ERR_IP_BLOCKED`, and the address the browser picks for a name is checked once connected.",
-          "report": "a proxy agent is ignored: the request goes straight out",
+          "note": "Needs the site's net grant, as every connection does. A request asks its agent for the connection, a proxy agent among them, and the global agent keeps connections alive, as Node's does. `socket.ref()` and `unref()` do nothing, a socket has no `parser` or native handle, and `socketPath` reaches only a server this app itself listens on at that path, as `net.connect` by path does. `proxyEnv` sends `http` requests to the proxy; an `https` request it would send there fails, and is never sent straight out. `blockList` is passed to the socket as in Node, an agent's overriding the request's; the address the browser picks for a name is checked once connected.",
+          "report": "socket.unref() does nothing; socketPath is in-app only",
           "absent": false
         },
         {
@@ -968,7 +968,7 @@
         {
           "level": "security",
           "members": ["request", "get", "Agent", "globalAgent"],
-          "note": "The browser makes the TLS connection, not your code: see `tls.connect`. The `http` client's limits apply too. `blockList` is ignored, as in Node.",
+          "note": "The browser makes the TLS connection, not your code: see `tls.connect`. An agent is used as `http`'s is; a proxy agent that opens TLS over its tunnel, as one does for an `https` request, fails by name, since TLS over an existing socket is not available. A `socketPath` is refused, as `tls.connect` by path is. No TLS session is resumed, so no 'session' or 'keylog' event comes. The `http` client's limits apply too. `blockList` is ignored, as in Node.",
           "report": "the browser checks the certificate, not your code",
           "absent": false
         },
@@ -987,10 +987,10 @@
       "about": "The module of http's Agent",
       "rows": [
         {
-          "level": "security",
+          "level": "different",
           "members": ["Agent", "globalAgent"],
-          "note": "Proxy agents have no effect: a request you meant to send through a proxy goes straight out. Also one connection per request, no pooling, and trailers come back empty. `blockList` is passed to the socket as in Node, an agent's overriding the request's: a listed address ends the request with `ERR_IP_BLOCKED`, and the address the browser picks for a name is checked once connected.",
-          "report": "a proxy agent is ignored: the request goes straight out",
+          "note": "Needs the site's net grant, as every connection does. A request asks its agent for the connection, a proxy agent among them, and the global agent keeps connections alive, as Node's does. `socket.ref()` and `unref()` do nothing, a socket has no `parser` or native handle, and `socketPath` reaches only a server this app itself listens on at that path, as `net.connect` by path does. `proxyEnv` sends `http` requests to the proxy; an `https` request it would send there fails, and is never sent straight out. `blockList` is passed to the socket as in Node, an agent's overriding the request's; the address the browser picks for a name is checked once connected.",
+          "report": "socket.unref() does nothing; socketPath is in-app only",
           "absent": false
         }
       ]
@@ -1001,10 +1001,10 @@
       "about": "The module of http's ClientRequest",
       "rows": [
         {
-          "level": "security",
+          "level": "different",
           "members": ["ClientRequest"],
-          "note": "Proxy agents have no effect: a request you meant to send through a proxy goes straight out. Also one connection per request, no pooling, and trailers come back empty. `blockList` is passed to the socket as in Node, an agent's overriding the request's: a listed address ends the request with `ERR_IP_BLOCKED`, and the address the browser picks for a name is checked once connected.",
-          "report": "a proxy agent is ignored: the request goes straight out",
+          "note": "Needs the site's net grant, as every connection does. A request asks its agent for the connection, a proxy agent among them, and the global agent keeps connections alive, as Node's does. `socket.ref()` and `unref()` do nothing, a socket has no `parser` or native handle, and `socketPath` reaches only a server this app itself listens on at that path, as `net.connect` by path does. `proxyEnv` sends `http` requests to the proxy; an `https` request it would send there fails, and is never sent straight out. `blockList` is passed to the socket as in Node, an agent's overriding the request's; the address the browser picks for a name is checked once connected.",
+          "report": "socket.unref() does nothing; socketPath is in-app only",
           "absent": false
         }
       ]

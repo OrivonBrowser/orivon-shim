@@ -30,7 +30,7 @@ export function httpLifecycleSuite (streamLabel: string): void {
 
       const order: string[] = []
       req.on('close', () => order.push('req close'))
-      fake.push(enc.encode('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi'))
+      fake.push(enc.encode('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi'))
       const res = await nextResponse(req)
       res.on('end', () => order.push('res end'))
       const resClosed = new Promise<void>((resolve) => res.on('close', () => { order.push('res close'); resolve() }))
@@ -39,6 +39,16 @@ export function httpLifecycleSuite (streamLabel: string): void {
       await vi.waitFor(() => expect(order).toContain('req close'))
       expect(order.indexOf('res end')).toBeLessThan(order.indexOf('res close'))
       expect(fake.closed()).toBe(true)
+    })
+
+    it('keeps the socket for the next request once a keep-alive response ends, as Node\'s global agent does', async () => {
+      const fake = createFakeTcpSocket()
+      const req = await requestOver(fake)
+      const closed = new Promise<void>((resolve) => req.once('close', () => resolve()))
+      fake.push(enc.encode('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi'))
+      ;(await nextResponse(req)).resume()
+      await closed
+      expect(fake.closed()).toBe(false)
     })
 
     it('stops pulling from the socket while the response consumer is behind, and resumes when it reads', async () => {
@@ -75,7 +85,7 @@ export function httpLifecycleSuite (streamLabel: string): void {
       expect(onError).toHaveBeenCalledOnce()
     })
 
-    it('abort() closes without an error and emits "abort"', async () => {
+    it('abort() emits "abort" and, before any response, "socket hang up", as Node does', async () => {
       const fake = createFakeTcpSocket()
       const req = await requestOver(fake)
       const onError = vi.fn()
@@ -86,7 +96,8 @@ export function httpLifecycleSuite (streamLabel: string): void {
       await new Promise((resolve) => setTimeout(resolve, 10))
       expect(req.aborted).toBe(true)
       expect(req.destroyed).toBe(true)
-      expect(onError).not.toHaveBeenCalled()
+      expect(onError).toHaveBeenCalledOnce()
+      expect(onError.mock.calls[0]?.[0]).toMatchObject({ code: 'ECONNRESET', message: 'socket hang up' })
     })
 
     it('res.destroy() mid-body with no error listener throws nothing and closes the socket', async () => {

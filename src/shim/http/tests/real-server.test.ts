@@ -118,14 +118,14 @@ describe('http/client.ts against a real node:http server', () => {
     expect(await collectBody(res)).toBe('chunk-one-chunk-two')
   })
 
-  it('sends a real POST body the server receives byte-for-byte, with a correct Content-Length', async () => {
+  it('sends a real POST body the server receives byte-for-byte, chunked after write() as Node sends it', async () => {
     const server = await withServer((req, res) => {
       const parts: Uint8Array[] = []
       req.on('data', (chunk: Uint8Array) => parts.push(chunk))
       req.on('end', () => {
         const received = Buffer.concat(parts).toString('utf8')
         res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ received, contentLength: req.headers['content-length'] }))
+        res.end(JSON.stringify({ received, contentLength: req.headers['content-length'], coding: req.headers['transfer-encoding'] }))
       })
     })
     activeServer = server
@@ -135,10 +135,11 @@ describe('http/client.ts against a real node:http server', () => {
     req.write('hello ')
     req.end('world')
     const res = await new Promise<IncomingMessage>((resolve) => req.once('response', resolve))
-    const parsed = JSON.parse(await collectBody(res)) as { received: string, contentLength: string }
+    const parsed = JSON.parse(await collectBody(res)) as { received: string, contentLength?: string, coding?: string }
 
     expect(parsed.received).toBe('hello world')
-    expect(parsed.contentLength).toBe('11')
+    expect(parsed).toMatchObject({ coding: 'chunked' })
+    expect(parsed.contentLength).toBeUndefined()
   })
 
   it('reaches a real 404 and reads its body like any other status', async () => {
