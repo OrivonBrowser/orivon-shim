@@ -15,6 +15,7 @@ import type { ToWorker } from '../worker/protocol.js'
 import type { HostStart } from '../worker/host-protocol.js'
 import { ChildProcess, type StdioMode } from './child.js'
 import { loadProgram, spawnError } from './program.js'
+import { shellStart, startShell, utilityStart } from './shell.js'
 import { createRemoteWorker, hasChildHost } from './host-client.js'
 import { runSpawnSync, type SpawnSyncRequest } from './spawn-sync.js'
 import { queueFromEventLoop } from '../uncaught.js'
@@ -192,6 +193,12 @@ async function start (child: ChildProcess, command: string, args: readonly strin
     return
   }
   const env = environmentOf(options.env)
+  const utility = utilityStart(command, args, child.spawnargs[0] as string)
+  // A program the app ships under a utility's name wins; with none, the utility runs.
+  if (utility !== undefined && await lacksProgram(command, args)) {
+    await startShell(child, utility, options.cwd, env, startProgram)
+    return
+  }
   await launchChild(
     child,
     `child_process ${command}`,
@@ -200,14 +207,33 @@ async function start (child: ChildProcess, command: string, args: readonly strin
   )
 }
 
+/** Names found to have no program: an app's files are fixed for its pinned version. */
+const notPrograms = new Set<string>()
+
+async function lacksProgram (command: string, args: readonly string[]): Promise<boolean> {
+  if (notPrograms.has(command)) return true
+  try {
+    await loadProgram(command, args)
+    return false
+  } catch (error) {
+    if ((error as { code?: string }).code !== 'ENOENT') return false
+    notPrograms.add(command)
+    return true
+  }
+}
+
+/** One program without a shell: what a shell runs for a name that is not its own. */
+function startProgram (command: string, args: readonly string[], options: { cwd: string, env: Record<string, string> }): ChildProcess {
+  const child = new ChildProcess({ spawnfile: command, spawnargs: [command, ...args], stdio: ['pipe', 'pipe', 'pipe'], ipc: false, serialization: 'json' })
+  void start(child, command, args, options)
+  return child
+}
+
 /**
- * What of `options` a child here cannot have, though Node's would run with it: a shell, an IPC channel, a file
+ * What of `options` a child here cannot have, though Node's would run with it: an IPC channel, a file
  * descriptor or a stream as stdio. Node throws none of them at the call, so each is the child's failure.
  */
 function refusedOption (options: SpawnOptions): { modes: [StdioMode, StdioMode, StdioMode], refusal?: Error } {
-  if (options.shell !== undefined && options.shell !== false) {
-    return { modes: ['pipe', 'pipe', 'pipe'], refusal: refuseShim('child_process.spawn options.shell', 'not-applicable', 'an app has no shell: pass the program and its arguments directly') }
-  }
   let stdio: ReturnType<typeof normalizeStdio>
   try {
     stdio = normalizeStdio(options.stdio, 'child_process.spawn')
@@ -227,12 +253,17 @@ export function spawn (command: string, argsOrOptions?: readonly string[] | Spaw
     throw refuseShim('child_process.spawn options.uid', 'not-applicable', 'a child in an app tab has no operating-system user to run as')
   }
   const { modes, refusal } = refusedOption(options)
-  const child = new ChildProcess({ spawnfile: command, spawnargs: [options.argv0 ?? command, ...args.map(String)], stdio: modes, ipc: false, serialization: 'json' })
+  const shell = shellStart(command, args.map(String), options.shell)
+  const spawnargs = shell !== undefined && options.shell !== undefined && options.shell !== false
+    ? [shell.spelled, '-c', shell.script]
+    : [options.argv0 ?? command, ...args.map(String)]
+  const child = new ChildProcess({ spawnfile: shell === undefined ? command : shell.spelled, spawnargs, stdio: modes, ipc: false, serialization: 'json' })
   if (refusal !== undefined) {
     child.fail(refusal)
     return child
   }
   applyLifetime(child, options)
-  void start(child, command, args.map(String), options)
+  if (shell === undefined) void start(child, command, args.map(String), options)
+  else void startShell(child, shell, options.cwd, environmentOf(options.env), startProgram)
   return child
 }

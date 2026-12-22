@@ -2809,9 +2809,16 @@
         },
         {
           "level": "partial",
-          "members": ["spawn", "execFile", "exec"],
-          "note": "Run only WASI programs and JavaScript. A system binary fails with `ENOENT`, and `exec` has no shell, pipes or redirects.",
+          "members": ["spawn", "execFile"],
+          "note": "Run only WASI programs and JavaScript, and, as `exec` does, the shell and its utilities. A system binary fails with `ENOENT`.",
           "report": "runs WebAssembly programs, not one installed on the computer",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["exec"],
+          "note": "The line runs in a shell written in JavaScript, over the site's files, with `sh`'s builtins and the usual utilities (`ls`, `grep`, `sed`, `awk`, `find`, `xargs`, `tar`, `gzip` and the rest); `node` and the site's own programs run from it, and a program that is not there answers 127 as `/bin/sh` does. No operating-system program exists, so `git`, `curl` and the like are not found. A utility's own error words differ from GNU's in places, and a failed `cd` or `<` answers status 1 where `sh` answers 2. A pipeline passes a stage's whole output to the next, so `tail -f x | grep y` shows nothing until it ends, and a line with a function, `eval` or a command named by a variable delivers its output when it ends.",
+          "report": "a JavaScript shell over the site's files; no installed programs",
           "absent": false
         },
         {
