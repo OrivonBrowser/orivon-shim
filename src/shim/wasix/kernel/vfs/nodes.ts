@@ -18,6 +18,8 @@ export interface Node {
   key: string | undefined
   /** Times a program set, which hold while the store reports the file as it was then. */
   set: (Times & { readonly size: number, readonly hostMtimeMs: number }) | undefined
+  /** Rises with every change made through the kernel, so a stat taken before is known to be old. */
+  changes: number
   /** Appends to one file are done in turn, whichever open file they come through. */
   turn: Promise<unknown>
 }
@@ -25,7 +27,7 @@ export interface Node {
 export function timesOf (node: Node | undefined, stat: FileStat): Times {
   const set = node?.set
   if (set !== undefined) {
-    if (set.size === stat.size && set.hostMtimeMs === stat.mtimeMs) return set
+    if (set.size === stat.size && set.hostMtimeMs === stat.mtimeMs) return { atimNs: set.atimNs, mtimNs: set.mtimNs, ctimNs: set.ctimNs }
     node!.set = undefined
   }
   const host = msToNs(stat.mtimeMs)
@@ -52,7 +54,7 @@ export class Nodes {
   of (key: string): Node {
     let node = this.#byKey.get(key)
     if (node === undefined) {
-      node = { ino: this.#freshIno(key), key, set: undefined, turn: Promise.resolve() }
+      node = { ino: this.#freshIno(key), key, set: undefined, changes: 0, turn: Promise.resolve() }
       this.#byKey.set(key, node)
       this.#held.add(node.ino)
     }

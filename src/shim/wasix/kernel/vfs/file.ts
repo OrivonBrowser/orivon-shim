@@ -21,14 +21,14 @@ export class RegularFile extends Positioned {
   readonly filetype = Filetypes.REGULAR_FILE
   readonly node: Node
   readonly #handle: FileHandle
-  /** What opening saw, which answers the `fstat` that follows it, until a write through this open file. */
-  #seen: FileStat | undefined
+  /** What opening saw, which answers the `fstat` that follows it, until the kernel changes the file. */
+  #seen: { readonly stat: FileStat, readonly changes: number } | undefined
 
   constructor (handle: FileHandle, node: Node, flags: number, rightsBase: bigint, seen?: FileStat) {
     super(flags, rightsBase)
     this.#handle = handle
     this.node = node
-    this.#seen = seen
+    this.#seen = seen === undefined ? undefined : { stat: seen, changes: node.changes }
   }
 
   protected async fetch (offset: number, max: number): Promise<Uint8Array> {
@@ -37,14 +37,14 @@ export class RegularFile extends Positioned {
 
   protected async store (offset: number, data: Uint8Array, append: boolean): Promise<{ written: number, end: number }> {
     if (!append) return await this.#put(offset, data)
-    const result = this.node.turn.then(async () => await this.#put(await this.size(), data))
+    const result = this.node.turn.then(async () => await this.#put((await this.current()).size, data))
     this.node.turn = result.catch(() => {})
     return await result
   }
 
   async #put (offset: number, data: Uint8Array): Promise<{ written: number, end: number }> {
     if (offset + data.length > Number.MAX_SAFE_INTEGER) fail('EFBIG')
-    this.#seen = undefined
+    this.node.changes++
     let written = 0
     while (written < data.length) {
       const wrote = await ask(async () => await this.#handle.write({ position: offset + written, data: data.subarray(written) }))
@@ -59,7 +59,7 @@ export class RegularFile extends Positioned {
   async #hostStat (): Promise<FileStat> {
     const seen = this.#seen
     this.#seen = undefined
-    return seen ?? await ask(async () => await this.#handle.stat())
+    return seen !== undefined && seen.changes === this.node.changes ? seen.stat : await this.current()
   }
 
   async size (): Promise<number> {
@@ -71,7 +71,7 @@ export class RegularFile extends Positioned {
   }
 
   async setSize (length: number): Promise<void> {
-    this.#seen = undefined
+    this.node.changes++
     await ask(async () => { await this.#handle.truncate(length) })
   }
 
@@ -83,7 +83,7 @@ export class RegularFile extends Positioned {
     await this.#handle.close()
   }
 
-  /** The host's own stat, for setting times on the open file. */
+  /** The host's own stat, as the file is now. */
   async current (): Promise<FileStat> {
     return await ask(async () => await this.#handle.stat())
   }

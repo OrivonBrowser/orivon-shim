@@ -95,7 +95,9 @@ export const fileDescriptorCalls: CallFamily = {
   },
   async fd_filestat_set_size (call: Call, fd: number, size: bigint) {
     const file = fileOf(call, fd)
-    if (!(file instanceof Positioned) || !file.writable) fail('EINVAL')
+    // As Wasmer words a file or folder without the right to change its size.
+    if (file instanceof DirectoryFile || (file instanceof Positioned && !file.writable)) fail('EACCES')
+    if (!(file instanceof Positioned)) fail('EINVAL')
     await file.setSize(offsetOf(size))
     return SUCCESS
   },
@@ -140,7 +142,8 @@ export const fileDescriptorCalls: CallFamily = {
   async fd_datasync (call: Call, fd: number) { return await sync(call, fd) },
   async fd_allocate (call: Call, fd: number, offset: bigint, len: bigint) {
     const file = fileOf(call, fd)
-    if (!(file instanceof Positioned) || !file.writable) fail('EBADF')
+    if (!(file instanceof Positioned)) fail('EBADF')
+    if (!file.writable) fail('EACCES')
     if (len <= 0n) fail('EINVAL')
     const end = offsetOf(offsetOf(offset) === 0 ? len : offset + len)
     if (end > await file.size()) await file.setSize(end)

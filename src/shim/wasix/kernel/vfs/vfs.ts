@@ -13,7 +13,7 @@ import { fail, isErrno } from './errno.js'
 import { FILES_DEVICE, Filetypes, type FullFilestat } from './filestat.js'
 import { fileStatOf } from './file.js'
 import { ask, statIfPresent } from './host.js'
-import { linkAt, loadLinks, targetOf } from './links.js'
+import { linkAt, linksOver, loadLinks, targetOf } from './links.js'
 import { type Times, Nodes, timesOf } from './nodes.js'
 import { ABOVE_ROOT, DEVICE_NAMES, EXPECTED_FOLDERS, type Place, placeOf } from './places.js'
 import { RootNames } from './root-names.js'
@@ -68,6 +68,7 @@ export class Vfs {
   constructor (fs: WasiFs) {
     this.fs = fs
     this.rootNames = new RootNames(fs)
+    linksOver(fs)
   }
 
   async resolve (base: string, path: string, followLast: boolean): Promise<Found> {

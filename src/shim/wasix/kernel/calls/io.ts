@@ -117,11 +117,5 @@ export const ioCalls: CallFamily = {
     if (unsigned(length) < bytes.length) throw fail(E.NAMETOOLONG)
     call.memory.bytes(namePtr, bytes.length).set(bytes)
     return E.SUCCESS
-  },
-  fd_filestat_get: async (call, fd: number, statPtr: number) => {
-    const { file } = call.process.fds.need(fd)
-    call.memory.bytes(statPtr, 64)
-    call.memory.filestat(statPtr, await file.stat(call))
-    return E.SUCCESS
   }
 }

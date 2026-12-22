@@ -128,6 +128,7 @@ async function openFound (vfs: Vfs, call: Call, request: OpenRequest, found: Fou
     }
   }
 
+  if (trunc && !existed) vfs.nodes.of(key).changes++
   let seen: FileStat | undefined
   if (existed) {
     seen = await ask(async () => await handle.stat())
@@ -141,6 +142,7 @@ async function openFound (vfs: Vfs, call: Call, request: OpenRequest, found: Fou
     }
     if (trunc) {
       await ask(async () => { await handle.truncate(0) })
+      vfs.nodes.of(key).changes++
       seen = undefined
     }
     vfs.rootNames.meet(key)

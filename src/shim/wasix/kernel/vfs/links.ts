@@ -2,7 +2,9 @@
 // (fs/links.ts): an empty file at the link's path and an entry file of its own, so a Node program and a WASIX program of
 // one site see the same links.
 
+import type { OrivonFs } from '../../../../contracts/capability-api.js'
 import type { FileStat } from '../../../../contracts/handles.js'
+import { useLinkFs } from '../../../fs/link-store.js'
 import {
   dropLink, dropLinksUnder, flushTable, linkAt, linkTargetOf, loadTable, makeLink, moveLinks, touchesLinks
 } from '../../../fs/links.js'
@@ -11,6 +13,11 @@ import { fail } from './errno.js'
 import { ask } from './host.js'
 
 export { linkAt }
+
+/** The entry files are read and written with the same fs the kernel reaches the site's files through. */
+export function linksOver (fs: WasiFs): void {
+  useLinkFs(fs as OrivonFs)
+}
 
 export async function loadLinks (): Promise<void> {
   await loadTable()

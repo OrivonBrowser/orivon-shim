@@ -45,7 +45,8 @@ export class DirectoryFile implements OpenFile {
   readiness (): Readiness { return READY }
   onChange (): () => void { return () => {} }
   async read (): Promise<never> { fail('EISDIR') }
-  async write (): Promise<never> { fail('EBADF') }
+  /** As Wasmer words a write it has no right for. */
+  async write (): Promise<never> { fail('EACCES') }
   async stat (_call?: Call): Promise<FullFilestat> { return await this.#describe(this.base()) }
   release (): void { this.#owner.delete(this) }
 }
