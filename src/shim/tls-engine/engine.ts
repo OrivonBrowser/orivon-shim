@@ -3,7 +3,7 @@
 // compile, and every handshake is asynchronous already). This file is the memory and the errors; ./connection.ts
 // drives a connection and ./context.ts configures a context.
 
-import browserifyZlib from 'browserify-zlib'
+import { inflateRaw } from 'pako'
 import { Buffer } from 'buffer'
 import { OPENSSL_ENGINE_DEFLATED_BASE64 } from './engine-wasm.generated.js'
 
@@ -208,10 +208,12 @@ function callbackImports (engine: () => TlsEngine): Record<string, (...args: nev
   }
 }
 
-/** The module's bytes: its raw-deflated form inflated through the page's own zlib. */
+/** The module's bytes: the generated file's base64 text, decoded and inflated. */
 function engineBytes (): Uint8Array {
-  const sample = browserifyZlib.deflateSync('') as unknown as { constructor: { from: (text: string, encoding: string) => Uint8Array } }
-  return browserifyZlib.inflateRawSync(sample.constructor.from(OPENSSL_ENGINE_DEFLATED_BASE64, 'base64') as unknown as Buffer)
+  const text = atob(OPENSSL_ENGINE_DEFLATED_BASE64)
+  const deflated = new Uint8Array(text.length)
+  for (let at = 0; at < text.length; at++) deflated[at] = text.charCodeAt(at)
+  return inflateRaw(deflated)
 }
 
 let engine: TlsEngine | undefined

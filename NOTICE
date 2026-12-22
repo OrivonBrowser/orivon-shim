@@ -52,6 +52,11 @@ IN THE SOFTWARE.
 
 Covers:
   src/shim/globals.ts
+  src/shim/http/agent.ts
+  src/shim/http/client-socket.ts
+  src/shim/http/client.ts
+  src/shim/http/https-agent.ts
+  src/shim/http/proxy.ts
   src/shim/http2/compat.js
   src/shim/http2/core.js
   src/shim/http2/util.js

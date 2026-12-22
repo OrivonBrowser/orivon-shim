@@ -1,8 +1,6 @@
 {
   "read": {
-    "child_process": ["_forkChild"],
-    "http2": ["Http2ServerRequest","Http2ServerResponse","connect","createSecureServer","createServer","performServerHandshake"],
-    "util/types": ["isKeyObject"]
+    "child_process": ["_forkChild"]
   },
   "none": {
 
