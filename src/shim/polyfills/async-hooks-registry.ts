@@ -11,8 +11,9 @@
 //    error in a later tick (uncaught.ts), the remaining hooks are still told, and the operation goes on.
 //  - `destroy` reaches the hooks in a microtask after the call that queued it, where Node's arrives from the
 //    event loop's next phase. Both are asynchronous, after the callback that ended the resource.
-//  - Nothing here reaches the engine. An `await` of a transformed function and a `then` are reported (carrier.ts);
-//    a promise made any other way and every I/O resource are not.
+//  - Nothing here reaches the engine. What is reported of promises is what carrier.ts and replacements.ts see: an
+//    `await` and the own promise of a function that awaits, `new Promise` in code the build read, `then`,
+//    `Promise.resolve` and `Promise.reject`.
 
 import { carrier } from '../async-context/carrier.js'
 import type { Frame, Stores } from '../async-context/carrier.js'
@@ -225,6 +226,16 @@ export function emitDestroy (asyncId: number): void {
   })
 }
 
+/** Tells `destroy` for a promise when the engine collects it, which is when Node does. */
+const collected = new FinalizationRegistry<number>(emitDestroy)
+
+/** Takes what a timer's callback threw, and answers whether it did: `domain`, while it binds one. */
+let thrownTaker: ((error: unknown) => boolean) | undefined
+
+export function takeThrows (taker: (error: unknown) => boolean): void { thrownTaker = taker }
+
+export function takeThrown (error: unknown): boolean { return thrownTaker?.(error) === true }
+
 // ---------------------------------------------------------------------------------------------------------------
 // Work the registry must not see
 
@@ -240,5 +251,7 @@ carrier.bridge = {
   init: emitInit,
   before: (asyncId) => { tell('before', asyncId) },
   after: (asyncId) => { tell('after', asyncId) },
-  destroy: emitDestroy
+  destroy: emitDestroy,
+  resolve: (asyncId) => { tell('promiseResolve', asyncId) },
+  collect: (promise, asyncId) => { if (hasHooks('destroy')) collected.register(promise, asyncId) }
 }

@@ -51,5 +51,8 @@ declares at evaluation: no timer, listener or global is touched until a function
   `statistics`. `takeCoverage` and `stopCoverage` do nothing.
 - **A page is never building a startup snapshot,** so `startupSnapshot.isBuildingSnapshot()` is `0`, the number Node answers, and
   the three registration functions throw `ERR_NOT_BUILDING_SNAPSHOT` as Node's do outside a snapshot build.
-- **Refused by name:** `getHeapSnapshot`, `writeHeapSnapshot`, `queryObjects` and `promiseHooks`. Each
-  reads or hooks the engine's heap or promise lifecycle, which a page cannot reach.
+- **Refused by name:** `getHeapSnapshot`, `writeHeapSnapshot` and `queryObjects`. Each reads the engine's
+  heap, which a page cannot reach.
+- **`promiseHooks`** (`promise-hooks.ts`) hears the promises async_hooks tells of: a `then`, `Promise.resolve`,
+  `Promise.reject`, and in code the build read, `new Promise` and `await`. A stand-in takes the place of the
+  promise of a `new Promise`, of an async function and of an `await`.

@@ -30,7 +30,7 @@ describe('the v8 module surface', () => {
   it('gives each function the length and name Node gives it', () => {
     for (const [name, length] of SURFACE) {
       const member = (v8 as unknown as Record<string, unknown>)[name]
-      if (length < 0) { expect(typeof member, name).toBe(name === 'promiseHooks' ? 'function' : 'object'); continue }
+      if (length < 0) { expect(typeof member, name).toBe('object'); continue }
       expect(member, name).toBeTypeOf('function')
       expect((member as { length: number }).length, name).toBe(length)
       expect((member as { name: string }).name, name).toBe(name)
@@ -187,13 +187,7 @@ describe('what refuses by name', () => {
   it.each([
     ['getHeapSnapshot', () => v8.getHeapSnapshot()],
     ['writeHeapSnapshot', () => v8.writeHeapSnapshot('x.heapsnapshot')],
-    ['queryObjects', () => v8.queryObjects(Object)],
-    ['promiseHooks', () => (v8.promiseHooks as unknown as () => void)()],
-    ['promiseHooks.createHook', () => v8.promiseHooks.createHook()],
-    ['promiseHooks.onInit', () => v8.promiseHooks.onInit(() => {})],
-    ['promiseHooks.onBefore', () => v8.promiseHooks.onBefore(() => {})],
-    ['promiseHooks.onAfter', () => v8.promiseHooks.onAfter(() => {})],
-    ['promiseHooks.onSettled', () => v8.promiseHooks.onSettled(() => {})]
+    ['queryObjects', () => v8.queryObjects(Object)]
   ])('v8.%s says which engine surface a page cannot reach', (name, call) => {
     expect(thrown(call)).toMatchObject({ name: 'OrivonShimError', api: `v8.${name}`, reason: 'not-applicable' })
     expect(thrown(call).message).toContain(`v8.${name}`)
