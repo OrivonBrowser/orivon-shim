@@ -303,3 +303,15 @@ describe('the array form of headers', () => {
     }, ['ERR_INVALID_ARG_VALUE', "The argument 'headers' is invalid. Received [ 'a', '1', 'b' ]"])
   })
 })
+
+describe('a server that answers one request twice', () => {
+  it('gives the first response whole, with its end, and closes the connection', async () => {
+    const whole = 'HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello'
+    const port = await raw(whole + whole)
+    await same(async (module) => {
+      const req = module.get({ host: '127.0.0.1', port })
+      const res = await new Promise<nodeHttp.IncomingMessage>((resolve, reject) => { req.once('response', resolve).once('error', reject) })
+      return [await read(res), res.complete]
+    }, ['hello', true])
+  })
+})
