@@ -60,8 +60,8 @@ export class FSWatcher extends EventEmitter {
     const tell = (kind: WatchKind, filename: string): void => { this.#frame.call(() => { this.emit('change', kind, this.#buffer ? Buffer.from(filename) : filename) }) }
     this.#unsubscribe = picked !== undefined
       ? pollPicked(picked, this.#recursive, watched.split('/').pop() ?? watched, (kind, name) => { queueFromEventLoop(() => { if (!this.#closed) tell(kind, name) }) })
-      : subscribe((path, kind) => {
-        const filename = filenameFor(this.#watched, path, this.#recursive)
+      : subscribe((path, kind, others) => {
+        const filename = filenameFor(this.#watched, path, this.#recursive) ?? (others?.includes(this.#watched) === true ? this.#watched.split('/').pop() : undefined)
         if (filename !== undefined) tell(kind, filename)
       })
     if (options.persistent !== false) this.ref()
@@ -103,7 +103,8 @@ export class FSWatcher extends EventEmitter {
 Object.defineProperty(FSWatcher, 'name', { value: 'FSWatcher', configurable: true })
 
 function watchedPath (path: PathLike): string {
-  const confined = normalizeNoticePath(confineSync(path, 'watch', 'fs.watch'))
+  // A hard link's name is watched as itself: a write through any name of its file is told under each (notices.ts).
+  const confined = normalizeNoticePath(confineSync(path, 'watch', 'fs.watch', 'names'))
   if (!existsSyncCore(path, (target) => getOrivon().fs.readFileSync(target))) {
     throw fsError('ENOENT', 'no such file or directory', 'watch', pathText(path))
   }

@@ -76,6 +76,8 @@ function marksOf (options: object): Pick<SocketOptions, typeof MARKS[number]> {
 
 /** How long a destroyed socket waits for the handle to take what was written before it. */
 const ACCEPTED_WAIT_MS = 500
+/** How long after a reset the handle is closed. */
+const RESET_CLOSE_MS = 500
 
 function familyOf (address: string | undefined): 'IPv4' | 'IPv6' | undefined {
   if (address === undefined) return undefined
@@ -620,33 +622,35 @@ class NetSocket extends adoptable(Duplex) {
     this.dialAbort = undefined
     const handle = this.handle
     if (handle === null) { callback(error); return }
-    // An errored or reset destroy puts an RST on the wire; a clean one is
-    // socket.close() (FIN). handle-contracts.md's TcpSocket close table.
+    // resetAndDestroy() puts an RST on the wire; destroy(), with an error or without, is socket.close() (FIN), as
+    // Node's is. handle-contracts.md's TcpSocket close table.
     const writer = this.writer
     // An abort waits for the write in flight, which a peer that stopped reading never lets finish: the close does not
     // wait for one known to be in flight, and for any other only a moment.
     const abort = (): Promise<void> | undefined => {
-      const reset = (error !== null || this.resetOnDestroy) && writer !== null
-        ? writer.abort(error ?? socketClosedError())
-        : undefined
+      const reset = writer?.abort(error ?? socketClosedError())
       reset?.catch(() => {})
       return reset
     }
+    const close = async (): Promise<void> => { await handle.close() }
     const accepted = this.resetOnDestroy ? undefined : this.sendAccepted()
     let teardown: Promise<unknown>
     if (accepted !== undefined) {
       // What was written goes out before the close, as the kernel's buffer does; a peer that takes none of it is not waited for.
-      teardown = Promise.race([accepted.then(() => true, () => true), new Promise<boolean>((resolve) => { setTimeout(resolve, ACCEPTED_WAIT_MS, false) })])
-        .then(async (sent) => { if (!sent) void abort(); await handle.close() })
+      teardown = Promise.race([accepted, new Promise<void>((resolve) => { setTimeout(resolve, ACCEPTED_WAIT_MS) })])
+        .catch(() => {}).then(close)
     } else {
-      const reset = abort()
-      teardown = reset !== undefined && this.writing === 0
-        ? Promise.race([reset, new Promise<void>((resolve) => { setTimeout(resolve, 100) })])
-        : handle.close()
+      const reset = this.resetOnDestroy ? abort() : undefined
+      if (reset !== undefined && this.writing === 0) {
+        // The reset leaves on the socket's own port and a close by another way, which can overtake it and end the
+        // connection with a FIN: the close, which only frees what is left, comes later.
+        teardown = Promise.race([reset, new Promise<void>((resolve) => { setTimeout(resolve, 100) })])
+        setTimeout(() => { close().catch(() => {}) }, RESET_CLOSE_MS)
+      } else {
+        teardown = close()
+      }
     }
     teardown.catch(() => {})
-      .then(async () => { await handle.close() })
-      .catch(() => {})
       .then(() => { fromEventLoop(() => { callback(error) }) })
   }
 

@@ -8,7 +8,7 @@ import { addContentsLife } from './contents-life.js'
 import { addContentsPictures } from './contents-pictures.js'
 import { addContentsProperties } from './contents-properties.js'
 import { createFinder, type FindRealm, type Finder, type FindOptions } from './find-in-page.js'
-import { createInputSender, insertInto, type InputEvent, type InputRealm, type InputSender } from './input-events.js'
+import { createInputSender, insertInto, PAGE_INPUT, type InputEvent, type InputRealm, type InputSender } from './input-events.js'
 import { createReader, type ReadAddress } from './page-read.js'
 import { pictureAt, type PictureKind } from './picture-at.js'
 import { printPage, readPrintArguments } from './print-page.js'
@@ -144,6 +144,8 @@ export function addContentsMembers (given: ContentsMemberDeps): void {
       return later(() => { editSelection(this, text) })
     },
     sendInputEvent (this: ContentsShape, event: InputEvent) {
+      const apart = (pageOf(this) as { [PAGE_INPUT]?: (event: InputEvent) => void } | undefined)?.[PAGE_INPUT]
+      if (apart !== undefined) { apart(event); return }
       let sender = senders.get(this)
       if (sender === undefined) senders.set(this, sender = createInputSender(() => pageOf(this) as InputRealm | undefined))
       sender.send(event)

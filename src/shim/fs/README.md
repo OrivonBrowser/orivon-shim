@@ -402,7 +402,9 @@ it changed: directly to the watchers of its own context, and on a channel of the
 an origin). A watcher filters by
 path: a watched file sees its own name; a watched directory sees its direct children by name, or
 every descendant by relative path with `recursive`. Created, removed, renamed and made things are
-`'rename'`; a content write is `'change'`. **What it does not see:** a write made outside the
+`'rename'`; a content write is `'change'`. A file with several names (`link`) is watched under the name given: a write
+through any of them is told to the watchers of each, under its own name, and to a folder's watcher under the name written
+(every name of it, where a descriptor's name has since moved), as inotify tells Node. **What it does not see:** a write made outside the
 shim, a write by another app, and a change made before the watcher existed. `fs.watch` on a
 missing path throws `ENOENT`, checked with `existsSync`'s semantics (a path the app may not open
 reads as missing).
@@ -535,7 +537,8 @@ next call that needs one, and what waits for one that cannot start goes on witho
 large-file call and that never needs it forks nothing. Starting it takes a turn of the event loop, so the plugin holds a page's entry until it answers where a first
 call would need it ([`sync-hold.ts`](sync-hold.ts), [`../bundler/README.md`](../bundler/README.md)): always for a
 synchronous child or database, and for large-file calls where the empty file `.orivon-shim-sync/large` says the site
-holds a file over 2 MiB. Any realm's read or write of one writes it. A bundle built without the
+holds a file over 2 MiB. Any realm's read or write of one writes it, as does a write or truncation that takes a file past
+2 MiB: a child's or a thread's synchronous one before the call returns. A bundle built without the
 plugin imports `orivon-node-shim/sync-ready` (`sync-ready.ts`) for the same wait. It keeps its files in `.orivon-shim-sync/` in the site's folder, and removes the folders whose helper is gone.
 
 **The first load, before the site is marked.** The page is not held, so three things cover what the hold would:

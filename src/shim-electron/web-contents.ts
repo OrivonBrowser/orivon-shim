@@ -8,6 +8,7 @@
 // What other files add to `electron` (`session`, `webFrame`) is read off the realm's `electron` module, which the
 // env answers, at each use: a part imports no other file's exports.
 
+import { bindBundledNames } from './preload-file.js'
 import { refuseDestroyed } from './destroyed.js'
 import type { BundleRef } from './boot-contract.js'
 import { documentStarting } from './document-starting.js'
@@ -408,7 +409,9 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     if (!stuck() && (load.loading || seat.host()?.held !== false)) await new Promise<void>((resolve) => { this.once('did-stop-loading', () => { resolve() }) })
     const page = seat.realm() as PageWindow | undefined
     if (stuck() || typeof page?.eval !== 'function') throw refuse('webContents.executeJavaScript', 'invalid-usage', 'the page of this webContents has no eval to run the code with.')
-    return await page.eval(String(code))
+    const text = String(code)
+    bindBundledNames(page, text)
+    return await page.eval(text)
   }
 
   /** Adds `css` to the page, past any policy of its own (`insert-css.ts`), and answers the key that removes it. The options are not read. */

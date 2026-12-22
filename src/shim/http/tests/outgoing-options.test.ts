@@ -130,6 +130,36 @@ describe('a server\'s uniqueHeaders option', () => {
     expect(own).toContain('Cookie: c=1; d=2')
   })
 
+  it('joins a listed trailer\'s array too, and sends the others one line each, as Node\'s server does', async () => {
+    const trailers = async (nodeSide: boolean): Promise<string> => {
+      const options = { uniqueHeaders: ['x-a'] }
+      const handler = (_request: unknown, response: { setHeader: (name: string, value: string) => void, write: (body: string) => void, addTrailers: (headers: object) => void, end: () => void }): void => {
+        response.setHeader('Trailer', 'X-A, X-B')
+        response.write('b')
+        response.addTrailers({ 'X-A': ['1', '2'], 'X-B': ['3', '4'] })
+        response.end()
+      }
+      const script = 'GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'
+      const after = (data: string): string => data.slice(data.indexOf('\r\n\r\n') + 4)
+      const until = '\r\nx-b: 4\r\n\r\n'
+      if (!nodeSide) {
+        const { port } = await startServer(handler as never, options as never)
+        return after((await rawExchange(port, script, { until })).data.replaceAll('X-B', 'x-b'))
+      }
+      const server = http.createServer(options, handler as never)
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      try {
+        return after((await rawExchange((server.address() as { port: number }).port, script, { until })).data.replaceAll('X-B', 'x-b'))
+      } finally {
+        server.closeAllConnections()
+        await new Promise<void>((resolve) => server.close(() => resolve()))
+      }
+    }
+    const own = await trailers(false)
+    expect(own).toBe(await trailers(true))
+    expect(own).toContain('X-A: 1; 2\r\n')
+  })
+
   it('refuses a name that is no string when the server is made, as Node does', () => {
     expect(() => new Server({ uniqueHeaders: [5] as never })).toThrow(TypeError)
     expect(() => http.createServer({ uniqueHeaders: [5] as never })).toThrow(TypeError)

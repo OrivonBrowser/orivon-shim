@@ -13,7 +13,7 @@
 import { normalize } from 'path/posix'
 import { listenStore, onStore } from './notices.js'
 import { noteListed } from './records.js'
-import { dataIdOf, dataKeyOf, keyOf, under } from './store-keys.js'
+import { dataIdOf, dataKeyOf, hardNames, keyOf, under } from './store-keys.js'
 import type { FileStat } from '../../contracts/handles.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { fsError } from './errors.js'
@@ -118,8 +118,8 @@ function bytesMoved (from: string, to: string): void {
 
 const sharedId = (link: Link | undefined): string | undefined => link?.soft === true ? undefined : link?.hard
 
-/** Whether `key` was made a name of a hard link, or ceased to be one, since `tableVersion()` was `since`: what a call found there may have been the name's empty file. */
-export const wasNameSince = (key: string, since: number): boolean => (renamed.get(key)?.at ?? renamedFrom) > since
+/** Whether `key` was made a name of a hard link, or ceased to be one, since `tableVersion()` was `since`, or may have been: what a call found there may have been the name's empty file. */
+export const wasNameSince = (key: string, since: number): boolean => Math.max(renamed.get(key)?.at ?? 0, renamedFrom) > since
 
 /** The hard link `key` is a name of, or was last. */
 export const lastGroupOf = (key: string): string | undefined => sharedId(entries.get(key)) ?? renamed.get(key)?.id
@@ -200,6 +200,8 @@ export function replaceAll (found: ReadonlyArray<readonly [string, LinkEntry]>, 
     const [was, is] = [sharedId(before.get(path)), sharedId(entries.get(path))]
     if (was !== is) noteName(path, is ?? was as string)
   }
+  // A name made and removed since the tables were last true is in neither.
+  renamedFrom = version
 }
 
 /** This realm's own change is on the disk: the tables follow it. */
@@ -355,6 +357,11 @@ export function fileAt (key: string): string {
 export function sameFile (one: string, other: string): boolean {
   const id = entries.get(one)?.hard
   return id !== undefined && one !== other && id === entries.get(other)?.hard
+}
+
+hardNames.of = (identity) => {
+  const id = dataIdOf(identity)
+  return id === undefined ? [] : namesOf(id)
 }
 
 /** How many names the file at `identity` has, a hard link's data file among them. */

@@ -1,13 +1,14 @@
 // `require` in an isolated frame's document (`isolated-agent.ts`), for a `data:` page of a window whose `webPreferences`
-// give its page Node: `ipcRenderer`, joined to main over the frame's own port, and nothing else. The document has an
-// origin of its own, so there is no Node to give it: every other module, and every other member of `electron`, refuses by
-// name. The tab hears these messages only from a frame it opened for such a window (`isolated-page.ts`), whatever the
-// page writes on its port.
+// give its page Node: `ipcRenderer`, joined to main over the frame's own port, and the modules of Node that need nothing of
+// an origin, where the runtime script has given a layer for them (`provideIsolatedNode`). The document has an origin of
+// its own, so it has no files, storage or sockets: those modules, and every other member of `electron`, refuse by name.
+// The tab hears these messages only from a frame it opened for such a window (`isolated-page.ts`), whatever the page
+// writes on its port.
 
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
 import { copyPacket, NOT_CLONED } from './ipc-copy.js'
-import type { FromFrame } from './isolated-channel.js'
+import type { FromFrame, NodeSeed } from './isolated-channel.js'
 import type { IpcRendererEvent, IpcRendererLike, RealmGlobal } from './seams.js'
 import { refusingProxy } from './unimplemented.js'
 
@@ -18,6 +19,17 @@ export interface IsolatedLink {
   readonly ask: (make: (id: number) => FromFrame) => Promise<unknown>
 }
 
+/**
+ * Gives `view` Node's globals (`process`, `global`, `Buffer`, the timers) and answers its modules: `undefined` for one
+ * the page does not have. The runtime script gives one (`src/shim/bundler/isolated-node.ts`), since this folder holds no
+ * polyfills of Node's.
+ */
+export type IsolatedNodeLayer = (view: RealmGlobal, seed: NodeSeed) => (name: string) => unknown
+
+let layer: IsolatedNodeLayer | undefined
+
+export function provideIsolatedNode (given: IsolatedNodeLayer): void { layer = given }
+
 export interface IsolatedNode {
   /** The page's `require`. */
   readonly require: (name: unknown) => unknown
@@ -27,9 +39,10 @@ export interface IsolatedNode {
 
 /** The page's side of `electron` in Electron, beside `ipcRenderer`. */
 const REFUSED = ['clipboard', 'contextBridge', 'crashReporter', 'nativeImage', 'shell', 'webFrame', 'webUtils']
-const WHY = 'a page of a data: address runs apart from the app, and of Electron and Node it has ipcRenderer alone. Ask main for the rest, or load a page the build lists.'
+const WHY = 'a page of a data: address runs apart from the app, in an origin of its own: of Electron it has ipcRenderer alone, and of Node only what needs no files, storage or network. Ask main for the rest, or load a page the build lists.'
 
-export function createIsolatedNode (view: RealmGlobal, { tell, ask }: IsolatedLink): IsolatedNode {
+export function createIsolatedNode (view: RealmGlobal, { tell, ask }: IsolatedLink, seed: NodeSeed): IsolatedNode {
+  const modules = layer?.(view, seed)
   /** What a message holds, refused here, at the send, where Electron refuses it. */
   const copied = (args: readonly unknown[], ports: readonly unknown[] = []): { args: readonly unknown[], ports: Transferable[] } => {
     const packet = copyPacket({ args, ports }, view, view, NOT_CLONED)
@@ -55,6 +68,8 @@ export function createIsolatedNode (view: RealmGlobal, { tell, ask }: IsolatedLi
   return {
     require: (name) => {
       if (/^electron(\/(renderer|common))?$/.test(String(name))) return electron
+      const found = modules?.(String(name).replace(/^node:/, ''))
+      if (found !== undefined) return found
       throw refuse(`require('${String(name)}')`, 'desktop-shell', WHY)
     },
     heard: (channel, args, ports) => {

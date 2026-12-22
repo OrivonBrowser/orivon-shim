@@ -73,7 +73,9 @@ export function socketLifecycleSuite (streamLabel: string): void {
       socket.destroy(new Error('second'))
       await new Promise<void>((resolve) => socket.once('close', () => resolve()))
       expect(onError).toHaveBeenCalledOnce()
-      expect(fake.rstSent()).toBe(true)
+      // As Node: an error makes no reset, only resetAndDestroy() does.
+      expect(fake.rstSent()).toBe(false)
+      expect(fake.closed()).toBe(true)
     })
 
     it('a clean destroy() sends FIN, not RST, and releases the handle', async () => {

@@ -195,6 +195,16 @@ describe('the first BrowserWindow', () => {
     expect(window.webContents.getURL()).toBe(`file://${APP}/index.html`)
   })
 
+  it('a first window made with show: false has the size it was made with until it is shown, as a hidden window has', () => {
+    const { BrowserWindow } = make()
+    const window = new BrowserWindow({ show: false, width: 400, height: 300 })
+    expect([window.getContentSize(), window.getSize(), window.getBounds()]).toEqual([[400, 300], [400, 300], { x: 40, y: 30, width: 400, height: 300 }])
+    window.show()
+    expect(window.getContentSize()).toEqual([800, 600])
+    const { BrowserWindow: other } = make()
+    expect(new other({ show: false }).getContentSize()).toEqual([800, 600])
+  })
+
   it('answers what the document knows: visible, focused, full screen, the size, the title', () => {
     const { realm, BrowserWindow } = make()
     const window = new BrowserWindow()

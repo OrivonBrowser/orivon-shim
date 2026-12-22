@@ -18,6 +18,7 @@ import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { callDeadline } from '../worker/call-deadline.js'
 import type { FromWorker, ToWorker, WorkerLike } from '../worker/protocol.js'
 import { type RealmView, realmToken } from '../worker/realm-views.js'
+import { SYNCHRONOUS } from '../worker/sync-channel.js'
 import type { SyncOrivonFs } from './sync-orivon.js'
 import { holdWritten } from './held-writes.js'
 
@@ -226,6 +227,16 @@ export function noteLarge (): void {
   if (namesSync()) startSyncAgent()
   if (noted) return
   noted = true
+  const twin = (getOrivon() as unknown as Record<symbol, { fs: SyncOrivonFs } | undefined>)[SYNCHRONOUS]?.fs
+  // A Worker's twin, the one with `open`: the mark is on disk before the call that made the file returns, since a child may
+  // exit on its next line. The page's own channel is left alone, and writes it behind.
+  if (twin?.open !== undefined) {
+    try {
+      twin.mkdir(FOLDER, { recursive: true })
+      twin.writeFile(`${FOLDER}/large`, new Uint8Array(0))
+    } catch { noted = false }
+    return
+  }
   void (async () => {
     const fs = getOrivon().fs
     await fs.mkdir(FOLDER, { recursive: true })

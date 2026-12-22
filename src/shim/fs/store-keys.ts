@@ -28,3 +28,6 @@ export const dataKeyOf = (id: string): string => `${DATA_PREFIX}${id}`
 
 /** The id of the group whose data file `identity` is, or `undefined`. */
 export const dataIdOf = (identity: string): string | undefined => identity.startsWith(DATA_PREFIX) ? identity.slice(DATA_PREFIX.length) : undefined
+
+/** What the link table (links.ts, which fills it in) says of the names of a data file, for notices.ts to tell watchers. */
+export const hardNames: { of?: (identity: string) => readonly string[] } = {}

@@ -72,6 +72,8 @@ describe('net', () => {
     await new Promise<void>((resolve) => client.once('connect', resolve))
     await Promise.all(['a', 'b', 'c'].map(async (name) => await als.run(name, async () => await new Promise<void>((resolve) => { client.write(name, () => { note(`cb ${name}`); resolve() }) }))))
     await als.run('ender', async () => await new Promise<void>((resolve) => { client.end(() => { note('end cb'); resolve() }) }))
+    // The stand-in's listener closes what it accepted with itself, so the connection ends first.
+    await new Promise<void>((resolve) => { client.on('close', () => { resolve() }).resume() })
     server.close()
 
     expect(seen).toEqual(['cb a: a', 'cb b: b', 'cb c: c', 'end cb: ender'])

@@ -11,7 +11,7 @@ import { assertFd, openHandle, openHandleSync, syncHandleOf, type NodeCallback }
 import { announce } from './notices.js'
 import { writeByPathSync } from './names.js'
 import { assertRootOpenAllowed, isRootPath } from './root.js'
-import { confineSync, fsError, pathText, type PathLike } from './paths.js'
+import { confineSync, fsError, pathText, nameUsed, type PathLike } from './paths.js'
 import { guardedSync, syncFs, trySyncFs } from './sync-orivon.js'
 import { toFsError } from './errors.js'
 import { isPicked } from './sync-target.js'
@@ -71,7 +71,7 @@ function rewriteOnPage (path: PathLike, length: unknown): void {
   if (size > 0) bytes.set(guardedSync(() => fs.readFile(confined), { syscall: 'read' }).subarray(0, size))
   const call = { syscall: 'ftruncate' }
   writeByPathSync('fs.truncateSync', path, confined, bytes, call, (at) => { guardedSync(() => { fs.writeFile(at, bytes) }, call) })
-  announce(confined, 'change')
+  announce(confined, 'change', false, nameUsed(path, confined))
 }
 
 /** `fs.truncateSync(path[, len])`. A descriptor is not a path: Node 24 refuses one as a path that is not a string, a Buffer or a URL. */

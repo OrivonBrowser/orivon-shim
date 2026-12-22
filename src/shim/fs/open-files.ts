@@ -18,6 +18,8 @@ export interface OpenFile {
   path: string
   /** The path no longer names this file: it was removed, or another was renamed over it. */
   detached?: boolean
+  /** The name it was opened by, where `path` is a hard link's hidden file. */
+  readonly name?: string | undefined
   /** Where the bytes are, when a link made them another path's (links.ts): what `stat` derives `ino` and `nlink` from. */
   identity?: string
   readonly flags: string

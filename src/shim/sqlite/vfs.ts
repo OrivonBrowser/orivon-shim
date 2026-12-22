@@ -216,6 +216,12 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
     if ((error as { name?: unknown } | null)?.name === 'OrivonShimError') refusal = error as Error
     return (error as { code?: unknown } | null)?.code === 'ENOSPC' ? SQLITE_FULL : code
   }
+  /**
+   * What a lock that could not be asked for answers. Windows refuses for a moment to open, move or remove a file another
+   * realm has open or was killed holding: the lock is not to be had now, and SQLite asks again for as long as `timeout` says.
+   */
+  const unlocked = (error: unknown): number =>
+    ['EPERM', 'EBUSY'].includes(String((error as { code?: unknown } | null)?.code)) ? SQLITE_BUSY : fail(error, SQLITE_IOERR_LOCK)
   const cString = (pointer: number): string => wasm.cstrToJs(pointer)
   /** The end of a commit: the database's bytes are waited for, or published. */
   const committed = (pFile: number): number => {
@@ -461,7 +467,7 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
       try {
         return entry.database.lock(entry.connection, level) ? 0 : SQLITE_BUSY
       } catch (error) {
-        return fail(error, SQLITE_IOERR_LOCK)
+        return unlocked(error)
       }
     },
     // SQLite unlocks when a transaction ends: the moment what it wrote must be in the file.
@@ -481,7 +487,7 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
         wasm.poke32(pOut, open.get(pFile)?.database?.reserved === true ? 1 : 0)
         return 0
       } catch (error) {
-        return fail(error, SQLITE_IOERR_LOCK)
+        return unlocked(error)
       }
     },
     // The end of a commit is also announced here, which is the only signal when the connection keeps its lock (exclusive mode).
@@ -524,7 +530,7 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
           return refused
         } catch (error) {
           index.release(pFile, offset, count)
-          return fail(error, SQLITE_IOERR_LOCK)
+          return unlocked(error)
         }
       }
       let written = everyFileFlushed()

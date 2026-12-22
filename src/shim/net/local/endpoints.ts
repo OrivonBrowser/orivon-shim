@@ -24,6 +24,12 @@ const connectFailure = (code: string, path: string): Error => systemError(code, 
 /** The entries this realm is removing, so a listen right after a close finds the path free. */
 const removing = new Map<string, Promise<void>>()
 
+/**
+ * The listens of this realm not yet bound. Node binds in the call, so a connect made after a listen waits for those
+ * before it asks for a server.
+ */
+const binding = new Set<Promise<void>>()
+
 function codeOf (error: unknown): string {
   const { platformCode, code } = error as { platformCode?: unknown, code?: unknown }
   return typeof platformCode === 'string' ? platformCode : String(code)
@@ -37,6 +43,14 @@ function createFailure (error: unknown, path: string): Error {
 
 /** Binds `path`: the listener a `net.Server` reads connections from, or a rejection with Node's error. */
 export async function listenLocal (path: string): Promise<TcpServer> {
+  const bound = bindLocal(path)
+  const done = (): void => { binding.delete(settled) }
+  const settled: Promise<void> = bound.then(done, done)
+  binding.add(settled)
+  return await bound
+}
+
+async function bindLocal (path: string): Promise<TcpServer> {
   if (tooLong(path)) throw listenFailure('EINVAL', path)
   // The path itself is the new entry, so only its folders are followed.
   const where = await followLinks(localPath(path), false)
@@ -95,7 +109,10 @@ async function somethingAt (where: LocalPath): Promise<boolean> {
 /** Connects to the server of `path`, or rejects as Node does: `ENOENT` where nothing is, `ECONNREFUSED` where no one listens. */
 export async function connectLocal (path: string, signal: AbortSignal, pending = trackHandle(ownLiveness())): Promise<TcpSocket> {
   // `pending` holds the thread from the call until the connection, which holds it itself, is there or has failed.
+  // Read before the first await: a listen made after this call is not waited for.
+  const ahead = [...binding]
   try {
+    if (ahead.length > 0) await Promise.all(ahead)
     return await dialLocal(path, signal)
   } finally {
     pending.release()
@@ -105,6 +122,8 @@ export async function connectLocal (path: string, signal: AbortSignal, pending =
 async function dialLocal (path: string, signal: AbortSignal): Promise<TcpSocket> {
   if (tooLong(path)) throw connectFailure('EINVAL', path)
   const where = await followLinks(localPath(path), true)
+  // A server closing this path takes its entry with it, as Node's does before close() returns.
+  await removing.get(where.key)
   const socket = await connectTo(where.key, signal)
   if (socket !== null) return socket
   throw connectFailure(await somethingAt(where) ? 'ECONNREFUSED' : 'ENOENT', path)

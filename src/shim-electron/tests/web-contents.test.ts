@@ -181,6 +181,17 @@ describe('webContents: the page it shows', () => {
     await expect(Promise.all([contents.executeJavaScript('Promise.resolve("later")'), tasks.drain()])).resolves.toEqual(['later', undefined])
   })
 
+  it('executeJavaScript gives the page the names a bundled main function has for process and Buffer', async () => {
+    const { host } = openPage()
+    const { tasks, realm, contents } = make({ page: host })
+    const own = { versions: {} }
+    Object.assign(realm, { process: own, Buffer: 'the class', process3: 'the page\'s' })
+    const answer = contents.executeJavaScript('1 /* process2 Buffer2 process3 */')
+    await tasks.drain()
+    await answer
+    expect(realm as unknown as Record<string, unknown>).toMatchObject({ process2: own, Buffer2: 'the class', process3: 'the page\'s' })
+  })
+
   it('executeJavaScript rejects with what the code throws, and never runs inside the caller', async () => {
     const { host } = openPage()
     const { tasks, realm, contents } = make({ page: host })

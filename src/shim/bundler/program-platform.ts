@@ -5,8 +5,9 @@
 // Like the plugin, this file is erasable TypeScript that imports only `node:` modules.
 
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
-import type { BuildOptions } from 'esbuild'
+import { createRequire } from 'node:module'
+import { dirname, join, resolve } from 'node:path'
+import type { BuildOptions, PluginBuild } from 'esbuild'
 
 const EXTENSIONS = ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '/index.ts', '/index.js']
 export function fileAt (path: string): string | undefined {
@@ -46,4 +47,72 @@ export function nodeExportOf (dir: string): string | undefined {
   const node = (exports?.['.'] ?? exports)?.node
   const file = typeof node === 'string' ? node : node?.default ?? node?.import
   return file === undefined ? undefined : join(dir, file)
+}
+
+/**
+ * Thread pools whose browser build speaks only to a web Worker. The plugin builds a thread's script for Node, so a page
+ * that runs one takes the pool's Node build too, and both ends speak through `worker_threads`.
+ */
+export const THREAD_POOLS = /^(?:workerpool|threads)(?:\/|$)/
+const IN_THREAD_POOL = /[\\/]node_modules[\\/](?:workerpool|threads)[\\/]/
+
+/** The keys of the `browser` map of the package at `dir`: what esbuild would swap or leave out for a page. */
+function browserKeys (file: string): ReadonlySet<string> {
+  const dir = /^.*[\\/]node_modules[\\/](?:workerpool|threads)(?=[\\/])/.exec(file)?.[0]
+  if (dir === undefined) return new Set()
+  const { browser } = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { browser?: unknown }
+  return new Set(typeof browser === 'object' && browser !== null ? Object.keys(browser) : [])
+}
+
+/** The file Node would load for `request` from `folder`, or undefined where there is none. */
+function asNode (request: string, folder: string): string | undefined {
+  try { return createRequire(join(folder, 'orivon-lookup.js')).resolve(request) } catch { return undefined }
+}
+
+/** Registers on `build` the Node build of the thread pools, past esbuild's own `browser` field. */
+export function registerThreadPools (build: PluginBuild): void {
+  build.onResolve({ filter: THREAD_POOLS }, (args) => {
+    const path = asNode(args.path, args.resolveDir)
+    return path === undefined ? undefined : { path }
+  })
+  // Inside one, its own files and the packages its `browser` map leaves out of a page. A built-in stays the shim's.
+  build.onResolve({ filter: /./ }, (args) => {
+    if (!IN_THREAD_POOL.test(args.importer)) return undefined
+    const relative = /^\.\.?(?:\/|$)/.test(args.path)
+    if (!relative && !browserKeys(args.importer).has(args.path)) return undefined
+    const path = relative ? fileAt(resolve(dirname(args.importer), args.path)) : asNode(args.path, dirname(args.importer))
+    return path === undefined || !/[\\/]/.test(path) ? undefined : { path }
+  })
+}
+
+const ABSENT_NAMESPACE = 'orivon-shim-absent'
+
+/** Whether the package that holds `importer` says it runs without `name`. */
+function optionalFor (importer: string, name: string): boolean {
+  for (let dir = dirname(importer); dir !== dirname(dir); dir = dirname(dir)) {
+    let manifest: { name?: unknown, optionalDependencies?: Record<string, unknown>, peerDependenciesMeta?: Record<string, { optional?: boolean }> }
+    try { manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) } catch { continue }
+    if (typeof manifest.name !== 'string') continue
+    return Object.hasOwn(manifest.optionalDependencies ?? {}, name) || manifest.peerDependenciesMeta?.[name]?.optional === true
+  }
+  return false
+}
+
+/**
+ * An optional dependency a package asks for and that is not installed (`piscina`'s `@napi-rs/nice`, behind a
+ * `.catch`): a module that throws as Node does where it is required, in place of a build error. `installed` says
+ * where a package is, as the plugin finds one.
+ */
+export function registerAbsentOptional (build: PluginBuild, installed: (name: string, fromDir: string) => string | undefined): void {
+  build.onResolve({ filter: /^(?:@[\w.-]+\/)?[\w.-]+(?:\/|$)/ }, (args) => {
+    if (args.kind !== 'require-call' && args.kind !== 'dynamic-import') return undefined
+    if (!/[\\/]node_modules[\\/]/.test(args.importer)) return undefined
+    const name = args.path.split('/').slice(0, args.path.startsWith('@') ? 2 : 1).join('/')
+    return installed(name, dirname(args.importer)) === undefined && optionalFor(args.importer, name) ? { path: args.path, namespace: ABSENT_NAMESPACE } : undefined
+  })
+  build.onLoad({ filter: /.*/, namespace: ABSENT_NAMESPACE }, (args) => ({
+    contents: `throw Object.assign(new Error(${JSON.stringify(`Cannot find module '${args.path}'`)}), { code: 'MODULE_NOT_FOUND' })
+`,
+    loader: 'js'
+  }))
 }

@@ -16,8 +16,9 @@ import { MIRRORS, textContents } from './clipboard-mirror.js'
 import { keepMessagesApart } from './apart-messages.js'
 import { refuse } from './errors.js'
 import { holdScripts } from './held-script.js'
+import { checkInput, PAGE_INPUT, type InputEvent } from './input-events.js'
 import { PAGE_STYLE } from './insert-css.js'
-import { HELLO, ISOLATED_ATTRIBUTE, type AgentOptions, type AskedForm, type AskedAnswer, type AskedRequest, type FromFrame, type FromRenderer, type FromTab } from './isolated-channel.js'
+import { HELLO, ISOLATED_ATTRIBUTE, type AgentOptions, type AskedForm, type AskedAnswer, type AskedRequest, type FromFrame, type FromRenderer, type FromTab, type NodeSeed } from './isolated-channel.js'
 import { opaqueAnswer } from './client-fetch.js'
 import { allowsOrigin, mayCross } from './cors-preflight.js'
 import { PICTURE_SOURCE, type PictureSource } from './picture-source.js'
@@ -119,6 +120,14 @@ function compose (tab: RealmGlobal, given: IsolatedDocument, runtime: string | u
   return (parsed.doctype === null ? '' : '<!doctype html>') + parsed.documentElement.outerHTML
 }
 
+/** What the tab's `process` hands a page given Node, in the tab's own strings. */
+function nodeSeed (tab: RealmGlobal): NodeSeed {
+  const process = tab.process
+  const env = Object.fromEntries(Object.entries(process?.env ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+  const { electron, chrome } = (process?.versions ?? {}) as { electron?: string, chrome?: string }
+  return { env, identity: electron === undefined ? undefined : { electron, chrome: chrome ?? '' } }
+}
+
 /** Puts `given` in a frame of the tab. */
 export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument): ShownPage {
   const { tab, report } = frame
@@ -209,6 +218,12 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
     /** The events of a page's own `navigation`, which a document with no origin does not have: `webContents` hears where the page goes by them. */
     navigation: heard,
     [PICTURE_SOURCE]: picture,
+    [PAGE_INPUT]: (event: InputEvent) => {
+      checkInput(event)
+      const { type, keyCode, modifiers, x, y, button, clickCount, deltaX, deltaY, movementX, movementY } = event
+      const sent = { type, keyCode, modifiers, x, y, button, clickCount, deltaX, deltaY, movementX, movementY }
+      void connected.promise.then(() => { tell({ say: 'input', event: sent }) })
+    },
     [PAGE_STYLE]: (css: string) => {
       const key = ++count
       void connected.promise.then(() => { tell({ say: 'style', key, css }) })
@@ -404,7 +419,7 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
 
   frame.lay(element)
   element.setAttribute('sandbox', ISOLATED_SANDBOX)
-  element.setAttribute('srcdoc', compose(tab, given, frame.runtime, { key, node: frame.ipc !== undefined, address: given.address }))
+  element.setAttribute('srcdoc', compose(tab, given, frame.runtime, { key, node: frame.ipc === undefined ? undefined : nodeSeed(tab), address: given.address }))
   document.documentElement.appendChild(element)
   // The document comes in a later task, so nothing has run in the frame yet.
   if (element.contentWindow !== null) keepMessagesApart(tab, element.contentWindow, greet)

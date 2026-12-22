@@ -112,6 +112,18 @@ describe('the shared-runtime entry', () => {
     expect(ran.stderr).toContain(`globalThis.${RUNTIME_GLOBAL}.env`)
   })
 
+  it("answers electron to a require made at run time, as a file that a preload chosen at run time requires asks for it", () => {
+    const probe = [
+      "const { runtime } = globalThis.__orivonElectron",
+      "const load = runtime.require('module').createRequire('/app/preload.js')",
+      "const electron = runtime.require('electron')",
+      "globalThis.out = ['electron', 'electron/renderer', 'electron/main', 'electron/common'].map((name) => load(name) === electron)"
+    ].join('\n')
+    const ran = runBundles(dir, [{ text: script, format: 'iife' }, { text: probe, format: 'iife' }], 'env')
+    expect(ran.status, ran.stderr).toBe(0)
+    expect(ran.out).toEqual([true, true, true, true])
+  })
+
   it('answers the bundles of an app the same modules: a main and a preload built with shared modules run against it', async () => {
     const main = await shared('main', [
       "import { readFileSync } from 'fs'",

@@ -154,12 +154,21 @@ export function createBaseWindow (deps: BaseDeps) {
       return documents.some((document) => document?.fullscreenElement !== null && document?.fullscreenElement !== undefined)
     }
 
-    /** On the screen. The first window's is the page's inner size, at the browser window's place: a tab has no frame. */
+    /**
+     * On the screen. The first window's is the page's inner size, at the browser window's place: a tab has no frame. Made
+     * with `show: false`, it has the size it was made with until it is shown, as a hidden window of Electron's has.
+     */
     getBounds (): Rectangle {
       const state = this[STATE]
       if (state.painted !== undefined) return state.painted.bounds()
       const page = this.page()
-      const bounds = { x: whole(page?.screenX), y: whole(page?.screenY), width: whole(page?.innerWidth), height: whole(page?.innerHeight) }
+      // A page with an origin of its own has no size here: it fills the tab, or its window does.
+      const tab = this.id === 1 ? deps.tab as unknown as PageWindow : undefined
+      const bounds = { x: whole(page?.screenX ?? tab?.screenX), y: whole(page?.screenY ?? tab?.screenY), width: whole(page?.innerWidth ?? tab?.innerWidth), height: whole(page?.innerHeight ?? tab?.innerHeight) }
+      if (this.id === 1 && !state.shown) {
+        const { width, height } = readSettings(state.options as Record<string, unknown>)
+        return { ...bounds, width, height }
+      }
       if (!this.isMaximized() && !this.isFullScreen()) state.normal = { ...bounds }
       return bounds
     }
@@ -223,7 +232,7 @@ export function createBaseWindow (deps: BaseDeps) {
 
     showInactive (): void {
       const state = this[STATE]
-      if (state.painted === undefined) return
+      if (state.painted === undefined) { this.show(); return }
       state.shown = true
       state.painted.show(false)
     }

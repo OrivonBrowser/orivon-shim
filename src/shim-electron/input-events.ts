@@ -79,6 +79,14 @@ export function insertInto (document: Document, text: string): void {
 
 export interface InputSender { send (event: InputEvent): void }
 
+/** On a page with no document here: sends the event to the page's own sender (`isolated-page.ts`). */
+export const PAGE_INPUT: unique symbol = Symbol('orivon.electron.pageInput')
+
+/** Refuses what Electron cannot convert to an event. */
+export function checkInput (event: InputEvent): void {
+  if (event === null || typeof event !== 'object' || typeof event.type !== 'string') throw new TypeError('Error processing argument at index 0, conversion failure from ' + String(event))
+}
+
 export function createInputSender (realm: () => InputRealm | undefined): InputSender {
   let pressed: { target: Element, button: number } | undefined
 
@@ -177,7 +185,7 @@ export function createInputSender (realm: () => InputRealm | undefined): InputSe
 
   return {
     send (event) {
-      if (event === null || typeof event !== 'object' || typeof event.type !== 'string') throw new TypeError('Error processing argument at index 0, conversion failure from ' + String(event))
+      checkInput(event)
       const page = realm()
       const document = page?.document
       if (page === undefined || document?.body == null) return
