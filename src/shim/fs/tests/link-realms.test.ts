@@ -223,6 +223,26 @@ describe('two realms that have not told each other', () => {
     expect([await read('w'), await read('x'), await read('y'), (await one.promises.stat('w'))?.nlink]).toEqual(['new', 'new', 'new', 3])
   })
 
+  it('what a page wrote through an open file reaches the file another tab links, or removes the other name of, meanwhile', async () => {
+    vi.stubGlobal('BroadcastChannel', undefined)
+    const { fs: page } = await loadShim('page')
+    vi.resetModules()
+    const tab = await import('../fs.js')
+    page.writeFileSync('a', 'old text')
+    page.writeFileSync('p', 'plain')
+    page.linkSync('a', 'b')
+    for (const [name, change] of [['p', () => { tab.linkSync('p', 'c') }], ['b', () => { tab.unlinkSync('a') }]] as const) {
+      const fd = page.openSync(name, 'r+')
+      page.writeSync(fd, 'NEW', 0)
+      change()
+      page.closeSync(fd)
+    }
+    for (const fs of [page, tab]) expect(['p', 'c', 'a', 'b'].map((name) => text(fs, name))).toEqual(['NEWin', 'NEWin', 'ENOENT', 'NEW text'])
+    page.truncateSync('p', 3)
+    page.copyFileSync('b', 'c')
+    expect([text(tab, 'p'), text(tab, 'c'), tab.statSync('c')?.nlink]).toEqual(['NEW text', 'NEW text', 2])
+  })
+
   it('an empty file opened as a name, renamed before it is looked at again, is not the file that is written', async () => {
     const { one, other, sync } = await twoRealms()
     one.linkSync('seed', 'seed2')
