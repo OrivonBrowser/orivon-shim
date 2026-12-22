@@ -139,7 +139,7 @@ describe('a signal to a child that listens for it', () => {
     forkModules.set(`${ORIGIN}/graceful.js`, (scope) => {
       const { process } = scope as unknown as Scope
       installSignals(process)
-      process.on('SIGTERM', (name) => { process.stdout.write(`got ${String(name)}`, () => { process.exit(7) }) })
+      process.on('SIGTERM', (name) => { process.stdout.write(`got ${String(name)}`, () => { try { process.exit(7) } catch {} }) })
       process.on('message', () => {})
       process.send('ready')
     })
