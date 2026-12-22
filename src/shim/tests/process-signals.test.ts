@@ -61,7 +61,7 @@ describe('process.kill and process._kill', () => {
     const node = inNode('kill-wrong-arguments')
     expect(node.result, node.stdout).toBeInstanceOf(Array)
     const expected = asLinuxAnswers(node.result as unknown[])
-    // The page is pid 1: its own pid in the case is the page's.
+    // The case's own pid is the page's.
     const here = await inShim('kill-wrong-arguments', install())
     expect(here).toEqual(expected)
     // On a Linux host the answers above are Node's own, unchanged.
@@ -129,7 +129,8 @@ describe('process.kill and process._kill', () => {
       expect(onExit).not.toHaveBeenCalled()
     }
     // With no host to end it, the page throws the refusal naming the signal.
-    expect(() => install().kill(1, 'SIGTERM')).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'process.kill', reason: 'not-applicable' }))
+    const alone = install()
+    expect(() => alone.kill(alone.pid, 'SIGTERM')).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'process.kill', reason: 'not-applicable' }))
   })
 
   it('never lets a listener hold SIGKILL or SIGSTOP: they end the program (or pass) whatever listens', () => {

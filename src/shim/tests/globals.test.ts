@@ -77,7 +77,13 @@ describe('installGlobals', () => {
         APPDATA: VIRTUAL_ROOT,
         TMPDIR: VIRTUAL_TMPDIR,
         TMP: VIRTUAL_TMPDIR,
-        TEMP: VIRTUAL_TMPDIR
+        TEMP: VIRTUAL_TMPDIR,
+        PATH: '/usr/local/bin:/usr/bin:/bin',
+        USER: 'user',
+        LOGNAME: 'user',
+        SHELL: '/bin/sh',
+        LANG: 'C.UTF-8',
+        PWD: VIRTUAL_ROOT
       })
     })
 

@@ -277,6 +277,8 @@ export class Worker extends EventEmitter {
       env,
       cwd: processDirectory(),
       threadId: this.#threadId,
+      pid: globalThis.process.pid,
+      ppid: globalThis.process.ppid,
       workerData,
       name,
       resourceLimits: settledResourceLimits(options.resourceLimits),

@@ -388,4 +388,6 @@ export interface GlobalsTarget {
   /** An `Immediate`, or the number an earlier `setImmediate` of the shim returned. */
   clearImmediate?: (handle?: unknown) => void
   reportError?: (error: unknown) => void
+  addEventListener?: (type: string, listener: (event: never) => void) => void
+  removeEventListener?: (type: string, listener: (event: never) => void) => void
 }
