@@ -14,7 +14,7 @@ const SYSTEM = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"](?:node:)?(
 function packageOf (file: string): { readonly dir: string, readonly name: string, readonly path: string } | undefined {
   const found = /^(.*[\\/]node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+))[\\/](.*)$/.exec(file)
   if (found === null) return undefined
-  return { dir: found[1] as string, name: (found[2] as string).replace('\\', '/'), path: (found[3] as string).replaceAll('\\', '/') }
+  return { dir: found[1] as string, name: (found[2] as string).replaceAll('\\', '/'), path: (found[3] as string).replaceAll('\\', '/') }
 }
 
 const bare = (path: string): string => posix.normalize(path).replace(/\.[cm]?js$/, '')

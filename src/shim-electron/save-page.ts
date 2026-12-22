@@ -143,7 +143,7 @@ async function completePage (document: Document, folder: Folder, read: ReadAddre
   for (const [selector, attribute] of LINKS) {
     for (const element of all(root, selector)) {
       const value = element.getAttribute(attribute) ?? ''
-      if (value === '' || value.startsWith('#') || value.startsWith('./') || value.startsWith('javascript:')) continue
+      if (value === '' || value.startsWith('#') || value.startsWith('./') || isScriptOrData(value)) continue
       const address = absolute(value, base)
       if (address !== undefined) element.setAttribute(attribute, address)
     }
@@ -156,6 +156,9 @@ async function completePage (document: Document, folder: Folder, read: ReadAddre
   addContentType(root)
   return `${doctypeLine(document)}${savedFrom(url)}${root.outerHTML}`
 }
+
+/** An address that holds its own content, which stays as written. */
+const isScriptOrData = (value: string): boolean => value.startsWith('javascript:') || value.startsWith('vbscript:') || value.startsWith('data:')
 
 /** `name` without its extension, plus `_files`. */
 export function filesFolder (file: string): string {
@@ -229,7 +232,7 @@ async function archivePage (document: Document, read: ReadAddress, parts: Map<st
   for (const [selector, attribute] of ABSOLUTE) {
     for (const element of all(root, selector)) {
       const value = element.getAttribute(attribute) ?? ''
-      if (value === '' || value.startsWith('#') || value.startsWith('javascript:')) continue
+      if (value === '' || value.startsWith('#') || isScriptOrData(value)) continue
       const address = absolute(value, base)
       if (address !== undefined) element.setAttribute(attribute, address)
     }

@@ -107,7 +107,7 @@ function matches (text: string, pattern: RegExp): RegExpExecArray[] {
   return [...text.matchAll(pattern)] as RegExpExecArray[]
 }
 
-const escapeName = (name: string): string => name.replace(/\$/g, '\\$')
+const escapeName = (name: string): string => name.replace(/[\\$]/g, '\\$&')
 
 /** The names a file calls `name` by: its own, and each one an import or a destructure gave it (a minified package's `as t`). */
 function aliases (mask: string, name: string): string {

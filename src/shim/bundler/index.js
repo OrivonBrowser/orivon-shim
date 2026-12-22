@@ -10,7 +10,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, extname } from "node:path";
 var SOURCE_LOADERS = { ".js": "js", ".cjs": "js", ".mjs": "js", ".jsx": "jsx", ".ts": "ts", ".cts": "ts", ".mts": "ts", ".tsx": "tsx" };
-var PROLOGUE = /^(?:#![^\n]*\n)?(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:(['"])use strict\1;?)?/;
+var PROLOGUE = /^(?:#![^\n]*\n)?(?:\s|\/\/[^\n]*\n|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/)*(?:(['"])use strict\1;?)?/;
 function afterPrologue(source, code) {
   const prologue = PROLOGUE.exec(source)?.[0] ?? "";
   return `${prologue}${/['"]$/.test(prologue) ? ";" : ""}${code}${source.slice(prologue.length)}`;
@@ -1072,7 +1072,7 @@ function emptiesImportMeta({ format, platform }) {
 function matches(text, pattern) {
   return [...text.matchAll(pattern)];
 }
-var escapeName = (name) => name.replace(/\$/g, "\\$");
+var escapeName = (name) => name.replace(/[\\$]/g, "\\$&");
 function aliases(mask, name) {
   const given = matches(mask, new RegExp(`(?<![\\w$])${name}\\s*(?:\\bas\\b|:)\\s*([A-Za-z_$][\\w$]*)`, "g")).map((match) => match[1]);
   return [name, ...given].map(escapeName).join("|");
@@ -1282,7 +1282,7 @@ function esbuildBundles(argument2) {
 var LOADER = '(s,o)=>import("node:module").then((m)=>m.default[Symbol.for("orivon.module.import")]((a,b)=>{const t=b?.with?.type;return t==="json"?import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ a,{with:{type:"json"}}):t==="css"?import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ a,{with:{type:"css"}}):import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ a)},s,o))';
 var OPEN = `Reflect.apply(${LOADER},void 0,[`;
 var CLOSE = "])";
-var OPENING = /import(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*\(/y;
+var OPENING = /import(?:\s|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/|\/\/[^\n]*\n)*\(/y;
 var EVALUATED = 'globalThis[Symbol.for("orivon.module.evalImports")]';
 var stringValue = (node) => isString(node) ? node.value : isPlainTemplate(node) ? node.quasis[0].value.cooked : void 0;
 function compiledCode(node, bound) {
@@ -1594,7 +1594,7 @@ var SYSTEM = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"](?:node:)?(?:
 function packageOf(file) {
   const found = /^(.*[\\/]node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+))[\\/](.*)$/.exec(file);
   if (found === null) return void 0;
-  return { dir: found[1], name: found[2].replace("\\", "/"), path: found[3].replaceAll("\\", "/") };
+  return { dir: found[1], name: found[2].replaceAll("\\", "/"), path: found[3].replaceAll("\\", "/") };
 }
 var bare = (path) => posix.normalize(path).replace(/\.[cm]?js$/, "");
 function exported(tree, browser, found) {
@@ -1737,7 +1737,7 @@ function argument(source, mask, from) {
   return "";
 }
 function constant(source, mask, name) {
-  const found = new RegExp(`\\b(?:const|let|var)\\s+${name.replace(/\$/g, "\\$")}\\s*(?::[^=\\n]*)?=\\s*`).exec(mask);
+  const found = new RegExp(`\\b(?:const|let|var)\\s+${name.replace(/[\\$]/g, "\\$&")}\\s*(?::[^=\\n]*)?=\\s*`).exec(mask);
   if (found === null) return void 0;
   const from = found.index + found[0].length;
   const end = source.indexOf("\n", from);

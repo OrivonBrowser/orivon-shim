@@ -99,7 +99,7 @@ describe('a server on the engine beside Node\'s', () => {
       const port = await listen(server)
       const before = without(await client(port))
       server.setSecureContext({ key: certs.OTHER_KEY, cert: certs.OTHER_CERT })
-      const after = await client(port, { rejectUnauthorized: false })
+      const after = await client(port, { servername: 'other.example' })
       return { before, after: { protocol: after.protocol, subject: after.subject } }
     })
     expect(ours).toEqual(node)
@@ -112,7 +112,7 @@ describe('a server on the engine beside Node\'s', () => {
       const server = tls.createServer(PAIR, echo)
       const port = await listen(server)
       server.addContext('*.example', { key: certs.OTHER_KEY, cert: certs.OTHER_CERT })
-      const named = await client(port, { servername: 'a.example', rejectUnauthorized: false })
+      const named = await client(port, { servername: 'other.example' })
       const other = await client(port)
       return [named.subject, other.subject]
     })
