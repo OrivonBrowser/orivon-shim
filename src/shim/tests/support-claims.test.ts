@@ -352,28 +352,26 @@ describe('where a member works but not as Node does', () => {
     expect(eventEmitterRowNote()).toContain('whatever the emitter')
   })
 
-  it('string_decoder strips a byte order mark and keeps the name ucs2', async () => {
+  it('string_decoder keeps a byte order mark and names ucs2 as Node does', async () => {
     const shim = await import('../polyfills/string-decoder.js')
-    const bytes = Buffer.from([0xEF, 0xBB, 0xBF, 0x61])
-    expect(new shim.StringDecoder('utf8').write(bytes)).toBe('a')
-    expect(new NodeStringDecoder('utf8').write(bytes)).toBe('\ufeffa')
-    expect(new shim.StringDecoder('ucs2').encoding).toBe('ucs2')
-    expect((new NodeStringDecoder('ucs2') as unknown as { encoding: string }).encoding).toBe('utf16le')
+    const bytes = Uint8Array.of(0xEF, 0xBB, 0xBF, 0x61)
+    expect(new shim.StringDecoder('utf8').write(bytes)).toBe(new NodeStringDecoder('utf8').write(bytes))
+    expect(new shim.StringDecoder('ucs2').encoding).toBe((new NodeStringDecoder('ucs2') as unknown as { encoding: string }).encoding)
   })
 
-  it('stream\'s setEncoding of UTF-16LE text turns a lone high surrogate at the end into U+FFFD, and joins a surrogate pair split across three chunks, where Node keeps the surrogate and delivers two strings', async () => {
+  it('stream\'s setEncoding of UTF-16LE and UTF-8 text answers as Node does for a byte order mark, a lone surrogate, an odd last byte and a split pair', async () => {
     // One program on the page's Readable (bundled for a page, so it decodes through the shim's string_decoder) and on Node's.
     const program = `async (Readable, Buffer, cases) => {
       const result = {}
       for (const [name, chunks] of Object.entries(cases)) {
         const readable = new Readable({ read () {} })
-        readable.setEncoding('utf16le')
+        readable.setEncoding(name.startsWith('utf8') ? 'utf8' : 'ucs2')
         const parts = []
         const done = new Promise((resolve) => { readable.on('data', (part) => { parts.push(part) }); readable.on('end', resolve) })
         for (const chunk of chunks) readable.push(Buffer.from(chunk))
         readable.push(null)
         await done
-        result[name] = parts
+        result[name] = [readable.readableEncoding, ...parts]
       }
       return result
     }`
@@ -382,7 +380,10 @@ describe('where a member works but not as Node does', () => {
       loneHighSurrogate: [[0x3d, 0xd8]],
       pairInOneChunk: [[0x3d, 0xd8, 0x00, 0xde]],
       pairSplitAfterItsHighHalf: [[0x3d, 0xd8], [0x00], [0xde]],
-      pairSplitInsideItsHighHalf: [[0x3d], [0xd8, 0x00], [0xde]]
+      pairSplitInsideItsHighHalf: [[0x3d], [0xd8, 0x00], [0xde]],
+      oddLastByte: [[0x61, 0x00, 0x62]],
+      utf16Mark: [[0xff, 0xfe, 0x61, 0x00]],
+      utf8Mark: [[0xef, 0xbb], [0xbf, 0x61]]
     }
     const built = await esbuild.build({
       stdin: { contents: `import { Buffer } from 'buffer'\nimport { Readable } from 'stream'\nglobalThis.__utf16Claim = (${program})(Readable, Buffer, ${JSON.stringify(cases)})`, resolveDir: process.cwd(), sourcefile: 'utf16-claim.js', loader: 'js' },
@@ -399,15 +400,7 @@ describe('where a member works but not as Node does', () => {
     new Function(output.text)()
     const onPage = await (globalThis as unknown as { __utf16Claim: Promise<Record<string, string[]>> }).__utf16Claim
     const onNode = await (0, eval)(program)(nodeStream.Readable, Buffer, cases) as Record<string, string[]>
-    expect(onNode.loneHighSurrogate).toEqual(['\ud83d'])
-    expect(onPage.loneHighSurrogate).toEqual(['\ufffd'])
-    expect(onNode.pairSplitInsideItsHighHalf).toEqual(['\ud83d', '\ude00'])
-    expect(onPage.pairSplitInsideItsHighHalf).toEqual(['\u{1f600}'])
-    // Where the chunks split the pair in other places Node, too, delivers it as one character.
-    expect(onNode.pairInOneChunk).toEqual(['\u{1f600}'])
-    expect(onPage.pairInOneChunk).toEqual(['\u{1f600}'])
-    expect(onNode.pairSplitAfterItsHighHalf).toEqual(['\u{1f600}'])
-    expect(onPage.pairSplitAfterItsHighHalf).toEqual(['\u{1f600}'])
+    expect(onPage).toEqual(onNode)
   }, 60_000)
 
   it('assert fails a non-string match and two different URLs as Node does, and words an unreadable falsy ok as Node does', async () => {
@@ -511,7 +504,9 @@ describe('where a member works but not as Node does', () => {
 
   it('os answers placeholders and module lists what is mapped', async () => {
     const os = await import('../polyfills/os.js')
-    expect([os.platform(), os.arch(), os.freemem(), os.loadavg(), os.networkInterfaces(), os.uptime()]).toEqual(['linux', 'x64', Number.MAX_VALUE, [], {}, 0])
+    expect([os.platform(), os.arch(), os.loadavg(), Object.keys(os.networkInterfaces()), os.uptime()]).toEqual(['linux', 'x64', [0, 0, 0], ['lo'], 0])
+    expect(os.freemem()).toBeLessThanOrEqual(os.totalmem())
+    expect(os.totalmem()).toBeLessThanOrEqual(Number.MAX_SAFE_INTEGER)
     expect([os.version(), os.machine(), os.userInfo().username, os.userInfo().uid]).toEqual(['#1 SMP PREEMPT_DYNAMIC', 'x86_64', 'user', 1000])
     expect(os.version()).not.toBe(nodeOs.version())
     // A pid no process has: Node asks the system and throws, the shim answers the normal priority, and setPriority keeps nothing.
