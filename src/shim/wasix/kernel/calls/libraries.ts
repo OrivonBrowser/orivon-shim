@@ -13,6 +13,8 @@ import { LibraryFailure, plan, type Found, type Known } from './libraries-search
 /** A wait for other threads looks again this often: a thread that parks on a futex tells nobody. */
 const LOOK_MS = 2
 const DATA = 1 << 16
+const MOST_VALUES = 1000
+const MOST_CLOSURES = 1 << 16
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
@@ -30,6 +32,8 @@ interface State {
   readonly log: LinkEntry[]
   readonly libraries: Map<number, Library>
   readonly known: Known
+  /** The place in the log of what each closure slot holds. */
+  readonly closures: Map<number, number>
   /** Found for the thread that holds the lock, not yet committed. */
   pending: Found[]
   readonly applied: WeakMap<Thread, number>
@@ -40,7 +44,7 @@ const states = new WeakMap<Process, State>()
 function stateOf (process: Process): State {
   let state = states.get(process)
   if (state === undefined || state.program !== process.program) {
-    state = { program: process.program, owner: undefined, depth: 0, log: [], libraries: new Map(), known: { names: new Map(), paths: new Map(), next: 2 }, pending: [], applied: new WeakMap() }
+    state = { program: process.program, owner: undefined, depth: 0, log: [], libraries: new Map(), closures: new Map(), known: { names: new Map(), paths: new Map(), next: 2 }, pending: [], applied: new WeakMap() }
     states.set(process, state)
   }
   return state
@@ -201,6 +205,21 @@ export const librariesCalls: CallFamily = {
   },
   $dl_slots: async (call, count: number) => {
     await record(call, stateOf(call.process), { op: 'slots', count: count >>> 0 })
+    return E.SUCCESS
+  },
+  $dl_closure: async (call, slot: number, backing: number, environment: number, parametersAt: number, parameterCount: number, resultsAt: number, resultCount: number) => {
+    const state = stateOf(call.process)
+    const codes = (ptr: number, count: number): number[] => {
+      if (count >>> 0 > MOST_VALUES) throw fail(E.INVAL)
+      return Array.from(call.memory.bytes(ptr, count))
+    }
+    const entry: LinkEntry = { op: 'closure', slot: slot >>> 0, backing: backing >>> 0, environment, parameters: codes(parametersAt, parameterCount), results: codes(resultsAt, resultCount) }
+    // Preparing a slot again replaces what was recorded for it, which keeps the record bounded by the slots.
+    const earlier = state.closures.get(entry.slot)
+    if (earlier !== undefined) state.log[earlier] = { op: 'nothing' }
+    else if (state.closures.size >= MOST_CLOSURES) throw fail(E.NOMEM)
+    state.closures.set(entry.slot, state.log.length)
+    await record(call, state, entry)
     return E.SUCCESS
   },
   $dl_log: async (call, from: number) => {
