@@ -22,7 +22,7 @@ export const MEMBERS: readonly SupportRow[] = [
     '`persist:` partition is back at the next start and any other starts empty. Cookies the site itself sets, service workers, files in the ' +
     'origin private file system and a `<webview>` of another site are not split by session; the tab\'s own `indexedDB.databases()` and ' +
     '`localStorage` listings show the other partitions\' prefixed names, and its `localStorage.clear()` takes their keys. The `cache` option is not read.',
-    'own cookies, hooks and page storage; a prefix in the site\'s storage'),
+    'own cookies, hooks and page storage'),
   ...of('session')('different', 'fromPath', 'Answers the persistent session of the folder the absolute path names, the same one for the same ' +
     'folder, with its own cookies, hooks and page storage; an empty or relative path throws as in Electron. The folder is in the app\'s private ' +
     'files and holds the cookies; the page storage is kept under a prefix, as a partition\'s is.', 'a session of its own for each path'),
