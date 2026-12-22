@@ -4,7 +4,7 @@
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import esbuild from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -196,7 +196,8 @@ module.exports = Promise.all([load('./dep.mjs'), lazy(), indirect('./dep.mjs'), 
     writeFileSync(join(at, 'out.cjs'), `globalThis.self=globalThis;${built.outputFiles[0]?.text ?? ''}`)
     const ran = spawnSync(process.execPath, ['--no-warnings', join(at, 'out.cjs')], { encoding: 'utf8' })
     expect(ran.stderr).toBe('')
-    expect(JSON.parse(ran.stdout)).toEqual(JSON.parse(node.stdout))
+    // A page's `path.sep` is Linux's on every system.
+    expect(JSON.parse(ran.stdout)).toEqual((JSON.parse(node.stdout) as unknown[]).map((value) => value === sep ? '/' : value))
   }, 60_000)
 
   it('leaves every other Function and eval as written', async () => {

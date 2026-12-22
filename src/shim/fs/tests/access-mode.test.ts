@@ -40,8 +40,8 @@ async function answers (fs: typeof node.promises, at: (name: string) => string):
 }
 
 describe('access, by the kept mode', () => {
-  // Node's own answers for root differ: every read and write is allowed it.
-  it.skipIf(process.getuid?.() === 0)('answers as Node does for the owner of the file', async () => {
+  // Node's own answers differ for root, who is allowed every read and write, and on Windows, which keeps no mode but read-only.
+  it.skipIf(process.getuid?.() === 0 || process.platform === 'win32')('answers as Node does for the owner of the file', async () => {
     disk = await createRealDiskFs()
     ;(globalThis as GlobalWithOrivon).orivon = disk.orivon as unknown as Orivon
     const fs = (await import('../fs.js')).promises as unknown as typeof node.promises

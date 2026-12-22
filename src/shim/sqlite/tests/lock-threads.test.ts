@@ -169,13 +169,13 @@ describe('two threads on one database file', () => {
     const [a, b] = await seeded()
     await b.run('close')
     await b.run('open', DB, { timeout: 5000 })
-    let done = false
-    const loop = a.run('insertMany', 400).then(() => { done = true })
+    const loop = a.run('insertMany', 400)
     await new Promise((resolve) => setTimeout(resolve, 100))
     const seen = await b.run('all', COUNT) as Array<{ n: number }>
-    expect(done).toBe(false)
-    expect(seen[0]?.n).toBeGreaterThan(0)
     await loop
+    // Some of its rows and not all: 401 are there at the end.
+    expect(seen[0]?.n).toBeGreaterThan(0)
+    expect(seen[0]?.n).toBeLessThan(401)
   }, 60_000)
 
   it('a thread stopped holding the lock is cleared on the attempt after its Web Lock came free', async () => {

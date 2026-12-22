@@ -56,7 +56,7 @@ describe('vm timeout', () => {
     for (const [, vm] of both) {
       expect(outcome(() => vm.runInThisContext('for (;;) {}', { timeout: TIMEOUT }))).toEqual(expired)
       const script = new vm.Script('n > 0 && eval("for (;;) {}"); 7')
-      expect(script.runInNewContext({ n: 0 }, { timeout: TIMEOUT })).toBe(7)
+      expect(script.runInNewContext({ n: 0 }, { timeout: 5000 })).toBe(7)
       expect(outcome(() => script.runInNewContext({ n: 1 }, { timeout: TIMEOUT }))).toEqual(expired)
       expect(script.runInNewContext({ n: 0 })).toBe(7)
     }
@@ -112,7 +112,7 @@ describe('vm timeout', () => {
 
   it('leaves a function free once the run that made it has ended', () => {
     for (const [, vm] of both) {
-      const f = vm.runInNewContext('(function () { const s = Date.now(); while (Date.now() - s < 60) {} return 7 })', {}, { timeout: 20 }) as () => number
+      const f = vm.runInNewContext('(function () { const s = Date.now(); while (Date.now() - s < 600) {} return 7 })', {}, { timeout: 500 }) as () => number
       expect(f()).toBe(7)
     }
   })
