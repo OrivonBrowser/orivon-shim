@@ -8,7 +8,7 @@ import cryptoBrowserify from 'crypto-browserify'
 import type { RsaKey } from './crypto-key-encoding.js'
 import { asymmetricKeyOf, createPublicKey, isBinary, isKeyObject, pemOf, secretKeyBytes, wrongType } from './crypto-key-object.js'
 import { publicKeyFault } from './crypto-rsa-signature.js'
-import { type JobFailure, openssl } from './crypto-sign-failure.js'
+import { type JobFailure, OPENSSL, openssl } from './crypto-sign-failure.js'
 
 type Half = 'public' | 'private'
 
@@ -43,6 +43,14 @@ export function publicKeyFailure (key: unknown, kinds: ReadonlyArray<RsaKey['kin
   return fault === undefined ? undefined : openssl(fault, stack)
 }
 
+/** OpenSSL's failure for a `KeyObject` of a type RSA's operations take none of. */
+function keyTypeFailure (key: unknown): JobFailure | undefined {
+  const held = typeof key === 'object' && key !== null && !ArrayBuffer.isView(key) && isKeyObject((key as { key?: unknown }).key) ? (key as { key: unknown }).key : key
+  if (!isKeyObject(held) || held.type === 'secret') return undefined
+  const { kind } = asymmetricKeyOf(held).key
+  return kind === 'rsa' || kind === 'rsa-pss' ? undefined : openssl(OPENSSL.unsupportedKeyType)
+}
+
 /** Node's check of a data argument (`getArrayBufferOrView`): a string or a binary, else `ERR_INVALID_ARG_TYPE` naming `name`. */
 export function requireData (value: unknown, name: string): void {
   if (typeof value !== 'string' && !isBinary(value)) throw wrongType(name, DATA_TYPES, value)
@@ -71,7 +79,7 @@ function withKey (name: 'publicEncrypt' | 'publicDecrypt' | 'privateEncrypt' | '
   const publicOperation = name === 'publicEncrypt' || name === 'publicDecrypt'
   return (key, buffer) => {
     const argument = asymmetricKeyArgument(key, need)
-    const failure = publicOperation ? publicKeyFailure(key, ['rsa'], name === 'publicEncrypt' ? [] : DECRYPT_STACK) : undefined
+    const failure = keyTypeFailure(key) ?? (publicOperation ? publicKeyFailure(key, ['rsa'], name === 'publicEncrypt' ? [] : DECRYPT_STACK) : undefined)
     if (failure !== undefined) {
       requireData(buffer, 'buffer')
       throw failure.toSync()

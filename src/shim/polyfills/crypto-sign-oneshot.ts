@@ -19,7 +19,7 @@ import {
 } from './crypto-key-object.js'
 import { type RsaOptions, signRsa, verifyRsa } from './crypto-rsa-signature.js'
 import { type Digest, defaultDigest, resolveDigest } from './crypto-sign-digest.js'
-import { OPENSSL, openssl, operationFailed, runJob } from './crypto-sign-failure.js'
+import { type Description, OPENSSL, openssl, operationFailed, runJob } from './crypto-sign-failure.js'
 
 const KEY_TYPES = 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, KeyObject, or CryptoKey'
 const DATA_TYPES = 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView'
@@ -114,9 +114,21 @@ function refuseUnbuilt (key: AsymmetricKey, options: Options, api: string): void
 /** The signatures that hash for themselves and take a context string: a digest named for one is invalid. */
 const takesContext = (kind: string): boolean => kind === 'ed448' || isMlDsa(kind) || isSlhDsa(kind)
 
+/** What OpenSSL fails a signature with a SHAKE digest with, which no key type takes. */
+function xofFailure (algorithm: unknown, key: AsymmetricKey): Description | undefined {
+  if (typeof algorithm !== 'string' || !/^(rsa-)?shake(128|256)$/i.test(algorithm)) return undefined
+  if (key.kind === 'x25519' || key.kind === 'x448' || isMlKem(key.kind)) return OPENSSL.unsupportedKeyType
+  return key.kind === 'rsa' || key.kind === 'rsa-pss' ? OPENSSL.digestNotAllowed : OPENSSL.invalidDigest
+}
+
+const fail = (description: Description): never => { throw openssl(description) }
+
 /** What a job does with a key of each type, once the key is read: the failures here are OpenSSL's, not the arguments'. */
 function checkInit (key: AsymmetricKey, digest: Digest | undefined, context: Uint8Array | undefined): void {
-  if (key.kind === 'x25519' || key.kind === 'x448' || isMlKem(key.kind)) throw openssl(OPENSSL.unsupportedKeyType)
+  if (key.kind === 'x25519' || key.kind === 'x448' || isMlKem(key.kind)) {
+    if (context !== undefined && context.length > 0) throw operationFailed('Context parameter is unsupported')
+    throw openssl(OPENSSL.unsupportedKeyType)
+  }
   if (takesContext(key.kind)) {
     if (digest !== undefined) throw openssl(OPENSSL.invalidDigest)
     if (context !== undefined && context.length > 255) throw codedError(RangeError, 'ERR_OUT_OF_RANGE', 'context string must be at most 255 bytes')
@@ -159,9 +171,10 @@ export function sign (algorithm: unknown, data: unknown, key: unknown, callback?
   if (!key) throw keyRequired()
   const options = readOptions(key)
   const material = readKey(key, 'private', 'crypto.sign')
-  const digest = resolveDigest(algorithm as string | null | undefined, 'crypto.sign')
+  const xof = xofFailure(algorithm, material)
+  const digest = xof === undefined ? resolveDigest(algorithm as string | null | undefined, 'crypto.sign') : undefined
   refuseUnbuilt(material, options, 'crypto.sign')
-  return runJob(() => signJob(material, digest, bytes, options), (signature) => Buffer.from(signature), callback)
+  return runJob(() => xof !== undefined ? fail(xof) : signJob(material, digest, bytes, options), (signature) => Buffer.from(signature), callback)
 }
 
 export function verify (algorithm: unknown, data: unknown, key: unknown, signature: unknown, callback?: unknown): boolean | undefined {
@@ -171,8 +184,9 @@ export function verify (algorithm: unknown, data: unknown, key: unknown, signatu
   const options = readOptions(key)
   if (!ArrayBuffer.isView(signature)) throw wrongType('signature', VIEW_TYPES, signature)
   const material = readKey(key, 'public', 'crypto.verify')
-  const digest = resolveDigest(algorithm as string | null | undefined, 'crypto.verify')
+  const xof = xofFailure(algorithm, material)
+  const digest = xof === undefined ? resolveDigest(algorithm as string | null | undefined, 'crypto.verify') : undefined
   refuseUnbuilt(material, options, 'crypto.verify')
   const proof = bytesOf(signature).slice()
-  return runJob(() => verifyJob(material, digest, bytes, proof, options), (valid) => valid, callback)
+  return runJob(() => xof !== undefined ? fail(xof) : verifyJob(material, digest, bytes, proof, options), (valid) => valid, callback)
 }

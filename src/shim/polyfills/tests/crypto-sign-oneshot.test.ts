@@ -476,7 +476,14 @@ describe('the digests of createHash in a signature', () => {
     }
   })
 
-  it.each(['shake128', 'shake256', 'md4', 'whirlpool'])('%s is refused by name', (name) => {
+  it.each(['shake128', 'shake256'])('%s fails with Node\'s error', (name) => {
+    for (const key of ['p256', 'rsa'] as const) {
+      expect(outcome(() => shim.sign(name, d, priv(shim, key)))).toBe(outcome(() => real.sign(name, d, priv(real, key))))
+      expect(outcome(() => shim.verify(name, d, pub(shim, key), Buffer.alloc(1)))).toBe(outcome(() => real.verify(name, d, pub(real, key), Buffer.alloc(1))))
+    }
+  })
+
+  it.each(['md4', 'whirlpool'])('%s is refused by name', (name) => {
     expect(() => shim.sign(name, d, priv(shim, 'p256'))).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'crypto.sign' }))
     expect(() => shim.verify(name, d, pub(shim, 'p256'), Buffer.alloc(1))).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'crypto.verify' }))
   })
