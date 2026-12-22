@@ -77,6 +77,22 @@ describe('protocol, as Electron answers', () => {
     expect(await read(protocol, 's://x/')).toMatchObject({ type: 'text/plain', text: 'piped' })
   })
 
+  it.each([
+    [301, 'POST', 'GET', ''], [302, 'POST', 'GET', ''], [303, 'PUT', 'GET', ''], [302, 'PUT', 'PUT', 'one=1'], [307, 'POST', 'POST', 'one=1'], [308, 'POST', 'POST', 'one=1']
+  ])('a %i sends a %s on as %s, to an address of its own and to the web', async (status, method, then, body) => {
+    const heard: unknown[] = []
+    const protocol = createProtocol(deps({ http: async (url, { method, body, headers }) => { heard.push([url, method, await new Response(body).text(), new Headers(headers).get('content-type')]); return new Response() } }))
+    protocol.handle('app', async (request: Request) => {
+      const { pathname } = new URL(request.url)
+      const text = await request.text()
+      if (pathname === '/end') { heard.push([request.url, request.method, text, request.headers.get('content-type')]); return new Response() }
+      return new Response(null, { status, headers: { location: pathname === '/own' ? '/end' : 'http://other.test/end' } })
+    })
+    const type = then === 'GET' ? null : 'application/x-www-form-urlencoded'
+    for (const from of ['own', 'web']) await schemeTable(protocol)!.serve(new Request(`app://host/${from}`, { method, body: 'one=1', headers: { 'content-type': 'application/x-www-form-urlencoded' } }))
+    expect(heard).toEqual([['app://host/end', then, body, type], ['http://other.test/end', then, body, type]])
+  })
+
   it('follows a redirect of the handler, and leaves the site\'s own origin alone when it intercepts http', async () => {
     const protocol = createProtocol(deps())
     protocol.handle('app', (request: Request) => request.url.endsWith('/a') ? new Response(null, { status: 302, headers: { location: '/b' } }) : new Response(request.url))

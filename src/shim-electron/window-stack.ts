@@ -493,6 +493,8 @@ export class WindowStack {
   active: PaintedWindow | null = null
   private count = 0
   private watching = false
+  /** Whether the tab had the keyboard when it last changed. */
+  private held = false
 
   constructor (private readonly deps: StackDeps) {}
 
@@ -644,7 +646,11 @@ export class WindowStack {
       this.active = null
       const next = this.order().reverse().find((each) => each.visible && !each.minimized && each.settings.focusable)
       if (next !== undefined) this.focus(next)
-      else this.deps.tabFocus?.()
+      else {
+        this.deps.tabFocus?.()
+        // The keyboard went with the window's page, and the browser gives it to no other.
+        if (this.held) (this.deps.tab as { focus?: () => void }).focus?.()
+      }
     }
     this.paint()
   }
@@ -676,12 +682,12 @@ export class WindowStack {
     view.addEventListener?.('resize', () => { this.paint() })
     // The person leaves the tab, or comes back to it, with a painted window in front.
     const document = this.deps.tab.document as { hasFocus?: () => boolean } | undefined
-    let had = document?.hasFocus?.() === true
+    this.held = document?.hasFocus?.() === true
     const check = (): void => {
       this.deps.task(() => {
         const has = document?.hasFocus?.() === true
-        if (has === had) return
-        had = has
+        if (has === this.held) return
+        this.held = has
         this.active?.announce(has ? 'focus' : 'blur')
       })
     }

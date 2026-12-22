@@ -536,6 +536,7 @@ export function destroyContents (contents: WebContents): void {
   if (state.destroyed) return
   state.destroyed = true
   state.events?.stop()
+  state.load.close()
   state.seat.close?.()
   try {
     state.debug?.closed()

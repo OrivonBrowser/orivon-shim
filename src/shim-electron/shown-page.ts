@@ -85,7 +85,9 @@ export function openShownPage (tab: RealmGlobal, address: string, lay: (element:
     document: { get title () { return answers ? element.getTitle?.() ?? '' : '' } },
     eval: async (code: string) => { await ready; return await element.executeJavaScript?.(code) },
     open: (address: unknown) => openOutside(tab, address),
-    focus: () => { element.focus() }
+    focus: () => { element.focus() },
+    // The tab hears no pointer in the page: a press there gives the element the keyboard, which it does hear.
+    addEventListener: (type: string, listener: (event: object) => void) => { if (type === 'pointerdown') element.addEventListener('focus', () => { listener({ composedPath: () => [] }) }) }
   } as unknown as RealmGlobal
   element.addEventListener('orivon-popup', (event) => {
     const asked = (event as CustomEvent<{ url: string, frameName: string }>).detail
