@@ -1,8 +1,9 @@
 // Run-time `import()` beside Node's: what a specifier resolves to, what each kind of module gives, the order modules
 // evaluate in, and the error each refusal is.
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { importInShim, importSides } from '../../tests/support/import-sides.js'
+import { VIRTUAL_ROOT } from '../../virtual-root.js'
 import { importFromBundle } from '../module-import.js'
 
 const { compare } = importSides()
@@ -204,7 +205,13 @@ describe('what stays the engine\'s', () => {
   })
 
   it('tries the engine for a path or a bare name that is none of the app\'s files, and reports Node\'s error when it fails too', async () => {
-    for (const specifier of ['/assets/x.js', 'from-an-import-map']) await expect(importInShim(specifier)).rejects.toMatchObject({ code: 'ERR_MODULE_NOT_FOUND' })
+    // A page's working folder is the app's, not the one the tests run in.
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(VIRTUAL_ROOT)
+    try {
+      for (const specifier of ['/assets/x.js', 'from-an-import-map']) await expect(importInShim(specifier)).rejects.toMatchObject({ code: 'ERR_MODULE_NOT_FOUND' })
+    } finally {
+      cwd.mockRestore()
+    }
   })
 })
 

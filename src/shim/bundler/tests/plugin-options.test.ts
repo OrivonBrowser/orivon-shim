@@ -99,13 +99,18 @@ describe('with no option', () => {
   it('registers no hook of an option and leaves the build\'s options as they were given', () => {
     const optional = /orivon-shim-(?:shared|stand-in|free)|\\\.node/
     const none = registrations(orivonShimPlugin())
-    expect(none.options).toEqual({})
+    // Every build is offered the `Atomics.wait` module, which resolves to an empty one where nothing names it.
+    const atomics = expect.stringMatching(/[\\/]polyfills[\\/]atomics-wait\.ts$/)
+    expect(none.options).toEqual({ inject: [atomics] })
     expect(none.hooks.filter((hook) => optional.test(hook))).toEqual([])
     const all = registrations(orivonShimPlugin({ modules: 'shared', role: 'main', dirname: 'main-folder', standIns: [] }))
-    expect(all.options.inject).toHaveLength(1)
+    expect(all.options.inject).toHaveLength(2)
+    expect(all.options.inject).toContainEqual(atomics)
     // What the options add is what is left once each hook of a plugin with none is taken out.
     const added = [...all.hooks]
-    for (const hook of none.hooks) {
+    // `dirname` leaves out the bundling of children and the main role the warning about browser builds, so the plain
+    // plugin is read with both out too.
+    for (const hook of registrations(orivonShimPlugin({ dirname: 'main-folder', builds: 'node' })).hooks) {
       expect(added).toContain(hook)
       added.splice(added.indexOf(hook), 1)
     }
@@ -126,10 +131,14 @@ describe('modules: shared', () => {
   it.each(FORMATS)('holds no built-in and no electron, each a stub over the runtime\'s require (%s)', async (format) => {
     const root = app(`shared-${format}`, { 'main.js': SOURCE })
     const { text, inputs } = await bundle(root, 'main.js', { modules: 'shared' }, format)
+    // Shared modules carry the async context unasked (`asyncContext`), and a program that names no `Atomics.wait` gets
+    // the empty module in its place.
+    const added = inputs.filter((input) => input.endsWith('src/shim/async-context/carrier.ts') || input.startsWith('orivon-shim-no-atomics-wait:'))
+    expect(added.map((input) => input.slice(input.lastIndexOf('/') + 1) + (input.startsWith('orivon-shim-no-') ? ' (empty)' : '')).sort()).toEqual(['atomics-wait.ts (empty)', 'carrier.ts'])
     // The module behind the free name `process` is an input of every such build, and in no bundle that never names it.
     // An `import` of a module whose object answers names it does not own goes through the ES module over the module's stub
     // (shared-names.test.ts); neither `fs` nor `path` is one, since each answers every name Node's has.
-    expect(inputs.sort()).toEqual([
+    expect(inputs.filter((input) => !added.includes(input)).sort()).toEqual([
       'main.js', 'orivon-shim-entry:only', 'orivon-shim-free:process',
       'orivon-shim-shared:electron', 'orivon-shim-shared:events', 'orivon-shim-shared:fs', 'orivon-shim-shared:path'
     ])
@@ -275,7 +284,9 @@ describe('dirname', () => {
     const seen: string[] = []
     const mine: Plugin = { name: 'mine', setup (build) { build.onLoad({ filter: /\.js$/ }, (args) => { seen.push(args.path.slice(root.length + 1)); return undefined }) } }
     await esbuild.build({ entryPoints: [join(root, 'main.js')], bundle: true, write: false, logLevel: 'silent', plugins: [orivonShimPlugin({ dirname: 'main-folder' }), mine] })
-    expect(seen).toEqual(['plain.js'])
+    // The first two are the walk that looks for what the program asks for (context-step.ts), which runs the other
+    // plugins; the build itself hands this one `plain.js` alone.
+    expect(seen).toEqual(['main.js', 'plain.js', 'plain.js'])
   })
 })
 

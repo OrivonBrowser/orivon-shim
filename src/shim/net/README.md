@@ -188,8 +188,9 @@ has ended, closes what connects meanwhile, and is taken over by the next `listen
 options in this realm. A listen on that port that asks for anything else waits for the release, as below.
 
 **A path or pipe name is a socket between the app's own parts** ([`local/`](local/)). A server registers its path,
-with a Web Lock that says it is alive; a connect asks on a `BroadcastChannel` all parts hear and the connection has a
-channel of its own, with credit that holds a fast writer back. A path in the app's files has an entry there
+with a Web Lock that says it is alive; a connect asks on a channel all parts hear ([`../origin-channel.ts`](../origin-channel.ts))
+and the connection has a channel of its own, with credit that holds a fast writer back. A page and its forked child see none of
+each other's locks, so between them a server is there while a channel named after its path is open, and an end while its own is. A path in the app's files has an entry there
 ([`../fs/socket-entries.ts`](../fs/socket-entries.ts)), a file holding a mark that `fs` reads as a socket. A Worker
 that is ended without closing is noticed through its locks. That is what the platform specifies and Node's own locks
 do not do for a waiting request, so no test here covers it: *provisional* until a run in the browser shows it.

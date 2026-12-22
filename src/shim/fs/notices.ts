@@ -1,8 +1,9 @@
 // What fs.watch hears. Every mutating call in this package announces the
 // confined path it changed: to the watchers of this context directly, and to
-// every other context of the same app on one BroadcastChannel (a channel is
-// scoped to its origin, so an app's notices never reach another app). Only a
-// write made through the shim is announced; README.md's Design notes say why.
+// every other context of the same app, a forked child's too, on one channel
+// (../origin-channel.ts; it is scoped to its origin, so an app's notices never
+// reach another app). Only a write made through the shim is announced;
+// README.md's Design notes say why.
 //
 // Contexts also tell each other how many watchers they hold, and repeat it while
 // they hold any. That lets a creating write pay for one existence check, to tell
@@ -14,6 +15,7 @@
 import { CREATE_IN_PLACE } from './flags.js'
 import { PICKED_ROOT } from '../../shim-electron/picked-paths.js'
 import { queueFromEventLoop } from '../uncaught.js'
+import { originChannel, type OriginChannel } from '../origin-channel.js'
 import { NOTICES } from '../worker/sync-channel.js'
 import { forgetKinds, rememberKind } from './kind-cache.js'
 import { forgetRoot, markRoot } from './root-index.js'
@@ -42,13 +44,15 @@ const contextId = Math.random().toString(36).slice(2)
 const HEARTBEAT_MS = 10_000
 /** A count older than this, unrepeated, no longer counts: two beats may be lost before it lapses. */
 const LAPSE_MS = 3 * HEARTBEAT_MS
+/** How long the counts of a page take to reach the child it just forked, or a child's the page. */
+const ANSWER_MS = 200
 /** After opening its channel a context posts every notice: a watcher it has not heard of repeats itself within one beat. */
 const SETTLE_MS = HEARTBEAT_MS + 1_000
 
 const local = new Set<NoticeListener>()
 const storeListeners = new Set<(change: StoreChange) => void>()
 const remote = new Map<string, { readonly count: number, readonly at: number }>()
-let channel: BroadcastChannel | undefined
+let channel: OriginChannel<Message> | undefined
 let attempted = false
 let openedAt = 0
 let beat: unknown
@@ -85,15 +89,12 @@ function remoteWatching (): boolean {
   return watching
 }
 
-function open (): BroadcastChannel | undefined {
+function open (): OriginChannel<Message> | undefined {
   if (attempted) return channel
   attempted = true
   if (typeof BroadcastChannel === 'undefined') return undefined
-  const opened = new BroadcastChannel(NOTICES)
-  // Node's channel keeps its process alive; a page's has no such method.
-  ;(opened as { unref?: () => void }).unref?.()
-  opened.onmessage = (event: MessageEvent<Message>) => {
-    const message = event.data
+  const opened = originChannel<Message>(NOTICES)
+  opened.onmessage = ({ data: message }) => {
     if (message.t === 'fs') dispatch(message.path, message.kind)
     else if (message.t === 'store') { for (const listener of storeListeners) listener(message.change) }
     else if (message.t === 'hello') { if (local.size > 0) tellCount() }
@@ -131,10 +132,10 @@ export function announceStore (change: StoreChange): void {
   open()?.postMessage({ t: 'store', change } satisfies Message)
 }
 
-/** True when some context is known to be watching, so a creating write is worth an existence check. */
+/** True when some context is known to be watching, or may still say so, so a creating write is worth an existence check. */
 export function watchersExist (): boolean {
   if (!attempted) open()
-  return local.size > 0 || remoteWatching()
+  return local.size > 0 || remoteWatching() || (channel?.across === true && Date.now() - openedAt < ANSWER_MS)
 }
 
 /** `gone` says the change took `path` away (a removal, the source of a rename); the root's index follows either way. */

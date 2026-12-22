@@ -37,7 +37,7 @@ export class SecureListenerState {
   /** The options a connection reads. */
   options: Record<string, unknown>
   private context: SecureContextInstance
-  private keys = Buffer.alloc(0)
+  private keys: Buffer = Buffer.alloc(0)
   private readonly names: Array<{ pattern: RegExp, context: SecureContextInstance }> = []
 
   constructor (options: Record<string, unknown>) {

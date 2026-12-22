@@ -240,6 +240,15 @@ const attempt = (realm: Realm, sql: string): unknown => realm.run(() => {
   }
 })
 const LOCKED = { message: 'database is locked', errcode: 5 }
+const add = (realm: Realm, body: string): unknown => attempt(realm, `insert into t (body) values ('${body}')`)
+const bodies = (realm: Realm): unknown => realm.run(() => {
+  try {
+    return (realm.open().prepare("select group_concat(body, '') as all_of_it from (select body from t order by id)").get() as { all_of_it: string }).all_of_it
+  } catch (error) {
+    const { message, errcode } = error as { message: string, errcode?: number }
+    return { message, errcode }
+  }
+})
 
 describe.each(KINDS)('a %s beside a %s', (one, two) => {
   it('a transaction begun in one keeps a write of the other out, and a rollback leaves nothing of it', async () => {
@@ -313,6 +322,44 @@ it('a page that holds the database whole is told by name when another realm has 
   expect(attempt(thread, 'delete from t; vacuum')).toBe('done')
   expect(attempt(page, "insert into t (body) values ('p')")).toBe('done')
   expect(thread.run(() => thread.open().prepare('select body from t').all())).toEqual([{ body: 'p' }])
+})
+
+/** A thread killed with a write transaction open, whose mark is old by now: `prepared` is a realm that can be used again for it. */
+async function deadWriter (prepared: Realm | undefined): Promise<Realm | undefined> {
+  if (prepared === undefined) return undefined
+  expect(attempt(prepared, "begin immediate; insert into t (body) values ('lost')")).toBe('done')
+  prepared.dead = true
+  skew += ASLEEP_MS
+  return prepared
+}
+
+describe.each(['thread', 'page'] as const)('a %s whose file calls take long', (two) => {
+  // Longer than a dead realm's mark may take to be moved, shorter than a lock is held without a sign of life.
+  it.each([['a writer that was killed', true], ['nobody', false]] as const)('is told "database is locked" at most, after %s', async (_name, killed) => {
+    const LATE_MS = 6000
+    const setup = await realm('thread')
+    expect(attempt(setup, SCHEMA)).toBe('done')
+    let sum = ''
+    const b = await realm(two)
+    const answers = new Set<string>()
+    for (let k = 0; ; k++) {
+      const dying = await deadWriter(killed ? setup : undefined)
+      let calls = 0
+      atCall = (caller) => { if (caller === b && calls++ === k) skew += LATE_MS }
+      const answer = add(b, 'b')
+      atCall = () => {}
+      const reached = calls > k
+      answers.add(JSON.stringify(answer))
+      if (answer === 'done') sum += 'b'
+      expect({ k, answer: answer === 'done' ? LOCKED : answer }).toMatchObject({ k, answer: { message: 'database is locked' } })
+      skew += ASLEEP_MS
+      expect({ k, then: add(b, 'c'), read: bodies(b) }).toEqual({ k, then: 'done', read: sum += 'c' })
+      b.close()
+      dying?.buried()
+      if (!reached) break
+    }
+    expect([...answers]).toContain('"done"')
+  })
 })
 
 describe.each(KINDS)('a %s overtaken by a %s', (one, two) => {

@@ -143,16 +143,18 @@ describe('readdir of the root', () => {
 
 describe('glob and cp from the working folder', () => {
   it('walk the folder process.chdir set', async () => {
+    // Node on Windows writes a found path with backslashes; the shim is Node on Linux.
+    const slashed = (found: unknown): string[] => names(found as Parameters<typeof names>[0]).map((name) => name.replaceAll('\\', '/')).sort()
     const run = async (fs: Fs, move: () => void): Promise<unknown> => {
       await fs.promises.mkdir('work/sub', { recursive: true })
       await fs.promises.writeFile('work/a.js', 'a')
       await fs.promises.writeFile('work/sub/b.js', 'b')
       await fs.promises.writeFile('top.js', 'top')
       move()
-      const found = names(fs.globSync('**/*.js')).sort()
-      const excluded = names(fs.globSync('**/*.js', { exclude: ['sub/**'] })).sort()
+      const found = slashed(fs.globSync('**/*.js'))
+      const excluded = slashed(fs.globSync('**/*.js', { exclude: ['sub/**'] }))
       await fs.promises.cp('.', '../copy', { recursive: true })
-      return { found, excluded, copied: names(await fs.promises.readdir('../copy', { recursive: true })).sort() }
+      return { found, excluded, copied: slashed(await fs.promises.readdir('../copy', { recursive: true })) }
     }
     process.chdir(nodeFolder)
     const node = await run(nodeFs as unknown as Fs, () => { process.chdir('work') })
