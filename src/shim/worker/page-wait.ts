@@ -10,7 +10,8 @@
 
 import { refuseShim } from '../errors.js'
 import type { SyncOrivonFs } from '../fs/sync-orivon.js'
-import { createChildWorker } from './launch.js'
+// Through the folder's name, which the runtime's build resolves to its own launcher (launch-self.ts).
+import { createChildWorker } from '../worker/launch.js'
 import { Mailbox } from './port-mailbox.js'
 import { createChannelBuffer, hasSharedMemory } from './sync-channel.js'
 
