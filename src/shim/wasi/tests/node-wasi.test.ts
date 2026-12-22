@@ -2,9 +2,10 @@
 // runs on the running Node's own `node:wasi` and on the shim's, and the two outcomes must be equal; without them the
 // program suspends on its file calls and start() is a promise.
 
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
 import { WASI as NodeWASI } from 'node:wasi'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
@@ -16,6 +17,11 @@ import { TYPE, buildModule, op, wasiModule } from './support/wasm-module.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 type Ctor = new (options?: WASIOptions) => WASI
+interface FsSide {
+  openSync: (path: string, flags: string) => number
+  closeSync: (fd: number) => void
+  readSync: (fd: number, buffer: Uint8Array, offset: number, length: number, position: null) => number
+}
 
 const SYNCHRONOUS = Symbol.for('orivon.synchronous')
 const NODE = NodeWASI as unknown as Ctor
@@ -120,6 +126,42 @@ describe('with synchronous files, beside node:wasi', () => {
     expect(shim).toMatchObject({ returned: 7 })
   })
 
+  it('a file given as stdin, stdout or stderr is that file: its size, its type, a seek and a positioned read', async () => {
+    writeFileSync(join(scratch, 'in'), '0123456789')
+    writeFileSync(join(disk.root, 'in'), '0123456789')
+    const fs = await import('../../fs/fs.js') as unknown as FsSide
+    const shim = (await import('../node-wasi.js')).WASI as unknown as Ctor
+    const probe = (Side: Ctor, side: FsSide, path: (name: string) => string): unknown => {
+      const stdin = side.openSync(path('in'), 'r')
+      const stdout = side.openSync(path('out'), 'w+')
+      try {
+        const wasi = new Side({ version: 'preview1', stdin, stdout })
+        const memory = new WebAssembly.Memory({ initial: 1 })
+        wasi.start({ exports: { memory, _start () {} } } as unknown as WebAssembly.Instance)
+        const call = (name: string, ...args: unknown[]): number => (wasi.wasiImport[name] as (...a: unknown[]) => number)(...args)
+        const view = new DataView(memory.buffer)
+        const text = (at: number, length: number): string => String.fromCharCode(...new Uint8Array(memory.buffer, at, length))
+        view.setUint32(0, 200, true); view.setUint32(4, 4, true)
+        const seen: unknown[] = []
+        seen.push(call('fd_filestat_get', 0, 100), view.getUint8(116), view.getBigUint64(132, true))
+        seen.push(call('fd_seek', 0, 2n, 0, 64), view.getBigUint64(64, true))
+        seen.push(call('fd_read', 0, 0, 1, 72), view.getUint32(72, true), text(200, 4))
+        seen.push(call('fd_tell', 0, 64), view.getBigUint64(64, true))
+        seen.push(call('fd_pread', 0, 0, 1, 1n, 72), text(200, 4))
+        seen.push(call('fd_seek', 0, -1n, 2, 64), view.getBigUint64(64, true), call('fd_seek', 0, -20n, 0, 64))
+        seen.push(call('fd_write', 1, 0, 1, 72), call('fd_seek', 1, 0n, 0, 64), call('fd_read', 1, 0, 1, 72), text(200, 4))
+        // The cursor is the descriptor's own: the caller's next read goes on where the program stopped.
+        const rest = new Uint8Array(8)
+        seen.push(side.readSync(stdin, rest, 0, 8, null), [...rest])
+        return seen
+      } finally {
+        side.closeSync(stdin)
+        side.closeSync(stdout)
+      }
+    }
+    expect(probe(shim, fs, (n) => n)).toEqual(probe(NODE, { openSync, closeSync, readSync }, (n) => join(scratch, n)))
+  })
+
   it('getImportObject() gives plain functions, under the namespace of each version', () => {
     for (const version of ['preview1', 'unstable'] as const) {
       const names = (Side: Ctor): string[] => Object.keys(new Side({ version }).getImportObject())
@@ -192,10 +234,103 @@ describe('with synchronous files, beside node:wasi', () => {
     }
   })
 
-  it('names the class WASI and refuses an unbuilt member of the module by name', () => {
-  it('a name Node\'s wasi lacks is undefined', () => {
+  it('names the class WASI, and a name Node\'s wasi lacks is undefined', () => {
+    expect(WASI.name).toBe('WASI')
     expect((nodeWasi as unknown as { somethingElse?: unknown }).somethingElse).toBeUndefined()
     expect(outcome(() => new WASI({ version: 'preview1' }).start(instantiate(new WASI({ version: 'preview1' }), emptyModule('_start'))))).toEqual({ value: 0 })
+  })
+})
+
+/** The imports of one side over the folder `preopen` as fd 3, called directly against a memory of its own. */
+function direct (Side: Ctor, preopen: string): { call: (name: string, ...args: unknown[]) => number, view: DataView, put: (at: number, text: string) => number, text: (at: number, length: number) => string } {
+  const wasi = new Side({ version: 'preview1', preopens: { '/d': preopen } })
+  const memory = new WebAssembly.Memory({ initial: 1 })
+  wasi.start({ exports: { memory, _start () {} } } as unknown as WebAssembly.Instance)
+  const bytes = new Uint8Array(memory.buffer)
+  return {
+    call: (name, ...args) => (wasi.wasiImport[name] as (...a: unknown[]) => number)(...args),
+    view: new DataView(memory.buffer),
+    put: (at, text) => { bytes.set(new TextEncoder().encode(text), at); return text.length },
+    text: (at, length) => String.fromCharCode(...bytes.subarray(at, at + length))
+  }
+}
+
+// Node's test/wasi fixtures readdir, create_symlink, link, stat and poll, as calls on the imports. They need the preview1
+// host's `listsItself` option, symbolic links, file times and the hang-up flag of poll_oneoff. link.c needs a hard link, which no site's files have.
+describe('with synchronous files, what the preview1 host answers', () => {
+  beforeEach(withSynchronousFiles)
+
+  async function beside (run: (side: ReturnType<typeof direct>) => unknown): Promise<void> {
+    // A folder below the root, since the root of a site's files cannot be listed.
+    for (const root of [scratch, disk.root]) {
+      mkdirSync(join(root, 'd'))
+      writeFileSync(join(root, 'd', 'input.txt'), 'hello')
+    }
+    const shim = (await import('../node-wasi.js')).WASI as unknown as Ctor
+    expect(run(direct(shim, '/orivon/app/d'))).toEqual(run(direct(NODE, join(scratch, 'd'))))
+  }
+
+  /** Opens `name` under fd 3 to read and write, and answers the errno and what it holds. */
+  function contents ({ call, view, put, text }: ReturnType<typeof direct>, name: string): unknown[] {
+    const errno = call('path_open', 3, 1, 300, put(300, name), 0, (1n << 1n) | (1n << 6n), 0n, 0, 400)
+    view.setUint32(0, 500, true); view.setUint32(4, 16, true)
+    const read = errno === 0 ? call('fd_read', view.getUint32(400, true), 0, 1, 404) : errno
+    return [errno, read, errno === 0 ? text(500, view.getUint32(404, true)) : '']
+  }
+
+  // Waits for the host of the WASIX run: `listsItself`.
+  it.skip('lists a folder without . and ..', async () => {
+    await beside(({ call, view, text }) => {
+      const errno = call('fd_readdir', 3, 1000, 4000, 0n, 8)
+      const names: string[] = []
+      for (let at = 1000; at < 1000 + view.getUint32(8, true);) {
+        const length = view.getUint32(at + 16, true)
+        names.push(text(at + 24, length))
+        at += 24 + length
+      }
+      return [errno, names.sort()]
+    })
+  })
+
+  // Waits for the host of the WASIX run: path_symlink.
+  it.skip('makes a symbolic link and reads through it', async () => {
+    await beside((side) => [side.call('path_symlink', 100, side.put(100, 'input.txt'), 3, 200, side.put(200, 'soft')), contents(side, 'soft')])
+  })
+
+  // Waits for the host of the WASIX run: path_link, which refuses with EPERM, as a volume with no hard links does.
+  it.skip('refuses a hard link with EPERM', async () => {
+    const shim = (await import('../node-wasi.js')).WASI as unknown as Ctor
+    writeFileSync(join(disk.root, 'input.txt'), 'hello')
+    const { call, put } = direct(shim, '/orivon/app')
+    expect(call('path_link', 3, 0, 100, put(100, 'input.txt'), 3, 200, put(200, 'hard'))).toBe(63)
+  })
+
+  // Waits for the host of the WASIX run: fd_filestat_set_times.
+  it.skip('sets the times of a file', async () => {
+    await beside(({ call, view, put }) => {
+      call('path_open', 3, 0, 300, put(300, 'input.txt'), 0, (1n << 1n) | (1n << 21n) | (1n << 23n), 0n, 0, 400)
+      const fd = view.getUint32(400, true)
+      const errno = call('fd_filestat_set_times', fd, 4_000_000_000n, 9_000_000_000n, 1 | 4)
+      call('fd_filestat_get', fd, 600)
+      return [errno, view.getBigUint64(640, true), view.getBigUint64(648, true)]
+    })
+  })
+
+  // Waits for the host of the WASIX run: the hang-up flag. Node gives it for a pipe at its end, as poll.c asserts.
+  it.skip('says stdin hung up when it is a pipe at its end', () => {
+    const real = process.stdin
+    const ended = new Readable({ read () {} })
+    ended.push(null)
+    ended.read()
+    Object.defineProperty(process, 'stdin', { value: ended, configurable: true })
+    try {
+      const { call, view } = direct(WASI as unknown as Ctor, '/orivon/app')
+      view.setUint8(8, 1)
+      view.setUint32(16, 0, true)
+      expect([call('poll_oneoff', 0, 100, 1, 96), view.getUint16(108, true), view.getUint16(124, true)]).toEqual([0, 0, 1])
+    } finally {
+      Object.defineProperty(process, 'stdin', { value: real, configurable: true })
+    }
   })
 })
 
