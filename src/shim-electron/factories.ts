@@ -387,6 +387,10 @@ const sessionModule: ModuleFactory = ({ global, config, electron, app, windows, 
       fs: () => runtimeFs(global),
       folder: () => folder === '' ? sessionData() : folder.startsWith('/') ? folder : `${sessionData()}/${folder}`
     }),
+    wordStorage: (folder) => createCookieStorage({
+      fs: () => runtimeFs(global),
+      folder: () => folder === '' ? sessionData() : folder.startsWith('/') ? folder : `${sessionData()}/${folder}`
+    }, 'Custom Dictionary.txt'),
     sessionData,
     preload: config === null
       ? undefined

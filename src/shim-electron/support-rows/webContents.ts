@@ -176,10 +176,12 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('webContents')('different', 'forcefullyCrashRenderer isCrashed', 'The page of a window in a frame ends: `render-process-gone` fires with ' +
     'reason `killed`, the page runs nothing, and `reload` loads it anew. The tab\'s own page runs main too and cannot be ended: it is hidden and ' +
     'receives no messages until `reload`, which starts the app over.', 'the tab\'s own page is hidden, not killed'),
-  ...each('webContents')('partial', 'enableDeviceEmulation disableDeviceEmulation', 'A page in a frame is laid out at `viewSize` (or the screen ' +
+  ...each('webContents')('partial', 'enableDeviceEmulation', 'A page in a frame is laid out at `viewSize` (or the screen ' +
     'size, for a `mobile` position) and drawn at `scale`; scripts and `matchMedia` read the emulated screen, pixel ratio and place. The tab\'s ' +
     'own page cannot be resized: its root element is held to the size, and `vw` and CSS width media queries do not follow. CSS `@media` rules ' +
     'on `device-width` and `resolution` stay the browser\'s.', 'the tab\'s own page keeps its CSS media queries'),
+  ...each('webContents')('different', 'disableDeviceEmulation', 'Puts back the size, scale, screen and pixel ratio `enableDeviceEmulation` changed.',
+    'undoes what was emulated'),
   ...each('webContents')('partial', 'startDrag', 'Fills the drag the browser is making, so it works only while the `dragstart` that sent the ' +
     'message is being dispatched: main must call it with no `await` before. A drop inside the app reads the files from `dataTransfer`; onto a folder or another ' +
     'program only the first one goes, and as a copy.', 'only inside dragstart; one file leaves the app'),

@@ -11,7 +11,7 @@ function make () {
   const tab = new DomWindow({ url: 'http://site.test/' }) as unknown as RealmGlobal
   const window = {} as BrowserWindowLike
   const views = createViews({
-    tab, listed: [], windows: () => [window], first: () => window, task: (run) => { run() }, report: () => {},
+    tab, listed: [], windows: () => [window], first: () => window, task: (run: () => void) => { run() }, report: () => {},
     area: () => ({ x: 0, y: 0, width: 400, height: 300, z: 1, shown: true, opacity: 1, inert: false }),
     sizeOf: () => ({ width: 400, height: 300 })
   } as unknown as Parameters<typeof createViews>[0])

@@ -130,9 +130,9 @@ export const MEMBERS: readonly SupportRow[] = [
     'frame scripts the build listed; no service-worker scripts'),
   ...each('session')('different', 'unregisterPreloadScript getPreloadScripts setPreloads getPreloads', 'As Electron\'s, over the session\'s list; ' +
     '`setPreloads` replaces the `frame` scripts, and refuses a path as `registerPreloadScript` does.', 'the session\'s preload list'),
-  ...each('session')('partial', 'addWordToSpellCheckerDictionary removeWordFromSpellCheckerDictionary listWordsInSpellCheckerDictionary',
-    'The words are kept for the run and listed back, and a session kept in memory takes none, as in Electron. The browser\'s spell checker ' +
-    'learns none of them, and the next start has none.', 'kept for the run; the browser learns no word'),
+  ...each('session')('different', 'addWordToSpellCheckerDictionary removeWordFromSpellCheckerDictionary listWordsInSpellCheckerDictionary',
+    'The words of a persistent session are kept in the app\'s private files and listed back after a restart; a session kept in memory takes ' +
+    'none, as in Electron. The browser\'s spell checker learns none of them.', 'kept; the browser learns no word'),
   ...each('session')('different', 'isSpellCheckerEnabled setSpellCheckerEnabled spellCheckerEnabled', 'Keep and answer what was set, `true` at ' +
     'first. The browser checks spelling whatever it is.', 'kept; the browser checks spelling'),
   ...each('session')('different', 'availableSpellCheckerLanguages', 'Reads an empty list: a page cannot list the browser\'s languages.', 'always empty'),
