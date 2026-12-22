@@ -58,9 +58,12 @@ export const MEMBERS: readonly SupportRow[] = [
     'A tab cannot close or restart itself: nothing quits, no quit event fires, and the app goes on running. Called before the first window has ' +
     'loaded, the page shows an error that names the call.',
     'does nothing: a tab cannot close or restart itself'),
-  ...of('app')('inert', 'setAppUserModelId setLoginItemSettings setAboutPanelOptions showAboutPanel focus hide show addRecentDocument ' +
+  ...of('app')('inert', 'setAppUserModelId setLoginItemSettings focus hide show addRecentDocument ' +
     'clearRecentDocuments setDesktopName disableDomainBlockingFor3DAPIs',
     'Do nothing: each sets up the desktop app, and a tab has none of it.', 'does nothing'),
+  ...of('app')('different', 'showAboutPanel setAboutPanelOptions', '`showAboutPanel` draws a panel over the page with the app\'s name and version, or what ' +
+    '`setAboutPanelOptions` gave: `applicationName`, `applicationVersion`, `copyright`, `credits` and `website`, as text. The icon and the other ' +
+    'options are not drawn.', 'an About panel drawn in the page'),
   ...of('app')('inert', 'setBadgeCount setUserTasks isAccessibilitySupportEnabled isEmojiPanelSupported', 'Do nothing and answer `false`: a tab shows ' +
     'no badge and has no task list.', 'does nothing and answers false', { returns: false }),
   ...of('app')('inert', 'getBadgeCount badgeCount', 'Answer `0`: a tab shows no badge.', 'always 0', { returns: 0 }),

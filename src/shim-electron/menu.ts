@@ -1,12 +1,13 @@
-// `Menu` and `MenuItem`: a menu is built, keeps its structure, and is never shown.
+// `Menu` and `MenuItem`: the menus an app builds, its application menu, and what a click on an item does.
 //
-// A tab has no menu bar and no context menu of the app's, so nothing here draws. What an app does with a menu beside
-// showing it still works: it builds one from a template, sets it as the application menu, reads it back, walks
-// `items` and their submenus, finds an item by its label or its id, and sets `enabled` and `checked` on it. No menu
-// is shown, so nothing calls an item's `click`, and a `role` does nothing: it gives the item no label and no submenu.
-// The members that would show a menu (`popup`, `closePopup`) are rows of `support-rows.ts`, and do nothing.
+// This file holds no DOM. What shows a menu (the bar, a `popup`, the keys of an accelerator) is `menu-host.ts`, which
+// is given as `MenuShow`; without one a menu is built, read back and clicked, and nothing is drawn.
+//
+// A click is Electron's: a checkbox toggles and a radio item becomes the one of its group before anything runs, then a
+// role with an action of its own runs it, and else the template's `click` does (`menu-roles.ts`).
 
 import { EventEmitter } from './emitter.js'
+import { DEFAULT_TEMPLATE, ROLES, hasAction } from './menu-roles.js'
 
 export type MenuItemType = 'normal' | 'separator' | 'submenu' | 'checkbox' | 'radio' | 'header' | 'palette'
 
@@ -23,6 +24,7 @@ export interface MenuItemOptions {
   enabled?: boolean
   visible?: boolean
   checked?: boolean
+  registerAccelerator?: boolean
   submenu?: ReadonlyArray<MenuItemOptions | ElectronMenuItem> | ElectronMenu
   /** Electron calls it with the item, the focused window and the event. */
   click?: (item: ElectronMenuItem, window: unknown, event: unknown) => void
@@ -40,12 +42,22 @@ export interface ElectronMenuItem {
   readonly id: string | undefined
   readonly accelerator: string | undefined
   readonly icon: unknown
+  readonly registerAccelerator: boolean
   readonly submenu: ElectronMenu | undefined
   /** The menu the item was appended to. */
   menu: ElectronMenu | undefined
   readonly commandId: number
-  /** Calls the template's `click`, as a click on the item would. Nothing here calls it. */
+  /** What a click on the item does: the check, then the role's action or the template's `click`. */
   click: (event?: unknown, window?: unknown, contents?: unknown) => void
+  getDefaultRoleAccelerator: () => string | undefined
+}
+
+export interface PopupOptions {
+  window?: unknown
+  x?: number
+  y?: number
+  positioningItem?: number
+  callback?: () => void
 }
 
 export interface ElectronMenu extends EventEmitter {
@@ -54,6 +66,8 @@ export interface ElectronMenu extends EventEmitter {
   insert: (position: number, item: ElectronMenuItem) => void
   /** The item of that id, in this menu or a submenu of it, else `null`. */
   getMenuItemById: (id: string) => ElectronMenuItem | null
+  popup: (options?: PopupOptions) => void
+  closePopup: (window?: unknown) => void
 }
 
 export interface MenuClasses {
@@ -61,53 +75,122 @@ export interface MenuClasses {
     buildFromTemplate: (template: ReadonlyArray<MenuItemOptions | ElectronMenuItem>) => ElectronMenu
     /** Keeps `menu` as the application menu; `null` clears it. */
     setApplicationMenu: (menu: ElectronMenu | null) => void
-    /** The menu that was set, and `null` before one is. */
+    /** The menu that was set; Electron's default menu before one is, and `null` once cleared. */
     getApplicationMenu: () => ElectronMenu | null
+    sendActionToFirstResponder: (action: string) => void
   }
   readonly MenuItem: new (options: MenuItemOptions) => ElectronMenuItem
 }
 
+/** What shows menus, where a page does. */
+export interface MenuShow {
+  appName: () => string
+  /** The application menu was set or cleared, or an item of some menu changed. */
+  changed: () => void
+  popup: (menu: ElectronMenu, options: PopupOptions) => void
+  closePopup: (menu: ElectronMenu, window: unknown) => void
+  /** Runs the role's action on the window and `webContents` given, or the focused ones. */
+  runRole: (role: string, window: unknown, contents: unknown) => void
+  /** What a template's `click` is given as its window where the click names none. */
+  focusedWindow: () => unknown
+}
+
+export interface Menus extends MenuClasses {
+  /** The application menu an app set, which is the one drawn: `null` before one is set and once cleared. */
+  shownMenu: () => ElectronMenu | null
+}
+
+/** Turns on the first radio item of each group of `menu` that has none on, as Electron does as a menu is shown. */
+export function checkRadioGroups (menu: ElectronMenu): void {
+  let group: ElectronMenuItem[] = []
+  for (const item of [...menu.items, undefined]) {
+    if (item?.type === 'radio') { group.push(item); continue }
+    const [first] = group
+    if (first !== undefined && !group.some((each) => each.checked)) first.checked = true
+    group = []
+  }
+}
+
 /** `Menu` and `MenuItem` of one runtime: the application menu is that runtime's own. */
-export function createMenus (): MenuClasses {
-  let applicationMenu: ElectronMenu | null = null
+export function createMenus (show?: MenuShow): Menus {
+  /** `undefined` until the app sets or clears it. */
+  let applicationMenu: ElectronMenu | null | undefined
+  let defaultMenu: ElectronMenu | undefined
   let commands = 0
+  const changed = (): void => { show?.changed() }
 
   class MenuItem implements ElectronMenuItem {
-    label: string
-    sublabel: string
-    toolTip: string
-    enabled: boolean
-    visible: boolean
-    checked: boolean
     readonly type: MenuItemType
     readonly role: string | undefined
     readonly id: string | undefined
     readonly accelerator: string | undefined
     readonly icon: unknown
+    readonly registerAccelerator: boolean
     readonly submenu: ElectronMenu | undefined
     menu: ElectronMenu | undefined
     readonly commandId = ++commands
+    sublabel: string
+    toolTip: string
     click: ElectronMenuItem['click']
+    #label: string
+    #enabled: boolean
+    #visible: boolean
+    #checked: boolean
 
     constructor (options: MenuItemOptions) {
       const given = options ?? {}
       if (given.label === undefined && given.role === undefined && given.type === undefined) {
         throw new TypeError('Invalid template for MenuItem: must have at least one of label, role or type')
       }
-      const { submenu, click } = given
+      const { click } = given
+      this.role = typeof given.role === 'string' ? given.role.toLowerCase() : undefined
+      const role = this.role === undefined ? undefined : ROLES[this.role]
+      const submenu = given.submenu ?? (given.type === undefined ? role?.submenu?.() : undefined)
       this.submenu = submenu instanceof Menu ? submenu : Array.isArray(submenu) ? Menu.buildFromTemplate(submenu) : undefined
-      this.type = given.type ?? (this.submenu === undefined ? 'normal' : 'submenu')
-      this.label = given.label ?? ''
+      this.type = given.type ?? (this.submenu === undefined ? role?.type ?? 'normal' : 'submenu')
+      this.#label = given.label ?? (this.role === 'appmenu' ? show?.appName() ?? '' : role?.label ?? '')
       this.sublabel = given.sublabel ?? ''
       this.toolTip = given.toolTip ?? ''
-      this.role = given.role
       this.id = given.id
-      this.accelerator = given.accelerator
+      this.accelerator = given.accelerator ?? role?.accelerator
       this.icon = given.icon
-      this.enabled = given.enabled ?? true
-      this.visible = given.visible ?? true
-      this.checked = given.checked ?? false
-      this.click = (event, window) => { if (typeof click === 'function') click(this, window, event) }
+      this.registerAccelerator = given.registerAccelerator ?? true
+      this.#enabled = given.enabled ?? true
+      this.#visible = given.visible ?? true
+      this.#checked = given.checked ?? false
+      this.click = (event = {}, window?: unknown, contents?: unknown) => {
+        if (this.type === 'checkbox') this.checked = !this.checked
+        else if (this.type === 'radio') this.checked = true
+        if (this.role !== undefined && hasAction(this.role)) show?.runRole(this.role, window, contents)
+        else if (typeof click === 'function') click(this, window ?? show?.focusedWindow(), event)
+      }
+    }
+
+    getDefaultRoleAccelerator (): string | undefined { return this.role === undefined ? undefined : ROLES[this.role]?.accelerator }
+
+    get label (): string { return this.#label }
+    set label (value: string) { this.#label = value; changed() }
+    get enabled (): boolean { return this.#enabled }
+    set enabled (value: boolean) { this.#enabled = value; changed() }
+    get visible (): boolean { return this.#visible }
+    set visible (value: boolean) { this.#visible = value; changed() }
+    get checked (): boolean { return this.#checked }
+
+    /**
+     * A radio item cannot be turned off: it is turned on, which turns off the others of its group, the radio items
+     * beside it up to any other item.
+     */
+    set checked (value: boolean) {
+      if (this.type === 'radio') {
+        if (!value) return
+        const items = this.menu?.items ?? []
+        const at = items.indexOf(this)
+        for (const step of [-1, 1]) {
+          for (let next = at + step; at !== -1 && items[next]?.type === 'radio'; next += step) (items[next] as MenuItem).#checked = false
+        }
+      }
+      this.#checked = value
+      changed()
     }
   }
 
@@ -121,8 +204,19 @@ export function createMenus (): MenuClasses {
       return menu
     }
 
-    static setApplicationMenu (menu: ElectronMenu | null): void { applicationMenu = menu ?? null }
-    static getApplicationMenu (): ElectronMenu | null { return applicationMenu }
+    static setApplicationMenu (menu: ElectronMenu | null): void {
+      applicationMenu = menu ?? null
+      changed()
+    }
+
+    static getApplicationMenu (): ElectronMenu | null {
+      if (applicationMenu !== undefined) return applicationMenu
+      defaultMenu ??= Menu.buildFromTemplate(DEFAULT_TEMPLATE)
+      return defaultMenu
+    }
+
+    /** A macOS call: nothing on Linux. */
+    static sendActionToFirstResponder (_action: string): void {}
 
     append (item: ElectronMenuItem): void { this.insert(this.items.length, item) }
 
@@ -130,6 +224,7 @@ export function createMenus (): MenuClasses {
       if (!(item instanceof MenuItem)) throw new TypeError('Invalid item')
       this.items.splice(position, 0, item)
       item.menu = this
+      changed()
     }
 
     getMenuItemById (id: string): ElectronMenuItem | null {
@@ -139,7 +234,14 @@ export function createMenus (): MenuClasses {
       }
       return null
     }
+
+    popup (options: PopupOptions = {}): void { show?.popup(this, options ?? {}) }
+    closePopup (window?: unknown): void { show?.closePopup(this, window) }
   }
 
-  return { Menu, MenuItem }
+  // A bundle renames a class that collides with another module's: an app reads Electron's names.
+  Object.defineProperty(Menu, 'name', { value: 'Menu' })
+  Object.defineProperty(MenuItem, 'name', { value: 'MenuItem' })
+
+  return { Menu, MenuItem, shownMenu: () => applicationMenu ?? null }
 }

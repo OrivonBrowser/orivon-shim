@@ -9,7 +9,7 @@
 // what they built the members the support rows say do nothing, reject or throw.
 
 import { createAppCore } from './app.js'
-import { createWindowModel, viewsOf } from './browser-window.js'
+import { createWindowModel, viewsOf, windowOptions } from './browser-window.js'
 import { createClipboard } from './clipboard.js'
 import { createCookieStorage, type CookieFs } from './cookie-storage.js'
 import { contextBridgeModule } from './context-bridge.js'
@@ -22,7 +22,7 @@ import { browserUserAgent } from './identity.js'
 import { withRows } from './inert.js'
 import { createIpcBus, ipcModule } from './ipc.js'
 import type { NodeLayer } from './main-fetch.js'
-import { createMenus } from './menu.js'
+import { createMenuHost } from './menu-host.js'
 import { createNativeTheme, type ThemeRealm } from './native-theme.js'
 import { createNet, createSessionFetch, type MainNetwork, type NetRealm } from './net.js'
 import { openToOtherOrigins } from './other-origins.js'
@@ -112,8 +112,18 @@ const desktopCapturerModule: ModuleFactory = ({ global }) => ({
   }), (member) => notConsidered(`desktopCapturer.${member}`))
 })
 
-/** `Menu` and `MenuItem`: the application menu a runtime keeps is its own. */
-const menuModule: ModuleFactory = () => ({ ...createMenus() })
+/** `Menu` and `MenuItem`, and what shows them: the application menu a runtime keeps is its own. */
+const menuModule: ModuleFactory = ({ global, windows, app, page, electron, report }) => ({
+  ...createMenuHost({
+    global,
+    windows,
+    app: app.app,
+    theme: () => electron().nativeTheme as ReturnType<Parameters<typeof createMenuHost>[0]['theme']>,
+    page,
+    options: windowOptions,
+    report
+  })
+})
 
 const trayModule: ModuleFactory = () => ({ Tray })
 

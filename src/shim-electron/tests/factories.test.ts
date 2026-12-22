@@ -93,7 +93,7 @@ describe('REAL_FACTORIES', () => {
     }
   })
 
-  it('a Menu is built and kept, a Tray is constructed, and neither shows anything', () => {
+  it('a Menu is built and kept and a Tray is constructed, with nothing to draw in a realm with no document', () => {
     const { electron } = realPage()
     const menu = electron.Menu.buildFromTemplate([{ label: 'File', submenu: [new electron.MenuItem({ label: 'Close', role: 'close' })] }])
     electron.Menu.setApplicationMenu(menu)
@@ -101,7 +101,8 @@ describe('REAL_FACTORIES', () => {
     expect([menu.popup(), menu.closePopup()]).toEqual([undefined, undefined])
     const tray = new electron.Tray('/orivon/app/icon.png')
     expect([tray.setContextMenu(menu), tray.setToolTip('Example'), tray.isDestroyed(), tray.destroy()]).toEqual([undefined, undefined, false, undefined])
-    expect(realPage().electron.Menu.getApplicationMenu()).toBeNull()
+    // Each runtime has its own: a fresh one answers Electron's default menu.
+    expect(realPage().electron.Menu.getApplicationMenu().items.map((item: { label: string }) => item.label)).toEqual(['File', 'Edit', 'View', 'Window'])
   })
 
   it('an export no file builds is made from its rows: its listed members answer, any other throws by name', () => {
