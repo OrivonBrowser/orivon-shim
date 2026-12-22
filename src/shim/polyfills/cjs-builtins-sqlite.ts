@@ -1,5 +1,5 @@
 // `node:sqlite` for `process.getBuiltinModule`, in a bundle whose code names both (bundler/named-features.ts). As with
-// `require('node:sqlite')`, a database opens once the app has imported `orivon-node-shim/sqlite-ready`.
+// `require('node:sqlite')`, a database opens once the engine has loaded (sqlite/held.ts, or `sqlite-ready`).
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 import { registerLazyBuiltin } from './cjs-builtins.js'

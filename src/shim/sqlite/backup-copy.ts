@@ -7,6 +7,7 @@ import { DatabaseSync, exportDatabase, heldDatabaseFiles } from './database.js'
 import type { Sqlite3 } from './engine.js'
 import { sqliteError, type SqliteError } from './errors.js'
 import type { SqliteFiles } from './files.js'
+import { announceReplacedFile, forgetDatabaseFile } from './vfs.js'
 
 /** The directory part of `path`, empty when there is none. */
 export function directoryOf (path: string): string {
@@ -106,7 +107,22 @@ export function writeBeside (files: SqliteFiles, destination: string, make: (cop
     discard()
     throw error
   }
-  return { replace: () => { files.rename(copy, destination) }, discard }
+  return {
+    replace: () => {
+      // Under the destination's exclusive lock: a reader in another thread is waited for by the caller, and every
+      // thread that has the file open sees that it changed and opens the new one.
+      const guard = files.exists(destination) ? new DatabaseSync(destination) : undefined
+      try {
+        guard?.exec('BEGIN EXCLUSIVE')
+        files.rename(copy, destination)
+        announceReplacedFile(destination)
+        forgetDatabaseFile(destination)
+      } finally {
+        guard?.close()
+      }
+    },
+    discard
+  }
 }
 
 /**
