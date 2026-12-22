@@ -355,6 +355,15 @@ const answers = (ask: (which: 0 | 1, work: (db: Sql) => unknown) => unknown): un
   }
 }))
 
+/** A thread killed with a write transaction open, whose mark is old by now: `prepared` is a realm that can be used again for it. */
+async function deadWriter (prepared: Realm | undefined): Promise<Realm | undefined> {
+  if (prepared === undefined) return undefined
+  expect(attempt(prepared, "begin immediate; insert into t (body) values ('lost')")).toBe('done')
+  prepared.dead = true
+  skew += ASLEEP_MS
+  return prepared
+}
+
 describe('a write-ahead log set by one realm', () => {
   it('gives two realms the rows and the errors that two connections have in Node', async () => {
     const [a, b] = [await realm('thread'), await realm('thread')]
@@ -523,6 +532,35 @@ describe('a write-ahead log set by one realm', () => {
     expect([bodies(b), bodies(a)]).toEqual(['ab', 'ab'])
     expect(add(a, 'c')).toBe('done')
     expect(bodies(b)).toBe('abc')
+  })
+})
+
+describe.each([['thread', 'a journal'], ['page', 'a journal'], ['thread', 'a write-ahead log']] as const)('a %s whose file calls take long, with %s', (two, mode) => {
+  // Longer than a dead realm's mark may take to be moved, shorter than a lock is held without a sign of life.
+  it.each([['a writer that was killed', true], ['nobody', false]] as const)('is told "database is locked" at most, after %s', async (_name, killed) => {
+    const LATE_MS = 6000
+    const setup = await realm('thread')
+    expect(attempt(setup, schemaIn(mode))).toBe('done')
+    let sum = ''
+    const b = await realm(two)
+    const answers = new Set<string>()
+    for (let k = 0; ; k++) {
+      const dying = await deadWriter(killed ? setup : undefined)
+      let calls = 0
+      atCall = (caller) => { if (caller === b && calls++ === k) skew += LATE_MS }
+      const answer = add(b, 'b')
+      atCall = () => {}
+      const reached = calls > k
+      answers.add(JSON.stringify(answer))
+      if (answer === 'done') sum += 'b'
+      expect({ k, answer: answer === 'done' ? LOCKED : answer }).toMatchObject({ k, answer: { message: 'database is locked' } })
+      skew += ASLEEP_MS
+      expect({ k, then: add(b, 'c'), read: bodies(b) }).toEqual({ k, then: 'done', read: sum += 'c' })
+      b.close()
+      dying?.buried()
+      if (!reached) break
+    }
+    expect([...answers]).toContain('"done"')
   })
 })
 
