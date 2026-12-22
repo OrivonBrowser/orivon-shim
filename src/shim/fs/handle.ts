@@ -45,6 +45,7 @@ import {
 import { guardedSync, syncFsHasOpen, syncFsWithOpen, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
 import { closeBlockingSide, handleOverBlocking, openBlockingSide, openFiles, readable, takeDescriptor, type OpenFile } from './open-files.js'
 import { toFsError } from './errors.js'
+import { standardSides } from './std-descriptors.js'
 import { pickedOpen, pickedTarget, READ_CHUNK } from './picked.js'
 import { fromEventLoop, queueFromEventLoop, throwUncaught } from '../uncaught.js'
 
@@ -64,9 +65,15 @@ function badFd (syscall: string): Error & { code: string } {
   return fsError('EBADF', 'bad file descriptor', syscall)
 }
 
+/** Which of descriptors 0, 1 and 2 have been put in the table: one that was closed stays closed. */
+const standardOpened = new Set<number>()
+
 /** The open file of `fd`, of either family, or `undefined`. */
 export function fileOf (fd: number): OpenFile | undefined {
-  return openFiles.get(fd)
+  const file = openFiles.get(fd)
+  if (file !== undefined || (fd !== 0 && fd !== 1 && fd !== 2) || standardOpened.has(fd)) return file
+  standardOpened.add(fd)
+  return NodeFileHandle.register({ ...standardSides(fd), cursor: new LocalCursor(0), path: `/dev/fd/${fd}`, flags: fd === 0 ? 'r' : 'w', fd, device: true })
 }
 
 /** The open file of `fd`, or `EBADF` for `syscall`, thrown. */
@@ -317,7 +324,7 @@ export class NodeFileHandle extends EventEmitter {
       const data = request.offset === 0 && request.length === bytes.length ? bytes : bytes.subarray(request.offset, request.offset + request.length)
       const bytesWritten = await guarded(async () => await this.cursor.run(request.position, async (at) => await this.handle.write({ position: at, data })), { syscall: 'write' })
       if (this.synchronous) await this.sync()
-      announce(this.identity, 'change')
+      if (!this.file.device) announce(this.identity, 'change')
       return { __proto__: null, bytesWritten, buffer: request.given }
     })
   }
@@ -539,6 +546,11 @@ function statsOfFile (file: OpenFile, stat: FileStat): NodeStats {
 
 // ---- fs.promises.open --------------------------------------------------
 
+/** O_DIRECT asks for aligned, unbuffered I/O: the open answers as a tmpfs without it does. */
+function refuseDirect (path: PathLike, request: OpenRequest): void {
+  if (request.direct === true) throw fsError('EINVAL', 'invalid argument', 'open', pathText(path))
+}
+
 /** What `writeFile` writes at a time when it looks at a signal between the pieces. */
 const WRITE_PIECE = 512 * 1024
 
@@ -556,7 +568,7 @@ function checkAborted (signal: AbortSignal | undefined): void {
 }
 
 /** Node's `isCustomIterable`: something `for await` takes, that is not a string or a view (those are written whole). */
-function isCustomIterable (value: unknown): boolean {
+export function isCustomIterable (value: unknown): boolean {
   if (value === null || value === undefined || typeof value === 'string' || ArrayBuffer.isView(value)) return false
   const source = value as { [Symbol.iterator]?: unknown, [Symbol.asyncIterator]?: unknown }
   return typeof source[Symbol.iterator] === 'function' || typeof source[Symbol.asyncIterator] === 'function'
@@ -570,6 +582,7 @@ export async function openHandle (path: PathLike, flags: string | number | null 
   pathText(path)
   const request = openRequest(flags)
   parseFileMode(mode, 'mode', 0o666)
+  refuseDirect(path, request)
   return await NodeFileHandle.open(path, request.flags, request)
 }
 
@@ -911,7 +924,7 @@ export class SyncNodeFileHandle {
     const data = offset === 0 && length === buffer.length ? buffer : buffer.subarray(offset, offset + length)
     const bytesWritten = guardedSync(() => this.file.cursor.runSync(position, (at) => this.handle.write({ position: at, data })), { syscall: 'write' })
     if (NodeFileHandle.isSynchronous(this.file.handle)) guardedSync(() => { this.handle.sync() }, { syscall: 'fsync' })
-    announce(this.file.path, 'change')
+    if (!this.file.device) announce(this.file.path, 'change')
     return { bytesWritten, buffer }
   }
 
@@ -939,6 +952,7 @@ export function openHandleSync (path: PathLike, flags: string | number | null = 
   pathText(path)
   const request = openRequest(flags)
   parseFileMode(mode, 'mode', 0o666)
+  refuseDirect(path, request)
   return SyncNodeFileHandle.open(path, request.flags, request)
 }
 

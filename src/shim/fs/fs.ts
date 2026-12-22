@@ -125,6 +125,7 @@ import {
 } from './copy.js'
 import { abortError, getOptions, isDescriptor, mkdirOptions, removalOptions, validateFunction } from './arguments.js'
 import { openRequest } from './flags.js'
+import { prepareWriteFile, readDescriptorSync, writeDescriptorSync, writeFilePrepared } from './write-file.js'
 import { copyFileMode, validatedPath } from './copy-arguments.js'
 import { doCp, type CpOptions } from './cp.js'
 import { doCopyFileSync } from './copy-sync.js'
@@ -146,7 +147,6 @@ import {
   doSymlink,
   doUnlink,
   doUtimes,
-  doWriteFile,
   prepareAppend,
   type MkdirOptions,
   type ReadFileOptions,
@@ -307,7 +307,8 @@ export function readFile (path: PathLike | number, ...args: readonly unknown[]):
   )
 }
 
-export function readFileSync (path: PathLike, options?: ReadFileOptions | string | null): Uint8Array | string {
+export function readFileSync (path: PathLike | number, options?: ReadFileOptions | string | null): Uint8Array | string {
+  if (typeof path === 'number') return decodeFile(readDescriptorSync(path), encodingOf(options))
   // Still the one call with no async core to share: ADR-0016's synchronous
   // exception exists because orivon.fs.readFileSync itself is the only
   // synchronous orivon.fs entry point, so there is no async do*() version
@@ -391,11 +392,13 @@ export function lutimesSync (path: PathLike, atime: unknown, mtime: unknown): vo
   doUtimesSync(path, times.atime, times.mtime, 'lutime')
 }
 
-export function writeFileSync (path: PathLike, data: unknown, options?: WriteFileOptions | string | null): void {
+export function writeFileSync (path: PathLike | number, data: unknown, options?: WriteFileOptions | string | null): void {
+  if (typeof path === 'number') { writeDescriptorSync(path, data, options); return }
   doWriteFileSync(path, data, options)
 }
 
-export function appendFileSync (path: PathLike, data: unknown, options?: WriteFileOptions | string | null): void {
+export function appendFileSync (path: PathLike | number, data: unknown, options?: WriteFileOptions | string | null): void {
+  if (typeof path === 'number') { writeDescriptorSync(path, data, options); return }
   doAppendFileSync(path, data, options)
 }
 
@@ -459,11 +462,14 @@ export namespace realpathSync {
   }
 }
 
-export function writeFile (path: PathLike, data: unknown, callback: NodeCallback<void>): void
-export function writeFile (path: PathLike, data: unknown, options: WriteFileOptions | string, callback: NodeCallback<void>): void
-export function writeFile (path: PathLike, data: unknown, ...args: readonly unknown[]): void {
+export function writeFile (path: PathLike | number, data: unknown, callback: NodeCallback<void>): void
+export function writeFile (path: PathLike | number, data: unknown, options: WriteFileOptions | string, callback: NodeCallback<void>): void
+export function writeFile (path: PathLike | number, data: unknown, ...args: readonly unknown[]): void {
+  // Node's order: the callback, then the options, the data and the path, all thrown from the call.
   const { options, callback } = splitTail<WriteFileOptions | string>(args)
-  doWriteFile(path, data, options).then(
+  validateFunction(callback, 'cb')
+  const request = prepareWriteFile(path, data, options, false)
+  writeFilePrepared(path, data, request).then(
     () => { fromEventLoop(() => { callback(null) }) },
     (error) => { fromEventLoop(() => { callback(error as Error) }) }
   )
