@@ -1,15 +1,15 @@
 // A WASIX program's standard input over the pipe its parent fills, as the kernel's stdin and terminal read it.
 
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi, type Mock } from 'vitest'
 import { PIPE_BYTES, PipeReader, PipeWriter } from '../stdin-pipe.js'
 import { PipeInput } from '../wasix-input.js'
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
 const text = (data: Uint8Array): string => new TextDecoder().decode(data)
 
-function piped (): { pipe: PipeWriter, input: PipeInput, heard: ReturnType<typeof vi.fn> } {
+function piped (): { pipe: PipeWriter, input: PipeInput, heard: Mock<() => void> } {
   const pipe = new PipeWriter()
-  return { pipe, input: new PipeInput(new PipeReader(pipe.buffer)), heard: vi.fn() }
+  return { pipe, input: new PipeInput(new PipeReader(pipe.buffer)), heard: vi.fn<() => void>() }
 }
 
 describe('the input of a WASIX program over the pipe', () => {
