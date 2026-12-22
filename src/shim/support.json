@@ -2864,17 +2864,17 @@
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["exec"],
-          "note": "Runs what `spawn` runs, through no shell: a command with a pipe, a redirect, a variable or a glob fails.",
-          "report": "there is no shell to run a command line",
+          "level": "different",
+          "members": ["spawn", "execFile"],
+          "note": "Run `node` and WebAssembly programs the site ships; a program that is not installed is `ENOENT` and a native one `ENOEXEC`. `node` (`process.execPath`, `node.exe`, `/usr/bin/env node`) runs a script the site serves as `fork` does, and `-e`, `-p`, `-` and a file the program wrote in the site's folder in the site's `orivon-node.js` (one of `shimAssets()`, listed in the manifest's assets; `-e`, `-p` and stdin need `'unsafe-eval'`), where a file's further `require`s need a cross-origin isolated site. `stdio` takes modes, descriptors and streams, nothing past stderr; `shell`, `sh -c` and a utility such as `ls` that the site ships no program for run in the shell `exec` uses; `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` reaches a child that listens for it, on the terms of `fork`. In a cross-origin isolated site the child reads its stdin synchronously and `stdin.write` answers false while it is behind; a child run by the site's child host does the first from the browser release that carries this shim, and never the second. Without shared memory input comes as messages.",
+          "report": "runs node and WebAssembly, not installed programs",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["spawn", "execFile"],
-          "note": "Run `node` and WebAssembly programs the site ships; a program that is not installed is `ENOENT` and a native one `ENOEXEC`. `node` (`process.execPath`, `node.exe`, `/usr/bin/env node`) runs a script the site serves as `fork` does, and `-e`, `-p`, `-` and a file the program wrote in the site's folder in the site's `orivon-node.js` (one of `shimAssets()`, listed in the manifest's assets; `-e`, `-p` and stdin need `'unsafe-eval'`), where a file's further `require`s need a cross-origin isolated site. `stdio` takes modes, descriptors and streams, nothing past stderr; `shell` is refused; `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` reaches a child that listens for it, on the terms of `fork`. In a cross-origin isolated site the child reads its stdin synchronously and `stdin.write` answers false while it is behind; a child run by the site's child host does the first from the browser release that carries this shim, and never the second. Without shared memory input comes as messages.",
-          "report": "runs node and WebAssembly, not installed programs",
+          "members": ["exec"],
+          "note": "The line runs in a shell written in JavaScript, over the site's files, with `sh`'s builtins and the usual utilities (`ls`, `grep`, `sed`, `awk`, `find`, `xargs`, `tar`, `gzip` and the rest); `node` and the site's own programs run from it, and a program that is not there answers 127 as `/bin/sh` does. No operating-system program exists, so `git`, `curl` and the like are not found. A utility's own error words differ from GNU's in places, and a failed `cd` or `<` answers status 1 where `sh` answers 2. A pipeline passes a stage's whole output to the next, so `tail -f x | grep y` shows nothing until it ends, and a line with a function, `eval` or a command named by a variable delivers its output when it ends.",
+          "report": "a shell written in JavaScript; no installed programs",
           "absent": false
         },
         {
