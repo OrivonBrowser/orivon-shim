@@ -72,7 +72,7 @@ describe('package-backed wrappers', () => {
     expect(typeof crypto.X509Certificate).toBe('function')
   })
 
-  it('zlib round-trips gzip, brotli and zstd, and http2 refuses a connection by name', async () => {
+  it('zlib round-trips gzip, brotli and zstd, and http2 refuses a protocol it does not speak as Node does', async () => {
     const zlib = await import('../polyfills/zlib.js')
     // A string, not a Buffer: under vitest the package runs on Node's own
     // Buffer, which does not recognise the page's.
@@ -81,8 +81,8 @@ describe('package-backed wrappers', () => {
     expect(String(brotliDecompressSync(brotliCompressSync('hello')))).toBe('hello')
     const { zstdCompressSync, zstdDecompressSync } = zlib.default as unknown as { zstdCompressSync: (input: string) => Uint8Array, zstdDecompressSync: (input: Uint8Array) => Uint8Array }
     expect(String(zstdDecompressSync(zstdCompressSync('hello')))).toBe('hello')
-    const { connect } = (await import('../polyfills/http2.js')).default as unknown as { connect: () => unknown }
-    expect(refusalOf(() => connect())).toMatchObject({ name: 'OrivonShimError', api: 'http2.connect' })
+    const { connect } = (await import('../polyfills/http2.js')).default as unknown as { connect: (authority: string) => unknown }
+    expect(() => connect('ftp://example.org')).toThrow(expect.objectContaining({ code: 'ERR_HTTP2_UNSUPPORTED_PROTOCOL' }))
   })
 
   it('buffer is the package\'s Buffer, plus the platform\'s atob/btoa/Blob', async () => {

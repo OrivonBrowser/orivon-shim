@@ -273,7 +273,11 @@ export const SCENARIOS: Record<string, Scenario> = {
       () => session.setNextStreamID('x'),
       () => session.goaway('x')
     ]) {
-      try { call(); thrown.push('no throw') } catch (error) { thrown.push(errorOf(error)) }
+      try {
+        const made: any = call()
+        made?.on?.('error', () => {})
+        thrown.push('no throw')
+      } catch (error) { thrown.push(errorOf(error)) }
     }
     const data = await body(session.request())
     return { thrown, server: JSON.parse(data.toString()) }
