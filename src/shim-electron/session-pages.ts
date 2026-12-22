@@ -9,7 +9,7 @@ import { isHandOff } from './downloads-out.js'
 import type { EventEmitter } from './emitter.js'
 import { installPermissionHandlers } from './permission-handlers.js'
 import { sessionHandlers, sessionPartition } from './session.js'
-import { clearStorage, createPartitionRun, filterStorageEvents, installStorage, nativeStorages, type NativeStorages, type StorageKind, type StorageRealm } from './session-storage.js'
+import { clearStorage, createPartitionRun, filterStorageEvents, hidePartitions, holdsPartitionKeys, holdsPartitions, installStorage, nativeStorages, type NativeStorages, type StorageKind, type StorageRealm } from './session-storage.js'
 
 export interface SessionContents {
   readonly id: number
@@ -74,6 +74,27 @@ export function createSessionPages (deps: SessionPagesDeps): SessionPages {
   const native = (): NativeStorages => (tabStorage ??= nativeStorages(deps.tab().realm))
   const run = createPartitionRun(native, deps.token ?? (() => crypto.randomUUID()), deps.report)
 
+  /** Each page that keeps the bare names, as what hides the partitions from it; run once the origin holds one. */
+  const bareNames: Array<() => void> = []
+  let partitioned = false
+  const hide = (): void => {
+    if (partitioned) return
+    partitioned = true
+    for (const each of bareNames) each()
+  }
+
+  const keepBare = (realm: StorageRealm): void => {
+    const own = nativeStorages(realm)
+    let viewOf: ((area: unknown) => Storage | undefined) | undefined
+    filterStorageEvents(realm, undefined, (area) => viewOf?.(area))
+    const hideHere = (): void => { viewOf = hidePartitions(realm, own) }
+    bareNames.push(hideHere)
+    if (partitioned) { hideHere(); return }
+    // One an earlier run left is there before this run opens any.
+    if (holdsPartitionKeys(own)) hide()
+    else void holdsPartitions(own).then((held) => { if (held) hide() }).catch(deps.report)
+  }
+
   const sessionOf = (contents: SessionContents): unknown => {
     try { return contents.session } catch { return undefined }
   }
@@ -82,7 +103,9 @@ export function createSessionPages (deps: SessionPagesDeps): SessionPages {
   const scopeOf = (session: unknown): string | null => {
     if (session === sessionOf(deps.tab().contents)) return ''
     const partition = sessionPartition(session)
-    return partition === undefined || partition.folder === undefined ? null : run.prefix(partition.folder, partition.persistent)
+    if (partition === undefined || partition.folder === undefined) return null
+    hide()
+    return run.prefix(partition.folder, partition.persistent)
   }
 
   /** `true` while the app listens for the session's downloads: with no listener the browser keeps its own. */
@@ -154,7 +177,7 @@ export function createSessionPages (deps: SessionPagesDeps): SessionPages {
       pages.push(page)
       native()
       const scope = scopeOf(sessionOf(contents)) ?? ''
-      if (scope === '') filterStorageEvents(realm)
+      if (scope === '') keepBare(realm)
       else installStorage(realm, scope)
       installDocumentCookie(realm, { cookies: () => (sessionOf(contents) as { cookies?: unknown } | undefined)?.cookies, isolated: scope !== '' })
       hearLinks(page)

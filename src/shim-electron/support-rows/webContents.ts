@@ -58,7 +58,9 @@ export const MEMBERS: readonly SupportRow[] = [
     '`will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, ' +
     '`did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser\'s menu ' +
     'stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, ' +
-    '`will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. Where this differs: a listener of ' +
+    '`will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, ' +
+    '`before-mouse-event`, `input-event` and `context-menu` are heard in the page\'s frames of its own origin too; a frame of another site, or one ' +
+    'inside a shadow tree, is not heard. Where this differs: a listener of ' +
     'the page\'s own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` ' +
     'reports main\'s lines too; `will-prevent-unload` cannot make the page unload; `did-frame-navigate` and `will-frame-navigate` are of the main ' +
     'frame only. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `render-process-gone`, ' +
@@ -88,7 +90,8 @@ export const MEMBERS: readonly SupportRow[] = [
     'Answer `false`: the page lives as long as the tab, and a page cannot see the tab\'s DevTools.', 'always false', { returns: false }),
   ...each('webContents')('different', 'setAudioMuted isAudioMuted isCurrentlyAudible', 'Mute the page\'s own sound and answer what was set. A muted ' +
     'page\'s `audio` and `video` elements are silent, the ones it has and the ones it plays later, and the page goes on reading the `muted` it set. ' +
-    'Web Audio is muted for connections to the speakers made after the first mute: a context connected before it goes on sounding. ' +
+    'Web Audio is muted for connections to the speakers made after the first mute: a context connected before it goes on sounding. An ' +
+    '`OfflineAudioContext` renders as ever. ' +
     '`isCurrentlyAudible` answers whether an element of the page is playing and not muted; sound made with Web Audio alone reads `false`.',
     'mutes the page\'s media, not the tab'),
   ...each('webContents')('works', 'isDestroyed', '', ''),

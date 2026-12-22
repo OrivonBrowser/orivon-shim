@@ -190,6 +190,9 @@ window's or a view's.
   another one. A partition without `persist:` has the run's token in its prefix, so it starts empty, and what a closed
   run left is removed when a run first opens one. Cookies the site sets itself, service workers and the origin private
   file system are not split.
+  Once the origin holds a partition (this run's, or one an earlier run left), a page of the bare names is given views
+  of its storage that leave the partitions out of listings and `clear` (`hidePartitions`). Before then nothing of it is
+  replaced.
 - **`document.cookie` (`document-cookie.ts`)** reads and writes the session's store beside the browser's own, `httpOnly`
   hidden; a page of another partition has the store alone.
 - **Downloads (`download-item.ts`, `downloads-out.ts`).** While the session has a `will-download` listener, a click on a

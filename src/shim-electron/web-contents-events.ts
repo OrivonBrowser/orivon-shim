@@ -5,6 +5,8 @@
 //
 // The events of a load (`did-start-navigation`, `did-navigate`, `did-fail-load`) are fired by `window-load.ts`.
 
+import { inEveryFrame, type FramePlace } from './page-frames.js'
+import { OWN_FRAMES } from './web-frame-main.js'
 import { electronEvent, type ElectronEvent, type PageSeat, type PageWindow } from './window-load.js'
 
 export interface EventTargets {
@@ -64,10 +66,9 @@ const MOUSE: Readonly<Record<string, string>> = {
   mousedown: 'mouseDown', mouseup: 'mouseUp', mousemove: 'mouseMove', mouseenter: 'mouseEnter', mouseleave: 'mouseLeave', wheel: 'mouseWheel', contextmenu: 'contextMenu'
 }
 
-const mouseOf = (event: any): Record<string, unknown> => ({
+const mouseOf = (event: any, place: FramePlace): Record<string, unknown> => ({
   type: MOUSE[event.type as string],
-  x: event.clientX,
-  y: event.clientY,
+  ...place.point(event.clientX, event.clientY),
   globalX: event.screenX,
   globalY: event.screenY,
   button: event.type === 'mousemove' || event.type === 'wheel' ? undefined : BUTTONS[event.button as number],
@@ -75,6 +76,11 @@ const mouseOf = (event: any): Record<string, unknown> => ({
   modifiers: modifiersOf(event),
   ...(event.type === 'wheel' ? { deltaX: -event.deltaX, deltaY: -event.deltaY } : {})
 })
+
+/** A logged value as `console-message` words it. An object with no text of its own, or whose own throws, is Electron's `[object Object]`. */
+function textOf (value: unknown): string {
+  try { return String(value) } catch { return '[object Object]' }
+}
 
 /** `console-message`'s level of each console method: Electron's number and name. */
 const CONSOLE_LEVELS: Readonly<Record<string, readonly [number, string]>> = {
@@ -175,7 +181,18 @@ export function createContentsEvents (to: EventTargets): ContentsEvents {
   const icons = (page: Page): string[] => Array.from((page.document?.querySelectorAll?.('link[rel~="icon" i]') ?? []) as ArrayLike<{ href: string }>, (link) => link.href)
   const themeColor = (page: Page): string | null => (page.document?.querySelector?.('meta[name="theme-color" i]') as { content?: string } | null | undefined)?.content ?? null
 
-  const keys = (page: Page): Undo => {
+  /** The `WebFrameMain` of the frame at `place`: its frames are listed in the order of the document's elements. */
+  const frameAt = (place: FramePlace): unknown => {
+    let frame: any = to.frame()
+    for (const element of place.frames) {
+      const next = frame.frames?.[Array.from(element.ownerDocument.querySelectorAll(OWN_FRAMES)).indexOf(element)]
+      if (next === undefined) break
+      frame = next
+    }
+    return frame
+  }
+
+  const keys = (page: Page): Undo => inEveryFrame(page, (window) => {
     const listener = (event: any): void => {
       if (event.isTrusted === false) return
       const input = {
@@ -196,31 +213,31 @@ export function createContentsEvents (to: EventTargets): ContentsEvents {
         event.stopImmediatePropagation()
       }
     }
-    return all(hear(page, 'keydown', listener, true), hear(page, 'keyup', listener, true))
-  }
+    return all(hear(window, 'keydown', listener, true), hear(window, 'keyup', listener, true))
+  })
 
-  const mouse = (page: Page): Undo => {
+  const mouse = (page: Page): Undo => inEveryFrame(page, (window, place) => {
     const listener = (event: any): void => {
       if (event.isTrusted === false) return
-      if (fire('before-mouse-event', {}, mouseOf(event)).defaultPrevented) {
+      if (fire('before-mouse-event', {}, mouseOf(event, place)).defaultPrevented) {
         event.preventDefault()
         event.stopImmediatePropagation()
       }
     }
-    return all(...['mousedown', 'mouseup', 'mousemove', 'wheel', 'contextmenu'].map((type) => hear(page, type, listener, { capture: true, passive: false })))
-  }
+    return all(...['mousedown', 'mouseup', 'mousemove', 'wheel', 'contextmenu'].map((type) => hear(window, type, listener, { capture: true, passive: false })))
+  })
 
-  const input = (page: Page): Undo => {
+  const input = (page: Page): Undo => inEveryFrame(page, (window, place) => {
     const listener = (event: any): void => {
       if (event.isTrusted === false) return
       const what = event.type === 'keydown'
         ? { type: 'keyDown', keyCode: event.key, modifiers: modifiersOf(event) }
-        : event.type === 'keyup' ? { type: 'keyUp', keyCode: event.key, modifiers: modifiersOf(event) } : mouseOf(event)
+        : event.type === 'keyup' ? { type: 'keyUp', keyCode: event.key, modifiers: modifiersOf(event) } : mouseOf(event, place)
       fire('input-event', {}, what)
     }
     return all(...['keydown', 'keyup', 'mousedown', 'mouseup', 'mousemove', 'mouseenter', 'mouseleave', 'wheel', 'contextmenu']
-      .map((type) => hear(page, type, listener, { capture: true, passive: true })))
-  }
+      .map((type) => hear(window, type, listener, { capture: true, passive: true })))
+  })
 
   const navigation = (page: Page): Undo => {
     const api = page.navigation as any
@@ -242,12 +259,18 @@ export function createContentsEvents (to: EventTargets): ContentsEvents {
     return all(hear(api, 'navigate', onNavigate), hear(api, 'currententrychange', onEntry))
   }
 
-  const contextMenu = (page: Page): Undo => hear(page, 'contextmenu', (event: any) => {
+  const contextMenu = (page: Page): Undo => inEveryFrame(page, (window, place) => hear(window, 'contextmenu', (event: any) => {
     // A menu the page drew itself is its own: Electron says nothing of a right click the page took.
     if (event.defaultPrevented || to.contents.listenerCount('context-menu') === 0) return
     event.preventDefault()
-    fire('context-menu', {}, { ...menuParams(event, page, to.url()), frame: to.frame() })
-  })
+    const params = menuParams(event, window, to.url())
+    fire('context-menu', {}, {
+      ...params,
+      ...place.point(params['x'] as number, params['y'] as number),
+      ...place.frames.length === 0 ? {} : { frameURL: String(window.location?.href ?? '') },
+      frame: frameAt(place)
+    })
+  }))
 
   const consoleMessages = (page: Page): Undo => {
     const console = page.console as Record<string, (...args: unknown[]) => void> | undefined
@@ -264,7 +287,7 @@ export function createContentsEvents (to: EventTargets): ContentsEvents {
         if (!on || telling) return
         telling = true
         try {
-          const message = args.map(String).join(' ')
+          const message = args.map(textOf).join(' ')
           const { line, source } = caller()
           fire('console-message', { message, level: name, lineNumber: line, sourceId: source, frame: to.frame() }, level, message, line, source)
         } finally {
