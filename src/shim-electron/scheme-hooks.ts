@@ -22,21 +22,24 @@ export function heardBy (table: SchemeTable, hooks: () => RequestHooks | undefin
 const blocked = (): TypeError => new TypeError('net::ERR_BLOCKED_BY_CLIENT')
 
 /** The request to ask a handler for after `onBeforeRequest` and `onBeforeSendHeaders`, or the address to go to instead. */
-export async function askBefore (trip: HookTrip, request: Request): Promise<{ readonly sent: Request, readonly outgoing: Outgoing } | { readonly to: URL }> {
+export async function askBefore (trip: HookTrip, request: Request): Promise<{ readonly sent: Request, readonly outgoing: Outgoing } | { readonly to: URL, readonly body: Uint8Array | undefined }> {
   const body = request.body === null || request.body === undefined ? (request.method === 'GET' || request.method === 'HEAD' ? undefined : await bodyOf(request)) : await bodyOf(request)
   const outgoing: Outgoing = { url: new URL(request.url), method: request.method, body }
   const instead = await trip.beforeRequest(outgoing)
   if (instead === 'cancel') throw failed(trip, outgoing, blocked())
   if (instead !== undefined) {
     trip.beforeRedirect(outgoing, internalRedirect(instead.href), instead.href)
-    return { to: instead }
+    return { to: instead, body }
   }
   const given = await trip.beforeSendHeaders(outgoing, new Map(request.headers))
   if (given === 'cancel') throw failed(trip, outgoing, blocked())
   const headers = new Headers()
   for (const [name, value] of given) headers.set(name, value)
   trip.sendHeaders(outgoing, given)
-  return { sent: new Request(request, { headers }), outgoing }
+  const sent = new Request(request, { headers })
+  // One that carries what a `Request` takes from no page (`isolated-page.ts`, the question before a page's request) keeps it.
+  if (Object.hasOwn(request, 'headers')) Object.defineProperty(sent, 'headers', { value: headers })
+  return { sent, outgoing }
 }
 
 async function bodyOf (request: Request): Promise<Uint8Array | undefined> {

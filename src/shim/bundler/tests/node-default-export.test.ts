@@ -40,3 +40,11 @@ it('gives a default import what Node gives it, from the one copy the named impor
   expect(ran.out).toEqual(JSON.parse(real.stdout))
   expect(ran.out).toEqual([4, true, true, 6])
 })
+
+// `fflate` is asked for by the plugin itself, for a package of its own (`fast-png`). A step that asked back never got an answer, and
+// esbuild's memory grew until the machine stopped it.
+it('answers a request another step of the plugin makes', async () => {
+  const root = realpathSync(join(import.meta.dirname, '../../../..'))
+  const built = await esbuild.build({ stdin: { contents: "export { decode } from 'fast-png'", resolveDir: root }, bundle: true, format: 'esm', platform: 'browser', write: false, metafile: true, logLevel: 'silent', plugins: [orivonShimPlugin()] })
+  expect(Object.keys(built.metafile.inputs).filter((path) => path.includes('fflate')).length).toBeGreaterThan(0)
+}, 20_000)
