@@ -68,11 +68,11 @@ function pair (value, separator, directive) {
 
 /**
  * The configurations to run and the environment to build with.
- * @returns {{ configs: object[], buildEnv: Record<string, string> }}
+ * @returns {{ configs: object[], buildEnv: Record<string, string>, toolchains: string[] | undefined }}
  */
 export function parseSource (folder, source) {
   const prefix = source.kind === 'sh' || source.file === 'Cargo.toml' ? '##' : '//#'
-  const state = { config: emptyConfig(), dirty: false, configs: [], byName: new Map(), buildEnv: {} }
+  const state = { config: emptyConfig(), dirty: false, configs: [], byName: new Map(), buildEnv: {}, toolchains: undefined }
   for (const line of readFileSync(join(folder, source.file), 'utf8').split('\n')) {
     const trimmed = line.trim()
     if (trimmed.startsWith(prefix) && trimmed.slice(prefix.length).includes(':')) apply(folder, trimmed.slice(prefix.length), state)
@@ -80,7 +80,7 @@ export function parseSource (folder, source) {
   state.configs.push(state.config)
   const configs = state.configs.filter(c => !c.abstract)
   if (configs.length === 0) throw new Error('no configuration that runs')
-  return { configs, buildEnv: state.buildEnv }
+  return { configs, buildEnv: state.buildEnv, toolchains: state.toolchains }
 }
 
 function apply (folder, text, state) {
@@ -141,7 +141,8 @@ function apply (folder, text, state) {
     case 'DefaultMappedDirectories': config.defaultMappedDirectories = value === 'true'; break
     case 'FileSystems': config.fileSystems = value; break
     // These narrow where a test runs to hosts and libraries this is not.
-    case 'UnixOnly': case 'IgnoreMacOS': case 'MinimalLibc': case 'Toolchains': break
+    case 'UnixOnly': case 'IgnoreMacOS': case 'MinimalLibc': break
+    case 'Toolchains': state.toolchains = value.split(',').map(s => s.trim().toLowerCase()).filter(s => s !== ''); break
     default: throw new Error(`unknown directive ${name}`)
   }
 }
