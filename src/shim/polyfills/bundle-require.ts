@@ -82,6 +82,29 @@ function heldAt (request: string, directory: string): string | undefined {
   return EXTENSIONS.map((extension) => base + extension).find((path) => known.has(path) || factories.has(path))
 }
 
+/** The module at a path the bundle holds, run at first use. */
+function held (path: string, parent?: BundledModule): unknown {
+  return factories.has(path) ? record(path, parent).exports : (loader._cache[path]?.exports ?? (known.get(path) as () => unknown)())
+}
+
+let hooked = false
+
+/** `module`'s own loader, which a `createRequire` runs, answers an absolute path the bundle holds from the bundle. */
+function hookLoader (): void {
+  if (hooked) return
+  hooked = true
+  const statics = loader as unknown as { _load: (request: string, ...rest: unknown[]) => unknown, _resolveFilename: (request: string, ...rest: unknown[]) => string }
+  const { _load: load, _resolveFilename: filenameOf } = statics
+  statics._load = function _load (this: unknown, request, ...rest) {
+    const path = typeof request === 'string' && isAbsolute(request) ? heldAt(request, '/') : undefined
+    return path === undefined ? Reflect.apply(load, this, [request, ...rest]) : held(path, rest[0] as BundledModule | undefined)
+  }
+  statics._resolveFilename = function _resolveFilename (this: unknown, request, ...rest) {
+    const path = typeof request === 'string' && isAbsolute(request) ? heldAt(request, '/') : undefined
+    return path ?? Reflect.apply(filenameOf, this, [request, ...rest])
+  }
+}
+
 /**
  * The members of one bundled file's `require`: `filename` is the file's path, which requests are resolved from and a
  * missing module's `requireStack` names.
@@ -89,6 +112,7 @@ function heldAt (request: string, directory: string): string | undefined {
 export function bundleRequire (filename: string): {
   require: RuntimeRequire & { cache: Loader['_cache'], extensions: Loader['_extensions'] }
   known: (path: string, take: () => unknown) => string
+  within: (path: string, request: string, options: unknown) => string
   define: (path: string, factory: Factory) => unknown
   use: (value: unknown, path: string, parent?: BundledModule) => unknown
 } {
@@ -97,14 +121,13 @@ export function bundleRequire (filename: string): {
   const directory = dirname(filename)
 
   const require = function require (request: unknown): unknown {
-    const held = typeof request === 'string' ? heldAt(request, directory) : undefined
-    if (held === undefined) return own()(request)
-    return factories.has(held) ? record(held).exports : (loader._cache[held]?.exports ?? (known.get(held) as () => unknown)())
+    const path = typeof request === 'string' ? heldAt(request, directory) : undefined
+    return path === undefined ? own()(request) : held(path)
   } as unknown as RuntimeRequire & { cache: Loader['_cache'], extensions: Loader['_extensions'] }
 
   const resolver = function resolve (request: string, options?: unknown): string {
-    const held = options === undefined && typeof request === 'string' ? heldAt(request, directory) : undefined
-    return held ?? own().resolve(request, options)
+    const path = options === undefined && typeof request === 'string' ? heldAt(request, directory) : undefined
+    return path ?? own().resolve(request, options)
   } as RuntimeRequire['resolve']
   resolver.paths = (request) => own().resolve.paths(request)
   require.resolve = resolver
@@ -114,10 +137,21 @@ export function bundleRequire (filename: string): {
   return {
     require,
     known (path, take) {
+      hookLoader()
       known.set(path, take)
       return path
     },
+    // `options.paths` names folders of the site; where its files are not there, the answer is the file the build found.
+    within (path, request, options) {
+      try {
+        return own().resolve(request, options)
+      } catch (error) {
+        if ((error as { code?: string }).code !== 'MODULE_NOT_FOUND') throw error
+        return path
+      }
+    },
     define (path, factory) {
+      hookLoader()
       factories.set(path, factory)
       return record(path).exports
     },

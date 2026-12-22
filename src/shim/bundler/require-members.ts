@@ -29,6 +29,8 @@ const META_RESOLVE = /(?:import\s*\.\s*meta|__orivonImportMeta)\s*\.\s*resolve\s
 const READS_CACHE = /(?<![\w$.])require\s*(?:\.\s*cache(?![\w$])|\[\s*['"]cache['"]\s*\])/g
 /** A request written as a string, in any of the forms that name a file. */
 const REQUESTS = /(?:(?<![\w$.])(?:require(?:\s*\.\s*resolve)?|import)\s*\(\s*|(?<![\w$.])(?:from|import)\s+)(['"])([^'"\\\n]+)\1/g
+/** A `require` made by `createRequire`, whose `resolve` of one string is bundled as the file's own is. */
+const CREATED_RESOLVE = /createRequire[\s\S]*?\.\s*resolve\s*\(/
 /** What esbuild loads as code or data, so that a `require` of it can be written into the bundle. */
 const LOADABLE = new Set(['.js', '.cjs', '.json', '.ts', '.cts', '.jsx', '.tsx'])
 
@@ -119,6 +121,44 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
     return changes
   }
 
+  /**
+   * The bundled form of a `resolve` of one string, which `call` is, or nothing where the build has no file for it. A
+   * second argument is left where it is, so that what is rewritten inside it stays rewritten.
+   */
+  const resolvedChanges = async (call: AnyNode, request: string, source: string, file: string): Promise<Change[]> => {
+    const target = await bundledFile(request, file, 'require-resolve')
+    if (target === undefined) return []
+    const path = placeOf(target).filename
+    const given = (call.arguments as AnyNode[])[1]
+    const lines = (from: number, to: number): string => source.slice(from, to).replace(/[^\n]/g, '')
+    const answer = LOADABLE.has(extname(target))
+      ? `${HELPER}.known(${path}, () => require(${JSON.stringify(request)})${lines(call.start, given?.start ?? call.end)})`
+      : `(${path}${lines(call.start, given?.start ?? call.end)})`
+    if (given === undefined) return [{ start: call.start, end: call.end, text: answer }]
+    return [
+      { start: call.start, end: given.start, text: `${HELPER}.within(${answer}, ${JSON.stringify(request)}, ` },
+      { start: given.end, end: call.end, text: `${lines(given.end, call.end)})` }
+    ]
+  }
+
+  /** The `resolve` calls of the `require`s a file makes with `createRequire`, by any name but `require` itself. */
+  const createdChanges = async (source: string, file: string): Promise<Change[]> => {
+    const program = parseJavaScript(source)
+    if (program === undefined) return []
+    const nodes = [...nodesOf(program)]
+    const made = new Set(nodes.filter((node) => node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && node.id.name !== 'require' &&
+      node.init?.type === 'CallExpression' && /createRequire/.test(source.slice(node.init.callee.start, node.init.callee.end))).map((node) => node.id.name as string))
+    const changes: Change[] = []
+    for (const node of nodes) {
+      const callee = node.type === 'CallExpression' ? node.callee as AnyNode : undefined
+      const request = stringOf((node.arguments as AnyNode[] | undefined)?.[0])
+      if (callee?.type !== 'MemberExpression' || callee.computed === true || callee.property.name !== 'resolve' ||
+        !made.has(callee.object.name) || request === undefined || node.arguments.length > 2) continue
+      changes.push(...await resolvedChanges(node, request, source, file))
+    }
+    return changes
+  }
+
   const requireChanges = async (source: string, file: string, wrap: boolean): Promise<Change[] | undefined> => {
     const program = parseJavaScript(source)
     if (program === undefined) return undefined
@@ -144,15 +184,11 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
             if (target === undefined || extname(target) === '.json' || shimTree(target)) continue
             changes.push({ start: node.start, end: node.start, text: `${HELPER}.use(` }, { start: node.end, end: node.end, text: `, ${placeOf(target).filename}, module)` })
           }
-        } else if (member(callee) === 'resolve' && request !== undefined && node.arguments.length === 1) {
-          const target = await bundledFile(request, file, 'require-resolve')
-          if (target === undefined) continue
+        } else if (member(callee) === 'resolve' && request !== undefined && node.arguments.length <= 2) {
+          const found = await resolvedChanges(node, request, source, file)
+          if (found.length === 0) continue
           handled.add(callee)
-          const path = placeOf(target).filename
-          const lines = source.slice(node.start, node.end).replace(/[^\n]/g, '')
-          replace(node, LOADABLE.has(extname(target))
-            ? `${HELPER}.known(${path}, () => require(${JSON.stringify(request)})${lines})`
-            : `(${path}${lines})`)
+          changes.push(...found)
         }
       } else if (!handled.has(node) && ['resolve', 'cache', 'extensions'].includes(member(node) ?? '')) {
         replace(node.object as AnyNode, `${HELPER}.require`)
@@ -162,7 +198,7 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
   }
 
   return {
-    wants: (source) => build.initialOptions.bundle === true && (cached || WANTS.test(source) || META_RESOLVE.test(source)),
+    wants: (source) => build.initialOptions.bundle === true && (cached || WANTS.test(source) || META_RESOLVE.test(source) || CREATED_RESOLVE.test(source)),
     apply: async (source, file, loader) => {
       if (shimTree(file) || extname(file) === '.json') return undefined
       const compiled = loader === 'js' ? source : await toJavaScript(build, source, file, loader)
@@ -171,6 +207,7 @@ export function requireMembersStep (build: PluginBuild, placeOf: PlaceOf, packag
       const wrap = cached && !esm && !OWN_MODULE.test(mask) && !/\b(?:const|let|class)\s+exports(?![\w$])/.test(mask)
       const changes = await metaChanges(compiled, mask, file)
       if (!esm && (wrap || WANTS.test(compiled))) changes.push(...await requireChanges(compiled, file, wrap) ?? [])
+      if (CREATED_RESOLVE.test(compiled)) changes.push(...await createdChanges(compiled, file))
       const usesHelper = changes.some((change) => change.text.startsWith(HELPER))
       const wraps = wrap && parseJavaScript(compiled) !== undefined
       if (changes.length === 0 && !wraps) return undefined

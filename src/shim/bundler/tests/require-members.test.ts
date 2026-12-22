@@ -56,6 +56,16 @@ const BUILDS: ReadonlyArray<readonly [string, BuildOptions]> = [
 ]
 
 const PROGRAMS: Readonly<Record<string, Record<string, string>>> = {
+  createRequire: {
+    'main.js': `
+const { createRequire } = require('module')
+const own = createRequire(__filename)
+const found = require.resolve('dep')
+globalThis.out = [own(found), own.resolve(found)]
+`,
+    'node_modules/dep/index.js': 'module.exports = "dep"\n',
+    'node_modules/dep/package.json': '{"name":"dep","main":"index.js"}'
+  },
   resolve: {
     'main.js': `
 const out = []
@@ -113,6 +123,17 @@ describe('import.meta.resolve', () => {
       'main.mjs': "globalThis.out = [import.meta.resolve('fs'), import.meta.resolve('node:path'), import.meta.resolve('dep')]\n",
       'node_modules/dep/index.js': 'export default 1\n',
       'node_modules/dep/package.json': '{"name":"dep","type":"module","main":"index.js"}'
+    })
+    expect(await bundled(root, 'main.mjs', more)).toEqual(inNode(root, 'main.mjs'))
+  }, 60_000)
+})
+
+describe('a createRequire of an ES module', () => {
+  it.each(BUILDS)('resolves a package by name and requires the answer: %s', async (_, more) => {
+    const root = write('esm-created', {
+      'main.mjs': "import { createRequire } from 'node:module'\nconst own = createRequire(import.meta.url)\nglobalThis.out = [own.resolve('dep/package.json'), own(own.resolve('dep/package.json')).name, own(own.resolve('dep', {\n  paths: [own.resolve('dep/package.json')]\n}))]\n",
+      'node_modules/dep/package.json': '{"name":"dep","main":"index.js"}',
+      'node_modules/dep/index.js': 'module.exports = 1\n'
     })
     expect(await bundled(root, 'main.mjs', more)).toEqual(inNode(root, 'main.mjs'))
   }, 60_000)

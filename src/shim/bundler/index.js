@@ -830,6 +830,7 @@ var WANTS2 = /(?<![\w$.])require\s*(?:\(\s*(?!(?:'[^'\n]*'|"[^"\n]*")\s*\))|\.\s
 var META_RESOLVE = /(?:import\s*\.\s*meta|__orivonImportMeta)\s*\.\s*resolve\s*\(/;
 var READS_CACHE = /(?<![\w$.])require\s*(?:\.\s*cache(?![\w$])|\[\s*['"]cache['"]\s*\])/g;
 var REQUESTS = /(?:(?<![\w$.])(?:require(?:\s*\.\s*resolve)?|import)\s*\(\s*|(?<![\w$.])(?:from|import)\s+)(['"])([^'"\\\n]+)\1/g;
+var CREATED_RESOLVE = /createRequire[\s\S]*?\.\s*resolve\s*\(/;
 var LOADABLE = /* @__PURE__ */ new Set([".js", ".cjs", ".json", ".ts", ".cts", ".jsx", ".tsx"]);
 var isFile = (path) => {
   try {
@@ -902,6 +903,33 @@ function requireMembersStep(build, placeOf, packageSources, shimTree) {
     }
     return changes;
   };
+  const resolvedChanges = async (call, request, source, file) => {
+    const target = await bundledFile(request, file, "require-resolve");
+    if (target === void 0) return [];
+    const path = placeOf(target).filename;
+    const given = call.arguments[1];
+    const lines = (from, to) => source.slice(from, to).replace(/[^\n]/g, "");
+    const answer = LOADABLE.has(extname3(target)) ? `${HELPER}.known(${path}, () => require(${JSON.stringify(request)})${lines(call.start, given?.start ?? call.end)})` : `(${path}${lines(call.start, given?.start ?? call.end)})`;
+    if (given === void 0) return [{ start: call.start, end: call.end, text: answer }];
+    return [
+      { start: call.start, end: given.start, text: `${HELPER}.within(${answer}, ${JSON.stringify(request)}, ` },
+      { start: given.end, end: call.end, text: `${lines(given.end, call.end)})` }
+    ];
+  };
+  const createdChanges = async (source, file) => {
+    const program = parseJavaScript(source);
+    if (program === void 0) return [];
+    const nodes = [...nodesOf(program)];
+    const made = new Set(nodes.filter((node) => node.type === "VariableDeclarator" && node.id.type === "Identifier" && node.id.name !== "require" && node.init?.type === "CallExpression" && /createRequire/.test(source.slice(node.init.callee.start, node.init.callee.end))).map((node) => node.id.name));
+    const changes = [];
+    for (const node of nodes) {
+      const callee = node.type === "CallExpression" ? node.callee : void 0;
+      const request = stringOf(node.arguments?.[0]);
+      if (callee?.type !== "MemberExpression" || callee.computed === true || callee.property.name !== "resolve" || !made.has(callee.object.name) || request === void 0 || node.arguments.length > 2) continue;
+      changes.push(...await resolvedChanges(node, request, source, file));
+    }
+    return changes;
+  };
   const requireChanges = async (source, file, wrap) => {
     const program = parseJavaScript(source);
     if (program === void 0) return void 0;
@@ -927,13 +955,11 @@ function requireMembersStep(build, placeOf, packageSources, shimTree) {
             if (target === void 0 || extname3(target) === ".json" || shimTree(target)) continue;
             changes.push({ start: node.start, end: node.start, text: `${HELPER}.use(` }, { start: node.end, end: node.end, text: `, ${placeOf(target).filename}, module)` });
           }
-        } else if (member(callee) === "resolve" && request !== void 0 && node.arguments.length === 1) {
-          const target = await bundledFile(request, file, "require-resolve");
-          if (target === void 0) continue;
+        } else if (member(callee) === "resolve" && request !== void 0 && node.arguments.length <= 2) {
+          const found = await resolvedChanges(node, request, source, file);
+          if (found.length === 0) continue;
           handled.add(callee);
-          const path = placeOf(target).filename;
-          const lines = source.slice(node.start, node.end).replace(/[^\n]/g, "");
-          replace(node, LOADABLE.has(extname3(target)) ? `${HELPER}.known(${path}, () => require(${JSON.stringify(request)})${lines})` : `(${path}${lines})`);
+          changes.push(...found);
         }
       } else if (!handled.has(node) && ["resolve", "cache", "extensions"].includes(member(node) ?? "")) {
         replace(node.object, `${HELPER}.require`);
@@ -942,7 +968,7 @@ function requireMembersStep(build, placeOf, packageSources, shimTree) {
     return changes;
   };
   return {
-    wants: (source) => build.initialOptions.bundle === true && (cached || WANTS2.test(source) || META_RESOLVE.test(source)),
+    wants: (source) => build.initialOptions.bundle === true && (cached || WANTS2.test(source) || META_RESOLVE.test(source) || CREATED_RESOLVE.test(source)),
     apply: async (source, file, loader) => {
       if (shimTree(file) || extname3(file) === ".json") return void 0;
       const compiled = loader === "js" ? source : await toJavaScript(build, source, file, loader);
@@ -951,6 +977,7 @@ function requireMembersStep(build, placeOf, packageSources, shimTree) {
       const wrap = cached && !esm && !OWN_MODULE.test(mask) && !/\b(?:const|let|class)\s+exports(?![\w$])/.test(mask);
       const changes = await metaChanges(compiled, mask, file);
       if (!esm && (wrap || WANTS2.test(compiled))) changes.push(...await requireChanges(compiled, file, wrap) ?? []);
+      if (CREATED_RESOLVE.test(compiled)) changes.push(...await createdChanges(compiled, file));
       const usesHelper = changes.some((change) => change.text.startsWith(HELPER));
       const wraps = wrap && parseJavaScript(compiled) !== void 0;
       if (changes.length === 0 && !wraps) return void 0;
