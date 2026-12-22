@@ -14,6 +14,7 @@ import { FileTest } from './file-test.js'
 import { convertStringToRegExp, readTestFlags } from './flags.js'
 import type { FileRun } from './file-child.js'
 import type { FromFile } from './file-wire.js'
+import { setTimeout } from './real-timers.js'
 import { createHarness, setRunRoot, startSubtestAfterBootstrap, type Harness } from './harness.js'
 import { importFrom } from './load.js'
 import { type TestsStream } from './tests-stream.js'
@@ -112,7 +113,8 @@ async function runTestFile (harness: Harness, file: string, options: Record<stri
           else if (message.type === 'stderr') subtest.addToReport({ type: 'test:stderr', data: { __proto__: null, file, message: message.message } })
           else {
             code = message.code
-            done()
+            // What the file printed travels on another channel than this message: a turn for it to arrive.
+            setTimeout(done, 0)
           }
         })
         thread.stdout?.on('data', (chunk) => { subtest.addToReport({ type: 'test:stdout', data: { __proto__: null, file, message: String(chunk) } }) })
