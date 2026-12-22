@@ -6,7 +6,7 @@
 import type { FileHandle } from '../../contracts/handles.js'
 import type { LocalCursor } from './cursor.js'
 import type { NodeFileHandle } from './handle.js'
-import { trySyncFs, type SyncFileHandleWire } from './sync-orivon.js'
+import { pageOpener, trySyncFs, type SyncFileHandleWire } from './sync-orivon.js'
 import { CREATE_IN_PLACE } from './flags.js'
 
 export type { SyncFileHandleWire } from './sync-orivon.js'
@@ -37,11 +37,11 @@ export function takeDescriptor (): number { return nextDescriptor++ }
 
 /**
  * What opens a file's blocking side, or `undefined` where no channel can hold a file open for a blocked thread. A page's
- * channel has no `open`: whoever supplies a page-side SyncFileHandleWire answers it here.
+ * channel has no `open`: its side is page-files.ts's.
  */
 export function blockingOpener (): ((path: string, flags: string) => SyncFileHandleWire) | undefined {
   const twin = trySyncFs()
-  if (twin?.open === undefined) return undefined
+  if (twin?.open === undefined) return pageOpener()
   return (path, flags) => (twin.open as NonNullable<typeof twin.open>).call(twin, path, flags)
 }
 

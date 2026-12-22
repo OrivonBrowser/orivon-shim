@@ -42,7 +42,8 @@ import { keepTimes } from './times.js'
 import {
   assertRootOpenAllowed, isRootPath, rootDirectoryHandle, rootDirectoryHandleSync, rootReadError, rootTruncateError, rootWriteError
 } from './root.js'
-import { guardedSync, syncFsHasOpen, syncFsWithOpen, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
+import { besidePageFile } from './page-files.js'
+import { guardedSync, syncFsForFiles, syncFsHasOpen, syncFsWithOpen, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
 import { closeBlockingSide, handleOverBlocking, openBlockingSide, openFiles, readable, takeDescriptor, type OpenFile } from './open-files.js'
 import { toFsError } from './errors.js'
 import { pickedOpen, pickedTarget, READ_CHUNK } from './picked.js'
@@ -215,7 +216,7 @@ export class NodeFileHandle extends EventEmitter {
       const handle = await openFlagged(async (at, mode) => await getOrivon().fs.open(at, mode), confined, flags)
       const cursor = new LocalCursor(await initialCursor(handle, flags))
       const { blocking, refused } = openBlockingSide(confined, flags)
-      const file = NodeFileHandle.register({ asynchronous: handle, blocking, refused, cursor, path: confined, flags })
+      const file = NodeFileHandle.register({ asynchronous: besidePageFile(handle, blocking), blocking, refused, cursor, path: confined, flags })
       if (!existed) announce(confined, 'rename')
       return file.handle
     }, { syscall: 'open', path })
@@ -885,7 +886,7 @@ export class SyncNodeFileHandle {
     }
     const existed = !(canCreate(flags) && watchersExist()) || tryStatSync(confined) !== false
     return guardedSync(() => {
-      const blocking = openFlaggedSync((at, mode) => syncFsWithOpen('fs.openSync').open(at, mode), confined, flags)
+      const blocking = openFlaggedSync((at, mode) => syncFsForFiles('fs.openSync').open(at, mode), confined, flags)
       const cursor = new LocalCursor(initialCursorSync(blocking, flags))
       const file = NodeFileHandle.register({ blocking, cursor, path: confined, flags })
       if (!existed) announce(confined, 'rename')

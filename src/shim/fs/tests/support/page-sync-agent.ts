@@ -2,6 +2,7 @@
 // 2 MiB cap, and the helper's own file run in a second thread over that folder, so it goes on while this one spins.
 
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { open, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { FromWorker, ToWorker, WorkerLike } from '../../../worker/protocol.js'
@@ -34,9 +35,18 @@ globalThis.orivon = { fs: {
     const handle = await fs.open(at(path), flags)
     return {
       read: async ({ position, length }) => { const b = new Uint8Array(length); const { bytesRead } = await handle.read(b, 0, length, position); return b.subarray(0, bytesRead) },
-      write: async ({ position, data }) => (await handle.write(data, 0, data.length, position)).bytesWritten,
+      write: async ({ position, data }) => {
+        const dies = workerData.dies
+        if (dies !== undefined && path.endsWith(dies)) {
+          // The process is killed part way through a write: half of it is in, and nothing is answered.
+          await handle.write(data, 0, data.length >> 1, position)
+          process.exit(1)
+        }
+        return (await handle.write(data, 0, data.length, position)).bytesWritten
+      },
       truncate: (length) => handle.truncate(length),
-      stat: () => handle.stat(),
+      sync: () => handle.sync(),
+      stat: async () => { const s = await handle.stat(); return { size: s.size, isFile: s.isFile(), isDirectory: s.isDirectory(), mtimeMs: s.mtimeMs } },
       close: () => handle.close()
     }
   })
@@ -54,13 +64,24 @@ export interface Page {
   readonly create: (url: string) => WorkerLike
   /** The calls the synchronous twin met, by name. */
   readonly calls: string[]
+  /** Ends the helper's thread, as its process dying does, and tells the page as the child host would. */
+  kill (): Promise<void>
   close (): Promise<void>
 }
 
-export function openPage (root: string): Page {
-  const thread = new Worker(THREAD, { eval: true, workerData: { root, helper: readFileSync(HELPER, 'utf8') } })
+export function openPage (root: string, options: { readonly dies?: string } = {}): Page {
+  const thread = new Worker(THREAD, { eval: true, workerData: { root, helper: readFileSync(HELPER, 'utf8'), dies: options.dies } })
+  let heard: WorkerLike | undefined
   const calls: string[] = []
   const at = (path: string): string => join(root, path)
+  const mapped = async <T>(run: () => Promise<T>): Promise<T> => {
+    try {
+      return await run()
+    } catch (error) {
+      const { code, message } = error as NodeJS.ErrnoException
+      throw fail(code === 'ENOENT' ? 'notFound' : 'invalid', message, code)
+    }
+  }
   const fail = (code: string, message: string, platformCode?: string): Error => Object.assign(new Error(message), { name: 'OrivonError', code, ...(platformCode === undefined ? {} : { platformCode }) })
   const call = <T>(name: string, run: () => T): T => {
     calls.push(name)
@@ -98,6 +119,20 @@ export function openPage (root: string): Page {
     [SYNCHRONOUS]: { fs: twin },
     fs: {
       readFileSync: readFile,
+      // The callback family's side, over the same folder and past every cap, as the page's asynchronous calls are.
+      stat: async (path: string) => { const s = await mapped(async () => await stat(at(path))); return { size: s.size, isFile: s.isFile(), isDirectory: s.isDirectory(), mtimeMs: s.mtimeMs } },
+      readdir: async (path: string) => await mapped(async () => await readdir(at(path))),
+      open: async (path: string, flags: string) => {
+        const handle = await mapped(async () => await open(at(path), flags))
+        return {
+          read: async ({ position, length }: { position: number, length: number }) => { const b = new Uint8Array(length); const { bytesRead } = await handle.read(b, 0, length, position); return b.subarray(0, bytesRead) },
+          write: async ({ position, data }: { position: number, data: Uint8Array }) => (await handle.write(data, 0, data.length, position)).bytesWritten,
+          stat: async () => { const s = await handle.stat(); return { size: s.size, isFile: s.isFile(), isDirectory: s.isDirectory(), mtimeMs: s.mtimeMs } },
+          truncate: async (length: number) => { await handle.truncate(length) },
+          sync: async () => { await handle.sync() },
+          close: async () => { await handle.close() }
+        }
+      },
       writeFile: async (path: string, data: Uint8Array) => { thread.postMessage({ post: path, data }) }
     }
   }
@@ -108,12 +143,17 @@ export function openPage (root: string): Page {
       postMessage: (message: ToWorker) => { if (message.type === 'ipc') thread.postMessage(message.message) },
       terminate: () => {}
     }
+    heard = worker
     thread.on('message', (message) => { worker.onmessage?.({ data: { type: 'ipc', message } } as MessageEvent<FromWorker>) })
     return worker
   }
   return {
     create,
     calls,
+    kill: async () => {
+      await thread.terminate()
+      heard?.onmessage?.({ data: { type: 'exit', code: 1 } } as unknown as MessageEvent<FromWorker>)
+    },
     close: async () => {
       delete holder['orivon']
       await thread.terminate()

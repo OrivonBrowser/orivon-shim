@@ -102,13 +102,39 @@ export function startSyncAgent (create?: (url: string) => WorkerLike): void {
   if (create === undefined) {
     if (typeof (globalThis as { document?: unknown }).document === 'undefined' || !hasChildHost()) return
     create = (url) => createRemoteWorker({ type: 'fork', url, argv: ['node', new URL(url).pathname], env: {}, cwd: VIRTUAL_ROOT, serialization: 'advanced' })
-    globalThis.addEventListener?.('pagehide', (event) => {
-      // The child outlives its page while another page of the app is open, so the page ends its own.
-      if (!(event as PageTransitionEvent).persisted) stopSyncAgent()
-    })
+    globalThis.addEventListener?.('pagehide', (event) => { pageHiding((event as PageTransitionEvent).persisted) })
   }
   // With no location to resolve against (a test), the plain name.
   agent = launch((globalThis as { location?: unknown }).location === undefined ? [`/${AGENT_FILE}`] : agentUrls(), token(), create)
+}
+
+const hiding: Array<() => void> = []
+
+/** `run` while the page can still block, before it goes: what it posted is not yet on the disk. */
+export function onPageHiding (run: () => void): void { hiding.push(run) }
+
+export function pageHiding (persisted: boolean): void {
+  for (const run of hiding) {
+    try { run() } catch (error) { console.error('orivon shim sync helper:', error) }
+  }
+  // The child outlives its page while another page of the app is open, so the page ends its own. It is told to end, not
+  // ended: it still has to work through what was posted to it.
+  if (!persisted && agent !== undefined) send(agent, { op: 'bye' })
+}
+
+/** The helper that can be asked now, as an identity: a descriptor's handle belongs to the one that opened it. */
+export function readyAgent (): object | undefined { return usable() }
+
+export function askAgent (twin: SyncOrivonFs, request: object, bytes: number): Uint8Array {
+  const current = usable()
+  if (current === undefined) throw orivonError('internal', 'the synchronous helper is not running', 'EIO')
+  return ask(twin, current, request as Op, bytes)
+}
+
+/** A message the page does not wait for. */
+export function postAgent (message: object): void {
+  const current = usable()
+  if (current !== undefined) send(current, message)
 }
 
 export function stopSyncAgent (): void {
