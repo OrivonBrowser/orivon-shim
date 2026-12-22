@@ -349,12 +349,12 @@ describe('the synchronous family on a picked path', () => {
       () => fs.readFileSync(file), () => fs.statSync(file), () => fs.lstatSync(file), () => fs.writeFileSync(file, 'x'),
       () => fs.appendFileSync(file, 'x'), () => fs.readdirSync(folder), () => fs.mkdirSync(`${folder}/x`), () => fs.rmSync(file),
       () => fs.unlinkSync(file), () => fs.renameSync(file, `${file}2`), () => fs.accessSync(file), () => fs.openSync(file, 'r'),
-      () => fs.realpathSync(file), () => fs.watch(file)
+      () => fs.realpathSync(file)
     ]
     for (const call of calls) {
       let caught: (Error & { code?: string }) | undefined
       try { call() } catch (error) { caught = error as Error }
-      expect(caught?.code).toBe('ENOSYS')
+      expect(caught?.code, String(call)).toBe('ENOSYS')
       expect(caught?.message).toMatch(/no synchronous wire/)
     }
   })

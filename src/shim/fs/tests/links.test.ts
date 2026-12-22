@@ -689,7 +689,8 @@ describe('with no link, nothing more is asked of the broker', () => {
     await fs.promises.access('.')
     await fs.promises.stat('.')
     expect(calls).toEqual([
-      'writeFile d/a.txt', 'readFile d/a.txt', 'stat d/a.txt', 'stat d/a.txt', 'readdir d', 'rename d/a.txt', 'rm d/b.txt', 'rm d'
+      // The stat of `d` is the write's check that the folder is there.
+      'stat d', 'writeFile d/a.txt', 'readFile d/a.txt', 'stat d/a.txt', 'stat d/a.txt', 'readdir d', 'rename d/a.txt', 'rm d/b.txt', 'rm d'
     ])
   })
 
