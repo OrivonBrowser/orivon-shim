@@ -39,6 +39,8 @@ interface State {
   readonly known: Known
   /** The place in the log of what each closure slot holds. */
   readonly closures: Map<number, number>
+  /** The place in the log of the last time each slot was freed for another thread. */
+  readonly frees: Map<number, number>
   /** Found for the thread that holds the lock, not yet committed. */
   pending: Found[]
   readonly applied: WeakMap<Thread, number>
@@ -49,7 +51,7 @@ const states = new WeakMap<Process, State>()
 function stateOf (process: Process): State {
   let state = states.get(process)
   if (state === undefined || state.program !== process.program) {
-    state = { program: process.program, owner: undefined, depth: 0, log: [], libraries: new Map(), closures: new Map(), known: { names: new Map(), paths: new Map(), next: 2 }, pending: [], applied: new WeakMap() }
+    state = { program: process.program, owner: undefined, depth: 0, log: [], libraries: new Map(), closures: new Map(), frees: new Map(), known: { names: new Map(), paths: new Map(), next: 2 }, pending: [], applied: new WeakMap() }
     states.set(process, state)
   }
   return state
@@ -243,6 +245,16 @@ export const librariesCalls: CallFamily = {
     else if (state.closures.size >= MOST_CLOSURES) throw fail(E.NOMEM)
     state.closures.set(entry.slot, state.log.length)
     await record(call, state, entry)
+    return E.SUCCESS
+  },
+  $dl_closure_free: async (call, slot: number) => {
+    const state = stateOf(call.process)
+    // Freeing a slot again replaces what was recorded for it, as preparing it again does.
+    const earlier = state.frees.get(slot >>> 0)
+    if (earlier !== undefined) state.log[earlier] = { op: 'nothing' }
+    else if (state.frees.size >= MOST_CLOSURES) throw fail(E.NOMEM)
+    state.frees.set(slot >>> 0, state.log.length)
+    await record(call, state, { op: 'free', slot: slot >>> 0 })
     return E.SUCCESS
   },
   $dl_log: async (call, from: number): Promise<number | typeof NEVER> => {

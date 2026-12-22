@@ -5,7 +5,8 @@
 
 import { Agent, kDefaultServername, type AgentConstructor, type AgentOptions, type ConnectionOptions, type OnCreate } from './agent.js'
 import { pinNames } from '../pin-names.js'
-import { connectTls, kOwnListener } from '../net/tls.js'
+import { connectTls } from '../net/tls.js'
+import { kOwnListener } from '../net/tls-marks.js'
 import { connectNeedsEngine } from '../tls-engine/route.js'
 import { kDial, type NetDialFn } from '../net/socket.js'
 import { checkShouldUseProxy, kProxyConfig } from './proxy.js'

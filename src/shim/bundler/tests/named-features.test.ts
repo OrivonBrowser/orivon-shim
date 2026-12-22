@@ -108,16 +108,24 @@ describe('the words and the module kind', () => {
     const alone = (await esbuild.build(options)).outputFiles![0]!.text
     const built = await esbuild.build({ ...options, metafile: true, plugins: [orivonShimPlugin()] })
     // Every program's entry states its name first (program-identity.ts): `process.argv[1]` is read without naming anything.
-    expect(Object.keys(built.metafile!.inputs).filter((input) => !input.startsWith('orivon-shim-entry:'))).toEqual(['main.js'])
+    // The other two are the empty modules `inject` gets where the program asks for no context and names no `Atomics.wait`.
+    const inputs = built.metafile!.inputs
+    const standIns = Object.keys(inputs).filter((input) => /^orivon-shim-no-(?:context|atomics-wait):/.test(input))
+    expect(standIns.map((input) => input.slice(0, input.indexOf(':'))).sort()).toEqual(['orivon-shim-no-atomics-wait', 'orivon-shim-no-context'])
+    expect(standIns.map((input) => inputs[input]!.bytes)).toEqual([0, 0])
+    expect(Object.keys(inputs).filter((input) => !input.startsWith('orivon-shim-entry:') && !standIns.includes(input))).toEqual(['main.js'])
     expect(built.outputFiles![0]!.text.endsWith(alone)).toBe(true)
   })
 
-  it('under shared modules adds only the recorder of listeners, which runs as the app does', async () => {
+  it('under shared modules adds only the context carrier and the recorder of listeners, which runs as the app does', async () => {
     const root = join(dir, 'shared')
     mkdirSync(root)
     writeFileSync(join(root, 'main.js'), 'process.getBuiltinModule; process.dlopen; process.loadEnvFile; process.binding("uv"); getEventListeners\n')
     const built = await esbuild.build({ entryPoints: [join(root, 'main.js')], absWorkingDir: root, bundle: true, platform: 'node', write: false, metafile: true, logLevel: 'silent', plugins: [orivonShimPlugin({ modules: 'shared' })] })
-    expect(Object.keys(built.metafile.inputs).filter((input) => input.includes('src/shim/')).map((input) => input.slice(input.indexOf('src/shim/')))).toEqual(['src/shim/polyfills/event-target-listeners.ts'])
+    // Shared modules carry the async context unasked (`asyncContext`); the `Atomics.wait` module is the empty stand-in.
+    const shim = Object.entries(built.metafile.inputs).filter(([input]) => input.includes('src/shim/'))
+    expect(shim.map(([input]) => input.slice(input.indexOf('src/shim/'))).sort()).toEqual(['src/shim/async-context/carrier.ts', 'src/shim/polyfills/atomics-wait.ts', 'src/shim/polyfills/event-target-listeners.ts'])
+    expect(shim.filter(([input]) => input.includes('atomics-wait')).map(([input, { bytes }]) => [input.startsWith('orivon-shim-no-atomics-wait:'), bytes])).toEqual([[true, 0]])
   })
 
   it('holds node:sqlite for getBuiltinModule only where the file names it', async () => {
@@ -197,8 +205,10 @@ globalThis.out = {
   it('answers as Node does where it builds a binding, and refuses a handle as Node refuses a name it lacks', async () => {
     const built = await run({ 'app.mjs': probe })
     const node = spawnSync(process.execPath, ['--no-warnings', '-e', `${probe.replace("b('tcp_wrap')", "b('nope')")};console.log(JSON.stringify(globalThis.out))`], { encoding: 'utf8' })
-    const expected = JSON.parse(node.stdout) as Record<string, unknown>
-    expect(built.out).toEqual({ ...expected, refusal: 'No such module: tcp_wrap' })
+    const expected = JSON.parse(node.stdout) as Record<string, unknown> & { cares: unknown[] }
+    // AI_ADDRCONFIG, the last of these, is a number of the system's: the shim's is Linux's.
+    const cares = process.platform === 'linux' ? expected.cares : [...expected.cares.slice(0, -1), 32]
+    expect(built.out).toEqual({ ...expected, cares, refusal: 'No such module: tcp_wrap' })
   }, 60_000)
 
   it('gives its fs binding the path calls, synchronous only', async () => {

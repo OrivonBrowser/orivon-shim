@@ -3,9 +3,11 @@
 // MessagePort that carries the Worker's orivon.* calls to the page
 // (orivon-server.ts, orivon-client.ts).
 
+import type { OriginMessage, OriginStart } from './origin-link.js'
 import type { PageMail } from './page-wait.js'
 import type { PortMail } from './node-port.js'
 import type { RealmsKnown } from './realm-views.js'
+import type { Prepared } from '../wasix/kernel/programs/prepare.js'
 import type { ThreadIdBlock } from './thread-hub.js'
 
 /** What a Worker is handed to run: a compiled preview1 module, or where a component's jco output is. */
@@ -13,8 +15,8 @@ export type SpawnProgram =
   | { readonly kind: 'core', readonly module: WebAssembly.Module }
   /** `glue` is the output's JavaScript, `base` the URL its core modules are named against. */
   | { readonly kind: 'component', readonly glue: string, readonly base: string }
-  /** A WASIX program, which imports a shared memory and runs on the kernel (../wasix/); `bytes` are the module's own. */
-  | { readonly kind: 'threaded', readonly bytes: Uint8Array, readonly path: string }
+  /** A WASIX program, which imports a shared memory and runs on the kernel (../wasix/); `bytes` are the module's own, `prepared` what the kernel would make of them. */
+  | { readonly kind: 'threaded', readonly bytes: Uint8Array, readonly path: string, readonly prepared?: Prepared }
 
 /** Runs a WASI program: a preview1 module compiled on the page, or a component's jco output the Worker imports. */
 export interface SpawnStart {
@@ -28,6 +30,8 @@ export interface SpawnStart {
   readonly orivon: MessagePort
   /** The number the page knows the child by, which a WASIX program takes as its own. */
   readonly pid?: number
+  /** Set by a page in another partition than the child's (origin-link.ts). */
+  readonly origin?: OriginStart
   /** Set when the page shows the program in a terminal. */
   readonly terminal?: { readonly columns: number, readonly rows: number }
 }
@@ -54,6 +58,8 @@ export interface ForkStart {
   /** The descriptors past stderr that are pipes to the parent. */
   readonly pipes?: readonly number[]
   readonly orivon: MessagePort
+  /** Set by a page in another partition than the child's (origin-link.ts). */
+  readonly origin?: OriginStart
   /** What is known of the site's other realms (realm-views.ts). */
   readonly realms?: RealmsKnown
   /** The child's maker port (child-threads.ts). */
@@ -137,6 +143,7 @@ export type ToWorker =
   | { readonly type: 'signal', readonly signal: number }
   | { readonly type: 'resize', readonly columns: number, readonly rows: number }
   | PipeMessage
+  | OriginMessage
 
 /** What an end of a pipe past stderr tells the other (../child-process/extra-pipe.ts). No `data` ends it. */
 export type PipeMessage =
@@ -176,6 +183,7 @@ export type FromWorker =
   | { readonly type: 'ipc', readonly message: unknown }
   | { readonly type: 'disconnect' }
   | PipeMessage
+  | OriginMessage
 
 /**
  * What `ChildProcess` (../child-process/child.ts) needs from whatever is

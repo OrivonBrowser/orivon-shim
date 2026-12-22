@@ -6,13 +6,13 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import esbuild from 'esbuild'
 import type { BuildOptions } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { orivonShimPlugin } from '../esbuild-plugin.js'
 import { maskSource } from '../source-mask.js'
-import { runBundles } from './run-bundles.js'
+import { inAppPaths, runBundles } from './run-bundles.js'
 
 let dir = ''
 beforeAll(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'orivon-identity-'))) })
@@ -32,7 +32,7 @@ function inNode (root: string, entry: string): unknown {
   const report = "data:text/javascript,process.on('exit', () => process.stdout.write(JSON.stringify(globalThis.out)))"
   const ran = spawnSync(process.execPath, ['--import', report, join(root, entry)], { encoding: 'utf8' })
   expect(ran.stderr).toBe('')
-  return JSON.parse(ran.stdout.replaceAll(pathToFileURL(root).href, 'file:///orivon/app').replaceAll(root, '/orivon/app'))
+  return inAppPaths(ran.stdout, root)
 }
 
 /** A site's files where nothing was written: what a `require` of the bundle's run time reads. */

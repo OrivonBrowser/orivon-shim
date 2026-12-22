@@ -139,7 +139,8 @@ at the call.
 ## A handle sent with a message
 
 `send(message, handle)` keeps the handle where it is, since a page has none to give away, and makes a `net.Socket`,
-`net.Server` or `dgram.Socket` of the same kind on the other side, over a `BroadcastChannel` with a random name
+`net.Server` or `dgram.Socket` of the same kind on the other side, over a channel of the app with a random name
+([`../origin-channel.ts`](../origin-channel.ts), which the fork's own message link carries to a child the browser runs apart)
 (`send-handle.ts` for the protocol, which is Node's `NODE_HANDLE` and its acknowledgement; `passed-*.ts` for each kind). A
 socket sent without `keepOpen` is detached from the sender, as Node's is; the connection's own failure still reaches it
 and, through it, the receiver. A connection of a shared server that its receiver never opened (it was closing or ended)

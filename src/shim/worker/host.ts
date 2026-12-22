@@ -108,7 +108,8 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
       env: start.env,
       preopens: start.preopens,
       ...(start.pid === undefined ? {} : { pid: start.pid }),
-      ...(start.terminal === undefined ? {} : { terminal: start.terminal })
+      ...(start.terminal === undefined ? {} : { terminal: start.terminal }),
+      ...(start.origin === undefined ? {} : { origin: start.origin })
     }
   } else {
     // A forked module must be on the host's own origin -- the page already
@@ -133,7 +134,7 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
 
   let worker: ReturnType<typeof createChildWorker>
   try {
-    worker = createChildWorker(workerNameFor(start))
+    worker = createChildWorker(workerNameFor(start), base.type === 'spawn' && base.program.kind === 'threaded')
   } catch (error) {
     void server.dispose()
     port.postMessage(failedMessage(error))
@@ -204,7 +205,8 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
   const disconnect = (): void => {
     orphaned = true
     endInput()
-    if (start.type === 'fork') worker.postMessage({ type: 'disconnect' })
+    // A program has no channel to close, but its end of the page's link does (origin-link.ts).
+    if (start.type === 'fork' || start.origin !== undefined) worker.postMessage({ type: 'disconnect' })
     // Unblocks a write already waiting on an ack the page can no longer send.
     ackOutput('stdout')
     ackOutput('stderr')

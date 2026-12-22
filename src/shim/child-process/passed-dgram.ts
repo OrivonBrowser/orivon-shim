@@ -1,11 +1,13 @@
 // A bound `dgram.Socket` given to the other end of an IPC channel. The side that holds the socket gives each datagram in
-// turn to itself and to those it shared it with, and sends what they send, over a `BroadcastChannel` with a random name.
+// turn to itself and to those it shared it with, and sends what they send, over a channel of the app
+// (../origin-channel.ts) with a random name.
 
 import type { Datagram, UdpSocket } from '../../contracts/handles.js'
 import { randomName } from '../cluster/relay-link.js'
 import { Socket, type DatagramShare } from '../net/dgram-socket.js'
 import { kHandleRef, ownLiveness, trackHandle } from '../net/handle-ref.js'
 import { handleClass, kAdopt, kShare } from '../net/passable.js'
+import { originChannel, type OriginChannel } from '../origin-channel.js'
 import type { Held } from './passed-socket.js'
 
 export interface PassedDatagram { readonly channel: string, readonly address: string, readonly port: number }
@@ -17,7 +19,7 @@ type Frame =
   | { readonly t: 'out', readonly id: number, readonly datagram: Datagram }
   | { readonly t: 'sent', readonly id: number, readonly error?: unknown }
 
-interface Peer { readonly bus: BroadcastChannel, ready: boolean }
+interface Peer { readonly bus: OriginChannel<Frame>, ready: boolean }
 
 class Share implements DatagramShare {
   readonly peers = new Set<Peer>()
@@ -56,10 +58,9 @@ export function carryDatagram (socket: Socket): { passed: PassedDatagram, held: 
   host[kShare] = share
   share.writer ??= (socket as unknown as { writer: WritableStreamDefaultWriter<Datagram> }).writer
   const channel = `orivon-handle:${randomName()}`
-  const peer: Peer = { bus: new BroadcastChannel(channel), ready: false }
+  const peer: Peer = { bus: originChannel(channel, 'pair'), ready: false }
   share.peers.add(peer)
-  peer.bus.onmessage = (event: MessageEvent<Frame>) => {
-    const frame = event.data
+  peer.bus.onmessage = ({ data: frame }) => {
     if (frame.t === 'hello') peer.ready = true
     else if (frame.t === 'bye') share.drop(peer)
     else if (frame.t === 'out') {
@@ -74,7 +75,7 @@ export function carryDatagram (socket: Socket): { passed: PassedDatagram, held: 
 
 /** The bound `dgram.Socket` of a socket the other end holds. */
 export function receiveDatagram (passed: PassedDatagram): { socket: Socket, held: Held } {
-  const bus = new BroadcastChannel(passed.channel)
+  const bus = originChannel<Frame>(passed.channel, 'pair')
   const reference = trackHandle(ownLiveness())
   const sending = new Map<number, { done: () => void, failed: (error: unknown) => void }>()
   let sent = 0
@@ -107,8 +108,7 @@ export function receiveDatagram (passed: PassedDatagram): { socket: Socket, held
     }),
     refusals: new ReadableStream()
   }
-  bus.onmessage = (event: MessageEvent<Frame>) => {
-    const frame = event.data
+  bus.onmessage = ({ data: frame }) => {
     if (frame.t === 'in') { if (open) received.enqueue(frame.datagram) } else if (frame.t === 'sent') {
       const waiting = sending.get(frame.id)
       sending.delete(frame.id)
@@ -119,6 +119,7 @@ export function receiveDatagram (passed: PassedDatagram): { socket: Socket, held
   const made = handleClass('dgram.Socket', Socket)
   const socket = new made(async () => handle as unknown as UdpSocket)
   socket[kAdopt](handle as unknown as UdpSocket)
+  bus.onaway = () => { if (open) socket.close() }
   bus.postMessage({ t: 'hello' } satisfies Frame)
   return { socket, held: { id: passed.channel, peerGone: () => { if (open) socket.close() } } }
 }

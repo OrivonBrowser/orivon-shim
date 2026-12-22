@@ -21,7 +21,8 @@ a Worker of the app's hidden host, never the page that started it; `host.ts` is 
 that host, one real Worker per child, relaying between the Worker's ordinary `./protocol.ts`
 traffic and the page's own dedicated port for that child (`host-protocol.ts`'s
 `ToHostChild`/`StartChildMessage` -- a different, extra hop in front of the same
-`ToWorker`/`FromWorker` protocol, not a replacement for it). `../child-process/host-client.ts` is
+`ToWorker`/`FromWorker` protocol, not a replacement for it). The host runs in a session partition of its own, so the page and
+the child carry the app's channels for each other over that relay (`origin-link.ts`, [`../origin-channel.ts`](../origin-channel.ts)). `../child-process/host-client.ts` is
 the page's own half: the connection handshake and the remote-Worker adapter that lets
 `launchChild()` route through a host exactly as it would start a local Worker. A spawn's own
 program (`../child-process/program.ts`'s `loadProgram`) is loaded by the host itself, never
@@ -76,6 +77,11 @@ array.
 from that text through a `blob:` URL, which works whatever bundler a port uses and passes the served
 CSP's `worker-src 'self' blob:`. `tests/runtime-bundle.test.ts` fails when it is stale: after
 changing anything the runtime imports, run it with `ORIVON_WRITE_WORKER_RUNTIME=1`.
+
+**A WASIX program's Worker starts from a smaller script**, `runtime-wasix.ts` bundled into
+`runtime-wasix.generated.json`: the kernel and no Node module. A Worker parses its whole script before it runs a line,
+and the whole runtime is some twenty times larger. Only the child host picks it; a WASIX program started from inside
+a forked child or a thread runs in the whole runtime, which holds the same kernel.
 
 **A forked child or thread gets a global `require`** (`runtime-fork.ts`'s `setupChildProcess`),
 the loader behind `createRequire` ([`../polyfills/cjs-loader.ts`](../polyfills/cjs-loader.ts)):

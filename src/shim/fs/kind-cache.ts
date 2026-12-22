@@ -1,9 +1,10 @@
 // Whether a path this realm has met is a file or a folder, so that a Dirent of `readdirSync` can answer without a `stat`
 // (a `stat` is a call of the origin's budget). An entry's kind changes only when it is removed or renamed away, which
-// notices.ts hears in this realm and tells the other realms of over a BroadcastChannel. An empty file is not remembered:
+// notices.ts hears in this realm and tells the other realms of over a channel (../origin-channel.ts). An empty file is not remembered:
 // it may be a symbolic link the shim keeps (links.ts).
 
 import type { FileStat } from '../../contracts/handles.js'
+import { originChannel, type OriginChannel } from '../origin-channel.js'
 
 export type Kind = 'file' | 'dir'
 
@@ -12,16 +13,15 @@ const CHANNEL_NAME = 'orivon.fs.kinds'
 const MOST = 20_000
 
 const kinds = new Map<string, Kind>()
-let channel: BroadcastChannel | undefined
+let channel: OriginChannel<string> | undefined
 let attempted = false
 
-function open (): BroadcastChannel | undefined {
+function open (): OriginChannel<string> | undefined {
   if (attempted) return channel
   attempted = true
   if (typeof BroadcastChannel === 'undefined') return undefined
-  channel = new BroadcastChannel(CHANNEL_NAME)
-  ;(channel as { unref?: () => void }).unref?.()
-  channel.onmessage = (event: MessageEvent<string>) => { dropUnder(event.data) }
+  channel = originChannel<string>(CHANNEL_NAME)
+  channel.onmessage = ({ data }) => { dropUnder(data) }
   return channel
 }
 

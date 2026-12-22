@@ -62,7 +62,9 @@ describe('a system program by its path', () => {
 
   it('is found by a shell that tests, lists and reads it', async () => {
     const line = 'test -d /usr/bin && [ -e /usr/local/bin/node ] && [ -x /bin/sh ] && echo yes; which bash node git; ls /usr/local/bin; head -n 1 /bin/sh; command -v git || echo none'
-    expect((await run('sh', ['-c', line])).out).toBe('yes\n/usr/bin/bash\n/usr/local/bin/node\nnode\n#!/bin/sh\nnone\n')
+    // `which` looks along PATH, which without an env is the one of the machine the test runs on.
+    const env = { PATH: '/usr/local/bin:/usr/bin:/bin' }
+    expect((await run('sh', ['-c', line], { env })).out).toBe('yes\n/usr/bin/bash\n/usr/local/bin/node\nnode\n#!/bin/sh\nnone\n')
     expect(await run('sh', ['-c', 'echo x > /bin/sh'])).toMatchObject({ code: 1 })
   })
 

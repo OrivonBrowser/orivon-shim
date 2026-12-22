@@ -71,8 +71,11 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('BrowserWindow')('different', 'close destroy', '`close` fires (not from `destroy`) and a listener may prevent it, then the page\'s `beforeunload` runs, and a page that refuses keeps the ' +
     'window unless `will-prevent-unload` calls `preventDefault()` (a page of another site is not asked); then the window goes, ' +
     '`closed` fires, `isDestroyed()` answers `true` and `getAllWindows` leaves it out; the page\'s `window.close()` does the same. A later window\'s children close first. The first ' +
-    'window is the tab, which stays: it shows that the app closed its window, and with no other window left the app gets `window-all-closed`, ' +
-    'or quits where nothing listens for it.',
+    'window is the tab, which stays: closing it blanks its page, whose scripts go on running unheard by main, and the other windows stay, the ' +
+    'highest taking the focus. Its children close at `close` and stay at `destroy`, as in Electron on Linux. A window the app gave no size or place ' +
+    'then fills the tab as a maximised one does, where it was not on screen yet or the closed one had no frame (a splash screen), and so does ' +
+    'one opened while no other is. With no window left the tab says the app closed its window, and the app gets `window-all-closed`, or quits ' +
+    'where nothing listens for it.',
     'the tab stays when the first window closes'),
   ...each('BrowserWindow')('works', 'isDestroyed', '', ''),
   ...each('BrowserWindow')('different', 'contentView getContentView', `A \`WebContentsView\` whose \`webContents\` is the window's, at the window's ` +

@@ -35,6 +35,8 @@ export interface MenuHostDeps {
   options: (window: unknown) => MenuWindowOptions | undefined
   /** Where the windows after the first are painted (`browser-window.ts`); absent, only the first has a bar. */
   readonly places?: {
+    /** `true` once the first window has closed. */
+    readonly tabClosed?: () => boolean
     readonly active: () => object | undefined
     readonly place: (window: unknown) => Box | null
     readonly realm: (window: unknown) => { readonly document?: unknown } | undefined
@@ -101,12 +103,15 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
   // Where a `popup` with no point goes: the last place the pointer was pressed, in the tab or in a frame of it.
   let pointer: Pointer = { clientX: 0, clientY: 0 }
 
-  const first = (): unknown => deps.windows.all()[0]
+  /** The first window, while it is open. */
+  const first = (): unknown => deps.windows.all().find((window) => (window as { id?: unknown }).id === 1)
   /** The window whose bar may be asked for: the painted one with the focus, else the first. */
   const current = (): unknown => deps.places?.active() ?? first()
   /** Where `window` is in the tab: `undefined` for the first, which is the tab, and `null` for one not on screen. */
   const placeOf = (window: unknown): Box | null | undefined => {
-    if (window === undefined || (window as { id?: unknown }).id === 1 || window === first()) return undefined
+    if ((window as { id?: unknown } | undefined)?.id === 1) return undefined
+    // With the first window closed, the tab holds no bar of its own.
+    if (window === undefined) return deps.places?.tabClosed?.() === true ? null : undefined
     return deps.places?.place(window) ?? null
   }
   const stateOf = (window: unknown): BarState => {

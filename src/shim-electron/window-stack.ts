@@ -29,6 +29,8 @@ export interface PaintedSource {
   readonly title: () => string
   /** The icon shown, if any, as an address an `img` loads. */
   readonly icon: () => string | undefined
+  /** `true` for a window the app gave no size and no place, which may fill a tab left empty. */
+  readonly unplaced: boolean
   /** `close()`, as the close button asks. */
   readonly close: () => void
   /** `true` for a window with no title bar (`frame: false`, `titleBarStyle`). */
@@ -113,6 +115,12 @@ export class PaintedWindow {
   refused = false
   raised = 0
   minimizedAt = 0
+  /** `true` from a turn after the window was first on screen: the person has been looking at it. */
+  seen = false
+  /** `true` once the app has given the window a size or a place. */
+  private placed: boolean
+  /** Maximised by `fill`, which a size or a place the app gives undoes. */
+  private filled = false
   frame: HTMLElement | undefined
   private chrome: WindowChrome | undefined
   /** What the last paint placed, for `resize` and `move`. */
@@ -120,6 +128,7 @@ export class PaintedWindow {
 
   constructor (readonly stack: WindowStack, readonly source: PaintedSource, settings: WindowSettings, shown: boolean, parent: PaintedWindow | 'tab' | undefined) {
     this.settings = settings
+    this.placed = !source.unplaced
     this.shown = shown
     this.parent = parent
     if (parent instanceof PaintedWindow) parent.children.push(this)
@@ -208,6 +217,7 @@ export class PaintedWindow {
   /** Bounds as an app gives them: on the screen, and unchanged where left out. */
   setBounds (given: Partial<Rectangle>): void {
     const origin = this.stack.origin()
+    if (Object.values(given).some((value) => value !== undefined)) this.place()
     this.change((settings) => {
       const at = this.position()
       settings.x = given.x === undefined ? at.x : finite(given.x - origin.x, at.x)
@@ -221,7 +231,31 @@ export class PaintedWindow {
     return Math.max(0, max > 0 ? Math.min(Math.max(value, min), Math.max(max, min)) : Math.max(value, min))
   }
 
+  private place (): void {
+    this.placed = true
+    if (!this.filled) return
+    this.filled = false
+    this.maximized = false
+  }
+
+  /**
+   * Fills the tab as a maximised window does, without showing a hidden one: for the window that is left on an empty
+   * tab, where the app said nothing of its size or place and allows it any size.
+   */
+  fill (): void {
+    const { settings } = this
+    if (this.placed || this.maximized || this.fullScreen || this.parent !== undefined || settings.modal ||
+      !settings.maximizable || !settings.resizable || settings.maxWidth > 0 || settings.maxHeight > 0) return
+    const before = this.local()
+    this.maximized = true
+    this.filled = true
+    this.stack.paint()
+    this.moved(before)
+    this.emit('maximize')
+  }
+
   center (): void {
+    this.place()
     this.change((settings) => {
       settings.x = undefined
       settings.y = undefined
@@ -279,6 +313,7 @@ export class PaintedWindow {
     if (!this.maximized) return
     const before = this.local()
     this.maximized = false
+    this.filled = false
     this.stack.paint()
     this.moved(before)
     this.emit('unmaximize')
@@ -352,6 +387,7 @@ export class PaintedWindow {
   draw (index: number): void {
     const z = BASE_Z + index * BAND
     const painted = this.visible
+    if (painted && !this.seen) this.stack.later(() => { if (this.visible) this.seen = true })
     const area = this.area(z)
     if (this.frame !== undefined && typeof this.frame.getAttribute === 'function') {
       if (painted && !this.minimized) {
@@ -493,6 +529,8 @@ export class WindowStack {
   active: PaintedWindow | null = null
   private count = 0
   private watching = false
+  /** The first window has closed: the focus stays among the painted ones, and the tab's page takes none. */
+  private tabClosed = false
   /** Whether the tab had the keyboard when it last changed. */
   private held = false
 
@@ -506,6 +544,25 @@ export class WindowStack {
   }
 
   stamp (): number { return ++this.count }
+  later (run: () => void): void { this.deps.task(run) }
+
+  /** The highest window that can hold the focus, other than `not`. */
+  private top (not?: PaintedWindow): PaintedWindow | undefined {
+    return this.order().reverse().find((each) => each !== not && each.visible && !each.minimized && each.settings.focusable && !each.destroyed)
+  }
+
+  /**
+   * The first window is gone: its children stand on their own, the highest window takes the focus it had, and a window
+   * the person has not seen yet may fill the tab. `splash` says the closed window was a splash screen, over which even a
+   * window already shown gives way.
+   */
+  closeTab (splash: boolean): void {
+    this.tabClosed = true
+    for (const window of this.windows) if (window.parent === 'tab') window.parent = undefined
+    for (const window of this.windows) if (splash || !window.seen) window.fill()
+    if (this.active === null) this.focus(null)
+    this.paint()
+  }
 
   create (source: PaintedSource, settings: WindowSettings, shown: boolean, parent: PaintedWindow | 'tab' | undefined): PaintedWindow {
     const window = new PaintedWindow(this, source, settings, shown, parent)
@@ -573,14 +630,17 @@ export class WindowStack {
     this.order().forEach((window, index) => {
       try { window.draw(index) } catch (error) { this.report(error) }
     })
-    const blocked = this.blocked('tab')
-    for (const element of this.deps.tabElements()) element?.toggleAttribute?.('inert', blocked)
+    // A closed first window's page stays as `first-window.ts` left it.
+    if (!this.tabClosed) {
+      const blocked = this.blocked('tab')
+      for (const element of this.deps.tabElements()) element?.toggleAttribute?.('inert', blocked)
+    }
     this.deps.changed()
   }
 
   /** Gives `window` the focus, or the first window's where `null`. */
   focus (window: PaintedWindow | null): void {
-    let next = window
+    let next = window ?? (this.tabClosed ? this.top() ?? null : null)
     for (;;) {
       const modal = this.modalOf(next ?? 'tab')
       if (modal === undefined) break
@@ -626,11 +686,11 @@ export class WindowStack {
   /** `window` can no longer hold the focus: the highest of the others takes it. */
   leave (window: PaintedWindow): void {
     if (this.active !== window) return
-    const next = this.order().reverse().find((each) => each !== window && each.visible && !each.minimized && each.settings.focusable)
+    const next = this.top(window)
     this.active = null
     window.announce('blur')
     if (next === undefined) this.deps.tabFocus?.()
-    this.focus(next ?? null)
+    if (next !== undefined || !this.tabClosed) this.focus(next ?? null)
   }
 
   /** Raises `window` without focusing it. */
@@ -644,7 +704,7 @@ export class WindowStack {
     if (at !== -1) this.windows.splice(at, 1)
     if (this.active === window) {
       this.active = null
-      const next = this.order().reverse().find((each) => each.visible && !each.minimized && each.settings.focusable)
+      const next = this.top()
       if (next !== undefined) this.focus(next)
       else {
         this.deps.tabFocus?.()

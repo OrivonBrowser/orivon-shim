@@ -1,5 +1,6 @@
 // Which table slots are closures' in this thread. A thread allocates from slots it reserved itself, so two threads never
-// hand out the same one: in a program that loads libraries, reserving them grows every thread's table alike.
+// hand out the same one: in a program that loads libraries, reserving them grows every thread's table alike. A slot
+// another thread frees goes back to the thread that reserved it, through the record every thread repeats.
 
 import { reserveTableSlots, sessionOf } from '../dynamic/index.js'
 import type { Guest } from '../types.js'
@@ -10,8 +11,10 @@ const BATCH = 100
 
 class ClosureSlots {
   readonly #guest: Guest
-  /** Every slot known to be a closure's, and whether it is in use. */
+  /** The slots this thread reserved, and whether each is in use. */
   readonly #used = new Map<number, boolean>()
+  /** Slots other threads prepared closures in. */
+  readonly #others = new Set<number>()
   readonly #free: number[] = []
 
   constructor (guest: Guest) {
@@ -37,6 +40,11 @@ class ClosureSlots {
     return slot
   }
 
+  /** Whether this thread reserved the slot, so that only it hands the slot out again. */
+  owns (slot: number): boolean {
+    return this.#used.has(slot)
+  }
+
   /** A slot that is not one of this thread's closures in use is left as it is. */
   free (slot: number): void {
     if (this.#used.get(slot) !== true) return
@@ -46,11 +54,11 @@ class ClosureSlots {
 
   /** A slot another thread made a closure in. */
   note (slot: number): void {
-    if (!this.#used.has(slot)) this.#used.set(slot, false)
+    if (!this.#used.has(slot)) this.#others.add(slot)
   }
 
   has (slot: number): boolean {
-    return this.#used.has(slot)
+    return this.#used.has(slot) || this.#others.has(slot)
   }
 }
 

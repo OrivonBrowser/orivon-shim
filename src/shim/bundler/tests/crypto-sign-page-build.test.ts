@@ -68,7 +68,8 @@ const secret = (kind, options) => {
 }
 out.dh = { 'P-256': secret('ec', { namedCurve: 'P-256' }), 'P-521': secret('ec', { namedCurve: 'P-521' }), x25519: secret('x25519') }
 
-out.refused = (() => { try { shim.sign('shake128', data, pem(rsa.privateKey)) } catch (error) { return [error.name, error.api] } })()
+const refusal = (side) => { try { side.sign('shake128', data, pem(rsa.privateKey)); return 'signed' } catch (error) { return [error.name, error.code] } }
+out.refused = { shim: refusal(shim), real: refusal(real) }
 out.callback = await new Promise((resolve) => {
   let order = ['call']
   shim.sign('sha256', data, pem(rsa.privateKey), (error, signature) => { order.push('callback'); resolve({ order, error, equal: hex(signature) === hex(real.sign('sha256', data, rsa.privateKey)) }) })
@@ -128,8 +129,9 @@ describe('the signatures and key agreement a page build gets', () => {
     expect(out.dh).toEqual({ 'P-256': true, 'P-521': true, x25519: true })
   })
 
-  it('refuse a digest the page does not compute by name', () => {
-    expect(out.refused).toEqual(['OrivonShimError', 'crypto.sign'])
+  it('refuse a digest that signs nothing as Node does', () => {
+    const { shim, real } = out.refused as { shim: unknown, real: unknown }
+    expect(shim).toEqual(real)
   })
 
   it('run the callback after the call has returned', () => {

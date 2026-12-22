@@ -11,6 +11,7 @@
 // sync-channel.ts instead of a message.
 
 import type { SyncOrivonFs } from '../fs/sync-orivon.js'
+import { originChannel, type OriginChannel } from '../origin-channel.js'
 import { pageFs, type PageMail, whileWaiting } from './page-wait.js'
 import { decode, Mailbox } from './port-mailbox.js'
 import { type WireError, toWireError } from './protocol.js'
@@ -155,12 +156,15 @@ function notSynchronous (): Error {
   return Object.assign(new Error('a stream cannot be returned by a synchronous call'), { name: 'OrivonShimError', reason: 'not-applicable' })
 }
 
+/** The one of fs/notices.ts's messages this file reads: a change to the link store. */
+interface StoreNotice { readonly t: string, readonly change?: { readonly kind: string, readonly hard?: boolean } }
+
 /**
  * Set by a Worker that made the site's first hard link by itself, which it does where the page has no `fs` to ask, and by the
  * notice of another tab's, posted before that tab moves a byte: the Workers served here are told from here.
  */
 let heard = false
-let listening: BroadcastChannel | undefined
+let listening: OriginChannel<StoreNotice> | undefined
 
 function hear (): void {
   heard = true
@@ -170,10 +174,8 @@ function hear (): void {
 
 function listen (): void {
   if (heard || listening !== undefined || typeof BroadcastChannel === 'undefined') return
-  listening = new BroadcastChannel(NOTICES)
-  // Node's channel keeps its process alive; a page's has no such method.
-  ;(listening as { unref?: () => void }).unref?.()
-  listening.onmessage = ({ data }: MessageEvent<{ readonly t: string, readonly change?: { readonly kind: string, readonly hard?: boolean } }>) => {
+  listening = originChannel<StoreNotice>(NOTICES)
+  listening.onmessage = ({ data }) => {
     if (data.t === 'store' && data.change?.kind === 'links' && data.change.hard === true) hear()
   }
 }
