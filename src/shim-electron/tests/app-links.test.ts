@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createAppCore, type ElectronApp } from '../app.js'
 import { realPage } from './support/real-page.js'
 import { fakeEnv, manualTasks } from './support/seam-fakes.js'
+import type { RealmGlobal } from '../seams.js'
 import type { Manifest } from '../../contracts/manifest.js'
 import type { Orivon } from '../../contracts/capability-api.js'
 
@@ -42,9 +43,9 @@ function fakeOrivon (protocols: readonly string[] | null, hooks: Hooks) {
 }
 
 /** The app core of a page with a boot, not yet loaded: `start()` is what the boot does before and after main. */
-function setup (protocols: readonly string[] | null = ['magnet'], hooks: Hooks = {}) {
+function setup (protocols: readonly string[] | null = ['magnet'], hooks: Hooks = {}, global?: object) {
   const fake = fakeOrivon(protocols, hooks)
-  const env = fakeEnv(manualTasks(), [], { orivon: fake.orivon as Orivon })
+  const env = fakeEnv(manualTasks(), [], { orivon: fake.orivon as Orivon, ...(global === undefined ? {} : { global: global as RealmGlobal }) })
   const core = createAppCore(env)
   const start = async (): Promise<void> => { await core.load(); core.ready() }
   return { ...fake, env, core, start, app: core.app as ElectronApp }
@@ -69,6 +70,22 @@ describe('app.setAsDefaultProtocolClient', () => {
     await vi.waitFor(() => { expect(requestSchemeHandler).toHaveBeenCalled() })
     await Promise.resolve()
     expect(app.isDefaultProtocolClient('magnet')).toBe(false)
+  })
+
+  it('a call before ready, or with no click behind it, is asked at the next click or key press, once', async () => {
+    const target = new EventTarget()
+    const activation = { isActive: false }
+    const global = { addEventListener: target.addEventListener.bind(target), removeEventListener: target.removeEventListener.bind(target), navigator: { userActivation: activation } }
+    const { app, core, requestSchemeHandler } = setup(['magnet', 'bitcoin'], {}, global)
+    app.setAsDefaultProtocolClient('magnet')
+    await core.load()
+    core.ready()
+    app.setAsDefaultProtocolClient('bitcoin')
+    expect(requestSchemeHandler).not.toHaveBeenCalled()
+    target.dispatchEvent(new Event('pointerup'))
+    expect(requestSchemeHandler.mock.calls).toEqual([['magnet'], ['bitcoin']])
+    target.dispatchEvent(new Event('keydown'))
+    expect(requestSchemeHandler).toHaveBeenCalledTimes(2)
   })
 
   it('asks nothing for a scheme the manifest does not list', async () => {

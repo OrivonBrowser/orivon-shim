@@ -96,6 +96,72 @@ describe('the page\'s sound', () => {
   })
 })
 
+describe('muted Web Audio', () => {
+  /** A graph that keeps its edges and refuses to take off one it does not hold, as the browser does. */
+  function graph () {
+    class Node {
+      readonly edges = new Set<unknown>()
+      constructor (readonly context: any) {}
+      connect (to: unknown): unknown { this.edges.add(to); return to }
+      disconnect (to?: unknown): void {
+        if (to === undefined) this.edges.clear()
+        else if (!this.edges.delete(to)) throw new Error('InvalidAccessError')
+      }
+    }
+    const gains: Array<Node & { gain: { value: number } }> = []
+    const context = (extra: object = {}): any => {
+      const made: any = { destination: {}, ...extra }
+      made.createGain = () => { const gain = Object.assign(new Node(made), { gain: { value: 1 } }); gains.push(gain); return gain }
+      return made
+    }
+    const view = { AudioNode: Node, document: new DomWindow().document } as unknown as RealmGlobal
+    return { Node, gains, context, audio: createPageAudio(() => view), view }
+  }
+
+  it('connects the gain to the speakers, not to itself, so sound returns with the unmute', () => {
+    const { Node, gains, context, audio } = graph()
+    const on = context()
+    audio.setMuted(true)
+    new Node(on).connect(on.destination)
+    audio.setMuted(false)
+    expect([[...gains[0]!.edges], gains[0]!.gain.value]).toEqual([[on.destination], 1])
+  })
+
+  it('leaves an offline context alone', () => {
+    const { Node, gains, context, audio } = graph()
+    const offline = context({ startRendering: () => {} })
+    audio.setMuted(true)
+    const source = new Node(offline)
+    source.connect(offline.destination)
+    expect([[...source.edges], gains.length]).toEqual([[offline.destination], 0])
+  })
+
+  it('takes off a connection made before the first mute, and one made after it, as the page asks', () => {
+    const { Node, context, audio } = graph()
+    const on = context()
+    const before = new Node(on)
+    before.connect(on.destination)
+    audio.setMuted(true)
+    expect(() => { before.disconnect(on.destination) }).not.toThrow()
+    expect(before.edges.size).toBe(0)
+    const after = new Node(on)
+    after.connect(on.destination)
+    after.disconnect(on.destination)
+    expect(after.edges.size).toBe(0)
+    expect(() => { after.disconnect(on.destination) }).toThrow('InvalidAccessError')
+  })
+
+  it('does not wrap a realm twice when the page moves', () => {
+    const { Node, gains, context, audio } = graph()
+    const on = context()
+    audio.setMuted(true)
+    audio.moved()
+    const source = new Node(on)
+    source.connect(on.destination)
+    expect([gains.length, [...gains[0]!.edges], source.edges.has(gains[0])]).toEqual([1, [on.destination], true])
+  })
+})
+
 describe('full screen', () => {
   it('asks at once, and at the next click where the browser refuses without one', async () => {
     let gesture = false

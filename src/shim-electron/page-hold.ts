@@ -130,7 +130,7 @@ function turnOf (held: Element): Turn {
 }
 
 /** The element a held script is replaced by: its real type, and every other attribute as the page wrote it. */
-function freshScript (document: Document, held: HTMLScriptElement): HTMLScriptElement {
+export function freshScript (document: Document, held: HTMLScriptElement): HTMLScriptElement {
   const fresh = document.createElement('script')
   for (const { name, value } of Array.from(held.attributes)) {
     if (name === HELD_KIND_ATTRIBUTE) continue
@@ -168,7 +168,12 @@ function openHost (env: HostEnv, document: Document | undefined): PageHost {
   }
 }
 
-function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: Document): PageHost {
+/** How a host runs a held script where the browser cannot run it as written (`served-page.ts`): one at a time, in order. */
+export interface ScriptHost {
+  readonly runScript?: (held: HTMLScriptElement) => Promise<void>
+}
+
+function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: Document, { runScript }: ScriptHost): PageHost {
   const view = env.global as unknown as View
   const real = realReadyState(document)
   /** What `document.readyState` answers while the host holds it. */
@@ -234,6 +239,7 @@ function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: 
     await tasks(1)
   }
   const put = (heldScript: HTMLScriptElement): { fresh: HTMLScriptElement, ran: Promise<void> | undefined } => {
+    if (runScript !== undefined) return { fresh: heldScript, ran: turnOf(heldScript) === 'never' ? undefined : runScript(heldScript) }
     const fresh = freshScript(document, heldScript)
     const ran = fresh.hasAttribute('src') && turnOf(heldScript) !== 'never' ? settled(fresh) : undefined
     heldScript.replaceWith(fresh)
@@ -270,8 +276,11 @@ function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: 
     for (const script of of('deferred')) {
       if (!script.isConnected) continue
       const { fresh, ran } = put(script)
-      inOrder.push(ran)
-      last = fresh
+      if (runScript !== undefined) await ran
+      else {
+        inOrder.push(ran)
+        last = fresh
+      }
     }
     if (last !== undefined && !last.hasAttribute('src')) inOrder.push(after(last))
     await Promise.all(inOrder)
@@ -337,8 +346,8 @@ function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: 
   }
 }
 
-export const createPageHost: CreatePageHost = (env) => {
+export const createPageHost = ((env, scripts: ScriptHost = {}) => {
   const document = env.global.document
   const config = env.config
-  return document === undefined || config === null ? openHost(env, document) : holdingHost({ ...env, config }, document)
-}
+  return document === undefined || config === null ? openHost(env, document) : holdingHost({ ...env, config }, document, scripts)
+}) satisfies CreatePageHost

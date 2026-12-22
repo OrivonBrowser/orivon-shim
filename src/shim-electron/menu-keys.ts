@@ -1,14 +1,19 @@
-// The keys and the pointer a shown menu reads: listeners on the tab's window and on every frame of its document the
-// tab can reach, so an accelerator works where the focus is in one. Added when an app first sets a menu, taken off
-// when none is set.
+// The keys and the pointer a menu reads: listeners on the tab's window and on every frame of its document the tab can
+// reach, so an accelerator works where the focus is in one. Added when an app first sets a menu, taken off when none is
+// set. Only the person's own events are heard: one a script made presses nothing.
 
 export interface MenuKeyListeners {
-  /** Before the page's own listeners: the keys of an open menu, and Alt. */
-  readonly keydownFirst: (event: KeyboardEvent) => void
+  /** Before the page's own listeners: the keys of an open menu, and Alt. `true` asks for `keydown` once the page had the key. */
+  readonly keydownFirst: (event: KeyboardEvent) => boolean
   readonly keyup: (event: KeyboardEvent) => void
   /** After the page's own listeners, as Electron runs an accelerator only for a key the page did not take. */
   readonly keydown: (event: KeyboardEvent) => void
-  readonly pointerdown: () => void
+  /** A press, at its point in the tab. */
+  readonly pointerdown: (x: number, y: number) => void
+  /** The pointer's height in the tab, and whether a button is held. */
+  readonly pointermove: (y: number, buttons: number) => void
+  /** The pointer left the tab. */
+  readonly pointerleave: () => void
   readonly blur: () => void
 }
 
@@ -17,24 +22,46 @@ export interface MenuKeys {
 }
 
 type Target = Pick<Window, 'addEventListener' | 'removeEventListener'>
+type Timer = (run: () => void, ms?: number) => unknown
 
-export function createMenuKeys (global: Partial<Target> & { readonly document?: Document | undefined }, listeners: MenuKeyListeners): MenuKeys {
-  const attached = new Set<Target>()
+export function createMenuKeys (global: Partial<Target> & { readonly document?: Document | undefined, setTimeout?: Timer }, listeners: MenuKeyListeners): MenuKeys {
+  const attached = new Map<Target, () => void>()
   let observer: MutationObserver | undefined
 
-  const bind = (target: Target, on: boolean): void => {
-    const method = on ? 'addEventListener' : 'removeEventListener'
-    target[method]('keydown', listeners.keydownFirst as EventListener, true)
-    target[method]('keyup', listeners.keyup as EventListener, true)
-    target[method]('keydown', listeners.keydown as EventListener, false)
-    target[method]('pointerdown', listeners.pointerdown, true)
+  const bind = (target: Target): (() => void) => {
+    const down = (event: KeyboardEvent): void => {
+      if (!event.isTrusted || !listeners.keydownFirst(event)) return
+      // Added as the event passes here, so it is the last of the window's listeners, after every one of the page's. A
+      // page that stops the key before the window is read once the dispatch is over.
+      let done = false
+      const after = (): void => {
+        if (done) return
+        done = true
+        target.removeEventListener('keydown', after as EventListener)
+        listeners.keydown(event)
+      }
+      target.addEventListener('keydown', after as EventListener)
+      ;(global.setTimeout ?? setTimeout)(after, 0)
+    }
+    const up = (event: KeyboardEvent): void => { if (event.isTrusted) listeners.keyup(event) }
+    const offset = (): { left: number, top: number } => (target as Partial<Window>).frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 }
+    const pressed = (event: MouseEvent): void => {
+      if (!event.isTrusted) return
+      const { left, top } = offset()
+      listeners.pointerdown(event.clientX + left, event.clientY + top)
+    }
+    const moved = (event: MouseEvent): void => {
+      if (event.isTrusted) listeners.pointermove(event.clientY + offset().top, event.buttons)
+    }
+    const all: Array<[string, EventListener]> = [['keydown', down as EventListener], ['keyup', up as EventListener], ['pointerdown', pressed as EventListener], ['mousemove', moved as EventListener]]
+    for (const [type, listener] of all) target.addEventListener(type, listener, true)
+    return () => { for (const [type, listener] of all) target.removeEventListener(type, listener, true) }
   }
 
   const add = (target: Target | null | undefined): void => {
     try {
       if (target == null || attached.has(target) || typeof target.addEventListener !== 'function') return
-      bind(target, true)
-      attached.add(target)
+      attached.set(target, bind(target))
     } catch {
       // A frame of another origin is out of reach.
     }
@@ -50,28 +77,32 @@ export function createMenuKeys (global: Partial<Target> & { readonly document?: 
   const loaded = (event: Event): void => {
     if ((event.target as Node | null)?.nodeName === 'IFRAME') frames()
   }
+  const left = (event: Event): void => { if (event.isTrusted) listeners.pointerleave() }
 
   return {
     listen (on) {
       if (on === attached.size > 0 || typeof global.addEventListener !== 'function') return
       const window = global as Target
+      const root = global.document?.documentElement
       if (on) {
         add(window)
         window.addEventListener('blur', listeners.blur)
+        root?.addEventListener('mouseleave', left)
         frames()
         global.document?.addEventListener('load', loaded, true)
         const Observer = (global as { MutationObserver?: typeof MutationObserver }).MutationObserver
-        if (Observer !== undefined && global.document?.documentElement != null) {
+        if (Observer !== undefined && root != null) {
           observer = new Observer(frames)
-          observer.observe(global.document.documentElement, { subtree: true, childList: true })
+          observer.observe(root, { subtree: true, childList: true })
         }
         return
       }
       window.removeEventListener('blur', listeners.blur)
+      root?.removeEventListener('mouseleave', left)
       global.document?.removeEventListener('load', loaded, true)
       observer?.disconnect()
-      for (const target of attached) {
-        try { bind(target, false) } catch { /* its frame is gone */ }
+      for (const unbind of attached.values()) {
+        try { unbind() } catch { /* its frame is gone */ }
       }
       attached.clear()
     }

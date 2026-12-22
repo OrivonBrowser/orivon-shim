@@ -8,6 +8,7 @@
 
 import { EventEmitter } from './emitter.js'
 import { DEFAULT_TEMPLATE, ROLES, hasAction } from './menu-roles.js'
+import { arrangeTemplate, type Placed } from './menu-template.js'
 
 export type MenuItemType = 'normal' | 'separator' | 'submenu' | 'checkbox' | 'radio' | 'header' | 'palette'
 
@@ -25,6 +26,11 @@ export interface MenuItemOptions {
   visible?: boolean
   checked?: boolean
   registerAccelerator?: boolean
+  /** Where `buildFromTemplate` puts the item: ids it goes before or after, in its group or with its group. */
+  before?: readonly string[]
+  after?: readonly string[]
+  beforeGroupContaining?: readonly string[]
+  afterGroupContaining?: readonly string[]
   submenu?: ReadonlyArray<MenuItemOptions | ElectronMenuItem> | ElectronMenu
   /** Electron calls it with the item, the focused window and the event. */
   click?: (item: ElectronMenuItem, window: unknown, event: unknown) => void
@@ -199,12 +205,18 @@ export function createMenus (show?: MenuShow): Menus {
 
     static buildFromTemplate (template: ReadonlyArray<MenuItemOptions | ElectronMenuItem>): Menu {
       if (!Array.isArray(template)) throw new TypeError('Invalid template for Menu: Menu template must be an array')
+      const describes = (entry: unknown): boolean => entry instanceof MenuItem || (typeof entry === 'object' && entry !== null &&
+        (Object.hasOwn(entry, 'label') || Object.hasOwn(entry, 'role') || (entry as MenuItemOptions).type === 'separator'))
+      if (!template.every(describes)) throw new TypeError('Invalid template for MenuItem: must have at least one of label, role or type')
       const menu = new Menu()
-      for (const entry of template) menu.append(entry instanceof MenuItem ? entry : new MenuItem(entry as MenuItemOptions))
+      for (const entry of arrangeTemplate(template as ReadonlyArray<Placed>)) {
+        menu.append(entry instanceof MenuItem ? entry : new MenuItem(entry as MenuItemOptions))
+      }
       return menu
     }
 
     static setApplicationMenu (menu: ElectronMenu | null): void {
+      if (menu && !(menu instanceof Menu)) throw new TypeError('Invalid menu')
       applicationMenu = menu ?? null
       changed()
     }
@@ -222,6 +234,8 @@ export function createMenus (show?: MenuShow): Menus {
 
     insert (position: number, item: ElectronMenuItem): void {
       if (!(item instanceof MenuItem)) throw new TypeError('Invalid item')
+      if (position < 0) throw new RangeError(`Position ${position} cannot be less than 0`)
+      if (position > this.items.length) throw new RangeError(`Position ${position} cannot be greater than the total MenuItem count`)
       this.items.splice(position, 0, item)
       item.menu = this
       changed()
@@ -235,7 +249,10 @@ export function createMenus (show?: MenuShow): Menus {
       return null
     }
 
-    popup (options: PopupOptions = {}): void { show?.popup(this, options ?? {}) }
+    popup (options: PopupOptions = {}): void {
+      if (options === null || typeof options !== 'object') throw new TypeError('Options must be an object')
+      show?.popup(this, options)
+    }
     closePopup (window?: unknown): void { show?.closePopup(this, window) }
   }
 

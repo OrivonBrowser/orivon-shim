@@ -2,7 +2,8 @@
 //
 // A muted page's media elements are silenced, present and later ones, and the page goes on reading the `muted` it
 // set itself. Sound made with Web Audio is carried to the speakers through a gain of the shim's, for every
-// connection made after the first mute; a context that reached the speakers before it is not muted.
+// connection made after the first mute; a context that reached the speakers before it is not muted. An offline context
+// renders to memory and is left alone, as Electron's mute leaves it.
 
 import type { RealmGlobal } from './seams.js'
 
@@ -13,7 +14,7 @@ interface MediaLike {
   readonly volume?: number
 }
 
-interface NodeLike { readonly context?: { readonly destination: unknown, createGain: () => GainLike } }
+interface NodeLike { readonly context?: { readonly destination: unknown, createGain: () => GainLike, readonly startRendering?: unknown } }
 interface GainLike { readonly gain: { value: number }, connect: (to: unknown) => unknown }
 
 interface AudioRealm {
@@ -42,6 +43,10 @@ export function createPageAudio (realm: () => RealmGlobal | undefined): PageAudi
   /** The `muted` each silenced element answers to the page, and how to hand the element its own back. */
   const silenced = new Map<MediaLike, () => void>()
   const gains = new Map<object, GainLike>()
+  /** The outputs of each node that go to the speakers through a gain. */
+  const routed = new WeakMap<object, Set<number>>()
+  /** The prototypes already wrapped, so a realm seen twice is not wrapped over its own wrapper. */
+  const wrapped = new WeakSet<object>()
 
   const silence = (element: MediaLike): void => {
     if (!muted || silenced.has(element)) return
@@ -61,13 +66,14 @@ export function createPageAudio (realm: () => RealmGlobal | undefined): PageAudi
     }
   }
 
-  const gainOf = (context: NonNullable<NodeLike['context']>): GainLike => {
+  const gainOf = (context: NonNullable<NodeLike['context']>, connect: (this: NodeLike, to: unknown) => unknown): GainLike => {
     let gain = gains.get(context)
     if (gain === undefined) {
       gain = context.createGain()
       gain.gain.value = muted ? 0 : 1
       gains.set(context, gain)
-      gain.connect(context.destination)
+      // The browser's own: the wrapper would read this as a connection to the speakers and connect the gain to itself.
+      connect.call(gain as unknown as NodeLike, context.destination)
     }
     return gain
   }
@@ -77,7 +83,8 @@ export function createPageAudio (realm: () => RealmGlobal | undefined): PageAudi
     installed = page
     const view = page as unknown as AudioRealm
     const element = view.HTMLMediaElement?.prototype
-    if (element !== undefined) {
+    if (element !== undefined && !wrapped.has(element)) {
+      wrapped.add(element)
       const play = element.play
       element.play = function (this: unknown): unknown {
         played.add(this as MediaLike)
@@ -91,20 +98,46 @@ export function createPageAudio (realm: () => RealmGlobal | undefined): PageAudi
       silence(target)
     }, true)
     const node = view.AudioNode?.prototype
-    if (node === undefined) return
+    if (node === undefined || wrapped.has(node)) return
+    wrapped.add(node)
     const { connect, disconnect } = node
-    /** The gain standing in for the speakers, for a connection to them; anything else as it is. */
-    const through = (from: NodeLike, to: unknown): unknown => {
+    /** The context whose speakers `to` is, unless it is an offline one. */
+    const speakers = (from: NodeLike, to: unknown): NonNullable<NodeLike['context']> | undefined => {
       const context = from.context
-      return context !== undefined && to === context.destination ? gainOf(context) : to
+      return context !== undefined && to === context.destination && typeof context.startRendering !== 'function' ? context : undefined
+    }
+    /** Takes off a connection the browser may not hold. */
+    const drop = (from: NodeLike, ...args: unknown[]): void => {
+      try { disconnect.call(from, ...args) } catch { /* not connected */ }
     }
     node.connect = function (this: NodeLike, to: unknown, ...rest: unknown[]): unknown {
-      const target = through(this, to)
-      const answer = connect.call(this, target, ...rest)
-      return target === to ? answer : to
+      const context = speakers(this, to)
+      if (context === undefined) return connect.call(this, to, ...rest)
+      const gain = gainOf(context, connect)
+      connect.call(this, gain, ...rest)
+      const output = Number(rest[0] ?? 0)
+      // A connection made before the first mute is replaced, or the speakers would hear the node twice.
+      drop(this, to, output)
+      const outputs = routed.get(this) ?? new Set<number>()
+      routed.set(this, outputs.add(output))
+      return to
     }
     node.disconnect = function (this: NodeLike, ...args: unknown[]): unknown {
-      return args.length === 0 ? disconnect.call(this) : disconnect.call(this, through(this, args[0]), ...args.slice(1))
+      const [to, output, ...rest] = args
+      const context = args.length === 0 ? undefined : speakers(this, to)
+      const outputs = routed.get(this)
+      const gain = context === undefined ? undefined : gains.get(context)
+      if (outputs !== undefined && gain !== undefined && (output === undefined ? outputs.size > 0 : outputs.has(Number(output)))) {
+        disconnect.call(this, gain, ...output === undefined ? [] : [output, ...rest])
+        if (output === undefined) outputs.clear()
+        else outputs.delete(Number(output))
+        drop(this, ...args)
+        return undefined
+      }
+      const answer = disconnect.call(this, ...args)
+      if (args.length === 0) outputs?.clear()
+      else if (typeof to === 'number') outputs?.delete(to)
+      return answer
     }
   }
 

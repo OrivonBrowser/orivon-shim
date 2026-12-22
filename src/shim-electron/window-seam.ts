@@ -50,7 +50,7 @@ export interface WebContentsLike extends Emitter {
   loadFile (path: string, options?: unknown): Promise<void>
 }
 
-/** A `BrowserWindow`, as much of it as the parts need of each other. Its `loadURL` and `loadFile` are its `webContents`'s. `close` and `closed` never fire on the tab's. */
+/** A `BrowserWindow`, as much of it as the parts need of each other. Its `loadURL` and `loadFile` are its `webContents`'s. The tab's closes too, and the tab stays. */
 export interface BrowserWindowLike extends Emitter {
   /** 1 for the first window, counting up. */
   readonly id: number

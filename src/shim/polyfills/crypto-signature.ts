@@ -15,6 +15,7 @@ import { refuseShim } from '../errors.js'
 import { codedError } from '../node-errors.js'
 import { asymmetricKeyArgument, publicKeyFailure, requireData } from './crypto-key-args.js'
 import { keyKindOf } from './crypto-key-object.js'
+import { isMlDsa, isMlKem, isSlhDsa } from './crypto-pq-algorithms.js'
 import { OPENSSL, openssl } from './crypto-sign-failure.js'
 
 interface Signature { sign?: (key: unknown, encoding?: string) => unknown, verify?: (key: unknown, signature: unknown, encoding?: string) => unknown }
@@ -29,8 +30,8 @@ function refuseP1363 (api: string, key: unknown): void {
 
 /** What Node's Sign and Verify end with for a key of a curve of the kind `kind` names, or `undefined` for any other key. */
 function curveKeyFailure (kind: string | undefined): Error | undefined {
-  if (kind === 'ed25519' || kind === 'ed448') return codedError(Error, 'ERR_CRYPTO_UNSUPPORTED_OPERATION', 'Unsupported crypto operation')
-  if (kind === 'x25519' || kind === 'x448') return openssl(OPENSSL.unsupportedKeyType).toSync()
+  if (kind === 'ed25519' || kind === 'ed448' || (kind !== undefined && (isMlDsa(kind) || isSlhDsa(kind)))) return codedError(Error, 'ERR_CRYPTO_UNSUPPORTED_OPERATION', 'Unsupported crypto operation')
+  if (kind === 'x25519' || kind === 'x448' || (kind !== undefined && isMlKem(kind))) return openssl(OPENSSL.unsupportedKeyType).toSync()
   return undefined
 }
 

@@ -86,7 +86,10 @@ export function scriptOptions (options: unknown): ScriptOptions {
   }
 }
 
-/** The options of a run: `displayErrors`, `timeout` and `breakOnSigint`. `timeout` is checked here and not enforced: a synchronous run cannot be interrupted. */
+/**
+ * The options of a run: `displayErrors`, `timeout` (vm-timeout.ts) and `breakOnSigint`, which changes nothing: no signal
+ * reaches a page while a synchronous run holds its thread.
+ */
 export function runOptions (options: unknown, filenameString = false): RunOptions {
   const bag = optionsBag(options, 'options', filenameString)
   optionalType(bag, 'displayErrors', 'boolean')

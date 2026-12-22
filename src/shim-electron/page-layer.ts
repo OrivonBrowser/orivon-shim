@@ -14,6 +14,7 @@ export interface LayerTheme {
 export interface LayerRealm {
   readonly document?: Document | undefined
   readonly CSSStyleSheet?: typeof CSSStyleSheet | undefined
+  readonly MutationObserver?: typeof MutationObserver | undefined
 }
 
 export interface LayerOptions {
@@ -23,6 +24,8 @@ export interface LayerOptions {
   readonly css?: string
   /** The person pressed Escape, or the browser closed it. The layer stays open until `close` unless the browser closed it. */
   readonly onDismiss?: () => void
+  /** The page removed the layer or replaced its document: the layer has closed. A modal without this is dismissed. */
+  readonly onLost?: () => void
 }
 
 export interface Layer {
@@ -58,6 +61,13 @@ interface Host {
   readonly sheets: Map<string, CSSStyleSheet>
   /** The open modals, the latest last: what is opened over one goes inside it, or the browser makes it inert. */
   readonly modals: HTMLElement[]
+  /** What closes each open layer that has to know the page took it. */
+  readonly watched: Set<() => void>
+  /** Told as a modal is about to be shown: what is open would then be behind it, neither pressed nor seen whole. */
+  readonly covered: Set<() => void>
+  /** The styles of the root element held while a modal is open: what the page had, to give back. */
+  readonly held: Map<string, { ours: string, was: string, priority: string }>
+  observer: MutationObserver | undefined
 }
 
 /** One host for each document, whoever asked. */
@@ -72,18 +82,111 @@ function adopt (realm: LayerRealm, host: Host, css: string): void {
   host.shadow.adoptedStyleSheets = [...host.sheets.values()]
 }
 
+/**
+ * A modal cannot be shown under a root element the page hides, so its own style holds it shown, above any rule of the
+ * page's, while one is open.
+ */
+function holdShown (host: Host): void {
+  const root = host.element.ownerDocument.documentElement
+  const computed = root.ownerDocument.defaultView?.getComputedStyle(root)
+  const shown = host.held.get('display')?.ours ?? (computed === undefined || ['', 'none'].includes(computed.display) ? 'block' : computed.display)
+  const wanted: Array<[string, string]> = [['display', shown], ['opacity', '1'], ['content-visibility', 'visible']]
+  if (host.held.has('filter') || computed?.filter.includes('opacity(') === true) wanted.push(['filter', 'none'])
+  for (const [name, ours] of wanted) {
+    const value = root.style.getPropertyValue(name)
+    const priority = root.style.getPropertyPriority(name)
+    if (host.held.has(name) && value === ours && priority === 'important') continue
+    host.held.set(name, { ours, was: value, priority })
+    root.style.setProperty(name, ours, 'important')
+  }
+}
+
+function releaseShown (host: Host): void {
+  const root = host.element.ownerDocument.documentElement
+  if (root === null || host.held.size === 0) return
+  for (const [name, { ours, was, priority }] of host.held) {
+    if (root.style.getPropertyValue(name) !== ours) continue
+    if (was === '') root.style.removeProperty(name)
+    else root.style.setProperty(name, was, priority)
+  }
+  host.held.clear()
+  if (root.getAttribute('style') === '') root.removeAttribute('style')
+}
+
+function unwatch (host: Host): void {
+  host.observer?.disconnect()
+  host.observer = undefined
+}
+
+/** Closes what the page took away, and holds the root element shown against what the page has since written to it. */
+function check (host: Host, records: MutationRecord[]): void {
+  const document = host.element.ownerDocument
+  const lost = !host.element.isConnected || records.some((record) =>
+    Array.from(record.removedNodes).includes(host.element) || (record.target === document && record.removedNodes.length > 0))
+  if (!lost) {
+    if (host.modals.length > 0) holdShown(host)
+    return
+  }
+  unwatch(host)
+  releaseShown(host)
+  host.held.clear()
+  for (const lose of Array.from(host.watched)) lose()
+}
+
+function watch (realm: LayerRealm, host: Host): void {
+  const Observer = realm.MutationObserver
+  if (Observer === undefined || host.observer !== undefined) return
+  const document = host.element.ownerDocument
+  host.observer = new Observer((records) => { check(host, records) })
+  host.observer.observe(document, { childList: true })
+  host.observer.observe(document.documentElement, { childList: true, attributes: true, attributeFilter: ['style'] })
+}
+
+/**
+ * Lets Enter, Space, Escape and a click count only when the press began inside `root`: the key or the double click that
+ * opened it goes on to whatever it focused or put under the pointer.
+ */
+function ownPressesOnly (root: HTMLElement): void {
+  const began = new Set<string>()
+  let pressed = false
+  const refuse = (event: Event): void => {
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }
+  const on = <E extends Event>(type: string, listener: (event: E) => void): void => {
+    root.addEventListener(type, listener as (event: Event) => void, true)
+  }
+  const activates = (key: string): boolean => key === 'Enter' || key === ' '
+  on<KeyboardEvent>('keydown', (event) => {
+    if (!activates(event.key) && event.key !== 'Escape') return
+    if (event.repeat) refuse(event)
+    else began.add(event.key)
+  })
+  on<KeyboardEvent>('keypress', (event) => { if (activates(event.key) && !began.has(event.key)) refuse(event) })
+  on<KeyboardEvent>('keyup', (event) => {
+    if (activates(event.key) && !began.has(event.key)) refuse(event)
+    began.delete(event.key)
+  })
+  // `detail` counts the presses of one double click: a later one belongs to the first, which may be what opened this.
+  on<MouseEvent>('mousedown', (event) => { if (event.detail <= 1) pressed = true })
+  // A click with no `detail` is a key's, or a script's or an assistive tool's.
+  on<MouseEvent>('click', (event) => { if (event.detail > 0 && !pressed) refuse(event) })
+}
+
 function hostOf (realm: LayerRealm): Host {
   const document = realm.document
   if (document?.documentElement == null) throw new Error('page layer: this realm has no document')
   let host = hosts.get(document)
   if (host === undefined) {
     const element = document.createElement('div')
-    host = { element, shadow: element.attachShadow({ mode: 'closed' }), sheets: new Map(), modals: [] }
+    host = { element, shadow: element.attachShadow({ mode: 'closed' }), sheets: new Map(), modals: [], watched: new Set(), covered: new Set(), held: new Map(), observer: undefined }
     hosts.set(document, host)
     adopt(realm, host, BASE_CSS)
   }
+  // What the page has just taken is closed before anything new is put in the host.
+  if (host.observer !== undefined) check(host, host.observer.takeRecords())
   // An app that rewrote its document took the host with it.
-  if (!host.element.isConnected) document.documentElement.appendChild(host.element)
+  if (host.element.parentNode !== document.documentElement) document.documentElement.appendChild(host.element)
   return host
 }
 
@@ -103,12 +206,24 @@ function trapTab (root: HTMLElement, shadow: ShadowRoot, event: KeyboardEvent): 
   target.focus()
 }
 
+/** Whether a modal of the layer is open in `document`. */
+export function modalOpen (document: Document): boolean {
+  return (hosts.get(document)?.modals.length ?? 0) > 0
+}
+
+/** Calls `tell` each time a modal of the layer is about to be shown in the realm's document. */
+export function onModal (realm: LayerRealm, tell: () => void): void {
+  hostOf(realm).covered.add(tell)
+}
+
 export function createPageLayer (realm: LayerRealm, theme: LayerTheme): PageLayer {
   return {
-    open (content, { modal, css, onDismiss }) {
+    open (content, { modal, css, onDismiss, onLost }) {
       const host = hostOf(realm)
       const document = host.element.ownerDocument
       if (css !== undefined) adopt(realm, host, css)
+      // Before the focus is read: what is closed here gives its focus back, and this modal then returns it there.
+      if (modal) for (const tell of Array.from(host.covered)) tell()
       // Focus inside the layer reads as the host from the document, so ask the shadow root first.
       const before = (host.shadow.activeElement ?? document.activeElement) as HTMLElement | null
 
@@ -131,10 +246,20 @@ export function createPageLayer (realm: LayerRealm, theme: LayerTheme): PageLaye
         if (at !== -1) host.modals.splice(at, 1)
         if (modal && (root as HTMLDialogElement).open) (root as HTMLDialogElement).close()
         root.remove()
+        host.watched.delete(lose)
+        if (host.modals.length === 0) releaseShown(host)
+        if (host.watched.size === 0) unwatch(host)
         // The focus is given back only where nobody has taken it since.
         if (held && before !== null && before.isConnected) before.focus({ preventScroll: true })
       }
 
+      const lose = (): void => {
+        close()
+        const tell = onLost ?? (modal ? onDismiss : undefined)
+        tell?.()
+      }
+
+      ownPressesOnly(root)
       for (const type of OWN_EVENTS) root.addEventListener(type, (event) => { event.stopPropagation() })
       root.addEventListener('keydown', (event) => {
         const key = event as KeyboardEvent
@@ -156,6 +281,8 @@ export function createPageLayer (realm: LayerRealm, theme: LayerTheme): PageLaye
           close()
           onDismiss?.()
         })
+        // Before it is shown: nothing under a hidden root takes the focus.
+        holdShown(host)
         dialog.showModal()
         host.modals.push(root)
       } else if (typeof root.showPopover === 'function') {
@@ -163,6 +290,11 @@ export function createPageLayer (realm: LayerRealm, theme: LayerTheme): PageLaye
       }
       const first = root.querySelector<HTMLElement>('[autofocus]') ?? (modal ? tabStops(root)[0] ?? root : undefined)
       first?.focus({ preventScroll: true })
+      // A layer that is not a modal and asks for nothing stays as it is when the page takes it.
+      if (modal || onLost !== undefined) {
+        host.watched.add(lose)
+        watch(realm, host)
+      }
 
       return { root, close }
     }

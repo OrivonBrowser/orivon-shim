@@ -3,7 +3,8 @@
 // The first window an app constructs is the tab. It wraps the tab's own `webContents`, which exists from the start
 // whether or not main ever constructs a window, and its load lets the tab's page go. What it answers about itself
 // comes from the document: its size is the page's, its title the document's, and it is focused when the document
-// is. It cannot be closed: `close` and `closed` never fire.
+// is. Closing it gives `close` and `closed` as Electron does, and quits the app where nothing listens for
+// `window-all-closed` (`app-quit.ts`); the tab stays, under a screen that says so.
 //
 // The first window's page is the tab's own unless the app has more pages than one: the build lists more than one that is
 // not hidden, or the first load asks for another page than the tab's, for `about:blank` or a `data:` address, or for
@@ -39,11 +40,13 @@ import type { LayerTheme } from './page-layer.js'
 import { WindowStack, type PaintedWindow } from './window-stack.js'
 import { addStyle } from './insert-css.js'
 import { createReplaceableSeat } from './page-seat.js'
+import type { ServedPages } from './served-page.js'
 import type { BrowserWindowLike, CreateWindowModel, FrameJoin, FrameSeat, PageHost, RealmGlobal, WindowModel } from './seams.js'
-import { createFramedSeat, otherSite, written, type FramedSeatOptions } from './tab-page.js'
+import type { SchemeTable } from './protocol.js'
+import { createFramedSeat, listedPage, otherSite, written, type FramedSeatOptions } from './tab-page.js'
 import { WebContents, chooseSession, sideOf, type WindowEnv } from './web-contents.js'
 import { createViews, type ViewLike, type Views } from './web-contents-view.js'
-import { electronEvent, matchPage, type PageSeat } from './window-load.js'
+import { electronEvent, failedLoad, matchPage, type PageSeat } from './window-load.js'
 
 /** The options a window reads. Every other one is accepted and has no effect: there is no window to shape. */
 interface WindowOptions {
@@ -72,6 +75,12 @@ export interface WindowModelOptions {
    * before it is written, and `page`: the origin that page has in Electron, and whether it keeps web security.
    */
   readonly openToOtherOrigins?: (realm: RealmGlobal, contents: WebContents, page?: { readonly origin: string, readonly cors: boolean }) => void
+  /** A window's page has a realm: the first window's, or a later window's or view's once it joins. */
+  readonly pageRealm?: (realm: RealmGlobal, contents: WebContents) => void
+  /** The schemes the app's `protocol` serves. */
+  readonly schemes?: () => SchemeTable | undefined
+  /** Puts a document a handler of `protocol` serves in a frame. */
+  readonly served?: ServedPages
 }
 
 /** The views of each window model, for the `electron` module. */
@@ -156,7 +165,11 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
   const framesFirst = (address: string): boolean => {
     if (env.config === null || env.page.held !== true || env.global.document === undefined) return false
     if (written(address) || otherSite(env.global, address)) return true
-    const page = matchPage(address, listed)
+    let at: URL | undefined
+    try { at = new URL(address) } catch {}
+    const served = at !== undefined && beside.schemes?.()?.handles(at) === true
+    const page = listedPage(address, listed, served)
+    if (served && page === undefined) return true
     return page !== undefined && (manyPages || page !== listed[0])
   }
 
@@ -169,6 +182,8 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     size,
     pages,
     window: () => window,
+    schemes: beside.schemes,
+    served: beside.served,
     register: (element, path, join) => {
       frames.set(element, { owner: window, contents: window.webContents, webSecurity: window[STATE].webSecurity, path, join })
       return () => { frames.delete(element) }
@@ -180,6 +195,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
           stack.paint()
         }
       : (element) => { window[STATE].painted?.attach(element) },
+    failed: (address) => { failedLoad(window.webContents, address, window.webContents.mainFrame, env.report) },
     moved: full ? () => { if (tabFrame !== undefined) tabSeat.replace(tabFrame) } : undefined,
     report: env.report
   })
@@ -190,7 +206,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
    * document that has loaded unjoined never joins, and its window or view goes on waiting. The empty document a frame
    * begins with is not its page yet.
    */
-  const watchFrame = (element: HTMLIFrameElement, who: string, path: string, joined: () => boolean): void => {
+  const watchFrame = (element: HTMLIFrameElement, who: string, path: string, joined: () => boolean, failed: () => void): void => {
     let told = false
     element.addEventListener('load', () => {
       if (told || joined()) return
@@ -200,6 +216,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
         // A document of another origin stands where the page should be: it is not the app's, and cannot join.
       }
       told = true
+      failed()
       env.report(refuse('BrowserWindow.loadURL', 'desktop-shell',
         `${who} loaded '${path}' in its frame, and the page did not join the app, so it never finishes loading. ` +
         'The page of a later window is a file of the Web3site that a build listed and fitted, as is a view\'s: it starts with the boot, which joins the app from the frame.'))
@@ -247,7 +264,9 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       windows.splice(windows.indexOf(window), 1)
       for (let at = waiting.length - 1; at >= 0; at--) if (waiting[at]?.owner === window as unknown) waiting.splice(at, 1)
       if (window instanceof BrowserWindow) window.webContents.close()
-    }
+    },
+    // Only a `BrowserWindow` was announced as created.
+    closed: (window) => { if (window instanceof BrowserWindow) env.app.windowClosed(window) }
   })
 
   const parentFor = (parent: unknown): PaintedWindow | 'tab' | undefined => {
@@ -355,7 +374,11 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       if (ordinal > 1) {
         follow(this, seat)
         painted(this)
-      } else if (!webSecurity) beside.openToOtherOrigins?.(env.global, this.webContents)
+      }
+      // The page's own `window.close()` closes its window, as in Electron; a browser refuses it for a tab.
+      if (ordinal === 1 && env.global.document !== undefined) (env.global as { close?: () => void }).close = () => { this.close() }
+      if (!webSecurity && ordinal === 1) beside.openToOtherOrigins?.(env.global, this.webContents)
+      if (ordinal === 1) beside.pageRealm?.(env.global, this.webContents)
       if (typeof given.backgroundColor === 'string') this.setBackgroundColor(given.backgroundColor)
       env.app.windowCreated(this)
     }
@@ -453,7 +476,8 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     },
     join: async ({ element, path, contents, owner, webSecurity }) => await new Promise<FrameJoin>((resolve) => {
       waiting.push({ owner, contents, webSecurity, path, element, join: resolve })
-      watchFrame(element, `the view of webContents ${String(contents.id)}`, path, () => !waiting.some((entry) => entry.element === element))
+      watchFrame(element, `the view of webContents ${String(contents.id)}`, path, () => !waiting.some((entry) => entry.element === element),
+        () => { failedLoad(contents, contents.getURL(), contents.mainFrame, env.report) })
     }),
     openPage: beside.openToOtherOrigins === undefined ? undefined : (realm, contents, page) => { beside.openToOtherOrigins?.(realm, contents, page) },
     windows: () => windows,
@@ -499,7 +523,8 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     if (!entry.webSecurity) beside.openToOtherOrigins?.(frame.global, entry.contents)
     // What the page's own `window.close()` closes is its window, as in Electron.
     const owner = entry.owner as BrowserWindowLike & { close?: () => void }
-    if (owner.id > 1 && owner.close !== undefined) (frame.global as { close?: () => void }).close = () => { owner.close?.() }
+    if (owner.close !== undefined) (frame.global as { close?: () => void }).close = () => { owner.close?.() }
+    beside.pageRealm?.(frame.global, entry.contents)
     entry.join(frame)
     return { window: entry.owner, ipcRenderer: sideOf(entry.contents).ipcRenderer }
   }

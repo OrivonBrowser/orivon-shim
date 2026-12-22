@@ -32,12 +32,16 @@ export const MEMBERS: readonly SupportRow[] = [
     'first, then the later ones.', 'answers among the tab and its later windows'),
   ...each('BrowserWindow')('works', 'id webContents getTitle setTitle', 'The first window\'s title is the document\'s own, which the tab shows; a later ' +
     'window\'s title bar shows its page\'s title, or the one set.', ''),
-  ...each('BrowserWindow')('partial', LISTEN,
-    'A later window fires `ready-to-show`, `show`, `hide`, `focus`, `blur`, `minimize`, `restore`, `maximize`, `unmaximize`, `resize`, `resized`, ' +
-    '`move`, `moved`, `will-resize` and `will-move` (cancelable, for a drag), `enter-full-screen`, `leave-full-screen`, `always-on-top-changed`, ' +
-    '`page-title-updated`, `close` and `closed`. On the first window only `ready-to-show` and `show` fire: a listener for any other event is ' +
-    `kept and never called there, because ${NO_WINDOW} and does not tell the page.`,
-    'the first window fires only ready-to-show and show', { events: ['ready-to-show', 'show'] }),
+  ...each('BrowserWindow')('different', LISTEN,
+    'On the first window, which is the tab: `ready-to-show`, `show` and `hide` (the tab coming into sight and leaving it), `focus`, `blur`, ' +
+    '`resize`, `resized`, `maximize`, `unmaximize`, `move`, `moved`, the full screen events, `page-title-updated`, `close` and `closed` fire. `close` ' +
+    'comes from the app closing its window or quitting, and from the page being reloaded or left, never from the person closing the tab, the ' +
+    'window or the browser, which run no script of the page. `resize` comes as the browser tells the page, `move` is read every 250 ms while ' +
+    'somebody listens. A later window is painted, and fires these for what the app and the person do to it, with `minimize`, `restore`, ' +
+    '`will-resize`, `will-move` (cancelable, for a drag) and `always-on-top-changed`; the first window never fires those.',
+    'closing the tab or browser fires no close', { events: ['ready-to-show', 'show', 'hide', 'focus', 'blur', 'resize', 'resized', 'maximize',
+    'unmaximize', 'move', 'moved', 'enter-full-screen', 'leave-full-screen', 'enter-html-full-screen', 'leave-html-full-screen',
+    'page-title-updated', 'close', 'closed', 'minimize', 'restore', 'will-resize', 'will-move', 'always-on-top-changed'] }),
   ...each('BrowserWindow')('different', 'isVisible isFocused isMaximized isFullScreen isMinimized',
     'A later window answers for itself, as painted. The first reads the tab: `isVisible` is whether the tab is in the foreground (and `false` ' +
     'for a window created with `show: false` until `show()`), `isFocused` whether the document has the focus and no painted window does, ' +
@@ -59,19 +63,21 @@ export const MEMBERS: readonly SupportRow[] = [
     'paints behind the page'),
   ...each('BrowserWindow')('different', 'send loadURL loadFile getURL reload reloadIgnoringCache openDevTools closeDevTools toggleDevTools isDevToolsOpened', 'Forwarded ' +
     'to the window\'s `webContents`, whose rows say what each does.', 'as the same member of webContents'),
-  ...each('BrowserWindow')('different', 'close destroy', 'A later window closes: `close` fires (not from `destroy`) and a listener may prevent ' +
-    'it, then its children close, its page goes, `closed` fires, `isDestroyed()` answers `true` and `getAllWindows` leaves it out. Its page\'s ' +
-    '`window.close()` does the same. The first window is the tab, which a page cannot close: these do nothing there, and `close` and `closed` ' +
-    'never fire.', 'the first window cannot close'),
+  ...each('BrowserWindow')('different', 'close destroy', '`close` fires (not from `destroy`) and a listener may prevent it, then the window goes, ' +
+    '`closed` fires, `isDestroyed()` answers `true` and `getAllWindows` leaves it out; the page\'s `window.close()` does the same. A later ' +
+    'window\'s children close first. The first window is the tab, which stays: it shows that the app closed its window, and with no other ' +
+    'window left the app gets `window-all-closed`, or quits where nothing listens for it.',
+    'the tab stays when the first window closes'),
   ...each('BrowserWindow')('works', 'isDestroyed', '', ''),
   ...each('BrowserWindow')('different', 'contentView getContentView', `A \`WebContentsView\` whose \`webContents\` is the window's, at the window's ` +
     `content size, which holds the window's views. ${VIEW_SHOWN}`, 'holds views, drawn in the window'),
   ...each('BrowserWindow')('different', 'setContentView', 'Takes the views of the old content view off the window and draws the new one\'s over ' +
     'its page; a view with a page given as the content fills the window, over the window\'s own page.', 'draws over the window\'s page'),
   ...each('BrowserWindow')('different', 'setMenu removeMenu setMenuBarVisibility isMenuBarVisible setAutoHideMenuBar isMenuBarAutoHide ' +
-    'menuBarVisible autoHideMenuBar', 'The menu bar of the first window is drawn in the page, as `Menu`\'s row says, for a menu the app set: ' +
-    '`setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` shows it over the page on Alt. A frameless ' +
-    'window, or one with a `titleBarStyle`, has none. A later window keeps what it is told and draws no bar.', 'a menu bar drawn in the page'),
+    'menuBarVisible autoHideMenuBar', 'The menu bar of the first window lies over the page when asked for, as `Menu`\'s row says, for a menu the ' +
+    'app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A ' +
+    'frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for ' +
+    'what was asked, not whether the bar is on screen now. A later window keeps what it is told and draws no bar.', 'a menu bar over the page'),
   ...each('BrowserWindow')('different', 'hide showInactive blur center maximize unmaximize minimize restore moveTop moveAbove flashFrame',
     `${PAINTED} A minimised window is a strip at the bottom of the tab, a maximised one fills the tab, and \`moveAbove\` raises to the top.`,
     'a later window only'),
@@ -98,6 +104,19 @@ export const MEMBERS: readonly SupportRow[] = [
     'page full screen, or leaves it: at once just after a click or a key, and else at the next one, because the browser allows it only then; ' +
     'the person can leave it at any time, and a kiosk does not hold them. A later window fills the tab with no title bar. `isKiosk` and ' +
     '`isSimpleFullScreen` answer what was set.', 'full screen of the page, or a later window filling the tab'),
-  ...each('BrowserWindow')('inert', 'getBrowserView', 'Answers `null`.', 'always null', { returns: null }),
-  ...each('BrowserWindow')('inert', 'getBrowserViews', 'Answers an empty list.', 'always empty', { returns: [] })
+  ...each('BrowserWindow')('works', 'getBrowserView', '', ''),
+  ...each('BrowserWindow')('works', 'getBrowserViews', '', ''),
+  ...each('BrowserWindow')('different', 'addBrowserView removeBrowserView setBrowserView setTopBrowserView', 'Add and remove a `BrowserView` in the window\'s `contentView`: drawn where the window is the tab, unseen ' +
+    'in a later window.', 'drawn in the first window only'),
+  ...of('BrowserWindow')('works', 'fromBrowserView', '', ''),
+  ...each('BrowserWindow')('different', 'getBackgroundColor', 'Answers the colour the window was given, in Electron\'s `#RRGGBB` for a hex one, else as given; `#FFFFFF` ' +
+    'with none.', 'the colour it was given'),
+  ...each('BrowserWindow')('different', 'isNormal', 'True unless the window reads as maximized, minimized or full screen, which a page reads from its own ' +
+    'sizes.', 'from what a page can tell'),
+  ...each('BrowserWindow')('different', 'getMediaSourceId getNativeWindowHandle', 'Answer `window:<id>:0` and four zero bytes: nothing outside the page can take them.', 'placeholders: nothing can use them'),
+  ...each('BrowserWindow')('works', 'getRepresentedFilename previewFile closeFilePreview showDefinitionForSelection', 'Answer `\'\'` and do nothing, as on Linux.', ''),
+  ...each('BrowserWindow')('works', 'focusOnWebView blurWebView', '', ''),
+  ...each('BrowserWindow')('different', 'setShape', 'Does nothing: the tab keeps its shape.', 'does nothing'),
+  ...each('BrowserWindow')('rejects', 'capturePage', 'Rejects with an error that names it: a page cannot take a picture of itself.', 'rejects: no screenshot'),
+  ...each('BrowserWindow')('inert', 'addTabbedWindow getAccentColor getWindowButtonPosition hookWindowMessage invalidateShadow isHiddenInMissionControl isSnapped isWindowMessageHooked mergeAllWindows moveTabToNewWindow selectNextTab selectPreviousTab setAccentColor setHiddenInMissionControl setWindowButtonPosition showAllTabs toggleTabBar unhookAllWindowMessages unhookWindowMessage', 'Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.', '', { level: 'full' })
 ]

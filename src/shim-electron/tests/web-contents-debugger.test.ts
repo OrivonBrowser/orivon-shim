@@ -1,6 +1,5 @@
-// `webContents.debugger`: the DevTools protocol a page in a tab can carry out. An app that lays a hidden view's page
-// out at a screen's size does it through `Emulation.setDeviceMetricsOverride`; nothing else of the protocol is the
-// page's to use. The tab is a happy-dom document whose frames have realms of their own; it lays nothing out, so the
+// `webContents.debugger`: how it is attached, and the override an app that lays a hidden view's page out at a screen's
+// size uses, `Emulation.setDeviceMetricsOverride`. The other commands are web-contents-commands.test.ts's. The tab is a happy-dom document whose frames have realms of their own; it lays nothing out, so the
 // frame's `innerWidth`, which a browser takes from the frame's size, is not read here.
 
 import { afterEach, describe, expect, it } from 'vitest'
@@ -63,9 +62,9 @@ describe('webContents.debugger', () => {
     expect(sizeOf(held, view.webContents.id)).toEqual(['320px', '240px'])
 
     // Every other method is the browser's, and names itself.
-    const other = await debug.sendCommand('Network.enable', {}).catch((error: unknown) => error) as Record<string, unknown>
+    const other = await debug.sendCommand('Page.captureScreenshot', {}).catch((error: unknown) => error) as Record<string, unknown>
     expect(other).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'webContents.debugger.sendCommand' })
-    expect(String(other.message)).toContain('Network.enable')
+    expect(String(other.message)).toContain('Page.captureScreenshot')
 
     const detached: unknown[] = []
     debug.on('detach', (_event: unknown, reason: unknown) => { detached.push(reason) })

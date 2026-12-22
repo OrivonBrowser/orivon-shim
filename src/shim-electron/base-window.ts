@@ -55,6 +55,8 @@ export interface BaseDeps {
   readonly defaultTitle: (options: object) => string
   /** Takes the window out of the app's list, with what waits for it. */
   readonly forget: (window: BaseWindow) => void
+  /** The window was destroyed and has said so. */
+  readonly closed: (window: BaseWindow) => void
 }
 
 const whole = (value: unknown): number => typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : 0
@@ -345,22 +347,23 @@ export function createBaseWindow (deps: BaseDeps) {
 
     getBackgroundColor (): string { return this[STATE].color ?? '#FFFFFF' }
 
-    /** A later window closes: `close`, which a listener may prevent, then its page goes and `closed` fires. A page cannot close its tab, so the first window's does nothing. */
+    /** `close`, which a listener may prevent, then the window goes and `closed` fires. The first window's tab stays. */
     close (): void {
-      if (this.id === 1 || this[STATE].destroyed) return
+      if (this[STATE].destroyed) return
       const event = electronEvent()
       this.emit('close', event)
       if (!event.defaultPrevented) this.destroy()
     }
 
-    /** As `close`, with no `close` event to prevent it. A window's children go with it, first. */
+    /** As `close`, with no `close` event to prevent it. A later window's children go with it, first. */
     destroy (): void {
-      if (this.id === 1 || this[STATE].destroyed) return
-      for (const child of this.getChildWindows()) child.destroy()
+      if (this[STATE].destroyed) return
+      if (this.id !== 1) for (const child of this.getChildWindows()) child.destroy()
       this[STATE].destroyed = true
       this[STATE].painted?.destroy()
       deps.forget(this)
       this.emit('closed')
+      deps.closed(this)
     }
 
     /** A `WebContentsView` whose `webContents` is the window's, where it has one; the views added to it are drawn in the window. */

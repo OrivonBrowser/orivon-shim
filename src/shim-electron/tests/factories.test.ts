@@ -30,9 +30,11 @@ const CONFIG: BootConfig = {
 
 /** The exports the real parts, the modules and the support rows give; every other export of Electron is still a stand-in. */
 const BUILT = [
-  'app', 'ipcMain', 'ipcRenderer', 'BrowserWindow', 'MessageChannelMain', 'contextBridge', 'dialog', 'safeStorage', 'clipboard',
+  'app', 'ipcMain', 'ipcRenderer', 'BrowserWindow', 'MessageChannelMain', 'contextBridge', 'dialog', 'safeStorage', 'clipboard', 'ClipboardItem',
   'shell', 'powerSaveBlocker', 'desktopCapturer', 'Menu', 'MenuItem', 'Tray', 'webContents', 'session', 'protocol', 'nativeTheme',
-  'webFrame', 'net', 'screen', 'powerMonitor', 'crashReporter', 'globalShortcut', 'autoUpdater', 'nativeImage', 'View', 'WebContentsView', 'BaseWindow'
+  'webFrame', 'net', 'screen', 'powerMonitor', 'crashReporter', 'globalShortcut', 'autoUpdater', 'nativeImage', 'View', 'WebContentsView', 'BaseWindow',
+  'BrowserView', 'webUtils', 'Notification', 'systemPreferences', 'inAppPurchase', 'pushNotifications', 'netLog', 'contentTracing',
+  'sharedTexture', 'ShareMenu', 'TouchBar', 'ImageView', 'WebSocket', 'parentPort', 'IpcMainServiceWorker'
 ]
 
 function thrown (run: () => unknown): { name?: string, reason?: string, api?: string } {
@@ -76,12 +78,12 @@ describe('REAL_FACTORIES', () => {
     expect(global.__orivonElectron).toBeUndefined()
   })
 
-  it('gives every module of today, and leaves every other export of Electron a stand-in', () => {
+  it('gives every module of today, and leaves every other export of Electron a stand-in', async () => {
     const { electron } = realPage()
     for (const name of BUILT) expect(Object.hasOwn(electron, name), name).toBe(true)
     expect(typeof electron.dialog.showOpenDialog).toBe('function')
     expect(electron.safeStorage.isEncryptionAvailable()).toBe(false)
-    expect(electron.clipboard.readText()).toBe('')
+    await expect(electron.clipboard.readText()).resolves.toBe('')
     expect(electron.powerSaveBlocker.isStarted(1)).toBe(false)
     expect(typeof electron.desktopCapturer.getSources).toBe('function')
     expect(typeof electron.MessageChannelMain).toBe('function')
@@ -110,7 +112,7 @@ describe('REAL_FACTORIES', () => {
     const { electron } = realPage()
     expect([electron.crashReporter.start({ submitURL: 'https://example.com/' }), electron.autoUpdater.checkForUpdates()]).toEqual([undefined, undefined])
     expect(electron.powerMonitor.on('suspend', () => {})).toBe(electron.powerMonitor)
-    expect(thrown(() => electron.nativeImage.createFromPath('/orivon/app/icon.png'))).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'nativeImage.createFromPath' })
+    expect(electron.nativeImage.createFromPath('/orivon/app/icon.png').isEmpty()).toBe(true)
     expect(thrown(() => electron.powerMonitor.somethingElse())).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'powerMonitor.somethingElse' })
   })
 
@@ -127,15 +129,14 @@ describe('REAL_FACTORIES', () => {
     expect(thrown(() => keys.somethingElse())).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'globalShortcut.somethingElse' })
   })
 
-  it('a member of app, a window or a webContents that no row names throws by name, or rejects by name where Electron answers a promise', async () => {
+  it('a member no code gives throws by name, or rejects by name where Electron answers a promise, and a member Linux has not reads undefined', async () => {
     const { electron } = realPage()
     const window = new electron.BrowserWindow()
-    expect(thrown(() => electron.app.showEmojiPanel())).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'app.showEmojiPanel' })
-    expect(thrown(() => window.previewFile('/x'))).toMatchObject({ reason: 'unimplemented', api: 'BrowserWindow.previewFile' })
-    expect(thrown(() => window.webContents.print())).toMatchObject({ reason: 'unimplemented', api: 'webContents.print' })
-    await expect(window.capturePage()).rejects.toMatchObject({ reason: 'unimplemented', api: 'BrowserWindow.capturePage' })
-    await expect(window.webContents.printToPDF({})).rejects.toMatchObject({ reason: 'unimplemented', api: 'webContents.printToPDF' })
-    await expect(electron.session.defaultSession.loadExtension('/x')).rejects.toMatchObject({ reason: 'unimplemented', api: 'session.loadExtension' })
+    expect(thrown(() => window.webContents.startDrag({ file: '/x', icon: '' }))).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'webContents.startDrag' })
+    await expect(window.capturePage()).rejects.toMatchObject({ reason: 'desktop-shell', api: 'BrowserWindow.capturePage' })
+    await expect(window.webContents.printToPDF({})).rejects.toMatchObject({ reason: 'desktop-shell', api: 'webContents.printToPDF' })
+    await expect(electron.session.defaultSession.loadExtension('/x')).rejects.toThrow('Extension directory not found: /x')
+    expect([electron.app.showEmojiPanel, window.addTabbedWindow]).toEqual([undefined, undefined])
     expect([window.neverAMemberOfElectron, electron.app.neverAMemberOfElectron]).toEqual([undefined, undefined])
   })
 

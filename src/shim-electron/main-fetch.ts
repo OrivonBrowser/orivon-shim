@@ -13,6 +13,7 @@
 import { clientFetch, type NodeLayer } from './client-fetch.js'
 import type { Connections } from './connections.js'
 import type { CookieAccess } from './session-cookies.js'
+import type { SchemeTable } from './protocol.js'
 import type { RequestHooks } from './web-request.js'
 
 export type { NodeLayer } from './client-fetch.js'
@@ -33,6 +34,8 @@ export interface MainFetchDeps {
   /** The connections the session holds open, read at each request. */
   readonly connections?: (() => Connections | undefined) | undefined
   readonly warn: (message: string) => void
+  /** The schemes a `webRequest` redirect may lead to. */
+  readonly schemes?: (() => SchemeTable | undefined) | undefined
 }
 
 const parse = (text: string): URL | undefined => { try { return new URL(text) } catch { return undefined } }
@@ -59,6 +62,6 @@ export function createMainFetch (deps: MainFetchDeps): (input: any, init?: any) 
     const hooks = deps.hooks?.()
     const asker = { resourceType: 'other' } as const
     const connections = deps.connections?.()
-    return await clientFetch({ node, access, userAgent: deps.userAgent(), classes: globalThis, own, page: false, hooks: hooks === undefined ? undefined : { hooks, asker }, connections }, url, request)
+    return await clientFetch({ node, access, userAgent: deps.userAgent(), classes: globalThis, own, page: false, schemes: deps.schemes?.(), hooks: hooks === undefined ? undefined : { hooks, asker }, connections }, url, request)
   }
 }

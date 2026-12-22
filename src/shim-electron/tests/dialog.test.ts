@@ -5,6 +5,7 @@ import { PICKED_ROOT, resolvePickedPath } from '../picked-paths.js'
 import type { WebFileHandle, WebWritable } from '../web-file-handle.js'
 import type { Orivon } from '../../contracts/capability-api.js'
 import type { DirectoryHandle, FileHandle } from '../../contracts/handles.js'
+import facts from '../../../scripts/data/electron-facts.json' with { type: 'json' }
 
 const fileHandle = (name?: string): FileHandle => ({ id: 'f', ...(name === undefined ? {} : { name }), closed: new Promise(() => {}) }) as unknown as FileHandle
 const directoryHandle = (): DirectoryHandle => ({ id: 'd', closed: new Promise(() => {}) }) as unknown as DirectoryHandle
@@ -86,13 +87,20 @@ describe('dialog.showOpenDialog', () => {
     expect(result.canceled).toBe(false)
   })
 
+  it('takes files the filters allow, and with no page any file', async () => {
+    const userSelected = vi.fn(async () => [fileHandle('a.MP4')])
+    const { dialog } = setup(userSelected)
+    expect((await dialog.showOpenDialog({ filters: [{ name: 'Video', extensions: ['mp4'] }] })).canceled).toBe(false)
+    expect((await setup(async () => [fileHandle('a.txt')]).dialog.showOpenDialog({ filters: [{ name: 'Video', extensions: ['mp4'] }] })).canceled).toBe(false)
+  })
+
   it('says once which options it did not apply, and which Electron properties are the picker\'s own', async () => {
     const { dialog, warnings } = setup(async () => [fileHandle()])
     const options = { properties: ['openFile', 'showHiddenFiles'], filters: [{ name: 'Video', extensions: ['mp4'] }], defaultPath: '/home/x', title: 'Pick' }
     await dialog.showOpenDialog(options)
     await dialog.showOpenDialog(options)
     expect(warnings).toHaveLength(2)
-    expect(warnings[0]).toMatch(/filters, defaultPath, title are not applied/)
+    expect(warnings[0]).toMatch(/: defaultPath, title are not applied/)
     expect(warnings[1]).toMatch(/showHiddenFiles are not applied/)
   })
 
@@ -192,17 +200,22 @@ describe('dialog.showSaveDialog', () => {
 })
 
 describe('the rest of dialog', () => {
-  it.each(['showOpenDialogSync', 'showSaveDialogSync'])('dialog.%s refuses by name and points at the promise form', (method) => {
-    const dialog = setup(async () => []).dialog as unknown as Record<string, () => unknown>
+  it('dialog.showOpenDialogSync refuses by name and points at the promise form', () => {
+    const dialog = setup(async () => []).dialog
     let caught: ElectronShimError | undefined
-    try { dialog[method]!() } catch (error) { caught = error as ElectronShimError }
-    expect(caught).toBeInstanceOf(ElectronShimError)
-    expect(caught?.api).toBe(`dialog.${method}`)
+    try { dialog.showOpenDialogSync() } catch (error) { caught = error as ElectronShimError }
+    expect(caught?.api).toBe('dialog.showOpenDialogSync')
     expect(caught?.reason).toBe('desktop-shell')
-    expect(caught?.message).toContain(method.replace(/Sync$/, ''))
+    expect(caught?.message).toContain('showOpenDialog')
   })
 
-  it.each(['showMessageBox', 'showErrorBox', 'somethingNotRealEither'])(
+  it('showCertificateTrustDialog throws as Electron on Linux does', () => {
+    const recorded = (facts.facts['message-box'] as { certificateTrust: string }).certificateTrust
+    expect(recorded).toMatch(/^TypeError: .*showCertificateTrustDialog is not a function$/)
+    expect(() => setup(async () => []).dialog.showCertificateTrustDialog({})).toThrow(TypeError)
+  })
+
+  it.each(['somethingNotRealEither'])(
     'dialog.%s: reading it is safe (A169); calling it throws a named, not-yet-considered error rather than a bare TypeError',
     (method) => {
       const dialog = setup(async () => []).dialog as unknown as Record<string, () => unknown>

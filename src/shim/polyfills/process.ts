@@ -60,6 +60,8 @@ export const getActiveResourcesInfo = forward('getActiveResourcesInfo')
 export const _getActiveHandles = forward('_getActiveHandles')
 export const _getActiveRequests = forward('_getActiveRequests')
 export const binding = forward('binding')
+// Set by the addon loader (addon/index.ts), which a bundle whose code names `dlopen` holds.
+export const dlopen = forward('dlopen')
 export const getBuiltinModule = forward('getBuiltinModule')
 export const loadEnvFile = forward('loadEnvFile')
 export const _linkedBinding = forward('_linkedBinding')

@@ -3,6 +3,7 @@
 **What lives here.** [`esbuild-plugin.ts`](esbuild-plugin.ts), an esbuild plugin that points a
 bundle's Node builtins (`fs`, `net`, `http`, `child_process`, `events`, ...) at this shim;
 [`plugin-options.ts`](plugin-options.ts), what its options add for the bundles of a built Electron app;
+[`source-pass.ts`](source-pass.ts), the one `onLoad` over an app's sources that every change to them is a step of;
 [`alias-table.generated.json`](alias-table.generated.json), the table it reads;
 [`shared-names.generated.json`](shared-names.generated.json), the names it gives an `import` of a shared module; and
 [`shared-runtime.ts`](shared-runtime.ts), the entry of the script those bundles share their modules through. The
@@ -289,6 +290,13 @@ reach:
 `tests/license-notice.test.ts` builds both layouts and holds the notice's copyright line equal to `LICENSE`'s;
 `scripts/pack-smoke.mjs` asserts it in the bundle of the packed package.
 
+**The notices of the third-party code do not travel with a bundle: [`NOTICE`](../../../NOTICE) holds them.** The modules
+ported from Node.js carry Node's notice as a `//` comment, which `legalComments` does not keep (it keeps `/*!`, `//!`
+and `@license` comments, and of a `//!` run only its first line), so a bundle holds Node's notice nowhere; the Brotli and
+Zstandard engines carry theirs as `/*!` comments, which it keeps. A bundle of this package's code carries the MIT notice
+above; an app that ships one ships `NOTICE` beside it, as a collector of notices reads it from the package's root.
+`scripts/tests/notice.test.ts` holds `NOTICE` to the third-party notices in the sources.
+
 **A site built with another bundler ships the compiled modules, and the notice travels with them.** `dist/` is built
 with this plugin, so each of its files that holds the package's code ends with the same legal comment
 (`scripts/tests/build-dist.test.ts` holds that). Whether a site's own bundle keeps it is that bundler's rule: esbuild
@@ -336,3 +344,31 @@ files here that are not build tooling: they run in the page. The first composes 
 [`runtime.ts`](../../shim-electron/runtime.ts) over the real parts ([`factories.ts`](../../shim-electron/factories.ts)),
 and reaches every builtin by a `require()` that the plugin resolves; no test imports it, it is only ever bundled. The
 second gives a hidden window's frame Node's globals with [`../globals.ts`](../globals.ts) and the `buffer` package.
+
+## Words that bring a module in
+
+A file of an app or of an installed package that names one of these words loads the module that serves it, before the
+rest of the file (`named-features.ts`), so a bundle holds the module exactly when its code asks. The file gets an `import`
+where esbuild reads it as an ES module and a `require` otherwise, on the line its code starts on. Under
+`modules: 'shared'` the runtime script holds them already, but for the recorder of listeners, which has to run as the
+app's code does.
+
+| Word | What the bundle holds |
+|---|---|
+| `getBuiltinModule` | every built-in, each evaluated when asked for (`polyfills/cjs-builtins-all.ts`); `node:sqlite` where the file names it too |
+| `dlopen` | the addon loader, which sets `process.dlopen` |
+| `loadEnvFile` | `fs` and `util` |
+| `process.binding` | the bindings that are data or plain calls (`polyfills/process-bindings.ts`) |
+| `getEventListeners` | a recorder of the listeners added to a platform `EventTarget` |
+
+A word built while the program runs is not seen.
+
+## `import()` of a name made at run time
+
+[`runtime-imports.ts`](runtime-imports.ts), a step of the source pass that every build runs. An `import()` whose
+argument is not a string literal, in the app's own files and in the packages it installed, calls the loader of
+[`polyfills/module-import.ts`](../polyfills/module-import.ts): a `file:` URL, a `data:` URL, a builtin, and a path or
+package the app holds as files load as in Node. A relative specifier and an `https:` URL stay the engine's own
+`import()`, and so do a path or a package that names none of the app's files. A `register('<literal>')` of `module` gets
+the hook module it names bundled. A literal `import()`, a choice between two literals and a `./` or `../` pattern are
+esbuild's, as without the plugin. A bundle that holds such a call holds the `module` module.
