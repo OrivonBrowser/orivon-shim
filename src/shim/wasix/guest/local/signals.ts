@@ -3,7 +3,9 @@
 // - The C library keeps the handlers and their default actions, but sets up the default actions only when a program first
 //   calls `signal` or `sigaction`; before that any signal is a trap. `__wasm_sigaction` for SIGKILL sets them up.
 // - A default action that ends the program does it by `abort`. Such a program ended by the signal, not by exiting, so the
-//   first `abort` inside its delivery tells the kernel which signal it was.
+//   `abort` inside its delivery tells the kernel which signal it was. `abort` raises SIGABRT, goes on when the handler
+//   returns, raises it again and exits with 127; a program's own handler that raises SIGABRT once has done nothing of
+//   the kind and goes on.
 // - The kernel ends a waiting call with INTR for any signal. A read or a write goes on after the handler, as for one
 //   installed with `signal`, and so does a sleep that only a signal nobody has to handle woke.
 
@@ -17,6 +19,8 @@ const SIGKILL = 9
 /** `__WASI_DISPOSITION_DEFAULT`. */
 const DISPOSITION_DEFAULT = 0
 const INTR = 27
+/** What `abort` exits with when its SIGABRT did not end it. */
+const ABORTED = 127
 /** What the first thread's `pthread_self` is: it names the thread the process began with. */
 const FIRST_THREAD = 0x3fffffff
 
@@ -37,10 +41,11 @@ const CLOCK_ABSOLUTE = 1
 
 export const signalsFunctions: LocalFamily = (guest: Guest) => {
   /** The signals being delivered, the innermost last. */
-  const delivering: number[] = []
-  /** How many signals this thread has taken, and whether any of the last ones needs the program to hear of it. */
+  const delivering: Array<{ readonly signal: number, aborts: number }> = []
+  // Counted, never reset: a handler makes calls of its own while the call it interrupted is still being decided.
+  /** How many signals this thread has taken, and how many of them the program has something to do with. */
   let taken = 0
-  let takenHarmless = true
+  let handled = 0
   let handlerName = '__wasm_signal'
   let settingUp = false
 
@@ -53,8 +58,8 @@ export const signalsFunctions: LocalFamily = (guest: Guest) => {
     const handle = exported(handlerName)
     for (const signal of signals) {
       taken++
-      takenHarmless &&= HARMLESS.has(signal)
-      delivering.push(signal)
+      if (!HARMLESS.has(signal)) handled++
+      delivering.push({ signal, aborts: 0 })
       try {
         handle?.(signal)
       } finally {
@@ -63,11 +68,15 @@ export const signalsFunctions: LocalFamily = (guest: Guest) => {
     }
   }
 
+  guest.endedBy = (code) => {
+    const running = delivering.at(-1)
+    return code === ABORTED && running !== undefined && running.aborts > 1 && FATAL.has(running.signal) ? running.signal : undefined
+  }
+
   /** Makes a call, and again for as long as `goOn` says the INTR it answered is not the program's to see. */
   const insist = (name: CallName, args: ReadonlyArray<number | bigint>, goOn: () => boolean): number => {
     for (;;) {
       const before = taken
-      takenHarmless = true
       const result = guest.call(name, ...args)
       // A handler that left the stack (fork, longjmp) has the call to itself: nothing more is asked while unwinding.
       if (result !== INTR || taken === before || unwinding(guest) || !goOn()) return result
@@ -84,9 +93,9 @@ export const signalsFunctions: LocalFamily = (guest: Guest) => {
     let left = nanoseconds
     for (;;) {
       const before = taken
-      takenHarmless = true
+      const heard = handled
       const result = call(left)
-      if (result !== INTR || taken === before || !takenHarmless || unwinding(guest)) return result
+      if (result !== INTR || taken === before || handled !== heard || unwinding(guest)) return result
       const slept = BigInt(Math.round((performance.now() - started) * 1e6))
       left = slept >= nanoseconds ? 0n : nanoseconds - slept
     }
@@ -106,11 +115,9 @@ export const signalsFunctions: LocalFamily = (guest: Guest) => {
     },
     thread_signal: (tid: number, signal: number) => {
       const running = delivering.at(-1)
-      const result = guest.call('thread_signal', tid, signal)
-      // `abort` raising SIGABRT from inside a fatal signal's delivery, and coming back: the default action.
       const self = unsigned(tid) === guest.run.tid || (unsigned(tid) === FIRST_THREAD && guest.run.tid === guest.run.pid)
-      if (signal === SIGABRT && self && running !== undefined && FATAL.has(running)) guest.call('$signal_exit', running)
-      return result
+      if (signal === SIGABRT && self && running !== undefined) running.aborts++
+      return guest.call('thread_signal', tid, signal)
     },
     thread_sleep: (nanoseconds: bigint) => sleep(nanoseconds, (left) => guest.call('thread_sleep', left)),
     poll_oneoff: (subscriptionsPtr: number, eventsPtr: number, count: number, countPtr: number) => {
