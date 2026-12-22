@@ -3,6 +3,8 @@
 // socket calls going to the page's orivon and its stdio to the page's
 // ChildProcess streams.
 
+import type { OrivonFs } from '../../contracts/capability-api.js'
+import { useLinkFs } from '../fs/link-store.js'
 import { createWasiHost, type WasiFs } from '../wasi/host.js'
 import { runCommand, suspendingImports } from '../wasi/instantiate.js'
 import type { StdinSource } from '../wasi/stdio.js'
@@ -14,6 +16,7 @@ import { type Instantiate, instantiateComponent } from '../wasi-p2/run.js'
 import { createOrivonClient } from './orivon-client.js'
 import { OutputAcks, type ParentChannel } from './parent.js'
 import type { SpawnProgram, SpawnStart, StreamName } from './protocol.js'
+import { runThreaded } from './runtime-spawn-wasix.js'
 
 /** stdin as the program reads it: chunks from the page, until it ends the stream. */
 class StdinQueue implements StdinSource {
@@ -46,6 +49,7 @@ export type LoadComponent = (glue: string) => Promise<Instantiate>
 const importComponent: LoadComponent = async (glue) => ((await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ glue)) as { instantiate: Instantiate }).instantiate
 
 export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: typeof WebAssembly = WebAssembly, loadComponent: LoadComponent = importComponent): Promise<void> {
+  if (start.program.kind === 'threaded') return await runThreaded(start, start.program, parent, wasm)
   const stdin = new StdinQueue()
   const acks = new OutputAcks()
   parent.onMessage((message) => {
@@ -61,12 +65,14 @@ export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: 
     await acked
   }
   const orivon = createOrivonClient(start.orivon)
+  // A Worker of a spawn has no `orivon` of its own for the site's links to be read through.
+  useLinkFs(orivon.fs as OrivonFs)
   const io = { stdin, stdout: sink('stdout'), stderr: sink('stderr') }
   let run: () => Promise<number>
   try {
-    run = start.program.kind === 'core'
-      ? await prepareProgram(start, start.program, orivon, io, wasm)
-      : await prepareComponent(start, start.program, orivon, io, wasm, loadComponent)
+    run = start.program.kind === 'component'
+      ? await prepareComponent(start, start.program, orivon, io, wasm, loadComponent)
+      : await prepareProgram(start, start.program as Extract<SpawnProgram, { kind: 'core' }>, orivon, io, wasm)
   } catch (error) {
     parent.post({ type: 'failed', error: { name: 'Error', message: String((error as Error)?.message ?? error), code: 'ENOEXEC' } })
     return
@@ -99,7 +105,9 @@ async function prepareProgram (start: SpawnStart, program: Extract<SpawnProgram,
 }
 
 async function prepareComponent (start: SpawnStart, program: Extract<SpawnProgram, { kind: 'component' }>, orivon: Record<string, unknown>, io: ChildIo, wasm: typeof WebAssembly, loadComponent: LoadComponent): Promise<() => Promise<number>> {
+  let drain: (() => Promise<void>) | undefined
   const imports = componentImports({
+    onDrain: (run) => { drain = run },
     fs: orivon.fs as WasiFs,
     net: orivon.net as SocketNet,
     preopens: start.preopens,
@@ -115,7 +123,15 @@ async function prepareComponent (start: SpawnStart, program: Extract<SpawnProgra
     return await wasm.compile(await response.arrayBuffer())
   }
   try {
-    return await instantiateComponent(await loadComponent(program.glue), getCoreModule, imports)
+    const run = await instantiateComponent(await loadComponent(program.glue), getCoreModule, imports)
+    // The page closes the program's sockets when it hears of the exit, so what they still hold goes first.
+    return async () => {
+      try {
+        return await run()
+      } finally {
+        await drain?.()
+      }
+    }
   } catch (error) {
     throw new Error(`the component cannot be instantiated as a WASI 0.2 command: ${String((error as Error)?.message ?? error)}`)
   }

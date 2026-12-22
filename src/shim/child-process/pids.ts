@@ -40,8 +40,8 @@ export function releaseChild (pid: number | undefined): void {
 
 /**
  * Sends `signal` to the child `pid` names: `true` when it reached a running child (or, for `0`, when the child runs),
- * `false` when the child already ended or is being killed, `undefined` when no child of this realm has the pid. A
- * Worker cannot be told to handle a signal, so any signal other than `0` ends the child, as `ChildProcess.kill` does.
+ * `false` when the child already ended or is being killed, `undefined` when no child of this realm has the pid. Any
+ * signal other than `0` does what `ChildProcess.kill` does with it: ends the child, or sends it to a WASIX program.
  */
 function signalChild (pid: number, signal: string | 0): boolean | undefined {
   return children.get(pid)?.kill(signal)

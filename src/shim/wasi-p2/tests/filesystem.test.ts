@@ -118,6 +118,7 @@ describe('wasi:filesystem', () => {
     const stat = vi.spyOn((disk as RealDiskFs).orivon.fs, 'stat')
       .mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'limit' }))
     await expect(dir.statAt({}, 'missing')).rejects.toBe('no-entry')
-    expect(stat).toHaveBeenCalledTimes(2)
+    // The refused call, its retry that looks for a link, and the stat itself.
+    expect(stat).toHaveBeenCalledTimes(3)
   })
 })

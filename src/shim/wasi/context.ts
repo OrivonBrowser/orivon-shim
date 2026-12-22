@@ -8,8 +8,9 @@ import { createWarnOnce } from '../warn-once.js'
 import { type Op, fsCall } from './effects.js'
 import { Filetype, type Filestat, GuestMemory } from './memory.js'
 import { FdTable, inodeFor } from './fds.js'
-import type { Sink, StdinSource } from './stdio.js'
-import { msToNs } from './time.js'
+import { type PeekableStdin, type Sink, type StdinSource, peekableStdin } from './stdio.js'
+import { keptTimes } from '../fs/times.js'
+import { monotonicNs, msToNs } from './time.js'
 import { WasiTerminated, type WasiTerminationReason } from './termination.js'
 
 /** The part of orivon.fs a WASI program can reach. A Worker's proxy provides the same shape. */
@@ -25,23 +26,65 @@ export class HostContext {
   readonly fs: WasiFs
   readonly args: readonly string[]
   readonly env: readonly string[]
-  readonly stdin: StdinSource
+  readonly stdin: PeekableStdin
   readonly stdout: Sink
   readonly stderr: Sink
+  /** Names in the site's root this program met, and whether the broker lists that folder itself (root-marks.ts). */
+  readonly metAtRoot = new Set<string>()
+  rootListable = true
   #terminated: WasiTerminationReason | undefined
   readonly #termination: Promise<never>
   #rejectTermination: (error: WasiTerminated) => void = () => {}
   readonly #warnOnce = createWarnOnce('orivon WASI host')
+  readonly #startedNs = monotonicNs()
+  #waitingNs = 0n
+  #waiting = 0
 
   constructor (fs: WasiFs, args: readonly string[], env: readonly string[], stdin: StdinSource, stdout: Sink, stderr: Sink) {
     this.fs = fs
     this.args = args
     this.env = env
-    this.stdin = stdin
+    this.stdin = peekableStdin(stdin)
     this.stdout = stdout
     this.stderr = stderr
     this.#termination = new Promise<never>((_resolve, reject) => { this.#rejectTermination = reject })
     this.#termination.catch(() => {})
+  }
+
+  /**
+   * The processor time the program has used, as close as a page can tell: the time it has run, less what it spent
+   * waiting on the host. The process and the one thread of it have the same.
+   */
+  cpuNs (): bigint {
+    return monotonicNs() - this.#startedNs - this.#waitingNs
+  }
+
+  /** Runs `work`, the time of which is not the program's own. Nested waits count once. */
+  async whileWaiting<T> (work: () => Promise<T>): Promise<T> {
+    const since = this.#enterWait()
+    try {
+      return await work()
+    } finally {
+      this.#leaveWait(since)
+    }
+  }
+
+  blocked (work: () => void): void {
+    const since = this.#enterWait()
+    try {
+      work()
+    } finally {
+      this.#leaveWait(since)
+    }
+  }
+
+  #enterWait (): bigint | undefined {
+    return this.#waiting++ === 0 ? monotonicNs() : undefined
+  }
+
+  #leaveWait (since: bigint | undefined): void {
+    this.#waiting--
+    if (since !== undefined) this.#waitingNs += monotonicNs() - since
   }
 
   terminate (reason: WasiTerminationReason): void {
@@ -87,11 +130,16 @@ export class HostContext {
   }
 }
 
+/** What a stat of `path` tells a program. The times are the ones set through fs/times.ts, and otherwise the modification time. */
 export function filestatOf (path: string, stat: FileStat): Filestat {
+  const kept = keptTimes(path, stat)
+  const mtimNs = kept === undefined ? msToNs(stat.mtimeMs) : kept.mtimeNs ?? msToNs(kept.mtimeMs)
   return {
     ino: inodeFor(path),
     filetype: stat.isDirectory ? Filetype.DIRECTORY : stat.isFile ? Filetype.REGULAR_FILE : Filetype.UNKNOWN,
     size: BigInt(stat.size),
-    mtimNs: msToNs(stat.mtimeMs)
+    atimNs: kept === undefined ? mtimNs : kept.atimeNs ?? msToNs(kept.atimeMs),
+    mtimNs,
+    ctimNs: kept === undefined ? mtimNs : msToNs(kept.ctimeMs)
   }
 }

@@ -7,8 +7,13 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SupportLevel, WasixSupportRow, WasixSupportTable } from '../../support-table.js'
 import { Errno } from '../errno.js'
-import { Clock, EventType, Fdflags, Rights } from '../preview1/flags.js'
+import { Clock, EventType, Rights } from '../preview1/flags.js'
 import recorded from '../wasix-functions.json'
+import { localFunctions } from '../../wasix/guest/local/index.js'
+import type { Guest } from '../../wasix/guest/types.js'
+import { callTable } from '../../wasix/kernel/calls/index.js'
+import { LIMITS, SIGNAL_GRACE_MS } from '../../wasix/kernel/limits.js'
+import { CAPACITY } from '../../wasix/kernel/waiting/conduit.js'
 import { createHostHarness, type HostHarness } from './support/host-harness.js'
 
 const FILE = fileURLToPath(new URL('../support.json', import.meta.url))
@@ -26,8 +31,13 @@ function rowOf (name: string): WasixSupportRow {
   return row
 }
 
+/** What a guest answers itself: its parts are asked for their names only, so a stand-in for the thread is enough. */
+function localNames (): string[] {
+  const anything: unknown = new Proxy(function () {}, { get: (_target, key) => key === Symbol.toPrimitive ? () => 0 : anything, apply: () => anything, construct: () => anything as object })
+  return [...localFunctions(anything as Guest).keys()]
+}
+
 const STDIN = 0
-const STDOUT = 1
 const ROOT = 3
 const PATH = 64
 const OUT = 1024
@@ -48,10 +58,10 @@ async function harness (): Promise<HostHarness> {
 }
 
 /** Opens `name` for reading and writing, made when it is not there; answers the errno and the descriptor. */
-async function open (hh: HostHarness, name: string, fdflags = 0): Promise<{ errno: number, fd: number }> {
+async function open (hh: HostHarness, name: string): Promise<{ errno: number, fd: number }> {
   const CREAT = 1
   const length = hh.put(PATH, name)
-  const errno = await hh.call('path_open', ROOT, 0, PATH, length, CREAT, Rights.FD_READ | Rights.FD_WRITE, 0n, fdflags, FD)
+  const errno = await hh.call('path_open', ROOT, 0, PATH, length, CREAT, Rights.FD_READ | Rights.FD_WRITE, 0n, 0, FD)
   return { errno, fd: hh.u32(FD) }
 }
 
@@ -79,86 +89,47 @@ describe('the table of WASIX', () => {
     expect(createRequire(import.meta.url).resolve('@orivon/shim/wasi/support.json')).toBe(FILE)
   })
 
-  it('marks as absent exactly the functions the host does not have', async () => {
-    const served = Object.keys((await harness()).host.functions).sort()
-    expect(membersOf((row) => !row.absent)).toEqual(served)
+  it('says nothing is absent, for the host answers every function: the kernel, or the guest without it', () => {
+    const answered = [...callTable().keys(), ...localNames()]
+    expect(listed.filter((name) => !answered.includes(name))).toEqual([])
+    expect(membersOf((row) => row.absent)).toEqual([])
+  })
+
+  it('states the numbers the host keeps to', () => {
+    const note = (name: string): string => rowOf(name).note
+    expect(note('proc_spawn3')).toContain(`may be ${LIMITS.processes} at once`)
+    expect(note('thread-spawn')).toContain(`may have ${LIMITS.threads} threads at once`)
+    expect(note('proc_signal')).toContain(`within ${SIGNAL_GRACE_MS / 1000} seconds`)
+    expect(note('fd_pipe')).toContain(`holds ${CAPACITY / 1024} KiB`)
+    expect(note('fd_pipe')).toContain(`share ${LIMITS.familyBufferBytes / 2 ** 20} MiB`)
   })
 })
 
 describe('what the rows say, asked of the host', () => {
-  it('a refused function is there and answers the error its note names', async () => {
+  it('a program the preview 1 host runs has no sockets: each call answers ENOTSOCK', async () => {
     const hh = await harness()
     const { fd } = await open(hh, 'a')
+    expect(await hh.call('sock_accept', fd, 0, OUT)).toBe(Errno.NOTSOCK)
+    expect(await hh.call('sock_recv', fd, 0, 0, 0, OUT, OUT)).toBe(Errno.NOTSOCK)
+    expect(await hh.call('sock_send', fd, 0, 0, 0, OUT)).toBe(Errno.NOTSOCK)
+    expect(await hh.call('sock_shutdown', fd, 0)).toBe(Errno.NOTSOCK)
+  })
+
+  it('path_link refuses as a volume with no hard links does', async () => {
+    const hh = await harness()
+    await open(hh, 'a')
     const length = hh.put(PATH, 'a')
-    const answers: Record<string, number> = {
-      path_symlink: await hh.call('path_symlink', PATH, length, ROOT, PATH, length),
-      path_link: await hh.call('path_link', ROOT, 0, PATH, length, ROOT, PATH, length),
-      fd_filestat_set_times: await hh.call('fd_filestat_set_times', fd, 0n, 0n, 1),
-      path_filestat_set_times: await hh.call('path_filestat_set_times', ROOT, 0, PATH, length, 0n, 0n, 1),
-      fd_fdstat_set_rights: await hh.call('fd_fdstat_set_rights', fd, 0n, 0n),
-      sock_accept: await hh.call('sock_accept', fd, 0, OUT),
-      sock_recv: await hh.call('sock_recv', fd, 0, 0, 0, OUT, OUT),
-      sock_send: await hh.call('sock_send', fd, 0, 0, 0, OUT),
-      sock_shutdown: await hh.call('sock_shutdown', fd, 0),
-      proc_raise: await hh.call('proc_raise', 15)
-    }
-    expect(Object.keys(answers).sort()).toEqual(membersOf((row) => row.level === 'unsupported' && !row.absent))
-    for (const [name, errno] of Object.entries(answers)) {
-      const named = /with `E([A-Z]+)`/.exec(rowOf(name).note)?.[1] as keyof typeof Errno
-      expect(errno, name).toBe(Errno[named])
-    }
+    const other = hh.put(PATH + 32, 'b')
+    expect(await hh.call('path_link', ROOT, 0, PATH, length, ROOT, PATH + 32, other)).toBe(Errno.PERM)
   })
 
-  it('path_open refuses synchronous writes, and fd_fdstat_set_flags those and any flag on standard input or output', async () => {
+  it('a program reads four clocks, whose resolution is 1 microsecond', async () => {
     const hh = await harness()
-    for (const flag of [Fdflags.SYNC, Fdflags.DSYNC, Fdflags.RSYNC]) expect((await open(hh, 'a', flag)).errno).toBe(Errno.NOTSUP)
-    const { errno, fd } = await open(hh, 'a')
-    expect(errno).toBe(Errno.SUCCESS)
-    expect(await hh.call('fd_fdstat_set_flags', fd, Fdflags.APPEND | Fdflags.NONBLOCK)).toBe(Errno.SUCCESS)
-    expect(await hh.call('fd_fdstat_set_flags', fd, Fdflags.SYNC)).toBe(Errno.NOTSUP)
-    expect(await hh.call('fd_fdstat_set_flags', STDIN, Fdflags.NONBLOCK)).toBe(Errno.NOTSUP)
-    expect(await hh.call('fd_fdstat_set_flags', STDOUT, Fdflags.NONBLOCK)).toBe(Errno.NOTSUP)
-  })
-
-  it('a file has one time, one link and no device, and is never a link', async () => {
-    const hh = await harness()
-    const { fd } = await open(hh, 'a')
-    const length = hh.put(PATH, 'a')
-    for (const errno of [await hh.call('fd_filestat_get', fd, OUT), await hh.call('path_filestat_get', ROOT, 0, PATH, length, OUT)]) {
-      expect(errno).toBe(Errno.SUCCESS)
-      const [device, links, accessed, modified, changed] = [0, 24, 40, 48, 56].map((offset) => hh.u64(OUT + offset))
-      expect([device, links]).toEqual([0n, 1n])
-      expect(modified).toBeGreaterThan(0n)
-      expect([accessed, changed]).toEqual([modified, modified])
-    }
-    expect(await hh.call('path_readlink', ROOT, PATH, length, OUT, 64, FD)).toBe(Errno.INVAL)
-  })
-
-  it('a program reads two clocks, whose resolution is 1 microsecond', async () => {
-    const hh = await harness()
-    for (const clock of [Clock.REALTIME, Clock.MONOTONIC]) {
+    for (const clock of [Clock.REALTIME, Clock.MONOTONIC, Clock.PROCESS_CPUTIME, Clock.THREAD_CPUTIME]) {
       expect(await hh.call('clock_time_get', clock, 0n, OUT)).toBe(Errno.SUCCESS)
       expect(await hh.call('clock_res_get', clock, OUT)).toBe(Errno.SUCCESS)
       expect(hh.u64(OUT)).toBe(1_000n)
     }
-    for (const clock of [Clock.PROCESS_CPUTIME, Clock.THREAD_CPUTIME]) {
-      expect(await hh.call('clock_time_get', clock, 0n, OUT)).toBe(Errno.NOTSUP)
-      expect(await hh.call('clock_res_get', clock, OUT)).toBe(Errno.NOTSUP)
-    }
-  })
-
-  it('poll_oneoff answers standard input as ready at once, however long the time beside it', async () => {
-    const hh = await harness()
-    const view = new DataView(hh.memory.buffer)
-    const [first, second, count] = [4096, 4096 + 48, 8]
-    view.setUint8(first + 8, EventType.CLOCK)
-    view.setUint32(first + 16, Clock.MONOTONIC, true)
-    view.setBigUint64(first + 24, 3_600_000_000_000n, true)
-    view.setUint8(second + 8, EventType.FD_READ)
-    view.setUint32(second + 16, STDIN, true)
-    expect(await hh.call('poll_oneoff', first, OUT, 2, count)).toBe(Errno.SUCCESS)
-    expect(hh.u32(count)).toBe(1)
-    expect(view.getUint8(OUT + 10)).toBe(EventType.FD_READ)
   })
 
   it('fd_allocate makes a file longer, and fd_advise changes nothing', async () => {

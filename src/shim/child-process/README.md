@@ -5,7 +5,8 @@ child is WebAssembly or JavaScript in a Web Worker ([`../worker/`](../worker/)),
 operating-system process
 ([`ADR-0040`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0040-native-shaped-node-features-run-as-webassembly.md)):
 `spawn`, `execFile` and `exec` run a WASI program from the app's bundle over [`../wasi/`](../wasi/),
-or a WASI 0.2 component over [`../wasi-p2/`](../wasi-p2/), which can open sockets; `fork` runs an
+a WASIX program over [`../wasix/`](../wasix/),
+or a WASI 0.2 component over [`../wasi-p2/`](../wasi-p2/), the last two of which can open sockets; `fork` runs an
 app module with `process.send` and an IPC channel. Durable: no Electron API.
 
 Also `thread.ts`'s `Worker`, `worker_threads`' target (`../polyfills/worker-threads.ts`), not
@@ -40,8 +41,8 @@ shared `WebAssembly.Memory`/`Module` in its `workerData` never has to cross into
 **A child's pid is the number `process.kill` reaches it by** (`pids.ts`). The page is pid 1 and a child takes the next number from 2,
 given back when it ends; `process.kill(pid, signal)` and `process._kill` look the pid up in the realm that started the child (a
 forked child that starts children of its own sees those, never the page's or a sibling's) through the slot
-`Symbol.for('orivon.process.pids')`, since `globals.ts` may not import this folder. A Worker cannot be told to handle a signal, so
-any signal but `0` ends the child as `ChildProcess.kill` does; with no `child_process` loaded the slot is unset and every other pid
+`Symbol.for('orivon.process.pids')`, since `globals.ts` may not import this folder. Any signal but `0` does what
+`ChildProcess.kill` does with it: it ends a child, or is sent to a WASIX program, which handles signals itself (`../wasix/`); with no `child_process` loaded the slot is unset and every other pid
 is `ESRCH`. A `worker_threads` thread is no child (`ChildOptions.thread`): it takes no pid, and `process.getActiveResourcesInfo()` and
 `_getActiveHandles()` list the `Worker` as Node does, as one `'MessagePort'` while it is ref'd, running and has a `'message'` listener.
 
@@ -50,7 +51,7 @@ the app's own code holds them at, so a program given a path in either form finds
 (`spawn.ts`'s `preopensFor`).
 
 **What it depends on.** [`../../contracts/`](../../contracts/) (types), [`../worker/`](../worker/),
-[`../wasi/`](../wasi/), [`../wasi-p2/`](../wasi-p2/) (`run.ts`, to check a component's jco output), `../fs/paths.ts`, `../node-errors.ts`, `../errors.ts`,
+[`../wasi/`](../wasi/), [`../wasi-p2/`](../wasi-p2/) (`run.ts`, to check a component's jco output), [`../wasix/`](../wasix/) (which programs are its own), `../fs/paths.ts`, `../node-errors.ts`, `../errors.ts`,
 `../orivon-global.ts`, `../warn-once.ts`, `../untransferable.ts`, `../uncaught.ts`, `../polyfills/module-proxy.ts`, and the `buffer`,
 `events` and `stream` polyfills.
 
@@ -104,7 +105,7 @@ pending keeps waiting for a message. A synchronous file call, and so a database 
 ([`../worker/`](../worker/)).
 
 **How a command resolves** (`program.ts`): a path on the app's own origin, tried as given and with
-`.wasm` added. A preview1 program runs; a WASI 0.2 component runs from the jco output the port
+`.wasm` added. A preview1 program runs, on the WASIX host when it imports a shared memory, the WASIX calls or `wasi_unstable`; a WASI 0.2 component runs from the jco output the port
 ships beside it, under `<program>.p2/`, which may also be shipped alone ([`../wasi-p2/`](../wasi-p2/)
 says how, and a raw component refuses as `ENOEXEC` naming the command); a native program (ELF, PE, Mach-O, a `#!` script) is
 refused by name as `ENOEXEC` with `reason: 'excluded'`; anything missing is `ENOENT`, Node's own
@@ -136,7 +137,7 @@ Node's `flushStdio` does; without it an unread `stderr` would hold `close` forev
 
 **A trap is reported as `exit` with `signalCode: 'SIGABRT'`** and the trap on `stderr`, as Node
 reports a crashed child; a revoked grant is `SIGKILL`. `kill()` terminates the Worker whatever the
-signal named, and `signalCode` reports the name passed.
+signal named, and `signalCode` reports the name passed; a WASIX program is sent the signal instead.
 
 **`fork`'s `execArgv` is accepted and ignored**: Node flags have nothing to configure in a Worker.
 
