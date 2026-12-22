@@ -39,7 +39,7 @@ const NO_FILES = 'globalThis.orivon = { fs: new Proxy({}, { get: () => () => { t
 async function build (root: string, entry: string, more: BuildOptions = {}): Promise<string> {
   const built = await esbuild.build({
     entryPoints: [entry], absWorkingDir: root, bundle: true, format: 'iife', platform: 'browser', write: false, logLevel: 'silent',
-    banner: { js: NO_FILES }, plugins: [orivonShimPlugin({ dirname: undefined })], ...more
+    banner: { js: NO_FILES }, plugins: [orivonShimPlugin()], ...more
   })
   return built.outputFiles![0]!.text
 }
