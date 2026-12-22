@@ -35,6 +35,7 @@ import { codedError } from '../node-errors.js'
 import { AbortError } from './abort-error.js'
 import { addResistingListener } from './events-resist.js'
 import { nodeModule } from './module-proxy.js'
+import { registerTimersPromises } from './process-slots.js'
 
 interface TimerOptions { signal?: AbortSignal | undefined, ref?: boolean | undefined }
 
@@ -234,5 +235,8 @@ class Scheduler {
 }
 
 export const scheduler: Scheduler = Reflect.construct(function (this: Record<symbol, unknown>) { this[kScheduler] = true }, [], Scheduler) as Scheduler
+
+// The page's `setTimeout` and `setImmediate` answer `util.promisify` with these two (globals.ts), as Node's do.
+registerTimersPromises({ setTimeout, setImmediate })
 
 export default nodeModule('timers/promises', { setTimeout, setImmediate, setInterval, scheduler })

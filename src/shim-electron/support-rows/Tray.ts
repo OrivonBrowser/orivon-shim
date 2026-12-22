@@ -12,7 +12,7 @@ export const OWN: readonly SupportRow[] = [
 
 /** The rows of its members. */
 export const MEMBERS: readonly SupportRow[] = [
-  ...each('Tray')('partial', LISTEN, 'A listener is kept and never called: there is no icon to click.', 'kept and never called', { events: [] }),
+  ...each('Tray')('different', LISTEN, 'A listener is kept and never called, as on a Linux desktop with no tray: there is no icon to click.', 'kept and never called', { events: [] }),
   ...each('Tray')('inert', 'setImage setPressedImage setToolTip setTitle setContextMenu popUpContextMenu closeContextMenu displayBalloon ' +
     'removeBalloon focus destroy setIgnoreDoubleClickEvents',
     'Do nothing: a tab has no tray icon.', 'does nothing: a tab has no tray icon'),

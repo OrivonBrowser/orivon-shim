@@ -28,7 +28,7 @@ function openPage (): { host: PageHost, domReady: () => void } {
   return { host, domReady }
 }
 
-function make (given: { page?: PageHost, config?: BootConfig | null } = {}) {
+function make (given: { page?: PageHost, config?: BootConfig | null, accept?: () => void } = {}) {
   const tasks = manualTasks()
   const log: string[] = []
   const realm = fakeWindow()
@@ -37,7 +37,7 @@ function make (given: { page?: PageHost, config?: BootConfig | null } = {}) {
   const env = fakeEnv(tasks, log, { global: realm, config: given.config ?? null, electron: () => electron, ...(given.page === undefined ? {} : { page: given.page }) })
   const parts = { ...env, ipc: fakeIpcBus(env), app: fakeAppCore(env) }
   const window = new EventEmitter()
-  const seat: PageSeat = { foreign: false, realm: () => realm, host: () => env.page, whenHost: async () => env.page, window: () => window, accept: () => {} }
+  const seat: PageSeat = { foreign: false, realm: () => realm, host: () => env.page, whenHost: async () => env.page, window: () => window, accept: given.accept ?? (() => {}) }
   const contents = new WebContents(parts, 1, seat)
   const loaded = async (address = 'app://bundle/index.html'): Promise<void> => { await Promise.all([contents.loadURL(address), tasks.drain()]) }
   return { tasks, log, realm, electron, env, parts, contents, window, loaded, ipcRenderer: sideOf(contents).ipcRenderer }
@@ -191,6 +191,14 @@ describe('webContents: the page it shows', () => {
     await outcome
   })
 
+  it('executeJavaScript rejects after a first load that failed, and the contents is not loading', async () => {
+    const { host } = openPage()
+    const { tasks, contents } = make({ page: { ...host, held: true }, accept: () => { throw new Error('no such page') } })
+    await Promise.all([expect(contents.loadURL('app://bundle/index.html')).rejects.toThrow('no such page'), tasks.drain()])
+    expect(contents.isLoading()).toBe(false)
+    await Promise.all([expect(contents.executeJavaScript('1 + 1')).rejects.toMatchObject({ name: 'ElectronShimError' }), tasks.drain()])
+  })
+
   it('insertCSS adds a style the key removes again', async () => {
     const { realm, contents } = make()
     const first = await contents.insertCSS('body { color: red }')
@@ -327,13 +335,28 @@ describe('webContents: the focus and the history of the page', () => {
     expect(realm.historyCalls).toEqual([])
   })
 
-  it('leaves the entries themselves to the browser: the page cannot read, remove or restore one, or clear the history', async () => {
+  it('answers each entry\'s address and the title it was left with, and leaves removing and clearing to the browser', () => {
     const { realm, contents } = visited()
     const { navigationHistory } = contents as unknown as { navigationHistory: Record<string, (...args: unknown[]) => unknown> }
-    expect([navigationHistory.getEntryAtIndex?.(0), navigationHistory.getAllEntries?.(), navigationHistory.removeEntryAtIndex?.(0), navigationHistory.clear?.()])
-      .toEqual([null, [], false, undefined])
-    await expect(navigationHistory.restore?.({ index: 0, entries: [] })).rejects.toMatchObject({ name: 'ElectronShimError', api: 'webContents.navigationHistory.restore' })
+    expect(navigationHistory.getAllEntries?.()).toEqual([
+      { url: 'https://app.example/a', title: '' },
+      { url: 'https://app.example/b', title: 'Fake page' },
+      { url: 'https://app.example/c', title: '' }
+    ])
+    expect([navigationHistory.getEntryAtIndex?.(2), navigationHistory.getEntryAtIndex?.(9)]).toEqual([{ url: 'https://app.example/c', title: '' }, null])
+    expect([navigationHistory.removeEntryAtIndex?.(0), navigationHistory.clear?.()]).toEqual([false, undefined])
     expect(realm.visited).toHaveLength(3)
+  })
+
+  it('restores a list by replacing the current entry, pushing the rest and going back to the one asked for', async () => {
+    const { realm, contents } = visited()
+    const { navigationHistory } = contents as unknown as { navigationHistory: Record<string, (...args: unknown[]) => Promise<void>> }
+    const entries = ['one', 'two', 'three'].map((name) => ({ url: `https://app.example/${name}`, title: name }))
+    realm.historyCalls.length = 0
+    await navigationHistory.restore?.({ index: 1, entries })
+    expect(realm.historyCalls).toEqual(['replace /one', 'push /two', 'push /three', 'go -1'])
+    await expect(navigationHistory.restore?.({ entries: [] })).rejects.toMatchObject({ name: 'ElectronShimError' })
+    await expect(navigationHistory.restore?.({ entries: [{ url: 'https://elsewhere.example/', title: '' }] })).rejects.toMatchObject({ name: 'ElectronShimError' })
   })
 })
 

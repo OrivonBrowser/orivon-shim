@@ -11,7 +11,7 @@ import { refuseShim } from '../errors.js'
 import { invalidValue } from '../fs/arguments.js'
 import { codedError } from '../node-errors.js'
 import { carried } from './module-carry.js'
-import { compileWrapper, makeRequire, stripBOM, type CjsRequire } from './cjs-loader.js'
+import { compileWrapper, makeRequire, stripBOM, WRAPPER, type CjsRequire } from './cjs-loader.js'
 import { compileImports, observeLoad } from './module-hooks.js'
 import { debuglog } from './util.js'
 
@@ -140,10 +140,7 @@ prototype.require = function (this: Module, id: string): unknown {
 const wrapState = {
   patched: false,
   wrap: (script: string): string => Module.wrapper[0] + script + Module.wrapper[1],
-  wrapper: new Proxy([
-    '(function (exports, require, module, __filename, __dirname) { ',
-    '\n});'
-  ], {
+  wrapper: new Proxy([WRAPPER[0], WRAPPER[1]], {
     set (array, property, value, receiver): boolean {
       wrapState.patched = true
       return Reflect.set(array, property, value, receiver)

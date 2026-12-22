@@ -89,7 +89,7 @@ function setup (options: FakeOptions & { config?: BootConfig | null, global?: Re
   return { env, core, app: core.app as ElectronApp, fake, tasks, log }
 }
 
-/** Every event of `app` that a tab never fires. */
+/** Events of `app` that a start fires none of: nothing has quit, no second tab asked, and the rest a tab never has. */
 const NEVER_FIRED = ['window-all-closed', 'before-quit', 'will-quit', 'quit', 'activate', 'second-instance', 'open-file', 'browser-window-focus', 'render-process-gone']
 
 const PATHS: Readonly<Record<string, string>> = {
@@ -346,8 +346,9 @@ describe('app setup members', () => {
     expect([bare.app.getLocale(), bare.app.getPreferredSystemLanguages()]).toEqual(['en-US', ['en-US']])
   })
 
-  it('holds the single-instance lock once asked, until released', () => {
-    const { app } = setup()
+  it('holds the single-instance lock once asked, until released', async () => {
+    const { core, app } = setup()
+    await core.load()
     expect(app.hasSingleInstanceLock()).toBe(false)
     expect(app.requestSingleInstanceLock({ any: 'data' })).toBe(true)
     expect(app.hasSingleInstanceLock()).toBe(true)
@@ -399,33 +400,6 @@ describe('app setup members', () => {
   })
 })
 
-describe('app.quit, exit and relaunch', () => {
-  it('while the page is held they report, naming the call, and fire nothing', async () => {
-    const { core, app, env } = setup()
-    const fired = vi.fn()
-    for (const event of ['before-quit', 'will-quit', 'quit']) app.on(event, fired)
-    await core.load()
-    expect(app.quit()).toBeUndefined()
-    app.exit(3)
-    app.relaunch()
-    const errors = env.reported as ElectronShimError[]
-    expect(errors.map((error) => [error.name, error.api, error.reason])).toEqual([
-      ['ElectronShimError', 'app.quit', 'desktop-shell'], ['ElectronShimError', 'app.exit', 'desktop-shell'], ['ElectronShimError', 'app.relaunch', 'desktop-shell']
-    ])
-    expect(errors[1]?.message).toContain('app.exit(3)')
-    expect(fired).not.toHaveBeenCalled()
-  })
-
-  it('once the first window has loaded they do nothing', () => {
-    const { app, env } = setup()
-    env.page.release()
-    app.quit()
-    app.exit(0)
-    app.relaunch()
-    expect(env.reported).toEqual([])
-  })
-})
-
 describe('app among the parts', () => {
   it('fires web-contents-created, then browser-window-created, before new BrowserWindow() returns', async () => {
     const tasks = manualTasks()
@@ -473,7 +447,6 @@ describe('app among the parts', () => {
       'page: preload', 'page: scripts', 'page: DOMContentLoaded', 'webContents: dom-ready', 'renderer: early 1', 'window: ready-to-show',
       'page: load', 'webContents: did-frame-finish-load', 'webContents: did-finish-load', 'webContents: did-stop-loading', 'main: loadURL resolved'
     ])
-    ;(app as ElectronApp).quit()
     expect(log.at(-1)).toBe('main: loadURL resolved')
   })
 })

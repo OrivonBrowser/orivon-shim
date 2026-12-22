@@ -180,6 +180,11 @@ export const fakeIpcBus: CreateIpcBus = (env) => {
         open: () => {
           opened = true
           for (const deliver of queued.splice(0)) deliver()
+        },
+        relay: () => {},
+        reset: () => {
+          ipcRenderer.removeAllListeners()
+          opened = false
         }
       }
       return side
@@ -207,7 +212,8 @@ export const fakeAppCore: CreateAppCore = (env) => {
       resolveReady()
       app.emit('ready', {}, {})
     },
-    windowCreated: (window) => { app.emit('browser-window-created', {}, window) }
+    windowCreated: (window) => { app.emit('browser-window-created', {}, window) },
+    windowClosed: () => {}
   }
   return core
 }

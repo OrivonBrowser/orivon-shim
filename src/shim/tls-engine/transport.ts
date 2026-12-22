@@ -56,7 +56,8 @@ export function handleTransport (handle: TcpSocket): Transport {
     async write (bytes) { await writer.write(bytes) },
     async end () { await writer.close() },
     async destroy (error) {
-      if (error !== undefined) await writer.abort(error).catch(() => {})
+      // Not awaited: an abort waits for the write in flight, which a peer that stopped reading never lets finish.
+      if (error !== undefined) writer.abort(error).catch(() => {})
       await handle.close()
     },
     addresses: handle,

@@ -10,12 +10,13 @@ import { builtinModules, createRequire } from 'node:module'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OnResolveArgs, OnResolveResult, Plugin, PluginBuild, TransformFailure } from 'esbuild'
-import { carryContext as carry, registerContext } from './context-step.ts'
 import { globalBindingsStep } from './global-bindings.ts'
+import { FEATURE_MODULES, namedFeaturesStep } from './named-features.ts'
+import { carryMapped as mapped } from './carry-mapped.ts'
+import { carryContext as carry, registerContext } from './context-step.ts'
+import { registerOptions, virtualDirnameStep } from './plugin-options.ts'
 import { registerBrowserBuildsWarning } from './browser-builds.ts'
 import { registerChildModules } from './child-modules.ts'
-import { FEATURE_MODULES, namedFeaturesStep } from './named-features.ts'
-import { registerOptions, virtualDirnameStep } from './plugin-options.ts'
 import { NODE_EXPORT_EVERYWHERE, nodeExportOf, takesNodeBuilds, useNodeBuilds } from './program-platform.ts'
 import { requireMembersStep } from './require-members.ts'
 import { registerRequireEsm } from './require-esm.ts'
@@ -71,6 +72,9 @@ const EMPTY_MODULE = `${HERE}empty.cjs`
  */
 const REMOTE_MAIN = '@electron/remote/main'
 const REMOTE_MAIN_MODULE = `${HERE}remote-main.cjs`
+/** The table's row for `electron`, and the module the plugin answers it with (`page-electron.ts`). */
+const ELECTRON_ROW = '../shim-electron/index.js'
+const PAGE_ELECTRON_MODULE = `${HERE}page-electron.ts`
 const PACKAGE_RESOLVE_MARK = 'orivon-shim-package-resolve'
 const REQUIRE_NAMESPACE = 'orivon-shim-require'
 const PACKAGE_SOURCES = `${join(realpathSync(PACKAGE_ROOT), 'src')}${sep}`
@@ -385,6 +389,11 @@ export function carryContext (source: string, file: string): string {
   return carry(source, file)
 }
 
+// What `@orivon/shim/vite` and `@orivon/shim/webpack` (vite.js, webpack.js) rewrite a module with.
+export function carryMapped (source: string, options: { readonly carrier: string, readonly scripts?: 'require', readonly mappings?: string | undefined }): { readonly code: string, readonly mappings: string } | undefined {
+  return mapped(source, options)
+}
+
 /** Which code of a built Electron app a bundle holds: the page's own scripts, the main process, the preload, or a utility process. */
 export type BundleRole = 'page' | 'main' | 'preload' | 'process'
 
@@ -400,7 +409,7 @@ export interface StandIn {
   readonly line: number
 }
 
-/** Each option but `asyncContext` is off where it is left out (README.md, "Options"). */
+/** Each option but `asyncContext` is off where it is left out; README.md says what each is for, and what the plugin does with none. */
 export interface ShimPluginOptions {
   /**
    * `'node'`: a package with a Node build and a browser build gives the Node one, whatever `platform` says, as a page
@@ -433,9 +442,9 @@ export interface ShimPluginOptions {
   readonly standIns?: StandIn[]
   /**
    * Whether the app's async functions are rewritten so that `AsyncLocalStorage`'s store and the ids of async_hooks
-   * follow an `await`. `'auto'`, the default: when the app's own code asks for `async_hooks`, `domain` or `node:test`.
-   * `true` rewrites whatever the app imports: a bundle whose context module another bundle of the program asks for.
-   * `false` rewrites nothing.
+   * follow an `await`. `'auto'`, the default under `modules: 'bundled'`: when the app's own code asks for
+   * `async_hooks`, `domain` or `node:test`. `true`, the default under `modules: 'shared'`, where each bundle is built
+   * alone and cannot know whether another asks, rewrites whatever the app imports. `false` rewrites nothing.
    */
   readonly asyncContext?: boolean | 'auto'
   /**
@@ -462,7 +471,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       })
       registerRequireEsm(build)
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))
-      const context = registerContext(build, options.asyncContext ?? 'auto', PACKAGE_SOURCES, specifiers, (plugin) => plugin.name === 'orivon-shim')
+      const context = registerContext(build, options.asyncContext ?? (options.modules === 'shared' ? true : 'auto'), PACKAGE_SOURCES, specifiers, (plugin) => plugin.name === 'orivon-shim')
       const optional = registerOptions(build, options, isShimTree, PACKAGE_SOURCES, TABLE.virtualRoot)
       // Before the source pass, whose `onLoad` would otherwise answer for the entry the hold stands in for.
       registerSyncHold(build, {
@@ -501,7 +510,8 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
         const stub = optional.shared?.(entry.prefixOnly === true ? `node:${entry.specifier}` : entry.specifier, args)
         if (stub !== undefined) return stub
         if (entry.kind === 'local') {
-          const path = join(SHIM_DIR, entry.implementation.replace(/\.js$/, '.ts'))
+          // A bundle that holds its own modules gets the `electron` that carries what the boot gives a built app's.
+          const path = entry.implementation === ELECTRON_ROW ? PAGE_ELECTRON_MODULE : join(SHIM_DIR, entry.implementation.replace(/\.js$/, '.ts'))
           // A CommonJS `require('assert')` is the module object itself in Node, and `require('process')` is the global: esbuild would hand it a copy of the ES module's namespace.
           return args.kind === 'require-call' ? requireWrapper(path) : { path }
         }

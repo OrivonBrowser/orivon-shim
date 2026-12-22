@@ -3,10 +3,13 @@
 // plain functions, as in Node; elsewhere the program suspends on each file call (JSPI) and they return promises.
 // `preopens` values are paths under the app's virtual root, since an app tab has no host paths.
 
+import { join } from 'path/posix'
 import { getOrivon } from '../orivon-global.js'
+import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { codedError } from '../node-errors.js'
 import { inspectedString, invalidArgType, invalidProperty, outOfRangeError } from '../arg-errors.js'
-import { toConfinedPath } from '../fs/paths.js'
+import { namedFs, namedSyncFs } from '../fs/named-fs.js'
+import { confineSync, toConfinedPath } from '../fs/paths.js'
 import { isRootPath } from '../fs/root.js'
 import { syncFsForFiles, trySyncFs } from '../fs/sync-orivon.js'
 import { nodeModule } from '../polyfills/module-proxy.js'
@@ -15,7 +18,7 @@ import { initializeReactor, runCommand } from './instantiate.js'
 import { WasiExit } from './termination.js'
 import { inputDescriptor, isDescriptor, outputDescriptor } from './node-wasi-stdio.js'
 import { nodeWasiImports, type Imports } from './node-wasi-imports.js'
-import { isRegularFile } from './node-wasi-files.js'
+import { isHostFile } from './node-wasi-files.js'
 import type { SyncWasiFs } from './effects.js'
 
 export interface WASIOptions {
@@ -84,12 +87,18 @@ export class WASI {
     const stderr = descriptorOption(given, 'stderr', 2)
 
     this.#synchronous = trySyncFs() !== undefined
-    const syncFs = this.#synchronous ? syncFsForFiles('wasi.WASI') as unknown as SyncWasiFs : undefined
+    const syncFs = this.#synchronous ? namedSyncFs(syncFsForFiles('wasi.WASI')) as SyncWasiFs : undefined
     const mounts: Record<string, string> = {}
     for (const [guest, host] of Object.entries(preopens ?? {})) {
-      const path = toConfinedPath(String(host), 'uvwasi_init')
-      if (syncFs !== undefined) checkPreopen(syncFs, path)
+      let path = toConfinedPath(String(host), 'uvwasi_init')
       mounts[String(guest)] = String(host)
+      if (syncFs !== undefined) {
+        // A preopen through a symbolic link is the folder it leads to.
+        const followed = confineSync(String(host), 'uvwasi_init', 'wasi.WASI')
+        if (followed !== path) mounts[String(guest)] = join(VIRTUAL_ROOT, followed)
+        path = followed
+        checkPreopen(syncFs, path)
+      }
     }
     for (const fd of [stdin, stdout, stderr]) if (!isDescriptor(fd)) throw initError('EBADF')
     if (returnOnExit !== undefined && typeof returnOnExit !== 'boolean') throw invalidProperty('options.returnOnExit', 'of type boolean', returnOnExit)
@@ -102,7 +111,8 @@ export class WASI {
     this.#host = createWasiHost({
       // Node's fd_readdir lists neither `.` nor `..`; a host without this option lists both and ignores it.
       listsItself: false,
-      fs: getOrivon().fs,
+      staysAtRoot: true,
+      fs: namedFs(getOrivon().fs),
       args: (args ?? []).map(String),
       env: environment,
       preopens: mounts,
@@ -117,7 +127,7 @@ export class WASI {
       host: this.#host,
       synchronous: this.#synchronous,
       standard: [stdin, stdout, stderr].map((fd, stream) => ({
-        ...(this.#synchronous && isRegularFile(fd) ? { file: fd } : {}),
+        ...(this.#synchronous && isHostFile(fd) ? { file: fd } : {}),
         ...(stream === 0 ? { input } : {})
       })),
       returnOnExit: returnOnExit !== false,

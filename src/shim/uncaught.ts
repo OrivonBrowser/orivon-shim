@@ -40,7 +40,7 @@ const carrying = (): Carrying | undefined => (globalThis as unknown as { $oc$?: 
 export function frameHere (): object | undefined { return carrying()?.current() }
 
 /**
- * Runs `run` now, as Node runs a callback of its event loop: in the context `held`, or else in the one the call is made
+ * Runs `run` now, as Node runs a callback of its event loop (the ticks it queues run before the promise reactions it chains): in the context `held`, or else in the one the call is made
  * in, which ends with the callback, so what it enters stays with it. What it throws is `throwUncaught`, thrown in that
  * context, and stops `run` there. The ticks it queues run before the promise reactions it chains.
  */

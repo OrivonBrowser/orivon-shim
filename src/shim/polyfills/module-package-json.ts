@@ -38,6 +38,8 @@ export interface ResolveFs {
   readonly readText: (path: string) => string | undefined
   /** The path with its links followed, or the path itself where it has none to follow. */
   readonly realpath: (path: string) => string
+  /** Whether a failure of the calls above says there is no folder of the app's own to search at all, not that one path is missing. */
+  readonly noFolder?: (error: unknown) => boolean
 }
 
 /** A `package.json` as Node reads it: only the fields resolution looks at, each only when it has the type Node accepts. */

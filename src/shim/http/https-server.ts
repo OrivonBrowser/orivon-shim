@@ -13,15 +13,16 @@ import { kSecureAccept } from '../net/server.js'
 import { blockListOption } from '../net/block-list-option.js'
 import { kTlsServer, secureListener } from '../net/tls.js'
 import type { SecureListenerState } from '../tls-engine/listener.js'
+import { callable } from '../callable-class.js'
 
-export class Server extends HttpServer {
+class HttpsServer extends HttpServer {
   readonly [kTlsServer] = true
   private readonly secure: SecureListenerState
 
   constructor (optionsOrListener?: HttpServerOptions | RequestListener, maybeListener?: RequestListener) {
     const options: HttpServerOptions = typeof optionsOrListener === 'function' ? {} : optionsOrListener ?? {}
     const listener = typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener
-    const secure = secureListener(options, 'https.createServer')
+    const secure = secureListener(options)
     // In Node an https.Server is a tls.Server, so it takes the list and checks it as `net.createServer` does; an
     // http.Server hands the net server fixed options and takes none.
     const blockList = blockListOption({ blockList: options.blockList })
@@ -35,8 +36,8 @@ export class Server extends HttpServer {
   setTicketKeys (keys: unknown): void { this.secure.setTicketKeys(keys) }
   getTicketKeys (): Buffer { return this.secure.getTicketKeys() }
 }
-// A bundle renames a class whose name another module also declares; Node's name stays.
-Object.defineProperty(Server, 'name', { value: 'Server', configurable: true })
+export const Server = callable(HttpsServer, 'Server', 2)
+export type Server = HttpsServer
 
 /** `https.createServer([options][, requestListener])`. */
 export function createServer (optionsOrListener?: HttpServerOptions | RequestListener, listener?: RequestListener): Server {

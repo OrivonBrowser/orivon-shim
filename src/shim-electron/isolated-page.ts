@@ -1,0 +1,304 @@
+// A document that is not the app's own (`answer-source.ts`), in a frame of the tab with an origin of its own: one of a
+// `data:` address, or one a handler of `http` or `https` makes itself. The frame is sandboxed without
+// `allow-same-origin`, so the browser keeps the app, its `orivon`, the site's storage and the preload's bridge out of
+// its reach, and it out of the tab's. What a `webContents` does with such a page goes through the agent that is the
+// document's first script (`isolated-agent.ts`): `executeJavaScript`, `insertCSS`, its title, its printing, the windows
+// and the addresses it asks for, and its requests, which the tab sends as a page of `origin` sends them. The page of a
+// window that gives its page Node has `ipcRenderer` too, over the agent's port (`isolated-ipc.ts`), and nothing more of it.
+//
+// The document is a `blob:` the tab makes of the HTML, its scripts held, and inherits the site's policy.
+
+import { refuse } from './errors.js'
+import { holdScripts } from './held-script.js'
+import { PAGE_STYLE } from './insert-css.js'
+import { HELLO, ISOLATED_ATTRIBUTE, type AgentOptions, type AskedAnswer, type AskedRequest, type FromFrame, type FromRenderer, type FromTab } from './isolated-channel.js'
+import { opaqueAnswer } from './client-fetch.js'
+import { allowsOrigin } from './other-origins.js'
+import type { SchemeTable } from './protocol.js'
+import type { IpcSide, RealmGlobal } from './seams.js'
+import type { ShownPage } from './shown-page.js'
+import { browserOpen } from './window-open.js'
+
+/** What the frame may do. Never `allow-same-origin`, and no popups: a window it asks for is put to the app. */
+export const ISOLATED_SANDBOX = 'allow-scripts allow-forms allow-modals allow-pointer-lock allow-downloads allow-presentation allow-orientation-lock'
+
+export interface IsolatedDocument {
+  readonly html: string
+  /** The address the app knows the page by. */
+  readonly address: string
+  /** What its relative addresses are read against, where that is not its own address. */
+  readonly base?: string | undefined
+  /** The origin its requests are sent as: `null` for an origin of its own. */
+  readonly origin: string
+}
+
+export interface IsolatedFrame {
+  readonly tab: RealmGlobal
+  /** The runtime script of the build, whose first module is the agent; `undefined` in a page no build placed one for. */
+  readonly runtime: string | undefined
+  /** Marks and places the element before it is added. */
+  readonly lay: (element: HTMLElement) => void
+  /** Gives `page.fetch` the way to other sites that a page of `origin` has (`other-origins.ts`). */
+  readonly network?: ((page: RealmGlobal, origin: string) => void) | undefined
+  readonly schemes?: (() => SchemeTable | undefined) | undefined
+  /** The window's end of the message bus, for a page that has `ipcRenderer`; without it the page has no `require` and its messages are not heard. */
+  readonly ipc?: IpcSide | undefined
+  /** The page asks to be taken to `address`. */
+  readonly go?: ((address: string) => void) | undefined
+  readonly report: (error: unknown) => void
+}
+
+interface Latch { readonly promise: Promise<void>, readonly open: () => void }
+
+function latch (): Latch {
+  let open = (): void => {}
+  const promise = new Promise<void>((resolve) => { open = resolve })
+  return { promise, open }
+}
+
+/** Thrown by the page's `fetch` where the tab has nothing to send its request with. */
+const NATIVE = new Error('the frame sends this request itself')
+
+/** Whether the page's own `<meta>` policy lets an inline script run. */
+function runsInline (document: Document): boolean {
+  return Array.from(document.querySelectorAll('meta[http-equiv="Content-Security-Policy" i]')).every((meta) => {
+    const directives = (meta.getAttribute('content') ?? '').toLowerCase().split(';').map((each) => each.trim().split(/\s+/))
+    const scripts = directives.find(([name]) => name === 'script-src') ?? directives.find(([name]) => name === 'default-src')
+    return scripts === undefined || scripts.includes("'unsafe-inline'")
+  })
+}
+
+/** The document's text: its scripts held, its base, and the agent first. */
+function compose (tab: RealmGlobal, given: IsolatedDocument, runtime: string | undefined, options: Omit<AgentOptions, 'based'>): string {
+  const parsed = new (tab as unknown as { DOMParser: typeof DOMParser }).DOMParser().parseFromString(given.html, 'text/html')
+  if (runtime !== undefined && runsInline(parsed)) holdScripts(parsed)
+  const own = parsed.querySelector('base[href]')
+  if (own !== null && given.base !== undefined) {
+    try { own.setAttribute('href', new URL(own.getAttribute('href') ?? '', given.base).href) } catch {}
+  } else if (given.base !== undefined) {
+    const base = parsed.createElement('base')
+    base.setAttribute('href', given.base)
+    parsed.head.prepend(base)
+  }
+  if (runtime !== undefined) {
+    const agent = parsed.createElement('script')
+    agent.setAttribute('src', runtime)
+    agent.setAttribute(ISOLATED_ATTRIBUTE, JSON.stringify({ ...options, based: parsed.querySelector('base[href]') !== null } satisfies AgentOptions))
+    parsed.head.prepend(agent)
+  }
+  return (parsed.doctype === null ? '' : '<!doctype html>') + parsed.documentElement.outerHTML
+}
+
+/** Puts `given` in a frame of the tab. */
+export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument): ShownPage {
+  const { tab, report } = frame
+  const document = tab.document
+  if (document?.documentElement == null) throw refuse('webContents.loadURL', 'desktop-shell', 'a page runs in a frame of the tab\'s document, and this realm has no document.')
+  const { Blob: TabBlob = Blob, URL: TabURL = URL } = tab as unknown as { Blob?: typeof Blob, URL?: typeof URL }
+  const element = document.createElement('iframe')
+  const [dom, painted, loaded] = [latch(), latch(), latch()]
+  const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
+  let port: MessagePort | undefined
+  /** Whether the document that last loaded has an agent. */
+  let greeted = false
+  let gone = false
+  let count = 0
+  let title = ''
+  let hash = ''
+  const waiting = new Map<number, { resolve: (value: unknown) => void, reject: (error: unknown) => void }>()
+  const sending = new Map<number, AbortController>()
+  const listeners = new Map<string, Set<() => void>>()
+  const fire = (type: string): void => {
+    for (const listener of [...listeners.get(type) ?? []]) { try { listener() } catch (error) { report(error) } }
+  }
+  const tell = (message: FromTab, transfer: Transferable[] = []): void => { port?.postMessage(message, transfer) }
+  const connected = latch()
+  const lost = (): Error => refuse('webContents.executeJavaScript', 'desktop-shell', frame.runtime === undefined
+    ? 'this page runs apart from the app, and only a page a build gave the Electron runtime can run code in it.'
+    : 'this page runs apart from the app and does not answer: it went to another address, or the browser did not load the runtime script in it.')
+
+  const at = (): URL => new URL(given.address)
+  const refuseFetch = async (): Promise<Response> => { throw NATIVE }
+  const page = {
+    location: {
+      get href () { return hash === '' ? given.address : at().href.replace(/#.*$/s, '') + hash },
+      get pathname () { return at().pathname },
+      get search () { return at().search },
+      get hash () { return hash || at().hash }
+    },
+    document: {
+      get title () { return title },
+      hasFocus: () => document.activeElement === element && document.hasFocus()
+    },
+    fetch: refuseFetch,
+    eval: async (code: string): Promise<unknown> => {
+      await connected.promise
+      if (port === undefined) throw lost()
+      const id = ++count
+      return await new Promise((resolve, reject) => {
+        waiting.set(id, { resolve, reject })
+        tell({ say: 'run', id, code })
+      })
+    },
+    open: (...args: unknown[]) => browserOpen(tab, args),
+    focus: () => { element.focus(); tell({ say: 'focus' }) },
+    /** The frame prints in a task of its own: the job has begun here as it is asked for, and ends when the frame says so. */
+    print: () => {
+      if (port === undefined) throw lost()
+      fire('beforeprint')
+      tell({ say: 'print' })
+    },
+    addEventListener: (type: string, listener: () => void) => { listeners.set(type, (listeners.get(type) ?? new Set()).add(listener)) },
+    removeEventListener: (type: string, listener: () => void) => { listeners.get(type)?.delete(listener) },
+    [PAGE_STYLE]: (css: string) => {
+      const key = ++count
+      void connected.promise.then(() => { tell({ say: 'style', key, css }) })
+      return () => { tell({ say: 'unstyle', key }) }
+    }
+  } as unknown as RealmGlobal & { fetch: (request: Request) => Promise<Response>, open: (...args: unknown[]) => unknown, close?: () => void }
+  try { frame.network?.(page, given.origin) } catch (error) { report(error) }
+
+  /** Sends a request of the page's: the app's handler for an address it serves, read as CORS lets a page of `origin`, else as `network` sends it. */
+  const send = async (asked: AskedRequest, signal: AbortSignal): Promise<Response> => {
+    const { url, body, ...rest } = asked
+    const request = new Request(url, { ...rest, headers: asked.headers.map(([name, value]): [string, string] => [name, value]), body: body === undefined ? null : body, signal })
+    const to = new URL(url)
+    const table = frame.schemes?.()
+    if (table?.handles(to) !== true) return await page.fetch(request)
+    const answer = await table.serve(request)
+    if (`${to.protocol}//${to.host}` === given.origin || (asked.mode !== 'no-cors' && allowsOrigin(answer.headers, given.origin, asked.credentials === 'include'))) return answer
+    await answer.body?.cancel().catch(() => {})
+    if (asked.mode === 'no-cors') return opaqueAnswer(globalThis)
+    throw new TypeError('Failed to fetch')
+  }
+  const answerRequest = async (id: number, asked: AskedRequest): Promise<void> => {
+    const controller = new AbortController()
+    sending.set(id, controller)
+    try {
+      const answer = await send(asked, controller.signal)
+      const { status, statusText, url, redirected, type, body } = answer
+      const value: AskedAnswer = { status, statusText, headers: [...answer.headers], url, redirected, type, body: status === 0 ? null : body }
+      tell({ say: 'answer', id, value }, value.body === null ? [] : [value.body as unknown as Transferable])
+    } catch (error) {
+      if (error === NATIVE) tell({ say: 'answer', id, value: { native: true } satisfies AskedAnswer })
+      else tell({ say: 'answer', id, error: new TypeError(error instanceof Error ? error.message : 'Failed to fetch') })
+    }
+  }
+  /** The code of a script the page names, or `undefined` where the frame is to ask the browser for it. */
+  const scriptOf = async (address: string): Promise<string | undefined> => {
+    try {
+      const to = new URL(address)
+      const table = frame.schemes?.()
+      if (table?.handles(to) !== true) {
+        const answer = await page.fetch(new Request(address))
+        return answer.ok ? await answer.text() : undefined
+      }
+      // The page can read what it is given here, so of the app's handler it is given code alone.
+      const answer = await table.serve(new Request(address))
+      return answer.ok && /\b(java|ecma)script\b/i.test(answer.headers.get('content-type') ?? '') ? await answer.text() : undefined
+    } catch { return undefined }
+  }
+
+  /** A message of the page's `ipcRenderer`, sent on as the window's own. Answered on the port it came by: the document may have gone. */
+  const relay = async ({ ipcRenderer }: IpcSide, data: FromRenderer, ports: readonly MessagePort[]): Promise<void> => {
+    const from = port
+    const channel = String(data.channel)
+    const args = Array.isArray(data.args) ? data.args : []
+    // What the bus refuses to carry, the agent has refused at the send: a page that writes such a message by hand hears nothing.
+    try {
+      if (data.say === 'send') ipcRenderer.send(channel, ...args)
+      else if (data.say === 'post') ipcRenderer.postMessage(channel, args[0], [...ports])
+    } catch {}
+    if (data.say !== 'invoke') return
+    let answer: FromTab
+    try { answer = { say: 'answer', id: data.id, value: await ipcRenderer.invoke(channel, ...args) } } catch (error) { answer = { say: 'answer', id: data.id, error } }
+    if (port === from) tell(answer)
+  }
+
+  const hear = ({ data, ports }: MessageEvent<FromFrame>): void => {
+    if (gone) return
+    switch (data.say) {
+      case 'dom': dom.open(); break
+      case 'painted': painted.open(); break
+      case 'loaded': loaded.open(); fire('load'); break
+      case 'printed': fire('afterprint'); break
+      case 'title': title = String(data.title); fire('orivon-title'); break
+      case 'hash': hash = String(data.hash); fire('hashchange'); break
+      case 'close': page.close?.(); break
+      case 'open': page.open(String(data.url), String(data.name), String(data.features)); break
+      case 'go': frame.go?.(String(data.url)); break
+      case 'stop': sending.get(data.id)?.abort(); break
+      case 'send': case 'post': case 'invoke':
+        if (frame.ipc !== undefined) void relay(frame.ipc, data, ports)
+        break
+      case 'ask':
+        if ('request' in data) void answerRequest(data.id, data.request)
+        else void scriptOf(String(data.script)).then((value) => { tell({ say: 'answer', id: data.id, value }) })
+        break
+      case 'answer': {
+        const held = waiting.get(data.id)
+        waiting.delete(data.id)
+        if ('error' in data) held?.reject(data.error)
+        else held?.resolve(data.value)
+      }
+    }
+  }
+  const letGo = (): void => {
+    port?.close()
+    port = undefined
+    for (const { reject } of waiting.values()) reject(lost())
+    waiting.clear()
+    for (const controller of sending.values()) controller.abort()
+    sending.clear()
+  }
+  const greet = (event: MessageEvent): void => {
+    if (event.source !== element.contentWindow || (event.data as Record<string, unknown> | null)?.[HELLO] !== key || greeted) return
+    const [given] = event.ports
+    if (given === undefined) return
+    // A document of the frame's that comes after the first (a reload of its own) has an agent of its own.
+    letGo()
+    greeted = true
+    port = given
+    port.onmessage = hear
+    connected.open()
+  }
+  const view = tab as unknown as Window
+  view.addEventListener('message', greet)
+  frame.ipc?.relay((channel, args, ports) => { tell({ say: 'message', channel, args }, ports as Transferable[]) })
+  element.addEventListener('load', () => {
+    // The agent says so before its document has loaded: one that loaded without a word has none.
+    if (!greeted) {
+      letGo()
+      for (const each of [connected, dom, painted, loaded]) each.open()
+    }
+    greeted = false
+  })
+
+  frame.lay(element)
+  element.setAttribute('sandbox', ISOLATED_SANDBOX)
+  const text = compose(tab, given, frame.runtime, { key, node: frame.ipc !== undefined })
+  const address = TabURL.createObjectURL(new TabBlob([text], { type: 'text/html;charset=utf-8' }))
+  element.setAttribute('src', address)
+  document.documentElement.appendChild(element)
+  return {
+    element,
+    global: page,
+    host: {
+      held: false,
+      release: () => {},
+      whenDomReady: async () => { await dom.promise },
+      whenPainted: async () => { await painted.promise },
+      whenLoaded: async () => { await loaded.promise },
+      paint: () => {},
+      showError: report
+    },
+    gone: () => {
+      if (gone) return
+      gone = true
+      view.removeEventListener('message', greet)
+      frame.ipc?.relay(undefined)
+      letGo()
+      TabURL.revokeObjectURL(address)
+    }
+  }
+}

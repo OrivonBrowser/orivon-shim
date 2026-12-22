@@ -5,14 +5,14 @@
 // combination no string flag expresses rather than opening it differently.
 //
 // Every O_* bit of fs.constants is accepted where honouring it is possible and refused by name where it is not.
-// O_NONBLOCK, O_NOFOLLOW, O_NOCTTY and O_NOATIME are accepted and dropped: orivon.fs resolves a symlink that stays
+// O_NONBLOCK, O_NOCTTY and O_NOATIME are accepted and dropped, and O_NOFOLLOW refuses a link the shim keeps: orivon.fs resolves a symlink that stays
 // inside the root transparently and denies one that would leave it, a file open never blocks, no file here is a
 // terminal, and no access time is kept apart from the modification time. O_SYNC and O_DSYNC are carried to the handle,
 // which syncs after every write, and O_DIRECTORY makes the open fail ENOTDIR on anything that is not a folder
 // (handle.ts). O_DIRECT is accepted and dropped too: it asks for unbuffered I/O, and writes go through the browser's own cache.
 
 import { FS_CONSTANTS as C } from './constants.js'
-import { fsError } from './paths.js'
+import { fsError } from './errors.js'
 import { invalidValue } from './arguments.js'
 
 /** The bits dropped without a trace: nothing here could tell they were set. */
@@ -36,6 +36,8 @@ export interface OpenRequest {
   readonly synchronous: boolean
   /** O_DIRECTORY: the open fails ENOTDIR unless the path is a folder. */
   readonly directory: boolean
+  /** O_NOFOLLOW: the open fails ELOOP on a symbolic link. */
+  readonly noFollow?: boolean | undefined
 }
 
 export function openRequest (flags: string | number | null | undefined): OpenRequest {
@@ -51,6 +53,7 @@ export function openRequest (flags: string | number | null | undefined): OpenReq
   if ((flags & ~KNOWN_BITS) !== 0) refuse(`flag bits ${flags & ~KNOWN_BITS} are not supported`)
   const synchronous = (flags & C.O_DSYNC) !== 0
   const directory = (flags & C.O_DIRECTORY) !== 0
+  const noFollow = (flags & C.O_NOFOLLOW) !== 0
   const bits = flags & ~(DROPPED_BITS | C.O_SYNC | C.O_DIRECTORY)
   const access = bits & 3
   if (access === 3) refuse('O_WRONLY | O_RDWR')
@@ -59,7 +62,7 @@ export function openRequest (flags: string | number | null | undefined): OpenReq
   const truncate = (bits & C.O_TRUNC) !== 0
   const append = (bits & C.O_APPEND) !== 0
   const plus = access === C.O_RDWR ? '+' : ''
-  const request = (mapped: string): OpenRequest => ({ flags: mapped, synchronous, directory })
+  const request = (mapped: string): OpenRequest => ({ flags: mapped, synchronous, directory, ...(noFollow ? { noFollow } : {}) })
   if (directory && (access !== C.O_RDONLY || create || exclusive || truncate || append)) refuse('O_DIRECTORY needs a read-only open and none of O_CREAT, O_EXCL, O_TRUNC and O_APPEND')
   if (access === C.O_RDONLY) {
     if (create || exclusive || truncate || append) refuse('O_CREAT, O_EXCL, O_TRUNC and O_APPEND need a writable open')

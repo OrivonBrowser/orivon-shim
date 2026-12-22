@@ -62,8 +62,7 @@ describe('tls.connect with the options that shape a handshake', () => {
 })
 
 describe('the methods of a TLSSocket the browser made', () => {
-  const UNDEFINED = ['getCipher', 'getFinished', 'getPeerFinished', 'getTLSTicket']
-  const MISSING = ['getX509Certificate', 'getPeerX509Certificate', 'setKeyCert', 'setServername']
+  const UNDEFINED = ['getCipher', 'getFinished', 'getPeerFinished', 'getTLSTicket', 'getX509Certificate', 'getPeerX509Certificate']
 
   async function socketOf (): Promise<Record<string, () => unknown> & NodeJS.EventEmitter & { destroy: () => void }> {
     installBroker()
@@ -75,9 +74,8 @@ describe('the methods of a TLSSocket the browser made', () => {
 
   it('that only the handshake\'s owner can answer say nothing', async () => {
     const socket = await socketOf()
-    expect([...UNDEFINED, ...MISSING].filter((name) => !(name in nodeTls.TLSSocket.prototype))).toEqual([])
+    expect(UNDEFINED.filter((name) => !(name in nodeTls.TLSSocket.prototype))).toEqual([])
     expect(UNDEFINED.map((name) => socket[name]!())).toEqual(UNDEFINED.map(() => undefined))
-    expect(MISSING.filter((name) => (socket as unknown as Record<string, unknown>)[name] !== undefined)).toEqual([])
     socket.destroy()
   })
 

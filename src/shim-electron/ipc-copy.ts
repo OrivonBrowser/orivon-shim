@@ -28,8 +28,9 @@ type Clone = (value: unknown, options: { transfer: unknown[] }) => unknown
 
 /** The `structuredClone` of `realm`, which makes objects of that realm; this realm's own where it has none. */
 function clonerOf (realm: RealmGlobal | undefined): Clone {
-  const clone = (realm?.structuredClone ?? structuredClone) as Clone
-  return (value, options) => clone.call(realm, value, options)
+  const clone = realm?.structuredClone as Clone | undefined
+  // A page only shown in the tab stands here as an object that is no realm, which the browser's own function refuses as its `this`.
+  return clone === undefined ? structuredClone as Clone : (value, options) => clone.call(realm, value, options)
 }
 
 /** A plain `Error` of `realm` with `message`: of this realm where it has no `Error` of its own. */

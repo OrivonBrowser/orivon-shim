@@ -488,8 +488,9 @@ describe('a relative path is passed to orivon.fs verbatim', () => {
     await new Promise<void>((resolve, reject) => fs.rename('settings.db', 'settings.db~', (err) => (err !== null ? reject(err) : resolve())))
 
     expect([...files.keys()]).toContain('settings.db')
-    expect(mkdirCalls).toEqual([{ path: 'settings-dir', opts: undefined }])
-    expect(rmCalls).toEqual([{ path: 'settings.db', opts: undefined }])
+    // Beside the app's call the shim keeps its own index of the root's names (root-index.ts).
+    expect(mkdirCalls.filter(({ path }) => path !== '.orivon-shim-root')).toEqual([{ path: 'settings-dir', opts: undefined }])
+    expect(rmCalls.filter(({ path }) => !path.startsWith('.orivon-shim-root'))).toEqual([{ path: 'settings.db', opts: undefined }])
     expect(renameCalls).toEqual([{ from: 'settings.db', to: 'settings.db~' }])
   })
 

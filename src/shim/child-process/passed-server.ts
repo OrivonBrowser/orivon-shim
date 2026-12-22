@@ -45,6 +45,7 @@ class Share implements ServerShare {
     if (this.peers.size === 0) return false
     this.#listener = listener
     listener.adopt({
+      listenedIn: undefined,
       accept: (handle) => { if (!this.offer(handle, listener)) handle.close().catch(() => {}) },
       ended: () => {},
       failed: () => {}

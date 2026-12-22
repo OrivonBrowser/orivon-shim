@@ -287,13 +287,15 @@ describe('what the shim cannot see', () => {
     expect(sorted(await viaCallback(fs, 'a/*', { cwd: 'fixtures' }) as string[])).toEqual(['a/abcdef', 'a/abcfed', 'a/b', 'a/bc', 'a/c', 'a/cb', 'a/symlink', 'a/x', 'a/z'])
   })
 
-  it('walks a folder the person picked with glob, and refuses globSync on one: a pick has no synchronous wire', async () => {
+  it('walks a folder the person picked with glob and globSync alike', async () => {
     const { fs } = await load()
-    const { registerPickedDirectory } = await import('../../../shim-electron/picked-paths.js')
+    const { holdPickedDirectory } = await import('../../../shim-electron/picked-sync.js')
     const { createFakeDirectoryHandle } = await import('../../tests/support/fake-directory-handle.js')
-    const folder = registerPickedDirectory(createFakeDirectoryHandle().handle)
-    expect(() => fs.globSync('*', { cwd: folder })).toThrow(expect.objectContaining({ code: 'ENOSYS' }))
-    expect(() => fs.globSync(`${folder}/*`)).toThrow(expect.objectContaining({ code: 'ENOSYS' }))
-    expect(await viaCallback(fs, '*', { cwd: folder })).toEqual([])
+    const directory = createFakeDirectoryHandle()
+    directory.put('inside.txt', 'x')
+    const folder = await holdPickedDirectory(directory.handle, () => {})
+    expect(fs.globSync('*', { cwd: folder })).toEqual(['inside.txt'])
+    expect(fs.globSync(`${folder}/*`)).toEqual([`${folder}/inside.txt`])
+    expect(await viaCallback(fs, '*', { cwd: folder })).toEqual(['inside.txt'])
   })
 })

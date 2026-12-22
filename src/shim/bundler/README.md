@@ -6,10 +6,11 @@ bundle's Node builtins (`fs`, `net`, `http`, `child_process`, `events`, ...) at 
 [`source-pass.ts`](source-pass.ts), the one `onLoad` over an app's sources that every change to them is a step of;
 [`context-step.ts`](context-step.ts) and [`context-transform.ts`](context-transform.ts), the `asyncContext` option;
 [`alias-table.generated.json`](alias-table.generated.json), the table it reads;
-[`shared-names.generated.json`](shared-names.generated.json), the names it gives an `import` of a shared module; and
+[`shared-names.generated.json`](shared-names.generated.json), the names it gives an `import` of a shared module;
+[`page-electron.ts`](page-electron.ts), the `electron` of a bundle that holds its own modules; and
 [`shared-runtime.ts`](shared-runtime.ts), the entry of the script those bundles share their modules through. The
-plugin is tied to no Electron API: it runs in the build tool's Node, never in a page. Four files here are what it
-puts in a page: `shared-runtime.ts` and [`frame-globals.ts`](frame-globals.ts), its first module, and the stand-in
+plugin is tied to no Electron API: it runs in the build tool's Node, never in a page. Five files here are what it
+puts in a page: `page-electron.ts`, `shared-runtime.ts` and [`frame-globals.ts`](frame-globals.ts), its first module, and the stand-in
 modules `empty.cjs` and `remote-main.cjs`.
 
 ## Using it from a port
@@ -187,7 +188,7 @@ for (const { kind, name, file, line } of standIns) console.warn(`${file}:${line}
 | `dirname` | `'main-folder'`, `'source-folder'` | `__dirname` and `__filename` are the file's place below the app's folder under `/orivon/app`; a CommonJS output, and any but an ES module for `platform: 'node'`, keeps the free names |
 | `appRoot` | a folder | the build's working folder; read only with `dirname: 'source-folder'` |
 | `standIns` | an array the plugin fills | a package's unmapped builtin fails the build |
-| `asyncContext` | `'auto'`: an app that asks for `async_hooks`, `domain` or `node:test` has its async functions rewritten, so a store follows an `await` ([`../async-context/`](../async-context/README.md)); `true` rewrites any app, `false` none | `'auto'` |
+| `asyncContext` | `'auto'` (the default when `modules` is `'bundled'`; `true` is the default when `'shared'`, since one bundle cannot see what another imports): an app that asks for `async_hooks`, `domain` or `node:test` has its async functions rewritten, so a store follows an `await` ([`../async-context/`](../async-context/README.md)); `true` rewrites any app, `false` none. The build prints a warning for each file and function it could not, and none is rewritten without `bundle: true` | `'auto'` |
 | `builds` | `'node'`, `'browser'` | `'node'` under `role: 'main'` and `'process'`, `'browser'` otherwise |
 | `forks`, `children` | a list of files or `false`; an array the plugin fills | every `fork` the build can read is bundled |
 

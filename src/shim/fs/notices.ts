@@ -14,19 +14,29 @@
 import { CREATE_IN_PLACE } from './flags.js'
 import { PICKED_ROOT } from '../../shim-electron/picked-paths.js'
 import { queueFromEventLoop } from '../uncaught.js'
+import { NOTICES } from '../worker/sync-channel.js'
 import { forgetKinds, rememberKind } from './kind-cache.js'
 import { forgetRoot, markRoot } from './root-index.js'
 import { SHIM_FOLDERS } from './shim-folders.js'
+import type { FileRecord } from './link-store.js'
 
 export type WatchKind = 'rename' | 'change'
 export type NoticeListener = (path: string, kind: WatchKind) => void
+
+/**
+ * A change to the store (link-store.ts) as another realm hears of it: that links changed, with the state they are now in
+ * (link-lock.ts), when the change began and the paths of the hard links' names it made, or one record.
+ */
+export type StoreChange =
+  | { readonly kind: 'links', readonly gen: string, readonly seq: number, readonly hard: boolean, readonly at: number, readonly names: readonly string[] }
+  | { readonly kind: 'record', readonly path: string, readonly record: FileRecord | null }
 
 type Message =
   | { readonly t: 'fs', readonly path: string, readonly kind: WatchKind }
   | { readonly t: 'hello' }
   | { readonly t: 'watching', readonly from: string, readonly count: number }
+  | { readonly t: 'store', readonly change: StoreChange }
 
-const CHANNEL_NAME = 'orivon.fs.watch'
 const contextId = Math.random().toString(36).slice(2)
 /** How often a context holding watchers repeats its count. */
 const HEARTBEAT_MS = 10_000
@@ -36,6 +46,7 @@ const LAPSE_MS = 3 * HEARTBEAT_MS
 const SETTLE_MS = HEARTBEAT_MS + 1_000
 
 const local = new Set<NoticeListener>()
+const storeListeners = new Set<(change: StoreChange) => void>()
 const remote = new Map<string, { readonly count: number, readonly at: number }>()
 let channel: BroadcastChannel | undefined
 let attempted = false
@@ -78,12 +89,13 @@ function open (): BroadcastChannel | undefined {
   if (attempted) return channel
   attempted = true
   if (typeof BroadcastChannel === 'undefined') return undefined
-  const opened = new BroadcastChannel(CHANNEL_NAME)
+  const opened = new BroadcastChannel(NOTICES)
   // Node's channel keeps its process alive; a page's has no such method.
   ;(opened as { unref?: () => void }).unref?.()
   opened.onmessage = (event: MessageEvent<Message>) => {
     const message = event.data
     if (message.t === 'fs') dispatch(message.path, message.kind)
+    else if (message.t === 'store') { for (const listener of storeListeners) listener(message.change) }
     else if (message.t === 'hello') { if (local.size > 0) tellCount() }
     else if (message.count === 0) remote.delete(message.from)
     else remote.set(message.from, { count: message.count, at: Date.now() })
@@ -105,6 +117,20 @@ export function subscribe (listener: NoticeListener): () => void {
   }
 }
 
+/** Opens the channel, so that what another realm changes in the store from now on is heard. */
+export function listenStore (): void {
+  open()
+}
+
+export function onStore (listener: (change: StoreChange) => void): void {
+  storeListeners.add(listener)
+}
+
+/** Tells every other realm of a change to the store, whether or not one watches. */
+export function announceStore (change: StoreChange): void {
+  open()?.postMessage({ t: 'store', change } satisfies Message)
+}
+
 /** True when some context is known to be watching, so a creating write is worth an existence check. */
 export function watchersExist (): boolean {
   if (!attempted) open()
@@ -113,7 +139,7 @@ export function watchersExist (): boolean {
 
 /** `gone` says the change took `path` away (a removal, the source of a rename); the root's index follows either way. */
 export function announce (path: string, kind: WatchKind, gone = false): void {
-  if (path.startsWith(`${PICKED_ROOT}/`)) return // fs.watch refuses a picked path, so nobody can be told of a change to one
+  if (path.startsWith(`${PICKED_ROOT}/`)) return // a watcher of a picked path looks for itself (watch-picked.ts)
   const normalized = normalizeNoticePath(path)
   if (SHIM_FOLDERS.has(normalized.split('/')[0] ?? '')) return // the shim's own files are nobody's to watch
   if (gone) {

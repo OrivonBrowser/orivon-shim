@@ -176,10 +176,10 @@ describe('http/https.ts', () => {
     expect(connectCalls).toHaveLength(0)
   })
 
-  it('createServer builds an https server over orivon.net.listenSecure instead of refusing', async () => {
+  it('createServer builds an https server instead of refusing', async () => {
     installFakeOrivon()
     const https = await import('../https.js')
-    const server = https.createServer({ cert: 'CERT', key: 'KEY' })
+    const server = https.createServer()
     expect(server).toBeInstanceOf(https.Server)
     expect(https.default.createServer).toBe(https.createServer)
     expect(https.default.Server).toBe(https.Server)

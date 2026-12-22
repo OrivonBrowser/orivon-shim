@@ -24,6 +24,7 @@ import { moveMessagePortToContext } from './vm-port.js'
 import { lockManager } from './worker-locks.js'
 // The page's `BroadcastChannel`, which this module's extends, gets Node's `ref` and `unref`.
 import '../node-globals/ports.js'
+import { framedBroadcastChannel } from '../worker/framed-broadcast-channel.js'
 
 const registered = (globalThis as unknown as Record<symbol, WorkerThreadsGlobals | undefined>)[WORKER_THREADS_SYMBOL]
 // The copy the runtime imports for a run-time `require`, ahead of the thread's own module, leaves the thread's ports to
@@ -95,7 +96,7 @@ const platformHold = (channel: object, name: 'ref' | 'unref'): void => {
  */
 export const BroadcastChannel = (PlatformBroadcastChannel === undefined
   ? undefined
-  : class BroadcastChannel extends PlatformBroadcastChannel {
+  : class BroadcastChannel extends framedBroadcastChannel(PlatformBroadcastChannel) {
     /** The count this channel holds a reference on, while it does. */
     #held: Liveness | undefined
     #closed = false

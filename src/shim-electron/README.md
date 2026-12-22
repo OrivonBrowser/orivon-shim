@@ -10,12 +10,16 @@ module; the boot a built Electron app's pages start with (`boot.ts`); and the id
 builds can be imported and passed around, and refuses as `'unimplemented'` when it is used (`runtime.ts`). Beside
 them it has `getOrivon` ([`get-orivon.ts`](get-orivon.ts)), the page's `window.orivon`, and `ElectronShimError`.
 
+`extensions/` is `session.extensions`: the Chrome extensions of the app's own files, whose content scripts run in the app's pages,
+whose background runs in a hidden frame and whose pages are written into a frame. The app's extensions only: the browser's own are
+the person's.
+
 It is the second of the matrix's adapter families, a sibling of [`src/shim/`](../shim/README.md)
 (the Node stdlib family), not part of it. `src/shim/` imports a few files of this folder directly, and the reverse
 must not happen:
 
 - `unimplemented.ts` (`refusingProxy`, A135, A160), and `picked-paths.ts`, the table of stand-in paths `dialog` fills
-  and `src/shim/fs/` reads.
+  and `src/shim/fs/` reads. `picked-sync.ts`, what `src/shim/fs/sync-target.ts` serves a synchronous call on a picked path from.
 - `bundler/shared-runtime.ts`, the one script a built Electron app's pages share, imports `runtime.ts`, `factories.ts`
   and `seams.ts` to compose the runtime and hand it the Node built-ins, and gives `utility-process.ts` the launch that
   starts a utility process. Its first module, `bundler/frame-globals.ts`, reads `hidden-frame.ts` (`tabOf`) and
@@ -23,8 +27,8 @@ must not happen:
 - `child-process/utility.ts` and `utility-runtime.ts`, that launch and the half of a utility process that runs in its
   Worker, import `utility-process.ts`, `ipc.ts` (`MessagePortMain`), `emitter.ts` and `unimplemented.ts`.
 
-**What it depends on.** [`src/contracts/`](../contracts/) (types only) and the `window.orivon`
-global the preload installs before app code runs.
+**What it depends on.** [`src/contracts/`](../contracts/) (types only), the `window.orivon`
+global the preload installs before app code runs, and the packages `fast-png`, `jpeg-js` and `buffer`.
 
 **What it must never import.** `electron`: this package *is* its replacement, and must never load
 a native Electron binding (`npm run check:natives`). Orivon's `src/broker/`: it runs entirely in the sandbox. `src/shim/`
@@ -91,9 +95,12 @@ answers, and the rule by which a path names a listed file. The launch and the Wo
 `src/shim/child-process/`, because they run the Node layer, which this folder cannot import; the runtime script
 (`src/shim/bundler/shared-runtime.ts`) registers the launch as it composes the runtime (`registerUtilityLaunch`).
 
-**A window after the first runs hidden, with a runtime of its own.** The tab is the first window. A later one loads a
-page the build lists hidden, and `hidden-frame.ts` adds that page to the tab's document as an `<iframe>` that is laid
-out and never painted. As in Electron, where each window is a renderer with a Node environment of its own, the boot in
+**A window after the first is painted inside the tab, with a runtime of its own.** The tab is the first window. A later
+one loads any page the build lists, the first window's among them, and `hidden-frame.ts` adds that page to the tab's
+document as an `<iframe>` that is laid out and, until the window is shown, never painted. The boot in the frame finds the
+runtime of the tab through `parent` before it starts anything, so main never runs twice: two windows of one page are two
+copies of the page over one main. A page of the app that `window.open` or a `_blank` link asks for is such a window too
+(`window-open.ts`), where a browser's own tab would start main again. As in Electron, where each window is a renderer with a Node environment of its own, the boot in
 the frame's page loads the runtime script there: its first module (`src/shim/bundler/frame-globals.ts`) gives the frame
 Node's globals of its own (`process`, whose `env` begins as a copy of the tab's, `Buffer`, the timer functions
 (`setTimeout`, `setInterval`, `setImmediate` and their clear functions), and `global`, the frame's window) and the tab's `orivon`, and the runtime it composes there answers
@@ -113,15 +120,76 @@ original does (the browser takes a call's `signal` by its own realm's class, so 
 function or another object is a stand-in of the receiver's realm whose calls reach the original, each argument and
 answer crossing in turn.
 
+**What is painted (`base-window.ts`, `window-stack.ts`, `window-frame.ts`).** A later window is painted while it is
+shown, inside the tab and never as a tab of the browser's: a tab cannot be sized, placed, hidden or stacked, and
+`window.open` needs a click. Its chrome is a box of its own under the page's frame, since moving an `iframe` reloads it:
+the frame stays where it was made, `frame-box.ts` places it, and stacking is `z-index` alone, a band for each window
+(chrome, page, then its views), above the first window's views. `window-stack.ts` holds the geometry, the order, the
+focus, `parent` and `modal`, and what a pointer does; a window with `show: false` that is never shown is painted
+nowhere and takes no pointer. A window whose first address is refused is not painted either: it has no page to show.
+Bounds are the window's without its title bar, which stands above them.
+
+**What the shim draws over a painted window lies where it stands (`WindowPlaces` of `browser-window.ts`).** One menu bar is up
+at a time, that of the window with the focus, in the tab's page layer at the top of that window's page (`menu-host.ts`), so its
+menus may be larger than the window; `popup` counts its point from the window it is given. A message box given a painted window is
+a modal of that window's own document, which holds that page and no other. The first window loses the focus to a painted one
+(`tabFocusMoved`).
+
+**The first window's page is the tab's, or a frame over it (`tab-page.ts`, `shown-page.ts`, `window-load.ts`).** With one
+page, main and the page share the tab's document. Where the build lists more than one page that is not hidden, sets
+`pageFrames`, or the first load asks for another page, main keeps the tab's realm with no page and each page of the
+window runs in a full-tab frame of the site, joined through `adopt`, with a runtime of its own as a later window's has.
+A load or a navigation of the page's own replaces the frame's document: what the gone page listened with on
+`ipcRenderer` is dropped, and `webContents` fires the load events again. `tab-mirror.ts` carries the frame's title,
+icon, hash and focus to the tab, `frame-box.ts` lays the element out and zooms it, and another site's page is a
+`<webview>` under `web.embed`, with no preload and no Node (`shown-page.ts`). What only a browser shows (navigation of
+the element, layout, focus, history) is not in the unit tests.
+
+**Which address goes which way (`answer-source.ts`).** A document has the Web3site's origin, and with it the app, its
+`orivon`, its storage and the preload's bridge, only where its bytes are the app's own and the app serves them under a
+scheme of its own. One whose bytes came from another site, one a handler of `http` or `https` makes, and one of a `data:`
+address never has. The shim's client marks each answer it gets from another site and the stream of its body, so a handler
+that gives one back is known; one that reads the text and answers a text of its own has made the app's document, as in Electron.
+
+| Address | In a window | In an `<iframe>` of a page |
+|---|---|---|
+| a page the build lists, or another file of the site | the app's document | the browser's own frame |
+| a scheme of the app, the handler's own answer | the app's document, with the preload (`served-page.ts`) | a `blob:` of the app's origin |
+| a scheme of the app, answered with another site's bytes or a redirect to it | that site's page in a `<webview>`, under the `web.embed` grant | a sandboxed frame |
+| `http` or `https` with no handler, a `webRequest` listener or none | that site's page in a `<webview>`, under the grant | the browser's own frame; a listener may cancel or redirect it and hears no more |
+| `http` or `https` with a handler that makes the page | an isolated frame | a sandboxed frame |
+| `http` or `https` with a handler that gives back the site's answer | that site's page in a `<webview>`, under the grant | the browser's own frame |
+| `data:` | an isolated frame | the browser's own frame, whose origin is `null` |
+| `about:blank` | an empty document of the app's | the browser's own frame |
+| one the page gives `window.open` | the app's `setWindowOpenHandler`, else a tab of the browser | |
+
+The browser gives the tab of an installed app its `<webview>` at the first `readystatechange` that does not read `loading`,
+so the hold of the tab's page tells that event again when it ends (`page-hold.ts`), and the window waits for it. In a tab
+with no `<webview>`, the load is refused by name.
+
+A sandboxed frame is the page's own `<iframe>` with a `sandbox` that never holds `allow-same-origin`, whatever the page
+writes there (`scheme-elements.ts`). A `blob:` or `data:` document in an `<iframe>` has the policy of the site, so none of
+its inline scripts run. An isolated frame (`isolated-page.ts`) is such a frame that the window's `webContents`
+drives: the first script of its document is the runtime script, whose first module (`isolated-start.ts`) starts an agent
+and evaluates nothing else. The agent runs the page's scripts and main's `executeJavaScript`, and tells the tab the title,
+the loads, the windows and links the page asks for, and its requests, all over one `MessagePort`. The tab takes that port
+only with the key it wrote into the document, so a page the frame goes to by itself gets none. In a window whose
+`webPreferences` give the page Node (`nodeIntegration: true`, `contextIsolation: false`, no sandbox), a `data:` page's
+`require('electron')` answers `ipcRenderer` alone over the same port (`isolated-ipc.ts`): the window's end of the bus hands
+the page what main sends (`IpcSide.relay`) and hears what it sends as that window's own. Any other window's page has no
+`require`, and the tab does not hear such a message from it. A site served from
+`127.0.0.1` shows the page without its agent: Chromium keeps a frame of no origin from that address. An `<embed>` cannot be
+sandboxed, so another site's document in one fails; a picture, a video or a PDF is given as it is.
+
 **A view's page runs in a frame of the tab too (`web-contents-view.ts`, `view-frame.ts`).** `View` and
 `WebContentsView` are the window model's: a view's `webContents` is a `webContents` as a window's is, numbered after
 the windows' and in the session its `webPreferences` name, and a window's `contentView` is a `WebContentsView` over the
 window's own `webContents`. A view's first load opens its frame. A page the build lists loads there with its boot and
 joins through `adopt`, as a later window's does, with a runtime of its own; `about:blank` is the frame's empty document;
-a `data:` address of HTML is written into that empty document, with `baseURLForDataURL` as its `<base>`, so main
-scripts it as Electron's main scripts any view. Any other address is refused by name: the site's policy frames only
-its own pages, and the tab could not script a page of another site if it did. A page with no boot has no Node, as a
-sandboxed view has none; before it is written the window model hands it to `openToOtherOrigins` with the origin the page
+a `data:` address of HTML is a frame with an origin of its own (below), with `baseURLForDataURL` as its `<base>`, which main
+scripts as Electron's main scripts any view. A page of another site is a `<webview>` under `web.embed`
+(`shown-page.ts`), and any other address is refused by name. A page with no boot has no Node, as a
+sandboxed view has none; before any of it runs the window model hands it to `openToOtherOrigins` with the origin the page
 has in Electron (`null`, or the origin of `baseURLForDataURL`), so its `fetch` and `XMLHttpRequest` reach other
 origins through the shim's client in the view's session, with its cookies and hooks, and read another origin's answer
 only where CORS allows that origin, unless the view was made with `webSecurity: false`. A view added, through its
@@ -130,6 +198,29 @@ bounds and takes the pointer; any other view is laid out at its bounds and never
 takes a view's frame away and destroys its `webContents`. Of the DevTools protocol, which is the browser's, a view's
 `webContents.debugger` carries out `Emulation.setDeviceMetricsOverride` (the frame's size) and its clear, and refuses
 every other command by name (`web-contents-debugger.ts`).
+
+**Saving, copying, printing, dragging and ending a page.** `savePage` is `save-page.ts` (`save-mhtml.ts` writes
+MHTML); it and the pictures of `copyImageAt` (`picture-at.ts`) read addresses through `page-read.ts`. `print` puts its
+options on the page as a print style for one job (`print-page.ts`). `startDrag` fills the drag the browser is making
+(`start-drag.ts`), so a message sent during a `dragstart` reaches main at once (`ipc.ts`). `clone`, the crash and
+device emulation are `contents-life.ts` and `device-emulation.ts`.
+
+**Quitting, a second tab, and the first window's events (`app-quit.ts`, `instance-lock.ts`, `quit-screen.ts`,
+`tab-window-events.ts`).** `app` and the window model drive these: the app core keeps the windows it is told of,
+`windowClosed` is called as one is destroyed, and the tab's events are read only while somebody listens. A tab cannot
+close itself, so the end of a quit reloads it with a word in `sessionStorage`, and the boot draws the screen instead of
+starting the app: nothing of the app runs behind it. The instance is the tab that holds a Web Lock of the origin, asked
+for by `load()` so that `requestSingleInstanceLock` can answer at once.
+
+What runs as a page goes is bounded by the browser: a reload or a navigation that unloads the page runs `beforeunload`
+and `pagehide`, and a synchronous write made there reaches the disk. A tab, window or browser the person closes runs
+only `visibilitychange`, from which a synchronous call never arrives and only `localStorage` is kept, so no quit event
+fires there.
+
+`close()` and `app.quit()` unload nothing, so the window's page is asked with a `BeforeUnloadEvent` of the shim's own
+(`unload-ask.ts`), which the shim's own `beforeunload` listeners pass over. A load asked while one is under way ends
+it (`window-load.ts`). A page of another site tells of its moves through its element (`shown-events.ts`). In main,
+`process.exit` goes to `app.exit` (`process-exit.ts`).
 
 **`support-rows.ts` holds, as rows, what a member of `electron` does here** where that is not simply the real thing,
 one file for each export in `support-rows/<export>.ts`, joined in the order of `support.json` by `support-rows.ts`,
@@ -154,7 +245,10 @@ closed shadow root, so the app's styles and queries do not reach it, and put in 
 `z-index` of a view or of the app stands over. Styles are constructed stylesheets (`adoptedStyleSheets`), since a
 page's policy drops a `<style>` element. A modal makes the page behind it inert, so anything opened over one goes inside
 it. Its key and pointer events stop at its own element; a capture listener of the app's on `window` or `document` still
-sees them, the event passing there first.
+sees them, the event passing there first. What opened something with a key or a click goes on to what it drew, so Enter, Space,
+Escape and a click count only when the press began there: not a repeat, not the second click of a double click. While a modal is
+open the root element's own style holds it shown, over any `display: none` or zero opacity of the page's, which shows the page
+behind the box too. A layer the page removes, or loses with its document, closes, and a modal is told.
 
 **One `ElectronShimError` with a closed `reason` union** (`errors.ts`), not a class per refusal:
 every refusal needs the same name, reason and message, and the package's exit criterion is that an
@@ -162,24 +256,52 @@ unsupported API throws an error naming why, never a bare `TypeError`. Keep the r
 calling an undecided API `'not-built'` tells a porter it is coming when nobody agreed it is, and
 calling it `'desktop-shell'` says it is impossible.
 
-**`safeStorage`: `isEncryptionAvailable()` answers `false` on purpose.** The async trio is backed
-by `orivon.secrets`
-([`ADR-0033`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0033-an-app-may-hold-an-origin-bound-secret-in-the-os-keyring.md));
-the sync trio cannot be (`safe-storage.ts` says why), and `false` is the signal Element Desktop's
-and AirGap Vault's documented non-keyring fallbacks check for.
+**`safeStorage` opens its key while the boot holds the page (`safe-storage.ts`).** Electron's calls are synchronous and
+`orivon.secrets`
+([`ADR-0033`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0033-an-app-may-hold-an-origin-bound-secret-in-the-os-keyring.md))
+is not, so the boot opens a data key, where the site holds `secrets`, before main runs, and the ciphers are then
+the realm's `crypto`. The sealed key is in `Local State` of the site's private folder, so it needs `fs` too. A file that
+cannot be read or opened is left as it is and `isEncryptionAvailable()` stays `false`: the fallbacks Element Desktop and
+AirGap Vault have for a machine with no keyring then apply.
 
 **Each partition is a session of its own (`session.ts`).** As in Electron, `session.fromPartition(name)` answers the
 same session for the same name, `defaultSession` for `''`, and otherwise a session with its own cookie store, its own
-`webRequest` hooks, its own user agent, its own `clearStorageData` and its own `fetch`. A `persist:` partition keeps its
-cookies with an expiry in `<sessionData>/Partitions/<name>/Network/Cookies.json` of the app's private files (the name in
-lower case and escaped, as Electron names the folder, `/` included), and any other partition keeps none past the run. A
-window opened with `webPreferences.session`, or else `webPreferences.partition`, is in that session: its
-`webContents.session` is that one, and its page's requests to another origin go with that session's cookies and pass its
-hooks. `fromPath` answers `defaultSession`. What a page keeps in the browser (`localStorage`, `indexedDB`, `caches`) is the
-site's one storage whatever its window's session. The connections the shim's client holds open for a session's requests
-are noted with it (`connections.ts`): `closeAllConnections` closes them, failing what is in flight as aborted, and
-resolves once they are closed; `clearData`, as `clearStorageData`, clears the session's cookies and leaves the
-browser's storage of the site. The rows that do nothing, reject or throw go on the sessions' shared
+`webRequest` hooks, its own user agent and its own permission handlers; a `persist:` one keeps its cookies with an
+expiry in `<sessionData>/Partitions/<name>/Network/Cookies.json` of the app's private files (the name in lower case,
+with what Chromium escapes written `%XX`), and `fromPath` answers a persistent session of a folder. A window opened
+with `webPreferences.session`, or else `webPreferences.partition`, is in that session: its `webContents.session` is
+that one, and its page's requests to another origin go with that session's cookies and pass its hooks.
+
+**`netLog`, `contentTracing` and `app.importCertificate` work from what the app itself does.** `net-log.ts` records
+through `net-observer.ts`, a global the shim's `http` client and `net` socket call while a log runs, and wraps the pages'
+`fetch`, `XMLHttpRequest` and `WebSocket` for that time. `content-tracing.ts` reads the pages' performance entries.
+`client-certificates.ts` keeps an imported PKCS#12 file (`pkcs12.ts` checks its password and lists its certificates) and
+the shim's `tls` asks it for one where a connection brings none. None of the three reaches the browser's own network log,
+tracing or certificate store.
+
+**What a page gets from its session (`session-pages.ts`).** Every page passes through it as it joins: the tab's, and a
+window's or a view's.
+
+- **Storage (`session-storage.ts`).** The origin has one `localStorage`, `sessionStorage`, `indexedDB` and `caches`.
+  A page in another session than the tab's sees them under a prefix on every name. The tab's session keeps the plain
+  names, which is where the data a site already has is, and the default session shares them where the tab is in
+  another one. A partition without `persist:` has the run's token in its prefix, so it starts empty, and what a closed
+  run left is removed when a run first opens one. Cookies the site sets itself, service workers and the origin private
+  file system are not split.
+  Once the origin holds a partition (this run's, or one an earlier run left), a page of the bare names is given views
+  of its storage that leave the partitions out of listings and `clear` (`hidePartitions`). Before then nothing of it is
+  replaced.
+- **`document.cookie` (`document-cookie.ts`)** reads and writes the session's store beside the browser's own, `httpOnly`
+  hidden; a page of another partition has the store alone.
+- **Downloads (`download-item.ts`, `downloads-out.ts`).** While the session has a `will-download` listener, a click on a
+  download link and `downloadURL` are read through the page or the session into a `DownloadItem`. A save path is written
+  with `fs`; `handToBrowser` gives the browser a file with no save path, or one in `getPath('downloads')`.
+- **Permission handlers (`permission-handlers.ts`)** are asked before the browser, and can only narrow what the person
+  granted.
+
+`clearStorageData` and `clearData` empty the session's cookie store and, of the storages named, what its pages keep.
+The connections the shim's client holds open for a session's requests are noted in it (`connections.ts`), and
+`session.closeAllConnections` closes them. The rows that do nothing, reject or throw go on the sessions' shared
 prototype (`inert.ts`), so a partition's session has them too.
 
 **`session.cookies` is a store of the session's own, and only the shim's requests send it (`cookie-jar.ts`,
@@ -196,8 +318,8 @@ and the site's network permission for the host. And the page of a window opened 
 request to the site's own origin is the page's `fetch` untouched, and images, frames, `document.cookie` and the `fetch`
 of a page that keeps web security neither send these cookies nor change the jar. The client sends the browser's own user
 agent, or the one the app gave `session.setUserAgent`, asks for `identity` encoding and decodes an answer that comes
-compressed anyway; it does not know the public suffix list. Electron's `net.request` is not built, so nothing else
-sends. Each request the client sends is shown to the session's `webRequest` hooks (below).
+compressed anyway; it does not know the public suffix list. `net.request` sends the session's cookies with `useSessionCookies`.
+Each request the client sends is shown to the session's `webRequest` hooks (below).
 
 **A window opened with `webPreferences.webSecurity: false` has a page without the same-origin policy
 (`other-origins.ts`, `other-origins-xhr.ts`).** In Electron such a page reads any site's answers and its requests carry the
@@ -210,19 +332,45 @@ is. A request to the page's own origin, any other address, a synchronous `XMLHtt
 no Node layer stay the browser's. The tab's realm is main's too, so main's `fetch` takes the same way once such a first
 window exists.
 
-**`session.webRequest` holds the app's hooks, and the shim's own client calls them (`web-request.ts`,
-`web-request-filter.ts`).** In Electron every request of a session passes the listeners an app set on
-`onBeforeRequest`, `onBeforeSendHeaders`, `onSendHeaders`, `onHeadersReceived`, `onResponseStarted`,
-`onBeforeRedirect`, `onCompleted` and `onErrorOccurred`, each held to its filter's `urls`, `excludeUrls` and `types`,
-and a listener may cancel a request, send it elsewhere, or rewrite its headers or the answer's. Here the requests that
-pass them are the ones `client-fetch.ts` sends in that session (`net.fetch` and `session.fetch` to another origin, the
-page of a window without web security), in Electron's order and with Electron's details: a cancelled one fails as one
-the browser blocked, a `Set-Cookie` is kept only once `onHeadersReceived` has had its say, and what the hooks leave is
-what is sent and read. The patterns are Chromium's match patterns. A request the browser sends itself (one to the site's
-own origin, a page's `fetch` under web security, an image, a script, a frame) is never shown to the page, so it passes
-no hook. The client speaks HTTP/1.1 and reads a page's headers back in
-lower case, so `requestHeaders` names are written as HTTP/1.1 writes them, `responseHeaders` names in lower case as
-Chromium shows an answer that came over HTTP/2, and what a hook gives back is read without regard to case.
+**`session.webRequest` holds the app's hooks (`web-request.ts`, `web-request-filter.ts`).** Listeners are held to their
+filter's `urls`, `excludeUrls` and `types`, and may cancel a request, send it elsewhere, or rewrite its headers or the
+answer's, in Electron's order and with Electron's details: a cancelled one fails as one the browser blocked, a
+`Set-Cookie` is kept only once `onHeadersReceived` has had its say, and what the hooks leave is what is sent and read. A
+request the shim's client sends passes them: `net.fetch`, `session.fetch`, `net.request`, the page of a window without
+web security, and, once a first listener is set, the other-origin requests of every page that a filter takes
+(`page-requests.ts`): `fetch` and `XMLHttpRequest` under the browser's CORS rule, judged after `onHeadersReceived`, and
+the elements that load an address. Of an element the browser's parser made, and of a frame of another site, only
+`onBeforeRequest` hears: the browser has asked for it, or loads it itself. A request to the site's own origin, a navigation, a stylesheet's `url()` and a
+WebSocket pass no hook. The client speaks HTTP/1.1, so `requestHeaders` names are written as HTTP/1.1 writes them,
+`responseHeaders` names in lower case as Chromium shows an HTTP/2 answer, and what a hook gives back is read without
+regard to case.
+
+**The schemes of an app are served in the page (`protocol.ts`, `protocol-callbacks.ts`, `scheme-fetch.ts`,
+`scheme-elements.ts`, `file-response.ts`).** A service worker sees only http(s), so nothing of the browser can ask an
+app's handler; the shim asks it instead, at the places a page asks for an address. `fetch` and `XMLHttpRequest` are
+wrapped, and an element whose `src`, `href`, `poster` or `srcset` names a served scheme has the attribute taken off in
+the same task it was written (a browser would fire `error` for an unknown scheme), is given a `blob:` of the answer, and
+still reads back what the page wrote. A `file:` answer of the app's own files keeps the site's address, which answers
+ranges, so a long video streams. Nothing is wrapped until a first scheme is served or a first listener set, so an app
+that uses neither pays nothing.
+
+A `Worker` at a scheme's address (`scheme-worker.ts`) is a worker of a small boot that holds what the page posts, is given
+the script the handler answers and runs it: from the site where the bytes are its file's, so its imports work, else by
+`eval`, where a relative import and `self.location` are not the app's. A page of the scheme asks the same for a path of its
+own that the site has no file at. A `SharedWorker` there is not served.
+
+**A window that loads an address of a scheme is `served-page.ts`.** A page the build lists is shown from the site, and the handler is not asked for it.
+Any other address is a frame that first loads an empty `blob:` document, which the tab then writes: it has the site's
+origin, the address's path and a navigation history, so `navigation`'s `navigate` catches its links and reloads (the
+initial `about:blank` has none). The handler's HTML is written with its scripts held, the frame boots the runtime as a
+listed page's frame does, and the page host runs each script: from the site where its bytes are the site's file at that
+path, else by `eval`, since the site's policy runs no inline or `blob:` script. `eval` takes no module, so a module the
+handler makes, and an inline one, is linked from its source by `esm-link.ts` with the rewrite of the shim's
+`node:module`, which the extensions' modules use too. A form the page posts is a load of its own:
+the `navigate` event has its fields, which reach the handler as a `POST` in the form's encoding.
+
+**`net.request` is `net-request.ts`,** Electron's `ClientRequest` and `IncomingMessage` over the realm's `Writable` and
+`Readable` and the shim's client, in the request's session. The body is read whole before it leaves.
 
 **`app-links.ts` backs the links half of `app` on `orivon.app`, and answers differently from Electron where the person
 decides.** `setAsDefaultProtocolClient(scheme)` returns at once, as Electron's does, but the answer is `true` only when the
@@ -234,8 +382,21 @@ change made in Settings shows at the next start; `removeAsDefaultProtocolClient`
 a link sent while there is none waits, held for the page, until the app adds one
 ([`ADR-0072`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0072-a-link-scheme-an-app-declares-opens-in-the-app-the-person-chooses.md)).
 
-**A `Menu` keeps its structure and is never shown; a `Tray` shows no icon (`menu.ts`, `tray.ts`).** An app reads its
-application menu back and sets `enabled` and `checked` on the items, so the structure is real, and nothing draws it.
+**Menus are drawn in the page (`menu.ts`, `menu-host.ts`); a `Tray` shows no icon (`tray.ts`).** `menu.ts` holds what a
+menu is and what a click on an item does, with no DOM, `menu-template.ts` the order a template is built in, and
+`menu-roles.ts` the labels, accelerators and actions of the roles, as recorded from Electron; `menu-host.ts` what shows
+one: the bar (`menu-bar.ts`), `popup`, the accelerators (`menu-keys.ts`, `accelerators.ts`, and `menu-editing.ts` for
+the keys a field keeps) and the menu members of a window and of `app`. `menu-draw.ts` draws in the page layer. A press
+with the pointer leaves the focus where it is, so an edit role acts on what the person had selected; a menu walked with
+the keys takes the focus to the item chosen, which a screen reader then says, and gives it back before anything runs. The
+roles call public members of `webContents`, the window and `app`, so each does what that member does.
+
+The bar is drawn only for a menu the app set: Electron draws its default menu for an app that sets none, which here
+would cover the page of an app that never asked for a menu. It is an overlay at the top of the tab and takes no room: a
+tab's viewport cannot be made smaller, and rewriting the page to leave a strip free changes what every coordinate and
+length in it means. So it shows for a moment as the menu is first set, and after that only when asked for. A key is read
+after every listener of the page's, and an event a script made is not read at all.
+
 What a member of `electron` does where no file builds it (nothing, a rejection, a throw) is one table,
 `support-rows.ts`: `inert.ts` gives each such member to its module, class or instance, makes the export whose own row
 says every function of it throws (`globalShortcut`), and `support.json` is written from the same rows.
@@ -277,22 +438,32 @@ picker captures video only: audio asked beside it is dropped, and a
 `getSources` stream carries none. Any other `chromeMediaSource` call (an id nothing holds, `'tab'`, desktop audio
 alone) rejects with `NotAllowedError`, because Electron would otherwise hand that legacy request the entire screen
 with no picker; every other `getUserMedia` call passes through. A stream the app does not take within 60 seconds is
-stopped. A cancelled picker resolves `[]`. An app that calls `getSources` to build its own picker or to refresh
-thumbnails reopens Orivon's picker each time, gets `[]` after a refusal until the page has a fresh gesture, and each
-source the person picks holds a live capture (the sharing indicator stays on) until the app takes it or 60 seconds pass. `thumbnail` is one frame at `thumbnailSize` (150 by 150 when omitted,
-scaled to fit, empty at 0 by 0) with `toDataURL`, `toPNG`, `toJPEG`, `isEmpty` and `getSize`; `display_id` is `''`,
+stopped. A cancelled picker resolves `[]`. Electron's `getSources` asks nobody and apps call it on an interval to
+refresh thumbnails, so one picker serves the calls made while it is open, a picked source is answered again with a
+fresh thumbnail until the app takes its stream (the 60 seconds starting over), and after a closed picker the answer is
+`[]` until the next click. The held capture is live: the sharing indicator stays on. `thumbnail` is one frame at
+`thumbnailSize` (150 by 150 when omitted, scaled to fit, empty at 0 by 0) as a `NativeImage`; `display_id` is `''`,
 `appIcon` is `null`, and `fetchWindowIcons` has nothing to fetch. The app needs `media.screen` declared, and
 `navigator.mediaDevices` (a secure context) to be present.
 
-**`clipboard.readText()` answers the text being pasted, and `''` otherwise.** Electron reads the system clipboard
-synchronously; a page can neither read it synchronously nor read it at all without a grant, so the shim answers from
-what it can honestly know: a capture-phase `paste` listener on the document, installed as the runtime is composed, keeps
-that event's `clipboardData` text until the next task. Capture phase, so an app listener that stops propagation cannot
-hide it. A task and not a microtask, because the browser runs microtasks between one listener's callback and the next,
-which would clear the text before the app's own listener read it. Outside a paste (a modal that prefills a field from
-the clipboard) the answer is `''`, which is the truth: the page has no way to know. The `type` argument is ignored, and
-`read`, `readHTML`, `readImage`, `has` and the rest refuse. `writeText` calls `navigator.clipboard.writeText` and returns
-at once; a refused copy is a console warning, never an exception, since Electron's call cannot fail.
+**`clipboard` has the shape of the Electron the app was built for (`clipboard.ts`).** Electron 44 made it the W3C
+shape (`read`, `write` and `has` over `ClipboardItem`s, every answer a promise); before it the calls are synchronous.
+The version is the boot's (or the identity script's) `identity.electron`, and both sets of names exist either way.
+A write reaches the system through the page's own copy (`execCommand('copy')` with a listener that fills the event),
+which carries text and HTML and is synchronous; an image or a `web <type>` entry goes through
+`navigator.clipboard.write` (`clipboard-system.ts`). A write the browser refuses for want of a click is made at the
+next click or key press, unless something is copied or the page loses the focus first, since the person may then have
+copied elsewhere. A read answers from a mirror (`clipboard-mirror.ts`): what the app wrote, what was copied or cut on
+its page and what was last pasted into it, taken at the capture phase so an app listener that stops propagation cannot
+hide it. A page cannot read the system clipboard: `execCommand('paste')` answers `false` whatever it is granted
+(`scripts/data/electron-facts.json`, `page-clipboard`). `clipboard.selection` is a mirror of its own that follows the
+page's selection; nothing in a page writes that clipboard.
+
+**An image is its pixels per scale factor (`native-image.ts`, `image-codecs.ts`).** Premultiplied BGRA, as Skia keeps
+them, so `toBitmap` and `createFromBitmap` are Electron's; PNG is `fast-png`'s and JPEG `jpeg-js`'s, both synchronous,
+as `nativeImage`'s calls are. What a running Electron answers to the odd arguments is recorded
+(`tests/facts/native-image.cjs`) and the same case is run over this folder's. `app.getFileIcon` draws a sheet with the
+extension on it (`file-icon.ts`).
 
 **`shell.openExternal` opens the address with `window.open(url, '_blank', 'noopener,noreferrer')`.** The browser is the
 system's handler: an `http(s)` address opens a tab (in front, as a click on a `target=_blank` link does), and an address
@@ -301,16 +472,22 @@ exactly as a clicked link does. `noopener` makes `window.open` return `null` whe
 declined, so the returned window says nothing and the promise resolves once the call returns; a string that is not an
 absolute URL rejects with `invalid-usage` before any window is asked for. Electron's `options` are ignored.
 
-**`shell.trashItem` deletes a file or folder of the site's own files, for good.** A site's files have no trash, so there
-is nothing to restore it from. It calls `fs.promises.rm(path, { recursive: true })` of the runtime's Node layer, read at
-each call (`factories.ts`'s `runtimeFs`, the way the session's cookie file is reached), so it deletes what `fs.rm`
-deletes under the site's root and takes the folder with what it holds. It always answers a promise. A path with nothing
-there, a path outside the site's files (`/home/...`, `/etc/...`, `..`), the site's own root, and a path a person picked
-(`/orivon/picked/...`: `fs` could delete it through the pick's handle, but it is the person's file) reject with Electron's
-own message, `Failed to move item to trash`, followed by `: ` and the reason, `fs`'s own where `fs` refused (`ENOENT: no
-such file or directory, lstat '...'`, `EACCES: permission denied ...`), and that error as `cause`. A page that has no
-runtime with an `fs` rejects the same way. An argument that is not a path rejects with `invalid-usage`. `openPath`,
-`showItemInFolder` and `beep` refuse as `desktop-shell`; every other member as `unimplemented`.
+**`shell.trashItem` moves to a trash of the site's own (`trash.ts`).** A tab reaches no trash of the person's, so the
+site's private folder holds one, laid out as a Linux desktop's, and entries older than 30 days are removed at the first
+deletion of a page. It goes through `fs.promises` of the runtime's Node layer, so it moves what `fs.rename` moves under
+the site's root. A path with nothing there, one outside the site's files, one a person picked (their file) and a folder
+that holds the trash reject with Electron's message and the reason after it.
+
+**`shell.openPath` hands a file to the browser (`open-path.ts`).** A type shown without running anything opens as a
+`blob:` tab; any other is a download, since a `blob:` of the app's own markup would run with the site's grants.
+`showItemInFolder` draws a notice that offers a copy.
+
+**`nativeTheme.themeSource` is carried to the page (`color-scheme.ts`).** A page cannot change what
+`prefers-color-scheme` matches, so the media rules it can read are rewritten while a scheme is chosen, `matchMedia` for
+the scheme answers it, and the root's `color-scheme` is set; `system` puts every original back.
+
+**`powerMonitor` reads sleep off the clocks (`power-monitor.ts`)** and counts idle time from input on the tab's page, so
+an app that locks an idle person out errs towards locking.
 
 **IPC is two-sided, as in Electron (`ipc.ts`).** A page's `send`, `invoke`, `sendSync` and `postMessage` reach its
 `webContents`, `webContents.ipc`, then `ipcMain` (through `ipcMain.emit` as it stands at delivery), never the page's own
@@ -361,17 +538,25 @@ carries none; a saved-to file keeps the browser's name. `showOpenDialogSync` ref
 chosen without a promise. `showCertificateTrustDialog` throws a `TypeError`, as Electron on Linux does. Any other member of `dialog` refuses
 as `unimplemented`.
 
-**Picks are held for synchronous calls (`picked-sync.ts`).** Before a dialog's promise resolves, the names and sizes of what was picked are
-listed (up to 20,000 entries of a folder) and the bytes of each file up to 64 MiB are read (up to 256 MiB of one folder). `readPickedSync`,
-`statPickedSync`, `readdirPickedSync` and `writePickedSync` answer from that at once, and what is past a limit throws `ENOSYS` naming the
-asynchronous call. A write changes memory at once and is carried out behind, in order, through the pick's handle; one that fails is written to the
-console and thrown by the next write of that file. The handle the table holds wraps the pick's own, so an asynchronous call waits for the writes
-in flight, and what it changes is seen by the synchronous ones. What another program changes after the pick is not seen by them. The `fs` of the
-Node shim does not call these four yet: its synchronous calls on a picked path still throw `ENOSYS`.
+**Picks are held for synchronous calls (`picked-sync.ts`).** No wire serves a synchronous call on a pick, so what such a call may ask
+for is read before the dialog's promise resolves: where the program names a synchronous file call (the flag the plugin's scan sets,
+`src/shim/bundler/sync-agent.ts`), the names and sizes of what was picked (up to 20,000 entries of a folder) and the bytes of each file
+up to 64 MiB; else a picked folder's own names and a picked file's size. `readPickedSync`, `statPickedSync`, `readdirPickedSync` and
+`writePickedSync` answer from that at once. What is there and not held throws `EAGAIN` and is read behind; past a size limit it is
+`ENOSYS` naming the asynchronous call; `ENOENT` is only ever said of what the pick says is not there. `picked-budget.ts` keeps at most
+256 MiB for all picks together, letting the file used longest ago go first (never one with a write waiting), and waits at most 20 s of
+one pick's reading for the site's call budget, after which nothing more is asked. A parent window that closes lets its picks' bytes go.
+A write changes memory at once and is carried out behind, in order, through the pick's handle; one that fails is written to the console
+and thrown by the next write of that file. The handle the table holds wraps the pick's own, so an asynchronous call waits for the writes
+in flight, and what it changes is seen by the synchronous ones. What another program changes after the pick is not seen by them. The
+`fs` of the Node shim answers its synchronous calls on a picked path from these and from the descriptor, `mkdir`, `rm` and `rename`
+forms beside them (`src/shim/fs/sync-target.ts`). A write that fails behind is also the process's uncaught exception, since the call
+that made it has returned.
 
 **Message boxes (`message-box.ts`).** `showMessageBox` is a modal of the page layer: the text is set as text, Enter presses the focused button
 (`defaultId` first), Escape and an aborted `signal` answer `cancelId`, which is chosen as Electron chooses it (`tests/facts/message-box.cjs`),
-and `&` marks an access key with `normalizeAccessKeys`. A box waits for the one before it of the same parent window. `showMessageBoxSync` has to
+and `&` marks an access key with `normalizeAccessKeys`. A box waits for the one before it of the same parent window, and one aborted
+while it waits answers at once. A box the page takes away is drawn once more; taken again, it answers `cancelId`. `showMessageBoxSync` has to
 stop the page, which only the browser's own boxes do: `alert` for one button, `confirm` for two, with "OK: label. Cancel: label." after the
 text, and `prompt` listing the buttons by number for three or more, asked again after any other answer. A browser may let the person stop a page's
 boxes, after which each answers its refusal at once, so Cancel is always the button a cancel answers. `showErrorBox` draws a box and returns at
@@ -384,3 +569,11 @@ wrote, so `writeFile`, `appendFile` and a finished write stream are on disk when
 write at an offset keeps the rest; `writeFile` empties the file first. A failed web call is turned into an error with the closed code the Node shim maps
 (`NotAllowedError` to `denied`, `NotFoundError` to `notFound`, `QuotaExceededError` to `limit`). The browser's picker creates the file empty as soon as the
 person chooses it, which Electron's does not.
+
+**What no other file builds is `unlisted.ts`'s (`webUtils`, `Notification`, `BrowserView`, the exports of macOS and
+Windows, and the members of a window, a `webContents`, `app` and a session that nothing else gives).** Each was measured in
+a running Electron (the `exports-*` and `notification` cases). A name Electron has on macOS or Windows alone reads
+`undefined`, as on Linux. `webUtils.getPathForFile` answers a picked path (`picked-paths.ts`) over the file's own bytes, so a
+dropped file is read and never written. A `Notification` is a card in the page layer: a site that holds grants is refused
+the browser's own. `findInPage` marks with the CSS highlight API, and `sendInputEvent` dispatches untrusted events and does
+by hand what the browser does on real input.

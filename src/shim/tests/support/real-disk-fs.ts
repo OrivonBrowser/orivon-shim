@@ -141,9 +141,9 @@ export interface RealDiskFs {
   cleanup: () => Promise<void>
 }
 
-/** One per test -- a fresh OS temp directory, deleted in `cleanup()`. */
-export async function createRealDiskFs (): Promise<RealDiskFs> {
-  const root = await mkdtemp(join(tmpdir(), 'orivon-shim-nedb-'))
+/** One per test -- a fresh OS temp directory, deleted in `cleanup()`. `at` is a directory another realm made this way. */
+export async function createRealDiskFs (at?: string): Promise<RealDiskFs> {
+  const root = at ?? await mkdtemp(join(tmpdir(), 'orivon-shim-nedb-'))
   const resolve = (path: string): string => join(root, path)
   const guard = <T>(run: () => T): T => { try { return run() } catch (error) { mapError(error) } }
 

@@ -28,7 +28,7 @@ function concat (chunks: Uint8Array[]): Uint8Array {
 }
 
 describe('createHttpModule -- request framing', () => {
-  it('sends a well-formed GET request line, Host and Connection: close', async () => {
+  it('sends a well-formed GET request line, Host and Connection: keep-alive', async () => {
     const fake = createFakeTcpSocket()
     const http = moduleOver(async () => fake.socket)
 
@@ -37,7 +37,7 @@ describe('createHttpModule -- request framing', () => {
     await vi.waitFor(() => expect(fake.written.length).toBeGreaterThan(0))
 
     const head = dec.decode(fake.written[0])
-    expect(head).toBe('GET /foo?x=1 HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n')
+    expect(head).toBe('GET /foo?x=1 HTTP/1.1\r\nHost: example.com\r\nConnection: keep-alive\r\n\r\n')
   })
 
   it('omits the port from Host when it matches the default, includes it otherwise', async () => {
@@ -48,7 +48,7 @@ describe('createHttpModule -- request framing', () => {
     expect(dec.decode(fake.written[0])).toContain('Host: example.com:8080')
   })
 
-  it('buffers multiple write() calls and sends one Content-Length body after end()', async () => {
+  it('sends write() calls made before end() as chunks, as Node does', async () => {
     const fake = createFakeTcpSocket()
     const http = moduleOver(async () => fake.socket)
     const req = http.request({ host: 'example.com', method: 'POST', path: '/announce' })
@@ -56,11 +56,12 @@ describe('createHttpModule -- request framing', () => {
     req.write('world')
     req.end()
 
-    await vi.waitFor(() => expect(fake.written.length).toBeGreaterThanOrEqual(2))
-    const head = dec.decode(fake.written[0])
-    expect(head).toContain('POST /announce HTTP/1.1')
-    expect(head).toContain('Content-Length: 11')
-    expect(dec.decode(fake.written[1])).toBe('hello world')
+    const sent = (): string => fake.written.map((chunk) => dec.decode(chunk)).join('')
+    await vi.waitFor(() => expect(sent()).toMatch(/0\r\n\r\n$/))
+    expect(sent()).toContain('POST /announce HTTP/1.1')
+    expect(sent()).toContain('Transfer-Encoding: chunked')
+    expect(sent()).not.toContain('Content-Length')
+    expect(sent()).toContain('6\r\nhello \r\n5\r\nworld\r\n0\r\n\r\n')
   })
 
   it('lets a caller override Connection and Host explicitly', async () => {
@@ -78,7 +79,7 @@ describe('createHttpModule -- request framing', () => {
     const fake = createFakeTcpSocket()
     const http = moduleOver(async () => fake.socket)
     const req = http.request({ host: 'example.com', path: '/' })
-    expect(() => req.setHeader('X-Evil', 'value\r\nX-Injected: yes')).toThrow(/invalid header value/)
+    expect(() => req.setHeader('X-Evil', 'value\r\nX-Injected: yes')).toThrow(expect.objectContaining({ code: 'ERR_INVALID_CHAR' }))
   })
 
   it('resolves a plain URL string into host, path and method', async () => {
@@ -97,7 +98,7 @@ describe('createHttpModule -- response handling', () => {
     const req = http.get({ host: 'example.com', path: '/' })
 
     await vi.waitFor(() => expect(fake.written.length).toBeGreaterThan(0))
-    fake.push(enc.encode('HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello'))
+    fake.push(enc.encode('HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello'))
     const res = await new Promise<IncomingMessage>((resolve) => req.once('response', resolve))
 
     expect(res.statusCode).toBe(200)

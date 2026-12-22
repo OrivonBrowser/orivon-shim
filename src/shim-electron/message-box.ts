@@ -122,82 +122,127 @@ function draw (window: DialogWindow, theme: LayerTheme, box: MessageBox): Promis
     return element
   }
   return new Promise((resolve) => {
-    const content = make('div', 'box')
-    content.setAttribute('role', 'alertdialog')
-    if (box.icon !== undefined) {
-      const image = make('img', 'icon')
-      image.alt = ''
-      image.src = box.icon
-      content.appendChild(image)
-    } else if (ICONS[box.type] !== undefined) {
-      content.appendChild(make('div', 'icon', ICONS[box.type]))
-    }
-    const body = make('div', 'body')
-    content.appendChild(body)
-    if (box.title !== '') body.appendChild(make('p', 'title', box.title))
-    body.appendChild(make('p', 'message', box.message))
-    if (box.detail !== '') body.appendChild(make('p', 'detail', box.detail))
-    const checkbox = make('input', 'check')
-    checkbox.type = 'checkbox'
-    checkbox.checked = box.checkboxChecked
-    if (box.checkboxLabel !== '') {
-      const label = make('label', 'checkbox')
-      label.append(checkbox, document.createTextNode(box.checkboxLabel))
-      body.appendChild(label)
-    }
-    const row = make('div', 'buttons')
-    body.appendChild(row)
-
     let done = false
+    let putBack = false
+    let checked = box.checkboxChecked
+    let close = (): void => {}
     const answer = (response: number): void => {
       if (done) return
       done = true
       box.signal?.removeEventListener('abort', cancel)
-      layer.close()
-      resolve({ response, checkboxChecked: box.checkboxLabel !== '' && checkbox.checked })
+      close()
+      resolve({ response, checkboxChecked: box.checkboxLabel !== '' && checked })
     }
     const cancel = (): void => { answer(box.cancelId) }
-    const elements = box.buttons.map((button, index) => {
-      const element = make('button', 'button', button.label)
-      element.type = 'button'
-      element.addEventListener('click', () => { answer(index) })
-      row.appendChild(element)
-      return element
-    })
-    ;(elements[box.defaultId] ?? elements[0])?.setAttribute('autofocus', '')
-    content.addEventListener('keydown', (event) => {
-      if (!event.altKey) return
-      const index = box.buttons.findIndex((button) => button.key === event.key.toLowerCase())
-      if (index === -1) return
-      event.preventDefault()
-      answer(index)
-    })
-    const layer = createPageLayer(window, theme).open(content, { modal: true, css: CSS, onDismiss: cancel })
-    layer.root.setAttribute('aria-label', box.title !== '' ? box.title : box.message)
+    // Drawn anew when the page took it: `document.open` takes the listeners of what it removes.
+    const restore = (): void => {
+      if (done) return
+      if (putBack) { cancel(); return }
+      putBack = true
+      try { mount() } catch { cancel() }
+    }
+    const mount = (): void => {
+      const content = make('div', 'box')
+      content.setAttribute('role', 'alertdialog')
+      if (box.icon !== undefined) {
+        const image = make('img', 'icon')
+        image.alt = ''
+        image.src = box.icon
+        content.appendChild(image)
+      } else if (ICONS[box.type] !== undefined) {
+        content.appendChild(make('div', 'icon', ICONS[box.type]))
+      }
+      const body = make('div', 'body')
+      content.appendChild(body)
+      if (box.title !== '') body.appendChild(make('p', 'title', box.title))
+      body.appendChild(make('p', 'message', box.message))
+      if (box.detail !== '') body.appendChild(make('p', 'detail', box.detail))
+      const checkbox = make('input', 'check')
+      checkbox.type = 'checkbox'
+      checkbox.checked = checked
+      checkbox.addEventListener('change', () => { checked = checkbox.checked })
+      if (box.checkboxLabel !== '') {
+        const label = make('label', 'checkbox')
+        label.append(checkbox, document.createTextNode(box.checkboxLabel))
+        body.appendChild(label)
+      }
+      const row = make('div', 'buttons')
+      body.appendChild(row)
+
+      const elements = box.buttons.map((button, index) => {
+        const element = make('button', 'button', button.label)
+        element.type = 'button'
+        element.addEventListener('click', () => {
+          checked = checkbox.checked
+          answer(index)
+        })
+        row.appendChild(element)
+        return element
+      })
+      ;(elements[box.defaultId] ?? elements[0])?.setAttribute('autofocus', '')
+      content.addEventListener('keydown', (event) => {
+        if (!event.altKey || event.repeat) return
+        const index = box.buttons.findIndex((button) => button.key === event.key.toLowerCase())
+        if (index === -1) return
+        event.preventDefault()
+        checked = checkbox.checked
+        answer(index)
+      })
+      const layer = createPageLayer(window, theme).open(content, { modal: true, css: CSS, onDismiss: cancel, onLost: restore })
+      layer.root.setAttribute('aria-label', box.title !== '' ? box.title : box.message)
+      close = layer.close
+    }
+    mount()
     box.signal?.addEventListener('abort', cancel)
   })
 }
 
 /**
  * Shows boxes one after another for each `parent`: one asked for while another of the same parent is up waits.
- * A box whose `signal` has aborted is never shown.
+ * A box whose `signal` has aborted is never shown. `window` answers where the boxes of a parent are drawn: over the
+ * page of a painted window, which alone is then held, or over the tab. One drawn in a page that goes is cancelled.
  */
-export function createMessageBoxes (window: () => DialogWindow | undefined, theme: LayerTheme): (parent: unknown, box: MessageBox) => Promise<MessageBoxReturnValue> {
+export function createMessageBoxes (window: (parent: unknown) => DialogWindow | undefined, theme: LayerTheme): (parent: unknown, box: MessageBox) => Promise<MessageBoxReturnValue> {
   const last = new Map<unknown, Promise<unknown>>()
   return async (parent, box) => {
     const cancelled: MessageBoxReturnValue = { response: box.cancelId, checkboxChecked: box.checkboxChecked }
     if (box.signal?.aborted === true) return cancelled
     const show = async (): Promise<MessageBoxReturnValue> => {
-      const realm = window()
+      const realm = window(parent)
       if (box.signal?.aborted === true || realm === undefined) return cancelled
-      return await draw(realm, theme, box)
+      const drawn = draw(realm, theme, box)
+      if (realm === window(null)) return await drawn
+      const page = realm as Partial<Pick<Window, 'addEventListener' | 'removeEventListener'>>
+      let gone = (): void => {}
+      const left = new Promise<MessageBoxReturnValue>((resolve) => { gone = () => { resolve(cancelled) } })
+      const owner = parent as { once?: (event: string, listener: () => void) => void, removeListener?: (event: string, listener: () => void) => void }
+      owner.once?.('closed', gone)
+      page.addEventListener?.('pagehide', gone)
+      try { return await Promise.race([drawn, left]) } finally {
+        owner.removeListener?.('closed', gone)
+        try { page.removeEventListener?.('pagehide', gone) } catch { /* its frame is gone */ }
+      }
     }
     const before = last.get(parent)
+    // A box that waits keeps its place in the line, so an abort answers its caller and nothing else moves.
+    let stop = (): void => {}
+    const aborted = before === undefined || box.signal === undefined
+      ? undefined
+      : new Promise<MessageBoxReturnValue>((resolve) => {
+        const answer = (): void => { resolve(cancelled) }
+        box.signal?.addEventListener('abort', answer)
+        stop = () => { box.signal?.removeEventListener('abort', answer) }
+      })
     const shown = before === undefined ? show() : before.then(show, show)
     last.set(parent, shown)
     const forget = (): void => { if (last.get(parent) === shown) last.delete(parent) }
     shown.then(forget, forget)
-    return await shown
+    if (aborted === undefined) return await shown
+    try {
+      return await Promise.race([shown, aborted])
+    } finally {
+      stop()
+    }
   }
 }
 

@@ -91,7 +91,8 @@ describe('orivonShimPlugin', () => {
       entryPoints: [join(dir, 'sub.js')], bundle: true, write: false, logLevel: 'silent',
       plugins: [orivonShimPlugin(), { name: 'mine', setup (b) { b.onLoad({ filter: /sub\.js$/ }, () => { seen.push('loaded'); return { contents: 'export default 2', loader: 'js' } }) } }]
     })
-    expect(seen).toEqual(['loaded'])
+    // Twice where the plugin first looks, in a build of the app alone, for what asks for async_hooks.
+    expect(seen).toEqual(['loaded', 'loaded'])
   })
 
   it('applies a shim dependency\'s browser field under platform node, so crypto works', async () => {

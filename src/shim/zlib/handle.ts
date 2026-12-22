@@ -26,6 +26,7 @@
 import { ownerSymbol, type ZlibBaseStream, type ZlibHandle } from '../polyfills/zlib-base.js'
 import type { Codec } from './codec.js'
 import { newCodec } from './codecs.js'
+import { handleFrame } from '../async-context/handle-frame.js'
 
 export const DEFLATE = 1
 export const INFLATE = 2
@@ -82,6 +83,7 @@ export class ZlibNativeHandle implements ZlibHandle {
   private pendingClose = false
   /** The input of the last write and where it got to, while it left no output space: the next write of the rest goes on from there. */
   private pending: { input: Uint8Array, inOff: number, inLen: number } | undefined
+  private readonly frame = handleFrame('ZLIB', this)
 
   constructor (private mode: number) {}
 
@@ -234,7 +236,7 @@ export class ZlibNativeHandle implements ZlibHandle {
   write (flush: number, input: Uint8Array | null, inOff: number, inLen: number, out: Uint8Array, outOff: number, outLen: number): void {
     this.inFlight = true
     const failure = this.guarded(flush, input, inOff, inLen, out, outOff, outLen)
-    later(() => {
+    later(() => { this.frame.call(() => {
       if (failure !== undefined) {
         this.emitError(failure)
         return
@@ -242,7 +244,7 @@ export class ZlibNativeHandle implements ZlibHandle {
       this.inFlight = false
       this.completion?.call(this)
       if (this.pendingClose) this.close()
-    })
+    }) })
   }
 
   writeSync (flush: number, input: Uint8Array | null, inOff: number, inLen: number, out: Uint8Array, outOff: number, outLen: number): void {
@@ -284,5 +286,6 @@ export class ZlibNativeHandle implements ZlibHandle {
     this.dictionary = undefined
     this.buffer = null
     this.mode = NONE
+    this.frame.end()
   }
 }

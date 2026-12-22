@@ -33,8 +33,10 @@ describe('the runtime against the excerpt', () => {
   it('has each export of Electron, of the kind the file declares, and no name besides Orivon\'s two and `@electron/remote`\'s four', () => {
     const { electron } = realPage()
     expect(Object.keys(electron).sort()).toEqual([...NAMES, ...BESIDES].sort())
+    // What Electron's main reads as `undefined`, as the support rows say.
+    const inert = ['parentPort', 'IpcMainServiceWorker']
     for (const { name, type } of DATA.exports) {
-      expect(typeof electron[name], name).toBe(type === 'module' ? 'object' : 'function')
+      expect(typeof electron[name], name).toBe(inert.includes(name) ? 'undefined' : type === 'module' ? 'object' : 'function')
     }
   })
 
@@ -77,13 +79,12 @@ describe('the Electron rows of support.json against the excerpt', () => {
   it('and `missing.electron` holds every export the rows leave out, and no other', () => {
     const rows = named()
     const left = NAMES.filter((name) => !rows.has(name))
-    expect(left.length).toBeGreaterThan(0)
-    expect([...SUPPORT.missing.electron].sort()).toEqual(left.sort())
+    expect([...SUPPORT.missing.electron as readonly string[]].sort()).toEqual(left.sort())
   })
 
   it('together name each of the exports once or leave it out: the table holds every export of Electron', () => {
     const rows = named()
-    const missing = new Set(SUPPORT.missing.electron)
+    const missing = new Set<string>(SUPPORT.missing.electron as readonly string[])
     expect(NAMES.filter((name) => !rows.has(name) && !missing.has(name))).toEqual([])
     expect(NAMES.filter((name) => rows.has(name) && missing.has(name))).toEqual([])
     expect(NAMES.filter((name) => rows.has(name)).length + missing.size).toBe(NAMES.length)

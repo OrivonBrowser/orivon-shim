@@ -8,7 +8,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import esbuild, { type Plugin } from 'esbuild'
 import { expect, it } from 'vitest'
-import { shimEsbuildPlugin } from '../../tests/support/shim-esbuild-plugin.js'
+import { orivonShimPlugin } from '../../bundler/esbuild-plugin.js'
 
 // test:changed reads src/shim/ src/contracts/
 
@@ -56,7 +56,7 @@ async function bundle (): Promise<{ source: string, packages: string[], inputs: 
     legalComments: 'eof',
     write: false,
     absWorkingDir: REPO_ROOT,
-    plugins: [selfLaunch(), shimEsbuildPlugin()],
+    plugins: [selfLaunch(), orivonShimPlugin({ asyncContext: true })],
     logLevel: 'silent',
     metafile: true
   })

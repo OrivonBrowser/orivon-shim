@@ -4,15 +4,10 @@
 
 export const REFUSED_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   '@electron/remote/main': ['isInitialized'],
-  clipboard: ['availableFormats', 'clear', 'has', 'read', 'readBuffer', 'readHTML', 'readImage', 'readRTF', 'selection', 'write', 'writeBuffer', 'writeHTML', 'writeImage', 'writeRTF'],
   nativeImage: ['createMenuSymbol'],
-  net: ['WebSocket', 'request', 'resolveHost'],
-  powerMonitor: ['onBatteryPower'],
-  protocol: ['getSource', 'interceptBufferProtocol', 'interceptFileProtocol', 'interceptHttpProtocol', 'interceptStreamProtocol', 'interceptStringProtocol', 'isProtocolIntercepted', 'isProtocolRegistered', 'registerBufferProtocol', 'registerFileProtocol', 'registerHttpProtocol', 'registerSource', 'registerStreamProtocol', 'registerStringProtocol', 'uninterceptProtocol', 'unregisterProtocol'],
-  safeStorage: ['getSelectedStorageBackend', 'setUsePlainTextEncryption'],
-  screen: ['dipToScreenPoint', 'dipToScreenRect', 'screenToDipPoint', 'screenToDipRect'],
-  'session.instance': ['addWordToSpellCheckerDictionary', 'allowNTLMCredentialsForDomains', 'availableSpellCheckerLanguages', 'clearAuthCache', 'clearCache', 'clearCodeCaches', 'clearHostResolverCache', 'clearSharedDictionaryCache', 'clearSharedDictionaryCacheForIsolationKey', 'createInterruptedDownload', 'disableNetworkEmulation', 'downloadURL', 'enableNetworkEmulation', 'extensions', 'flushStorageData', 'forceReloadProxyConfig', 'getAllExtensions', 'getBlobData', 'getCacheSize', 'getExtension', 'getPreloadScripts', 'getPreloads', 'getSharedDictionaryInfo', 'getSharedDictionaryUsageInfo', 'getSpellCheckerLanguages', 'getStoragePath', 'isSpellCheckerEnabled', 'listWordsInSpellCheckerDictionary', 'loadExtension', 'netLog', 'preconnect', 'registerPreloadScript', 'removeExtension', 'removeWordFromSpellCheckerDictionary', 'resolveHost', 'resolveProxy', 'serviceWorkers', 'setBluetoothPairingHandler', 'setCertificateVerifyProc', 'setCodeCachePath', 'setDevicePermissionHandler', 'setDisplayMediaRequestHandler', 'setDownloadPath', 'setPermissionCheckHandler', 'setPermissionRequestHandler', 'setPreloads', 'setProxy', 'setSSLConfig', 'setSpellCheckerDictionaryDownloadURL', 'setSpellCheckerEnabled', 'setSpellCheckerLanguages', 'setUSBProtectedClassesHandler', 'spellCheckerEnabled', 'storagePath', 'unregisterPreloadScript'],
-  shell: ['beep', 'openPath', 'readShortcutLink', 'showItemInFolder', 'writeShortcutLink'],
+  net: ['WebSocket'],
+  protocol: ['getSource', 'registerSource'],
+  'session.instance': ['addWordToSpellCheckerDictionary', 'allowNTLMCredentialsForDomains', 'availableSpellCheckerLanguages', 'createInterruptedDownload', 'disableNetworkEmulation', 'enableNetworkEmulation', 'flushStorageData', 'getPreloadScripts', 'getPreloads', 'getSpellCheckerLanguages', 'isSpellCheckerEnabled', 'preconnect', 'registerPreloadScript', 'removeWordFromSpellCheckerDictionary', 'serviceWorkers', 'setBluetoothPairingHandler', 'setCertificateVerifyProc', 'setCodeCachePath', 'setDevicePermissionHandler', 'setDisplayMediaRequestHandler', 'setPreloads', 'setSSLConfig', 'setSpellCheckerDictionaryDownloadURL', 'setSpellCheckerEnabled', 'setSpellCheckerLanguages', 'setUSBProtectedClassesHandler', 'spellCheckerEnabled', 'unregisterPreloadScript'],
   webContents: ['fromDevToolsTargetId', 'fromFrame'],
-  webFrame: ['clearCache', 'findFrameByName', 'findFrameByRoutingId', 'findFrameByToken', 'firstChild', 'frameToken', 'getFrameForSelector', 'getResourceUsage', 'getWordSuggestions', 'insertText', 'isWordMisspelled', 'nextSibling', 'opener', 'parent', 'routingId', 'setIsolatedWorldInfo', 'setSpellCheckProvider', 'setVisualZoomLevelLimits', 'top']
+  webFrame: ['findFrameByName', 'findFrameByRoutingId', 'findFrameByToken', 'firstChild', 'frameToken', 'getFrameForSelector', 'getWordSuggestions', 'insertText', 'isWordMisspelled', 'nextSibling', 'opener', 'parent', 'routingId', 'setIsolatedWorldInfo', 'setVisualZoomLevelLimits', 'top']
 }

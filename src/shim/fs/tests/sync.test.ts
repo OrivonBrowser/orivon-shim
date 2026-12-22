@@ -367,6 +367,7 @@ describe('every *Sync export creates os.tmpdir() on first use, like the async tw
     const parent = (p: string): string => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '.'
     installSyncTwin({
       stat: (p: string) => { calls.push(`stat ${p}`); if (!dirs.has(p)) throw orivonError('notFound', 'ENOENT'); return { size: 0, isFile: false, isDirectory: true, mtimeMs: 0 } },
+      writeFile: (p: string) => { calls.push(`writeFile ${p}`) },
       mkdir: (p: string, o?: { recursive?: boolean }) => { calls.push(`mkdir ${p}`); if (o?.recursive !== true && !dirs.has(parent(p))) throw orivonError('notFound', 'ENOENT'); dirs.add(p) },
       readdir: (p: string) => { calls.push(`readdir ${p}`); if (!dirs.has(p)) throw orivonError('notFound', 'ENOENT'); return [] },
       rename: (from: string, to: string) => { calls.push(`rename ${from} ${to}`); if (!dirs.has(parent(from))) throw orivonError('notFound', 'ENOENT'); dirs.add(to) },

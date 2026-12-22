@@ -15,7 +15,7 @@
 
 import { replacements } from '../async-context/replacements.js'
 import { carrier } from '../async-context/carrier.js'
-import { currentFrame, emitDestroy, emitInit, isTracked, newAsyncId, runInScope, takeThrown, watchHooks } from './async-hooks-registry.js'
+import { currentFrame, emitDestroy, emitInit, isTracked, newAsyncId, runInScope, takeThrown, untracked, watchHooks } from './async-hooks-registry.js'
 import { AsyncResource } from './async-resource.js'
 
 type Fn = (this: unknown, ...args: unknown[]) => unknown

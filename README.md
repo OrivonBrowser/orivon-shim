@@ -107,6 +107,21 @@ page that imports `node:fs` and `http`, requires `path`, and imports a CommonJS 
   needs nothing more. Vite 7 leaves a `require()` in a page's own ES module as it is: the page's file goes in
   `build.commonjsOptions.include`, with `transformMixedEsModules: true`.
 
+No engine carries `AsyncLocalStorage`'s store, or the ids of `async_hooks`, across an `await`: the code that awaits
+has to. The esbuild plugin rewrites it (its `asyncContext` option). A site that uses either with another bundler adds
+one line, and a site that adds none reads an empty store after an `await`:
+
+- **Vite 7 and 8**: `plugins: [orivonShim()]`, from `@orivon/shim/vite`. It rewrites the app and its packages in a
+  build, in the dev server, its pre-bundled dependencies included, and in Workers. A site that sets its own
+  `worker.plugins` lists it there too.
+- **webpack 5**: `module.rules: [{ test: /\.[cm]?[jt]sx?$/, enforce: 'post', use: '@orivon/shim/webpack' }]`.
+
+Each names, in a warning, a file it could not read and a function it left as it was written, since the calls would change
+what it does ([`src/shim/async-context/`](src/shim/async-context/README.md) lists those).
+[`scripts/tests/dist-bundlers-context.test.ts`](scripts/tests/dist-bundlers-context.test.ts) builds and serves one
+program with each and reads the stores Node reads. Code run at run time (`require`, `import()`, `vm`) is rewritten
+where the shim loads it; the page's own `eval` and `new Function` are not, and lose the store across an `await`.
+
 `@orivon/shim/electron` is the Electron module under the `browser` condition; under `node`, where a framework renders
 the page on a server, it is a stub whose members throw an `ElectronShimError` when called. `@electron/remote/main` maps
 to `@orivon/shim/electron/remote-main`, whose `initialize` and `enable` do nothing: main and the page share one realm. `node:sqlite` fetches
@@ -130,6 +145,10 @@ of Node's modules and points to the table of its topic: files, network, crypto a
 streams and events, running code (`child_process`, `worker_threads`, WebAssembly, native addons),
 globals and `process`. A member the shim does not build throws a named `OrivonShimError` when
 called, never when read, so feature detection keeps working.
+
+[`src/shim/wasi/support.json`](src/shim/wasi/support.json), served as `@orivon/shim/wasi/support.json`, is the same
+table for WebAssembly programs: the 140 functions a WASIX program can import, 46 of which are WASI preview 1's.
+`src/shim/wasi/tests/support.test.ts` holds it to the host and to the recorded list of functions.
 
 ## This repository and Orivon
 
@@ -203,6 +222,7 @@ test run) or its command, then review the diff; never edit it by hand:
 | `node scripts/build-support.ts` | the `electron.*` modules and `missing.electron` of `src/shim/support.json`, from `src/shim-electron/support-rows.ts` (`npm run check:support`) |
 | `node scripts/electron-exports.mjs <electron.d.ts>` | `scripts/data/electron-dts-excerpt.txt`, the lines of the `electron.d.ts` of the Electron the shim follows that the script reads, and from it `src/shim-electron/generated/electron-exports.json` and `exports.ts` (`npm run check:electron-exports`) |
 | `node scripts/root-certificates.mjs` | `src/shim/net/root-certificates.generated.ts`, the list `tls.rootCertificates` holds in the Node that runs it (`npm run check:root-certificates`, which compares only under the Node release the file names) |
+| `node scripts/wasix-functions.mjs <commit of WebAssembly/WASI> <commit of wasix-org/wasix-witx>` | `src/shim/wasi/wasix-functions.json`, every function a WASIX program can import, from the definitions at those commits (`--check` reads them again; needs the network) |
 
 Each folder under `src/` has a `README.md`: what is in it, what it may depend on, what it must
 never import.

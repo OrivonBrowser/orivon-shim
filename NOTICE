@@ -7,10 +7,10 @@ source gives it. Paths are relative to the package root. dist/ and
 src/shim/worker/runtime.generated.json are built from the files named here, so a
 section covers what they hold of those files as well.
 
-Sections 1 to 8 are Node.js's code, which this package's modules port, and the
+Sections 1 to 11 are Node.js's code, which this package's modules port, and the
 code of other projects that Node.js carries in the places those modules port.
-Sections 9 to 14 are libraries compiled to WebAssembly inside the package.
-Sections 15 and 16 are the projects Node.js adapts its argument converters from.
+Sections 12 to 17 are libraries compiled to WebAssembly inside the package.
+Section 18 is code of Electron that src/shim-electron ports.
 
 The packages this package depends on are not reproduced here: npm installs each
 of them beside this package, with its own licence. dist/ and
@@ -23,9 +23,9 @@ Covers:
   src/shim/fs/glob.ts
   src/shim/fs/utf8-stream.ts
   src/shim/globals.ts
-  src/shim/polyfills/crypto-hash-stream.ts
   src/shim/polyfills/deep-equal.ts
   src/shim/polyfills/util-parse-args.ts
+  src/shim/polyfills/crypto-hash-stream.ts
   src/shim/polyfills/webcrypto/
 
 Source: the Node.js section of the LICENSE of Node.js v24.11.1 (https://github.com/nodejs/node/blob/v24.11.1/LICENSE).
@@ -55,11 +55,18 @@ IN THE SOFTWARE.
 
 Covers:
   src/shim/globals.ts
+  src/shim/http/agent.ts
+  src/shim/http/client-socket.ts
+  src/shim/http/client.ts
+  src/shim/http/https-agent.ts
+  src/shim/http/proxy.ts
+  src/shim/http/proxy-tunnel.ts
   src/shim/http2/compat.js
   src/shim/http2/core.js
   src/shim/http2/util.js
   src/shim/polyfills/ (every file of it, and of its folders, that opens with this copyright line)
   src/shim/zlib/handle.ts
+  src/shim/repl/ (every file of it that opens with this copyright line)
 
 Source: the same LICENSE, the section for parts of Node.js that originate from https://github.com/joyent/node.
 
@@ -227,7 +234,107 @@ distribution of this file, with or without modification, are permitted
 provided the copyright notice and this notice are preserved.
 
 ------------------------------------------------------------------------------
-9. Zstandard 1.5.7
+9. V8's SourceMap.js, as Node.js carries it in module.SourceMap
+
+Covers:
+  src/shim/polyfills/module-source-map.ts
+
+Source: the header of lib/internal/source_map/source_map.js in Node.js v24.11.1, a modified version of https://cs.chromium.org/chromium/src/v8/tools/SourceMap.js.
+
+Copyright 2013 the V8 project authors. All rights reserved.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above
+      copyright notice, this list of conditions and the following
+      disclaimer in the documentation and/or other materials provided
+      with the distribution.
+    * Neither the name of Google Inc. nor the names of its
+      contributors may be used to endorse or promote products derived
+      from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+------------------------------------------------------------------------------
+10. The Blink developer tools' SourceMap.js, as V8's SourceMap.js carries it
+
+Covers:
+  src/shim/polyfills/module-source-map.ts
+
+Source: the same header, which V8's file copies from http://src.chromium.org/viewvc/blink/trunk/Source/devtools/front_end/SourceMap.js (revision 153407).
+
+Copyright (C) 2012 Google Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+    * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+    * Neither the name of Google Inc. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+------------------------------------------------------------------------------
+11. punycode.js, as Node.js carries it in lib/punycode.js
+
+Covers:
+  src/shim/polyfills/punycode.ts
+
+Source: the header of the file named above.
+
+punycode.js, Copyright Mathias Bynens <https://mathiasbynens.be/>
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+------------------------------------------------------------------------------
+12. Zstandard 1.5.7
 
 Covers:
   src/shim/zstd/ (the WebAssembly engine and the file that embeds it)
@@ -266,7 +373,7 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ------------------------------------------------------------------------------
-10. Brotli 1.1.0
+13. Brotli 1.1.0
 
 Covers:
   src/shim/brotli/ (the WebAssembly engine and the file that embeds it)
@@ -294,7 +401,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ------------------------------------------------------------------------------
-11. zlib 1.3.1 (Chromium's fork, as Node.js 24.11.1 carries it)
+14. zlib 1.3.1 (Chromium's fork, as Node.js 24.11.1 carries it)
 
 Covers:
   src/shim/zlib/ (the WebAssembly engine and the file that embeds it)
@@ -350,7 +457,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ------------------------------------------------------------------------------
-12. nghttp2 1.66.0
+15. nghttp2 1.66.0
 
 Covers:
   src/shim/http2/ (the WebAssembly engine and the file that embeds it)
@@ -382,7 +489,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
-13. llhttp 9.3.0
+16. llhttp 9.3.0
 
 Covers:
   src/shim/llhttp/ (the WebAssembly engine and the file that embeds it)
@@ -413,13 +520,13 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
 USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
-14. OpenSSL 3.5.4
+17. OpenSSL 3.5.4
 
 Covers:
-  src/shim/crypto-engine/ (the WebAssembly engine and the file that embeds it)
   src/shim/tls-engine/ (the WebAssembly engine and the file that embeds it)
+  src/shim/crypto-engine/ (the WebAssembly engine and the file that embeds it)
 
-Source: src/shim/crypto-engine/LICENSE.openssl and src/shim/tls-engine/LICENSE.openssl, the licence of the release the engines are built from.
+Source: src/shim/tls-engine/LICENSE.openssl, the licence of the release the engine is built from.
 
 Copyright (c) 1998-2025 The OpenSSL Project Authors
 
@@ -601,7 +708,37 @@ Copyright (c) 1998-2025 The OpenSSL Project Authors
    END OF TERMS AND CONDITIONS
 
 ------------------------------------------------------------------------------
-15. webidl-conversions, as Node.js adapts it in lib/internal/crypto/webidl.js
+18. Electron: menu template order
+
+Covers:
+  src/shim-electron/menu-template.ts
+
+Source: lib/browser/api/menu-utils.ts and menu.ts of Electron v44.9.3 (https://github.com/electron/electron).
+
+Copyright (c) Electron contributors
+Copyright (c) 2013-2020 GitHub Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+------------------------------------------------------------------------------
+19. webidl-conversions, as Node.js adapts it in lib/internal/crypto/webidl.js
 
 Covers:
   src/shim/polyfills/webcrypto/webidl.ts
@@ -633,7 +770,7 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
 ------------------------------------------------------------------------------
-16. Deno, as Node.js adapts it in lib/internal/crypto/webidl.js
+20. Deno, as Node.js adapts it in lib/internal/crypto/webidl.js
 
 Covers:
   src/shim/polyfills/webcrypto/webidl.ts
@@ -658,3 +795,29 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+------------------------------------------------------------------------------
+21. just-bash and the packages built into the shell's engine
+
+Covers:
+  src/shim/shell/engine.generated.mjs
+  src/shim/shell/LICENSES.engine.txt
+
+Source: src/shim/shell/LICENSES.engine.txt, the licence text of each package the engine is built from. just-bash is under the Apache License
+Version 2.0, whose full text that file holds.
+
+Copyright 2025 Vercel Inc.
+Copyright (c) 2009-2015, Kevin Decker <kpdecker@gmail.com>
+Copyright (c) 2007-present, Alexandru Mărășteanu <hello@alexei.ro>
+Copyright (c) 2017 Dom Christie
+Copyright (c) 2025 Ayuhito
+Copyright (c) 2023 Oleksii Vasyliev
+Copyright 2008 Fair Oaks Labs, Inc.
+Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)
+Copyright © 2026 Borewit
+Copyright (c) 2024, Borewit
+Copyright (c) Borewit
+Copyright © 2025 Borewit
+Copyright (c) 2014-2017 TJ Holowaychuk <tj@vision-media.ca>
+Copyright (c) 2018-2021 Josh Junon
+Copyright (c) 2020 Vercel, Inc.

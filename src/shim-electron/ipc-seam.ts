@@ -88,6 +88,13 @@ export interface IpcSide {
    * messages are scheduled in the order sent, ahead of anything sent later; nothing is queued from here on.
    */
   open (): void
+  /**
+   * What main sends reaches `to` in the place of `ipcRenderer`'s listeners, each message in its turn: the page is one that
+   * only messages reach (`isolated-page.ts`), and has an `ipcRenderer` of its own. `undefined` gives them back.
+   */
+  relay (to: ((channel: string, args: readonly unknown[], ports: readonly unknown[]) => void) | undefined): void
+  /** The page's document is gone: `ipcRenderer` loses its listeners, and what is sent waits for the next `open()`. */
+  reset (): void
 }
 
 /**

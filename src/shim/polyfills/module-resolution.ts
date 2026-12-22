@@ -304,8 +304,27 @@ export function findPath (env: ResolutionEnv, request: string, paths: readonly s
 
 /** Node's `Module._resolveFilename(request, parent, isMain, options)`: the filename a `require` of `request` from `parent` loads, or the builtin id as written. */
 export function resolveFilename (env: ResolutionEnv, request: string, parent?: ModuleLike | null, isMain?: boolean, options?: unknown): string {
-  const M = env.module
   if (env.isBuiltin(request)) return request
+  try {
+    return searchFilename(env, request, parent, isMain, options)
+  } catch (error) {
+    // A bare name is looked for in the app's own folder: where there is none to look in, nothing is there. A relative or absolute request names a file, so its refusal stands.
+    if (isRelative(request) || isAbsolute(request) || env.fs.noFolder?.(error) !== true) throw error
+    throw notFoundError(request, parent, error)
+  }
+}
+
+/** Node's `MODULE_NOT_FOUND` for `request`, with the chain of modules that asked for it; `cause` is what ended the search, when something did. */
+function notFoundError (request: string, parent: ModuleLike | null | undefined, cause?: unknown): Error {
+  const requireStack: string[] = []
+  for (let cursor: ModuleLike | null | undefined = parent; cursor; cursor = cursor.parent) requireStack.push(cursor.filename || cursor.id)
+  let message = `Cannot find module '${request}'`
+  if (requireStack.length > 0) message = `${message}\nRequire stack:\n- ${requireStack.join('\n- ')}`
+  return Object.assign(new Error(message, cause === undefined ? undefined : { cause }), { code: 'MODULE_NOT_FOUND', requireStack })
+}
+
+function searchFilename (env: ResolutionEnv, request: string, parent: ModuleLike | null | undefined, isMain: boolean | undefined, options: unknown): string {
+  const M = env.module
   const opts = options as ResolveOptions | undefined
   const conditions = opts?.conditions ?? CJS_CONDITIONS
   let paths: string[] | null
@@ -354,11 +373,7 @@ export function resolveFilename (env: ResolutionEnv, request: string, parent?: M
   }
   const filename = M._findPath(request, paths, isMain === true, conditions)
   if (filename) return filename
-  const requireStack: string[] = []
-  for (let cursor: ModuleLike | null | undefined = parent; cursor; cursor = cursor.parent) requireStack.push(cursor.filename || cursor.id)
-  let message = `Cannot find module '${request}'`
-  if (requireStack.length > 0) message = `${message}\nRequire stack:\n- ${requireStack.join('\n- ')}`
-  throw Object.assign(new Error(message), { code: 'MODULE_NOT_FOUND', requireStack })
+  throw notFoundError(request, parent)
 }
 
 function invalidOptionValue (name: string, value: unknown): Error {

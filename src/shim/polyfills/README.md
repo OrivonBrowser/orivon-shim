@@ -11,7 +11,7 @@ loads: `tty`, `readline`, `http2`, `diagnostics_channel`, `async_hooks`, `perf_h
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
 [`../unimplemented.ts`](../unimplemented.ts), [`../uncaught.ts`](../uncaught.ts) (the callbacks of `pbkdf2` and
-`randomInt`, and a hook that throws) and [`../virtual-root.ts`](../virtual-root.ts)
+`randomInt`, and a hook that throws), [`../virtual-root.ts`](../virtual-root.ts)
 (`os.ts`'s `homedir()`/`tmpdir()`) and [`../untransferable.ts`](../untransferable.ts) (the pool of `buffer-node.ts`, and the marks of `worker-threads.ts`); `module.ts` also on [`../addon/`](../addon/), which installs
 `process.dlopen` when it loads, and on [`../module-map.ts`](../module-map.ts) for
 `builtinModules`; `worker-threads.ts` also on [`../child-process/`](../child-process/)'s
@@ -249,6 +249,8 @@ class names itself in its body, because a bundler renames such a class (`_AsyncR
 for what `setTimeout`, `setInterval`, `setImmediate`, `process.nextTick` and `queueMicrotask` schedule (a `Timeout`, an
 `Immediate`, a `TickObject`, a `Microtask`). The same wrappers carry a store into those callbacks and answer
 `executionAsyncId`, `triggerAsyncId` and `executionAsyncResource` inside them.
+A socket, a server, a datagram socket, a lookup and an HTTP request are resources too, under Node's provider names
+([`../net/frames.ts`](../net/frames.ts), [`../net/README.md`](../net/README.md) section Which context a callback runs in).
 
 The wrappers are plain assignments on the global object and on `process`, made only while a hook holds a callback or
 an `AsyncLocalStorage` holds a store, never at import. The last disable puts each function back, and only where the
@@ -294,7 +296,8 @@ one channel per name held by a `WeakRef`, `bindStore`/`runStores` over `AsyncLoc
 **The run-time `require` resolves as Node 24 does, in the app's own folder**
 ([`cjs-loader.ts`](cjs-loader.ts), behind `createRequire` and a forked child's global
 `require`). A file is read with the shim's `readFileSync` (so it works on a page as well as in a Worker)
-and evaluated by `vm.compileFunction` with `(exports, require, module, __filename, __dirname)`.
+and evaluated as a function expression in `Module.wrapper`'s text, with `(exports, require, module, __filename, __dirname)`,
+the head on the file's first line so that a stack frame names the file's own line.
 That evaluation needs the served CSP's `'unsafe-eval'`, which a page's document and the child
 host's document both carry, and a Worker started from a `blob:` URL inherits; where a CSP refuses
 it the call fails with a named error, never silently. A bare name is answered from
@@ -422,6 +425,29 @@ unchanged on POSIX. [`path.ts`](path.ts) wraps `posix` as the module's default e
 pointing back at it. The tests hold each flavour to the calls Node's own `test-path-*.js` make
 (`tests/path-posix-cases.ts`, `tests/path-win32-cases.ts`) and, on Node 24.11.1 on Linux, to Node beside it over generated
 paths and over every kind of value that is no path.
+
+**`module`'s source maps and compile cache.** `SourceMap` ([`module-source-map.ts`](module-source-map.ts)) is Node
+24.11.1's class (`lib/internal/source_map/source_map.js`) with its primordials written as the methods they call: the
+parser, `findEntry`, `findOrigin`, index maps with `sections` and the base64 VLQ decoder are Node's own, so each answer
+and each error of a bad payload is Node's; the V8 and Blink notices of that file stay at its top.
+`setSourceMapsSupport` and `getSourceMapsSupport` ([`module-source-maps.ts`](module-source-maps.ts)) keep Node's one
+flag as a frozen object with no prototype, checked as Node checks it, in the registered slot
+`Symbol.for('orivon.process.sourceMaps')` that `process.sourceMapsEnabled` and `process.setSourceMapsEnabled` read and write
+too (`setSourceMapsEnabled(v)` is `setSourceMapsSupport(v, { nodeModules: v, generatedCode: v })`). `findSourceMap`
+([`module-find-source-map.ts`](module-find-source-map.ts)) sees only a file the shim's loader evaluated while the flag
+was on: the loader hands each file to `observeSourceMap`, which reads its last `//# sourceMappingURL=` (a data URL, or a
+file beside it in the app's own fs; a file under `node_modules` only with `nodeModules`) and its `//# sourceURL=`.
+Node takes both from the engine's own scan of the script, which never reads a string; here they are found by pattern
+with the engine's rules for a value, and a `//#` after code inside a string or a comment on its line is skipped, so
+only one inside a template literal or a block comment that spans lines is taken for a comment. `generatedCode` is kept
+and does nothing, since code a page passes to `eval` is never seen, the page's own bundle and ES modules never reach the
+loader, and `error.stack` is never rewritten. The compile cache ([`module-compile-cache.ts`](module-compile-cache.ts))
+answers as Node does with the cache switched off: a page has no code cache, so `enableCompileCache()` reports
+`DISABLED`, `getCompileCacheDir()` is `undefined` and `flushCompileCache()` has nothing to write, each with Node's
+argument checks. `module.constants` is Node's `{ compileCacheStatus }`.
+`tests/module-source-map.test.ts`, `module-source-maps.test.ts`, `module-find-source-map.test.ts` and
+`module-compile-cache.test.ts` run Node beside each (the flag and the cache in a child process, since turning source
+maps on changes how Node writes its own errors).
 
 **The legacy `url` API is Node's own code, and its IDNA is the platform's.** [`url-legacy.ts`](url-legacy.ts) holds the
 `Url` function and `parse`, `format`, `resolve` and `resolveObject` of Node 24.11.1's `lib/url.js`, with its primordials
@@ -691,7 +717,7 @@ the methods they call, its argument errors from [`events-validate.ts`](events-va
 `InterfaceConstructor` is a plain function, so `repl` can call it as `Interface.call(this, ...)`; the class `Interface`
 that `readline/promises` extends sits on it and holds the symbol-keyed methods (`kTtyWrite`, `kRefreshLine`,
 `kTabCompleter`, ...) with Node's async completer; the exported `Interface` is the function a program calls with or without
-`new`, which carries the 22 underscore methods (`_ttyWrite`, `_refreshLine`, `_insertString`, ...), the 8 underscore accessors
+`new`, which carries the 23 underscore methods (`_ttyWrite`, `_refreshLine`, `_insertString`, ...), the 8 underscore accessors
 over the symbol-keyed fields (`_prompt`, `_line_buffer`, `_sawKeyPress`, ...) and a completer that takes a callback. `Interface.name` is set outright, because a bundler renames a class
 expression that shadows its binding. The line iterator is `events.on` with the `kFirstEventParam` option of Node's
 `events`, which yields the line, not an array of arguments. The history manager, key table, width function and keypress
@@ -701,7 +727,10 @@ installed when the module loads. [`tests/readline-interface.test.ts`](tests/read
 [`tests/readline-terminal.test.ts`](tests/readline-terminal.test.ts) run each scenario on `node:readline` and on this module
 over a pair of `PassThrough` streams ([`tests/readline-support.ts`](tests/readline-support.ts)) and require the same output
 writes, events, cursor positions and errors; the terminal test includes a corpus of wide, combining and emoji strings and a
-seeded random sample of 2,000.
+seeded random sample of 2,000. One key is not Node's: Ctrl+Z with no `'SIGTSTP'` listener does nothing, as in Node on Windows,
+where Node on Linux and macOS leaves raw mode and stops its process until `SIGCONT`, which a page cannot do to itself. The
+test runs Node's interface with `process.platform` set to `win32` beside this one, and `support.json` files
+`Interface` and `createInterface`, in both modules, as `different`.
 
 **`readline/promises` is Node's, over that interface.** [`readline-promises.ts`](readline-promises.ts) ports `lib/readline/promises.js`
 and `lib/internal/readline/promises.js`: the `Interface` whose `question` returns a promise (settled by the answer, or rejected
@@ -710,28 +739,11 @@ writes until `commit()` and drops them on `rollback()`, and `createInterface`. `
 `require('readline/promises')`. `Readline` checks its stream with Node's own `isWritable`,
 written there over the symbols `readable-stream` and Node's streams share, so it does not depend on the page's `stream`. [`tests/readline-promises.test.ts`](tests/readline-promises.test.ts)
 runs every case on `node:readline/promises` and on this module and requires equal writes, results and whole errors.
+Its `Interface` and `createInterface` share their names with the two in `readline-interface.ts`, and a bundle built without
+`keepNames` renames one of each pair (`Interface2`), so each file sets `name` outright, and
+[`../bundler/tests/readline-names.test.ts`](../bundler/tests/readline-names.test.ts) bundles both modules through the plugin
+and compares the name of every function and class they export with Node's.
 
-**`module`'s source maps and compile cache.** `SourceMap` ([`module-source-map.ts`](module-source-map.ts)) is Node
-24.11.1's class (`lib/internal/source_map/source_map.js`) with its primordials written as the methods they call: the
-parser, `findEntry`, `findOrigin`, index maps with `sections` and the base64 VLQ decoder are Node's own, so each answer
-and each error of a bad payload is Node's; the V8 and Blink notices of that file stay at its top.
-`setSourceMapsSupport` and `getSourceMapsSupport` ([`module-source-maps.ts`](module-source-maps.ts)) keep Node's one
-flag as a frozen object with no prototype, checked as Node checks it, in a file of its own so that
-`process.sourceMapsEnabled` and `process.setSourceMapsEnabled` can read and write the same flag. `findSourceMap`
-([`module-find-source-map.ts`](module-find-source-map.ts)) sees only a file the shim's loader evaluated while the flag
-was on: the loader hands each file to `observeSourceMap`, which reads its last `//# sourceMappingURL=` (a data URL, or a
-file beside it in the app's own fs; a file under `node_modules` only with `nodeModules`) and its `//# sourceURL=`.
-Node takes both from the engine's own scan of the script, which never reads a string; here they are found by pattern
-with the engine's rules for a value, and a `//#` after code inside a string or a comment on its line is skipped, so
-only one inside a template literal or a block comment that spans lines is taken for a comment. `generatedCode` is kept
-and does nothing, since code a page passes to `eval` is never seen, the page's own bundle and ES modules never reach the
-loader, and `error.stack` is never rewritten. The compile cache ([`module-compile-cache.ts`](module-compile-cache.ts))
-answers as Node does with the cache switched off: a page has no code cache, so `enableCompileCache()` reports
-`DISABLED`, `getCompileCacheDir()` is `undefined` and `flushCompileCache()` has nothing to write, each with Node's
-argument checks. `module.constants` is Node's `{ compileCacheStatus }`.
-`tests/module-source-map.test.ts`, `module-source-maps.test.ts`, `module-find-source-map.test.ts` and
-`module-compile-cache.test.ts` run Node beside each (the flag and the cache in a child process, since turning source
-maps on changes how Node writes its own errors).
 
 **`domain` is Node's `lib/domain.js`, installed by the first `Domain`.** [`domain.ts`](domain.ts) is the module with its
 primordials written as the methods they call. Evaluating it does nothing, because the shared runtime evaluates every module as
@@ -751,6 +763,29 @@ page's `error` event, which `install` listens for, as Node's
 `_errorHandler` does for every uncaught error. [`tests/domain.test.ts`](tests/domain.test.ts) runs each scenario in a page and in a Node beside it,
 [`tests/domain-page-error.test.ts`](tests/domain-page-error.test.ts) holds the page's `error` event to ending a domain, and
 [`tests/domain-inert.test.ts`](tests/domain-inert.test.ts) holds the evaluation to changing nothing.
+
+**A stream's chunks and the callbacks of its writes are Node 24.11.1's** ([`stream-chunks.ts`](stream-chunks.ts)):
+readable-stream 4 keeps Node 18's rules, so `Writable#write`, `end`, `Readable#push` and `unshift` are wrapped on the package's own
+classes (`Duplex` holds copies of `write` and `end`, which are wrapped too). A stream that is not in object mode takes a
+string, a Buffer, or any view of an ArrayBuffer (a TypedArray or a DataView, written as the Buffer over the same memory) and
+refuses the rest with Node's `ERR_INVALID_ARG_TYPE` and its words, thrown by a write and reported through the stream's error path by
+a push. The callback of a write, and the one of `end`, is called with `null` where the package calls it with nothing. The
+package's other errors stay its own class (`error.constructor.name` is `NodeError`), which the `stream` row of
+[`../support.json`](../support.json) states. `tests/stream-chunk-checks.test.ts` runs Node's streams beside the page's, and
+`tests/stream-chunk-bundle.test.ts` does it from a page bundle, plain and minified.
+
+**`setTimeout` and `setImmediate` carry `util.promisify`'s form, as Node's do.** Under `Symbol.for('nodejs.util.promisify.custom')`
+each has an enumerable getter that answers the `timers/promises` function of the same name, so `promisify(setTimeout)(20, 'v')`
+resolves with `'v'` and is `timers/promises`' own `setTimeout`. The page's own functions ([`../globals.ts`](../globals.ts)) read it
+from a slot that `timers/promises` fills as it loads ([`process-slots.ts`](process-slots.ts)), which `util` imports for that reason; the
+forwarders of `require('timers')` ([`timers.ts`](timers.ts)) carry the getter directly. A realm that loaded neither module answers
+`undefined`, and `promisify` then wraps the function as it wraps any other. `tests/timers-promisify.test.ts` holds both to Node's descriptor and
+answers.
+
+**A console context is an object shaped as V8's.** [`console.ts`](console.ts) answers the page console's own `context(name)`
+when it has one, which in Chromium is Node's 22 members in Node's order (`dirXml` spelled as Node spells it). A console with none gets an
+object of the same members whose prototype is an empty object of its own, each a method of length 1 with no `prototype`, calling the
+global console (`tests/console-global.test.ts`).
 
 **`worker_threads.moveMessagePortToContext` is a port of a context over the channel of another.**
 [`vm-port.ts`](vm-port.ts) takes the channel of the port with `detach()` ([`../worker/node-port.ts`](../worker/node-port.ts)) and
