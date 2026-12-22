@@ -21,7 +21,7 @@
 // never reaches orivon.fs either.
 
 import '../child-signals-install.js'
-import { noteLarge, PAGE_CAP } from './sync-agent.js'
+import { helperMayBeWaitedFor, largeSeen, PAGE_CAP } from './sync-agent.js'
 import { getOrivon } from '../orivon-global.js'
 import { direntNamed, direntOf, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
 import { descriptorPath } from './std-descriptors.js'
@@ -126,7 +126,9 @@ export async function doReadFile (path: PathLike | number | NodeFileHandle, enco
   path = descriptorPath(path) ?? path
   if (typeof path === 'number' || path instanceof NodeFileHandle) {
     if (signal?.aborted === true) throw abortError(signal)
-    return decodeFile(await readToEnd(openedHandle(path, 'read'), signal), encoding)
+    const read = await readToEnd(openedHandle(path, 'read'), signal)
+    if (read.length > PAGE_CAP) await largeSeen()
+    return decodeFile(read, encoding)
   }
   if (signal?.aborted === true) throw abortError(signal)
   const request = openRequest(extras.flag as string | number | null | undefined)
@@ -150,7 +152,7 @@ export async function doReadFile (path: PathLike | number | NodeFileHandle, enco
   if (isRootPath(confined)) rootIsDirectoryError('read')
   const { value: bytes } = await throughNewLinks(path, 'open', confined,
     async (at) => await guarded(async () => await getOrivon().fs.readFile(at), { syscall: 'open', path }), (read) => read.length === 0)
-  if (bytes.length > PAGE_CAP) noteLarge()
+  if (bytes.length > PAGE_CAP) await largeSeen()
   throwIfAborted(signal)
   return decodeFile(bytes, encoding)
 }
@@ -172,7 +174,7 @@ export async function doWriteFile (path: PathLike, data: unknown, options: Write
   const call = { syscall: 'open', path }
   await writeByPath(path, confined, bytes, call, async (at) => { await guarded(async () => { await getOrivon().fs.writeFile(at, bytes) }, call) })
   if (made) { keepNewMode(confined, kept); await flushRecords() }
-  if (bytes.length > PAGE_CAP) noteLarge()
+  if (bytes.length > PAGE_CAP) await largeSeen()
   announceWrite(confined, existed)
 }
 
@@ -413,14 +415,18 @@ export async function doReaddir (path: PathLike, options: ReaddirOptions | strin
   if (typeof options === 'object' && options?.withFileTypes === true) {
     const parentPath = typeof path === 'string' ? path : confined
     // A bounded number of entries at a time (entry-kinds.ts): a large folder never meets the origin's call budget in one burst.
-    return await listing.each(names, async (name) => {
+    let large = false
+    const entries = await listing.each(names, async (name) => {
       const stat = await statOf(name)
+      if (stat?.isFile === true && stat.size > PAGE_CAP && picked === undefined) large = true
       const link = await isLink(name, stat)
       const ofTheApp = picked === undefined && ancestor === undefined
       const socket = stat !== undefined && ofTheApp && await isSocketEntry(join(confined, name), stat)
       if (ofTheApp && !link && !socket) rememberStat(join(confined, name), stat)
       return direntNamed(direntOf(name, parentPath, stat, link, socket), nameIn(name, encodingOf(options)), parentPath)
     })
+    if (large) await largeSeen()
+    return entries
   }
   return names.map((name) => nameIn(name, encodingOf(options)))
 }
@@ -496,6 +502,7 @@ export async function findStat (path: PathLike, syscall: string, follows: boolea
  */
 export async function doStat (path: PathLike, syscall: 'stat' | 'lstat' = 'stat'): Promise<NodeStats> {
   const { stat, identity, linkTarget, socket } = await findStat(path, syscall, syscall === 'stat')
+  if (stat.isFile && stat.size > PAGE_CAP) await largeSeen()
   return toNodeStats(stat, identity, linkTarget, socket)
 }
 
@@ -692,6 +699,11 @@ export async function doRename (from: PathLike, to: PathLike): Promise<void> {
   const moved = await renameOne(source, target, call, async () => { await guarded(async () => { await getOrivon().fs.rename(source, target) }, call) })
   if (!moved) return
   pageHooks.moved(source, target)
+  // A large file put in place by another program is first seen here.
+  if (helperMayBeWaitedFor()) {
+    const stat = await getOrivon().fs.stat(target).catch(() => undefined)
+    if (stat?.isFile === true && stat.size > PAGE_CAP) await largeSeen()
+  }
   await loadRecords()
   followRename(source, target)
   moveTimes(source, target)

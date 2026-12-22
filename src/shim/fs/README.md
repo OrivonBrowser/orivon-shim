@@ -520,13 +520,26 @@ page cannot wait. Three routes get past it, all while the page does not return t
 - **A posted write**, before the helper is up: `orivon.fs.writeFile` of a temporary name, seen by `stat`, then renamed.
 
 The helper is forked at the first call that could need it and ends on `pagehide`; one that has ended is replaced at the
-next call that needs one, and what waits for one that cannot start goes on without it, after 15 s at the latest. A page that never needs it forks
-nothing. Starting it takes a turn of the event loop, so the plugin holds a page's entry until it answers where a first
+next call that needs one, and what waits for one that cannot start goes on without it, after 15 s at the latest. A page whose program names no
+large-file call and that never needs it forks nothing. Starting it takes a turn of the event loop, so the plugin holds a page's entry until it answers where a first
 call would need it ([`sync-hold.ts`](sync-hold.ts), [`../bundler/README.md`](../bundler/README.md)): always for a
 synchronous child or database, and for large-file calls where the empty file `.orivon-shim-sync/large` says the site
-holds a file over 2 MiB. Any realm's read or write of one writes it. So the first synchronous read of a large file the
-site never read or wrote through this package fails, and the next load has the helper. A bundle built without the
+holds a file over 2 MiB. Any realm's read or write of one writes it. A bundle built without the
 plugin imports `orivon-node-shim/sync-ready` (`sync-ready.ts`) for the same wait. It keeps its files in `.orivon-shim-sync/` in the site's folder, and removes the folders whose helper is gone.
+
+**The first load, before the site is marked.** The page is not held, so three things cover what the hold would:
+
+- An asynchronous call that meets a file over 2 MiB (a write, append, copy or stream that goes over it; `stat`, `open`,
+  `readFile`, `readdir` with types or a rename of one) starts the helper where the program names a large-file call, and
+  its promise, callback or `'finish'` waits until the helper answers, 15 s at most.
+- A large write made before the helper is up keeps a copy of its bytes (`held-writes.ts`), and a synchronous read, copy,
+  rename or descriptor of the file is answered from it, while `stat` still shows the file as written. The copy is held
+  until the helper is up or has failed (15 s), or until the page's next turn where no helper can start; 64 MiB at most,
+  the oldest dropped first.
+- The first synchronous call of a program that names a large-file call starts the helper behind it, whatever the file's
+  size: about 1.5 ms of the page's thread, and the helper answers some 650 ms later (measured in Orivon on Linux). What
+  is left is a large file that was there before (another program's, or an earlier version's), read synchronously before
+  the page has returned to its event loop that long: it is refused, saying the call works once the page has loaded.
 
 
 **The site's root is listed from an index the shim keeps** (`root-index.ts`, `root-list.ts`). `orivon.fs` refuses the root
