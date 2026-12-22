@@ -2,14 +2,13 @@
 // run in a Worker with Node's process around it and an IPC channel to its
 // parent. It reaches orivon.* through the page, as the page does.
 
-import { resolve } from 'path/posix'
 import { refuseShim } from '../errors.js'
 import { codedError } from '../node-errors.js'
-import { servedAddress } from '../polyfills/page-file-url.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { createWarnOnce } from '../warn-once.js'
 import { ChildProcess } from './child.js'
-import { isNodePath, NODE_PATH } from './node-program.js'
+import { moduleAddress } from './module-address.js'
+import { inFolder, isNodePath, NODE_PATH, nodeForkStart } from './node-program.js'
 import { spawnError } from './program.js'
 import { type SpawnOptions, applyLifetime, checkUser, environmentOf, launchChild, missingDirectory } from './spawn.js'
 import { readStdio } from './stdio.js'
@@ -23,17 +22,7 @@ export interface ForkOptions extends SpawnOptions {
   readonly serialization?: 'json' | 'advanced'
 }
 
-/** The module's URL on the app's origin, where the app's bundler put it (thread.ts's Worker reuses this for the same reason). */
-export function moduleUrl (modulePath: string | URL, origin: string, api: string, subject: string): string {
-  const path = modulePath instanceof URL ? modulePath.pathname : modulePath
-  // A path the program made from its own address (`process.argv[1]`, `__filename`) is loaded from that address.
-  const served = typeof modulePath === 'string' ? servedAddress(path) : undefined
-  const url = new URL(served ?? (path.startsWith('/') ? path : `/${path}`), origin)
-  if (url.origin !== new URL(origin).origin) {
-    throw refuseShim(api, 'not-applicable', `${subject} must come from the app's own origin`)
-  }
-  return url.href
-}
+let started: Promise<unknown> = Promise.resolve()
 
 export function fork (modulePath: string | URL, argsOrOptions?: readonly string[] | ForkOptions, maybeOptions?: ForkOptions): ChildProcess {
   if (typeof modulePath !== 'string' && !(modulePath instanceof URL)) {
@@ -54,9 +43,7 @@ export function fork (modulePath: string | URL, argsOrOptions?: readonly string[
   const { modes, redirects, ipc } = readStdio(stdio)
   if (!ipc) throw codedError(Error, 'ERR_CHILD_PROCESS_IPC_REQUIRED', 'Forked processes must have an IPC channel, missing value \'ipc\' in options.stdio')
   const origin = globalThis.location.origin
-  // A relative path is read against the child's working folder, where the build may have served the file (bundler/child-modules.ts).
-  const built = typeof modulePath === 'string' ? servedAddress(resolve(options.cwd ?? globalThis.process?.cwd?.() ?? VIRTUAL_ROOT, modulePath)) : undefined
-  const url = built ?? moduleUrl(modulePath, origin, 'child_process.fork', 'a forked module')
+  const { url, file, built } = moduleAddress(modulePath, options.cwd, origin, 'child_process.fork', 'a forked module')
   const path = new URL(url).pathname
   const serialization = options.serialization ?? 'json'
   const node = execPath === undefined || execPath === '' ? NODE_PATH : execPath
@@ -64,7 +51,18 @@ export function fork (modulePath: string | URL, argsOrOptions?: readonly string[
   applyLifetime(child, options)
   const env = environmentOf(options.env)
   const forkStart = { type: 'fork' as const, url, argv: [node, path, ...args], env, cwd: options.cwd ?? VIRTUAL_ROOT, serialization, pid: child.pid as number, ppid: globalThis.process.pid }
-  const launch = (): void => { void launchChild(child, `child_process fork ${path}`, forkStart, () => forkStart) }
+  const launch = (): void => {
+    const start = (request: typeof forkStart): void => { void launchChild(child, `child_process fork ${path}`, request, () => request) }
+    const inSite = !built && file?.startsWith(`${VIRTUAL_ROOT}/`) === true ? inFolder(file) : Promise.resolve(false)
+    // A file the program wrote in the site's folder is run by the site's node runner, as `node <file>` runs it.
+    // Children start in the order they were forked, whether or not the folder had to be read first.
+    started = started.then(async () => await inSite).then(async (written) => {
+      if (!written || file === undefined) return forkStart
+      const invocation = { execArgv: [], script: file, args, print: false, check: false, module: false, requires: [], imports: [] }
+      const run = await nodeForkStart(invocation, { command: node, args: [node, file, ...args], env, cwd: forkStart.cwd, ipc: true, serialization })
+      return { ...run, pid: forkStart.pid, ppid: forkStart.ppid }
+    }).then(start, (error: unknown) => { child.fail(error as Error) })
+  }
   if (options.cwd === undefined) launch()
   else void missingDirectory(options.cwd).then((missing) => { if (missing) child.fail(spawnError('ENOENT', node, args)); else launch() })
   return child

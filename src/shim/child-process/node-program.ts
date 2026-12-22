@@ -107,7 +107,7 @@ function resolvePath (directory: string, path: string): string {
 }
 
 /** A path below the site's folder is the address the site serves at that place. */
-function servedPath (path: string): string {
+export function servedPath (path: string): string {
   return path === VIRTUAL_ROOT || path.startsWith(`${VIRTUAL_ROOT}/`) ? path.slice(VIRTUAL_ROOT.length) || '/' : path
 }
 
@@ -133,7 +133,7 @@ async function runnerUrl (): Promise<string | undefined> {
   return undefined
 }
 
-async function inFolder (path: string): Promise<boolean> {
+export async function inFolder (path: string): Promise<boolean> {
   if (!path.startsWith(`${VIRTUAL_ROOT}/`)) return false
   try {
     const fs = await import('../fs/promises.js')
