@@ -4108,6 +4108,210 @@
           ]
         ]
       }
+    },
+    "extensions": {
+      "errors": {
+        "missing": {
+          "error": "Extension directory not found: <dir>/nowhere"
+        },
+        "relative": {
+          "error": "The path to the extension in 'loadExtension' must be absolute"
+        },
+        "noManifest": {
+          "error": "Loading extension at <dir>/none failed with: Manifest file is missing or unreadable"
+        },
+        "badJson": {
+          "error": "Loading extension at <dir>/json failed with: Manifest is not valid JSON.  key must be a string at line 1 column 3"
+        },
+        "notObject": {
+          "error": "Loading extension at <dir>/array failed with: Manifest file is invalid"
+        },
+        "noName": {
+          "error": "Loading extension at <dir>/noname failed with: Required value 'name' is missing or invalid."
+        },
+        "noVersion": {
+          "error": "Loading extension at <dir>/nover failed with: Required value 'version' is missing or invalid. It must be between 1-4 dot-separated integers each between 0 and 65536."
+        },
+        "badVersion": {
+          "error": "Loading extension at <dir>/badver failed with: Required value 'version' is missing or invalid. It must be between 1-4 dot-separated integers each between 0 and 65536."
+        },
+        "noManifestVersion": {
+          "error": "Loading extension at <dir>/nomv failed with: Missing 'manifest_version' key. Its value must be an integer either 2 or 3. See developer.chrome.com/extensions/manifestVersion for details."
+        },
+        "manifestVersion4": {
+          "value": {
+            "id": "iblidehbhjdkjmbnjhmbjckfldbhiicn",
+            "name": "n",
+            "path": "/dev/shm/orivon-heavy-tmp-3238487-gffwhr/electron-facts-ext-EzbOXo/mv4",
+            "url": "chrome-extension://iblidehbhjdkjmbnjhmbjckfldbhiicn/",
+            "version": "1",
+            "manifest": {
+              "manifest_version": 4,
+              "name": "n",
+              "version": "1"
+            }
+          }
+        },
+        "missingContentScript": {
+          "error": "Loading extension at <dir>/nocs failed with: Could not load JavaScript 'gone.js' for script."
+        },
+        "badMatch": {
+          "error": "Loading extension at <dir>/badmatch failed with: Invalid value for 'content_scripts[0].matches[0]': Missing scheme separator."
+        },
+        "missingWorker": {
+          "error": "Loading extension at <dir>/nosw failed with: Could not load background script ''."
+        },
+        "badPermission": {
+          "value": "perm"
+        }
+      },
+      "unknown": {
+        "get": null,
+        "remove": {}
+      },
+      "object": {
+        "keys": [
+          "id",
+          "manifest",
+          "name",
+          "path",
+          "url",
+          "version"
+        ],
+        "id": true,
+        "name": "Probe",
+        "version": "1.2.3",
+        "url": "chrome-extension://<id>/",
+        "path": true,
+        "manifestKeys": [
+          "background",
+          "content_scripts",
+          "description",
+          "host_permissions",
+          "manifest_version",
+          "name",
+          "permissions",
+          "version"
+        ]
+      },
+      "again": {
+        "value": true
+      },
+      "all": [
+        "Probe",
+        "n",
+        "perm"
+      ],
+      "get": "Probe",
+      "content": {
+        "start": "loading,true",
+        "end": "interactive,string,number",
+        "excl": "ran",
+        "idle": "interactive",
+        "done": {
+          "id": "bhhndfpgnbibhbncbhndnincddnefkfb",
+          "url": "chrome-extension://bhhndfpgnbibhbncbhndnincddnefkfb/p.html",
+          "manifestName": "Probe",
+          "runtimeKeys": "ContextType OnInstalledReason OnRestartRequiredReason PlatformArch PlatformNaclArch PlatformOs RequestUpdateCheckStatus connect dynamicId getManifest getURL getVersion id onConnect onMessage sendMessage",
+          "chromeKeys": "dom i18n runtime scripting storage",
+          "pageVar": "undefined",
+          "reply": {
+            "sender": {
+              "keys": "documentId documentLifecycle frameId id origin tab url",
+              "id": true,
+              "tabKeys": "active audible autoDiscardable discarded frozen groupId highlighted id incognito index lastAccessed pinned selected title url windowId",
+              "frameId": 0,
+              "url": "/",
+              "origin": "http://127.0.0.1"
+            },
+            "when": "1970-01-01T00:00:00.000Z",
+            "hasU": false,
+            "n": null
+          },
+          "callback": "later",
+          "promised": "promised",
+          "none": {
+            "v": "undefined"
+          },
+          "port": {
+            "m": {
+              "echo": {
+                "hello": 1
+              },
+              "sender": true
+            },
+            "name": "p"
+          },
+          "storage": {
+            "a": 1,
+            "b": {
+              "c": [
+                1
+              ]
+            }
+          },
+          "storageDefaults": {
+            "a": 1,
+            "z": 5
+          }
+        },
+        "color": "rgb(1, 2, 3)",
+        "seenAtScript": "loading,true",
+        "fromMain": "object,undefined",
+        "leaked": "undefined",
+        "frameStart": "loading,true",
+        "frameEnd": null
+      },
+      "background": null,
+      "excluded": null,
+      "extensionPage": {
+        "value": "ext:chrome-extension:"
+      },
+      "afterRemove": {
+        "all": [
+          "n",
+          "perm"
+        ],
+        "get": null,
+        "ran": null
+      },
+      "events": [
+        [
+          "extension-loaded",
+          "Probe",
+          "function"
+        ],
+        [
+          "extension-ready",
+          "Probe",
+          "function"
+        ],
+        [
+          "extension-unloaded",
+          "Probe",
+          "function"
+        ],
+        [
+          "extension-loaded",
+          "Probe",
+          "function"
+        ],
+        [
+          "extension-ready",
+          "Probe",
+          "function"
+        ],
+        [
+          "extension-unloaded",
+          "Probe",
+          "function"
+        ]
+      ],
+      "oldNames": {
+        "load": "function",
+        "all": "function"
+      },
+      "partition": 2
     }
   }
 }

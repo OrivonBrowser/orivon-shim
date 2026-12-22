@@ -9318,7 +9318,11 @@
         {
           "level": "different",
           "members": ["defaultSession"],
+<<<<<<< HEAD
           "note": "Each partition is a session of its own, as in Electron: its own cookie store, `webRequest` hooks, user agent, `fetch`, permission handlers and downloads, and in a window in it its own `localStorage`, `sessionStorage`, `indexedDB` and `caches`, under a prefix on every name; the same name answers the same session, and `''` answers `defaultSession`. The session of the first window, which is the tab, keeps the plain names, and `defaultSession` shares them where the tab is in another session. A `persist:` partition is back at the next start and any other starts empty. Cookies the site itself sets, service workers, files in the origin private file system and a `<webview>` of another site are not split by session. Once the app has a partition, the tab's session lists, reads and clears its own names alone; a `localStorage` or `sessionStorage` object the page took before then still lists the others' prefixed keys, and `Storage.prototype` methods other than `clear` called on the replacing object throw. The `cache` option is not read.",
+=======
+          "note": "Each partition is a session of its own, as in Electron: its own cookie store, `webRequest` hooks, user agent, `fetch`, permission handlers and downloads, and in a window in it its own `localStorage`, `sessionStorage`, `indexedDB` and `caches`, under a prefix on every name; the same name answers the same session, and `''` answers `defaultSession`. The session of the first window, which is the tab, keeps the plain names, and `defaultSession` shares them where the tab is in another session. A `persist:` partition is back at the next start and any other starts empty. Cookies the site itself sets, service workers, files in the origin private file system and a `<webview>` of another site are not split by session; the tab's own `indexedDB.databases()` and `localStorage` listings show the other partitions' prefixed names, and its `localStorage.clear()` takes their keys. The `cache` option is not read.",
+>>>>>>> cf056a03
           "report": "own cookies, hooks and page storage",
           "absent": false,
           "behaviour": "different",
@@ -9328,7 +9332,11 @@
         {
           "level": "different",
           "members": ["fromPartition"],
+<<<<<<< HEAD
           "note": "Each partition is a session of its own, as in Electron: its own cookie store, `webRequest` hooks, user agent, `fetch`, permission handlers and downloads, and in a window in it its own `localStorage`, `sessionStorage`, `indexedDB` and `caches`, under a prefix on every name; the same name answers the same session, and `''` answers `defaultSession`. The session of the first window, which is the tab, keeps the plain names, and `defaultSession` shares them where the tab is in another session. A `persist:` partition is back at the next start and any other starts empty. Cookies the site itself sets, service workers, files in the origin private file system and a `<webview>` of another site are not split by session. Once the app has a partition, the tab's session lists, reads and clears its own names alone; a `localStorage` or `sessionStorage` object the page took before then still lists the others' prefixed keys, and `Storage.prototype` methods other than `clear` called on the replacing object throw. The `cache` option is not read.",
+=======
+          "note": "Each partition is a session of its own, as in Electron: its own cookie store, `webRequest` hooks, user agent, `fetch`, permission handlers and downloads, and in a window in it its own `localStorage`, `sessionStorage`, `indexedDB` and `caches`, under a prefix on every name; the same name answers the same session, and `''` answers `defaultSession`. The session of the first window, which is the tab, keeps the plain names, and `defaultSession` shares them where the tab is in another session. A `persist:` partition is back at the next start and any other starts empty. Cookies the site itself sets, service workers, files in the origin private file system and a `<webview>` of another site are not split by session; the tab's own `indexedDB.databases()` and `localStorage` listings show the other partitions' prefixed names, and its `localStorage.clear()` takes their keys. The `cache` option is not read.",
+>>>>>>> cf056a03
           "report": "own cookies, hooks and page storage",
           "absent": false,
           "behaviour": "different",
@@ -9953,12 +9961,52 @@
           "side": "main"
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["loadExtension"],
-          "note": "Rejects with an error that names it: the browser's extensions are the person's.",
-          "report": "rejects: extensions are the person's",
+          "note": "Loads an extension of the app's own files into the app's own pages, with Electron's manifest checks and messages. Content scripts run at their `run_at` in a scope of their own, but the page's `window` is the same object, so what one writes there the page reads; a frame takes them once it has loaded. The background runs in a hidden frame with `chrome.runtime`, `storage.local`, `tabs` and `scripting`. A `<webview>` of another site takes none, an extension's `chrome.webRequest` is absent, and a `devtools_page` waits for developer tools, which are the browser's.",
+          "report": "the app's own pages; scripts share the page's window",
           "absent": false,
-          "behaviour": "rejects",
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["extensions"],
+          "note": "Loads an extension of the app's own files into the app's own pages, with Electron's manifest checks and messages. Content scripts run at their `run_at` in a scope of their own, but the page's `window` is the same object, so what one writes there the page reads; a frame takes them once it has loaded. The background runs in a hidden frame with `chrome.runtime`, `storage.local`, `tabs` and `scripting`. A `<webview>` of another site takes none, an extension's `chrome.webRequest` is absent, and a `devtools_page` waits for developer tools, which are the browser's.",
+          "report": "the app's own pages; scripts share the page's window",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getExtension"],
+          "note": "Loads an extension of the app's own files into the app's own pages, with Electron's manifest checks and messages. Content scripts run at their `run_at` in a scope of their own, but the page's `window` is the same object, so what one writes there the page reads; a frame takes them once it has loaded. The background runs in a hidden frame with `chrome.runtime`, `storage.local`, `tabs` and `scripting`. A `<webview>` of another site takes none, an extension's `chrome.webRequest` is absent, and a `devtools_page` waits for developer tools, which are the browser's.",
+          "report": "the app's own pages; scripts share the page's window",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getAllExtensions"],
+          "note": "Loads an extension of the app's own files into the app's own pages, with Electron's manifest checks and messages. Content scripts run at their `run_at` in a scope of their own, but the page's `window` is the same object, so what one writes there the page reads; a frame takes them once it has loaded. The background runs in a hidden frame with `chrome.runtime`, `storage.local`, `tabs` and `scripting`. A `<webview>` of another site takes none, an extension's `chrome.webRequest` is absent, and a `devtools_page` waits for developer tools, which are the browser's.",
+          "report": "the app's own pages; scripts share the page's window",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["removeExtension"],
+          "note": "Loads an extension of the app's own files into the app's own pages, with Electron's manifest checks and messages. Content scripts run at their `run_at` in a scope of their own, but the page's `window` is the same object, so what one writes there the page reads; a frame takes them once it has loaded. The background runs in a hidden frame with `chrome.runtime`, `storage.local`, `tabs` and `scripting`. A `<webview>` of another site takes none, an extension's `chrome.webRequest` is absent, and a `devtools_page` waits for developer tools, which are the browser's.",
+          "report": "the app's own pages; scripts share the page's window",
+          "absent": false,
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         }

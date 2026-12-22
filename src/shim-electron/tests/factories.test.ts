@@ -134,7 +134,7 @@ describe('REAL_FACTORIES', () => {
     expect(thrown(() => window.webContents.startDrag({ file: '/x', icon: '' }))).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'webContents.startDrag' })
     await expect(window.capturePage()).rejects.toMatchObject({ reason: 'desktop-shell', api: 'BrowserWindow.capturePage' })
     await expect(window.webContents.printToPDF({})).rejects.toMatchObject({ reason: 'desktop-shell', api: 'webContents.printToPDF' })
-    await expect(electron.session.defaultSession.loadExtension('/x')).rejects.toMatchObject({ reason: 'desktop-shell', api: 'session.loadExtension' })
+    await expect(electron.session.defaultSession.loadExtension('/x')).rejects.toThrow('Extension directory not found: /x')
     expect([electron.app.showEmojiPanel, window.addTabbedWindow]).toEqual([undefined, undefined])
     expect([window.neverAMemberOfElectron, electron.app.neverAMemberOfElectron]).toEqual([undefined, undefined])
   })
