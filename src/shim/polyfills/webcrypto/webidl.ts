@@ -1,8 +1,17 @@
 // The argument converters of Node's Web Crypto (lib/internal/webidl.js and lib/internal/crypto/webidl.js of Node
 // 24.11.1, MIT), so a wrong argument is refused with Node's error, code and message.
+//
+// Node's file says it is adapted from these sources:
+// - https://github.com/jsdom/webidl-conversions
+//   Copyright Domenic Denicola. Licensed under BSD-2-Clause License.
+//   Original license at https://github.com/jsdom/webidl-conversions/blob/master/LICENSE.md.
+// - https://github.com/denoland/deno
+//   Copyright Deno authors. Licensed under MIT License.
+//   Original license at https://github.com/denoland/deno/blob/main/LICENSE.md.
 
 import { codedError } from '../../node-errors.js'
 import { notSupportedError, operationError, invalidAccessError } from './errors.js'
+import { keyFacts } from './keys.js'
 
 export interface Where { readonly prefix?: string, readonly context?: string }
 
@@ -237,8 +246,9 @@ export const dictionaries = {
     convert: cryptoKey,
     required: true,
     check: (value: CryptoKey, from) => {
-      if (value.type !== 'public') throw invalidAccessError('algorithm.public must be a public key')
-      if (value.algorithm.name.toUpperCase() !== String(from.name).toUpperCase()) throw invalidAccessError('key algorithm mismatch')
+      const { type, algorithm } = keyFacts(value)
+      if (type !== 'public') throw invalidAccessError('algorithm.public must be a public key')
+      if (algorithm.name.toUpperCase() !== String(from.name).toUpperCase()) throw invalidAccessError('key algorithm mismatch')
     }
   }]),
   ContextParams: withName('ContextParams', [{ key: 'context', convert: bufferSource }]),

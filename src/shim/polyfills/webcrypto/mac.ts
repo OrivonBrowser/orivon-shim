@@ -48,7 +48,8 @@ function mac (spec: Mac): AlgorithmImplementation {
     },
     exportKey: (format, key) => exportSecret(key, format, spec.formats, spec.jwkAlg(key.algorithm)),
     sign: (algorithm, key, data) => compute(algorithm, key.material as Uint8Array, key.algorithm, data),
-    verify: (algorithm, key, signature, data) => same(compute(algorithm, key.material as Uint8Array, key.algorithm, data), signature),
+    // A MAC asked for as no bits verifies nothing, so that an empty signature is never taken for one.
+    verify: (algorithm, key, signature, data) => algorithm.length !== 0 && same(compute(algorithm, key.material as Uint8Array, key.algorithm, data), signature),
     keyLength: (algorithm) => (algorithm.length as number | undefined) ?? spec.length(algorithm)
   }
 }
@@ -63,7 +64,10 @@ for (const [name, kmac, bits] of [['KMAC128', kmac128, 128], ['KMAC256', kmac256
     extra: () => ({}),
     compute: (algorithm, key, _hash, data) => {
       const length = (algorithm.length as number) / 8
-      return length === 0 ? new Uint8Array(0) : kmac(key, data, { dkLen: length, personalization: (algorithm.customization as Uint8Array | undefined) ?? new Uint8Array(0) })
+      const custom = (algorithm.customization as Uint8Array | undefined) ?? new Uint8Array(0)
+      // OpenSSL takes 512 bytes of customization and no more.
+      if (custom.length > 512) throw new Error('invalid custom length')
+      return length === 0 ? new Uint8Array(0) : kmac(key, data, { dkLen: length, personalization: custom })
     }
   }))
 }

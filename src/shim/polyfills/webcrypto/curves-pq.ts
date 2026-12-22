@@ -13,6 +13,7 @@ import {
   verifyPq, x448Secret
 } from '../crypto-pq-algorithms.js'
 import { type PqKey, encodePqPkcs8, pqFromPublic } from '../crypto-pq-encoding.js'
+import { firstElement } from './der.js'
 import { dataError, invalidAccessError, notSupportedError, operationError, syntaxError } from './errors.js'
 import { type AlgorithmImplementation, type KeyRecord, type NormalizedAlgorithm, type ShimKeyFormat, registerAlgorithm } from './registry.js'
 import { checkUsages } from './usages.js'
@@ -80,7 +81,7 @@ function generateKey (profile: Profile, extractable: boolean, usages: readonly K
 function fromDer (profile: Profile, der: Uint8Array, wantPrivate: boolean): AsymmetricKey {
   let key: AsymmetricKey
   try {
-    const decoded = decodeAsymmetricDer(der.slice())
+    const decoded = decodeAsymmetricDer(firstElement(der))
     if (!('key' in decoded) || hasPrivatePart(decoded.key) !== wantPrivate || (!wantPrivate && decoded.form !== 'spki')) throw new Error('der type')
     key = decoded.key
   } catch (error) {
