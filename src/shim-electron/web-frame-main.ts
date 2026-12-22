@@ -6,6 +6,7 @@
 
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
+import { elementFrameId, frameToken, ownFrames } from './frame-ids.js'
 import type { IpcMainLike, RealmGlobal } from './seams.js'
 
 /** What a main frame asks of its `webContents`. */
@@ -86,7 +87,7 @@ function realmOf (element: FrameElement): RealmGlobal | undefined {
 
 export function createMainFrame (owner: FrameOwner): WebFrameMain {
   const children = new WeakMap<object, WebFrameMain>()
-  let made = 0
+  ownFrames(owner)
 
   const childFrames = (of: WebFrameMain, realm: RealmGlobal | undefined): WebFrameMain[] => elementsIn(realm).map((element) => {
     let frame = children.get(element)
@@ -100,7 +101,7 @@ export function createMainFrame (owner: FrameOwner): WebFrameMain {
   const subtree = (frame: WebFrameMain): WebFrameMain[] => [frame, ...frame.frames.flatMap(subtree)]
 
   const child = (element: FrameElement, parent: WebFrameMain): WebFrameMain => {
-    const id = owner.id * 1000 + ++made
+    const id = elementFrameId(owner, element)
     const ipc = Object.assign(new EventEmitter(), { handle: () => {}, handleOnce: () => {}, removeHandler: () => {} }) as unknown as IpcMainLike
     const realm = (): RealmGlobal | undefined => realmOf(element)
     const url = (): string => realm()?.location?.href ?? String(element.src ?? '')
@@ -113,7 +114,7 @@ export function createMainFrame (owner: FrameOwner): WebFrameMain {
       processId: owner.id,
       osProcessId: owner.id,
       frameTreeNodeId: id,
-      frameToken: `orivon-frame-${String(id)}`,
+      frameToken: frameToken(id),
       get visibilityState () { return realm()?.document?.visibilityState ?? 'hidden' },
       get detached () { return gone() },
       parent,
@@ -150,7 +151,7 @@ export function createMainFrame (owner: FrameOwner): WebFrameMain {
     processId: owner.id,
     osProcessId: owner.id,
     frameTreeNodeId: owner.id,
-    frameToken: `orivon-frame-${String(owner.id)}`,
+    frameToken: frameToken(owner.id),
     get visibilityState () { return owner.page()?.document?.visibilityState ?? 'hidden' },
     detached: false,
     parent: null,
