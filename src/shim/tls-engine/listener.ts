@@ -5,7 +5,8 @@
 import { Buffer } from 'buffer'
 import { codedError } from '../node-errors.js'
 import { invalidArgType } from '../arg-errors.js'
-import { createSecureContext, type SecureContextInstance } from '../net/tls-context.js'
+import type { SecureContextInstance } from '../net/tls-context.js'
+import { createSecureContext } from './secure-context.js'
 
 export const DEFAULT_HANDSHAKE_TIMEOUT = 120_000
 

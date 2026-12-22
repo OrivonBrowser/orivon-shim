@@ -13,9 +13,9 @@
 
 import type { EventEmitter } from 'events'
 import { Buffer } from 'buffer'
-import { concatBytes } from './parser.js'
+import { combineHeaders, concatBytes } from './parser.js'
 import { CONNECTION_CLOSE, CONNECTION_KEEP_ALIVE, CONNECTION_UPGRADE } from './header-tokens.js'
-import { HttpRequestParser, type ParsedRequestHead } from './request-parser.js'
+import { DISCRETE_HEADERS, HttpRequestParser, type ParsedRequestHead } from './request-parser.js'
 import { kUniqueHeaders } from './outgoing-options.js'
 import type { IncomingMessage } from './message.js'
 import type { ServerResponse } from './server-response.js'
@@ -31,6 +31,7 @@ export interface HttpServerHost extends EventEmitter {
   requestTimeout: number
   requireHostHeader: boolean
   maxHeaderSize: number
+  readonly maxHeadersCount?: number | null
   readonly requestClasses: { readonly IncomingMessage: typeof IncomingMessage, readonly ServerResponse: typeof ServerResponse }
   readonly [kUniqueHeaders]: ReadonlySet<string> | null
   readonly stopping: boolean
@@ -42,6 +43,15 @@ export interface HttpServerHost extends EventEmitter {
 /** Bytes held for a pipelined request before the socket is paused. */
 const BACKLOG_LIMIT = 64 * 1024
 type Timer = ReturnType<typeof setTimeout>
+
+/** `server.maxHeadersCount` as Node applies it (1000 lines unless set, 0 for no limit): `rawHeaders` keeps every line, and `headers` leaves out those past it. */
+function setHead (req: { _setRequestHead: (head: ParsedRequestHead, headerLines?: number) => void }, head: ParsedRequestHead, max: number | null | undefined): void {
+  const limit = typeof max === 'number' ? max : 1000
+  if (limit <= 0 || head.rawHeaders.length <= limit * 2) return req._setRequestHead(head)
+  const lines: string[] = []
+  for (let at = 0; at < limit * 2; at += 2) lines.push(`${head.rawHeaders[at]!}: ${head.rawHeaders[at + 1]!}`)
+  req._setRequestHead({ ...head, headers: combineHeaders(lines, { discrete: DISCRETE_HEADERS, cookieJoin: '; ' }).headers }, limit)
+}
 
 function keepsConnectionAlive (head: ParsedRequestHead): boolean {
   const connection = String(head.headers.connection ?? '')
@@ -155,7 +165,7 @@ export class HttpConnection {
     this.stopTimer('headersTimer')
     const { IncomingMessage: RequestClass, ServerResponse: ResponseClass } = this.host.requestClasses
     const req = new RequestClass(this.socket)
-    req._setRequestHead(head)
+    setHead(req, head, this.host.maxHeadersCount)
     req._onRead = this.resumeUnlessFull
     const res = new ResponseClass(req)
     res[kUniqueHeaders] = this.host[kUniqueHeaders]
@@ -236,7 +246,7 @@ export class HttpConnection {
     const state = (socket as unknown as { _readableState?: { flowing: boolean | null } })._readableState
     if (state !== undefined) state.flowing = null
     const req = new this.host.requestClasses.IncomingMessage(socket)
-    req._setRequestHead(head)
+    setHead(req, head, this.host.maxHeadersCount)
     req.upgrade = true
     req._pushEnd()
     if (event === 'connect' && this.host.listenerCount('connect') === 0) { socket.destroy(); return }

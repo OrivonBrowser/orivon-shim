@@ -20,6 +20,7 @@ import { abortError, codedError, connResetError } from '../node-errors.js'
 import { invalidArgType, invalidOption, invalidProperty, outOfRangeError } from '../arg-errors.js'
 import { attachSocket, dumpResponse, nextTick, type ClientSocketState } from './client-socket.js'
 import type { Duplex } from 'stream'
+import { callable } from '../callable-class.js'
 
 export type ConnectFn = NetDialFn
 export type RequestSocket = Duplex & {
@@ -82,7 +83,7 @@ function rewriteForProxiedHttp (request: ClientRequest, options: RequestOptions)
   request.path = url.href
 }
 
-export class ClientRequest extends OutgoingMessage {
+class HttpClientRequest extends OutgoingMessage {
   declare agent: Agent | null | undefined
   declare method: string
   declare path: string
@@ -366,8 +367,9 @@ export class ClientRequest extends OutgoingMessage {
   setSocketKeepAlive (enable?: boolean, initialDelay?: number): void { this.deferToConnect('setKeepAlive', [enable, initialDelay]) }
   clearTimeout (callback?: () => void): void { this.setTimeout(0, callback) }
 }
+export const ClientRequest = callable(HttpClientRequest, 'ClientRequest', 3)
+export type ClientRequest = HttpClientRequest
 
-Object.defineProperty(ClientRequest, 'name', { value: 'ClientRequest' })
 
 export interface HttpModuleOptions {
   readonly defaultPort: number

@@ -260,6 +260,7 @@ export async function dialEngine (request: EngineDialRequest): Promise<EngineDia
       conn.call('conn_keylog')
     }
     if (state.pending.trace === true || options.enableTrace === true) conn.call('conn_trace')
+    if (state.pending.keyCert !== undefined) conn.call('conn_set_context', engineContext(engine, state.pending.keyCert))
     conn.events.trace = (text) => { console.error(text) }
     const fragment = state.pending.maxSendFragment ?? options.maxSendFragment
     if (typeof fragment === 'number') conn.call('set_max_send_fragment', fragment)

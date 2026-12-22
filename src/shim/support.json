@@ -1131,7 +1131,7 @@
         {
           "level": "different",
           "members": ["createServer", "Server"],
-          "note": "Runs on OpenSSL 3.5.4 in the page over `net.listen`, under the same `net.tcp.listen` grant: every option, event and method of Node's server works as there, `addContext`, `setSecureContext`, `SNICallback`, `ALPNCallback`, `requestCert`, session tickets and resumption among them. A certificate, key or bundle is not parsed until a connection uses it, so a bad one is `tlsClientError`, not a throw here. `TLS` over a local socket path is refused. Each handshake runs on the page's thread, so a busy server answers fewer of them a second than one the browser's TLS would.",
+          "note": "Runs on OpenSSL 3.5.4 in the page over `net.listen`, under the same `net.tcp.listen` grant: every option, event and method of Node's server works as there, `addContext`, `setSecureContext`, `SNICallback`, `ALPNCallback`, `requestCert`, session tickets and resumption among them. A certificate, key or bundle is not parsed until a connection uses it, so a bad one is `tlsClientError`, not a throw here. `TLS` over a local socket path is refused. Each handshake and record runs on the page's thread. Measured on loopback in Node, the browser's listener stood in by Node's TLS: 64 against 89 handshakes a second with a 1 KiB answer, and 41 against 167 MiB/s for 10 MiB answers.",
           "report": "slower than native TLS; no TLS over a local path",
           "absent": false
         },

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { createFakePortBroker, type FakePortBroker } from '../../tests/support/fake-port-broker.js'
 import { createFakeTcpSocket, type FakeTcpSocket } from '../../tests/support/fake-tcp-socket.js'
+import * as certs from '../../tls-engine/tests/fixtures/certs.js'
 
 afterEach(() => {
   delete (globalThis as { orivon?: Orivon }).orivon
@@ -195,8 +196,8 @@ describe('https.createServer: listen, close, listen on one port', () => {
     const broker = install()
     const https = (await import('../https.js')).default
     const seen: string[] = []
-    const first = https.createServer({ cert: 'C', key: 'K' })
-    const second = https.createServer({ cert: 'C', key: 'K' })
+    const first = https.createServer({ cert: certs.SERVER_CERT, key: certs.SERVER_KEY })
+    const second = https.createServer({ cert: certs.SERVER_CERT, key: certs.SERVER_KEY })
     watch(seen, 's1', first)
     watch(seen, 's2', second)
     first.listen(8443, '127.0.0.1')

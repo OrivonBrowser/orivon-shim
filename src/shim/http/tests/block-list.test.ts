@@ -261,7 +261,7 @@ describe('https.createServer takes the blockList option as net.createServer does
     const { fake, server } = await started()
     const events: string[] = []
     server.on('connection', () => events.push('connection'))
-    fake.deliver({}, { remoteAddress: '10.1.2.3' })
+    fake.deliver({ remoteAddress: '10.1.2.3' })
     await vi.waitFor(() => expect(events).toEqual(['connection']))
     server.closeAllConnections()
     server.close()
