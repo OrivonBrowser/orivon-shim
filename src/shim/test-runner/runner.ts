@@ -14,6 +14,7 @@ import { FileTest } from './file-test.js'
 import { convertStringToRegExp, readTestFlags } from './flags.js'
 import type { FileRun } from './file-child.js'
 import type { FromFile } from './file-wire.js'
+import { setTimeout } from './real-timers.js'
 import { createHarness, setRunRoot, startSubtestAfterBootstrap, type Harness } from './harness.js'
 import { importFrom } from './load.js'
 import { type TestsStream } from './tests-stream.js'
@@ -28,6 +29,7 @@ export interface FileThread {
   on: (event: string, listener: (value: any) => void) => unknown
   terminate: () => unknown
   stdout?: { on: (event: string, listener: (chunk: unknown) => void) => unknown } | null
+  stderr?: { on: (event: string, listener: (chunk: unknown) => void) => unknown } | null
 }
 
 export type StartFileThread = (run: FileRun) => Promise<FileThread>
@@ -38,7 +40,7 @@ require('node:test')[Symbol.for('orivon.test.file')](workerData, parentPort)`
 const startThread: StartFileThread = async (run) => {
   const { default: threads } = await import('../polyfills/worker-threads.js')
   const Worker = (threads as unknown as { Worker: new (script: string, options: object) => FileThread }).Worker
-  return new Worker(THREAD_SCRIPT, { eval: true, workerData: run, env: { ...globalThis.process.env }, stdout: true })
+  return new Worker(THREAD_SCRIPT, { eval: true, workerData: run, env: { ...globalThis.process.env }, stdout: true, stderr: true })
 }
 
 function requireArray (value: unknown, name: string): asserts value is unknown[] {
@@ -111,10 +113,12 @@ async function runTestFile (harness: Harness, file: string, options: Record<stri
           else if (message.type === 'stderr') subtest.addToReport({ type: 'test:stderr', data: { __proto__: null, file, message: message.message } })
           else {
             code = message.code
-            done()
+            // What the file printed travels on another channel than this message: a turn for it to arrive.
+            setTimeout(done, 0)
           }
         })
         thread.stdout?.on('data', (chunk) => { subtest.addToReport({ type: 'test:stdout', data: { __proto__: null, file, message: String(chunk) } }) })
+        thread.stderr?.on('data', (chunk) => { subtest.addToReport({ type: 'test:stderr', data: { __proto__: null, file, message: String(chunk) } }) })
         thread.on('error', (error) => { failure = error })
         // A thread that ends before it says so (`process.exit`, a crash) ends the file with its code.
         thread.on('exit', (value) => {

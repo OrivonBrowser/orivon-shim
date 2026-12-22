@@ -38,7 +38,8 @@ touching the module's singleton or `process`.
 **A run ends when nothing is left to wait for.** Node ends a run on `beforeExit`, when its event loop is empty. A page's never
 is, so the root ends the run once every declared test has reported and no timer, immediate or handle that
 `process.getActiveResourcesInfo()` lists has appeared since the first test (and on `beforeExit`, where the runtime emits it). A
-`fetch` or a promise that never settles does not hold the run, and a test declared from one is not part of it.
+`fetch` or a promise no test waits on does not hold the run. A test that waits on one that never settles holds it, where
+Node cancels the test: a page cannot tell that nothing is left to settle it.
 
 **What a page's `process` is, for a run.** `process.argv` and `process.execArgv` are empty, so the root has no location and no entry
 file, `spec` lists the failed tests with the summary, and a snapshot file needs `setResolveSnapshotPath`. `process.stdout` is a stream
@@ -49,7 +50,7 @@ not gaps the runner waits on to close.
 
 **Following an `await`.** Node finds the test a call belongs to by the async id of the code that made it. A build through the
 plugin rewrites an app's async functions when the app imports `node:test`, so a `test()` made after an `await` belongs to its
-test, as in Node. A file `run()` loads at run time is not rewritten: there, such a call belongs to the root. `t.test(...)` and
+test, as in Node. A file loaded at run time gets the same rewrite (`../polyfills/module-carry.ts`). `t.test(...)` and
 `t.before(...)` name their test and are not affected. An error is first looked up in the context the carrier recorded for it
 (`$oc$.inFailureFrame`), then by the rule below.
 
@@ -66,7 +67,7 @@ handlers still see the error. The listeners come off when the run ends, so an er
 
 **The command line is `process.execArgv` and `NODE_OPTIONS`.** `flags.ts` reads the `--test-*` flags there, so an app or a
 build sets them; `createHarness()` takes the same as options and reads none. `run()` refuses `watch` and `coverage` by name. Its
-thread's console output reaches the console, not `test:stdout`, and `execArgv` there is not a runtime's flags. `mock.module`
+thread's output comes back as `test:stdout` and `test:stderr`; of its `execArgv`, the `--test-*` flags and `--import` act. `mock.module`
 replaces what the run-time loader serves (`require`, `import()` of a file), not an `import` a bundle already linked. Source maps
 and rerunning failures are not built.
 
