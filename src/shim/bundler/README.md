@@ -147,7 +147,7 @@ for (const { kind, name, file, line } of standIns) console.warn(`${file}:${line}
 | `dirname` | `'main-folder'`, `'source-folder'` | `__dirname` and `__filename` stay the free names esbuild leaves |
 | `appRoot` | a folder | the build's working folder; read only with `dirname: 'source-folder'` |
 | `standIns` | an array the plugin fills | a package's unmapped builtin fails the build |
-| `asyncContext` | `'auto'` (the default when `modules` is `'bundled'`; `true` is the default when `'shared'`, since one bundle cannot see what another imports): an app that asks for `async_hooks`, `domain` or `node:test` has its async functions rewritten, so a store follows an `await` ([`../async-context/`](../async-context/README.md)); `true` rewrites any app, `false` none | `'auto'` |
+| `asyncContext` | `'auto'` (the default when `modules` is `'bundled'`; `true` is the default when `'shared'`, since one bundle cannot see what another imports): an app that asks for `async_hooks`, `domain` or `node:test` has its async functions rewritten, so a store follows an `await` ([`../async-context/`](../async-context/README.md)); `true` rewrites any app, `false` none. The build prints a warning for each file and function it could not, and none is rewritten without `bundle: true` | `'auto'` |
 
 **`modules: 'shared'`: the bundle holds no builtin and no `electron`.** Every row of the table, and
 `@electron/remote/main`, resolves to a stub whose whole body is
