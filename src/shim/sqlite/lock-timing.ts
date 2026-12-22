@@ -3,7 +3,9 @@
 
 export const lockTiming = {
   /** A holder whose mark was not written for this long is taken for dead. It beats at a quarter of this. */
-  staleMs: 20_000
+  staleMs: 20_000,
+  /** How long a commit waits for statements that are being read, and a statement for a commit, before SQLITE_BUSY and beside `timeout`. */
+  graceMs: 100
 }
 
 /** Blocks for `ms`: `Atomics.wait` where the thread may block, a spin where it may not (a page's main thread). */

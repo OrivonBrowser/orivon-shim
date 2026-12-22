@@ -156,6 +156,10 @@ async function onFile (request) {
     throw held
   }
   const { handle } = file
+  // A change made under a lock that may be another's by now (sqlite/lock-folder.ts).
+  if (request.before !== undefined && Date.now() > request.before && (request.op === 'pwrite' || request.op === 'ftruncate')) {
+    throw Object.assign(new Error('the call was carried out too late: what it was made under may have ended'), { code: 'timeout', platformCode: 'ETIMEDOUT' })
+  }
   if (request.op === 'pread') return await readAll(handle, request.position, request.length)
   if (request.op === 'pwrite') await writeAll(handle, request.position, request.data)
   else if (request.op === 'ftruncate') await admitted(() => handle.truncate(request.length))

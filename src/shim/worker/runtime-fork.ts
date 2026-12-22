@@ -20,6 +20,7 @@ import { NODE_IDENTITY } from '../node-identity.js'
 import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../virtual-root.js'
 import { Liveness, trackScope } from './liveness.js'
 import { loadModule } from './missing-module.js'
+import { heldProgram, programAt } from './held-program.js'
 import { createOrivonClient } from './orivon-client.js'
 import { pipeStdin, publishStdin } from './stdin-stream.js'
 import type { PageMail } from './page-wait.js'
@@ -324,7 +325,9 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
   parent.post({ type: 'started' })
   liveness.ref()
   try {
+    programAt(scope, start.url)
     await loadModule(start.url, load)
+    await heldProgram(scope)
   } catch (error) {
     crash(error)
   }

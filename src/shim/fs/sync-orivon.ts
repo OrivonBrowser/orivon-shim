@@ -12,6 +12,7 @@
 // twin at all -- a Worker with no SharedArrayBuffer -- `syncFs()` throws
 // fs/unsupported.ts's own OrivonFsUnsupportedError.
 
+import { callDeadline, refuseLate } from '../worker/call-deadline.js'
 import { SYNCHRONOUS } from '../worker/sync-channel.js'
 import { getOrivon } from '../orivon-global.js'
 import { OrivonFsUnsupportedError } from './unsupported.js'
@@ -218,6 +219,8 @@ export function sleepSync (ms: number): boolean {
 function retryLimited<T> (run: () => T, sleep: (ms: number) => boolean | void): T {
   let spun: number | undefined
   for (let attempt = 0; ; attempt += 1) {
+    // A wait for the budget can outlast what the call was allowed under.
+    refuseLate(callDeadline())
     try {
       return run()
     } catch (error) {
