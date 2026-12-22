@@ -10,6 +10,7 @@ import { Readable, Writable } from 'stream'
 import { codedError } from '../node-errors.js'
 import { ChildInput } from './child-input.js'
 import { lineSink } from '../wasi/stdio.js'
+import { holdPipe, holdProcess, type ChildHandle } from './child-hold.js'
 import { registerChild, releaseChild } from './pids.js'
 import { CHILD_PIPE, readFrom, writeTo, type Redirect } from './stdio.js'
 import { isSignalReport, signalMessage } from '../child-signals.js'
@@ -62,6 +63,11 @@ function failedStart (message: unknown, script: string | undefined): string {
 class OutputStream extends Readable {
   readonly [CHILD_PIPE] = true
   #ack: (() => void) | undefined
+  /** The pipe's hold on the realm that started the child (child-hold.ts). */
+  hold: ChildHandle | undefined
+
+  ref (): this { this.hold?.set(true); return this }
+  unref (): this { this.hold?.set(false); return this }
 
   constructor () {
     super({ autoDestroy: true, emitClose: true })
@@ -107,6 +113,8 @@ export class ChildProcess extends EventEmitter {
   /** Output still being written into a descriptor or a stream: 'exit' waits for it. */
   #writing: Promise<unknown> = Promise.resolve()
   readonly #inherit: Record<StreamName, ReturnType<typeof lineSink>>
+  /** What holds the realm that started this child until it closes (child-hold.ts); a thread is held by its Worker. */
+  readonly #handles: { process: ChildHandle, channel: ChildHandle | undefined, pipes: ChildHandle[] } | undefined
 
   constructor (options: ChildOptions) {
     super()
@@ -114,7 +122,7 @@ export class ChildProcess extends EventEmitter {
     this.spawnfile = options.spawnfile
     this.spawnargs = options.spawnargs
     this.connected = options.ipc
-    if (options.ipc) this.channel = { ref: () => {}, unref: () => {}, refCounted: () => {}, unrefCounted: () => {} }
+    if (options.ipc) this.channel = { ref: () => { this.#handles?.channel?.set(true) }, unref: () => { this.#handles?.channel?.set(false) }, refCounted: () => {}, unrefCounted: () => {} }
     const [stdinMode, stdoutMode, stderrMode] = options.stdio
     const source = options.redirects?.[0]
     this.input = new ChildInput((message) => { this.#post(message) }, { inherit: stdinMode === 'inherit' && source === undefined, messages: options.thread === true })
@@ -130,6 +138,10 @@ export class ChildProcess extends EventEmitter {
     // on a slow first connection, much longer) after `spawn()`/`fork()`
     // already handed the caller this object with `pid` still unset.
     this.pid = options.thread === true ? undefined : registerChild(this)
+    if (options.thread !== true) {
+      const pipes = [this.stdout, this.stderr].filter((stream) => stream !== null).map((stream) => ((stream as OutputStream).hold = holdPipe()))
+      this.#handles = { process: holdProcess(this), channel: options.ipc ? holdPipe() : undefined, pipes }
+    }
     // A child with no input of its own reads an end; one wired to a descriptor or a stream reads that.
     if (source !== undefined) readFrom(source, (data) => { this.input.write(data) }, () => { this.input.end() })
     else if (stdinMode !== 'pipe' && !this.input.inherited) this.input.end()
@@ -202,11 +214,12 @@ export class ChildProcess extends EventEmitter {
     queueFromEventLoop(() => { this.emit('disconnect') })
   }
 
-  ref (): void {}
-  unref (): void {}
+  ref (): void { this.#handles?.process.set(true) }
+  unref (): void { this.#handles?.process.set(false) }
 
   #closeChannel (): void {
     this.connected = false
+    this.#handles?.channel?.release()
     if (this.channel !== undefined) this.channel = null
   }
 
@@ -303,11 +316,17 @@ export class ChildProcess extends EventEmitter {
   #announceEnd (code: number | null, signal: string | null, emitExit: boolean, wasConnected: boolean): void {
     // The channel closes with the process, and a listener hears so before it hears the exit, as in Node.
     if (wasConnected) fromEventLoop(() => { this.emit('disconnect') })
+    // The process is gone at its exit; its pipes hold until they are read to their end.
+    this.#handles?.process.release()
     if (emitExit) this.emit('exit', code, signal)
     const outputs = [this.stdout, this.stderr].filter((stream): stream is Readable => stream !== null)
     let open = outputs.length
-    const closed = (): void => { if (--open === 0) this.emit('close', code, signal) }
-    if (open === 0) queueFromEventLoop(() => { this.emit('close', code, signal) })
+    const close = (): void => {
+      this.emit('close', code, signal)
+      for (const pipe of this.#handles?.pipes ?? []) pipe.release()
+    }
+    const closed = (): void => { if (--open === 0) close() }
+    if (open === 0) queueFromEventLoop(close)
     for (const stream of outputs) {
       stream.once('close', closed)
       stream.push(null)

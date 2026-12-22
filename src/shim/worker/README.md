@@ -137,6 +137,13 @@ fetch, `orivon.*` call or open handle is pending, it emits
 `'beforeExit'`, then `'exit'`, and ends with code 0. Scheduling that must not keep it alive uses
 the unwrapped `setTimeout` that `trackScope` returns.
 
+**What holds a forked child or a thread** is one count, its `Liveness`, published under `FORK_LIVENESS_SYMBOL`.
+It takes a reference for a pending timer, immediate or `fetch`; an `orivon.*` call in flight; a socket or server until
+it closes or is unref'd (`../net/handle-ref.ts`, an open file holding nothing, as in Node); a referenced message port
+or `BroadcastChannel`; a `Worker`; the IPC channel while something listens on it; standard input while it is read; a
+watcher; and a `ChildProcess` (`../child-process/child-hold.ts`). The child ends two turns after the count reaches
+zero: Chromium reports a rejection nothing handled between one timer and the next, and Node's child exits 1 for it.
+
 **A child's timers are Node's objects** (`liveness.ts`): `setTimeout`, `setInterval` and `setImmediate`
 return a value with `ref`, `unref`, `hasRef`, `refresh` (timers) and `close`, which reports a number when
 asked, and `clearTimeout` takes the object or that number. A server library calls `refresh()` on its ping

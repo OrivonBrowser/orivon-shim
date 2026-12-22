@@ -15,21 +15,27 @@
 // translates the options and refuses by name what the listener cannot honour.
 
 import { Socket, kDial, socketOptionsFrom, type NetDialFn, type SocketOptions } from './socket.js'
-import { Server as NetServer, kSecureAccept, type NetListenFn, type SecureAcceptFn, type ServerOptions } from './server.js'
+import { Server as NetServer, kSecureAccept, kListenKind, type NetListenFn, type SecureAcceptFn, type ServerOptions } from './server.js'
 import { normalizeConnectArgs, type ConnectTarget } from './args.js'
 import { getOrivon } from '../orivon-global.js'
+import { connectNeedsEngine } from '../tls-engine/route.js'
+import { EngineSocket, type CipherInfo } from '../tls-engine/socket-state.js'
+import { dialEngine, DialFailure, type ServerSide } from '../tls-engine/dial.js'
+import { SecureListenerState } from '../tls-engine/listener.js'
+import type { DuplexLike } from '../tls-engine/transport.js'
+import { codedError } from '../node-errors.js'
+import { invalidArgType } from '../arg-errors.js'
 import { isIP } from './isip.js'
 import { refusedConnect } from './refused.js'
 import { refuseShim, type OrivonShimError } from '../errors.js'
 import { otherTlsMember } from './module-refusals.js'
-import { throwUncaught } from '../uncaught.js'
+import { fromEventLoop, throwUncaught } from '../uncaught.js'
 import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 import { checkServerIdentity } from './tls-identity.js'
 import { SecureContext, convertALPNProtocols, createSecureContext, getCiphers, tlsExports } from './tls-context.js'
 import { nodePeerCertificate, planTls, verdictFor, type TlsPlan, type TlsVerdict } from './tls-options.js'
 import { isVerificationCode, verificationError } from './tls-verify-errors.js'
-import { planSecureListen, refuseServerMethod } from './tls-server-options.js'
 import { getCACertificates } from './tls-ca-certificates.js'
 import { setDefaultCACertificates } from './tls-default-ca.js'
 import { ROOT_CERTIFICATES, bundledRootCertificates } from './root-certificates.js'
@@ -87,6 +93,9 @@ function secureDial (dial: SecureDialFn, plan: TlsPlan | OrivonShimError, state:
   }
 }
 
+/** `new TLSSocket(socket, options)`'s options besides Node's: the server that made it. */
+type TlsSocketOptions = TlsConnectOptions & Record<string, unknown>
+
 export class TLSSocket extends Socket {
   readonly encrypted = true
   authorized = false
@@ -94,27 +103,113 @@ export class TLSSocket extends Socket {
   authorizationError: string | null = null
   alpnProtocol: string | false = false
   servername: string | false = false
-  private readonly plan: TlsPlan | OrivonShimError
+  /** The server that accepted this socket, on the engine. */
+  server: ServerSide | undefined
+  private readonly plan: TlsPlan | OrivonShimError | undefined
   private readonly state: HandshakeState
+  private readonly tlsOptions: TlsSocketOptions
+  /** Set when the handshake runs on the shim's own engine (../tls-engine/README.md). */
+  private engine: EngineSocket | undefined
+  private readonly wrapped: DuplexLike | undefined
+  private secureContext: unknown
 
-  /** `new TLSSocket(socket)` wraps an existing socket in Node; here the first argument must be absent. */
+  /** `new TLSSocket(socket[, options])` upgrades an existing socket, as the `socket` option of `tls.connect` does. */
   constructor (socket?: unknown, options: TlsConnectOptions = {}) {
-    const plan = planTls(options, 'tls.connect')
+    const given = options as TlsSocketOptions
+    const wrapped = (socket ?? given.socket ?? undefined) as DuplexLike | undefined
+    if (wrapped !== undefined && typeof wrapped.on !== 'function') throw invalidArgType('options.socket', 'an instance of Duplex', wrapped)
+    const onEngine = connectNeedsEngine(wrapped === undefined ? given : { ...given, socket: wrapped })
+    const plan = onEngine ? undefined : planTls(given, 'tls.connect')
     const state: HandshakeState = {}
-    const dial = (options[kDial] as SecureDialFn | undefined) ?? ((opts) => getOrivon().net.connectSecure(opts))
-    super(socketOptionsFrom(options, secureDial(dial, plan, state, options.servername)))
-    if (socket !== undefined && socket !== null) {
-      throw refuseShim('new tls.TLSSocket(socket)', 'unimplemented',
-        'new tls.TLSSocket(socket): wrapping an existing socket is not available -- orivon.net.connectSecure opens a ' +
-        'connection that is TLS from its first byte. Use tls.connect() to open a new TLS connection.')
-    }
+    // The dial reaches the socket only once connect() runs it, after super() has returned.
+    const self: { socket?: TLSSocket } = {}
+    const brokerDial = secureDial((given[kDial] as SecureDialFn | undefined) ?? ((opts) => getOrivon().net.connectSecure(opts)), plan ?? planTls({ ...given, socket: undefined }, 'tls.connect'), state, given.servername)
+    super(socketOptionsFrom(given, async (opts) => {
+      const own = self.socket!
+      // A listener added right after connect() asks for what only the engine reports.
+      if (own.engine !== undefined || own.wantsEngineEvents()) return await own.engineDial(opts.host, opts.port, opts.signal)
+      return await brokerDial(opts)
+    }))
+    self.socket = this
     this.plan = plan
     this.state = state
+    this.tlsOptions = given
+    this.wrapped = wrapped
+    this.server = given.server as ServerSide | undefined
+    if (!onEngine) return
+    // Node builds the context here, so a bad option throws from the constructor.
+    this.secureContext = given.secureContext ?? createSecureContext(given.isServer === true ? { honorCipherOrder: true, ...given } : given)
+    this.engine = new EngineSocket((event, session) => { this.emit(event, session) })
+    if (wrapped !== undefined) this.upgrade(wrapped)
+  }
+
+  private wantsEngineEvents (): boolean {
+    if (this.listenerCount('session') === 0 && this.listenerCount('keylog') === 0 && this.listenerCount('OCSPResponse') === 0) return false
+    this.secureContext = this.tlsOptions.secureContext ?? createSecureContext(this.tlsOptions)
+    this.engine = new EngineSocket((event, session) => { this.emit(event, session) })
+    return true
+  }
+
+  /** Runs the handshake over `wrapped`, which may still be connecting. */
+  private upgrade (wrapped: DuplexLike): void {
+    const raw = wrapped as DuplexLike & { connecting?: boolean, once?: (event: string, listener: () => void) => void }
+    if (raw.connecting === true) raw.once?.('connect', () => { this.emit('connect') })
+    // An error before the engine has loaded ends the handshake, as one after does; it is never the process's own.
+    wrapped.on('error', () => {})
+    this.dialThrough(async (signal) => await this.engineDial('', 0, signal), '', 0)
+  }
+
+  private async engineDial (host: string, port: number, signal: AbortSignal | undefined): Promise<SecureHandle> {
+    const engine = this.engine!
+    const options = { ...this.tlsOptions, ...(this.wrapped === undefined ? { host, port } : {}) }
+    if (this.wrapped !== undefined) Object.assign(this, pickAddresses(this.wrapped))
+    try {
+      const { handle, verdict } = await dialEngine({
+        options,
+        secureContext: this.secureContext,
+        state: engine,
+        wrapped: this.wrapped,
+        host,
+        port,
+        signal,
+        listening: (event) => this.listenerCount(event) > 0,
+        emit: (event, ...args) => { fromEventLoop(() => { this.emit(event, ...args) }) },
+        server: this.server
+      })
+      this.servername = verdict.servername
+      this.state.handle = Object.assign(handle, { alpnProtocol: verdict.alpnProtocol }) as SecureHandle
+      this.state.verdict = { authorized: verdict.authorized, authorizationError: verdict.authorizationError, error: verdict.error }
+      if (verdict.error !== undefined) {
+        this.state.failure = verdict.error
+        handle.close().catch(() => {})
+        throw verdict.error
+      }
+      return this.state.handle
+    } catch (error) {
+      // A refused or failed plain dial reads as `net`'s; what the handshake threw is the app's as it is.
+      if (error instanceof DialFailure) throw error.error
+      this.state.failure = error as Error
+      const at = error as Error & { code?: string, host?: string, port?: number }
+      if (at.code === 'ECONNRESET') Object.assign(at, { host: options.host, port: options.port })
+      throw error
+    }
   }
 
   /** The named refusal for options nothing could apply, or undefined. */
   planRefusal (): OrivonShimError | undefined {
     return this.plan instanceof Error ? this.plan : undefined
+  }
+
+  /** TLS over a local socket is not offered: the browser makes TLS connections over TCP only. */
+  protected override connectPath (path: string, callback: (() => void) | undefined): this {
+    if (callback !== undefined) this.once('connect', callback)
+    this.connecting = true
+    queueMicrotask(() => {
+      this.connecting = false
+      this.destroy(refuseShim('tls.connect(path)', 'not-applicable',
+        `TLS over the local socket '${path}' is not available: orivon.net makes TLS connections to TCP peers only.`))
+    })
+    return this
   }
 
   /** The browser verifies the certificate for the name it is dialled by, so this socket never dials an address of its own choosing. */
@@ -123,6 +218,8 @@ export class TLSSocket extends Socket {
   }
 
   override connect (...args: readonly unknown[]): this {
+    // A wrapped socket is connected, or connecting, on its own.
+    if (this.wrapped !== undefined) return this
     const { options } = normalizeConnectArgs(args)
     const host = typeof options.host === 'string' && options.host !== '' ? options.host : 'localhost'
     const servername = typeof options.servername === 'string' ? options.servername : host
@@ -148,11 +245,18 @@ export class TLSSocket extends Socket {
   }
 
   protected override onConnected (): void {
+    // As Node, a connected socket reads before anyone listens, so the peer's end is seen.
+    this.read(0)
     this.authorized = this.state.verdict?.authorized ?? true
     this.authorizationError = this.state.verdict?.authorizationError ?? null
     this.alpnProtocol = this.state.handle?.alpnProtocol ?? false
-    super.onConnected()
-    if (this.state.verdict?.thrown === undefined) this.emit('secureConnect')
+    // A wrapped socket was connected already, and a server's side only becomes secure.
+    if (this.wrapped === undefined) super.onConnected()
+    if (this.tlsOptions.isServer !== true && this.state.verdict?.thrown === undefined) this.emit('secureConnect')
+    if (this.engine !== undefined) {
+      this.engine.releaseSessions()
+      this.emit('secure')
+    }
   }
 
   /**
@@ -163,11 +267,19 @@ export class TLSSocket extends Socket {
   protected override failDial (error: unknown, host: string, port: number): void {
     const failure = this.connectFailure(error, host, port)
     const { code } = failure as { code?: unknown }
+    if (this.tlsOptions.isServer === true) {
+      // Node tells the server, and destroys the socket with no 'error' of its own.
+      if ((failure as { silent?: boolean }).silent !== true) this.emit('_tlsError', failure)
+      this.destroy()
+      return
+    }
     if (error !== this.state.failure && !isVerificationCode(code)) { this.destroy(failure); return }
     this.authorized = false
     this.authorizationError = typeof code === 'string' ? code : failure.message
-    this.emit('connect')
-    this.emit('ready')
+    if (this.wrapped === undefined) {
+      this.emit('connect')
+      this.emit('ready')
+    }
     this.destroy(failure)
   }
 
@@ -182,21 +294,65 @@ export class TLSSocket extends Socket {
 
   /**
    * The peer's certificate (the server's on a dialled socket, the client's on
-   * an accepted one) as the broker reported it, in Node's shape
-   * (`raw`/`pubkey` as Buffers); `{}` before the handshake or when none was
-   * presented, null once destroyed. No chain: `detailed` adds no
-   * `issuerCertificate`, which the broker does not report.
+   * an accepted one) in Node's shape; `{}` before the handshake or when none was
+   * presented, null once destroyed. The browser reports no chain, so only a
+   * socket on the engine answers `detailed` with `issuerCertificate`.
    */
-  getPeerCertificate (_detailed?: boolean): Record<string, unknown> | null {
+  getPeerCertificate (detailed?: boolean): Record<string, unknown> | null {
     if (this.destroyed) return null
+    if (this.engine !== undefined) return this.engine.peerCertificate(detailed === true)
     return nodePeerCertificate(this.state.handle?.peerCertificate)
   }
 
-  getCertificate (): Record<string, never> { return {} }
+  getCertificate (): Record<string, unknown> | null { return this.engine === undefined ? {} : this.destroyed ? null : this.engine.certificate() }
   /** null is Node's answer for a socket whose protocol is unknown to it. */
-  getProtocol (): string | null { return null }
-  getSession (): undefined { return undefined }
-  isSessionReused (): boolean { return false }
+  getProtocol (): string | null { return this.engine?.protocol() ?? null }
+  getSession (): Buffer | undefined { return this.engine?.session() }
+  isSessionReused (): boolean { return this.engine?.isReused() ?? false }
+
+  // What only a connection on the engine knows; on the browser's own, these answer undefined.
+  getCipher (): CipherInfo | undefined { return this.engine?.cipher() }
+  getTLSTicket (): Buffer | undefined { return this.engine?.ticket() }
+  setSession (session: unknown): void { this.engine?.setSession(session) }
+  getEphemeralKeyInfo (): Record<string, unknown> | null { return this.engine?.ephemeralKeyInfo() ?? null }
+  getFinished (): Buffer | undefined { return this.engine?.finished(false) }
+  getPeerFinished (): Buffer | undefined { return this.engine?.finished(true) }
+  getSharedSigalgs (): string[] { return this.engine?.sharedSigalgs() ?? [] }
+  setMaxSendFragment (size: number): boolean { return this.engine?.setMaxSendFragment(size) ?? false }
+  enableTrace (): void { this.engine?.enableTrace() }
+  disableRenegotiation (): void { if (this.engine !== undefined) this.engine.pending.renegotiationOff = true }
+
+  exportKeyingMaterial (length: number, label: string, context?: Buffer): Buffer {
+    if (this.engine === undefined) {
+      throw refuseShim('tls.TLSSocket#exportKeyingMaterial', 'unimplemented',
+        'exportKeyingMaterial is not available on a connection the browser made: name an option only the shim\'s own TLS applies, such as minVersion.')
+    }
+    return this.engine.exportKeyingMaterial(length, label, context)
+  }
+
+  renegotiate (options: unknown, callback?: (error: Error | null) => void): boolean | undefined {
+    if (typeof options !== 'object' || options === null) throw codedError(TypeError, 'ERR_INVALID_ARG_TYPE', 'The "options" argument must be of type object')
+    if (callback !== undefined && typeof callback !== 'function') throw codedError(TypeError, 'ERR_INVALID_ARG_TYPE', 'The "callback" argument must be of type function')
+    const conn = this.engine?.conn
+    if (this.destroyed) return undefined
+    if (conn === undefined || this.engine!.pending.renegotiationOff === true) {
+      const error = codedError(Error, 'ERR_TLS_RENEGOTIATION_DISABLED', 'TLS session renegotiation disabled for this socket')
+      queueMicrotask(() => callback?.(error))
+      return false
+    }
+    return conn.renegotiate((error) => { callback?.(error) })
+  }
+}
+// A bundle renames a class whose name another module also declares; Node's name stays.
+Object.defineProperty(TLSSocket, 'name', { value: 'TLSSocket', configurable: true })
+
+/** The addresses of the socket an upgrade wraps, which the upgraded socket reports as its own. */
+function pickAddresses (from: DuplexLike): Record<string, unknown> {
+  const picked: Record<string, unknown> = {}
+  for (const name of ['remoteAddress', 'remotePort', 'localAddress', 'localPort'] as const) {
+    if (from[name] !== undefined) picked[name] = from[name]
+  }
+  return picked
 }
 
 /** Node's tls.connect overloads: `(options[, cb])`, `(port[, host][, options][, cb])`. The third-position options object is merged in. */
@@ -224,23 +380,77 @@ export function connect (...args: readonly unknown[]): TLSSocket {
   return connectTls(options, callback)
 }
 
-/** What a TLS listener asks the broker for, and how it wraps what it accepts. */
+/** What a TLS listener asks for, and how it wraps what it accepts. */
 export interface SecureListener {
   readonly listen: NetListenFn
   readonly accept: SecureAcceptFn
+  readonly state: SecureListenerState
 }
 
 /**
- * The listener behind `tls.createServer` and `https.createServer`: throws the
- * named refusal for an option the broker cannot honour, now and not at
- * `listen()`. `orivon.net.listenSecure` is looked up when `listen()` runs.
+ * The listener behind `tls.createServer` and `https.createServer`: the browser's (`orivon.net.listenSecure`) for
+ * what it honours as Node would, the shim's own TLS over `orivon.net.listen` for the rest. The route is read when
+ * `listen()` runs.
  */
 export function secureListener (options: Record<string, unknown>, api: string): SecureListener {
-  const broker = planSecureListen(options, api)
-  return {
-    listen: async ({ port, scope }) => await getOrivon().net.listenSecure({ ...broker, port, scope }),
-    accept: (handle, socketOptions) => TLSSocket.fromAcceptedSecure(handle as AcceptedSecureSocket, socketOptions)
+  const state = new SecureListenerState(options, api)
+  const listen: NetListenFn = async ({ port, scope }) => {
+    state.listening = true
+    if (state.onEngine) return await getOrivon().net.listen({ port, scope })
+    return await getOrivon().net.listenSecure({ ...state.broker!, port, scope })
   }
+  // Listeners of the same certificate and options may take over each other's kept handle (listener.ts).
+  Object.defineProperty(listen, kListenKind, {
+    get: () => state.onEngine ? undefined : `tls:${JSON.stringify(state.broker, (_key, value: unknown) => value instanceof Uint8Array ? Array.from(value).join(',') : value)}`
+  })
+  return {
+    state,
+    listen,
+    accept: {
+      accept: (handle, socketOptions) => state.onEngine
+        ? Socket.fromAccepted(handle, { ...socketOptions, allowHalfOpen: true })
+        : TLSSocket.fromAcceptedSecure(handle as AcceptedSecureSocket, socketOptions),
+      announce: (server, socket) => {
+        if (state.onEngine) upgradeAccepted(state, server as unknown as ServerSide, socket)
+        else server.emit('secureConnection', socket)
+      }
+    }
+  }
+}
+
+/** The handshake of one accepted connection on the engine: 'secureConnection', or the server's 'tlsClientError'. */
+function upgradeAccepted (state: SecureListenerState, server: ServerSide, raw: Socket): void {
+  const side: ServerSide = Object.assign(Object.create(server) as ServerSide, { contextFor: (name: string) => state.contextFor(name) })
+  const options = state.options
+  const socket = new TLSSocket(raw, {
+    ...options,
+    secureContext: state.secureContext(),
+    isServer: true,
+    server: side,
+    allowHalfOpen: (raw as Socket & { allowHalfOpen?: boolean }).allowHalfOpen === true && options.allowHalfOpen === true
+  } as TlsConnectOptions)
+  let settled = false
+  const timeout = state.handshakeTimeout
+  const timer = timeout > 0
+    ? setTimeout(() => { fail(codedError(Error, 'ERR_TLS_HANDSHAKE_TIMEOUT', 'TLS handshake timeout')); socket.destroy() }, timeout)
+    : undefined
+  const fail = (error: Error): void => {
+    if (settled) return
+    settled = true
+    clearTimeout(timer)
+    server.emit('tlsClientError', error, socket)
+  }
+  socket.on('_tlsError', fail)
+  // As Node's, a server's socket always listens: an error nobody else hears is not the process's own.
+  socket.on('error', () => {})
+  socket.on('keylog', (line: Buffer) => { server.emit('keylog', line, socket) })
+  socket.once('secure', () => {
+    if (settled) return
+    settled = true
+    clearTimeout(timer)
+    server.emit('secureConnection', socket)
+  })
+  socket.once('close', () => { clearTimeout(timer) })
 }
 
 /** The options of `net.createServer` that reach an accepted socket, as `net.Server` passes them. */
@@ -265,6 +475,8 @@ export type SecureConnectionListener = (socket: TLSSocket) => void
  * resets a failed handshake and counts it, and the app never sees it.
  */
 export class Server extends NetServer {
+  private readonly secure: SecureListenerState
+
   constructor (optionsOrListener?: Record<string, unknown> | SecureConnectionListener, maybeListener?: SecureConnectionListener) {
     const options = typeof optionsOrListener === 'function' ? {} : optionsOrListener ?? {}
     const listener = typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener
@@ -273,14 +485,24 @@ export class Server extends NetServer {
     // `tls.Server` is a `net.Server` in Node, so it takes the list and checks it, though `tls.connect` takes none.
     if (options.blockList) serverOptions.blockList = options.blockList
     super(secure.listen, serverOptions)
+    this.secure = secure.state
     if (typeof listener === 'function') this.on('secureConnection', listener)
   }
 
-  addContext (): never { throw refuseServerMethod('tls.Server', 'addContext') }
-  setSecureContext (): never { throw refuseServerMethod('tls.Server', 'setSecureContext') }
-  setTicketKeys (): never { throw refuseServerMethod('tls.Server', 'setTicketKeys') }
-  getTicketKeys (): never { throw refuseServerMethod('tls.Server', 'getTicketKeys') }
+  addContext (servername: string, context: unknown): void { this.secure.addContext(servername, context) }
+  setSecureContext (options: unknown): void { this.secure.setSecureContext(options) }
+  setTicketKeys (keys: unknown): void { this.secure.setTicketKeys(keys) }
+  getTicketKeys (): Buffer { return this.secure.getTicketKeys() }
+
+  /** `https.Server` is a `tls.Server` in Node; here it is an `http.Server` carrying this brand. */
+  static override [Symbol.hasInstance] (value: unknown): boolean {
+    return Function.prototype[Symbol.hasInstance].call(this, value) || (this === Server && typeof value === 'object' && value !== null && kTlsServer in value)
+  }
 }
+// A bundle renames a class whose name another module also declares; Node's name stays.
+Object.defineProperty(Server, 'name', { value: 'Server', configurable: true })
+
+export const kTlsServer: unique symbol = Symbol('orivon-node-shim.tls-server')
 
 /** `tls.createServer([options][, secureConnectionListener])`. */
 export function createServer (optionsOrListener?: Record<string, unknown> | SecureConnectionListener, listener?: SecureConnectionListener): Server {
@@ -313,6 +535,10 @@ function tlsDefaultExport (): typeof tlsExports {
     getCACertificates,
     setDefaultCACertificates
   })
+  // A minified bundle drops function names; Node's stay (its getCiphers has none).
+  for (const name of ['connect', 'createServer', 'checkServerIdentity', 'convertALPNProtocols', 'createSecureContext', 'getCACertificates', 'setDefaultCACertificates'] as const) {
+    Object.defineProperty(exported[name], 'name', { value: name, configurable: true })
+  }
   // orivon:locked-global -- the property of the tls object that Node defines as an accessor that cannot be redefined or deleted; the object is no page global
   Object.defineProperty(exported, 'rootCertificates', { get: bundledRootCertificates, enumerable: true, configurable: false })
   return exported

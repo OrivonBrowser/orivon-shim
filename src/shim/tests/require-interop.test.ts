@@ -61,9 +61,9 @@ describe('a bundled CommonJS require() names the gap (A287)', () => {
     expect(result).toMatchObject({ name: 'function', api: 'true,true,USE_MAIN_CONTEXT_DEFAULT_LOADER,DONT_CONTEXTIFY' })
   })
 
-  it('net (custom-classify bucket): require(\'net\')._createServerHandle() refuses by name', async () => {
-    const result = await runBundledConsumer(consumer('net', 'mod._createServerHandle()'))
-    expect(result).toMatchObject({ name: 'OrivonShimError', api: 'net._createServerHandle' })
+  it('http (custom-classify bucket): require(\'http\')._connectionListener() refuses by name', async () => {
+    const result = await runBundledConsumer(consumer('http', 'mod._connectionListener()'))
+    expect(result).toMatchObject({ name: 'OrivonShimError', api: 'http._connectionListener' })
   })
 
   it('net: require(\'net\').getDefaultAutoSelectFamily() runs and answers as Node does', async () => {
