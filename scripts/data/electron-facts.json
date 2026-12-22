@@ -2,6 +2,68 @@
   "electron": "44.9.3",
   "platform": "linux",
   "facts": {
+    "clipboard-items": {
+      "text": {
+        "read": "one",
+        "items": [
+          [
+            "text/plain"
+          ]
+        ],
+        "has": true,
+        "hasHtml": false
+      },
+      "rich": {
+        "items": [
+          [
+            "image/png",
+            "text/html",
+            "text/plain"
+          ]
+        ],
+        "text": "two",
+        "html": {
+          "type": "text/html",
+          "text": true
+        },
+        "missing": "rejects Error: The type 'text/rtf' was not found in the ClipboardItem"
+      },
+      "custom": {
+        "items": [
+          [
+            "web application/x-own"
+          ]
+        ],
+        "has": true,
+        "text": ""
+      },
+      "cleared": {
+        "text": "",
+        "items": [
+          []
+        ]
+      },
+      "item": {
+        "types": [
+          "text/plain"
+        ],
+        "got": [
+          "Blob",
+          "text/plain",
+          "x"
+        ],
+        "empty": "rejects TypeError: Failed to construct 'ClipboardItem': at least one MIME type is required.",
+        "number": [
+          "text/plain"
+        ]
+      },
+      "write": {
+        "nothing": "resolves",
+        "notAnItem": "rejects TypeError: clipboard.write expects an array of ClipboardItem",
+        "notAnArray": "rejects TypeError: clipboard.write expects an array of ClipboardItem"
+      },
+      "selection": "function"
+    },
     "linux-names": {
       "types": {
         "clipboard.readHTML": "undefined",
@@ -22,6 +84,122 @@
       "autoUpdater": {
         "feedURL": "",
         "events": []
+      }
+    },
+    "native-image": {
+      "empty": {
+        "isEmpty": true,
+        "size": "0x0",
+        "factors": [],
+        "aspect": 1,
+        "png": 0,
+        "jpeg": 0,
+        "bitmap": 0,
+        "dataURL": "data:image/png;base64,",
+        "resized": "empty",
+        "cropped": "empty"
+      },
+      "pixels": {
+        "bitmap": "0000ffff0064008000000000ffffffff",
+        "factors": [
+          1
+        ],
+        "pngBitmap": "0000ffff0064008000000000ffffffff",
+        "dataURL": "data:image/png;base64,",
+        "fromBitmap": "0a141e80ffffffff",
+        "fromBitmapThroughPng": "0a141e80ffffffff",
+        "grey16": "121212ff808080ff",
+        "grey1": "ffffffff000000ffffffffff",
+        "paletteWithAlpha": "0f0a05803c3228ff",
+        "greyTransparent": "00000000090909ff",
+        "jpegStart": "ffd8ff"
+      },
+      "refused": {
+        "text": "empty",
+        "gif": "empty",
+        "svg": "empty",
+        "noData": "empty",
+        "missingPath": "empty",
+        "rawBuffer": "2x2",
+        "shortBitmap": "invalid buffer size",
+        "bitmapWithoutSize": "width is required",
+        "bufferNotBuffer": "buffer must be a node Buffer"
+      },
+      "path": {
+        "size": "2x2",
+        "factors": [
+          1,
+          2
+        ],
+        "size2": "2x2",
+        "onlySize": "2x2",
+        "onlyFactors": [
+          2
+        ],
+        "relative": "2x2"
+      },
+      "scale": {
+        "size": "2x2",
+        "factors": [
+          2
+        ],
+        "bitmap": 64,
+        "bitmapAt2": 64,
+        "bitmapAt1": 64,
+        "pngSize": "4x4",
+        "pngAt2": "4x4",
+        "addedOnly": {
+          "empty": false,
+          "size": "2x2",
+          "factors": [
+            2
+          ]
+        },
+        "added": {
+          "size": "3x1",
+          "factors": [
+            2,
+            1
+          ],
+          "at2": "2x2"
+        }
+      },
+      "resize": {
+        "width": "4x2",
+        "height": "4x2",
+        "both": "3x3",
+        "none": "8x4",
+        "zero": "0x0",
+        "negative": "0x0",
+        "fraction": "8x4",
+        "oddWidth": "3x2"
+      },
+      "crop": {
+        "inside": "3x2",
+        "over": "2x2",
+        "outside": "empty",
+        "negative": "2x2",
+        "nothing": "empty",
+        "aspect": 2
+      },
+      "exifTurn": "16x8",
+      "template": [
+        false,
+        false,
+        false
+      ],
+      "handle": "answers function",
+      "named": {
+        "type": "function",
+        "empty": true
+      },
+      "menuSymbol": "function",
+      "fileIcon": {
+        "undefined": "32x32",
+        "small": "16x16",
+        "normal": "32x32",
+        "large": "48x48",
+        "missing": "32x32"
       }
     },
     "page-clipboard": {

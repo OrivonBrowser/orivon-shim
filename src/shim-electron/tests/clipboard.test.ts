@@ -1,122 +1,186 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createClipboard } from '../clipboard.js'
+import { describe, expect, it, vi } from 'vitest'
+import { Buffer } from 'node:buffer'
+import { ClipboardItem } from '../clipboard-item.js'
+import { createClipboard, type ClipboardDeps } from '../clipboard.js'
 import { ElectronShimError } from '../errors.js'
+import { createNativeImage } from '../native-image.js'
 
-/** A document that only dispatches: no DOM is needed to see what the shim does with a `paste` event. */
-function pasteEvent (text: string | null): Event {
-  const event = new Event('paste')
-  const clipboardData = text === null ? null : { getData: (type: string) => (type === 'text/plain' ? text : '') }
-  return Object.defineProperty(event, 'clipboardData', { value: clipboardData })
-}
+const images = createNativeImage({ readFile: () => undefined })
 
-function setup (overrides: { writeText?: (text: string) => Promise<void>, noClipboard?: boolean } = {}) {
-  const document = new EventTarget()
-  const writeText = vi.fn(overrides.writeText ?? (async () => {}))
-  const navigator = overrides.noClipboard === true ? {} : { clipboard: { writeText } }
-  const warn = vi.fn()
-  const clipboard = createClipboard({ document, navigator, warn })
-  return { document, writeText, warn, clipboard }
-}
-
-beforeEach(() => { vi.useFakeTimers() })
-afterEach(() => { vi.useRealTimers() })
-
-describe('clipboard.writeText', () => {
-  it('hands the text to navigator.clipboard and returns undefined, as Electron does', () => {
-    const { clipboard, writeText } = setup()
-    expect(clipboard.writeText('magnet:?xt=urn:btih:abc')).toBeUndefined()
-    expect(writeText).toHaveBeenCalledWith('magnet:?xt=urn:btih:abc')
-  })
-
-  it('reports a rejected write on the console and never throws into the caller', async () => {
-    const { clipboard, warn } = setup({ writeText: async () => { throw new DOMException('not focused', 'NotAllowedError') } })
-    expect(() => clipboard.writeText('x')).not.toThrow()
-    await vi.advanceTimersByTimeAsync(0)
-    expect(warn).toHaveBeenCalledTimes(1)
-    expect(String(warn.mock.calls[0]?.[0])).toMatch(/clipboard\.writeText/)
-  })
-
-  it('reports a synchronous failure of the web call the same way', () => {
-    const { clipboard, warn } = setup({ writeText: () => { throw new TypeError('boom') } })
-    expect(() => clipboard.writeText('x')).not.toThrow()
-    expect(warn).toHaveBeenCalledTimes(1)
-  })
-
-  it('reports a page without navigator.clipboard instead of throwing', () => {
-    const { clipboard, warn } = setup({ noClipboard: true })
-    expect(() => clipboard.writeText('x')).not.toThrow()
-    expect(warn).toHaveBeenCalledTimes(1)
-  })
-})
-
-describe('clipboard.readText', () => {
-  it("answers '' when no paste is being dispatched", () => {
-    const { clipboard } = setup()
-    expect(clipboard.readText()).toBe('')
-  })
-
-  it('answers the pasted text from inside a paste listener the app registered', () => {
-    const { clipboard, document } = setup()
-    let seen: string | undefined
-    document.addEventListener('paste', () => { seen = clipboard.readText() })
-    document.dispatchEvent(pasteEvent('magnet:?xt=urn:btih:abc'))
-    expect(seen).toBe('magnet:?xt=urn:btih:abc')
-  })
-
-  it('still answers it when the app\'s listener runs in a later turn of the same task and a microtask ran between listeners', async () => {
-    const { clipboard, document } = setup()
-    const seen: string[] = []
-    document.addEventListener('paste', () => { void Promise.resolve().then(() => { seen.push(clipboard.readText()) }) })
-    document.dispatchEvent(pasteEvent('after a microtask'))
-    await Promise.resolve()
-    expect(seen).toEqual(['after a microtask'])
-  })
-
-  it("answers '' again once the paste is over", async () => {
-    const { clipboard, document } = setup()
-    document.dispatchEvent(pasteEvent('gone soon'))
-    await vi.advanceTimersByTimeAsync(0)
-    expect(clipboard.readText()).toBe('')
-  })
-
-  it("answers '' for a paste that carries no text/plain or no clipboardData", () => {
-    const { clipboard, document } = setup()
-    const seen: string[] = []
-    document.addEventListener('paste', () => { seen.push(clipboard.readText()) })
-    document.dispatchEvent(pasteEvent(null))
-    document.dispatchEvent(pasteEvent(''))
-    expect(seen).toEqual(['', ''])
-  })
-
-  it('takes the text before an app listener that stops propagation can hide the event', () => {
-    const { clipboard, document } = setup()
-    let seen: string | undefined
-    document.addEventListener('paste', (event) => { event.stopImmediatePropagation(); seen = clipboard.readText() })
-    document.dispatchEvent(pasteEvent('captured first'))
-    expect(seen).toBe('captured first')
-  })
-
-  it('ignores the type argument Electron accepts', () => {
-    const { clipboard, document } = setup()
-    let seen: string | undefined
-    document.addEventListener('paste', () => { seen = clipboard.readText('selection') })
-    document.dispatchEvent(pasteEvent('text'))
-    expect(seen).toBe('text')
-  })
-})
-
-describe('the rest of clipboard', () => {
-  it.each(['clear', 'has', 'read', 'write', 'readHTML', 'writeImage', 'availableFormats'])('%s: reading it is safe; calling it throws a named unimplemented error', (member) => {
-    const { clipboard } = setup()
-    const each = clipboard as unknown as Record<string, () => unknown>
-    expect(() => each[member]).not.toThrow()
-    try {
-      each[member]!()
-      expect.unreachable()
-    } catch (error) {
-      expect(error).toBeInstanceOf(ElectronShimError)
-      expect((error as ElectronShimError).reason).toBe('unimplemented')
-      expect((error as ElectronShimError).api).toBe(`clipboard.${member}`)
+/** A page as much as the clipboard sees of one: `execCommand('copy')` fires `copy` on the document, as Chromium's does. */
+function page (options: { gesture?: boolean, write?: (items: unknown) => Promise<void>, writeText?: (text: string) => Promise<void> } = {}) {
+  const view = new EventTarget()
+  const state = { gesture: options.gesture ?? true, selection: '', system: {} as Record<string, string> }
+  const document = Object.assign(new EventTarget(), {
+    defaultView: view,
+    activeElement: null as unknown,
+    getSelection: () => ({ toString: () => state.selection }),
+    execCommand: (command: string): boolean => {
+      if (command !== 'copy' || !state.gesture) return false
+      const data: Record<string, string> = {}
+      const event = Object.assign(new Event('copy', { cancelable: true }), { clipboardData: { setData: (type: string, value: string) => { data[type] = value } } })
+      document.dispatchEvent(event)
+      if (event.defaultPrevented) state.system = data
+      return true
     }
+  })
+  const written: Array<Record<string, Blob>> = []
+  class BrowserItem {
+    constructor (readonly items: Record<string, Blob>) {}
+  }
+  const write = vi.fn(options.write ?? (async (items: unknown) => { written.push((items as BrowserItem[])[0]!.items) }))
+  const writeText = vi.fn(options.writeText ?? (async () => { throw new DOMException('no gesture', 'NotAllowedError') }))
+  const warn = vi.fn()
+  const of = (electron: number): any => createClipboard({ document, navigator: { clipboard: { write, writeText } } as ClipboardDeps['navigator'], BrowserItem, images, electron, warn })
+  return { document, view, state, written, write, writeText, warn, of }
+}
+
+function transfer (items: Record<string, string>, files: Array<{ type: string, bytes: number[] }> = []) {
+  return {
+    types: [...Object.keys(items), ...(files.length > 0 ? ['Files'] : [])],
+    getData: (type: string) => items[type] ?? '',
+    files: files.map(({ type, bytes }) => ({ type, arrayBuffer: async () => new Uint8Array(bytes).buffer }))
+  }
+}
+
+const fire = (target: EventTarget, type: string, clipboardData: unknown): Event => {
+  const event = Object.assign(new Event(type, { cancelable: true }), { clipboardData })
+  target.dispatchEvent(event)
+  return event
+}
+
+const PNG = images.createFromBitmap(Buffer.alloc(16, 255), { width: 2, height: 2 }).toPNG()
+
+describe('the clipboard of Electron 44', () => {
+  it('writes through the page\'s own copy and reads back what it wrote', async () => {
+    const { of, state } = page()
+    const clipboard = of(44)
+    await clipboard.writeText('magnet:?xt=urn:btih:abc')
+    expect(state.system).toEqual({ 'text/plain': 'magnet:?xt=urn:btih:abc' })
+    await expect(clipboard.readText()).resolves.toBe('magnet:?xt=urn:btih:abc')
+    await expect(clipboard.has('text/plain')).resolves.toBe(true)
+    await expect(clipboard.has('text/html')).resolves.toBe(false)
+    expect((await clipboard.read())[0].types).toEqual(['text/plain'])
+  })
+
+  it('writes an image and a custom type through the async clipboard, the text at once', async () => {
+    const { of, state, written } = page()
+    const clipboard = of(44)
+    const done = clipboard.write([new ClipboardItem({ 'text/plain': 'two', 'text/html': '<b>two</b>', 'image/png': new Blob([PNG as BlobPart], { type: 'image/png' }), 'application/x-raw': 'left out' })])
+    await done
+    expect(state.system).toEqual({ 'text/plain': 'two', 'text/html': '<b>two</b>' })
+    expect(Object.keys(written[0]!)).toEqual(['text/plain', 'text/html', 'image/png'])
+    const [item] = await clipboard.read()
+    expect(item.types).toEqual(['text/plain', 'text/html', 'image/png'])
+    expect(await (await item.getType('image/png')).arrayBuffer()).toEqual(new Uint8Array(PNG).buffer)
+    expect(clipboard.readImage().getSize()).toEqual({ width: 2, height: 2 })
+  })
+
+  it('keeps a write with no click behind it, and makes it at the next click', async () => {
+    const { of, state, document, warn } = page({ gesture: false })
+    const clipboard = of(44)
+    await clipboard.writeText('later')
+    expect(state.system).toEqual({})
+    expect(warn).toHaveBeenCalled()
+    await expect(clipboard.readText()).resolves.toBe('later')
+    state.gesture = true
+    document.dispatchEvent(new Event('pointerdown'))
+    expect(state.system).toEqual({ 'text/plain': 'later' })
+  })
+
+  it('forgets the waiting write when something is copied, or the page loses the focus, first', async () => {
+    for (const lose of [(p: ReturnType<typeof page>) => { p.state.selection = 'mine'; fire(p.document, 'copy', null) }, (p: ReturnType<typeof page>) => { p.view.dispatchEvent(new Event('blur')) }]) {
+      const p = page({ gesture: false })
+      await p.of(44).writeText('stale')
+      lose(p)
+      p.state.gesture = true
+      p.document.dispatchEvent(new Event('keydown'))
+      expect(p.state.system).toEqual({})
+    }
+  })
+
+  it('holds the text of a paste, and the files of one once they are read', async () => {
+    const { of, document } = page()
+    const clipboard = of(44)
+    let during: Promise<string> | undefined
+    document.addEventListener('paste', (event) => { event.stopImmediatePropagation(); during = clipboard.readText() })
+    fire(document, 'paste', transfer({ 'text/plain': 'pasted', 'text/html': '<i>pasted</i>' }, [{ type: 'image/png', bytes: [...PNG] }]))
+    await expect(during).resolves.toBe('pasted')
+    await expect(clipboard.readText()).resolves.toBe('pasted')
+    expect((await clipboard.read())[0].types).toEqual(['text/plain', 'text/html', 'image/png'])
+    expect(clipboard.readImage().isEmpty()).toBe(false)
+  })
+
+  it('holds what the page copies: the selection, or what its listener put on the event', async () => {
+    const { of, document, view, state } = page()
+    const clipboard = of(44)
+    state.selection = 'selected'
+    fire(document, 'copy', null)
+    await expect(clipboard.readText()).resolves.toBe('selected')
+    document.activeElement = { value: 'abcdef', selectionStart: 1, selectionEnd: 3 }
+    fire(document, 'cut', null)
+    await expect(clipboard.readText()).resolves.toBe('bc')
+    const event = Object.assign(new Event('copy', { cancelable: true }), { clipboardData: transfer({ 'text/plain': 'own' }) })
+    event.preventDefault()
+    view.dispatchEvent(event)
+    await expect(clipboard.readText()).resolves.toBe('own')
+  })
+
+  it('has a selection clipboard of its own, which follows the selection', async () => {
+    const { of, document, state } = page()
+    const clipboard = of(44)
+    state.selection = 'marked'
+    document.dispatchEvent(new Event('selectionchange'))
+    await expect(clipboard.selection.readText()).resolves.toBe('marked')
+    await clipboard.selection.writeText('put')
+    await expect(clipboard.selection.readText()).resolves.toBe('put')
+    await expect(clipboard.readText()).resolves.toBe('')
+    expect(state.system).toEqual({})
+  })
+})
+
+describe('the clipboard before Electron 44', () => {
+  it('answers at once, in text, HTML, RTF, images and buffers', () => {
+    const { of, state, written } = page()
+    const clipboard = of(43)
+    expect(clipboard.writeText('one')).toBeUndefined()
+    expect(clipboard.readText()).toBe('one')
+    clipboard.writeHTML('<b>h</b>')
+    expect(clipboard.readHTML()).toBe('<b>h</b>')
+    expect(state.system).toEqual({ 'text/html': '<b>h</b>' })
+    clipboard.writeRTF('{\\rtf1}')
+    expect(clipboard.readRTF()).toBe('{\\rtf1}')
+    clipboard.writeImage(images.createFromBuffer(PNG))
+    expect(clipboard.availableFormats()).toEqual(['image/png'])
+    expect(clipboard.readImage().getSize()).toEqual({ width: 2, height: 2 })
+    expect(Object.keys(written[0]!)).toEqual(['image/png'])
+    clipboard.writeBuffer('public/thing', Buffer.from('bytes'))
+    expect(clipboard.readBuffer('public/thing').toString()).toBe('bytes')
+    expect(clipboard.has('public/thing')).toBe(true)
+    clipboard.write({ text: 't', html: '<p>t</p>' })
+    expect([clipboard.read('text/plain'), clipboard.read('text/html')]).toEqual(['t', '<p>t</p>'])
+    clipboard.clear()
+    expect([clipboard.readText(), clipboard.availableFormats()]).toEqual(['', []])
+    expect(clipboard.readImage().isEmpty()).toBe(true)
+  })
+
+  it('takes the selection clipboard as the last argument', () => {
+    const clipboard = page().of(43)
+    clipboard.writeText('there', 'selection')
+    expect(clipboard.readText('selection')).toBe('there')
+    expect(clipboard.readText()).toBe('')
+  })
+
+  it('reports a page with nothing to copy with on the console and never throws', () => {
+    const warn = vi.fn()
+    const clipboard = createClipboard({ document: new EventTarget() as ClipboardDeps['document'], navigator: {}, images, electron: 43, warn })
+    expect(() => clipboard.writeText('x')).not.toThrow()
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses by name what Electron has that this does not', () => {
+    const clipboard = page().of(43)
+    expect(() => clipboard.writeBookmark).not.toThrow()
+    expect(() => clipboard.writeBookmark('a', 'b')).toThrow(ElectronShimError)
   })
 })

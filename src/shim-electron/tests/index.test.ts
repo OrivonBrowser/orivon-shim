@@ -146,11 +146,11 @@ describe('clipboard and shell', () => {
   it('are built, not whole-module refusals: writeText and openExternal exist and the rest refuse by name', async () => {
     vi.stubGlobal('orivon', fakeOrivon())
     const mod = await import('../index.js')
-    expect(mod.clipboard.readText()).toBe('')
-    expect(() => mod.clipboard.writeText('x')).not.toThrow()
+    await expect(mod.clipboard.readText()).resolves.toBe('')
+    await expect(mod.clipboard.writeText('x')).resolves.toBeUndefined()
     await expect(mod.shell.openExternal('not a url')).rejects.toThrow(mod.ElectronShimError)
     expect(() => (mod.shell as unknown as Record<string, () => void>).openPath!()).toThrow(mod.ElectronShimError)
-    expect(() => (mod.clipboard as unknown as Record<string, () => void>).read!()).toThrow(mod.ElectronShimError)
+    expect(() => (mod.clipboard as unknown as Record<string, () => void>).writeBookmark!()).toThrow(mod.ElectronShimError)
   })
 })
 

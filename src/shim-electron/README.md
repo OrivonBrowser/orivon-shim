@@ -23,8 +23,8 @@ must not happen:
 - `child-process/utility.ts` and `utility-runtime.ts`, that launch and the half of a utility process that runs in its
   Worker, import `utility-process.ts`, `ipc.ts` (`MessagePortMain`), `emitter.ts` and `unimplemented.ts`.
 
-**What it depends on.** [`src/contracts/`](../contracts/) (types only) and the `window.orivon`
-global the preload installs before app code runs.
+**What it depends on.** [`src/contracts/`](../contracts/) (types only), the `window.orivon`
+global the preload installs before app code runs, and the packages `fast-png`, `jpeg-js` and `buffer`.
 
 **What it must never import.** `electron`: this package *is* its replacement, and must never load
 a native Electron binding (`npm run check:natives`). Orivon's `src/broker/`: it runs entirely in the sandbox. `src/shim/`
@@ -275,22 +275,32 @@ picker captures video only: audio asked beside it is dropped, and a
 `getSources` stream carries none. Any other `chromeMediaSource` call (an id nothing holds, `'tab'`, desktop audio
 alone) rejects with `NotAllowedError`, because Electron would otherwise hand that legacy request the entire screen
 with no picker; every other `getUserMedia` call passes through. A stream the app does not take within 60 seconds is
-stopped. A cancelled picker resolves `[]`. An app that calls `getSources` to build its own picker or to refresh
-thumbnails reopens Orivon's picker each time, gets `[]` after a refusal until the page has a fresh gesture, and each
-source the person picks holds a live capture (the sharing indicator stays on) until the app takes it or 60 seconds pass. `thumbnail` is one frame at `thumbnailSize` (150 by 150 when omitted,
-scaled to fit, empty at 0 by 0) with `toDataURL`, `toPNG`, `toJPEG`, `isEmpty` and `getSize`; `display_id` is `''`,
+stopped. A cancelled picker resolves `[]`. Electron's `getSources` asks nobody and apps call it on an interval to
+refresh thumbnails, so one picker serves the calls made while it is open, a picked source is answered again with a
+fresh thumbnail until the app takes its stream (the 60 seconds starting over), and after a closed picker the answer is
+`[]` until the next click. The held capture is live: the sharing indicator stays on. `thumbnail` is one frame at
+`thumbnailSize` (150 by 150 when omitted, scaled to fit, empty at 0 by 0) as a `NativeImage`; `display_id` is `''`,
 `appIcon` is `null`, and `fetchWindowIcons` has nothing to fetch. The app needs `media.screen` declared, and
 `navigator.mediaDevices` (a secure context) to be present.
 
-**`clipboard.readText()` answers the text being pasted, and `''` otherwise.** Electron reads the system clipboard
-synchronously; a page can neither read it synchronously nor read it at all without a grant, so the shim answers from
-what it can honestly know: a capture-phase `paste` listener on the document, installed as the runtime is composed, keeps
-that event's `clipboardData` text until the next task. Capture phase, so an app listener that stops propagation cannot
-hide it. A task and not a microtask, because the browser runs microtasks between one listener's callback and the next,
-which would clear the text before the app's own listener read it. Outside a paste (a modal that prefills a field from
-the clipboard) the answer is `''`, which is the truth: the page has no way to know. The `type` argument is ignored, and
-`read`, `readHTML`, `readImage`, `has` and the rest refuse. `writeText` calls `navigator.clipboard.writeText` and returns
-at once; a refused copy is a console warning, never an exception, since Electron's call cannot fail.
+**`clipboard` has the shape of the Electron the app was built for (`clipboard.ts`).** Electron 44 made it the W3C
+shape (`read`, `write` and `has` over `ClipboardItem`s, every answer a promise); before it the calls are synchronous.
+The version is the boot's (or the identity script's) `identity.electron`, and both sets of names exist either way.
+A write reaches the system through the page's own copy (`execCommand('copy')` with a listener that fills the event),
+which carries text and HTML and is synchronous; an image or a `web <type>` entry goes through
+`navigator.clipboard.write` (`clipboard-system.ts`). A write the browser refuses for want of a click is made at the
+next click or key press, unless something is copied or the page loses the focus first, since the person may then have
+copied elsewhere. A read answers from a mirror (`clipboard-mirror.ts`): what the app wrote, what was copied or cut on
+its page and what was last pasted into it, taken at the capture phase so an app listener that stops propagation cannot
+hide it. A page cannot read the system clipboard: `execCommand('paste')` answers `false` whatever it is granted
+(`scripts/data/electron-facts.json`, `page-clipboard`). `clipboard.selection` is a mirror of its own that follows the
+page's selection; nothing in a page writes that clipboard.
+
+**An image is its pixels per scale factor (`native-image.ts`, `image-codecs.ts`).** Premultiplied BGRA, as Skia keeps
+them, so `toBitmap` and `createFromBitmap` are Electron's; PNG is `fast-png`'s and JPEG `jpeg-js`'s, both synchronous,
+as `nativeImage`'s calls are. What a running Electron answers to the odd arguments is recorded
+(`tests/facts/native-image.cjs`) and the same case is run over this folder's. `app.getFileIcon` draws a sheet with the
+extension on it (`file-icon.ts`).
 
 **`shell.openExternal` opens the address with `window.open(url, '_blank', 'noopener,noreferrer')`.** The browser is the
 system's handler: an `http(s)` address opens a tab (in front, as a click on a `target=_blank` link does), and an address

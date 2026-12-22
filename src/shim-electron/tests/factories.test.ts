@@ -30,7 +30,7 @@ const CONFIG: BootConfig = {
 
 /** The exports the real parts, the modules and the support rows give; every other export of Electron is still a stand-in. */
 const BUILT = [
-  'app', 'ipcMain', 'ipcRenderer', 'BrowserWindow', 'MessageChannelMain', 'contextBridge', 'dialog', 'safeStorage', 'clipboard',
+  'app', 'ipcMain', 'ipcRenderer', 'BrowserWindow', 'MessageChannelMain', 'contextBridge', 'dialog', 'safeStorage', 'clipboard', 'ClipboardItem',
   'shell', 'powerSaveBlocker', 'desktopCapturer', 'Menu', 'MenuItem', 'Tray', 'webContents', 'session', 'protocol', 'nativeTheme',
   'webFrame', 'net', 'screen', 'powerMonitor', 'crashReporter', 'globalShortcut', 'autoUpdater', 'nativeImage', 'View', 'WebContentsView', 'BaseWindow'
 ]
@@ -75,12 +75,12 @@ describe('REAL_FACTORIES', () => {
     expect(global.__orivonElectron).toBeUndefined()
   })
 
-  it('gives every module of today, and leaves every other export of Electron a stand-in', () => {
+  it('gives every module of today, and leaves every other export of Electron a stand-in', async () => {
     const { electron } = realPage()
     for (const name of BUILT) expect(Object.hasOwn(electron, name), name).toBe(true)
     expect(typeof electron.dialog.showOpenDialog).toBe('function')
     expect(electron.safeStorage.isEncryptionAvailable()).toBe(false)
-    expect(electron.clipboard.readText()).toBe('')
+    await expect(electron.clipboard.readText()).resolves.toBe('')
     expect(electron.powerSaveBlocker.isStarted(1)).toBe(false)
     expect(typeof electron.desktopCapturer.getSources).toBe('function')
     expect(typeof electron.MessageChannelMain).toBe('function')
@@ -108,7 +108,7 @@ describe('REAL_FACTORIES', () => {
     const { electron } = realPage()
     expect([electron.crashReporter.start({ submitURL: 'https://example.com/' }), electron.autoUpdater.checkForUpdates()]).toEqual([undefined, undefined])
     expect(electron.powerMonitor.on('suspend', () => {})).toBe(electron.powerMonitor)
-    expect(thrown(() => electron.nativeImage.createFromPath('/orivon/app/icon.png'))).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'nativeImage.createFromPath' })
+    expect(electron.nativeImage.createFromPath('/orivon/app/icon.png').isEmpty()).toBe(true)
     expect(thrown(() => electron.powerMonitor.somethingElse())).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'powerMonitor.somethingElse' })
   })
 

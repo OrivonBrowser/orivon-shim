@@ -3,15 +3,29 @@
 import { of, type SupportRow } from '../support-row.ts'
 
 /** The `about` of the export's module in `support.json`. */
-export const ABOUT = 'Text, copied after a click and read during a paste'
+export const ABOUT = 'Writing to the clipboard, and reading what the app wrote, copied or was pasted'
+
+/** A write the browser refuses for want of a click. */
+const AT_NEXT_CLICK = 'With no click behind it, it is made at the next click, unless something is copied or the page loses the focus first. From ' +
+  'Electron 44 it answers a promise, before that nothing.'
+/** What a read can know. */
+const MIRROR = 'Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the ' +
+  'clipboard on its own, so what another program copied is not there until it is pasted.'
 
 /** The rows of its members. */
 export const MEMBERS: readonly SupportRow[] = [
-  ...of('clipboard', 'both')('partial', 'writeText', 'Works after a click, on a page that has the focus. A refused copy is a warning in the console, ' +
-    'never an error.', 'copies only after a click'),
-  ...of('clipboard', 'both')('different', 'readText', 'Answers the text being pasted while a paste is in progress, and `\'\'` at any other time. A ' +
-    'page cannot read the clipboard on its own.', 'answers text only during a paste'),
-  ...of('clipboard', 'both')('throws', 'read write has clear readHTML writeHTML readImage writeImage readRTF writeRTF readBuffer writeBuffer ' +
-    'availableFormats', 'Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.',
-    'throws: the clipboard is plain text only')
+  ...of('clipboard', 'both')('different', 'writeText writeHTML write', 'Reaches the system clipboard. ' + AT_NEXT_CLICK,
+    'a copy with no click waits for one'),
+  ...of('clipboard', 'both')('different', 'writeImage', 'Reaches the system clipboard as a PNG. With no click behind it, it is made at the next ' +
+    'click, unless something is copied or the page loses the focus first.', 'a copy with no click waits for one'),
+  ...of('clipboard', 'both')('different', 'clear', 'Puts an empty text on the system clipboard, at the next click where it has none behind it.',
+    'leaves an empty text'),
+  ...of('clipboard', 'both')('different', 'writeRTF writeBuffer', 'Kept for the app\'s own reads. Other programs get a format only if it is text, ' +
+    'HTML, a PNG or named `web <type>`: a page can put no other on the clipboard.', 'other programs do not get this format', { level: 'partial' }),
+  ...of('clipboard', 'both')('different', 'readText read has', MIRROR + ' From Electron 44 they answer promises.',
+    'does not see what another program copied', { level: 'partial' }),
+  ...of('clipboard', 'both')('different', 'readHTML readRTF readBuffer availableFormats', MIRROR,
+    'does not see what another program copied', { level: 'partial' }),
+  ...of('clipboard', 'both')('different', 'readImage', MIRROR + ' A pasted image is there a moment after the `paste` event, not inside it.',
+    'does not see what another program copied', { level: 'partial' })
 ]
