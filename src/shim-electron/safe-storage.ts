@@ -18,6 +18,7 @@
 // answer is based on.
 
 import { refuse } from './errors.js'
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import type { Orivon } from '../contracts/capability-api.js'
 
@@ -86,5 +87,5 @@ export function createSafeStorage (orivon: Pick<Orivon, 'secrets'>): ElectronSaf
       return { shouldReEncrypt: false, result }
     }
   }
-  return refusingProxy(known, (prop) => notConsidered(`safeStorage.${prop}`))
+  return refusingProxy(known, (prop) => notConsidered(`safeStorage.${prop}`), REFUSED_MEMBERS.safeStorage ?? [])
 }

@@ -241,15 +241,17 @@ What a member of `electron` does where no file builds it (nothing, a rejection, 
 says every function of it throws (`globalShortcut`), and `support.json` is written from the same rows.
 
 **One refusal mechanism, `unimplemented.ts`'s `refusingProxy`**, reused for an export of Electron no file here
-builds (`systemPreferences`, `contentTracing` and the rest: `runtime.ts`'s stand-ins), for one extra method (`dialog`'s others), and
-for a name Electron does not have, read off the module. `src/shim/` reuses it with its own error type.
+builds (`systemPreferences`, `contentTracing` and the rest: `runtime.ts`'s stand-ins, which refuse every name) and for one extra method
+(`dialog`'s others). An object that is built refuses only the members Electron has on it, listed in `generated/refused-members.ts` from
+`scripts/data/electron-members.json` (rewritten from Electron's type file by `scripts/electron-members.mjs`) and the support rows;
+any other name, on an object or on the module, is `undefined`, as on Electron's. `src/shim/` reuses the proxy with its own error type.
 
 **Every export name of Electron is a named export (`generated/exports.ts`).** An ES module namespace
 (`import * as electron`, `await import('electron')`) cannot be intercepted: a name never declared as an export reads
 `undefined`, by spec, and `import { thatName }` fails at bundle time, outside `ElectronShimError`. So the named
 exports are generated from Electron's own type file, one per export of the Electron the file names, each the member of
-the realm's one module. A name Electron does not have is refused only where it can be: read off the default export
-(or off `require('electron')`), it is a function that throws by that name when called.
+the realm's one module. A name Electron does not have reads `undefined` off the default export (or
+`require('electron')`), and a named import of it fails at bundle time, as Node fails to link one.
 
 `electron` is no dependency here, so what the tests read of Electron's type file is the excerpt committed as
 `scripts/data/electron-dts-excerpt.txt`: the lines the writer reads, in the file's own words. The list of exports, the

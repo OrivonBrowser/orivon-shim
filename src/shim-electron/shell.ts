@@ -4,6 +4,7 @@
 
 import { refuse } from './errors.js'
 import { resolvePickedPath } from './picked-paths.js'
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
 export interface ElectronShell {
@@ -73,5 +74,5 @@ export function createShell (deps: ShellDeps): ElectronShell {
     ? refuse(`shell.${prop}`, 'desktop-shell',
       `shell.${prop} acts on the host's files or desktop, out of scope for a Web3site by design ` +
       '(compatibility-matrix.md Table 2).')
-    : notConsidered(`shell.${prop}`))
+    : notConsidered(`shell.${prop}`), REFUSED_MEMBERS.shell ?? [])
 }

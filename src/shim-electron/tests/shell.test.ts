@@ -163,7 +163,12 @@ describe('the rest of shell', () => {
     }
   })
 
-  it.each(['writeShortcutLink', 'readShortcutLink', 'somethingElse'])('%s refuses by name as unimplemented', (member) => {
+  it('a name Electron does not have is undefined, as on Electron\'s', () => {
+    const { shell } = setup()
+    expect((shell as unknown as Record<string, unknown>).somethingElse).toBeUndefined()
+  })
+
+  it.each(['writeShortcutLink', 'readShortcutLink'])('%s refuses by name as unimplemented', (member) => {
     const { shell } = setup()
     const each = shell as unknown as Record<string, () => unknown>
     try {

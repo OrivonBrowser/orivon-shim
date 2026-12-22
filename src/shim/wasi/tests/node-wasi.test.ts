@@ -62,8 +62,8 @@ describe('options Node validates, and the ones an app tab cannot honour', () => 
     expect(() => new WASI({ version: 'preview1' })).toThrow(WasiJspiUnavailable)
   })
 
-  it('refuses an unbuilt member of the module by name', () => {
-    expect(() => (nodeWasi as unknown as { somethingElse: () => void }).somethingElse()).toThrow(OrivonShimError)
+  it('a name Node\'s wasi lacks is undefined', () => {
+    expect((nodeWasi as unknown as { somethingElse?: unknown }).somethingElse).toBeUndefined()
   })
 })
 

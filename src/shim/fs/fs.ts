@@ -181,6 +181,7 @@ import { encodingOf } from '../encoding.js'
 import { pathText, toLinkedConfinedPath, type PathLike } from './paths.js'
 import { isRootPath, rootIsDirectoryError } from './root.js'
 import { guardedSync, readWholeSync, retriedSync } from './sync-orivon.js'
+import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 import { otherFsMember } from './unsupported.js'
 import { toNodeError } from '../node-errors.js'
@@ -827,7 +828,7 @@ const fsMembers = refusingProxy({
   writeSync,
   writev,
   writevSync
-}, otherFsMember)
+}, otherFsMember, REFUSED_NAMES.fs ?? [])
 
 // A `Utf8Stream` calls the members of `fs` as they are when it is made, those of a branch that adds one included.
 useFsMembers(() => fsMembers as unknown as Partial<Utf8StreamMembers>)

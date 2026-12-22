@@ -35,6 +35,7 @@ import { appUserAgent, createSession, sessionConnections, type ElectronSession }
 import { cookieAccess } from './session-cookies.js'
 import { createShell, type TrashFs } from './shell.js'
 import { Tray } from './tray.js'
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import { utilityProcessModule } from './utility-process.js'
 import { createWebFrame } from './web-frame.js'
@@ -109,7 +110,7 @@ const desktopCapturerModule: ModuleFactory = ({ global }) => ({
     navigator: global.navigator as LegacyNavigator | undefined,
     document: { createElement: ((tag: string) => (global.document as Document).createElement(tag)) as Document['createElement'] },
     random: () => crypto.randomUUID()
-  }), (member) => notConsidered(`desktopCapturer.${member}`))
+  }), (member) => notConsidered(`desktopCapturer.${member}`), REFUSED_MEMBERS.desktopCapturer ?? [])
 })
 
 /** `Menu` and `MenuItem`: the application menu a runtime keeps is its own. */
@@ -248,7 +249,7 @@ const webContentsModule: ModuleFactory = ({ windows, global }) => {
       getAllWebContents: all,
       fromId: (id: number) => all().find((contents) => (contents as { id: number }).id === id),
       getFocusedWebContents: () => global.document?.hasFocus?.() === true ? windows.tab : null
-    }, (member) => notConsidered(`webContents.${member}`))
+    }, (member) => notConsidered(`webContents.${member}`), REFUSED_MEMBERS.webContents ?? [])
   }
 }
 

@@ -20,6 +20,7 @@ import { validateHeaderName, validateHeaderValue } from './header-validation.js'
 import { MAX_HEADER_SIZE as maxHeaderSize } from './request-parser.js'
 import { STATUS_CODES, METHODS } from './status-codes.js'
 import { Agent, globalAgent } from './agent.js'
+import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 import { request as httpsRequest } from './https.js'
 import { createWebSocket } from './websocket.js'
@@ -62,4 +63,4 @@ export default refusingProxy({
   validateHeaderName, validateHeaderValue, maxHeaderSize, STATUS_CODES, METHODS, Agent, globalAgent,
   WebSocket, CloseEvent, MessageEvent, setMaxIdleHTTPParsers,
   websocketMask: undefined, websocketUnmask: undefined
-}, otherHttpMember('http'))
+}, otherHttpMember('http'), REFUSED_NAMES.http ?? [])

@@ -27,6 +27,7 @@ import { FS_CONSTANTS } from './constants.js'
 import { encodingOf } from '../encoding.js'
 import { pathText, type PathLike } from './paths.js'
 import { checkedTimes } from './timestamp.js'
+import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 import { refuseShim } from '../errors.js'
 import { Buffer } from 'buffer'
@@ -231,7 +232,7 @@ const promises = refusingProxy({
   utimes,
   watch: watchPromise,
   writeFile
-}, otherFsPromisesMember)
+}, otherFsPromisesMember, REFUSED_NAMES['fs/promises'] ?? [])
 
 // The `fs/promises` module target (module-map.ts) is this file itself: the
 // same object as fs.promises, as default export and as named members.
