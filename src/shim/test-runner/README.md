@@ -24,7 +24,7 @@ rows: only `node:test` and `node:test/reporters` resolve here, the bare names ar
 **What it depends on.** [`../polyfills/util.ts`](../polyfills/util.ts), [`../polyfills/assert.ts`](../polyfills/assert.ts),
 [`../polyfills/async-hooks.ts`](../polyfills/async-hooks.ts), [`../polyfills/timers.ts`](../polyfills/timers.ts), [`../polyfills/timers-promises.ts`](../polyfills/timers-promises.ts), `stream`, `os`,
 `url`, `path/posix` and [`../node-errors.ts`](../node-errors.ts), [`../arg-errors.ts`](../arg-errors.ts),
-[`../errors.ts`](../errors.ts). **What it must never import.** `child_process` (`run()` uses a
+[`../errors.ts`](../errors.ts), [`../pin-names.ts`](../pin-names.ts). **What it must never import.** `child_process` (`run()` uses a
 `worker_threads` thread per file, since a page has no processes), `electron`, or Orivon's [`src/broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker).
 
 ## Design notes

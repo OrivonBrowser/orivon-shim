@@ -11,6 +11,7 @@ import {
   connect, createServer, createSecureServer, performServerHandshake, Http2ServerRequest, Http2ServerResponse
 } from '../http2/core.js'
 import { kSensitiveHeaders } from '../http2/util.js'
+import { pinNames } from '../pin-names.js'
 
 export const constants: Readonly<Record<string, string | number>> = Object.freeze({ ...table.constants })
 
@@ -22,7 +23,18 @@ export { connect, createServer, createSecureServer, performServerHandshake, Http
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/http2.js'
 
-export default nodeModule('http2', {
+// A bundle renames a binding (`getPackedSettings` becomes `a`), so each name is pinned as Node has it.
+export default pinNames(nodeModule('http2', {
   constants, sensitiveHeaders, getDefaultSettings, getPackedSettings, getUnpackedSettings,
   connect, createServer, createSecureServer, performServerHandshake, Http2ServerRequest, Http2ServerResponse
-}, otherHttp2Member)
+}, otherHttp2Member), {
+  Http2ServerRequest: 'Http2ServerRequest',
+  Http2ServerResponse: 'Http2ServerResponse',
+  connect: 'connect',
+  createSecureServer: 'createSecureServer',
+  createServer: 'createServer',
+  getDefaultSettings: 'getDefaultSettings',
+  getPackedSettings: 'getPackedSettings',
+  getUnpackedSettings: 'getUnpackedSettings',
+  performServerHandshake: 'performServerHandshake'
+})
