@@ -52,6 +52,11 @@ export function takeRefusal (): Error | undefined {
   return taken
 }
 
+/** For a caller that replaced the file at `path` while a connection of this realm holds EXCLUSIVE on it. */
+export function announceReplacedFile (path: string): void {
+  databases.get(orivonSqliteFiles().identity(path))?.replaced()
+}
+
 /** For a caller that replaces a database file behind the VFS: connections open now keep the old one, later ones open the new one. */
 export function forgetDatabaseFile (path: string): void {
   databases.delete(orivonSqliteFiles().identity(path))

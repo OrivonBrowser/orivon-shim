@@ -7,7 +7,7 @@ import { DatabaseSync, exportDatabase, heldDatabaseFiles } from './database.js'
 import type { Sqlite3 } from './engine.js'
 import { sqliteError, type SqliteError } from './errors.js'
 import type { SqliteFiles } from './files.js'
-import { forgetDatabaseFile } from './vfs.js'
+import { announceReplacedFile, forgetDatabaseFile } from './vfs.js'
 
 /** The directory part of `path`, empty when there is none. */
 export function directoryOf (path: string): string {
@@ -115,6 +115,7 @@ export function writeBeside (files: SqliteFiles, destination: string, make: (cop
       try {
         guard?.exec('BEGIN EXCLUSIVE')
         files.rename(copy, destination)
+        announceReplacedFile(destination)
         forgetDatabaseFile(destination)
       } finally {
         guard?.close()

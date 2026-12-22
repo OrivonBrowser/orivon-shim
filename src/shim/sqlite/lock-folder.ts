@@ -4,7 +4,8 @@
 // - `s-<holder>.<n>`, one per realm that has the database open: one byte, 1
 //   while that realm holds a shared lock.
 // - `state`: whether a writer holds RESERVED, whether it is PENDING, a number
-//   each writer moves, and the writer's name.
+//   each writer moves, the writer's name, and a number moved when the database
+//   was replaced by another file.
 // - `w`: the writers' mutex, made by `mkdir` without `recursive`.
 // - `c`: the mutex of whoever clears a dead writer, so that one that comes late
 //   cannot undo the next writer's.
@@ -25,6 +26,7 @@ const RESERVED = 0
 const PENDING = 1
 const SEQUENCE = 2
 const WRITER = 6
+const REPLACED = 30
 
 const holderName = (id: string): string => `orivon-sqlite-holder:${id}`
 const holderOf = (mark: string): string => mark.slice(2, mark.indexOf('.'))
@@ -62,12 +64,12 @@ function hookExit (): void {
   // A page that reloads or closes lets go too, after its posted writes are settled (fs/sync-agent.ts heard it first): a
   // journal it leaves is played back by the next opener. One kept for going back keeps its lock.
   const page = globalThis as unknown as { document?: unknown, addEventListener?: (name: string, listener: (event: { persisted?: boolean }) => void) => void }
-  if (page.document !== undefined) page.addEventListener?.('pagehide', (event) => { if (event.persisted !== true) for (const lock of [...held]) lock.release() })
+  if (page.document !== undefined) page.addEventListener?.('pagehide', (event) => { if (event.persisted !== true) for (const lock of [...joined]) lock.leave() })
   const host = (globalThis as unknown as { process?: { once?: (event: string, listener: () => void) => void } }).process
   host?.once?.('exit', () => { for (const lock of [...joined]) lock.leave() })
 }
 
-interface State { reserved: boolean, pending: boolean, sequence: number, writer: string }
+interface State { reserved: boolean, pending: boolean, sequence: number, writer: string, replaced: number }
 
 interface Mine { readonly name: string, readonly mark: SqliteFile, readonly state: SqliteFile }
 
@@ -82,6 +84,8 @@ export class FolderLock {
   #writing = false
   #beaten = 0
   #clean: number | undefined
+  /** The state's count of replaced files, as this realm last saw it. */
+  #generation: number | undefined
   #timer: ReturnType<typeof setInterval> | undefined
   readonly #seenAlive = new Set<string>()
   readonly #probing = new Set<string>()
@@ -129,7 +133,8 @@ export class FolderLock {
       reserved: bytes[RESERVED] === 1,
       pending: bytes[PENDING] === 1,
       sequence: new DataView(bytes.buffer).getUint32(SEQUENCE),
-      writer: new TextDecoder().decode(bytes.subarray(WRITER, WRITER + 24)).replaceAll('\0', '')
+      writer: new TextDecoder().decode(bytes.subarray(WRITER, WRITER + 24)).replaceAll('\0', ''),
+      replaced: new DataView(bytes.buffer).getUint16(REPLACED)
     }
   }
 
@@ -139,6 +144,7 @@ export class FolderLock {
     bytes[PENDING] = state.pending ? 1 : 0
     new DataView(bytes.buffer).setUint32(SEQUENCE, state.sequence)
     bytes.set(new TextEncoder().encode(state.writer), WRITER)
+    new DataView(bytes.buffer).setUint16(REPLACED, state.replaced)
     this.#join().state.write(0, bytes)
   }
 
@@ -168,7 +174,7 @@ export class FolderLock {
    * Takes the shared lock. `false` is SQLITE_BUSY: a writer is PENDING. Otherwise whether a writer may have
    * changed the files since this realm last held it.
    */
-  share (): false | { readonly changed: boolean } {
+  share (): false | { readonly changed: boolean, readonly replaced: boolean } {
     // A realm silent for long may have been cleared: its mark must be one a writer can find.
     if (this.#mine !== undefined && performance.now() - this.#beaten > lockTiming.staleMs / 4 && !this.#marked()) this.#drop()
     this.#join()
@@ -187,7 +193,15 @@ export class FolderLock {
     const clean = state.writer === '' ? state.sequence : undefined
     const changed = clean === undefined || clean !== this.#clean
     this.#clean = clean
-    return { changed }
+    const replaced = this.#generation !== undefined && this.#generation !== state.replaced
+    this.#generation = state.replaced
+    return { changed, replaced }
+  }
+
+  /** Says the database is now another file, for a realm that holds EXCLUSIVE and replaced it. */
+  replaced (): void {
+    const state = this.#read()
+    this.#write({ ...state, replaced: (state.replaced + 1) & 0xffff })
   }
 
   unshare (): void {
@@ -204,7 +218,8 @@ export class FolderLock {
       if (!this.#clearIfDead(this.#read().writer) || !this.#files.makeFolder(`${this.#folder}/w`)) return false
     }
     this.#writing = true
-    this.#write({ reserved, pending: false, sequence: (this.#read().sequence + 1) >>> 0, writer: holderId() })
+    const before = this.#read()
+    this.#write({ ...before, reserved, pending: false, sequence: (before.sequence + 1) >>> 0, writer: holderId() })
     this.#keepBeating()
     return true
   }
@@ -243,7 +258,7 @@ export class FolderLock {
     if (state.writer !== self) return
     // What this realm knows of the files includes what it wrote.
     this.#clean = state.sequence
-    this.#write({ reserved: false, pending: false, sequence: state.sequence, writer: '' })
+    this.#write({ ...state, reserved: false, pending: false, writer: '' })
     this.#files.removeFolder(`${this.#folder}/w`)
   }
 
@@ -309,7 +324,7 @@ export class FolderLock {
       const state = this.#read()
       // Another writer has the mutex by now.
       if (state.writer !== writer) return writer !== ''
-      this.#write({ reserved: false, pending: false, sequence: (state.sequence + 1) >>> 0, writer: '' })
+      this.#write({ ...state, reserved: false, pending: false, sequence: (state.sequence + 1) >>> 0, writer: '' })
       try { this.#files.removeFolder(`${this.#folder}/w`) } catch { /* it had not got that far */ }
       return true
     } finally {
@@ -357,11 +372,11 @@ export class FolderLock {
     let last = false
     if (this.#files.makeFolder(`${this.#folder}/w`)) {
       // PENDING while looking: a realm joining now is either seen, or finds this and comes back.
-      this.#write({ reserved: false, pending: true, sequence: this.#read().sequence, writer: holderId() })
+      this.#write({ ...this.#read(), reserved: false, pending: true, writer: holderId() })
       // Marks of realms that ended without leaving go too, or the folder would stay for good.
       last = this.#files.list(this.#folder).every((name) => !name.startsWith('s-') || name === mine.name || this.#clearIfDead(holderOf(name)))
       if (!last) {
-        this.#write({ reserved: false, pending: false, sequence: this.#read().sequence, writer: '' })
+        this.#write({ ...this.#read(), reserved: false, pending: false, writer: '' })
         this.#files.removeFolder(`${this.#folder}/w`)
       }
     }

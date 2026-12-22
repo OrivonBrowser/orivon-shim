@@ -131,6 +131,22 @@ function openedFile (file: SqliteFile): SqliteFile {
   }
 }
 
+/** A file of the lock folder: every write is the whole of it, from its start. */
+function lockFile (fs: SyncOrivonFs, path: string, mode: SqliteOpenMode, disk: SqliteFiles): SqliteFile {
+  const found = disk.modified(path) !== undefined
+  if (!found && (mode === 'read' || mode === 'readwrite')) throw notFound(path)
+  if (!found) guardedSync(() => { fs.writeFile(path, new Uint8Array(0)) })
+  const read = (): Uint8Array => guardedSync(() => fs.readFile(path))
+  return {
+    read: (position, length) => read().slice(position, position + length),
+    write: (_position, data) => { guardedSync(() => { fs.writeFile(path, data) }) },
+    size: () => read().length,
+    truncate: () => {},
+    sync: () => {},
+    close: () => {}
+  }
+}
+
 /** `disk`, the files over the page's open files, with what a page without a helper keeps in memory. */
 export function pageSqliteFiles (disk: SqliteFiles, fs: SyncOrivonFs): SqliteFiles {
   const journalOf = (id: string): string | undefined => {
@@ -142,6 +158,9 @@ export function pageSqliteFiles (disk: SqliteFiles, fs: SyncOrivonFs): SqliteFil
     open (path, mode) {
       const id = disk.identity(path)
       if (TEMPORARY.test(id)) return memoryFile({ data: new Uint8Array(0), length: 0 })
+      // The lock folder's files (lock-folder.ts) are read and written by path: another thread's state must never be
+      // answered from bytes this page remembers, or kept in its memory.
+      if (id.includes('.lock/')) return lockFile(fs, id, mode, disk)
       const database = journalOf(id)
       if (database !== undefined) return whole.has(database) ? memoryJournal(id, mode, disk, fs) : openedFile(disk.open(path, mode))
       // A helper asked for now can answer after the page has returned to its event loop.

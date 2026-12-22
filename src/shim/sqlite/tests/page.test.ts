@@ -270,7 +270,9 @@ describe('what only one route does', () => {
     const db = new DatabaseSync(DB)
     page!.calls.length = 0
     db.exec("insert into t (body) values ('one')")
-    expect(page!.calls.filter((call) => call === 'writeFile' || call === 'rename')).toEqual(['writeFile', 'rename'])
+    // The lock folder's files are written by path too; the database takes its new content by one rename.
+    expect(page!.calls.filter((call) => call === 'rename')).toEqual(['rename'])
+    expect(existsSync(join(root, `${DB}-journal`))).toBe(false)
     db.close()
   })
 

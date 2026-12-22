@@ -35,7 +35,6 @@ export class DatabaseFile {
   #pending: Connection | undefined
   #exclusive: Connection | undefined
   #lost = false
-  #sharedBefore = false
   readonly #events: DatabaseFileEvents
 
   constructor (path: string, files: SqliteFiles, mode: SqliteOpenMode, events: DatabaseFileEvents) {
@@ -129,14 +128,14 @@ export class DatabaseFile {
     this.#lost = false
     const shared = this.#folder.share()
     if (shared === false) return false
+    // Held since before the file took this name: the new one is opened.
+    if (shared.replaced && this.file.most === undefined) this.#reopen()
     if (shared.changed) {
-      // A handle held since before another realm wrote may be of a file since replaced, and a database held whole is read
-      // again. At the first lock the handle is new, except for one read whole, which was read before the lock.
-      if (this.#sharedBefore || this.file.most !== undefined) this.#reopen()
+      // A database read whole is read again: it was read before this lock.
+      if (this.file.most !== undefined) this.#reopen()
       this.file.forget()
       this.#events.changed(this.path)
     }
-    this.#sharedBefore = true
     return true
   }
 
@@ -151,6 +150,11 @@ export class DatabaseFile {
     }
     this.#raw.close()
     this.#raw = raw
+  }
+
+  /** Tells the other realms this file has been replaced, under this realm's EXCLUSIVE lock. */
+  replaced (): void {
+    this.#folder.replaced()
   }
 
   close (): void {
