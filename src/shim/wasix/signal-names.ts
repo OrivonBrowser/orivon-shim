@@ -6,6 +6,12 @@ const NAMES = [
   'SIGTTOU', 'SIGURG', 'SIGXCPU', 'SIGXFSZ', 'SIGVTALRM', 'SIGPROF', 'SIGWINCH', 'SIGIO', 'SIGPWR', 'SIGSYS'
 ] as const
 
+/** The number of a name, or undefined for one that names no signal. */
+export function signalNumber (name: string): number | undefined {
+  const index = (NAMES as readonly string[]).indexOf(name)
+  return index === -1 ? undefined : index + 1
+}
+
 export function signalName (signal: number): string {
   return NAMES[signal - 1] ?? 'SIGKILL'
 }

@@ -4,7 +4,7 @@
 
 import { lookup } from 'node:dns/promises'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { setFlagsFromString } from 'node:v8'
@@ -31,15 +31,18 @@ const DRESSED = `const { parentPort } = require('node:worker_threads')
 globalThis.self = { postMessage: (m) => parentPort.postMessage(m), set onmessage (f) { parentPort.on('message', (data) => f({ data })) } }
 `
 
-function guestFile (source: string): string {
+export function guestFile (source: string): string {
   const folder = join(tmpdir(), 'orivon-wasix-guest')
   mkdirSync(folder, { recursive: true })
   const file = join(folder, `${createHash('sha256').update(source).digest('hex').slice(0, 16)}.cjs`)
-  writeFileSync(file, DRESSED + source)
+  // Renamed into place: another process starting a Worker from it never reads half of it.
+  const writing = `${file}.${process.pid}`
+  writeFileSync(writing, DRESSED + source)
+  renameSync(writing, file)
   return file
 }
 
-class NodeGuestWorker implements GuestWorker {
+export class NodeGuestWorker implements GuestWorker {
   onmessage: ((event: { readonly data: FromGuest }) => void) | null = null
   onerror: ((event: { readonly message?: string }) => void) | null = null
   readonly #worker: Worker

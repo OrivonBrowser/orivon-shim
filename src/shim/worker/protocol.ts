@@ -116,7 +116,8 @@ export interface WireError {
 }
 
 export type FromWorker =
-  | { readonly type: 'started' }
+  /** `takesSignals` is set when the program can be sent a `signal` message: a WASIX one, which may also be `resize`d. */
+  | { readonly type: 'started', readonly takesSignals?: boolean }
   | { readonly type: 'output', readonly stream: StreamName, readonly data: Uint8Array }
   /** `signal` is set when the child did not end by returning or calling exit. */
   | { readonly type: 'exit', readonly code: number | null, readonly signal: string | null }
