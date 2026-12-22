@@ -169,6 +169,22 @@ describe('the menus of a painted window', () => {
   })
 })
 
+describe('a painted window with the focus', () => {
+  it('takes the keyboard back from a field the first page focused by itself, once it is focused again', async () => {
+    const { window, electron, settle } = page()
+    const field = window.document.createElement('input')
+    window.document.body.appendChild(field)
+    const second = new electron.BrowserWindow({ width: 400, height: 300 })
+    await second.loadURL('about:blank')
+    await settle()
+    const frame = window.document.querySelector('iframe')
+    field.focus()
+    expect([window.document.activeElement === field, second.isFocused()]).toEqual([true, true])
+    second.focus()
+    expect(window.document.activeElement === frame).toBe(true)
+  })
+})
+
 describe('a message box given a painted window', () => {
   it('lies over that window\'s page alone, and goes with the window', async () => {
     const { window, electron, main, layer, settle } = page()
@@ -180,7 +196,11 @@ describe('a message box given a painted window', () => {
     const answer = electron.dialog.showMessageBox(second, { message: 'Delete?', buttons: ['Delete', 'Keep'] })
     await settle()
     expect([inFrame()?.querySelector('dialog .message')?.textContent, layer()?.querySelector('dialog') ?? null]).toEqual(['Delete?', null])
-    ;(inFrame()?.querySelectorAll('.buttons button')[0] as HTMLElement).click()
+    const first = inFrame()?.querySelectorAll('.buttons button')[0] as HTMLElement
+    first.blur()
+    ;(frame as unknown as Window).dispatchEvent(new (frame as unknown as Window).Event('focus'))
+    expect(inFrame()?.activeElement === first).toBe(true)
+    first.click()
     expect((await answer).response).toBe(0)
 
     const other = electron.dialog.showMessageBox(second, { message: 'Again?', buttons: ['Yes', 'Cancel'] })

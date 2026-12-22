@@ -341,7 +341,7 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
   deps.places?.onChange(() => {
     const window = current()
     const place = JSON.stringify(placeOf(window) ?? null)
-    if (was?.window === window && was.place === place) return
+    if (was !== undefined && was.window === window && was.place === place) return
     const other = was?.window !== window
     was = { window, place }
     if (open !== undefined && (other || open.index !== undefined)) close()

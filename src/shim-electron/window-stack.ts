@@ -589,21 +589,36 @@ export class WindowStack {
     if (next !== null) for (let at: PaintedWindow | 'tab' | undefined = next; at instanceof PaintedWindow; at = at.parent) at.raised = this.stamp()
     this.active = next
     this.paint()
-    if (before === next) return
+    if (before === next) {
+      // A view's page inside the window keeps the keyboard; an element of the first window's page gives it up.
+      if (next !== null && !/^(iframe|webview)$/i.test(this.holder()?.nodeName ?? '')) this.giveKeys(next)
+      return
+    }
     before?.announce('blur')
     if (before === null || next === null) this.deps.tabFocus?.()
     next?.announce('focus')
     if (next === null) return
     next.settings.flash = false
+    this.giveKeys(next)
+    this.paint()
+  }
+
+  /** The element of the tab's document with the keyboard. */
+  private holder (): Element | null | undefined {
+    return (this.deps.tab.document as (Document & { readonly activeElement?: Element | null }) | undefined)?.activeElement
+  }
+
+  /** The keyboard goes to the page of `next`, where another page has it: the first window's script may have focused a field of its own. */
+  private giveKeys (next: PaintedWindow): void {
     const frame = next.frame as (HTMLElement & { readonly contentWindow?: { focus?: () => void } | null }) | undefined
-    const own = (this.deps.tab.document as (Document & { readonly activeElement?: Element | null }) | undefined)?.activeElement
+    const own = this.holder()
+    if (isLayer(own)) return
     if (frame !== undefined && own !== frame) {
       frame.focus?.()
       frame.contentWindow?.focus?.()
     }
     // A window with no page has nothing to give the keyboard to: the page that had it hears no more keys.
     if (frame === undefined) (own as { blur?: () => void } | null | undefined)?.blur?.()
-    this.paint()
   }
 
   /** `window` can no longer hold the focus: the highest of the others takes it. */
