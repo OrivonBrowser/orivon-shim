@@ -137,7 +137,8 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
     open = { menu, dropdown, index: more.index, shown, callback: more.callback }
   }
 
-  const openTitle = (index: number): void => {
+  /** Opened `fromKeys`, a menu has its first item chosen, as GTK's has. */
+  const openTitle = (index: number, fromKeys = false): void => {
     const drawn = bar
     const document = global.document
     if (drawn === undefined || document === undefined) return
@@ -155,6 +156,7 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
     let x = 0
     for (const title of bar.drawn.titles.slice(0, at)) x += title.offsetWidth
     show(item.submenu, { x, y: BAR_HEIGHT }, { index: at, window: first() })
+    if (fromKeys) open?.dropdown.key('Home')
     bar.drawn.select(at)
   }
 
@@ -262,7 +264,7 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
         take(event)
         const { index } = open
         if (event.key === 'Alt') close()
-        else if (!open.dropdown.key(event.key) && index !== undefined) openTitle(index + (event.key === 'ArrowLeft' ? -1 : 1))
+        else if (!open.dropdown.key(event.key) && index !== undefined) openTitle(index + (event.key === 'ArrowLeft' ? -1 : 1), true)
         altAlone = false
         return
       }
@@ -272,7 +274,7 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
       const at = barItems(menu).findIndex((item) => labelParts(item.label).access === event.key.toLowerCase())
       if (at === -1 || !reveal()) return
       take(event)
-      openTitle(at)
+      openTitle(at, true)
     },
     keyup: (event) => {
       if (event.key !== 'Alt' || !altAlone) return
@@ -293,7 +295,7 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
       if (item === undefined) {
         if (event.key === 'F10' && !event.shiftKey && !event.ctrlKey && !event.altKey && reveal()) {
           event.preventDefault()
-          openTitle(0)
+          openTitle(0, true)
         }
         return
       }
@@ -427,7 +429,8 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
     const box = document.createElement('div')
     box.className = 'about'
     const lines: Array<[string, string]> = [
-      ['name', text(about.applicationName, () => app.getName?.())],
+      // A page with no manifest has no app name to read: the title is what it calls itself.
+      ['name', text(about.applicationName, () => app.getName?.()) || document.title],
       ['', text(about.applicationVersion, () => app.getVersion?.())],
       ['', text(about.copyright)],
       ['', text(about.credits)],

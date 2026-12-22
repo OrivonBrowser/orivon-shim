@@ -239,5 +239,9 @@ export function createMenus (show?: MenuShow): Menus {
     closePopup (window?: unknown): void { show?.closePopup(this, window) }
   }
 
+  // A bundle renames a class that collides with another module's: an app reads Electron's names.
+  Object.defineProperty(Menu, 'name', { value: 'Menu' })
+  Object.defineProperty(MenuItem, 'name', { value: 'MenuItem' })
+
   return { Menu, MenuItem, shownMenu: () => applicationMenu ?? null }
 }

@@ -132,7 +132,7 @@ describe('the menu bar', () => {
     await settle()
     expect(key(window, 'f', { altKey: true })).toBe(true)
     expect(rows(host())).toEqual(['Open', 'Recent'])
-    key(window, 'ArrowDown')
+    // Opened from the keys, the first item is chosen.
     key(window, 'ArrowDown')
     key(window, 'ArrowRight')
     expect(rows(host())).toEqual(['Open', 'Recent', 'one'])
