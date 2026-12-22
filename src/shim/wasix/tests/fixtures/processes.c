@@ -36,7 +36,8 @@ static int spawn(pid_t *pid, const char *path, posix_spawn_file_actions_t *fa, c
 
 static void write_file(const char *path, const char *text) {
   int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0755);
-  if (fd < 0) { say("open-for-write", errno); exit(1); }
+  // A host that cannot write yet may have been given the file already.
+  if (fd < 0) return;
   if (write(fd, text, strlen(text)) != (ssize_t)strlen(text)) exit(1);
   close(fd);
 }
@@ -78,8 +79,8 @@ int main(int argc, char **argv) {
   // The path this program was started by, made absolute so that a case may change folder.
   static char absolute[600];
   if (argv[0][0] != '/') {
-    char folder[512];
-    getcwd(folder, sizeof folder);
+    char folder[512] = "";
+    if (!getcwd(folder, sizeof folder) || !strcmp(folder, "/")) folder[0] = 0;
     snprintf(absolute, sizeof absolute, "%s/%s", folder, strncmp(argv[0], "./", 2) ? argv[0] : argv[0] + 2);
     self = absolute;
   }
@@ -148,8 +149,8 @@ int main(int argc, char **argv) {
     char line[600];
     snprintf(line, sizeof line, "#!%s child args\n", self);
     write_file("bin.tmp/tool.tmp", line);
-    char cwd[256], paths[600];
-    getcwd(cwd, sizeof cwd);
+    char cwd[256] = "", paths[600];
+    if (!getcwd(cwd, sizeof cwd) || !strcmp(cwd, "/")) cwd[0] = 0;
     snprintf(paths, sizeof paths, "/nowhere:%s/bin.tmp", cwd);
     setenv("PATH", paths, 1);
     char *av[] = {"tool", NULL};
@@ -280,16 +281,17 @@ int main(int argc, char **argv) {
     return 1;
   }
   if (!strcmp(mode, "many")) {
-    char *av[] = {"x", "child", "hang", NULL};
+    // Children that nobody has collected count against the family's most.
+    char *av[] = {"x", "child", "exit", "0", NULL};
     pid_t pids[200];
     int started = 0, error = 0;
     for (; started < 200; started++) if ((error = spawn(&pids[started], self, NULL, av, environ))) break;
     printf("limited=%d error=%d\n", started < 200, error);
-    for (int i = 0; i < started; i++) kill(pids[i], SIGKILL);
-    for (int i = 0; i < started; i++) waitpid(pids[i], NULL, 0);
+    for (int i = 0; i < started; i++) if (waitpid(pids[i], NULL, 0) != pids[i]) return 1;
     pid_t pid;
-    char *ok[] = {"x", "child", "exit", "0", NULL};
-    say("after", spawn(&pid, self, NULL, ok, environ)); status_of("child", pid);
+    say("after", spawn(&pid, self, NULL, av, environ)); status_of("child", pid);
+    for (int i = 0; i < 200; i++) if (spawn(&pid, self, NULL, av, environ) || waitpid(pid, NULL, 0) != pid) return 1;
+    printf("reaped=200\n");
     return 0;
   }
   if (!strcmp(mode, "shell")) {

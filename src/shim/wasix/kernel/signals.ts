@@ -4,6 +4,7 @@ import type { Kernel, Process, Thread } from './types.js'
 
 export const SIGABRT = 6
 export const SIGKILL = 9
+export const SIGCHLD = 17
 
 /** Signals whose default action is to be ignored, or to stop, which this host has no way to do: CHLD, CONT, STOP, TSTP, TTIN, TTOU, URG, WINCH. */
 const IGNORED_BY_DEFAULT: ReadonlySet<number> = new Set([17, 18, 19, 20, 21, 22, 23, 28])
