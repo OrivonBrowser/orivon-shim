@@ -22,3 +22,11 @@ reads a store it was not given. A callback of the event loop is a scope of its o
 declaration shares, is left as written; a file another esbuild plugin loaded is not rewritten unless that plugin calls
 `carryContext`, and the build names it. A build target below ES2018 rewrites async generators after
 this pass, and their yields then keep the first caller's store.
+
+**Text no esbuild build reads** goes through the same transform by two other doors. [`run-time.ts`](run-time.ts) is what
+`vm` calls on each script, function and context text before the engine sees it, which covers `require`, `import()` and
+`Module.prototype._compile`; the page's own `eval` and `new Function` are not rewritten. Vite and webpack sites add
+[`@orivon/shim/vite`](../bundler/vite.js) or [`@orivon/shim/webpack`](../bundler/webpack.js), which have each rewritten
+module import [`carrier.generated.js`](../bundler/carrier.generated.js) first. The classic scripts of `dist/` and the
+Worker runtime are built with `asyncContext: true`; `dist/node/` is not rewritten, so that a site's plugin does it.
+A function's `toString()` shows the calls, and a column in a stack is that of the rewritten line.

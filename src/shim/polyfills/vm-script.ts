@@ -2,6 +2,7 @@
 // of `vm.createContext` (vm-context.ts). Code strings run only where the served policy admits `'unsafe-eval'`: under a
 // policy that does not, the engine's own EvalError reaches the caller untouched.
 
+import { carried } from '../async-context/run-time.js'
 import { invalidArgType } from '../arg-errors.js'
 import { Buffer } from './buffer.js'
 import { contextRecordOf, evaluateIn, isContext, makeContext, type ContextRecord } from './vm-context.js'
@@ -86,7 +87,7 @@ export class Script extends ContextifyScript {
   /** Runs the script in the page's own context, as an indirect eval does. */
   runInThisContext (options?: unknown): unknown {
     const { timeout } = runOptions(options)
-    const source = timeout === undefined ? this.#source : this.#withChecks().source
+    const source = carried(timeout === undefined ? this.#source : this.#withChecks().source)
     const run = (): unknown => indirectEval(frameText(source, this.#options, this.#analysis.sourceURL !== undefined))
     return timeout === undefined ? run() : runWithTimeout(timeout, run)
   }
