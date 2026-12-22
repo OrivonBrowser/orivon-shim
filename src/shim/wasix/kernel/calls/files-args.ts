@@ -19,7 +19,8 @@ export function readPath (memory: GuestMemory, ptr: number, len: number): string
   try {
     return memory.string(ptr, len)
   } catch (error) {
-    if (error instanceof InvalidUtf8) fail('EILSEQ')
+    // Wasmer's answer for a name that is not UTF-8, which programs that try odd names expect.
+    if (error instanceof InvalidUtf8) fail('EINVAL')
     throw error
   }
 }
