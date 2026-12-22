@@ -1,0 +1,93 @@
+// Finding a library and everything it needs: where each name is looked for, in what order, and what is read. A library
+// is a file of the site's own or one it serves, found as a program is.
+
+import { basename, dirname, resolve } from 'path/posix'
+import { PathError } from '../../../wasi/fds.js'
+import { E } from '../errno.js'
+import type { Kernel, Program } from '../types.js'
+
+/** Where a name with no slash in it is looked for after `LD_LIBRARY_PATH` and the asking module's runtime path. */
+const SYSTEM_PATH = ['/lib', '/usr/lib', '/usr/local/lib']
+const MOST_LIBRARIES = 256
+
+export class LibraryFailure extends Error {}
+
+export interface Found {
+  readonly handle: number
+  readonly program: Program
+}
+
+/** What is already known: names and paths of libraries loaded or about to be. */
+export interface Known {
+  readonly names: Map<string, number>
+  readonly paths: Map<string, number>
+  next: number
+}
+
+export interface Request {
+  readonly cwd: string
+  readonly libraryPath: readonly string[]
+  readonly runtimePath: readonly string[]
+  /** The folder of the module that asks, for `$ORIGIN`. */
+  readonly origin: string
+}
+
+async function read (kernel: Kernel, path: string, cwd: string): Promise<Program | undefined> {
+  try {
+    return (await kernel.loadProgram(path, { cwd, args: [] })).program
+  } catch (error) {
+    if (error instanceof PathError && (error.errno === E.NOENT || error.errno === E.NOTDIR)) return undefined
+    throw error
+  }
+}
+
+function candidates (name: string, request: Request): string[] {
+  const absolute = (path: string): string => resolve(request.cwd, path)
+  if (name.includes('/')) return [absolute(name)]
+  const runtime = request.runtimePath.map((entry) => entry.replace(/^\$(ORIGIN|\{ORIGIN\})/, request.origin))
+  // An empty entry of the library path is looked in at the root, as the reference does when LD_LIBRARY_PATH is unset.
+  return [...request.libraryPath, ...runtime, ...SYSTEM_PATH].map((folder) => folder === '' ? name : resolve(absolute(folder), name))
+}
+
+/** The path a file is at, and the file: `x.so` may be there as `x.wasm`. */
+async function locate (kernel: Kernel, name: string, request: Request): Promise<Program> {
+  const tried = candidates(name, request)
+  for (const path of tried) {
+    const variants = path.endsWith('.so') ? [path, `${path.slice(0, -3)}.wasm`] : [path]
+    for (const variant of variants) {
+      const program = await read(kernel, variant.startsWith('/') ? variant : `/${variant}`, request.cwd)
+      if (program !== undefined) return program
+    }
+  }
+  throw new LibraryFailure(`Failed to find shared library ${name}: ${name.includes('/') ? 'entry not found' : tried.map((path) => `\n    ${path}: entry not found`).join('')}`)
+}
+
+/**
+ * The handle of `name`, loading what it needs first: each library once, and a cycle is left where it closes.
+ * `plan` collects the new ones in the order they are to be placed.
+ */
+export async function plan (kernel: Kernel, name: string, request: Request, known: Known, found: Found[], pending: Set<string> = new Set()): Promise<number> {
+  const bare = !name.includes('/')
+  const named = bare ? known.names.get(name) : undefined
+  if (named !== undefined) return named
+  const program = await locate(kernel, name, request)
+  const loaded = known.paths.get(program.path)
+  if (loaded !== undefined) return loaded
+  if (pending.has(program.path)) return 0
+  const dynamic = program.info.dynamic
+  if (dynamic === undefined) throw new LibraryFailure('Module is not a dynamic library')
+  if (pending.size + found.length >= MOST_LIBRARIES) throw new LibraryFailure(`too many libraries at ${name}`)
+  pending.add(program.path)
+  try {
+    for (const needed of dynamic.needed) {
+      await plan(kernel, needed, { ...request, runtimePath: dynamic.runtimePath, origin: dirname(program.path) }, known, found, pending)
+    }
+  } finally {
+    pending.delete(program.path)
+  }
+  const handle = known.next++
+  known.paths.set(program.path, handle)
+  known.names.set(bare ? name : basename(name), handle)
+  found.push({ handle, program })
+  return handle
+}
