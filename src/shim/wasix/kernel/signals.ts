@@ -79,7 +79,10 @@ export function postSignal (thread: Thread, signal: number): void {
 /** The thread that takes a signal sent to the whole process soonest. */
 function takerOf (process: Process): Thread | undefined {
   const threads = [...process.threads.values()]
-  return threads.find((thread) => thread.waiting) ?? threads[0]
+  const first = threads[0]
+  // One inside a call takes it as the call returns; only one that computes is passed over.
+  if (first === undefined || first.waiting || first.channel.read() !== undefined) return first
+  return threads.find((thread) => thread.waiting) ?? first
 }
 
 /**

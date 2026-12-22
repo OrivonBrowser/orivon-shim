@@ -41,6 +41,10 @@ async function read (kernel: Kernel, path: string, request: Request): Promise<Pr
     return (await kernel.loadProgram(path, { cwd, args: [], call })).program
   } catch (error) {
     if (error instanceof PathError && (error.errno === E.NOENT || error.errno === E.NOTDIR)) return undefined
+    // Found, and no engine here reads it: the reason is what the program or its person is told.
+    if (error instanceof PathError && error.errno === E.NOEXEC) {
+      throw new LibraryFailure(`${path}: ${error.message.startsWith('WASI path error') ? 'not a WebAssembly module' : error.message}`)
+    }
     throw error
   }
 }

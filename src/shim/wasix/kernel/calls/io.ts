@@ -5,6 +5,7 @@ import { E, fail } from '../errno.js'
 import { LIMITS } from '../limits.js'
 import { RIGHT_FD_READ, RIGHT_FD_WRITE } from '../stream.js'
 import type { Call, CallFamily, Descriptor } from '../types.js'
+import { gatherAt } from '../pieces.js'
 
 const FDSTAT_FLAGS = 0x1f
 const CLOEXEC = 1
@@ -24,31 +25,6 @@ function buffers (call: Call, iovsPtr: number, count: number, sizePtr: number): 
   }
   call.memory.bytes(sizePtr, 4)
   return { iovecs, total: Math.min(total, LIMITS.transferBytes) }
-}
-
-/** Bytes `from` to `to` of what `iovecs` name, read as the memory is now. */
-function gatherRange (call: Call, iovecs: readonly Iovec[], from: number, to: number): Uint8Array {
-  const out = new Uint8Array(to - from)
-  let start = 0
-  for (const iov of iovecs) {
-    const first = Math.max(from, start)
-    const last = Math.min(to, start + iov.len)
-    if (last > first) out.set(call.memory.bytes(iov.ptr + (first - start), last - first), first - from)
-    start += iov.len
-  }
-  return out
-}
-
-/** The first `length` bytes' worth of `iovecs`. */
-function firstBytes (iovecs: readonly Iovec[], length: number): Iovec[] {
-  const out: Iovec[] = []
-  let left = length
-  for (const iov of iovecs) {
-    if (left <= 0) break
-    out.push({ ptr: iov.ptr, len: Math.min(iov.len, left) })
-    left -= iov.len
-  }
-  return out
 }
 
 async function duplicate (call: Call, fd: number, minimum: number, closeOnExec: boolean, resultPtr: number): Promise<number> {
@@ -76,10 +52,10 @@ export const ioCalls: CallFamily = {
     if ((rightsOf(descriptor).base & RIGHT_FD_WRITE) === 0n) throw fail(E.ACCES)
     const { iovecs, total } = buffers(call, iovsPtr, count, writtenPtr)
     const { file } = descriptor
-    const named = firstBytes(iovecs, total)
+    const slice = (from: number, to: number): Uint8Array => gatherAt(call, iovecs, from, to - from)
     const written = file.writeFrom === undefined
-      ? await file.write(call, call.memory.gather(named))
-      : await file.writeFrom(call, total, (from, to) => gatherRange(call, named, from, to))
+      ? await file.write(call, slice(0, total))
+      : await file.writeFrom(call, total, slice)
     call.memory.u32(writtenPtr, written)
     return E.SUCCESS
   },

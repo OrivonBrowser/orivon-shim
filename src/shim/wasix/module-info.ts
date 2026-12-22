@@ -109,9 +109,9 @@ export class Reader {
 
   list<T> (read: () => T, most: number = MOST_ITEMS): T[] {
     const length = this.unsigned()
-    if (length > most) throw new MalformedModule('a list is longer than an engine takes')
     // Every item takes a byte or more, so a longer list is a lie, refused before anything is made for it.
     if (length > this.end - this.at) throw new MalformedModule('a list is longer than its section')
+    if (length > most) throw new MalformedModule('a list is longer than an engine takes')
     return Array.from({ length }, read)
   }
 

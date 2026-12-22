@@ -1,6 +1,8 @@
 // Two joined sockets, as `socketpair(AF_UNIX)` makes them: two conduits, one for each direction, of bytes for a stream and
 // of whole messages for datagrams.
 
+import type { Budget } from '../budget.js'
+import { writeInPieces } from '../pieces.js'
 import type { Call, Readiness } from '../types.js'
 import { Conduit, type SendOptions, type Taken } from './conduit.js'
 import type { LocalSocket } from './local-socket.js'
@@ -28,7 +30,7 @@ class PairEnd extends KernelFile implements LocalSocket {
     this.#output = output
     this.socketType = input.messages ? 'dgram' : 'stream'
     this.filetype = input.messages ? SOCKET_DGRAM : SOCKET_STREAM
-    this.#stops = [input.onChange(() => this.changed()), output.onChange(() => this.changed())]
+    this.#stops = [input.onChange(() => this.changed()), output.onChange(() => this.changed()), output.budget.onChange(() => this.changed())]
   }
 
   readiness (): Readiness {
@@ -63,6 +65,12 @@ class PairEnd extends KernelFile implements LocalSocket {
     return await this.send(call, data, {})
   }
 
+  /** A datagram is one whole message; only a stream may be taken in parts. */
+  async writeFrom (call: Call, length: number, slice: (from: number, to: number) => Uint8Array): Promise<number> {
+    if (this.socketType === 'dgram') return await this.write(call, slice(0, length))
+    return await writeInPieces(length, slice, async (piece) => await this.write(call, piece))
+  }
+
   shutdown (read: boolean, write: boolean): void {
     if (read) this.#input.breakOff()
     if (write) this.#output.end()
@@ -75,8 +83,8 @@ class PairEnd extends KernelFile implements LocalSocket {
   }
 }
 
-export function createSocketPair (messages: boolean): readonly [LocalSocket, LocalSocket] {
-  const one = new Conduit(messages)
-  const other = new Conduit(messages)
+export function createSocketPair (messages: boolean, budget?: Budget): readonly [LocalSocket, LocalSocket] {
+  const one = new Conduit(messages, budget)
+  const other = new Conduit(messages, budget)
   return [new PairEnd(one, other), new PairEnd(other, one)]
 }

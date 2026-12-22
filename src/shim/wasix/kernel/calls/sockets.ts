@@ -4,6 +4,7 @@
 
 import { type Iovec, unsigned } from '../../../wasi/memory.js'
 import { isUnspecified, parseAddress } from '../../../wasi-p2/addresses.js'
+import { Gone } from '../call.js'
 import { E } from '../errno.js'
 import { LIMITS } from '../limits.js'
 import { isLocalSocket } from '../waiting/local-socket.js'
@@ -17,6 +18,7 @@ import { resolveName } from '../sockets/resolve.js'
 import { NONBLOCK, type ReceiveFlags, type SendFlags, Socket, SOCKET_STREAM } from '../sockets/socket.js'
 import { TcpSocket } from '../sockets/tcp.js'
 import { UdpSocket } from '../sockets/udp.js'
+import { gatherAt, writeInPieces } from '../pieces.js'
 
 /** `__wasi_socktype`. */
 const STREAM = 1
@@ -52,18 +54,6 @@ function buffers (call: Call, ptr: number, count: number): { iovecs: Iovec[], to
     all += iov.len
   }
   return { iovecs, total: Math.min(all, LIMITS.transferBytes), all }
-}
-
-function gathered (call: Call, iovecs: readonly Iovec[], length: number): Uint8Array {
-  const out = new Uint8Array(length)
-  let at = 0
-  for (const iov of iovecs) {
-    if (at >= length) break
-    const part = Math.min(iov.len, length - at)
-    out.set(call.memory.bytes(iov.ptr, part), at)
-    at += part
-  }
-  return out
 }
 
 async function open (call: Call, family: number, type: number, protocol: number, fdPtr: number): Promise<number> {
@@ -125,18 +115,20 @@ async function transmit (call: Call, fd: number, iovsPtr: number, count: number,
   const { iovecs, total, all } = buffers(call, iovsPtr, count)
   call.memory.bytes(sentPtr, 4)
   const dontWait = (flags & SEND_DONTWAIT) !== 0
-  let sent: number
+  let send: (data: Uint8Array) => Promise<number>
   if (file instanceof Socket) {
     const to = addressPtr === undefined ? undefined : readEndpoint(call.memory, addressPtr)
     // A datagram is one whole message: one too long to send is refused, never cut to fit.
     if (file.filetype !== SOCKET_STREAM && all > total) fail('MSGSIZE')
     const options: SendFlags = { dontWait, ...(to === undefined || file.filetype === SOCKET_STREAM ? {} : { to }) }
-    sent = await file.send(call, gathered(call, iovecs, total), options)
+    send = async (data) => await file.send(call, data, options)
   } else {
     if (addressPtr !== undefined) fail('ISCONN')
-    const data = gathered(call, iovecs, total)
-    sent = isLocalSocket(file) ? await file.send(call, data, { dontWait }) : await plain(file).write(call, data)
+    send = async (data) => isLocalSocket(file) ? await file.send(call, data, { dontWait }) : await plain(file).write(call, data)
   }
+  const stream = file.kind === 'pipe' || file.filetype === SOCKET_STREAM
+  const slice = (from: number, to: number): Uint8Array => gatherAt(call, iovecs, from, to - from)
+  const sent = stream ? await writeInPieces(total, slice, send) : await send(slice(0, total))
   call.memory.u32(sentPtr, sent)
   return E.SUCCESS as number
 }
@@ -152,15 +144,25 @@ async function sendFile (call: Call, fd: number, inFd: number, offset: bigint, c
   if (file !== undefined && at > BigInt(Number.MAX_SAFE_INTEGER)) fail('INVAL')
   let left = BigInt.asUintN(64, count)
   let sent = 0n
-  while (left > 0n) {
-    const most = Number(left < 65_536n ? left : 65_536n)
-    const data = file === undefined ? await source.read(call, most) : await file.readAt(Number(at), most)
-    if (data.length === 0) break
-    let written = 0
-    while (written < data.length) written += await socket.send(call, data.subarray(written), {})
-    at += BigInt(data.length)
-    sent += BigInt(data.length)
-    left -= BigInt(data.length)
+  try {
+    while (left > 0n) {
+      let most = Number(left < 65_536n ? left : 65_536n)
+      // What is read from a stream cannot be put back, so no more is read than the socket has room for.
+      if (file === undefined) most = Math.min(most, await socket.writableRoom(call))
+      const data = file === undefined ? await source.read(call, most) : await file.readAt(Number(at), most)
+      if (data.length === 0) break
+      let written = 0
+      while (written < data.length) {
+        const part = await socket.send(call, data.subarray(written), file === undefined ? { whole: true } : {})
+        written += part
+        at += BigInt(part)
+        sent += BigInt(part)
+        left -= BigInt(part)
+      }
+    }
+  } catch (error) {
+    // What has gone is told rather than the reason it stopped: the program sends the rest again.
+    if (sent === 0n || error instanceof Gone) throw error
   }
   // Wasmer leaves the file's own position after the last byte sent.
   if (file !== undefined) await file.seek(at, 0)

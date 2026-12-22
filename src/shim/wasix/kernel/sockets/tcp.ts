@@ -48,6 +48,9 @@ export class TcpSocket extends Socket {
   #withdraw: (() => void) | undefined
   #queue: AcceptQueue | undefined
   #connection: Connection | undefined
+  /** A bind or a listen on its way, which whatever else would change the socket waits for. */
+  #binding: Promise<void> | undefined
+  #stopBudget: (() => void) | undefined
   #dialing: AbortController | undefined
   #failed = false
 
@@ -73,9 +76,11 @@ export class TcpSocket extends Socket {
     this.#connection = new Connection(handle, {
       receive: () => this.options.buffer(Option.RECV_BUF_SIZE),
       send: () => this.options.buffer(Option.SEND_BUF_SIZE),
+      budget: this.net.budget,
       onInput: () => { this.newInput() },
       onRoom: () => { this.newRoom() }
     })
+    this.#stopBudget = this.net.budget.onChange(() => { this.newRoom() })
     if (this.options.flag(Option.NO_DELAY)) handle.setNoDelay(true).catch(() => {})
     if (this.options.flag(Option.KEEP_ALIVE)) handle.setKeepAlive(true).catch(() => {})
     this.newRoom()
@@ -104,13 +109,26 @@ export class TcpSocket extends Socket {
     return STATUS.OPENED
   }
 
-  async bind (call: Call, at: Endpoint): Promise<void> {
+  async bind (_call: Call, at: Endpoint): Promise<void> {
     this.errorIfReleased()
     const family = this.#ip()
-    if (this.#state !== 'idle') fail('INVAL')
+    if (this.#state !== 'idle' || this.#binding !== undefined) fail('INVAL')
     if (familyOf(at.address) !== family) fail('INVAL')
     if (!isLoopback(at.address) && at.address.val.some((part) => part !== 0)) fail('ADDRNOTAVAIL')
-    await this.#openPort(at)
+    await this.#exclusive(async () => { await this.#openPort(at) })
+  }
+
+  /** Runs `work` as the only bind or listen there is, after any on its way. */
+  async #exclusive (work: () => Promise<void>): Promise<void> {
+    while (this.#binding !== undefined) await this.#binding.catch(() => {})
+    this.errorIfReleased()
+    const running = work()
+    this.#binding = running
+    try {
+      await running
+    } finally {
+      if (this.#binding === running) this.#binding = undefined
+    }
   }
 
   /**
@@ -162,6 +180,10 @@ export class TcpSocket extends Socket {
   override async listen (_call: Call, backlog: number): Promise<void> {
     this.errorIfReleased()
     this.#ip()
+    await this.#exclusive(async () => { await this.#startListening(backlog) })
+  }
+
+  async #startListening (backlog: number): Promise<void> {
     if (this.#state === 'listening') { (this.#queue as AcceptQueue).backlog = backlog; return }
     if (this.#state === 'idle') await this.#openPort({ address: anyAddress(this.#ip()), port: 0 })
     if (this.#state !== 'bound') fail('INVAL')
@@ -189,7 +211,8 @@ export class TcpSocket extends Socket {
       if (this.#state !== 'listening') fail('INVAL')
       const next = queue.take()
       if (next !== undefined) return next
-      if (queue.failure !== 0) fail('CONNABORTED')
+      // The listener's own failure, so that a server does not retry for ever on an errno that asks it to.
+      if (queue.failure !== 0) failWith(queue.failure)
       return undefined
     }, { dontWait, timeoutMs: this.options.milliseconds(Option.ACCEPT_TIMEOUT) ?? this.options.milliseconds(Option.RECV_TIMEOUT) })
     const family = this.#ip()
@@ -200,7 +223,18 @@ export class TcpSocket extends Socket {
     return { file, peer: remote }
   }
 
+  /** A socket that connects is no listener: the outside port a bind to port 0 opened is given back. */
+  #dropListener (): void {
+    const server = this.#server
+    if (server === undefined) return
+    this.#server = undefined
+    this.#asked = false
+    releasingPort('tcp', server.localPort, server.close().catch(() => {}))
+  }
+
   async connect (call: Call, to: Endpoint): Promise<void> {
+    this.errorIfReleased()
+    while (this.#binding !== undefined) await this.#binding.catch(() => {})
     this.errorIfReleased()
     const family = this.#ip()
     if (this.#state === 'connected') fail('ISCONN')
@@ -214,6 +248,7 @@ export class TcpSocket extends Socket {
     this.#failed = false
     this.pending = 0
     const before = this.#state
+    this.#dropListener()
     this.#state = 'connecting'
     const dialing = new AbortController()
     this.#dialing = dialing
@@ -268,15 +303,20 @@ export class TcpSocket extends Socket {
     const parts: Uint8Array[] = []
     let got = 0
     do {
+      // Taken inside the check, so that of two that wait for one arrival the second goes on waiting.
+      const takeArrived = (): Uint8Array | undefined => {
+        const enough = connection.available >= Math.min(wanted - got, this.options.buffer(Option.RECV_BUF_SIZE))
+        return enough || connection.ended || connection.error !== 0 ? connection.take(max - got, flags.peek === true) : undefined
+      }
+      let part: Uint8Array
       try {
-        await this.waitFor(call, () => connection.available >= Math.min(wanted - got, this.options.buffer(Option.RECV_BUF_SIZE)) || connection.ended || connection.error !== 0 ? true : undefined, { dontWait: flags.dontWait, timeoutMs })
+        part = await this.waitFor(call, takeArrived, { dontWait: flags.dontWait, timeoutMs })
       } catch (error) {
         // What has arrived is better than the errno of the wait that ended.
         if (connection.available === 0 && got === 0) throw error
-        if (connection.available === 0) break
+        part = connection.take(max - got, flags.peek === true)
       }
-      if (connection.available === 0) break
-      const part = connection.take(max - got, flags.peek === true)
+      if (part.length === 0) break
       parts.push(part)
       got += part.length
     } while (whole && got < max && !connection.ended && connection.error === 0)
@@ -311,15 +351,28 @@ export class TcpSocket extends Socket {
         failWith(errno)
       }
       if (connection.writeShut) fail('PIPE')
+      if (data.length === 0) return 0
+      if (flags.whole === true) return connection.write(data, true)
       try {
-        await this.waitFor(call, () => connection.room > 0 || connection.error !== 0 || connection.writeShut ? true : undefined, { dontWait: flags.dontWait, timeoutMs })
+        // Written inside the check, so that of two that wait for room neither finds it gone and answers nothing.
+        const part = await this.waitFor(call, () => {
+          if (connection.error !== 0 || connection.writeShut) return 0
+          return connection.write(data.subarray(sent)) || undefined
+        }, { dontWait: flags.dontWait, timeoutMs })
+        sent += part
       } catch (error) {
         if (sent > 0) return sent
         throw error
       }
-      if (connection.error === 0 && !connection.writeShut) sent += connection.write(data.subarray(sent))
-    } while (blocking && sent < data.length)
+    } while (sent < data.length && (blocking || connection.error !== 0 || connection.writeShut))
     return sent
+  }
+
+  override async writableRoom (call: Call): Promise<number> {
+    this.errorIfReleased()
+    const connection = await this.#established(call, undefined)
+    // An error or a shut side is the send's to report.
+    return await this.waitFor(call, () => connection.error !== 0 || connection.writeShut ? Number.MAX_SAFE_INTEGER : connection.room || undefined, { timeoutMs: this.options.milliseconds(Option.SEND_TIMEOUT) })
   }
 
   override shutdown (read: boolean, write: boolean): void {
@@ -358,18 +411,18 @@ export class TcpSocket extends Socket {
     return { ...edges, readable: this.#failed, writable: true, hangup: this.#failed, error: this.pending, available: 0 }
   }
 
-  async release (): Promise<void> {
+  release (): void {
     if (this.released) return
     this.released = true
     this.#dialing?.abort()
     this.#withdraw?.()
     this.#queue?.close()
-    const server = this.#server
-    if (server !== undefined) releasingPort('tcp', server.localPort, server.close().catch(() => {}))
+    this.#dropListener()
     this.#releaseHold?.()
+    this.#stopBudget?.()
     const linger = this.options.times.get(Option.LINGER)
-    const closed = this.#connection?.close(linger === 0n)
+    const connection = this.#connection
+    if (connection !== undefined) this.net.linger(connection.close(linger === 0n))
     this.notify()
-    await closed
   }
 }

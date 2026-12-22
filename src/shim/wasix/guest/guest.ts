@@ -14,6 +14,7 @@ export function createGuest (run: RunMessage, ring: () => void, wasm: typeof Web
   memory.bind(run.memory)
   const trap = trapFunction(wasm)
   let left = false
+  let failure: unknown
   let instance: WebAssembly.Instance
 
   const guest: Guest = {
@@ -24,6 +25,11 @@ export function createGuest (run: RunMessage, ring: () => void, wasm: typeof Web
     get instance () { return instance },
     set instance (value) { instance = value },
     get left () { return left },
+    get failure () { return failure },
+    abort (error) {
+      failure = error
+      return trap()
+    },
     call (name: AnyCallName, ...args) {
       const result = channel.call(name, args)
       guest.attend()
@@ -42,10 +48,7 @@ export function createGuest (run: RunMessage, ring: () => void, wasm: typeof Web
       left = true
       return trap()
     },
-    onSignals: (signals) => {
-      const handle = instance?.exports.__wasm_signal as ((signal: number) => void) | undefined
-      for (const signal of signals) handle?.(signal)
-    },
+    onSignals: () => {},
     onLibraries: () => {},
     onUnwound: undefined,
     onRewind: undefined

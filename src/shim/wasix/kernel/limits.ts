@@ -8,6 +8,8 @@ export const LIMITS = {
   threads: 512,
   /** Descriptors open in one process. */
   descriptors: 1024,
+  /** Real file handles held at once; the browser gives a site 64, the page's own included (vfs/handles.ts). */
+  fileHandles: 40,
   /** Guest Workers kept waiting for the next thread. */
   idleWorkers: 8,
   /** The most bytes one read or one write moves; a program that asks for more is answered short. */
@@ -25,7 +27,11 @@ export const LIMITS = {
   /** The modules kept compiled, by the bytes they were compiled from. */
   keptModuleBytes: 1 << 28,
   /** What one write hands the site at a time, and the most an open stream holds that the site has not taken. */
-  siteWriteBytes: 1 << 16
+  siteWriteBytes: 1 << 16,
+  /** Bytes the pipes and sockets of a family hold between them; past it a write waits as for its own full buffer. */
+  familyBufferBytes: 1 << 26,
+  /** The most one write copies out of a program at a time. */
+  writePieceBytes: 1 << 16
 } as const
 
 /** How long a thread of an ended program has to leave its Worker before the Worker is terminated. */

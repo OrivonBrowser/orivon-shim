@@ -1,0 +1,26 @@
+// An ended program's memory is given back: the process of the host is the only place that can be seen.
+
+import esbuild from 'esbuild'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { fixture } from './support/fixture.js'
+import { buildGuest } from './support/guest-bundle.mjs'
+import { runProgram } from './support/run-program.js'
+
+let guestSource = ''
+beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
+
+const size = (): number => process.memoryUsage().rss / 2 ** 20
+
+describe('the memory of programs that have ended', () => {
+  it('is given back, so that children that use much of it do not add up', async () => {
+    const before = size()
+    let most = before
+    const watch = setInterval(() => { most = Math.max(most, size()) }, 10)
+    const program = fixture('rev2')
+    const result = await runProgram(program, { guestSource, files: { 'rev2.wasm': program }, args: ['rev2', 'children', '12'] })
+    clearInterval(watch)
+    expect(result.stdout).toBe('done\n')
+    // Twelve children of 100 MB held at once would be 1200 more.
+    expect(most - before).toBeLessThan(700)
+  }, 15_000)
+})

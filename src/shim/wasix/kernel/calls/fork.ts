@@ -14,14 +14,16 @@ const PAGE = 65_536
 function copyMemory (call: Call, program: Program, memory: WebAssembly.Memory): WebAssembly.Memory {
   const imported = program.info.imports.find((entry) => entry.kind === 'memory')
   const maximum = imported?.kind === 'memory' ? imported.limits.maximum : undefined
-  const pages = memory.buffer.byteLength / PAGE
+  // Read once: another thread may grow the memory meanwhile, and a second read is longer than the copy.
+  const from = memory.buffer
+  const pages = from.byteLength / PAGE
   let copy: WebAssembly.Memory
   try {
     copy = new call.kernel.options.wasm.Memory({ initial: pages, maximum: maximum ?? pages, shared: true })
   } catch {
     throw new PathError(E.NOMEM)
   }
-  copyWritten(memory.buffer, copy.buffer)
+  copyWritten(from, copy.buffer)
   return copy
 }
 
@@ -47,7 +49,7 @@ function copyWritten (from: ArrayBufferLike, to: ArrayBufferLike): void {
 function childEntry (entry: Entry, saved: Uint8Array): Entry {
   let started = entry
   while (started.kind === 'rewind') started = started.entry
-  return { kind: 'rewind', entry: started, stack: { memory: undefined, frames: saved, globals: {} }, value: Errno.SUCCESS }
+  return { kind: 'rewind', entry: started, stack: { frames: saved }, value: Errno.SUCCESS }
 }
 
 /** A child with copies of the descriptors, folder, environment and ignored signals of the process that makes it. */

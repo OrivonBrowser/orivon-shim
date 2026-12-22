@@ -2,7 +2,9 @@
 // (in this process or a child's), and a write fails once the last of the reading end has.
 
 import { Filetype } from '../../../wasi/memory.js'
+import type { Budget } from '../budget.js'
 import { E, fail } from '../errno.js'
+import { writeInPieces } from '../pieces.js'
 import type { Call, Readiness } from '../types.js'
 import { Conduit } from './conduit.js'
 import { IDLE, KernelFile, RIGHT } from './open-file.js'
@@ -51,8 +53,11 @@ class PipeReader extends PipeEnd {
 }
 
 class PipeWriter extends PipeEnd {
+  readonly #stopBudget: () => void
+
   constructor (conduit: Conduit) {
     super(conduit, SHARED | RIGHT.FD_WRITE)
+    this.#stopBudget = conduit.budget.onChange(() => this.changed())
   }
 
   readiness (): Readiness {
@@ -68,13 +73,18 @@ class PipeWriter extends PipeEnd {
     return await this.conduit.send(call, data, { dontWait: this.nonBlocking })
   }
 
+  async writeFrom (call: Call, length: number, slice: (from: number, to: number) => Uint8Array): Promise<number> {
+    return await writeInPieces(length, slice, async (piece) => await this.write(call, piece))
+  }
+
   override release (): void {
+    this.#stopBudget()
     this.detach()
     this.conduit.end()
   }
 }
 
-export function createPipe (): readonly [reading: KernelFile, writing: KernelFile] {
-  const conduit = new Conduit()
+export function createPipe (budget?: Budget): readonly [reading: KernelFile, writing: KernelFile] {
+  const conduit = new Conduit(false, budget)
   return [new PipeReader(conduit), new PipeWriter(conduit)]
 }

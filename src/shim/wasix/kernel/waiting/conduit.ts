@@ -1,6 +1,8 @@
 // One direction of a pipe or of a joined socket: a bounded queue of bytes, or of messages, between a writing side and a
 // reading side, each of which can be shut. Both directions of a socket pair are two of these.
 
+import { Budget } from '../budget.js'
+import { ByteQueue } from '../bytes.js'
 import { Changes } from '../changes.js'
 import { E, fail } from '../errno.js'
 import { Gone } from '../call.js'
@@ -33,21 +35,21 @@ export class Conduit extends Changes {
   broken = false
   inputEdge = 0
   outputEdge = 0
-  #chunks: Uint8Array[] = []
-  #bytes = 0
+  #messages: Uint8Array[] = []
+  readonly #stream = new ByteQueue()
   #cost = 0
 
-  constructor (messages = false) {
+  constructor (messages = false, readonly budget: Budget = new Budget(Infinity)) {
     super()
     this.messages = messages
   }
 
-  get bytes (): number { return this.#bytes }
-  get queued (): number { return this.#chunks.length }
-  get room (): number { return CAPACITY - this.#cost }
-  /** Bytes the next read can take at once. */
-  get available (): number { return this.messages ? this.#chunks[0]?.length ?? 0 : this.#bytes }
-  get hasInput (): boolean { return this.#chunks.length > 0 || this.ended }
+  get room (): number { return Math.max(0, Math.min(CAPACITY - this.#cost, this.budget.room)) }
+  /** Bytes queued, or of the next message. */
+  get available (): number { return this.messages ? this.#messages[0]?.length ?? 0 : this.#stream.length }
+  get #empty (): boolean { return this.messages ? this.#messages.length === 0 : this.#stream.length === 0 }
+  get bytes (): number { return this.messages ? this.#messages.reduce((sum, message) => sum + message.length, 0) : this.#stream.length }
+  get hasInput (): boolean { return !this.#empty || this.ended }
   get hasRoom (): boolean { return this.room >= PIPE_BUF || this.broken }
 
   end (): void {
@@ -60,8 +62,9 @@ export class Conduit extends Changes {
   breakOff (): void {
     if (this.broken) return
     this.broken = true
-    this.#chunks = []
-    this.#bytes = 0
+    this.#messages = []
+    this.#stream.clear()
+    this.budget.give(this.#cost)
     this.#cost = 0
     this.outputEdge++
     this.changed()
@@ -69,51 +72,33 @@ export class Conduit extends Changes {
 
   /** Takes what there is, at most `max`; undefined when a reader would have to wait. */
   take (max: number, peek = false): Taken | undefined {
-    if (this.#chunks.length === 0) return this.ended || this.broken ? { data: new Uint8Array(0), truncated: false } : undefined
+    if (this.#empty) return this.ended || this.broken ? { data: new Uint8Array(0), truncated: false } : undefined
     if (this.messages) {
-      const message = this.#chunks[0] as Uint8Array
+      const message = this.#messages[0] as Uint8Array
       if (!peek) {
-        this.#chunks.shift()
-        this.#removed(message.length, costOf(message))
+        this.#messages.shift()
+        this.#removed(costOf(message))
       }
       return { data: message.slice(0, max), truncated: message.length > max }
     }
-    const data = new Uint8Array(Math.min(max, this.#bytes))
-    let filled = 0
-    for (let index = 0; filled < data.length; index++) {
-      const chunk = this.#chunks[index] as Uint8Array
-      const part = chunk.subarray(0, data.length - filled)
-      data.set(part, filled)
-      filled += part.length
-    }
-    if (!peek) {
-      let left = filled
-      while (left > 0) {
-        const chunk = this.#chunks[0] as Uint8Array
-        if (chunk.length <= left) {
-          left -= chunk.length
-          this.#chunks.shift()
-        } else {
-          this.#chunks[0] = chunk.subarray(left)
-          left = 0
-        }
-      }
-      if (filled > 0) this.#removed(filled, filled)
-    }
+    const data = this.#stream.take(max, peek)
+    if (!peek && data.length > 0) this.#removed(data.length)
     return { data, truncated: false }
   }
 
-  #removed (bytes: number, cost: number): void {
-    this.#bytes -= bytes
+  #removed (cost: number): void {
     this.#cost -= cost
+    this.budget.give(cost)
     this.outputEdge++
     this.changed()
   }
 
   #push (chunk: Uint8Array): void {
-    this.#chunks.push(chunk)
-    this.#bytes += chunk.length
-    this.#cost += this.messages ? costOf(chunk) : chunk.length
+    if (this.messages) this.#messages.push(chunk.slice())
+    else this.#stream.push(chunk)
+    const cost = this.messages ? costOf(chunk) : chunk.length
+    this.#cost += cost
+    this.budget.take(cost)
     this.inputEdge++
     this.changed()
   }
@@ -155,12 +140,12 @@ export class Conduit extends Changes {
     let sent = 0
     try {
       for (;;) {
-        const step = await call.wait([this], () => {
+        const step = await call.wait([this, this.budget], () => {
           if (this.broken) return 'broken' as const
           const left = data.length - sent
           if (whole ? this.room >= (this.messages ? costOf(data) : left) : this.room > 0) {
             const size = whole ? left : Math.min(left, this.room)
-            if (size > 0 || this.messages) this.#push(data.slice(sent, sent + size))
+            if (size > 0 || this.messages) this.#push(data.subarray(sent, sent + size))
             sent += size
             if (sent >= data.length) return 'done' as const
           }

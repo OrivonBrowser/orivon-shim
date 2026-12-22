@@ -62,7 +62,7 @@ export const signalsCalls: CallFamily = {
   },
   // The C library's default action ran for a signal and asks the process to end as one that signal killed.
   $signal_exit: (call, signal: number) => {
-    call.kernel.endProcess(call.process, { signal: inRange(signal) && signal > 0 ? signal : 6 })
+    call.kernel.endProcess(call.thread.process, { signal: inRange(signal) && signal > 0 ? signal : 6 })
     return NEVER
   }
 }

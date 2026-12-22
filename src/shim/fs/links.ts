@@ -372,6 +372,28 @@ export function meetsNewLinkSync (key: string, stat: FileStat): boolean {
   return linkTargetOfSync(key, stat) !== undefined
 }
 
+/** The empty files taken for plain ones are asked about again, so that links other realms made since are found. */
+export function forgetPlain (): void {
+  seenPlain.clear()
+}
+
+/**
+ * Looks again at a link this realm holds, whose file has this `stat` now (none when it is gone): another realm may have
+ * pointed it elsewhere, or put something else in its place. What it holds is forgotten without writing anything, and read
+ * again, so an entry that realm wrote is never removed from here.
+ */
+export async function relookLink (key: string, stat: FileStat | undefined): Promise<void> {
+  if (!entries.has(key) || pending.some((change) => under(key, change.key))) return
+  if (stat !== undefined && !isEmptyFile(stat)) {
+    dropLink(key)
+    return
+  }
+  entries.delete(key)
+  for (const [name] of filesOf((held) => held === key)) entryNames.delete(name)
+  seenPlain.clear()
+  if (stat !== undefined) await reread()
+}
+
 /** A path's file is gone: its entry need not be kept. */
 export function forgetMissing (key: string): void {
   if (entries.has(key)) dropLink(key)

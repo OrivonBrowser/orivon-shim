@@ -58,6 +58,8 @@ export class KernelThread extends Changes implements Thread, Waiter {
   readonly channel: KernelChannel
   readonly worker: GuestWorker
   readonly entry: Entry
+  /** The memory this thread was started over, which `exec` may since have replaced in its process. */
+  readonly raw: WebAssembly.Memory
   ended = false
   borrowed: Process | undefined = undefined
   readonly waits = new Set<(reason: Error) => void>()
@@ -69,6 +71,7 @@ export class KernelThread extends Changes implements Thread, Waiter {
     this.channel = channel
     this.worker = worker
     this.entry = entry
+    this.raw = process.rawMemory
   }
 
   get waiting (): boolean {
