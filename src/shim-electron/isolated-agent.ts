@@ -5,15 +5,18 @@
 // site lets a script of the site load there and `eval` run. So the runtime script, which is a file of the site, is the
 // document's first script, and in such a frame its first module (`isolated-start.ts`) starts this agent and stops: none
 // of the runtime is evaluated. The page's scripts are held by type and run by the page host in their order, an inline one
-// by `eval`, one with an address by the code the tab gets for it.
+// by `eval`, one with an address by the code the tab gets for it. Its `on...` attributes run the same way
+// (`isolated-handlers.ts`), and what any of this code writes to `location` goes to the tab (`isolated-location.ts`).
 //
 // Requests to an http or https address or a scheme of the app's go to the tab, which sends them as a page of the
 // frame's origin; `data:` and `blob:` are the frame's own.
 
-import { ISOLATED_ATTRIBUTE, HELLO, type AgentOptions, type AskedAnswer, type FromFrame, type FromTab } from './isolated-channel.js'
+import { ISOLATED_ATTRIBUTE, HELLO, type AgentOptions, type AskedAnswer, type AskedForm, type FromFrame, type FromTab } from './isolated-channel.js'
 import { evaluateHeld } from './held-script.js'
 import { addStyle } from './insert-css.js'
+import { runAttributes } from './isolated-handlers.js'
 import { createIsolatedNode } from './isolated-ipc.js'
+import { placeLocation, renameLocation } from './isolated-location.js'
 import { otherOriginXhr } from './other-origins-xhr.js'
 import { createPageHost, freshScript } from './page-hold.js'
 import type { BootConfig } from './boot-contract.js'
@@ -30,7 +33,7 @@ export function isolatedTag (view: View): HTMLScriptElement | undefined {
 
 export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
   const { document } = view
-  const { key, node: hasNode } = JSON.parse(tag.getAttribute(ISOLATED_ATTRIBUTE) ?? '{}') as AgentOptions
+  const { key, node: hasNode, address: known, inline } = JSON.parse(tag.getAttribute(ISOLATED_ATTRIBUTE) ?? '{}') as AgentOptions
   tag.remove()
   const { port1: port, port2 } = new view.MessageChannel()
   view.parent.postMessage({ [HELLO]: key }, '*', [port2])
@@ -48,7 +51,7 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
 
   const run = async (id: number, code: string): Promise<void> => {
     try {
-      const value = await (view.eval as (code: string) => unknown)(code)
+      const value = await (view.eval as (code: string) => unknown)(renameLocation(code))
       try { tell({ say: 'answer', id, value }) } catch { tell({ say: 'answer', id, error: new Error('An object could not be cloned.') }) }
     } catch (error) {
       try { tell({ say: 'answer', id, error }) } catch { tell({ say: 'answer', id, error: new Error(String(error)) }) }
@@ -68,6 +71,7 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
       view.print()
       tell({ say: 'printed' })
     } else if (data.say === 'focus') view.focus()
+    else if (data.say === 'again') view.location.reload()
     else if (data.say === 'answer') {
       const held = waiting.get(data.id)
       waiting.delete(data.id)
@@ -89,13 +93,29 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
   }) as typeof view.open
   view.close = () => { tell({ say: 'close' }) }
 
+  // A document with no base of its own has one nothing is read against (`isolated-page.ts`).
+  placeLocation(view, {
+    address: known,
+    base: () => document.baseURI === 'about:blank' ? undefined : document.baseURI,
+    go: (url) => { tell({ say: 'go', url }) },
+    reload: () => { tell({ say: 'reload' }) }
+  })
+  const lead = (url: string, target: string, posted?: AskedForm): void => {
+    if (target === '' || OWN_TARGETS.has(target.toLowerCase())) tell({ say: 'go', url, posted })
+    else if (posted === undefined) tell({ say: 'open', url, name: target, features: '' })
+    else view.reportError(new view.Error(`A form of this page posts to a window of its own at '${url}', which this runtime does not carry.`))
+  }
   const follow = (event: Event, address: string, target: string): void => {
     let url: URL
     try { url = new view.URL(address, document.baseURI) } catch { return }
+    if (url.protocol === 'javascript:' && inline) {
+      event.preventDefault()
+      try { (view.eval as (code: string) => unknown)(renameLocation(decodeURIComponent(url.href.slice('javascript:'.length)))) } catch (error) { view.reportError(error) }
+      return
+    }
     if (/^(javascript|data|blob|about):$/.test(url.protocol)) return
     event.preventDefault()
-    if (target === '' || OWN_TARGETS.has(target.toLowerCase())) tell({ say: 'go', url: url.href })
-    else tell({ say: 'open', url: url.href, name: target, features: '' })
+    lead(url.href, target)
   }
   // On the window, in the bubble phase: after every listener of the page, so a click the page handled is its own.
   view.addEventListener('click', (event) => {
@@ -111,13 +131,30 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
     }
     follow(event, written, link.target)
   })
+  /** Sends `form`, as its `button` says where that says otherwise. */
+  const sendForm = (form: HTMLFormElement, button: HTMLElement | null): void => {
+    const said = (name: string): string => button?.getAttribute(`form${name}`) ?? form.getAttribute(name) ?? ''
+    const action = said('action').trim()
+    let url: URL
+    try { url = new view.URL(action === '' ? known : action, document.baseURI) } catch { return }
+    const fields = [...new view.FormData(form, button).entries()]
+    if (said('method').toLowerCase() === 'post') {
+      lead(url.href, said('target'), { fields, kind: said('enctype').toLowerCase() })
+      return
+    }
+    url.search = new view.URLSearchParams(fields.map(([name, value]) => [name, typeof value === 'string' ? value : value.name])).toString()
+    lead(url.href, said('target'))
+  }
   view.addEventListener('submit', (event) => {
+    const button = event.submitter
     const form = event.target as HTMLFormElement
-    if (event.defaultPrevented || form.method.toLowerCase() !== 'get') return
-    const url = new view.URL(form.getAttribute('action') ?? '', document.baseURI)
-    url.search = new view.URLSearchParams(new view.FormData(form) as unknown as Record<string, string>).toString()
-    follow(event, url.href, form.target)
+    // The browser closes the form's dialog.
+    if (event.defaultPrevented || (button?.getAttribute('formmethod') ?? form.getAttribute('method') ?? '').toLowerCase() === 'dialog') return
+    event.preventDefault()
+    sendForm(form, button)
   })
+  // It fires no `submit`.
+  view.HTMLFormElement.prototype.submit = function submit (this: HTMLFormElement): void { sendForm(this, null) }
   view.addEventListener('hashchange', () => { tell({ say: 'hash', hash: view.location.hash }) })
 
   // ---- the page's requests
@@ -160,13 +197,13 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
     const fire = (type: 'load' | 'error'): void => { held.dispatchEvent(new view.Event(type)) }
     const src = held.getAttribute('src')
     try {
-      if (src === null) { evaluateHeld(view, held, held.textContent ?? '', 'inline'); return }
+      if (src === null) { evaluateHeld(view, held, renameLocation(held.textContent ?? ''), 'inline'); return }
       const url = resolve(src)
       if (url === undefined) { fire('error'); return }
       const id = ++asked
       const code = takes(url) ? await (tell({ say: 'ask', id, script: url.href }), answerTo(id)) : undefined
       if (typeof code === 'string') {
-        evaluateHeld(view, held, code, url.href)
+        evaluateHeld(view, held, renameLocation(code), url.href)
         fire('load')
         return
       }
@@ -196,6 +233,7 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
     new view.MutationObserver(title).observe(document.head ?? document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['href', 'rel'] })
     tell({ say: 'dom' })
   })
+  if (inline) runAttributes(view, host.whenDomReady())
   void host.whenPainted().then(() => { tell({ say: 'painted' }) })
   void host.whenLoaded().then(() => { title(); tell({ say: 'loaded' }) })
   host.release()

@@ -246,11 +246,27 @@ describe('WebContentsView', () => {
     expect(window.webContents.isDestroyed()).toBe(false)
   })
 
-  it('a page written once refuses a later address, as a view is made anew for another page', async () => {
+  it('a later load puts another page in the view, and one it cannot show leaves the page there', async () => {
     const { electron } = await tab()
-    const view = new electron.WebContentsView()
-    await view.webContents.loadURL('about:blank')
-    await expect(view.webContents.loadURL(BLANK_PAGE)).rejects.toMatchObject({ name: 'ElectronShimError', api: 'webContents.loadURL' })
+    const { webContents } = new electron.WebContentsView()
+    await webContents.loadURL('about:blank')
+    await webContents.loadURL(BLANK_PAGE)
+    expect(webContents.getURL()).toBe(BLANK_PAGE)
+    await webContents.loadURL('about:blank')
+    await expect(webContents.loadURL('app://nowhere/x.html')).rejects.toMatchObject({ name: 'ElectronShimError', api: 'webContents.loadURL' })
+    expect(await webContents.executeJavaScript('1 + 1')).toBe(2)
+  })
+
+  it('closed while it loads: the load rejects as Electron\'s does, and no event of it follows', async () => {
+    const { electron } = await tab()
+    const { webContents } = new electron.WebContentsView()
+    const heard: string[] = []
+    for (const name of ['did-start-loading', 'did-fail-load', 'did-stop-loading']) webContents.on(name, () => { heard.push(name) })
+    const load = webContents.loadURL(BLANK_PAGE)
+    webContents.close()
+    await expect(load).rejects.toMatchObject({ code: 'ERR_FAILED', errno: -2 })
+    await new Promise<void>((resolve) => { setTimeout(resolve, 20) })
+    expect(heard).toEqual([])
   })
 })
 

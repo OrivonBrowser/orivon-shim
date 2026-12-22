@@ -13,7 +13,8 @@
 //
 // A view's `webContents` is a `webContents` as every window's is (`web-contents.ts`), in the session its
 // `webPreferences.session` is, or else the partition `webPreferences.partition` names. Its `close()` takes the frame
-// away and destroys it. A page with no boot gets, before any of it runs, the network the window model is given for it
+// away and destroys it. A later load gives the view another frame, but for a listed page, which a load moves by its
+// history. A page with no boot gets, before any of it runs, the network the window model is given for it
 // (`WindowModelOptions.openToOtherOrigins`): its requests leave as a page of the origin it has in Electron would send
 // them, in the view's session.
 
@@ -23,11 +24,13 @@ import { refuse } from './errors.js'
 import type { SchemeTable } from './protocol.js'
 import type { BrowserWindowLike, FrameJoin, PageHost, RealmGlobal } from './seams.js'
 import { openIsolatedPage } from './isolated-page.js'
-import { openShownPage, refuseUnlisted } from './shown-page.js'
+import type { PostedForm } from './served-page.js'
+import type { ShownListener } from './shown-events.js'
+import { openShownPage, refuseUnlisted, type ShownPage } from './shown-page.js'
 import { otherSite } from './tab-page.js'
 import { matchPage } from './window-load.js'
 import type { Orivon } from '../contracts/capability-api.js'
-import { VIEW_MARK, addViewFrame, clipTo, frameHost, placeFrame, VIEW_PAINT_MARK, readViewAddress, type FramePlace, type ViewLoadOptions } from './view-frame.js'
+import { VIEW_MARK, addViewFrame, clipTo, frameHost, placeFrame, VIEW_PAINT_MARK, readViewAddress, type FramePlace, type ViewLoadOptions, type ViewPage } from './view-frame.js'
 import type { WebContents } from './web-contents.js'
 import type { PageSeat, PageWindow } from './window-load.js'
 import type { Area } from './window-stack.js'
@@ -301,90 +304,147 @@ export function createViews (deps: ViewDeps): Views {
     }
   }
 
-  /** The seat of a view's page: empty until its first load opens the frame. */
+  /** The seat of a view's page: empty until its first load opens the frame, and given a frame of its own by each load after. */
   const seatOf = (view: WebContentsView, preferences: ViewPreferences | undefined): PageSeat => {
     let realm: () => RealmGlobal | undefined = () => undefined
     let host: PageHost | undefined
     let opened = (_host: PageHost): void => {}
     let failed = (_error: unknown): void => {}
-    let gone = (): void => {}
-    const joined = new Promise<PageHost>((resolve, reject) => {
-      opened = (given) => { host = given; resolve(given) }
-      failed = reject
-    })
-    joined.catch(() => {})
+    let joined: Promise<PageHost>
+    let shown: ShownPage | undefined
+    /** What the page showing was loaded with. */
+    let last: { readonly address: string, readonly options: unknown } | undefined
+    const moves: Array<() => void> = []
+    const leaving: Array<() => void> = []
+    const heard: ShownListener[] = []
+    const expect = (): void => {
+      host = undefined
+      joined = new Promise<PageHost>((resolve, reject) => {
+        opened = (given) => { host = given; resolve(given) }
+        failed = reject
+      })
+      joined.catch(() => {})
+    }
+    expect()
     const webSecurity = preferences?.webSecurity !== false
+
+    const seated = (global: RealmGlobal, page: PageHost): void => {
+      realm = () => global
+      opened(page)
+      for (const listener of moves) listener()
+    }
+    const hold = (made: HTMLElement): void => {
+      view[VIEW].frame = made
+      framed.add(view)
+      layout()
+    }
+    const discard = (): void => {
+      const { frame } = view[VIEW]
+      view[VIEW].frame = undefined
+      framed.delete(view)
+      realm = () => undefined
+      shown?.gone?.()
+      shown = undefined
+      frame?.remove()
+    }
+    /** The page goes to `address`, or loads again, with no load asking for it. */
+    const leave = (address: string, posted?: PostedForm, options?: unknown): void => {
+      if (view.webContents.isDestroyed()) return
+      expect()
+      for (const listener of leaving) listener()
+      try {
+        if (posted !== undefined) throw refuse('webContents.loadURL', 'desktop-shell', `the page of a view posts a form to '${address}', and a view shows no page a handler answers.`)
+        open(address, options)
+      } catch (error) { failed(error) }
+    }
+    const reload = (): void => {
+      if (shown?.reload !== undefined) shown.reload()
+      else if (last === undefined) return
+      else if (shown !== undefined) leave(last.address, undefined, last.options)
+      else realm()?.location?.reload()
+    }
+
+    /** What `address` names, before anything of the page showing is given up; throws for one a view cannot show. */
+    const read = (address: string, options?: unknown): ViewPage | undefined =>
+      otherSite(deps.tab, address) && matchPage(address, deps.listed) === undefined ? undefined : readViewAddress(address, options as ViewLoadOptions | undefined, deps.listed)
+
+    const open = (address: string, options?: unknown): void => {
+      const page = read(address, options)
+      const contents = view.webContents
+      const mark = (made: HTMLElement): void => { made.setAttribute(VIEW_MARK, String(contents.id)) }
+      discard()
+      const mine = last = { address, options }
+      // A page of another site is a `<webview>` of the tab, under the `web.embed` grant.
+      if (page === undefined) {
+        const mayFail = failed
+        void refuseUnlisted(deps.orivon, address).then(() => {
+          if (contents.isDestroyed() || last !== mine) return
+          const site = shown = openShownPage(deps.tab, address, mark)
+          site.listen?.((name, args) => { if (shown === site) for (const listener of heard) listener(name, args) })
+          hold(site.element)
+          seated(site.global, site.host)
+        }).catch(mayFail)
+        return
+      }
+      if (page.kind === 'isolated') {
+        shown = openIsolatedPage({
+          tab: deps.tab,
+          runtime: deps.runtime,
+          lay: (made) => { mark(made); hold(made) },
+          network: (global, origin) => { deps.openPage?.(global, contents, { origin, cors: webSecurity, apart: true }) },
+          schemes: deps.schemes,
+          go: leave,
+          reload,
+          report: deps.report
+        }, page.page)
+        seated(shown.global, shown.host)
+        return
+      }
+      const element = addViewFrame(deps.tab, contents.id, page.kind === 'listed' ? page.path : undefined)
+      hold(element)
+      if (page.kind === 'listed') {
+        const owner = new ViewWindow(contents)
+        void deps.join({ element, path: page.path, contents, owner, webSecurity }).then((frame) => { if (last === mine) seated(frame.global, frame.page) })
+        return
+      }
+      const frame = element.contentWindow as unknown as PageWindow | null
+      if (frame === null) throw refuse('webContents.loadURL', 'desktop-shell', 'the frame of this view has no page.')
+      guardMessages(frame)
+      deps.openPage?.(frame, contents, { origin: 'null', cors: webSecurity })
+      seated(frame, frameHost(frame, deps.report))
+    }
+
     return {
       foreign: true,
       realm: () => realm(),
       host: () => host,
-      whenHost: () => joined,
+      whenHost: async () => await joined,
       window: () => undefined,
-      accept: (address, options) => {
-        // A page of another site is a `<webview>` of the tab, under the `web.embed` grant.
-        if (otherSite(deps.tab, address) && matchPage(address, deps.listed) === undefined) {
-          void refuseUnlisted(deps.orivon, address).then(() => {
-            if (view.webContents.isDestroyed()) return
-            const shown = openShownPage(deps.tab, address, (made) => { made.setAttribute(VIEW_MARK, String(view.webContents.id)) })
-            view[VIEW].frame = shown.element
-            framed.add(view)
-            realm = () => shown.global
-            layout()
-            opened(shown.host)
-          }).catch(failed)
-          return
-        }
-        const page = readViewAddress(address, options as ViewLoadOptions | undefined, deps.listed)
-        const contents = view.webContents
-        if (page.kind === 'isolated') {
-          const shown = openIsolatedPage({
-            tab: deps.tab,
-            runtime: deps.runtime,
-            lay: (made) => {
-              made.setAttribute(VIEW_MARK, String(contents.id))
-              view[VIEW].frame = made
-              framed.add(view)
-              layout()
-            },
-            network: (global, origin) => { deps.openPage?.(global, contents, { origin, cors: webSecurity, apart: true }) },
-            schemes: deps.schemes,
-            report: deps.report
-          }, page.page)
-          gone = () => { shown.gone?.() }
-          realm = () => shown.global
-          opened(shown.host)
-          return
-        }
-        const element = addViewFrame(deps.tab, contents.id, page.kind === 'listed' ? page.path : undefined)
-        view[VIEW].frame = element
-        framed.add(view)
-        layout()
-        if (page.kind === 'listed') {
-          const owner = new ViewWindow(contents)
-          void deps.join({ element, path: page.path, contents, owner, webSecurity }).then((frame) => {
-            realm = () => frame.global
-            opened(frame.page)
-          })
-          return
-        }
-        const frame = element.contentWindow as unknown as PageWindow | null
-        if (frame === null) throw refuse('webContents.loadURL', 'desktop-shell', 'the frame of this view has no page.')
-        guardMessages(frame)
-        realm = () => frame
-        deps.openPage?.(frame, contents, { origin: 'null', cors: webSecurity })
-        opened(frameHost(frame, deps.report))
+      accept: open,
+      route: (address, from) => {
+        const to = address.replace(/#.*$/s, '')
+        if (address !== to && to === from.replace(/#.*$/s, '')) return 'history'
+        // A listed page keeps its document, which a load moves by its history (`window-load.ts`).
+        if (shown === undefined && last !== undefined && matchPage(last.address, deps.listed) !== undefined && !/^(about|data):/i.test(address) && !otherSite(deps.tab, address)) return 'history'
+        read(address)
+        return 'document'
       },
+      renew: (address) => {
+        expect()
+        try { open(address) } catch (error) { failed(error) }
+      },
+      reload,
+      style: (css) => shown?.style?.(css),
+      onShown: (listener) => { heard.push(listener) },
+      onMove: (listener) => { moves.push(listener) },
+      onLeave: (listener) => { leaving.push(listener) },
       emulate: (size) => {
         view[VIEW].emulated = size
         layout()
       },
       close: () => {
-        const { frame } = view[VIEW]
-        view[VIEW].frame = undefined
-        framed.delete(view)
-        realm = () => undefined
-        gone()
-        frame?.remove()
+        discard()
+        failed(refuse('webContents.loadURL', 'invalid-usage', 'the view was closed before its page had loaded.'))
       }
     }
   }

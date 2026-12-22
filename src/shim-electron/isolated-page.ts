@@ -16,10 +16,11 @@ import { keepMessagesApart } from './apart-messages.js'
 import { refuse } from './errors.js'
 import { holdScripts } from './held-script.js'
 import { PAGE_STYLE } from './insert-css.js'
-import { HELLO, ISOLATED_ATTRIBUTE, type AgentOptions, type AskedAnswer, type AskedRequest, type FromFrame, type FromRenderer, type FromTab } from './isolated-channel.js'
+import { HELLO, ISOLATED_ATTRIBUTE, type AgentOptions, type AskedForm, type AskedAnswer, type AskedRequest, type FromFrame, type FromRenderer, type FromTab } from './isolated-channel.js'
 import { opaqueAnswer } from './client-fetch.js'
 import { allowsOrigin, mayCross } from './cors-preflight.js'
 import type { SchemeTable } from './protocol.js'
+import { postedForm, type PostedForm } from './served-page.js'
 import type { IpcSide, RealmGlobal } from './seams.js'
 import type { ShownPage } from './shown-page.js'
 import { OWN_TARGETS, openOutside } from './window-open.js'
@@ -48,8 +49,10 @@ export interface IsolatedFrame {
   readonly schemes?: (() => SchemeTable | undefined) | undefined
   /** The window's end of the message bus, for a page that has `ipcRenderer`; without it the page has no `require` and its messages are not heard. */
   readonly ipc?: IpcSide | undefined
-  /** The page asks to be taken to `address`. */
-  readonly go?: ((address: string) => void) | undefined
+  /** The page's window goes to `address`, with what a form of the page posts there. */
+  readonly go?: ((address: string, posted?: PostedForm) => void) | undefined
+  /** The page asks to be loaded again. */
+  readonly reload?: (() => void) | undefined
   readonly report: (error: unknown) => void
 }
 
@@ -79,10 +82,21 @@ const NEVER = new Set(['about:', 'blob:', 'data:', 'file:', 'filesystem:', 'java
 /** What nothing relative can be read against, as nothing can against a `data:` address. */
 const NO_BASE = 'about:blank'
 
+/** What a form of the page posts, as the request that carries it. */
+function postedOf ({ fields, kind }: AskedForm): PostedForm {
+  const form = new FormData()
+  for (const [name, value] of Array.isArray(fields) ? fields as AskedForm['fields'] : []) {
+    if (value instanceof Blob) form.append(String(name), value)
+    else form.append(String(name), String(value))
+  }
+  return postedForm(form, String(kind))
+}
+
 /** The document's text: its scripts held, its base, and the agent first. A `srcdoc` with no base of its own would read a relative address against the tab's. */
-function compose (tab: RealmGlobal, given: IsolatedDocument, runtime: string | undefined, options: AgentOptions): string {
+function compose (tab: RealmGlobal, given: IsolatedDocument, runtime: string | undefined, options: Omit<AgentOptions, 'inline'>): string {
   const parsed = new (tab as unknown as { DOMParser: typeof DOMParser }).DOMParser().parseFromString(given.html, 'text/html')
-  if (runtime !== undefined && runsInline(parsed)) holdScripts(parsed)
+  const inline = runsInline(parsed)
+  if (runtime !== undefined && inline) holdScripts(parsed)
   const own = parsed.querySelector('base[href]')
   let address = given.base ?? NO_BASE
   try { address = new URL(own?.getAttribute('href') ?? '', given.base).href } catch {}
@@ -92,7 +106,7 @@ function compose (tab: RealmGlobal, given: IsolatedDocument, runtime: string | u
   if (runtime !== undefined) {
     const agent = parsed.createElement('script')
     agent.setAttribute('src', runtime)
-    agent.setAttribute(ISOLATED_ATTRIBUTE, JSON.stringify(options))
+    agent.setAttribute(ISOLATED_ATTRIBUTE, JSON.stringify({ ...options, inline } satisfies AgentOptions))
     parsed.head.prepend(agent)
   }
   return (parsed.doctype === null ? '' : '<!doctype html>') + parsed.documentElement.outerHTML
@@ -249,12 +263,19 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
    * serves. A `data:` page may be given more than another site's (`ipc`), so only main leads a window to one. A mail
    * address is the browser's to open.
    */
-  const go = (address: string): void => {
+  const go = (address: string, asked?: AskedForm): void => {
     let to: URL
     try { to = new URL(address) } catch { return }
     if (NEVER.has(to.protocol)) return
     if (to.protocol === 'mailto:') openOutside(tab, address)
-    else if (/^https?:$/.test(to.protocol) || frame.schemes?.()?.handles(to) === true) { if (leaves(to.href, false)) frame.go?.(to.href) }
+    else {
+      const served = frame.schemes?.()?.handles(to) === true
+      if ((!served && !/^https?:$/.test(to.protocol)) || !leaves(to.href, false)) return
+      if (asked === undefined) frame.go?.(to.href)
+      // The browser takes another site's page nothing to post.
+      else if (!served) report(refuse('webContents.loadURL', 'desktop-shell', `a form of the page posts to '${to.href}': of an isolated page, only an address the app's protocol serves is given what a form posts.`))
+      else frame.go?.(to.href, postedOf(asked))
+    }
   }
   const open = (address: string, name: string, features: string): void => {
     // A browser refuses a page of another site one of these before it asks anybody.
@@ -283,7 +304,8 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
       }
       case 'close': page.close?.(); break
       case 'open': open(String(data.url), String(data.name), String(data.features)); break
-      case 'go': go(String(data.url)); break
+      case 'go': go(String(data.url), typeof data.posted === 'object' && data.posted !== null ? data.posted : undefined); break
+      case 'reload': if (frame.reload === undefined) tell({ say: 'again' }); else frame.reload(); break
       case 'stop': sending.get(data.id)?.abort(); break
       case 'send': case 'post': case 'invoke':
         if (frame.ipc !== undefined) void relay(frame.ipc, data, ports)
@@ -331,7 +353,7 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
 
   frame.lay(element)
   element.setAttribute('sandbox', ISOLATED_SANDBOX)
-  element.setAttribute('srcdoc', compose(tab, given, frame.runtime, { key, node: frame.ipc !== undefined }))
+  element.setAttribute('srcdoc', compose(tab, given, frame.runtime, { key, node: frame.ipc !== undefined, address: given.address }))
   document.documentElement.appendChild(element)
   // The document comes in a later task, so nothing has run in the frame yet.
   if (element.contentWindow !== null) keepMessagesApart(tab, element.contentWindow, greet)

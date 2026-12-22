@@ -14,6 +14,10 @@ export interface AgentOptions {
   readonly key: string
   /** Whether the page has a `require`, for `ipcRenderer` alone (`isolated-ipc.ts`). */
   readonly node: boolean
+  /** The address the app knows the page by. */
+  readonly address: string
+  /** Whether the page's own policy lets its inline scripts run, and its `on...` attributes with them. */
+  readonly inline: boolean
 }
 
 /** A request of the page, for the tab to send. */
@@ -25,6 +29,12 @@ export interface AskedRequest {
   readonly mode: RequestMode
   readonly credentials: RequestCredentials
   readonly redirect: RequestRedirect
+}
+
+/** What a form of the page posts, and the `enctype` it names. */
+export interface AskedForm {
+  readonly fields: ReadonlyArray<readonly [string, string | File]>
+  readonly kind: string
 }
 
 /** Its answer. `native`: the tab has nothing to send it with, and the frame's own `fetch` does. */
@@ -46,11 +56,11 @@ export type FromRenderer =
 
 /** From the page. `ask` waits for the tab's `answer` of the same id; `stop` ends a request that is under way. */
 export type FromFrame =
-  | { readonly say: 'dom' | 'painted' | 'loaded' | 'close' | 'printed' }
+  | { readonly say: 'dom' | 'painted' | 'loaded' | 'close' | 'printed' | 'reload' }
   | { readonly say: 'title', readonly title: string, readonly icon: string | undefined }
   | { readonly say: 'hash', readonly hash: string }
   | { readonly say: 'open', readonly url: string, readonly name: string, readonly features: string }
-  | { readonly say: 'go', readonly url: string }
+  | { readonly say: 'go', readonly url: string, readonly posted?: AskedForm | undefined }
   | { readonly say: 'ask', readonly id: number, readonly script: string }
   | { readonly say: 'ask', readonly id: number, readonly request: AskedRequest }
   | { readonly say: 'stop', readonly id: number }
@@ -62,6 +72,6 @@ export type FromTab =
   | { readonly say: 'run', readonly id: number, readonly code: string }
   | { readonly say: 'style', readonly key: number, readonly css: string }
   | { readonly say: 'unstyle', readonly key: number }
-  | { readonly say: 'print' | 'focus' }
+  | { readonly say: 'print' | 'focus' | 'again' }
   | { readonly say: 'message', readonly channel: string, readonly args: readonly unknown[] }
   | { readonly say: 'answer', readonly id: number, readonly value?: unknown, readonly error?: unknown }

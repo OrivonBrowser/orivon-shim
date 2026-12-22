@@ -297,7 +297,8 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       },
       network: options.network,
       schemes: options.schemes,
-      go: (url) => { leave(url) },
+      go: leave,
+      reload,
       ipc,
       report
     }, page))
@@ -377,6 +378,16 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     void showSite(next, next.url).catch((error: unknown) => { settle.reject(error) })
   }
 
+  const reload = (): void => {
+    if (shown?.reload !== undefined) shown.reload()
+    else if (target?.kind === 'served') leave(address)
+    else if (target?.kind === 'isolated') {
+      left()
+      open(address, { ...target })
+    } else if (target?.kind === 'blank' || target?.kind === 'extension') open(address, { ...target })
+    else contentWindow()?.location.reload()
+  }
+
   return {
     foreign: true,
     realm: () => current?.global,
@@ -400,15 +411,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       read(url)
       return 'document'
     },
-    reload: () => {
-      if (shown?.reload !== undefined) shown.reload()
-      else if (target?.kind === 'served') leave(address)
-      else if (target?.kind === 'isolated') {
-        left()
-        open(address, { ...target })
-      } else if (target?.kind === 'blank' || target?.kind === 'extension') open(address, { ...target })
-      else contentWindow()?.location.reload()
-    },
+    reload,
     crash: () => {
       stopMirror()
       discard()

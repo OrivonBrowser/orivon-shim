@@ -28,7 +28,7 @@ must not happen:
   Worker, import `utility-process.ts`, `ipc.ts` (`MessagePortMain`), `emitter.ts` and `unimplemented.ts`.
 
 **What it depends on.** [`src/contracts/`](../contracts/) (types only), the `window.orivon`
-global the preload installs before app code runs, and the packages `fast-png`, `jpeg-js` and `buffer`.
+global the preload installs before app code runs, and the packages `fast-png`, `jpeg-js`, `buffer` and `acorn`.
 
 **What it must never import.** `electron`: this package *is* its replacement, and must never load
 a native Electron binding (`npm run check:natives`). Orivon's `src/broker/`: it runs entirely in the sandbox. `src/shim/`
@@ -176,7 +176,9 @@ document out of its frame, whatever the page writes there (`scheme-elements.ts`)
 `<iframe>` has the policy of the site, so none of its inline scripts run. An isolated frame (`isolated-page.ts`) is such a frame that the window's `webContents`
 drives: the first script of its document is the runtime script, whose first module (`isolated-start.ts`) starts an agent
 and evaluates nothing else. The agent runs the page's scripts and main's `executeJavaScript`, and tells the tab the title,
-the loads, the windows and links the page asks for, and its requests, all over one `MessagePort`. The tab takes that port
+the loads, the windows, links and forms the page asks for, and its requests, all over one `MessagePort`. It runs the page's
+`on...` attributes (`isolated-handlers.ts`), which the site's policy refuses, and gives the code it runs a `location` of its
+own (`isolated-location.ts`), so that what a script writes there reaches the tab. The tab takes that port
 only with the key it wrote into the document, so a page the frame goes to by itself gets none. In a window whose
 `webPreferences` give the page Node (`nodeIntegration: true`, `contextIsolation: false`, no sandbox), a `data:` page's
 `require('electron')` answers `ipcRenderer` alone over the same port (`isolated-ipc.ts`): the window's end of the bus hands
@@ -188,13 +190,15 @@ sandboxed, so another site's document in one fails; a picture, a video or a PDF 
 What such a page posts to a window in its reach is heard by nobody (`apart-messages.ts`): the first listener of the tab, of
 each window and each view, and of the frames those have, stops a message whose sender is in an isolated frame, by its chain
 of windows. The page's greeting alone goes on, to the frame that waits for it. A page may write on its port by hand, so
-`isolated-page.ts` checks each command as if no agent had: it opens only the web, and never takes its window to `data:`,
-which only `loadURL` does.
+`isolated-page.ts` checks each command as if no agent had: it opens only the web, never takes its window to `data:`, which
+only `loadURL` does, and a press in it focuses its window only while its frame has the keyboard. A request of such a page
+that a form could not send asks another origin first, the app's own handler too (`cors-preflight.ts`).
 
 **A view's page runs in a frame of the tab too (`web-contents-view.ts`, `view-frame.ts`).** `View` and
 `WebContentsView` are the window model's: a view's `webContents` is a `webContents` as a window's is, numbered after
 the windows' and in the session its `webPreferences` name, and a window's `contentView` is a `WebContentsView` over the
-window's own `webContents`. A view's first load opens its frame. A page the build lists loads there with its boot and
+window's own `webContents`. A view's first load opens its frame, and a later one, or a link of a page
+that has an origin of its own, puts another frame in its place, but for a listed page, which a load moves by its history. A page the build lists loads there with its boot and
 joins through `adopt`, as a later window's does, with a runtime of its own; `about:blank` is the frame's empty document;
 a `data:` address of HTML is a frame with an origin of its own (below), with `baseURLForDataURL` as its `<base>`, which main
 scripts as Electron's main scripts any view. A page of another site is a `<webview>` under `web.embed`

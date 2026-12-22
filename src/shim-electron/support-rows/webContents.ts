@@ -48,14 +48,16 @@ export const MEMBERS: readonly SupportRow[] = [
     'load that failed with no page, `executeJavaScript` rejects. ' + FRAMED +
     ' There a load of another page, or the same one again, opens a new document, whose preload and scripts run anew, and only a change of hash keeps ' +
     'it. The tab\'s own page cannot be replaced: a later load there moves it to another path, query or hash under the same scheme and host, with ' +
-    '`history.pushState` and a `popstate` event, and rejects for any other address. A page that is not listed is refused by name, except one of a scheme `protocol` serves, whose handler\'s document runs in the frame with the preload and its scripts (see `protocol.handle`). A view\'s first load opens its frame (see `WebContentsView`): a page ' +
+    '`history.pushState` and a `popstate` event, and rejects for any other address. A page that is not listed is refused by name, except one of a scheme `protocol` serves, whose handler\'s document runs in the frame with the preload and its scripts (see `protocol.handle`). A view\'s first load opens its frame (see `WebContentsView`), and a later one gives it another, but for a listed page, which a load moves by its history: a page ' +
     '`orivon.json` lists, `about:blank`, or a `data:` address of HTML; `loadFile` of a view takes a listed page, and any other ' +
     'address is refused. A page of a `data:` address has an origin of its own, as in Electron: a frame that reaches neither the app nor its ' +
-    'storage, with no preload and no Node. `executeJavaScript`, `insertCSS`, the title, the load events, printing, focus, `window.open`, links and ' +
-    'forms that `GET` work there; `capturePage`, `sendInputEvent`, `findInPage`, zoom of its text, a form that posts and a `location` its script ' +
-    'sets do not reach `webContents`, an `on...` attribute does not run, and a page no build gave the runtime runs no code of main\'s, nor does ' +
+    'storage, with no preload and no Node. `executeJavaScript`, `insertCSS`, the title, the load events, printing, focus, `window.open`, links, ' +
+    'forms, `on...` attributes and `location` work there. The code of its scripts and attributes and what main runs is given a `location` of the shim\'s in the browser\'s place, so an `eval` or a ' +
+    '`new Function` of the page\'s own reads the browser\'s (`about:srcdoc`) and moves the frame alone. Such a page takes its window to an address of the web or of a scheme `protocol` serves, never to `data:`, ' +
+    '`file:` or `about:`; a form\'s fields go only to a handler, and a form that posts to another site or a window of its own is refused by name. The text of a script the app\'s own scheme serves can be read by the page that names it. ' +
+    '`capturePage`, `sendInputEvent`, `findInPage` and zoom of its text do not reach it, and a page no build gave the runtime runs no code of main\'s, nor does ' +
     'one of a Web3site served from `127.0.0.1`, where Chromium refuses the runtime to a frame of no origin. Of the options only `baseURLForDataURL` is read, for a `data:` address: it is the page\'s `<base>` and the origin its requests are sent as, never ' +
-    'the page\'s own origin or address. A view\'s page of `about:blank` or a `data:` address takes no later address.',
+    'the page\'s own origin or address.',
     'loads the pages the build lists'),
   ...each('webContents')('different', 'send postMessage',
     'Reach the page\'s `ipcRenderer` listeners of the channel in a later task, queued until the page\'s `dom-ready`. The arguments arrive ' +

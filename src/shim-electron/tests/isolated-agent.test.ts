@@ -1,0 +1,161 @@
+// What works in a page that has an origin of its own (`isolated-agent.ts`): its `on...` attributes, its `location`, its
+// forms, and where its links take a window or a view. The document here is the test DOM's, which runs no attribute, as a
+// browser under the site's policy does not.
+
+import { afterEach, describe, expect, it } from 'vitest'
+import { renameLocation } from '../isolated-location.js'
+import { RUNTIME_GLOBAL } from '../seams.js'
+import { until, type HeldPage } from './support/held-page.js'
+import { electronOf, openTab, type Site } from './support/hidden-page.js'
+import { CONFIG, openIsolatedFrames, type IsolatedFrames } from './support/isolated-frame.js'
+
+const opened: HeldPage[] = []
+afterEach(async () => { for (const each of opened.splice(0)) await each.close() })
+
+type Contents = InstanceType<ReturnType<typeof electronOf>['BrowserWindow']>['webContents']
+interface Shown {
+  readonly log: string[]
+  readonly frames: IsolatedFrames
+  readonly contents: Contents
+  /** The document shown last. */
+  readonly page: () => HeldPage
+}
+
+/** An app whose window, or a view of it, shows `body` as a `data:` page; every `http` address is one its handler makes. */
+async function show (body: string, where: 'window' | 'view' = 'window', options: object = {}): Promise<Shown> {
+  const code = `(() => {
+    const { app, BrowserWindow, WebContentsView, protocol } = ${RUNTIME_GLOBAL}.runtime.require('electron')
+    app.whenReady().then(async () => {
+      protocol.handle('http', async (request) => answerOf(request.method + ' ' + request.url + ' ' + await request.text()))
+      const win = new BrowserWindow()
+      const held = where === 'view' ? new WebContentsView() : win
+      if (where === 'view') win.contentView.addChildView(held)
+      const contents = window.contents = held.webContents
+      for (const name of ['did-start-loading', 'did-navigate', 'did-navigate-in-page', 'will-navigate', 'dom-ready']) contents.on(name, (event, url) => log(typeof url === 'string' ? name + ' ' + url.slice(0, 60) : name))
+      await contents.loadURL(first, options)
+      log('ready')
+    })
+  })()`
+  const site: Site = { config: CONFIG, files: { 'orivon-electron/main.js': code }, log: [], pages: opened }
+  let frames: IsolatedFrames | undefined
+  const tab = await openTab(site, '<!doctype html><html><head></head><body></body></html>', (held) => {
+    Object.assign(held.view, {
+      where,
+      options,
+      first: `data:text/html,${encodeURIComponent(body)}`,
+      answerOf: (text: string) => { site.log.push(`handler ${text}`); return new Response(`<title>${text.slice(0, 20)}</title>`, { headers: { 'content-type': 'text/html' } }) }
+    })
+    frames = openIsolatedFrames(held, opened)
+  })
+  await until('main', () => site.log.includes('ready'))
+  const made = frames as IsolatedFrames
+  return { log: site.log, frames: made, contents: (tab.view as unknown as { contents: Contents }).contents, page: () => made.opened.at(-1) as HeldPage }
+}
+const later = async (): Promise<void> => { await new Promise<void>((resolve) => { setTimeout(resolve, 40) }) }
+
+describe('an `on...` attribute of an isolated page', () => {
+  it('runs as the browser runs it: event, the names of its element and of what its scripts define', async () => {
+    const { contents, page, frames } = await show('<form name="f"><button name="b" value="7" onclick="heard = [event.type, value, title2()]; return false">x</button></form><script>window.title2 = () => "defined"</script>')
+    const button = page().document.querySelector('button') as HTMLButtonElement
+    const click = new (page().view.Event)('click', { bubbles: true, cancelable: true })
+    button.dispatchEvent(click)
+    expect(await contents.executeJavaScript('window.heard')).toEqual(['click', '7', 'defined'])
+    expect(click.defaultPrevented).toBe(true)
+    expect(button.getAttribute('onclick')).toContain('heard')
+    expect(frames.errors).toEqual([])
+  })
+
+  it('one written, changed or taken away later is followed, and one of a page whose own policy refuses it does not run', async () => {
+    const { contents, page } = await show('<p></p>')
+    await contents.executeJavaScript('window.count = 0; document.body.innerHTML = \'<button onclick="count += 1">x</button>\'; document.querySelector("button").click(); count')
+    const { document } = page()
+    const button = document.querySelector('button') as HTMLButtonElement
+    button.click()
+    button.setAttribute('onclick', 'count += 10')
+    button.click()
+    button.removeAttribute('onclick')
+    await later()
+    button.click()
+    expect(await contents.executeJavaScript('window.count')).toBe(12)
+
+    const strict = await show('<meta http-equiv="Content-Security-Policy" content="script-src \'none\'"><button onclick="window.count = 1">x</button>')
+    strict.page().document.querySelector('button')?.click()
+    expect(await strict.contents.executeJavaScript('window.count')).toBeUndefined()
+  })
+})
+
+describe('the location of an isolated page', () => {
+  it.each(['location.href = "http://made.test/next"', 'location = "http://made.test/next"', 'window.location.assign("http://made.test/next")', 'document.location.replace("http://made.test/next")'])('%s: webContents hears it, and shows the page there', async (line) => {
+    const { log, contents } = await show(`<script>setTimeout(() => { ${line} }, 5)</script>`)
+    await until('the next page', () => log.includes('did-navigate http://made.test/next'))
+    expect(log.filter((each) => /^(will-navigate|handler)/.test(each))).toEqual(['will-navigate http://made.test/next', 'handler GET http://made.test/next '])
+    expect(contents.getURL()).toBe('http://made.test/next')
+  })
+
+  it('reads as the address the app knows, and a reload loads the page again', async () => {
+    const { log, contents } = await show('<title>here</title>')
+    expect(await contents.executeJavaScript('[location.href, location.protocol, String(window.location), `${location.origin}`]')).toEqual([contents.getURL(), 'data:', contents.getURL(), 'null'])
+    await expect(contents.executeJavaScript('location.href = "relative.html"')).rejects.toThrow('not a valid URL')
+    const starts = (): number => log.filter((each) => each === 'did-start-loading').length
+    const before = starts()
+    await contents.executeJavaScript('setTimeout(() => location.reload(), 0); 1')
+    await until('the load', () => starts() === before + 1)
+  })
+
+  it.each([
+    ['a.location = 1; b = { location: 2 }; location: for (;;) break location', undefined],
+    ['function f (location) { return location }', undefined],
+    ['const { location } = x; location.href', undefined],
+    ['"location"; /location/; // location', undefined],
+    ['x = { location }', 'x = { location: __orivonLocation }'],
+    ['self["location"].href; top.document.location', '__orivonLocation.href; __orivonLocation'],
+    ['const { location } = x; window.location.href', 'const { location } = x; __orivonLocation.href'],
+    ['this is no script location', undefined]
+  ])('renameLocation: %s', (source, expected) => {
+    expect(renameLocation(source)).toBe(expected ?? source)
+  })
+})
+
+describe('a form of an isolated page', () => {
+  const FORM = '<form method="post" action="http://made.test/post"><input name="one" value="1 &amp; 2"><button name="b" value="x">go</button><button id="get" formmethod="get" formaction="http://made.test/get">get</button></form>'
+  const press = ({ page }: Shown, selector: string): void => {
+    const { document, view } = page()
+    const button = document.querySelector(selector)
+    const form = document.querySelector('form') as HTMLFormElement
+    form.dispatchEvent(Object.assign(new view.Event('submit', { bubbles: true, cancelable: true }), { submitter: button }))
+  }
+
+  it('that posts is heard by the app\'s handler with its fields, and one that gets as its button says goes by its address', async () => {
+    const one = await show(FORM)
+    press(one, 'button')
+    await until('the post', () => one.log.some((line) => line.startsWith('handler POST')))
+    expect(one.log.filter((line) => /^(will-navigate|handler)/.test(line))).toEqual(['will-navigate http://made.test/post', 'handler POST http://made.test/post one=1+%26+2&b=x'])
+    const two = await show(FORM)
+    press(two, '#get')
+    await until('the get', () => two.log.some((line) => line.startsWith('handler GET')))
+    expect(two.log.filter((line) => line.startsWith('handler')).join()).toMatch(/http:\/\/made\.test\/get\?one=1\+%26\+2/)
+  })
+
+  it('submit() called by a script goes the same way, with no button', async () => {
+    const { log, contents } = await show(FORM)
+    await contents.executeJavaScript('setTimeout(() => document.querySelector("form").submit(), 0); 1')
+    await until('the post', () => log.includes('handler POST http://made.test/post one=1+%26+2'))
+  })
+})
+
+describe('an isolated page of a view', () => {
+  it('a link says will-navigate, and leads where the view may go: a page it cannot show fails the load and leaves main able to load another', async () => {
+    const { log, contents, page } = await show('<a href="http://made.test/next">x</a>', 'view')
+    let stopped = 0
+    const stop = (event: { preventDefault: () => void }): void => { stopped++; event.preventDefault() }
+    contents.on('will-navigate', stop)
+    page().document.querySelector('a')?.click()
+    await later()
+    expect([stopped, log.at(-1)]).toEqual([1, 'will-navigate http://made.test/next'])
+    contents.removeListener('will-navigate', stop)
+    page().document.querySelector('a')?.click()
+    await until('the load', () => log.filter((each) => each === 'did-start-loading').length === 2)
+    await contents.loadURL('data:text/html,<title>again</title>')
+    expect(contents.getTitle()).toBe('again')
+  })
+})
