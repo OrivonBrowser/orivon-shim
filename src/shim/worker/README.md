@@ -179,8 +179,8 @@ root can reach any thread by id. The ids last while the root answers: a root hel
 whoever made its Web Worker, and it ends when that thread ends, whichever way: the
 `ParentChannel` `runtime-thread.ts` hands `setupChildProcess` stops the threads on its `'exit'`.
 
-**A forked child's threads are made outside it where the site is cross-origin isolated** (`child-threads.ts`,
-`hosted-workers.ts`). A child may block right after `new Worker()`, so the realm that started it (the page, or the
+**A forked child's threads are made outside it where the site is cross-origin isolated** (`hosted-workers.ts`
+on the making side, `child-threads.ts` on the asking side). A child may block right after `new Worker()`, so the realm that started it (the page, or the
 child host) holds the other end of the child's *maker port* and makes its Web Workers. Each Worker made that way
 gets a maker port of its own with its start, so a thread's threads never wait on a blocked realm either, and they
 end when that Worker does, whatever it was doing: terminating a blocked thread ends what it started. A child the

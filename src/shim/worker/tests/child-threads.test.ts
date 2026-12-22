@@ -2,8 +2,8 @@
 // is a browser's, so this holds the protocol: who is asked, what is made, and what ends.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { childThreads, useMaker } from '../child-threads.js'
-import { serveHostedWorkers } from '../hosted-workers.js'
+import { useMaker } from '../child-threads.js'
+import { childThreads, serveHostedWorkers } from '../hosted-workers.js'
 import { installLinkHub, THREAD_HUB_SYMBOL, threadHub } from '../thread-hub.js'
 
 const made: Array<{ name: string, terminated: boolean, posted: unknown[] }> = []

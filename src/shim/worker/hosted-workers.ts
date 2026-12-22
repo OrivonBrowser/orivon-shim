@@ -11,7 +11,7 @@ import { getOrivon } from '../orivon-global.js'
 // Through the folder's name, which the runtime's build resolves to its own launcher (launch-self.ts).
 import { createChildWorker } from '../worker/launch.js'
 import { serveOrivon, type OrivonServer } from './orivon-server.js'
-import type { ThreadHub } from './thread-hub.js'
+import { threadHub, type ChildThreads, type ThreadHub } from './thread-hub.js'
 
 type ToRoot =
   | { readonly type: 'post', readonly message: unknown, readonly transfer: Transferable[] }
@@ -154,4 +154,14 @@ export function serveHostedWorkers (hub: ThreadHub): void {
     for (const end of asked.get(id) ?? []) end()
     asked.delete(id)
   })
+}
+
+/** What a realm gives a child it forks: `undefined` where nothing there can block. */
+export function childThreads (): ChildThreads | undefined {
+  if ((globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated !== true) return undefined
+  // A realm with a maker of its own (a forked child, or a thread) passes one of that maker's ports on: it may block.
+  const onward = threadHub().newMaker
+  if (onward !== undefined) return onward()
+  const { port1, port2 } = new MessageChannel()
+  return { port: port2, end: serveMaker(port1) }
 }
