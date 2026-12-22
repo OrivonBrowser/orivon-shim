@@ -66,9 +66,9 @@ SEC1, SPKI, JWK), read by the structure of the bytes as OpenSSL's decoders do, s
 neither depends on `asn1.js` or `elliptic`, which `crypto-browserify` carries (`crypto-ecdh.ts` below is the one file of this package that imports `elliptic`).
 [`crypto-key-args.ts`](crypto-key-args.ts) turns a `KeyObject` in the key position of
 `publicEncrypt`, `publicDecrypt`, `privateEncrypt`, `privateDecrypt`, `createCipheriv`, `createDecipheriv` and
-`createHmac` into the PEM or bytes `crypto-browserify` reads. What the page cannot do is refused by name: a CryptoKey
-(`KeyObject.from`, `toCryptoKey`, `createPublicKey(cryptoKey)`) needs the platform's asynchronous Web Crypto, and DSA,
-DH and other curves are key types this build has no arithmetic for. The key-handling code is JavaScript
+`createHmac` into the PEM or bytes `crypto-browserify` reads. What the page cannot do is refused by name: DSA, DH and other curves are key
+types this build has no arithmetic for. A `CryptoKey` of `crypto.webcrypto.subtle` passes to and from a `KeyObject`
+([`webcrypto/`](webcrypto/)); one of the page's own `crypto.subtle` gives its material only asynchronously and is refused. The key-handling code is JavaScript
 and not constant-time ([`../support.json`](../support.json) files the names at the `security` level).
 
 **Keys are generated in JavaScript, from the platform's random source** ([`crypto-keygen.ts`](crypto-keygen.ts):
