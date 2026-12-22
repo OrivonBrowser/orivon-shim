@@ -1,7 +1,8 @@
 // `screen`: one display, the one the tab is on, read off the page's own `screen` at each call. A page sees no other
-// display and is not told when one is added, removed or changed, so the module is an emitter whose events never fire.
-// `getCursorScreenPoint` answers where the pointer last moved over the page: a page hears of the pointer only there.
-// Any other member throws by name when called.
+// display, so none is added or removed; `display-metrics-changed` fires when the size, the scale or the rotation it
+// reads changes. `getCursorScreenPoint` answers where the pointer last moved over the page: a page hears of the pointer
+// only there. The point conversions multiply or divide by the scale, and the rectangle ones, which Electron has on
+// Windows only, read `undefined`. Any other member throws by name when called.
 
 import { EventEmitter } from './emitter.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
@@ -40,6 +41,10 @@ export interface ElectronScreen extends EventEmitter {
   getDisplayMatching: (rect?: Rectangle) => Display
   getDisplayNearestPoint: (point?: Point) => Display
   getCursorScreenPoint: () => Point
+  dipToScreenPoint: (point: Point) => Point
+  screenToDipPoint: (point: Point) => Point
+  readonly dipToScreenRect: undefined
+  readonly screenToDipRect: undefined
 }
 
 /** The realm, as much of it as is read: a window's `screen`, its pixel ratio and its pointer events. */
@@ -52,7 +57,7 @@ export interface ScreenRealm {
     readonly availLeft?: number
     readonly availTop?: number
     readonly colorDepth?: number
-    readonly orientation?: { readonly angle?: number }
+    readonly orientation?: { readonly angle?: number, readonly addEventListener?: (type: string, listener: () => void) => void }
   }
   readonly devicePixelRatio?: number
   readonly addEventListener?: (type: string, listener: (event: { screenX: number, screenY: number }) => void, options?: { passive: boolean, capture: boolean }) => void
@@ -95,7 +100,35 @@ export function createScreen (realm: ScreenRealm): ElectronScreen {
     }
   }
 
-  const known = Object.assign(new EventEmitter(), {
+  const scaled = (point: Point, by: number): Point => ({ x: whole(point.x * by), y: whole(point.y * by) })
+
+  const emitter = new EventEmitter()
+  /** What `display-metrics-changed` names, each with what it is read from. */
+  const metrics = (of: Display): Record<string, string> => ({
+    bounds: JSON.stringify(of.bounds), workArea: JSON.stringify(of.workArea), scaleFactor: String(of.scaleFactor), rotation: String(of.rotation)
+  })
+  let watching = false
+  emitter.on('newListener', (event: unknown) => {
+    if (event !== 'display-metrics-changed' || watching) return
+    watching = true
+    let last = metrics(display())
+    const look = (): void => {
+      const now = display()
+      const next = metrics(now)
+      const changed = Object.keys(next).filter((name) => next[name] !== last[name])
+      last = next
+      if (changed.length > 0) emitter.emit('display-metrics-changed', { preventDefault: () => {} }, now, changed)
+    }
+    // A zoom or a move to a display of another scale resizes the page too.
+    realm.addEventListener?.('resize', look)
+    realm.screen?.orientation?.addEventListener?.('change', look)
+  })
+
+  const known = Object.assign(emitter, {
+    dipToScreenPoint: (point: Point): Point => scaled(point, display().scaleFactor),
+    screenToDipPoint: (point: Point): Point => scaled(point, 1 / display().scaleFactor),
+    dipToScreenRect: undefined,
+    screenToDipRect: undefined,
     getPrimaryDisplay: display,
     getAllDisplays: (): Display[] => [display()],
     getDisplayMatching: (_rect?: Rectangle): Display => display(),

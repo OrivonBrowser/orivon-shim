@@ -2,23 +2,27 @@
 
 import { of, type SupportRow } from '../support-row.ts'
 
-/** What the members of `shell` that act on the desktop say: the note, then the report line. */
-const DESKTOP_THROWS = ['Throw an error that names the function: each acts on the desktop or on the person\'s files, which a tab does not reach.',
-  'throws: a tab does not reach the desktop'] as const
-
 /** The `about` of the export's module in `support.json`. */
-export const ABOUT = 'Opening a link, and deleting a file of the site\'s own'
+export const ABOUT = 'Opening a link or a file, and the site\'s own trash'
 
 /** The rows of its members. */
 export const MEMBERS: readonly SupportRow[] = [
-  ...of('shell', 'both')('partial', 'openExternal',
+  ...of('shell', 'both')('different', 'openExternal',
     'Opens a web address in a new tab, and asks the person before handing any other address (`mailto:`, `magnet:`) to another program. The ' +
-    'promise resolves either way, and `options` is ignored.',
+    'promise resolves where the browser takes the call, and rejects for a string that is no absolute URL; `options` is ignored.',
     'opens a new tab; options are ignored'),
-  ...of('shell', 'both')('throws', 'openPath showItemInFolder', ...DESKTOP_THROWS),
+  ...of('shell', 'both')('different', 'openPath',
+    'A file of the site\'s own, or one the person picked, opens in a tab where the browser shows its type without running it (images, audio, video, ' +
+    'PDF, text), and is saved as a download otherwise. A folder or a missing file answers `Failed to open path`. The person\'s own program is never started.',
+    'opens the file in a tab, or downloads it'),
+  ...of('shell', 'both')('different', 'showItemInFolder',
+    'A tab reaches no file manager: a notice says the file is kept inside the app and offers to save a copy. A path with no file shows nothing.',
+    'offers a copy of the file'),
   ...of('shell', 'both')('different', 'trashItem',
-    'Deletes the file, or the folder with what it holds, for good: a Web3site\'s files have no trash, so nothing can be restored. It reaches the ' +
-    'site\'s own files only: a path with nothing there, a path outside them, one the person picked and the site\'s own folder reject.',
-    'deletes for good: the site\'s files have no trash'),
-  ...of('shell', 'both')('throws', 'beep readShortcutLink writeShortcutLink', ...DESKTOP_THROWS)
+    'Moves the file or folder to a trash in the site\'s private folder (`.local/share/Trash`), kept 30 days; the person\'s own trash is not reached. ' +
+    'It reaches the site\'s own files only: a path with nothing there, a path outside them, one the person picked and a folder that holds the trash reject.',
+    'moves to the site\'s own trash'),
+  ...of('shell', 'both')('different', 'beep', 'A 200 ms tone of Web Audio, silent where the browser keeps the page silent until a click.', 'a short tone'),
+  ...of('shell', 'both')('inert', 'readShortcutLink writeShortcutLink', 'Read `undefined`, as on Linux: shortcut files are Windows only.',
+    'undefined, as on Linux')
 ]

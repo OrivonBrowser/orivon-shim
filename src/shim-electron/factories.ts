@@ -22,6 +22,7 @@ import { createGetFileIcon } from './file-icon.js'
 import { installFileUrlRewrite, type FileUrlScope } from './file-urls.js'
 import { browserUserAgent } from './identity.js'
 import { withRows } from './inert.js'
+import { createGetGpuInfo, type GpuRealm } from './gpu-info.js'
 import { createIpcBus, ipcModule } from './ipc.js'
 import type { NodeLayer } from './main-fetch.js'
 import { createMenuHost } from './menu-host.js'
@@ -29,14 +30,15 @@ import { createNativeImage, type NativeImageModule } from './native-image.js'
 import { createNativeTheme, type ThemeRealm } from './native-theme.js'
 import { createNet, createSessionFetch, type MainNetwork, type NetRealm } from './net.js'
 import { openToOtherOrigins } from './other-origins.js'
+import { createPowerMonitor, type PowerRealm } from './power-monitor.js'
 import { createPowerSaveBlocker } from './power-save-blocker.js'
 import { createProtocol } from './protocol.js'
-import { createSafeStorage } from './safe-storage.js'
+import { createSafeStorage, type SafeStorageNode } from './safe-storage.js'
 import { createScreen, type ScreenRealm } from './screen.js'
 import type { CreateWindowModel, ModuleFactory, RealmGlobal, RuntimeApi, RuntimeEnv, RuntimeFactories } from './seams.js'
 import { appUserAgent, createSession, sessionConnections, type ElectronSession } from './session.js'
 import { cookieAccess } from './session-cookies.js'
-import { createShell, type TrashFs } from './shell.js'
+import { createShell, type ShellDeps, type TrashFs } from './shell.js'
 import { Tray } from './tray.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import { utilityProcessModule } from './utility-process.js'
@@ -70,7 +72,13 @@ const dialogModule: ModuleFactory = ({ orivon, global, electron }) => {
   }
 }
 
-const safeStorageModule: ModuleFactory = ({ orivon }) => ({ safeStorage: createSafeStorage(orivon) })
+const safeStorageModule: ModuleFactory = ({ orivon, global, electron }) => ({
+  safeStorage: createSafeStorage(orivon, {
+    node: () => safeStorageNode(global),
+    folder: () => (electron().app as { getPath: (name: string) => string }).getPath('sessionData'),
+    warn
+  })
+})
 
 /** `nativeImage` of the realm: `createFromPath` reads the app's own files through the `fs` of its Node layer. */
 function imagesOf (global: RealmGlobal): NativeImageModule {
@@ -117,10 +125,10 @@ const clipboardModule: ModuleFactory = ({ global, config }) => ({
  * of the app runs. The window model replaces `window.open` once an app sets a window-open handler, to put the
  * windows the page asks for to that handler; an address the app itself hands to `shell.openExternal` is not one of
  * those, so it never passes through the handler: a handler that denies every window does not block it, and one that
- * answers by calling `shell.openExternal` is not asked again. `shell.trashItem` deletes through the `fs` of the
- * realm's Node layer, read at each call, which is the site's own files.
+ * answers by calling `shell.openExternal` is not asked again. The calls on files go through the `fs` of the realm's
+ * Node layer, read at each call, which is the site's own files.
  */
-const shellModule: ModuleFactory = ({ global }) => {
+const shellModule: ModuleFactory = ({ global, electron }) => {
   const own = global.open
   return {
     shell: createShell({
@@ -128,7 +136,10 @@ const shellModule: ModuleFactory = ({ global }) => {
         if (typeof own !== 'function') throw new TypeError('this realm has no window.open')
         return (own as (...args: string[]) => unknown).call(global, url, target, features)
       },
-      fs: () => runtimeFs(global)
+      fs: () => runtimeFs(global) as ReturnType<ShellDeps['fs']>,
+      home: () => (electron().app as { getPath: (name: string) => string }).getPath('home'),
+      realm: global as unknown as ShellDeps['realm'],
+      theme: () => electron().nativeTheme as ReturnType<ShellDeps['theme']>
     })
   }
 }
@@ -185,6 +196,14 @@ function nodeLayer (global: RealmGlobal): NodeLayer | undefined {
 
 function runtimeFs (global: RealmGlobal): (CookieFs & TrashFs) | undefined {
   try { return (runtimeOf(global)?.require('fs') as { promises?: CookieFs & TrashFs } | undefined)?.promises } catch { return undefined }
+}
+
+/** What `safeStorage` takes of the realm's Node layer, read at each use. */
+function safeStorageNode (global: RealmGlobal): SafeStorageNode | undefined {
+  const runtime = runtimeOf(global)
+  const fs = runtimeFs(global) as SafeStorageNode['fs'] | undefined
+  if (runtime === undefined || fs === undefined) return undefined
+  try { return { crypto: runtime.require('crypto') as SafeStorageNode['crypto'], fs } } catch { return undefined }
 }
 
 /** The default session of the realm's `electron`, read at each use; `undefined` while there is none. */
@@ -266,6 +285,14 @@ const nativeThemeModule: ModuleFactory = ({ global }) => ({ nativeTheme: createN
 
 const webFrameModule: ModuleFactory = ({ global }) => ({ webFrame: createWebFrame(global) })
 
+const powerMonitorModule: ModuleFactory = ({ global }) => ({ powerMonitor: createPowerMonitor(global as PowerRealm) })
+
+/** `app.getGPUInfo`: given to the app core's `app`; it adds no export. */
+const gpuInfoModule: ModuleFactory = ({ app, global }) => {
+  ;(app.app as unknown as { getGPUInfo: unknown }).getGPUInfo = createGetGpuInfo(global as GpuRealm)
+  return {}
+}
+
 /** `net.fetch` is main's network in the default session, which is read off the realm's `electron` when a request is made. */
 const netModule: ModuleFactory = ({ global, electron }) => ({
   net: createNet(global as NetRealm, sessionNetwork(global, () => defaultSession(electron)))
@@ -338,6 +365,7 @@ const MODULES: readonly ModuleFactory[] = [
   ipcModule, contextBridgeModule, fileUrlsModule, dialogModule, safeStorageModule, clipboardModule, shellModule,
   powerSaveBlockerModule, nativeImageModule, desktopCapturerModule, webContentsModule, webFrameMainModule, viewsModule, remoteModule,
   menuModule, trayModule, sessionModule, protocolModule, nativeThemeModule, webFrameModule, netModule, screenModule, utilityProcessModule,
+  powerMonitorModule, gpuInfoModule,
   ownAddressModule
 ]
 

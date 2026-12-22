@@ -4,10 +4,13 @@
 // factor 1.2 raised to it, as in Electron. This object is the one keeper of that zoom: `webContents.setZoomFactor`
 // goes through it. `executeJavaScript` runs code with the page's own `eval`. There is one world, so the code sees what
 // the preload and the page defined, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the
-// world id. `insertCSS` adds a style the page's own policy does not drop (`insert-css.ts`). Any other member throws by name when called.
+// world id. `insertCSS` adds a style the page's own policy does not drop (`insert-css.ts`). `getResourceUsage` is summed from the
+// page's resource timings, `setSpellCheckProvider` keeps the provider while the browser checks spelling itself, and `clearCache`
+// has no cache of the page's to drop. Any other member throws by name when called.
 
 import { refuse } from './errors.js'
 import { addStyle } from './insert-css.js'
+import { resourceUsage, type ResourceUsage } from './resource-usage.js'
 import type { RealmGlobal } from './seams.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
@@ -26,6 +29,9 @@ export interface ElectronWebFrame {
   insertCSS: (css: string, options?: unknown) => string
   /** Removes what `insertCSS` added under `key`. A key it never answered removes nothing. */
   removeInsertedCSS: (key: string) => void
+  setSpellCheckProvider: (language: string, provider: { readonly spellCheck: (words: string[], callback: (misspelled: string[]) => void) => void }) => void
+  getResourceUsage: () => ResourceUsage
+  clearCache: () => void
 }
 
 /** A level is a power of this factor, as Chromium's zoom levels are. */
@@ -72,7 +78,12 @@ export function createWebFrame (page: RealmGlobal): ElectronWebFrame {
     removeInsertedCSS: (key) => {
       styles.get(key)?.()
       styles.delete(key)
-    }
+    },
+    setSpellCheckProvider: (language, provider) => {
+      if (typeof language !== 'string' || typeof provider?.spellCheck !== 'function') throw new TypeError('setSpellCheckProvider needs a language and a provider with a spellCheck function')
+    },
+    getResourceUsage: () => resourceUsage((page as { performance?: Parameters<typeof resourceUsage>[0] }).performance),
+    clearCache: () => {}
   }
   return refusingProxy(known, (member) => notConsidered(`webFrame.${member}`))
 }

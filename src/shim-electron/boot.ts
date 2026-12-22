@@ -20,7 +20,8 @@
 //    A page whose config says its scripts call `require` is given the runtime's as its global `require` here.
 // 6. The files the app packed are written under the app path (`install-files.ts`), where the config lists any:
 //    they are written through the `fs` the runtime carries, and main is the first code that may read one.
-// 7. `AppCore.load()`, then main's bundle, then `AppCore.ready()`.
+// 7. `AppCore.load()`, then `safeStorage`'s key is opened where the site holds `secrets` (`safe-storage.ts`), then
+//    main's bundle, then `AppCore.ready()`.
 // From there the app decides: when main loads its first window, the window model releases the page, and the page
 // host runs the preload, the held scripts and the replayed events.
 //
@@ -42,6 +43,7 @@ import { identityStep } from './identity.js'
 import { installFiles } from './install-files.js'
 import { createPageHost, loadBundle } from './page-hold.js'
 import { installPageRequire } from './require.js'
+import { openSafeStorage } from './safe-storage.js'
 import {
   BOOT_GLOBAL, HELD_LINK_REL, HELD_LINK_REL_ATTRIBUTE, RUNTIME_GLOBAL, type BootConfig, type BootEnv, type BootFunction,
   type BootStep, type PageHost, type RealmGlobal
@@ -53,6 +55,8 @@ import type { Orivon } from '../contracts/capability-api.js'
 export interface BootSteps {
   /** Writes the files the app packed. Called when the config lists any, once the runtime script has been evaluated and before main. */
   readonly install?: BootStep
+  /** Opens `safeStorage`'s key. Called once the files are written and before main. */
+  readonly secrets?: BootStep
   /** Sets the Electron identity. Always called, between the gate and the runtime script: the step reads `config.identity` for whether to. */
   readonly identity?: BootStep
 }
@@ -72,7 +76,7 @@ const NO_WINDOW = 'Ten seconds after `ready`, main has loaded no window, so this
 /** The line a built page is held under from then until a window loads it: the visitor did nothing wrong, and the app may only be slow. */
 export const STILL_STARTING = 'This Web3site is still starting'
 
-const STEPS: BootSteps = { identity: identityStep, install: installFiles }
+const STEPS: BootSteps = { identity: identityStep, install: installFiles, secrets: openSafeStorage }
 const booted = new WeakMap<object, Booted>()
 
 const AFTER_GRANT = 'It starts over when the page is reloaded after the grant.'
@@ -261,6 +265,7 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
 
     if (config.files !== null) await steps.install?.(env)
     await runtime.parts.app.load()
+    await steps.secrets?.(env)
     if (!await main()) return
     try { runtime.parts.app.ready() } catch (error) { env.report(error) }
 

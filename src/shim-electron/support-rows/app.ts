@@ -75,5 +75,7 @@ export const MEMBERS: readonly SupportRow[] = [
     { returns: { openAtLogin: false, wasOpenedAtLogin: false, status: 'not-registered', executableWillLaunchAtLogin: false, launchItems: [] } }),
   ...of('app')('different', 'getFileIcon', 'Answers a drawn sheet with the file\'s extension on it, at 16, 32 or 48 pixels, not the desktop\'s ' +
     'icon.', 'a drawn icon'),
-  ...of('app')('rejects', 'getGPUInfo', 'Rejects with an error that names it: a page cannot read the graphics hardware.', 'rejects by name')
+  ...of('app')('different', 'getGPUInfo', 'Answers one `gpuDevice` read from WebGL: the vendor and, where the renderer names it, the device id, and no ' +
+    'driver. `complete` adds `auxAttributes` with the renderer\'s strings. Rejects, as Electron does with the GPU off, where the page has no WebGL.',
+    'reads the graphics card from WebGL')
 ]

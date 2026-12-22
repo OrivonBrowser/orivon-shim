@@ -1446,6 +1446,117 @@
         "large": "48x48",
         "missing": "32x32"
       }
+    },
+    "system": {
+      "basic": {
+        "before": false,
+        "after": true,
+        "backend": "basic_text",
+        "text": {
+          "value": "djEwj2Uq+u5hVZmSb6hBb/wGRg=="
+        },
+        "empty": {
+          "value": ""
+        },
+        "back": {
+          "value": "a secret é"
+        },
+        "notEncrypted": {
+          "threw": "Error while decrypting the ciphertext provided to safeStorage.decryptString. Ciphertext does not appear to be encrypted."
+        },
+        "notBuffer": {
+          "threw": "Expected the first argument of decryptString() to be a buffer"
+        }
+      },
+      "storage": {
+        "before": false,
+        "backend": "gnome_libsecret",
+        "after": false,
+        "plain": {
+          "threw": "Error while encrypting the text provided to safeStorage.encryptString. Encryption is not available."
+        },
+        "empty": {
+          "threw": "Error while encrypting the text provided to safeStorage.encryptString. Encryption is not available."
+        },
+        "notEncrypted": {
+          "threw": "Error while decrypting the ciphertext provided to safeStorage.decryptString. Decryption is not available."
+        },
+        "emptyBytes": {
+          "threw": "Error while decrypting the ciphertext provided to safeStorage.decryptString. Decryption is not available."
+        },
+        "notBuffer": {
+          "threw": "Error while decrypting the ciphertext provided to safeStorage.decryptString. Decryption is not available."
+        }
+      },
+      "openPathMissing": "",
+      "openExternalBad": {},
+      "trashMissing": {
+        "rejected": "Failed to move item to trash"
+      },
+      "renderer": {
+        "main": [
+          "undefined",
+          3,
+          "fact"
+        ],
+        "noArgs": 7,
+        "closure": "threw Error",
+        "usage": [
+          "images",
+          "scripts",
+          "cssStyleSheets",
+          "xslStyleSheets",
+          "fonts",
+          "other"
+        ],
+        "usageEntry": [
+          "count",
+          "size",
+          "liveSize"
+        ],
+        "cleared": "undefined",
+        "provider": "undefined"
+      },
+      "theme": {
+        "system": [
+          "system",
+          false,
+          false
+        ],
+        "updated": 2,
+        "dark": [
+          true,
+          true,
+          1
+        ],
+        "invalid": {
+          "threw": "Error processing argument at index 0, conversion failure from sepia"
+        }
+      },
+      "idle": {
+        "time": "number",
+        "state": "active",
+        "zero": {
+          "threw": "Invalid idle threshold, must be greater than 0"
+        },
+        "battery": "boolean",
+        "thermal": {
+          "value": "unknown"
+        }
+      },
+      "screenPoint": {
+        "x": 3,
+        "y": 4
+      },
+      "gpuBasic": {
+        "rejected": "GPU access not allowed. Reason: GPU access is disabled due to frequent crashes."
+      },
+      "gpuComplete": {
+        "rejected": "GPU access not allowed. Reason: GPU access is disabled due to frequent crashes."
+      },
+      "gpuBad": {
+        "rejected": "Invalid info type. Use 'basic' or 'complete'"
+      }
     }
   }
 }
