@@ -148,7 +148,7 @@ export const MEMBERS: readonly SupportRow[] = [
     '`printBackground`, `header` and `footer` are put on the page as a print style for that job. The printer, the copies, the page ranges and ' +
     'whether to print at all are chosen in the dialog, so `silent`, `deviceName`, `copies`, `pageRanges`, `collate`, `duplexMode`, `dpi` and ' +
     '`pagesPerSheet` are not applied. The callback answers success as the dialog closes, a cancel included, and the errors Electron gives for a ' +
-    'wrong argument.', 'the dialog chooses printer, copies and ranges; silent still asks'),
+    'wrong argument.', 'the dialog picks printer, copies and ranges'),
   ...each('webContents')('rejects', 'printToPDF capturePage takeHeapSnapshot', 'Reject with an error that names the function: a page cannot make a PDF or a picture of itself, or a heap ' +
     'snapshot.', 'rejects: the browser does not give a page this'),
   ...each('webContents')('different', 'savePage', 'Writes the three kinds as Electron does: `HTMLOnly` the document as the site sent it, ' +
@@ -167,7 +167,7 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('webContents')('partial', 'enableDeviceEmulation disableDeviceEmulation', 'A page in a frame is laid out at `viewSize` (or the screen ' +
     'size, for a `mobile` position) and drawn at `scale`; scripts and `matchMedia` read the emulated screen, pixel ratio and place. The tab\'s ' +
     'own page cannot be resized: its root element is held to the size, and `vw` and CSS width media queries do not follow. CSS `@media` rules ' +
-    'on `device-width` and `resolution` stay the browser\'s.', 'CSS media queries of the tab\'s own page do not follow'),
+    'on `device-width` and `resolution` stay the browser\'s.', 'the tab\'s own page keeps its CSS media queries'),
   ...each('webContents')('partial', 'startDrag', 'Fills the drag the browser is making, so it works only while the `dragstart` that sent the ' +
     'message is being dispatched: main must call it with no `await` before. The files are dropped in a page as `File`s; onto a folder or another ' +
     'program only the first one goes, and as a copy.', 'only inside dragstart; one file leaves the app'),
@@ -175,7 +175,6 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('webContents')('different', 'replaceMisspelling', 'Replaces the selection: the browser does not tell a page which word it marked.', 'replaces the selection'),
   ...each('webContents')('different', 'executeJavaScriptInIsolatedWorld', 'Runs the scripts in the page\'s one world, which the page\'s own globals are in.', 'runs in the page\'s world'),
   ...each('webContents')('different', 'sendToFrame', 'Sends to the main frame, the only one there is to send to.', 'the main frame only'),
-  ...each('webContents')('different', 'reloadIgnoringCache', 'Reloads as `reload` does: the browser keeps its cache.', 'reloads, with the cache'),
   ...each('webContents')('works', 'getType isWaitingForResponse isPainting getBackgroundThrottling getFrameRate getWebRTCIPHandlingPolicy getWebRTCUDPPortRange getDevToolsTitle setDevToolsTitle isCaretBrowsingEnabled', '', ''),
   ...each('webContents')('different', 'getOSProcessId getProcessId getMediaSourceId getOrCreateDevToolsTargetId', 'Answer a number or a name of the app\'s own: a tab is one process, and nothing outside the page reads ' +
     'them.', 'an id of the page\'s own'),
