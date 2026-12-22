@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR, type GlobalsTarget } from '../globals.js'
 
 function page () {
-  const listeners = new Map<string, Set<(event: never) => void>>()
+  const listeners = new Map<string, Set<Function>>()
   const reportError = vi.fn((error: unknown) => { dispatch('error', { error, message: 'Uncaught' }) })
   const target: GlobalsTarget = {
     reportError,
