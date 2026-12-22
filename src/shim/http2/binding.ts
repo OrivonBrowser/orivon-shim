@@ -480,11 +480,13 @@ export class SessionHandle {
     this.receiveError = undefined
     const result = e.exports.h2_recv(this.pointer, pointer, bytes.length)
     e.release(pointer)
-    this.opening.clear()
+    // A stream is closed as its RST_STREAM goes out, so the set is emptied only once what answers these bytes is written.
     if (result >= 0) {
       if (!this.destroyed && this.alive) this.sendPendingData()
+      this.opening.clear()
       return
     }
+    this.opening.clear()
     const custom = this.receiveError
     run(() => callbacks.error!.call(this, result, custom ?? null), undefined)
   }

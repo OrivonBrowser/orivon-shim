@@ -83,6 +83,12 @@ const CASES: Record<string, (stream: any, side: Side) => void> = {
       stream.respondWithFD(fd, {}, { offset: 10, length: 20 })
     })
   },
+  'a FileHandle of fs.promises': (stream, side) => {
+    void side.fs.promises.open(side.path, 'r').then((handle: any) => {
+      stream.on('close', () => { void handle.close() })
+      stream.respondWithFD(handle, {}, { offset: 3, length: 50 })
+    })
+  },
   'a status with no payload': (stream, side) => stream.respondWithFile(side.path, { ':status': 204 })
 }
 
