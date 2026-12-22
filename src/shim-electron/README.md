@@ -188,10 +188,13 @@ the loads, the windows, links and forms the page asks for, and its requests, all
 `on...` attributes (`isolated-handlers.ts`), which the site's policy refuses, and gives the code it runs a `location` of its
 own (`isolated-location.ts`), so that what a script writes there reaches the tab. The tab takes that port
 only with the key it wrote into the document, so a page the frame goes to by itself gets none. In a window whose
-`webPreferences` give the page Node (`nodeIntegration: true`, `contextIsolation: false`, no sandbox), a `data:` page's
-`require('electron')` answers `ipcRenderer` alone over the same port (`isolated-ipc.ts`): the window's end of the bus hands
-the page what main sends (`IpcSide.relay`) and hears what it sends as that window's own. Any other window's page has no
-`require`, and the tab does not hear such a message from it. A site served from
+`webPreferences` give the page Node (`nodeIntegration: true`, `contextIsolation: false`, no sandbox), a `data:` page has
+Node's globals and the modules that need nothing of an origin (`src/shim/bundler/isolated-node.ts`, which the runtime
+script registers; `process.env` is a copy of the tab's), and its `require('electron')` answers `ipcRenderer` alone over the
+same port (`isolated-ipc.ts`): the window's end of the bus hands the page what main sends (`IpcSide.relay`) and hears what
+it sends as that window's own. Files, storage and the network have no origin to work in there, and those modules refuse by
+name. Any other window's page has no `require` or `process`, and the tab does not hear such a message from it.
+`webContents.sendInputEvent` sends its event over the port and the page makes it (`input-events.ts`). A site served from
 `127.0.0.1` shows the page without its agent: Chromium keeps a frame of no origin from that address. An `<embed>` cannot be
 sandboxed, so another site's document in one fails; a picture, a video or a PDF is given as it is.
 
@@ -305,7 +308,9 @@ registered is found. Its text is evaluated by the page's own `eval`: the page's 
 app's through `module`'s loader, and Node's modules where `webPreferences` leave the sandbox. Which pages run preloads
 is the same as for a bundled one.
 A script main writes from one of its own functions by `toString()`, as `electron-log` does, names `process` and
-`Buffer` as main's bundle does (`process2`), so those names are bound too.
+`Buffer` as main's bundle does (`process2`), so those names are bound too, and `webContents.executeJavaScript` binds them
+for such a function. In a file the preload requires, `electron` answers as it does in the preload: the shared runtime
+registers it with `module`'s loader.
 
 **Page layer (`page-layer.ts`).** A dialog, a menu or a painted window is drawn by the shim in a host element with a
 closed shadow root, so the app's styles and queries do not reach it, and put in the browser's top layer, which no

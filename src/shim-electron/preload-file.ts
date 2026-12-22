@@ -48,6 +48,19 @@ function requireFor (global: RealmGlobal, file: string, nodeModules: boolean): (
  */
 const bundledNames = (text: string): string[] => [...new Set(text.match(/\b(?:process|Buffer)\d+\b/g) ?? [])]
 
+/**
+ * Gives the page `code` is about to be evaluated in the names it has for Node's globals (`bundledNames`), as main's
+ * function written into `executeJavaScript` names them. A name the page has, or a global it lacks, is left alone, and a
+ * declaration of the code's own stands over what is set.
+ */
+export function bindBundledNames (page: object, code: string): void {
+  const globals = page as Record<string, unknown>
+  for (const name of bundledNames(code)) {
+    const own = globals[name.startsWith('Buffer') ? 'Buffer' : 'process']
+    if (own !== undefined && !(name in globals)) globals[name] = own
+  }
+}
+
 /** Runs `preload` in `global`'s realm. `nodeModules`: the page's preloads are not sandboxed, so `require` answers Node's modules. */
 export function runPreloadFile (global: RealmGlobal, preload: PreloadFile, nodeModules: boolean): void {
   const { file } = preload

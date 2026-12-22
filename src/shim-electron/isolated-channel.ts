@@ -3,6 +3,7 @@
 // there is. The tab takes none of them for more than a page of another site may ask: who asks, and from which origin, is the
 // tab's own knowledge.
 
+import type { InputEvent } from './input-events.js'
 import type { Paper } from './print-paper.js'
 
 /** On the runtime script's tag in the document of an isolated frame: what its agent starts with (`AgentOptions`, as JSON). */
@@ -11,11 +12,17 @@ export const ISOLATED_ATTRIBUTE = 'data-orivon-electron-isolated'
 /** The one message to the tab's window, which brings the port: under this name it holds the `key` its agent was started with. */
 export const HELLO = 'orivon.electron.isolated'
 
+/** What the page's `process` takes of the tab's: its environment, and the Electron identity where the app has one. */
+export interface NodeSeed {
+  readonly env: Readonly<Record<string, string>>
+  readonly identity: { readonly electron: string, readonly chrome: string } | undefined
+}
+
 export interface AgentOptions {
   /** What the agent says its first word with: a document the frame went to by itself does not know it, and gets no port. */
   readonly key: string
-  /** Whether the page has a `require`, for `ipcRenderer` alone (`isolated-ipc.ts`). */
-  readonly node: boolean
+  /** What a page given Node starts with (`isolated-ipc.ts`); `undefined` in a page that has none. */
+  readonly node: NodeSeed | undefined
   /** The address the app knows the page by. */
   readonly address: string
   /** Whether the page's own policy lets its inline scripts run, and its `on...` attributes with them. */
@@ -78,5 +85,6 @@ export type FromTab =
   | { readonly say: 'style', readonly key: number, readonly css: string }
   | { readonly say: 'unstyle', readonly key: number }
   | { readonly say: 'print' | 'focus' | 'again' }
+  | { readonly say: 'input', readonly event: InputEvent }
   | { readonly say: 'message', readonly channel: string, readonly args: readonly unknown[] }
   | { readonly say: 'answer', readonly id: number, readonly value?: unknown, readonly error?: unknown }

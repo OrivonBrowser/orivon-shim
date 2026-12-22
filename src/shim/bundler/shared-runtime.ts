@@ -18,18 +18,22 @@
 // `frame-globals.ts`, its first import, gives the frame Node's globals before any built-in is evaluated, and the runtime
 // it composes there answers built-ins evaluated in the frame, beside an `electron` over the app the tab runs.
 //
-// A page of the app's that is not the app's own (`isolated-page.ts`) starts with this script too, for its first import
-// alone: that starts the page's agent, and nothing after it is evaluated there.
+// A page of the app's that is not the app's own (`isolated-page.ts`) starts with this script too, for its first two imports
+// alone: that starts the page's agent, and nothing after it is evaluated there. What comes before it only registers the
+// Node layer the agent may ask for (`isolated-node.ts`).
 //
 // Unlike the plugin beside it, this file runs in the page.
 
-// First: in a page that is not the app's own, nothing below may run.
+// First: what a page that is not the app's own is given where its window gives its page Node.
+import './isolated-node.js'
+// Then: in such a page nothing below may run.
 import '../../shim-electron/isolated-start.js'
 // Then: a module below reads Node's globals as it loads.
 import './frame-globals.js'
 // The app's bundles hold no built-in, so what a file of theirs would add for its own words is loaded here.
 import '../polyfills/cjs-builtins-all.js'
 import '../polyfills/process-bindings.js'
+import { registerLazyBuiltin } from '../polyfills/cjs-builtins.js'
 import { REAL_FACTORIES } from '../../shim-electron/factories.js'
 import { startSharedRuntime } from '../../shim-electron/runtime.js'
 import type { RuntimeApi } from '../../shim-electron/seams.js'
@@ -112,5 +116,15 @@ function carry (runtime: RuntimeApi): void {
 }
 
 // `utilityProcess.fork` starts its Worker through the Node layer, which the Electron runtime cannot import: this script holds both.
+/**
+ * `require` made at run time (`module.createRequire`, a preload chosen at run time and the files it requires) answers
+ * `electron` under each of its names, as Electron's does in any file.
+ */
+function answerElectron (runtime: RuntimeApi): void {
+  for (const name of ['electron', 'electron/main', 'electron/renderer', 'electron/common']) registerLazyBuiltin(name, () => runtime.require(name))
+}
+
 registerUtilityLaunch(launchUtilityProcess)
-carry(startSharedRuntime(REAL_FACTORIES))
+const runtime = startSharedRuntime(REAL_FACTORIES)
+carry(runtime)
+answerElectron(runtime)
