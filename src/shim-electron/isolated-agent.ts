@@ -18,7 +18,10 @@ import { runAttributes } from './isolated-handlers.js'
 import { createIsolatedNode } from './isolated-ipc.js'
 import { placeLocation, renameLocation } from './isolated-location.js'
 import { otherOriginXhr } from './other-origins-xhr.js'
+import { copyOfPage, type CopyDeps } from './page-copy.js'
 import { createPageHost, freshScript } from './page-hold.js'
+import { createReader } from './page-read.js'
+import { pageRule, paperCopy } from './print-paper.js'
 import type { BootConfig } from './boot-contract.js'
 import type { RealmGlobal, RuntimeSeed } from './seams.js'
 import { OWN_TARGETS } from './window-open.js'
@@ -51,9 +54,10 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
   // A plain assignment, as Electron's is: the page may replace it.
   if (node !== undefined) (view as unknown as { require: unknown }).require = node.require
 
-  const run = async (id: number, code: string): Promise<void> => {
+  /** Answers what the tab asked for with what `work` makes, or fails with. */
+  const reply = async (id: number, work: () => unknown): Promise<void> => {
     try {
-      const value = await (view.eval as (code: string) => unknown)(renameLocation(code))
+      const value = await work()
       try { tell({ say: 'answer', id, value }) } catch { tell({ say: 'answer', id, error: new Error('An object could not be cloned.') }) }
     } catch (error) {
       try { tell({ say: 'answer', id, error }) } catch { tell({ say: 'answer', id, error: new Error(String(error)) }) }
@@ -62,7 +66,13 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
 
   port.onmessage = ({ data, ports }: MessageEvent<FromTab>): void => {
     if (data.say === 'message') node?.heard(data.channel, data.args, ports)
-    else if (data.say === 'run') void run(data.id, data.code)
+    else if (data.say === 'run') void reply(data.id, () => (view.eval as (code: string) => unknown)(renameLocation(data.code)))
+    else if (data.say === 'copy') {
+      void reply(data.id, async () => {
+        const { svg, base } = data.paper === undefined ? await copyOfPage(readable()) : await paperCopy(readable(), data.paper)
+        return { svg: await svg, base }
+      })
+    } else if (data.say === 'rule') void reply(data.id, () => ({ ...pageRule(view), base: document.baseURI }))
     else if (data.say === 'style') {
       const remove = addStyle(view as unknown as RealmGlobal, data.css)
       if (remove !== undefined) styles.set(data.key, remove)
@@ -115,7 +125,7 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
       try { (view.eval as (code: string) => unknown)(renameLocation(decodeURIComponent(url.href.slice('javascript:'.length)))) } catch (error) { view.reportError(error) }
       return
     }
-    if (/^(javascript|data|blob|about):$/.test(url.protocol)) return
+    if (/^(javascript|vbscript|data|blob|about):$/.test(url.protocol)) return
     event.preventDefault()
     lead(url.href, target)
   }
@@ -193,6 +203,9 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
     if (url === undefined || !takes(url)) return native.call(view, input, init)
     return (async () => await send(new view.Request(input instanceof view.Request ? input : url.href, init)))()
   }
+  const { fetch } = view
+  /** The page as a copy of it is made: of what an address holds, what the page may read. */
+  const readable = (): CopyDeps => ({ view, read: createReader({ page: async (url, init) => await fetch.call(view, url, init) }) })
   view.XMLHttpRequest = otherOriginXhr(view.XMLHttpRequest, { resolve, takes, send, realm: view })
 
   // ---- the page's scripts, and how far it has loaded

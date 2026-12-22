@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createFakeFileHandle } from '../../tests/support/fake-file-handle.js'
 import { answerOf, loadShim, rejectionOf, shapeOf, thrownBy, unloadShim } from './support/shim-on-disk.js'
+import { HOST_IS_LINUX } from '../../tests/support/linux-errno.js'
 
 afterEach(unloadShim)
 
@@ -61,7 +62,8 @@ async function both (run: (fs: Real, at: (name: string) => string) => unknown, t
 const code = (run: () => unknown): string | undefined => { try { run() } catch (error) { return (error as { code?: string }).code } return undefined }
 
 describe('link, two names for one file', () => {
-  it.each(['worker', 'page'] as const)('answers as Node does after a write through either name, on the %s', async (twin) => {
+  // Beside Node's `link` on Linux's disk.
+  it.runIf(HOST_IS_LINUX).each(['worker', 'page'] as const)('answers as Node does after a write through either name, on the %s', async (twin) => {
     const [ours, real] = await both((fs, at) => {
       const seen: unknown[] = []
       const stat = (name: string): unknown => { const s = fs.lstatSync(at(name)); return [s.isFile(), s.nlink, s.size] }
@@ -126,7 +128,8 @@ describe('link, two names for one file', () => {
     expect(ours).toEqual(real)
   })
 
-  it('a link to a symbolic link is a second name of the link itself', async () => {
+  // macOS' `link` follows a symbolic link.
+  it.runIf(HOST_IS_LINUX)('a link to a symbolic link is a second name of the link itself', async () => {
     const [ours, real] = await both((fs, at) => {
       fs.writeFileSync(at('a'), 'x')
       fs.symlinkSync('a', at('s'))

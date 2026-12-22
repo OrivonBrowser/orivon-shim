@@ -12,7 +12,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'a `webRequest` redirect. An element is given a `blob:` of the whole answer (media plays once it has all come), and reads back the address the ' +
     'page wrote. A window that loads an address of the scheme, and a link, `location` or a reload of the page it shows, runs the handler\'s document ' +
     'in a frame of the Web3site with the preload and its scripts, at the address\'s path on the Web3site\'s origin (`location.protocol` and ' +
-    '`location.origin` are the Web3site\'s), with the handler answering its `fetch` of its own paths. A file whose bytes are the Web3site\'s own at ' +
+    '`location.origin` are the Web3site\'s, and so are its storage and cookies, so two schemes are not kept apart), with the handler answering its `fetch` of its own paths. A file whose bytes are the Web3site\'s own at ' +
     'that path loads from there, modules, `import()` and `url()` included; a classic script made at run time or inline is evaluated (top-level `let` ' +
     'is its own), a stylesheet or image made at run time is put in as `<style>` or `data:`, and a module made at run time or inline is linked from ' +
     'its source, its imports read through the handler. A page the build lists is shown from the Web3site as the build fitted it, and the handler is not asked for it. A form the ' +

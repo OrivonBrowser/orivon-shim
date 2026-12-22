@@ -97,7 +97,7 @@ describe('receiveMessageOnPort in a blocked thread', () => {
     expect(log.blocked).toEqual(['before'])
     expect(log.turned).toEqual(['port', 'after', 'through the handed port'])
     expect(await run2(node)).toEqual({ blocked: ['before', 'port', 'after'], turned: ['through the handed port'] })
-  }, 30_000)
+  })
 
   it('delivers each message once to a listener that started after some were read blocked', async () => {
     await both('then-listen', async (writer, ring, taken) => {
@@ -108,6 +108,6 @@ describe('receiveMessageOnPort in a blocked thread', () => {
       await taken()
       writer.post(4)
     })
-  }, 30_000)
+  })
 })
 

@@ -186,7 +186,7 @@ describe('keys as Node reads them', () => {
 
   it('bytes after an SPKI or a PKCS#8 key', async () => {
     for (const [type, name] of [['ed448', 'Ed448'], ['ed25519', 'Ed25519'], ['ml-dsa-44', 'ML-DSA-44'], ['ec', 'ECDSA'], ['rsa', 'RSASSA-PKCS1-v1_5']] as const) {
-      const pair = generateKeyPairSync(type as 'rsa', { modulusLength: 1024, namedCurve: 'P-256' } as never) as unknown as { publicKey: NodeKeyObject, privateKey: NodeKeyObject }
+      const pair = generateKeyPairSync(type as 'rsa', { modulusLength: 2048, namedCurve: 'P-256' } as never) as unknown as { publicKey: NodeKeyObject, privateKey: NodeKeyObject }
       const algorithm = { name, namedCurve: 'P-256', hash: 'SHA3-256' }
       for (const [format, key, use] of [['spki', pair.publicKey, 'verify'], ['pkcs8', pair.privateKey, 'sign']] as const) {
         const long = Buffer.concat([key.export({ format: 'der', type: format as 'spki' }) as Buffer, Buffer.from([1, 2, 3])])
@@ -199,7 +199,7 @@ describe('keys as Node reads them', () => {
 describe('the new key types where Node has an OpenSSL error', () => {
   it('publicEncrypt, privateDecrypt and a SHAKE signature', async () => {
     for (const type of ['x448', 'ed448', 'ml-kem-768', 'ml-dsa-44', 'x25519', 'ec', 'rsa']) {
-      const pair = generateKeyPairSync(type as 'rsa', { modulusLength: 1024, namedCurve: 'P-256' } as never) as unknown as { publicKey: NodeKeyObject, privateKey: NodeKeyObject }
+      const pair = generateKeyPairSync(type as 'rsa', { modulusLength: 2048, namedCurve: 'P-256' } as never) as unknown as { publicKey: NodeKeyObject, privateKey: NodeKeyObject }
       const publicPem = pair.publicKey.export({ format: 'pem', type: 'spki' }) as string
       const privatePem = pair.privateKey.export({ format: 'pem', type: 'pkcs8' }) as string
       const ours = { open: createPublicKey(publicPem) as Subtle, shut: createPrivateKey(privatePem) as Subtle }

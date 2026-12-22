@@ -19,16 +19,20 @@ import type { Contents } from '../extensions/host.js'
 import type { RealmGlobal } from '../seams.js'
 
 const recorded = facts.facts.extensions
-const top = fs.mkdtempSync(path.join(os.tmpdir(), 'extensions-'))
+// The app's paths are Linux's on every system. On Windows the folder is made on the working drive and named without its
+// letter, which Node reads as that drive.
+const posix = path.posix
+const folderMade = fs.mkdtempSync(path.join(process.platform === 'win32' ? process.cwd() : os.tmpdir(), 'extensions-'))
+const top = folderMade.replace(/^[A-Za-z]:/, '').split(path.sep).join('/')
 afterAll(() => { fs.rmSync(top, { recursive: true, force: true }) })
 
 let made = 0
 function folder (files: Record<string, unknown>): string {
-  const root = path.join(top, `e${String(++made)}`)
+  const root = posix.join(top, `e${String(++made)}`)
   fs.mkdirSync(root, { recursive: true })
   for (const [name, text] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
-    fs.writeFileSync(path.join(root, name), typeof text === 'string' ? text : JSON.stringify(text))
+    fs.mkdirSync(posix.dirname(posix.join(root, name)), { recursive: true })
+    fs.writeFileSync(posix.join(root, name), typeof text === 'string' ? text : JSON.stringify(text))
   }
   return root
 }
@@ -71,7 +75,7 @@ function host (): { model: ReturnType<typeof createExtensions>, session: object,
       contentsOf: (which) => which === session ? pages.map((each) => each.contents) : []
     },
     realmOf: (contents) => pages.find((each) => each.contents === contents)?.global as RealmGlobal | undefined,
-    folder: () => path.join(top, `user${String(made)}`),
+    folder: () => posix.join(top, `user${String(made)}`),
     write: files.write,
     persistent: (which) => (which as { persistent: boolean }).persistent
   })
@@ -89,7 +93,7 @@ const settle = async (): Promise<void> => { await new Promise((resolve) => { set
 
 describe('loadExtension', () => {
   const failures: Array<[keyof typeof recorded.errors, () => string]> = [
-    ['missing', () => path.join(top, 'nowhere')],
+    ['missing', () => posix.join(top, 'nowhere')],
     ['noManifest', () => folder({ 'x.txt': 'x' })],
     ['notObject', () => folder({ 'manifest.json': '[]' })],
     ['noName', () => folder({ 'manifest.json': { version: '1', manifest_version: 3 } })],
@@ -105,8 +109,8 @@ describe('loadExtension', () => {
     const root = make()
     const message = (recorded.errors[name] as { error: string }).error
     const error = await model.of(session).loadExtension(root).then(() => 'loaded', (thrown: Error) => thrown.message)
-    expect(error.split(path.dirname(root)).join('<dir>')).toBe(message.replace('<dir>/none', `<dir>/${path.basename(root)}`)
-      .replace(/<dir>\/[a-z0-9]+(?= failed| |$)/, `<dir>/${path.basename(root)}`))
+    expect(error.split(posix.dirname(root)).join('<dir>')).toBe(message.replace('<dir>/none', `<dir>/${posix.basename(root)}`)
+      .replace(/<dir>\/[a-z0-9]+(?= failed| |$)/, `<dir>/${posix.basename(root)}`))
   })
 
   it('rejects a relative path, a temporary session and a manifest that is not JSON', async () => {
@@ -280,6 +284,20 @@ describe('an extension page', () => {
     const page = readPage({ files: extensionFiles(() => fs, () => nodeCrypto) }, { extension: loaded } as never, `${root}/p.html`)
     expect(page.scripts.map((each) => [each.code, each.module])).toEqual([['A', false], ['B', true]])
     expect(page.html).toBe(`<style>p { color: red }</style><img src="data:image/svg+xml;base64,${btoa('<svg/>')}">`)
+  })
+
+  it.each([
+    ['space in the end tag', '<p></p><script src="a.js"></script ><script>inline()</script\n>'],
+    ['attributes in the end tag', '<p></p><script src="a.js"></SCRIPT type="x"><script>inline()</script/>'],
+    ['a script left open', '<p></p><script src="a.js"></script><script>inline()'],
+    ['a tag joined by taking another out', '<p></p><script src="a.js"></script><scr<script></script>ipt>inline()</script>']
+  ])('takes out every script: %s', async (_shape, markup) => {
+    const at = host()
+    const root = folder({ 'manifest.json': manifest(), 'p.html': markup, 'a.js': 'A' })
+    const loaded = await at.model.of(at.session).loadExtension(root)
+    const page = readPage({ files: extensionFiles(() => fs, () => nodeCrypto) }, { extension: loaded } as never, `${root}/p.html`)
+    expect(page.scripts.map((each) => each.code)).toEqual(['A'])
+    expect(page.html).toBe('<p></p>')
   })
 })
 

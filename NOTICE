@@ -10,7 +10,8 @@ section covers what they hold of those files as well.
 Sections 1 to 11 are Node.js's code, which this package's modules port, and the
 code of other projects that Node.js carries in the places those modules port.
 Sections 12 to 17 are libraries compiled to WebAssembly inside the package.
-Section 18 is code of Electron that src/shim-electron ports.
+Section 18 is code of Electron that src/shim-electron ports. Sections 19 to 21
+are code adapted by Node.js and the shell's engine, and section 22 is data.
 
 The packages this package depends on are not reproduced here: npm installs each
 of them beside this package, with its own licence. dist/ and
@@ -27,6 +28,34 @@ Covers:
   src/shim/polyfills/util-parse-args.ts
   src/shim/polyfills/crypto-hash-stream.ts
   src/shim/polyfills/webcrypto/
+  src/shim/cluster/child.ts
+  src/shim/cluster/cluster.ts
+  src/shim/cluster/primary.ts
+  src/shim/cluster/worker.ts
+  src/shim/fs/stats.ts
+  src/shim/fs/streams.ts
+  src/shim/http/status-codes.ts
+  src/shim/net/dgram-args.ts
+  src/shim/net/tls-identity.ts
+  src/shim/polyfills/async-hooks-registry.ts
+  src/shim/polyfills/async-hooks.ts
+  src/shim/polyfills/async-resource.ts
+  src/shim/polyfills/brotli.ts
+  src/shim/polyfills/crypto-cipher-handle.ts
+  src/shim/polyfills/crypto-ciphers.ts
+  src/shim/polyfills/crypto-random-fill.ts
+  src/shim/polyfills/crypto-signature.ts
+  src/shim/polyfills/crypto-x509.ts
+  src/shim/polyfills/domain.ts
+  src/shim/polyfills/legacy/http-common.ts
+  src/shim/polyfills/module-find-source-map.ts
+  src/shim/polyfills/module-typescript.ts
+  src/shim/polyfills/stream-consumers.ts
+  src/shim/polyfills/stream-duplex-pair.ts
+  src/shim/polyfills/stream-web.ts
+  src/shim/polyfills/string-decoder.ts
+  src/shim/test-runner/
+  src/shim/v8/promise-hooks.ts
 
 Source: the Node.js section of the LICENSE of Node.js v24.11.1 (https://github.com/nodejs/node/blob/v24.11.1/LICENSE).
 
@@ -65,6 +94,8 @@ Covers:
   src/shim/http2/core.js
   src/shim/http2/util.js
   src/shim/polyfills/ (every file of it, and of its folders, that opens with this copyright line)
+  src/shim/polyfills/buffer-call.ts
+  src/shim/polyfills/buffer-numbers.ts
   src/shim/zlib/handle.ts
   src/shim/repl/ (every file of it that opens with this copyright line)
 
@@ -525,6 +556,7 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
 Covers:
   src/shim/tls-engine/ (the WebAssembly engine and the file that embeds it)
   src/shim/crypto-engine/ (the WebAssembly engine and the file that embeds it)
+  src/shim/polyfills/crypto-x509-oids.ts (names from the OpenSSL object table)
 
 Source: src/shim/tls-engine/LICENSE.openssl, the licence of the release the engine is built from.
 
@@ -823,3 +855,17 @@ Copyright © 2025 Borewit
 Copyright (c) 2014-2017 TJ Holowaychuk <tj@vision-media.ca>
 Copyright (c) 2018-2021 Josh Junon
 Copyright (c) 2020 Vercel, Inc.
+
+------------------------------------------------------------------------------
+22. Mozilla's root certificates, as Node.js carries them
+
+Covers:
+  src/shim/net/root-certificates.generated.ts
+
+Source: `tls.rootCertificates` of Node.js v24.11.1, which holds the root store of Mozilla's NSS (certdata.txt).
+
+NSS states no copyright line. Its notice for that file:
+
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at http://mozilla.org/MPL/2.0/.

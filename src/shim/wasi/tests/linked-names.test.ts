@@ -1,3 +1,4 @@
+// Reference: Node on Linux.
 // What a program under `node:wasi` does to a file that has several names, beside Node's own WASI over the same files: a
 // write through a name, a rename over one and of one, a removal, and the removal of a symbolic link. What fs answers is looked at in
 // the realm that ran the program and in one that starts after it.

@@ -13,6 +13,7 @@ import { nodeModule } from './module-proxy.js'
 import { currentFrame, createHook, runWithStore, setStores } from './async-hooks-registry.js'
 import { releaseStorage, retainStorage } from './async-hooks-timers.js'
 import { AsyncResource } from './async-resource.js'
+import { pinNames } from '../pin-names.js'
 
 export type { AsyncHook } from './async-hooks-registry.js'
 export { AsyncResource, createHook }
@@ -106,4 +107,12 @@ export function executionAsyncResource (): object { return currentFrame().resour
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/async-hooks.js'
 
-export default nodeModule('async_hooks', { AsyncResource, AsyncLocalStorage, executionAsyncId, triggerAsyncId, executionAsyncResource, createHook, asyncWrapProviders })
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(nodeModule('async_hooks', { AsyncResource, AsyncLocalStorage, executionAsyncId, triggerAsyncId, executionAsyncResource, createHook, asyncWrapProviders }), {
+  AsyncLocalStorage: 'AsyncLocalStorage',
+  AsyncResource: 'AsyncResource',
+  createHook: 'createHook',
+  executionAsyncId: 'executionAsyncId',
+  executionAsyncResource: 'executionAsyncResource',
+  triggerAsyncId: 'triggerAsyncId'
+})

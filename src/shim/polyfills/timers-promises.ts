@@ -36,6 +36,7 @@ import { AbortError } from './abort-error.js'
 import { addResistingListener } from './events-resist.js'
 import { nodeModule } from './module-proxy.js'
 import { registerTimersPromises } from './process-slots.js'
+import { pinNames } from '../pin-names.js'
 
 interface TimerOptions { signal?: AbortSignal | undefined, ref?: boolean | undefined }
 
@@ -239,4 +240,9 @@ export const scheduler: Scheduler = Reflect.construct(function (this: Record<sym
 // The page's `setTimeout` and `setImmediate` answer `util.promisify` with these two (globals.ts), as Node's do.
 registerTimersPromises({ setTimeout, setImmediate })
 
-export default nodeModule('timers/promises', { setTimeout, setImmediate, setInterval, scheduler })
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(nodeModule('timers/promises', { setTimeout, setImmediate, setInterval, scheduler }), {
+  setImmediate: 'setImmediate',
+  setInterval: 'setInterval',
+  setTimeout: 'setTimeout'
+})

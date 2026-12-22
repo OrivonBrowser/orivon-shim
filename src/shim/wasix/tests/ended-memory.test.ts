@@ -7,7 +7,7 @@ import { buildGuest } from './support/guest-bundle.mjs'
 import { runProgram } from './support/run-program.js'
 
 let guestSource = ''
-beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
+beforeAll(async () => { guestSource = await buildGuest(esbuild) })
 
 const size = (): number => process.memoryUsage().rss / 2 ** 20
 
@@ -22,5 +22,5 @@ describe('the memory of programs that have ended', () => {
     expect(result.stdout).toBe('done\n')
     // Twelve children of 100 MB held at once would be 1200 more.
     expect(most - before).toBeLessThan(700)
-  }, 30_000)
+  })
 })

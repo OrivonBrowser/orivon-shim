@@ -8,7 +8,7 @@ import { buildGuest } from './support/guest-bundle.mjs'
 import { runProgram, type RunResult } from './support/run-program.js'
 
 let guestSource = ''
-beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
+beforeAll(async () => { guestSource = await buildGuest(esbuild) })
 
 async function run (what: string): Promise<RunResult> {
   const files = Object.fromEntries(['one', 'two', 'needs'].map((name) => [`${name}.so`, fixture('libraries', `shared:${name}`)]))

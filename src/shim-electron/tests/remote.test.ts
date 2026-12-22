@@ -21,15 +21,16 @@ describe('@electron/remote', () => {
     expect(Object.hasOwn(electron, 'remote')).toBe(true)
   })
 
-  it('its main side answers initialize and enable, which do nothing, and names any other member when called', () => {
+  it('its main side answers initialize and enable, which do nothing, and names the one it does not build', () => {
     const runtime = electronRuntime()
     expect(REMOTE_MAIN_SPECIFIER).toBe('@electron/remote/main')
     const main = runtime.require('@electron/remote/main') as Record<string, (...args: unknown[]) => unknown>
     expect(main.initialize?.()).toBeUndefined()
     expect(main.enable?.(runtime.parts.windows.tab)).toBeUndefined()
     let error: { name?: string, api?: string } = {}
-    try { main.isRemoteEnabled?.() } catch (caught) { error = caught as typeof error }
-    expect(error).toMatchObject({ name: 'ElectronShimError', api: '@electron/remote/main.isRemoteEnabled' })
+    try { main.isInitialized?.() } catch (caught) { error = caught as typeof error }
+    expect(error).toMatchObject({ name: 'ElectronShimError', api: '@electron/remote/main.isInitialized' })
+    expect(main.isRemoteEnabled).toBeUndefined()
     expect(createRemoteMain()).not.toBe(main)
   })
 })

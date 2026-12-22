@@ -110,7 +110,8 @@ describe('fs.promises.writeFile', () => {
     })
   })
 
-  it('is ENOENT under a folder that is not there, and ENOTDIR under a file', async () => {
+  // Windows says "not found" of a path through a file.
+  it.skipIf(process.platform === 'win32')('is ENOENT under a folder that is not there, and ENOTDIR under a file', async () => {
     await same(async (fs, at) => await fs.promises.writeFile(at('missing/a.txt'), 'x'))
     await same(async (fs, at) => {
       await fs.promises.writeFile(at('file'), 'x')
@@ -143,10 +144,11 @@ describe('fs.writeFile', () => {
 })
 
 describe('O_DIRECT', () => {
-  const flags = nodeFs.constants.O_WRONLY | nodeFs.constants.O_CREAT | (nodeFs.constants.O_DIRECT ?? 0o40000)
-
   it('is dropped, so each open answers a descriptor, as Node\'s does on a disk that takes it', async () => {
     const { fs } = await loadShim('worker')
+    // The shim's own numbers, which are Linux's on every system.
+    const { O_WRONLY, O_CREAT, O_DIRECT } = (fs as unknown as { constants: Record<'O_WRONLY' | 'O_CREAT' | 'O_DIRECT', number> }).constants
+    const flags = O_WRONLY | O_CREAT | O_DIRECT
     fs.closeSync(fs.openSync('d.txt', flags))
     await (await fs.promises.open('d.txt', flags)).close()
     const answered = await new Promise((resolve) => { fs.open('d.txt', flags, (error, fd) => { resolve(error ?? fd) }) })

@@ -1,3 +1,4 @@
+/// <reference path="../polyfill-packages.d.ts" />
 // `os` module target (module-map.ts): os-browserify's answers, with platform(),
 // type() and arch() agreeing with `process` (node-identity.ts), homedir()
 // and tmpdir() moved to the virtual root every other Node-shaped path agrees
@@ -16,6 +17,7 @@ import { invalidArgType, outOfRangeError } from '../arg-errors.js'
 import { Buffer } from './buffer.js'
 import { constants, devNull, type OsConstants } from './os-constants.js'
 import { registerPart } from './process-slots.js'
+import { pinNames } from '../pin-names.js'
 
 export const EOL = browserOs.EOL
 export function arch (): 'x64' { return NODE_IDENTITY.arch }
@@ -172,4 +174,26 @@ Object.defineProperty(known, 'devNull', { value: devNull, writable: false, enume
 
 registerPart('os', known)
 
-export default nodeModule('os', known as typeof known & { readonly constants: OsConstants, readonly devNull: string })
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(nodeModule('os', known as typeof known & { readonly constants: OsConstants, readonly devNull: string }), {
+  arch: 'arch',
+  availableParallelism: 'availableParallelism',
+  cpus: 'cpus',
+  endianness: 'endianness',
+  freemem: 'freemem',
+  getPriority: 'getPriority',
+  homedir: 'homedir',
+  hostname: 'hostname',
+  loadavg: 'loadavg',
+  machine: 'getMachine',
+  networkInterfaces: 'networkInterfaces',
+  platform: 'platform',
+  release: 'getOSRelease',
+  setPriority: 'setPriority',
+  tmpdir: 'tmpdir',
+  totalmem: 'totalmem',
+  type: 'getOSType',
+  uptime: 'uptime',
+  userInfo: 'userInfo',
+  version: 'getOSVersion'
+})

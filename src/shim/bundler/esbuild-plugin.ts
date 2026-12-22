@@ -59,9 +59,16 @@ export const shimTsconfigRaw = {
  */
 const NOTICE = '/*! @orivon/shim, MIT License. Copyright (c) 2026 Davide Martinico. The full licence text: https://github.com/OrivonBrowser/orivon-shim/blob/main/LICENSE */'
 
-/** A file's contents followed by the notice, on a line of its own so no line of the file moves. */
+/** A comment esbuild keeps as a legal one: `/*!` or `//!` at a line's start, or one naming a licence. */
+const OWN_LEGAL_COMMENT = /^\s*(?:\/\*!|\/\/!)|@license\b|@preserve\b/m
+
+/**
+ * A file's contents followed by the notice, on a line of its own so no line of the file moves. esbuild prints a file's
+ * legal comments as one set, so the notice beside a module's own licence text would repeat once per distinct text; such
+ * a module (a compiled third-party engine) is reached only through modules of this package that carry the notice.
+ */
 function withNotice (contents: string): string {
-  return `${contents}\n${NOTICE}\n`
+  return OWN_LEGAL_COMMENT.test(contents) ? contents : `${contents}\n${NOTICE}\n`
 }
 
 const NODE_BUILTINS = new Set(builtinModules)
@@ -145,6 +152,8 @@ function requireWrapper (file: string): OnResolveResult {
   return { path: wrapperName(file), namespace: REQUIRE_NAMESPACE, pluginData: file }
 }
 
+/** The namespace of the empty module `inject` gets where nothing names `Atomics.wait`. */
+const NO_WAIT = 'orivon-shim-no-atomics-wait'
 const ATOMICS_WAIT = join(SHIM_DIR, 'polyfills', 'atomics-wait.ts')
 
 /** Specifiers a port imports by a name of the shim's own choosing. */
@@ -510,9 +519,15 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       registerSourcePass(build, PACKAGE_SOURCES, [...warned, ...optional.steps, ...forked, ...(options.dirname === undefined && options.role !== 'preload' ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : []), namedFeaturesStep(build, options.modules === 'shared', isShimTree), globalBindingsStep(build, isShimTree), requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree), ...(context.step === undefined ? [] : [context.step])])
       build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join(SHIM_DIR, FEATURE_MODULES[args.path as keyof typeof FEATURE_MODULES]) } : undefined)
       const packageRows: Record<string, Promise<Awaited<ReturnType<PluginBuild['resolve']>>>> = {}
-      // `Atomics.wait` where the bundle names it (polyfills/atomics-wait.ts); left out of one that does not.
+      // `Atomics.wait` where the app's graph names it (polyfills/atomics-wait.ts); elsewhere an empty module stands in, so
+      // the bundle holds none of the wait. The shim's own files that wait on a page import it themselves.
       build.initialOptions.inject = [...build.initialOptions.inject ?? [], ATOMICS_WAIT]
-      build.onResolve({ filter: /[\\/]polyfills[\\/]atomics-wait\.ts$/ }, (args) => args.path === ATOMICS_WAIT ? { path: ATOMICS_WAIT, sideEffects: false } : undefined)
+      build.onResolve({ filter: /[\\/]polyfills[\\/]atomics-wait\.ts$/ }, async (args) => {
+        if (args.path !== ATOMICS_WAIT) return undefined
+        const named = build.initialOptions.bundle !== true || await context.waits()
+        return named ? { path: ATOMICS_WAIT, sideEffects: false } : { path: ATOMICS_WAIT, namespace: NO_WAIT, sideEffects: false }
+      })
+      build.onLoad({ filter: /.*/, namespace: NO_WAIT }, () => ({ contents: '', loader: 'js' }))
       build.onResolve({ filter: /^(orivon-node-shim\/(?:sqlite|sync)-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
         const shimPath = SHIM_SUBPATHS[args.path]
         return { path: shimPath ?? sqliteEngine() }

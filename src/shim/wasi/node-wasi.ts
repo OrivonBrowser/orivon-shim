@@ -12,6 +12,7 @@ import { namedSyncFs } from '../fs/named-fs.js'
 import { confineSync, toConfinedPath } from '../fs/paths.js'
 import { isRootPath } from '../fs/root.js'
 import { syncFsForFiles, trySyncFs } from '../fs/sync-orivon.js'
+import { pinNames } from '../pin-names.js'
 import { nodeModule } from '../polyfills/module-proxy.js'
 import { createWasiHost, type WasiHost } from './host.js'
 import { initializeReactor, runCommand } from './instantiate.js'
@@ -195,4 +196,5 @@ Object.defineProperty(WASI, 'name', { value: 'WASI' })
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/wasi.js'
 
-export default nodeModule('wasi', { WASI })
+// A bundle renames bindings, so the export carries Node's name as a string.
+export default pinNames(nodeModule('wasi', { WASI }), { WASI: 'WASI' })

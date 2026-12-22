@@ -152,7 +152,8 @@ describe('the environment and the flags of node', () => {
 })
 
 describe('signals', () => {
-  it('takes and refuses the names kill does in Node, and lives through the ones Node\'s child ignores', async () => {
+  // Windows has few signals.
+  it.skipIf(process.platform === 'win32')('takes and refuses the names kill does in Node, and lives through the ones Node\'s child ignores', async () => {
     const script = 'const c = require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 2000)"]); c.on("spawn", () => { const out = ["SIGNOPE", "sigterm_", "SIGCONT", "sigwinch", "SIGURG", "SIGCHLD", 28, 99, -1, "0", "", null].map((s) => { try { return c.kill(s) } catch (e) { return [e.code, e.message] } }); setTimeout(() => { console.log(JSON.stringify([out, c.exitCode, c.signalCode])); c.kill() }, 100) })'
     const node = JSON.parse(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }))
     forkModules.set(`${ORIGIN}/waits.js`, () => new Promise<void>(() => {}))

@@ -257,7 +257,7 @@ describe.each(['callback', 'promise'] as const)('a resolver (%s form) asking a s
     const lost = await sameAsNode(silent, async (resolver) => [await call(resolver, 'resolve4', 'many.test')], { count: 2, kind, tries: 2, timeout: 250 })
     expect(lost.asked.map((questions) => questions.length)).toEqual([2, 2])
     expect(JSON.stringify(lost.shim)).toContain('ETIMEOUT')
-  }, 20000)
+  })
 
   it('asks again over TCP, of the same server, when the answer is truncated', async () => {
     const handler: Handler = (question, _query, protocol) => protocol === 'udp'
@@ -430,7 +430,7 @@ describe('the order a channel asks its servers in', () => {
       return out
     }, { count: 2, kind: 'callback', handlers: [handlerOf(modes.w), handlerOf(modes.x)], timeout: 250 })
     expect(asked.map((questions) => questions.length)).toEqual([3, 7])
-  }, 30000)
+  })
 })
 
 describe('a TCP answer that arrives in pieces', () => {

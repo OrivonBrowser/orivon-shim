@@ -77,7 +77,8 @@ describe('node -e, -p, stdin and a file, beside Node', () => {
     }
   })
 
-  it('answers --version with the version Node answers', () => {
+  // The line ends as the host's.
+  it.skipIf(process.platform === 'win32')('answers --version with the version Node answers', () => {
     expect(parseNodeArguments(['--version']).version).toBe(true)
     expect(execFileSync(process.execPath, ['-v'], { encoding: 'utf8' })).toBe(`${process.version}\n`)
   })

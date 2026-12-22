@@ -33,8 +33,11 @@ const CLOSE = '])'
 
 interface Change { readonly start: number, readonly end: number, readonly text: string }
 
-/** From `import` to the `(` of its arguments. */
-const OPENING = /import(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*\(/y
+/**
+ * From `import` to the `(` of its arguments. A block comment is spelled so that it ends at its first close: a lazy one
+ * can also span the next comment, and a run of comments before a mismatch then takes exponential time.
+ */
+export const OPENING = /import(?:\s|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/|\/\/[^\n]*\n)*\(/y
 
 /** Where the engine's compiled strings find the `import()` of the file that wrote them. */
 const EVALUATED = 'globalThis[Symbol.for("orivon.module.evalImports")]'

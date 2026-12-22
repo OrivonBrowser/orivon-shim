@@ -35,12 +35,26 @@ import { pbkdf2, pbkdf2Sync } from './pbkdf2-native.js'
 import { registerPart } from './process-slots.js'
 import { randomFill, randomFillSync } from './crypto-random-fill.js'
 import { randomInt } from './random-int.js'
+import { pinNames } from '../pin-names.js'
 
 export const {
   randomBytes,
-  createDiffieHellman, createDiffieHellmanGroup, getDiffieHellman,
-  DiffieHellman, DiffieHellmanGroup
+  createDiffieHellman, createDiffieHellmanGroup, getDiffieHellman
 } = cryptoBrowserify
+
+/**
+ * A function of its own that calls `target` and shares its prototype. crypto-browserify exports one function under
+ * two names (`DiffieHellman` and `createDiffieHellman`), and a function has one `name`, which Node gives each export separately.
+ */
+function ownCopy<F extends object> (target: F): F {
+  const call = target as unknown as (...args: unknown[]) => unknown
+  const copy = function (this: unknown, ...args: unknown[]): unknown { return Reflect.apply(call, this, args) }
+  copy.prototype = (target as { prototype?: unknown }).prototype
+  return copy as unknown as F
+}
+
+export const DiffieHellman = ownCopy(cryptoBrowserify.DiffieHellman)
+export const DiffieHellmanGroup = ownCopy(cryptoBrowserify.DiffieHellmanGroup)
 
 export { createSign, createVerify, Sign, Verify, pbkdf2, pbkdf2Sync, randomInt }
 // Digests (crypto-hash-stream.ts) and Node's constants (crypto-constants.ts).
@@ -89,7 +103,8 @@ export * from './generated/crypto.js'
 const { createCipher: _createCipher, createDecipher: _createDecipher, Cipher: _Cipher, Decipher: _Decipher, listCiphers: _listCiphers, ...packaged } =
   cryptoBrowserify as typeof cryptoBrowserify & Record<'createCipher' | 'createDecipher' | 'Cipher' | 'Decipher' | 'listCiphers', unknown>
 
-export default nodeModule('crypto', {
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(nodeModule('crypto', {
   ...packaged, createSign, createVerify, Sign, Verify, pbkdf2, webcrypto, subtle, getRandomValues, randomUUID, randomInt,
   sign, verify, diffieHellman,
   createHash, getHashes, Hash, Hmac, pbkdf2Sync, constants,
@@ -106,5 +121,96 @@ export default nodeModule('crypto', {
   argon2, argon2Sync, hkdf, hkdfSync, scrypt, scryptSync,
   Certificate,
   encapsulate, decapsulate,
-  X509Certificate
+  X509Certificate,
+  DiffieHellman, DiffieHellmanGroup
+}), {
+  Certificate: 'Certificate',
+  'Certificate#exportChallenge': 'exportChallenge',
+  'Certificate#exportPublicKey': 'exportPublicKey',
+  'Certificate#verifySpkac': 'verifySpkac',
+  'Certificate.exportChallenge': 'exportChallenge',
+  'Certificate.exportPublicKey': 'exportPublicKey',
+  'Certificate.verifySpkac': 'verifySpkac',
+  Cipheriv: 'Cipheriv',
+  Decipheriv: 'Decipheriv',
+  DiffieHellman: 'DiffieHellman',
+  DiffieHellmanGroup: 'DiffieHellmanGroup',
+  ECDH: 'ECDH',
+  'ECDH#computeSecret': 'dhComputeSecret',
+  'ECDH#generateKeys': 'generateKeys',
+  'ECDH#getPrivateKey': 'dhGetPrivateKey',
+  'ECDH#getPublicKey': 'getPublicKey',
+  'ECDH#setPrivateKey': 'setPrivateKey',
+  'ECDH#setPublicKey': 'setPublicKey',
+  'ECDH.convertKey': 'convertKey',
+  Hash: 'Hash',
+  'Hash#_flush': '_flush',
+  'Hash#_transform': '_transform',
+  'Hash#update': 'update',
+  Hmac: 'Hmac',
+  'Hmac#_flush': '_flush',
+  'Hmac#_transform': '_transform',
+  'Hmac#update': 'update',
+  KeyObject: 'KeyObject',
+  Sign: 'Sign',
+  'Sign#_write': '_write',
+  'Sign#sign': 'sign',
+  'Sign#update': 'update',
+  Verify: 'Verify',
+  'Verify#_write': '_write',
+  'Verify#update': 'update',
+  'Verify#verify': 'verify',
+  X509Certificate: 'X509Certificate',
+  argon2: 'argon2',
+  argon2Sync: 'argon2Sync',
+  checkPrime: 'checkPrime',
+  checkPrimeSync: 'checkPrimeSync',
+  createCipheriv: 'createCipheriv',
+  createDecipheriv: 'createDecipheriv',
+  createDiffieHellman: 'createDiffieHellman',
+  createDiffieHellmanGroup: 'createDiffieHellmanGroup',
+  createECDH: 'createECDH',
+  createHash: 'createHash',
+  createHmac: 'createHmac',
+  createPrivateKey: 'createPrivateKey',
+  createPublicKey: 'createPublicKey',
+  createSecretKey: 'createSecretKey',
+  createSign: 'createSign',
+  createVerify: 'createVerify',
+  decapsulate: 'decapsulate',
+  diffieHellman: 'diffieHellman',
+  encapsulate: 'encapsulate',
+  generateKey: 'generateKey',
+  generateKeyPair: 'generateKeyPair',
+  generateKeyPairSync: 'generateKeyPairSync',
+  generateKeySync: 'generateKeySync',
+  generatePrime: 'generatePrime',
+  generatePrimeSync: 'generatePrimeSync',
+  getCipherInfo: 'getCipherInfo',
+  getCiphers: 'getCiphers',
+  getCurves: 'getCurves',
+  getDiffieHellman: 'createDiffieHellmanGroup',
+  getFips: 'getFips',
+  getRandomValues: 'getRandomValues',
+  hash: 'hash',
+  hkdf: 'hkdf',
+  hkdfSync: 'hkdfSync',
+  pbkdf2: 'pbkdf2',
+  pbkdf2Sync: 'pbkdf2Sync',
+  prng: 'randomBytes',
+  pseudoRandomBytes: 'randomBytes',
+  randomBytes: 'randomBytes',
+  randomFill: 'randomFill',
+  randomFillSync: 'randomFillSync',
+  randomInt: 'randomInt',
+  randomUUID: 'randomUUID',
+  rng: 'randomBytes',
+  scrypt: 'scrypt',
+  scryptSync: 'scryptSync',
+  secureHeapUsed: 'secureHeapUsed',
+  setEngine: 'setEngine',
+  setFips: 'setFips',
+  sign: 'signOneShot',
+  timingSafeEqual: 'timingSafeEqual',
+  verify: 'verifyOneShot'
 })

@@ -171,7 +171,8 @@ function caught (run: () => unknown): { name: string, code?: string, message: st
 }
 
 describe('process.execve', () => {
-  it('checks its arguments with Node\'s errors, then says the platform cannot', () => {
+  // Node on Windows refuses execve before it reads the arguments.
+  it.skipIf(process.platform === 'win32')('checks its arguments with Node\'s errors, then says the platform cannot', () => {
     const proc = shimProcess()
     Object.assign(proc, { emitWarning: () => {} })
     const node = (source: string): unknown => JSON.parse(execFileSync(process.execPath, ['--no-warnings', '-e', `try { ${source} } catch (e) { console.log(JSON.stringify({ name: e.name, code: e.code, message: e.message })) }`], { encoding: 'utf8' }))
@@ -186,7 +187,8 @@ describe('process.execve', () => {
 })
 
 describe('_forkChild', () => {
-  it('gives process a channel that carries nothing, failing each send as Node\'s does over a descriptor that is none', async () => {
+  // The error of a descriptor that is none is the host's.
+  it.skipIf(process.platform === 'win32')('gives process a channel that carries nothing, failing each send as Node\'s does over a descriptor that is none', async () => {
     const script = `
       const out = []
       process.on('error', (e) => out.push(['error', e.code, e.message]))

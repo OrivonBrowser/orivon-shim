@@ -70,7 +70,7 @@ async function heldRealms (locks: Locks): Promise<string[]> {
 }
 
 /** The number this lock manager's realms share, made by the first of them. */
-async function storedManager (): Promise<string | undefined> {
+export async function storedManager (): Promise<string | undefined> {
   const databases = (globalThis as unknown as { indexedDB?: IDBFactory }).indexedDB
   if (databases === undefined || databases === null) return undefined
   return await new Promise((resolve) => {
@@ -87,7 +87,7 @@ async function storedManager (): Promise<string | undefined> {
         const reading = store.get('id')
         reading.onsuccess = () => {
           id = reading.result as string | undefined
-          if (id === undefined) store.put(id = [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => (byte % 36).toString(36)).join(''), 'id')
+          if (id === undefined) store.put(id = [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => byte.toString(16).padStart(2, '0')).join(''), 'id')
         }
         change.oncomplete = () => { database.close(); resolve(id) }
         change.onabort = change.onerror = () => { database.close(); none() }

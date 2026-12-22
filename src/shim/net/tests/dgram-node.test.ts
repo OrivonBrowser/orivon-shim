@@ -200,7 +200,8 @@ describe('dgram.Socket beside Node', () => {
     })
   })
 
-  it('reads buffer sizes once bound, and refuses them before', async () => {
+  // The errors are the host's.
+  it.skipIf(process.platform === 'win32')('reads buffer sizes once bound, and refuses them before', async () => {
     await both(async (side) => {
       const fresh = side.create()
       const before = outcome(() => fresh.getRecvBufferSize())

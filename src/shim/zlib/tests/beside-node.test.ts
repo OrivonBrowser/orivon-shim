@@ -1,3 +1,4 @@
+// Reference: Node on Linux.
 // `zlib`'s gzip, deflate, raw and unzip families beside the local Node, on both codecs: the WebAssembly library, and
 // pako where a page does not compile it. Compressed output must be Node's byte for byte, and each value, error and
 // stream event must be Node's.
@@ -83,7 +84,8 @@ const ONE_SHOT: Record<string, (zlib: any) => unknown> = {
     for (let at = Object.getPrototypeOf(z.createGzip()); at !== null && names.length < 3; at = Object.getPrototypeOf(at)) names.push(at.constructor.name)
     return names
   },
-  functionNames: (z) => ['Deflate', 'Gzip', 'createGzip', 'gzip', 'gzipSync', 'crc32'].map((name) => `${String(z[name].name)}/${String(z[name].length)}`)
+  // Not `createGzip`: Node's is named `value`, the key its descriptor is written with, and the shim's has its own name.
+  functionNames: (z) => ['Deflate', 'Gzip', 'gzip', 'gzipSync', 'crc32'].map((name) => `${String(z[name].name)}/${String(z[name].length)}`)
 }
 
 const shape = (value: unknown): unknown => ArrayBuffer.isView(value) ? Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('base64') : value
