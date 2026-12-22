@@ -1,8 +1,10 @@
-// `ipcRenderer` in a `data:` page (`isolated-ipc.ts`): what a window that gives its page Node hands the page over the
-// frame's port, and what no page has. That the document reaches nothing of the tab's is the browser's, measured in one.
+// `ipcRenderer` and Node in a `data:` page (`isolated-ipc.ts`): what a window that gives its page Node hands the page,
+// over the frame's port and from the runtime script, and what no page has. That the document reaches nothing of the tab's is the browser's, measured in one.
 
 import { MessagePort as NodePort } from 'node:worker_threads'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+// What the runtime script registers: the Node layer of a page given Node.
+import '../../shim/bundler/isolated-node.js'
 import { HELLO } from '../isolated-channel.js'
 import { RUNTIME_GLOBAL } from '../seams.js'
 import { until, type HeldPage } from './support/held-page.js'
@@ -58,7 +60,23 @@ describe('a data: page of a window that gives its page Node', () => {
     expect(it.frames.errors).toEqual([])
   })
 
-  it('has ipcRenderer alone: every other module and member refuses by name, and so do sendSync and a value Electron does not carry', async () => {
+  it('has Node\'s globals and the modules that need no origin, as the app\'s own pages do', async () => {
+    const it = await start(`
+      process.env.SET_BY_MAIN = 'yes'
+      await new BrowserWindow({ webPreferences: ${JSON.stringify(NODE)} }).loadURL(${JSON.stringify(page('window.early = [typeof process, typeof Buffer, typeof require, process.env.SET_BY_MAIN].join(" ")'))})`)
+    expect(await run(it, 2, 'window.early')).toBe('object function function yes')
+    expect(await run(it, 2, '[typeof process, global === window, typeof setImmediate, typeof module.exports, exports === module.exports, typeof process.nextTick, typeof process.versions.node]')).toEqual(['object', true, 'function', 'object', true, 'function', 'string'])
+    expect(await run(it, 2, 'require("node:path").join("a", "b") + " " + require("util").format("%s", Buffer.from("hi").toString("hex")) + " " + typeof require("events")')).toBe('a/b 6869 function')
+    expect(await run(it, 2, 'new Promise((resolve) => process.nextTick(() => setImmediate(() => resolve("ran"))))')).toBe('ran')
+    // The page's environment is its own copy, as a renderer's is.
+    await run(it, 2, 'process.env.SET_BY_PAGE = "1"')
+    expect(it.tab.view.process?.env.SET_BY_PAGE).toBeUndefined()
+    // It reaches nothing of the app's: no orivon, and nothing that needs files or a network.
+    expect(await run(it, 2, 'typeof orivon')).toBe('undefined')
+    expect(it.frames.errors).toEqual([])
+  })
+
+  it('has of Electron ipcRenderer alone: every other module and member refuses by name, and so do sendSync and a value Electron does not carry', async () => {
     const it = await start(`await new BrowserWindow({ webPreferences: ${JSON.stringify(NODE)} }).loadURL(${JSON.stringify(page(''))})`)
     const said = async (code: string): Promise<unknown> => await run(it, 2, `(() => { try { return String(${code}) } catch (error) { return error.api ?? error.message } })()`)
     expect(await said('window.require === require && Object.keys(require("electron/renderer")).includes("ipcRenderer")')).toBe('true')
@@ -67,7 +85,26 @@ describe('a data: page of a window that gives its page Node', () => {
       await said('require("electron").webFrame.setZoomFactor(2)'), await said('require("electron").ipcRenderer.sendSync("now")'),
       await said('require("electron").ipcRenderer.send("now", () => {})'), await said('require("electron").remote')
     ]).toEqual(["require('fs')", "require('node:child_process')", 'shell.openExternal', 'webFrame.setZoomFactor', "ipcRenderer.sendSync('now')", 'An object could not be cloned.', 'undefined'])
-    expect(await said('[typeof orivon, typeof process, typeof module]')).toBe('undefined,undefined,undefined')
+    expect([await said('require("net")'), await said('require("fs/promises")'), await said('require("toString")')]).toEqual(["require('net')", "require('fs/promises')", "require('toString')"])
+  })
+
+  it('is reached by sendInputEvent: the key types in its field and the click runs its button', async () => {
+    const body = page(`
+      const field = document.body.appendChild(document.createElement('input'))
+      const button = document.body.appendChild(document.createElement('button'))
+      window.heard = []
+      field.addEventListener('keydown', (event) => heard.push('key ' + event.key + ' ' + event.ctrlKey))
+      button.addEventListener('click', () => heard.push('click'))
+      document.elementFromPoint = () => button
+      field.focus()`)
+    const it = await start(`
+      const bar = new BrowserWindow({ webPreferences: ${JSON.stringify(NODE)} })
+      await bar.loadURL(${JSON.stringify(body)})
+      bar.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'a', modifiers: ['control'] })
+      for (const type of ['mouseDown', 'mouseUp']) bar.webContents.sendInputEvent({ type, x: 1, y: 1, button: 'left' })
+      try { bar.webContents.sendInputEvent(null) } catch (error) { log('refused ' + error.message) }`)
+    await vi.waitFor(async () => { expect(await run(it, 2, 'window.heard')).toEqual(['key a true', 'click']) })
+    expect(it.log).toContain('refused Error processing argument at index 0, conversion failure from null')
   })
 
   it('moves the ports of a message, each way', async () => {
@@ -99,7 +136,7 @@ describe('what no page has', () => {
       ipcMain.on('forged', () => log('forged'))
       ipcMain.handle('forged', () => log('forged'))
       await new BrowserWindow({ webPreferences: ${JSON.stringify(preferences)} }).loadURL(${JSON.stringify(page(''))})`)
-    expect(await run(it, 2, 'typeof require')).toBe('undefined')
+    expect(await run(it, 2, '[typeof require, typeof process, typeof module]')).toEqual(['undefined', 'undefined', 'undefined'])
     expect(ports.size).toBe(1)
     for (const port of ports) {
       port.postMessage({ say: 'send', channel: 'forged', args: [] })

@@ -15,6 +15,7 @@ import { ISOLATED_ATTRIBUTE, HELLO, type AgentOptions, type AskedAnswer, type As
 import { evaluateHeld } from './held-script.js'
 import { addStyle } from './insert-css.js'
 import { runAttributes } from './isolated-handlers.js'
+import { createInputSender, type InputRealm } from './input-events.js'
 import { createIsolatedNode } from './isolated-ipc.js'
 import { placeLocation, renameLocation } from './isolated-location.js'
 import { otherOriginXhr } from './other-origins-xhr.js'
@@ -37,7 +38,7 @@ export function isolatedTag (view: View): HTMLScriptElement | undefined {
 
 export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
   const { document } = view
-  const { key, node: hasNode, address: known, inline } = JSON.parse(tag.getAttribute(ISOLATED_ATTRIBUTE) ?? '{}') as AgentOptions
+  const { key, node: seed, address: known, inline } = JSON.parse(tag.getAttribute(ISOLATED_ATTRIBUTE) ?? '{}') as AgentOptions
   tag.remove()
   const { port1: port, port2 } = new view.MessageChannel()
   view.parent.postMessage({ [HELLO]: key }, '*', [port2])
@@ -49,11 +50,15 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
   const waiting = new Map<number, { resolve: (value: unknown) => void, reject: (error: unknown) => void }>()
   const answerTo = (id: number): Promise<unknown> => new Promise((resolve, reject) => { waiting.set(id, { resolve, reject }) })
   const styles = new Map<number, () => void>()
-  const node = hasNode
-    ? createIsolatedNode(view as unknown as RealmGlobal, { tell, ask: async (make) => { const id = ++asked; tell(make(id)); return await answerTo(id) } })
-    : undefined
-  // A plain assignment, as Electron's is: the page may replace it.
-  if (node !== undefined) (view as unknown as { require: unknown }).require = node.require
+  const input = createInputSender(() => view as unknown as InputRealm)
+  const node = seed === undefined
+    ? undefined
+    : createIsolatedNode(view as unknown as RealmGlobal, { tell, ask: async (make) => { const id = ++asked; tell(make(id)); return await answerTo(id) } }, seed)
+  // Plain assignments, as Electron's are: the page may replace them.
+  if (node !== undefined) {
+    const module = { exports: {} as unknown }
+    Object.assign(view, { require: node.require, module, exports: module.exports })
+  }
 
   /** Answers what the tab asked for with what `work` makes, or fails with. */
   const reply = async (id: number, work: () => unknown): Promise<void> => {
@@ -84,6 +89,7 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
       view.print()
       tell({ say: 'printed' })
     } else if (data.say === 'focus') view.focus()
+    else if (data.say === 'input') input.send(data.event)
     else if (data.say === 'again') view.location.reload()
     else if (data.say === 'answer') {
       const held = waiting.get(data.id)
@@ -239,8 +245,8 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
     }
   }
 
-  const seed = { orivon: undefined, config: { preload: null } as BootConfig, global: view, task: (then: () => void) => { view.setTimeout(then, 0) }, report: (error: unknown) => { view.reportError(error) } }
-  const host = createPageHost(seed as unknown as Omit<RuntimeSeed, 'page'>, { runScript })
+  const pageSeed = { orivon: undefined, config: { preload: null } as BootConfig, global: view, task: (then: () => void) => { view.setTimeout(then, 0) }, report: (error: unknown) => { view.reportError(error) } }
+  const host = createPageHost(pageSeed as unknown as Omit<RuntimeSeed, 'page'>, { runScript })
   let shown = ''
   const title = (): void => {
     const { title } = document

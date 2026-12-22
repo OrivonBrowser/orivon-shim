@@ -4,7 +4,7 @@ import { LISTEN, each, of, type SupportRow } from '../support-row.ts'
 
 const CONTENTS_CODE = '`executeJavaScript` runs the code in the page with the page\'s own `eval`, once it has stopped loading, and answers the value as ' +
   'that page made it, with no copy. In a window\'s page there is one world, so the code sees what the preload and the page defined. A view\'s ' +
-  '`about:blank` or `data:` page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` ' +
+  '`about:blank` or `data:` page is a realm of its own, with no preload, so the code sees only what that page defined (a `data:` page of a window that gives its page Node has its globals too, `loadURL`). `insertCSS` ' +
   'adds a style the page\'s own `<meta>` policy does not drop (a constructed sheet; a `<style>` element for CSS with `@import`), and ' +
   '`removeInsertedCSS` removes it by the key `insertCSS` answered. A page whose own `<meta>` policy leaves `\'unsafe-eval\'` out of ' +
   '`script-src` refuses `eval`, so `executeJavaScript` rejects there with `EvalError` until the policy names it.'
@@ -51,11 +51,11 @@ export const MEMBERS: readonly SupportRow[] = [
     '`history.pushState` and a `popstate` event, and rejects for any other address. A page that is not listed is refused by name, except one of a scheme `protocol` serves, whose handler\'s document runs in the frame with the preload and its scripts (see `protocol.handle`). A view\'s first load opens its frame (see `WebContentsView`), and a later one gives it another, but for a listed page, which a load moves by its history: a page ' +
     '`orivon.json` lists, `about:blank`, or a `data:` address of HTML; `loadFile` of a view takes a listed page, and any other ' +
     'address is refused. A page of a `data:` address has an origin of its own, as in Electron: a frame that reaches neither the app nor its ' +
-    'storage, with no preload and no Node. `executeJavaScript`, `insertCSS`, the title, the load events, printing, `printToPDF`, `capturePage`, focus, `window.open`, links, ' +
+    'storage, with no preload. Where the window\'s `webPreferences` give its page Node, it has `process`, `global`, `Buffer`, the timers and `require` of `ipcRenderer` and of the modules that need no files, storage or network (`assert`, `buffer`, `events`, `os`, `path`, `punycode`, `querystring`, `stream`, `string_decoder`, `timers`, `url`, `util`); every other module refuses by name. `executeJavaScript`, `insertCSS`, the title, the load events, printing, `printToPDF`, `capturePage`, focus, `window.open`, links, ' +
     'forms, `on...` attributes and `location` work there. The code of its scripts and attributes and what main runs is given a `location` of the shim\'s in the browser\'s place, so an `eval` or a ' +
     '`new Function` of the page\'s own reads the browser\'s (`about:srcdoc`) and moves the frame alone. Such a page takes its window to an address of the web or of a scheme `protocol` serves, never to `data:`, ' +
     '`file:` or `about:`; a form\'s fields go only to a handler, and a form that posts to another site or a window of its own is refused by name. The text of a script the app\'s own scheme serves can be read by the page that names it. ' +
-    '`sendInputEvent`, `findInPage` and zoom of its text do not reach it, and a page no build gave the runtime runs no code of main\'s, nor does ' +
+    '`sendInputEvent` reaches it, though `before-input-event` and the menu\'s accelerators do not hear its keys; `findInPage` and zoom of its text do not reach it, and a page no build gave the runtime runs no code of main\'s, nor does ' +
     'one of a Web3site served from `127.0.0.1`, where Chromium refuses the runtime to a frame of no origin. Of the options only `baseURLForDataURL` is read, for a `data:` address: it is the page\'s `<base>` and the origin its requests are sent as, never ' +
     'the page\'s own origin or address.',
     'loads the pages the build lists'),

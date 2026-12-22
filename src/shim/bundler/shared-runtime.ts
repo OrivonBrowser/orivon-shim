@@ -18,12 +18,15 @@
 // `frame-globals.ts`, its first import, gives the frame Node's globals before any built-in is evaluated, and the runtime
 // it composes there answers built-ins evaluated in the frame, beside an `electron` over the app the tab runs.
 //
-// A page of the app's that is not the app's own (`isolated-page.ts`) starts with this script too, for its first import
-// alone: that starts the page's agent, and nothing after it is evaluated there.
+// A page of the app's that is not the app's own (`isolated-page.ts`) starts with this script too, for its first two imports
+// alone: that starts the page's agent, and nothing after it is evaluated there. What comes before it only registers the
+// Node layer the agent may ask for (`isolated-node.ts`).
 //
 // Unlike the plugin beside it, this file runs in the page.
 
-// First: in a page that is not the app's own, nothing below may run.
+// First: what a page that is not the app's own is given where its window gives its page Node.
+import './isolated-node.js'
+// Then: in such a page nothing below may run.
 import '../../shim-electron/isolated-start.js'
 // Then: a module below reads Node's globals as it loads.
 import './frame-globals.js'
