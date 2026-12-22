@@ -186,6 +186,8 @@ export interface LoadTarget {
   leave?: (() => void) | undefined
   /** Called as each document is let go, before any script of a held page runs. */
   starting?: (() => void) | undefined
+  /** What a held page waits for before it is let go: what it may read at once must be there. */
+  before?: (() => Promise<void> | undefined) | undefined
   /** Called just before `dom-ready` is emitted: what the parsed document says of itself comes first. */
   ready?: (() => void) | undefined
 }
@@ -293,6 +295,12 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
         try { place(given, page.held) } catch (error) { env.report(error) } finally { moving = false }
       }
       entry = first?.entry ?? ''
+      let wanted: Promise<void> | undefined
+      try { wanted = page.held ? target.before?.() : undefined } catch (error) { env.report(error) }
+      if (wanted !== undefined) {
+        await unlessGone(wanted.catch(env.report))
+        if (turn !== at) { byPage = true; continue }
+      }
       try { target.starting?.() } catch (error) { env.report(error) }
       page.release()
       await unlessGone(page.whenDomReady())

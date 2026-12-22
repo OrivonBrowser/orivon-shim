@@ -22,7 +22,7 @@ interface Rig {
 }
 
 /** A load over a held page, or over `host`. `foreign` makes it a later window's: its page host arrives when the test says. */
-function rig (given: { foreign?: boolean, host?: PageHost, accept?: (address: string) => void } = {}): Rig {
+function rig (given: { foreign?: boolean, host?: PageHost, accept?: (address: string) => void, before?: () => Promise<void> | undefined, renew?: (address: string) => void } = {}): Rig {
   const tasks = manualTasks()
   const log: string[] = []
   const reported: unknown[] = []
@@ -43,7 +43,7 @@ function rig (given: { foreign?: boolean, host?: PageHost, accept?: (address: st
     accept: given.accept ?? (() => {})
   }
   const env = { task: tasks.task, report: (error: unknown) => { reported.push(error) } }
-  const load = createPageLoad(env, { contents, seat, frame: { routingId: 7, processId: 9 }, open: () => { log.push('ipc: open') } })
+  const load = createPageLoad(env, { contents, seat, frame: { routingId: 7, processId: 9 }, open: () => { log.push('ipc: open') }, before: given.before })
   for (const { on, event } of LOAD_EVENTS) (on === 'window' ? window : contents).on(event, () => { log.push(`${on}: ${event}`) })
   return { tasks, log, reported, realm, contents, window, load, arrive }
 }
@@ -247,5 +247,22 @@ describe('a later load of a loaded window', () => {
     expect(log.filter((line) => line === 'window: ready-to-show')).toHaveLength(1)
     expect(log.at(-1)).toBe('second resolved')
     expect(realm.historyCalls).toEqual(['push /index.html#/next'])
+  })
+})
+
+describe('what a held page waits for', () => {
+  it('is there before the page is let go', async () => {
+    let done = (): void => {}
+    const wanted = new Promise<void>((resolve) => { done = resolve })
+    const { tasks, log, load } = rig({ before: () => wanted })
+    const loaded = load.load('app://bundle/index.html')
+    await tasks.drain()
+    expect(log).toEqual(['webContents: did-start-loading'])
+    done()
+    await tasks.drain()
+    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    await tasks.drain()
+    await loaded
+    expect(log.slice(1, 3)).toEqual(['page: preload', 'page: scripts'])
   })
 })

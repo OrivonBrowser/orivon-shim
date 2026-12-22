@@ -186,3 +186,15 @@ describe('what the shim\'s own requests ask of it', () => {
     expect(heard).toEqual(['x:explicit'])
   })
 })
+
+describe('the cookies an earlier run kept', () => {
+  it('are read by a script once the wait a page is held for has ended, and there is nothing to wait for after', async () => {
+    const storage = memoryStorage()
+    const first = cookiesAt(storage).cookies
+    await first.set({ url: 'https://app.example/', name: 'login', value: 'yes', expirationDate: seconds(NOW) + 3600 })
+    await first.flushStore()
+    const access = cookieAccess(cookiesAt(storage).cookies)!
+    await access.loading()
+    expect([access.read('https://app.example/'), access.loading()]).toEqual(['login=yes', undefined])
+  })
+})

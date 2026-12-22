@@ -52,7 +52,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'that names it, so that nobody believes a proxy is in use when it is not.', 'direct and system resolve; a proxy rejects'),
   ...each('session')('different', 'cookies.get cookies.set cookies.remove cookies.flushStore', 'A store of the session\'s own, never the person\'s ' +
     'browser cookies: in the default session and a `persist:` partition a cookie with an expiry is kept in the app\'s private files and is back at ' +
-    'the next start, one without lasts until the page closes, and in another partition every cookie lasts the run; `changed` fires. The app\'s own ' +
+    'the next start (a window\'s first script already reads it in `document.cookie`), one without lasts until the page closes, and in another partition every cookie lasts the run; `changed` fires. The app\'s own ' +
     'pages read and write it through `document.cookie`, `httpOnly` cookies hidden, and every request the shim sends in the session (its `fetch` and ' +
     'the page of a window in it without web security) carries it and keeps the `Set-Cookie` of the answers. In the tab\'s session the browser\'s ' +
     'own cookies of the site are read beside it and written with it, and a cookie taken out of the store is taken out of them; a request to the ' +
