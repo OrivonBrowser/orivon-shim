@@ -20,8 +20,8 @@ export interface InputEvent {
 /** The events made here. A listener that hears only the person's own input hears these too, as Electron's hears what `sendInputEvent` sends. */
 const SENT = new WeakSet<Event>()
 
-/** Whether `event` is the person's, or one `sendInputEvent` made. */
-export const isInput = (event: Event): boolean => event.isTrusted !== false || SENT.has(event)
+/** Whether `sendInputEvent` made `event`. */
+export const isSent = (event: Event): boolean => SENT.has(event)
 
 /** A page's realm, whose event classes make the events. */
 export interface InputRealm {

@@ -9499,7 +9499,7 @@
         {
           "level": "different",
           "members": ["sendInputEvent"],
-          "note": "Dispatches the events on the page and does what the browser does with them: types, deletes, moves the focus, clicks, scrolls. The events are untrusted, so what needs a person's gesture stays refused, and `:hover` does not follow.",
+          "note": "Dispatches the events on the page and does what the browser does with them: types, deletes, moves the focus, clicks, scrolls. A key is heard by `before-input-event` and runs the menu's accelerator, as in Electron. The events are untrusted, so what needs a person's gesture stays refused, and `:hover` does not follow.",
           "report": "untrusted events on the page",
           "absent": false,
           "behaviour": "different",

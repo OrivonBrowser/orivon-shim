@@ -209,6 +209,8 @@ export function createMenus (show?: MenuShow): Menus {
   }
 
   class Menu extends EventEmitter implements ElectronMenu {
+    /** Set below the class: macOS has the call, Linux reads `undefined`. */
+    declare static readonly sendActionToFirstResponder: undefined
     readonly items: ElectronMenuItem[] = []
 
     static buildFromTemplate (template: ReadonlyArray<MenuItemOptions | ElectronMenuItem>): Menu {
@@ -264,7 +266,7 @@ export function createMenus (show?: MenuShow): Menus {
   // A bundle renames a class that collides with another module's: an app reads Electron's names.
   Object.defineProperty(Menu, 'name', { value: 'Menu' })
   Object.defineProperty(MenuItem, 'name', { value: 'MenuItem' })
-  ;(Menu as unknown as { sendActionToFirstResponder: undefined }).sendActionToFirstResponder = undefined
+  Object.assign(Menu, { sendActionToFirstResponder: undefined })
 
   return { Menu, MenuItem, shownMenu: () => applicationMenu ?? null }
 }

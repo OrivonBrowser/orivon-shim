@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest'
 import FACTS from '../../../scripts/data/electron-facts.json'
-import { createInputSender, isInput } from '../input-events.js'
+import { createInputSender, isSent } from '../input-events.js'
 import { placeFrame } from '../view-frame.js'
 import { clientRequest, downloadItem, incomingMessage, utilityChild } from './support/handed-objects.js'
 import { realPage } from './support/real-page.js'
@@ -120,7 +120,7 @@ describe('the declared names of the window and platform classes', () => {
     class Key extends Event {}
     const target = { dispatchEvent: (event: Event) => { sent.push(event); return false }, tagName: 'BODY' }
     createInputSender(() => ({ document: { body: target, activeElement: target } as never, KeyboardEvent: Key as never })).send({ type: 'keyDown', keyCode: 'K', modifiers: ['control'] })
-    expect(sent.map((event) => [event.isTrusted, isInput(event)])).toEqual([[false, true]])
-    expect(isInput(new Event('keydown'))).toBe(false)
+    expect(sent.map((event) => [event.isTrusted, isSent(event)])).toEqual([[false, true]])
+    expect(isSent(new Event('keydown'))).toBe(false)
   })
 })
