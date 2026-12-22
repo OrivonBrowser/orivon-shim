@@ -17,6 +17,7 @@ import type { SpawnSyncRequest } from '../child-process/spawn-sync.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { callDeadline } from '../worker/call-deadline.js'
 import type { FromWorker, ToWorker, WorkerLike } from '../worker/protocol.js'
+import { type RealmView, realmToken } from '../worker/realm-views.js'
 import type { SyncOrivonFs } from './sync-orivon.js'
 
 /** The browser's cap on one synchronous read or write of the page. */
@@ -37,6 +38,8 @@ const APPEAR_MS = 3000
 /** How long a helper may take to say it can be asked before what waits for it goes on without one. */
 const START_MS = 15_000
 const STALL_MS = 30_000
+/** How long the helper may take to say which realms there are. */
+const REALMS_MS = 1000
 const POSTS = 3
 
 type Op = { readonly op: 'read', readonly path: string, readonly position: number, readonly length: number }
@@ -54,13 +57,19 @@ interface Agent {
   /** Where the helper may load `RUN_FILE` from. */
   readonly runModules: readonly string[]
   readonly started: Promise<void>
+  /** Who waits for what the helper says of the realms there are. */
+  heardRealms?: ((said: HelperRealms) => void) | undefined
 }
+
+/** The pages whose helper runs, and the realms of the helper's own lock manager: the children and their threads. */
+export interface HelperRealms { readonly helpers: readonly string[], readonly view?: RealmView }
 
 let agent: Agent | undefined
 /** What the last helper was made with, for the one that replaces it. */
 let factory: ((url: string) => WorkerLike) | undefined
 let given: readonly string[] | undefined
 let noted = false
+let launched = 0
 
 /** The script holding this code, read while it runs: by the time the helper is first wanted another script may be. */
 const SCRIPT = (globalThis as { document?: { currentScript?: { src?: string } | null } }).document?.currentScript?.src
@@ -107,7 +116,9 @@ function launch (urls: readonly string[], name: string, create: (url: string) =>
     let over = false
     worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
       if (current.dead || over) return
-      const said = data.type === 'ipc' ? (data.message as { ready?: boolean } | null)?.ready : undefined
+      const message = data.type === 'ipc' ? data.message as { ready?: boolean, realms?: HelperRealms } | null : undefined
+      if (message?.realms !== undefined) { current.heardRealms?.(message.realms); return }
+      const said = message?.ready
       if (said === true) {
         current.ready = true
         clearTimeout(limit)
@@ -143,7 +154,8 @@ export function startSyncAgent (create?: (url: string) => WorkerLike, runModules
   // With no location to resolve against (a test), the plain name.
   given = runModules ?? given
   const urls = (globalThis as { location?: unknown }).location === undefined ? [`/${AGENT_FILE}`] : agentUrls()
-  agent = launch(urls, token(), make, given ?? urls.map((url) => url.slice(0, url.lastIndexOf('/') + 1) + RUN_FILE))
+  // The page's own name is in it, so that another page can tell whose helper still runs.
+  agent = launch(urls, `${realmToken()}.${String(++launched)}`, make, given ?? urls.map((url) => url.slice(0, url.lastIndexOf('/') + 1) + RUN_FILE))
 }
 
 const hiding: Array<() => void> = []
@@ -190,6 +202,19 @@ export function stopSyncAgent (): void {
 export async function syncAgentReady (): Promise<void> {
   startSyncAgent()
   await agent?.started
+}
+
+/** What the helper sees of the site's other realms, or `undefined` where it cannot be asked. A page with no child host has no helper, nor had another. */
+export async function askHelperRealms (): Promise<HelperRealms | undefined> {
+  startSyncAgent()
+  await agent?.started
+  const current = usable()
+  if (current === undefined) return hasChildHost() ? undefined : { helpers: [] }
+  return await new Promise((resolve) => {
+    const limit = setTimeout(() => { resolve(undefined) }, REALMS_MS)
+    current.heardRealms = (said) => { clearTimeout(limit); resolve(said) }
+    send(current, { op: 'realms' })
+  })
 }
 
 /**

@@ -21,23 +21,21 @@
 
 import type { SqliteFile, SqliteFiles } from './files.js'
 import { lockTiming, pause } from './lock-timing.js'
+import { LAST_CALL_MS, hasEnded, holderLock, lastCallsLeft, ownRealm, webLocks } from './realm-presence.js'
 import { carriedOutBefore } from '../worker/call-deadline.js'
 
-const STATE_SIZE = 32
+const STATE_SIZE = 64
 const RESERVED = 0
 const PENDING = 1
 const SEQUENCE = 2
-const WRITER = 6
-const WRITER_SIZE = 24
-const REPLACED = 30
+const REPLACED = 6
+const WRITER = 8
+const WRITER_SIZE = STATE_SIZE - WRITER
 
 const DEAD = '.dead'
 /** How many times a call that found the folder moving under it starts again. */
 const ATTEMPTS = 50
-/** How long after a holder's Web Lock came free its last file call may still be on its way. */
-const LAST_CALL_MS = 100
 
-const holderLock = (id: string): string => `orivon-sqlite-holder:${id}`
 /** The realm a name belongs to: `<realm>.<number>`. */
 const realmOf = (name: string): string => name.split('.')[0] ?? ''
 const isMark = (entry: string): boolean => entry.startsWith('s-') || entry.startsWith('p-')
@@ -50,24 +48,7 @@ function randomHex (bytes: number): string {
   return [...crypto.getRandomValues(new Uint8Array(bytes))].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-interface Locks {
-  request (name: string, callback: (lock: unknown) => unknown): Promise<unknown>
-  request (name: string, options: { mode: 'shared', ifAvailable: boolean }, callback: (lock: unknown) => unknown): Promise<unknown>
-}
-
-const webLocks = (): Locks | undefined => (globalThis as unknown as { navigator?: { locks?: Locks } }).navigator?.locks ?? undefined
-
-let self: string | undefined
 let marks = 0
-
-/** This realm's holder name. Its Web Lock is held until the realm ends, so another realm can see that it did. */
-function holderId (): string {
-  if (self === undefined) {
-    self = randomHex(8)
-    void webLocks()?.request(holderLock(self), async () => await new Promise(() => {}))?.catch(() => {})
-  }
-  return self
-}
 
 const joined = new Set<FolderLock>()
 let exitHooked = false
@@ -163,7 +144,7 @@ export class FolderLock {
     if (this.#mine !== undefined) return this.#mine
     if (this.#lost) throw takenOver()
     hookExit()
-    const name = `${holderId()}.${String(++marks)}`
+    const name = `${ownRealm()}.${String(++marks)}`
     for (let attempt = 0; ; attempt++) {
       let mark: Mark | undefined
       try {
@@ -411,7 +392,7 @@ export class FolderLock {
     }
     this.#keepBeating()
     const { writer, sequence, replaced } = state
-    if (writer !== '' && realmOf(writer) !== self && !this.#seenAlive.has(realmOf(writer))) this.#probe(realmOf(writer))
+    if (writer !== '' && realmOf(writer) !== ownRealm() && !this.#seenAlive.has(realmOf(writer))) this.#probe(realmOf(writer))
     const clean = writer === '' ? sequence : undefined
     const found = {
       changed: clean === undefined || clean !== this.#clean,
@@ -565,13 +546,16 @@ export class FolderLock {
     const its = this.#marksOf((other) => realmOf(other) === realmOf(name))
     const isStale = ([, written]: [string, number]): boolean => Date.now() - written > lockTiming.staleMs
     const own = its.filter(([entry]) => nameOf(entry) === name)
-    if (!own.every(isStale)) {
+    // Known to have ended before this realm's program began: nobody has to wait for its mark to grow old.
+    const ended = hasEnded(realmOf(name), own.some(([entry]) => entry.startsWith('p-')))
+    if (ended) pause(lastCallsLeft())
+    else if (!own.every(isStale)) {
       this.#probe(realmOf(name))
       return false
     }
     if (!this.#clear((other) => other === name, own)) return false
     // What its realm left before goes too, or a mark of each would be read at every commit.
-    for (const [entry, written] of its) if (nameOf(entry) !== name && nameOf(entry) !== this.#mine?.name && isStale([entry, written])) this.#clearMark(entry, written)
+    for (const [entry, written] of its) if (nameOf(entry) !== name && nameOf(entry) !== this.#mine?.name && (ended || isStale([entry, written]))) this.#clearMark(entry, written)
     return true
   }
 
@@ -639,7 +623,7 @@ export class FolderLock {
    */
   #probe (realm: string): void {
     const locks = webLocks()
-    if (locks === undefined || realm === self || this.#probing.has(realm)) return
+    if (locks === undefined || realm === ownRealm() || this.#probing.has(realm)) return
     this.#probing.add(realm)
     void locks.request(holderLock(realm), { mode: 'shared', ifAvailable: true }, (lock) => {
       this.#probing.delete(realm)

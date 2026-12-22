@@ -231,7 +231,8 @@ and exclusive states among themselves ([`database-file.ts`](database-file.ts)), 
 So many threads read at once, a thread reads beside another's `BEGIN IMMEDIATE`, a commit waits for the readers to finish
 while PENDING keeps new ones out, and nothing is held after a statement ends.
 [`tests/lock-interleave.test.ts`](tests/lock-interleave.test.ts) has one realm overtaken by another before each file call
-it makes, asleep there for a minute, and killed there. [`tests/realm-stress.test.ts`](tests/realm-stress.test.ts) has a page,
+it makes, asleep there for a minute, and killed there. [`tests/restart.test.ts`](tests/restart.test.ts) has every realm dropped with a transaction open, and the
+program started again. [`tests/realm-stress.test.ts`](tests/realm-stress.test.ts) has a page,
 two threads and two child processes write and read one database, killed at random, and
 [`tests/lock-stress.test.ts`](tests/lock-stress.test.ts) four reading threads and a writing one, on this module and on Node's
 (`STRESS_MS` sets the length of both).
@@ -241,10 +242,14 @@ What differs from Node:
 - **A commit waits up to 0.1 s** for the statements being read elsewhere, and a statement as long for a commit, before
   `SQLITE_BUSY`, whatever `timeout` says: a statement is several round trips here, so without it a program with no
   `timeout` would meet `database is locked` far more often than in Node.
-- **A realm killed while it holds a lock** keeps the others out until it is cleared. That happens on a turn of another
-  realm's event loop after the dead one's Web Lock is seen to have come free, where both share a lock manager and the
-  dead one had been met before; otherwise once its mark is 20 s old. A thread waiting in `timeout` gets no turn, so it
-  waits for the 20 s. The dead realm's journal is then played back.
+- **A realm killed while it holds a lock** keeps out those that were there with it until it is cleared. That happens on a
+  turn of another realm's event loop after the dead one's Web Lock is seen to have come free, where both share a lock
+  manager and the dead one had been met before; otherwise once its mark is 20 s old. A thread waiting in `timeout` gets no
+  turn, so it waits for the 20 s. The dead realm's journal is then played back.
+- **A program started again after it was killed** does not wait: a realm that begins learns which realms are there before its
+  program runs ([`realm-presence.ts`](realm-presence.ts)), and one that began earlier and is not among them has ended. It
+  still waits for the 20 s where it can ask nobody: where there are no Web Locks, and where the dead one was a page's (or
+  a page's thread) and it is a child whose page does not use `node:sqlite`.
 - **A holder silent for more than 20 s** in the middle of a transaction (a long synchronous computation, a computer that
   slept) may have its lock taken. It writes nothing after that: its statements fail with a disk I/O error, and the
   transaction is rolled back.
@@ -396,7 +401,7 @@ A page's synchronous channel has only calls by path, so the database's files the
 - **A thread opens its file again after such a commit**, since its handle is then on the file that was replaced (section
   Locks, 6).
 - **A reload or a closed tab** lets the page's lock folder go after its posted writes are settled. A page that is
-  killed leaves the folder, and it is taken over once its beat is 20 s old.
+  killed leaves the folder: the next start takes it over at once, a realm that was there with it once its beat is 20 s old.
 - **The helper dying** in the middle of a commit is noticed after a minute, during which the page does not respond.
   The commit then fails, since its lock may be another realm's by then, and the journal is played back.
 

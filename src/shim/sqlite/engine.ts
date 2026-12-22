@@ -4,6 +4,7 @@
 
 import init from '@sqlite.org/sqlite-wasm'
 import { refuseShim } from '../errors.js'
+import { prepareRealm } from './realm-presence.js'
 import type { Sqlite3 } from './engine-types.js'
 import { recordCStack } from './stack.js'
 
@@ -41,7 +42,8 @@ export function loadSqliteEngine (options: LoadSqliteEngineOptions = {}): Promis
     // The package reads this global once while it bootstraps, then deletes it.
     holder.sqlite3ApiConfig = { disable: { vfs: DISABLED_PACKAGE_VFS } }
     const moduleArg = options.wasmBinary === undefined ? {} : { wasmBinary: options.wasmBinary }
-    const loaded = await (init as unknown as (arg: object) => Promise<Sqlite3>)(moduleArg)
+    // What another realm left locked is judged by what this one learns meanwhile.
+    const [loaded] = await Promise.all([(init as unknown as (arg: object) => Promise<Sqlite3>)(moduleArg), prepareRealm()])
     // Nothing is running in the engine yet, so its C stack is empty: the point to measure the stack's room from.
     recordCStack(loaded)
     engine = loaded
