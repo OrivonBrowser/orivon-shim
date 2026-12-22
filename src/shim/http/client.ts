@@ -210,10 +210,15 @@ export class ClientRequest extends Writable {
   }
 
   // As net.Socket: a callback runs in its caller's context.
+  override write (chunk: unknown, callback?: (error?: Error | null) => void): boolean
+  override write (chunk: unknown, encoding?: BufferEncoding, callback?: (error?: Error | null) => void): boolean
   override write (chunk: unknown, encoding?: unknown, callback?: unknown): boolean {
     return Reflect.apply(Writable.prototype.write, this, [chunk, inThisFrame(encoding), inThisFrame(callback)]) as boolean
   }
 
+  override end (callback?: () => void): this
+  override end (chunk: unknown, callback?: () => void): this
+  override end (chunk: unknown, encoding: BufferEncoding, callback?: () => void): this
   override end (chunk?: unknown, encoding?: unknown, callback?: unknown): this {
     return Reflect.apply(Writable.prototype.end, this, [inThisFrame(chunk), inThisFrame(encoding), inThisFrame(callback)]) as this
   }

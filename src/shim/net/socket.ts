@@ -365,10 +365,15 @@ export class Socket extends Duplex {
   }
 
   // A callback given to write() or end() runs in its caller's context, not in that of the write it waited behind.
+  override write (chunk: unknown, callback?: (error?: Error | null) => void): boolean
+  override write (chunk: unknown, encoding?: BufferEncoding, callback?: (error?: Error | null) => void): boolean
   override write (chunk: unknown, encoding?: unknown, callback?: unknown): boolean {
     return Reflect.apply(Duplex.prototype.write, this, [chunk, inThisFrame(encoding), inThisFrame(callback)]) as boolean
   }
 
+  override end (callback?: () => void): this
+  override end (chunk: unknown, callback?: () => void): this
+  override end (chunk: unknown, encoding: BufferEncoding, callback?: () => void): this
   override end (chunk?: unknown, encoding?: unknown, callback?: unknown): this {
     return Reflect.apply(Duplex.prototype.end, this, [inThisFrame(chunk), inThisFrame(encoding), inThisFrame(callback)]) as this
   }
