@@ -4,7 +4,8 @@
 
 import { bufferedFile, type BufferedFile } from './buffered-file.js'
 import type { SqliteFile, SqliteFiles, SqliteOpenMode } from './files.js'
-import { FolderLock } from './lock-folder.js'
+import { carriedOutBefore } from '../worker/call-deadline.js'
+import { FolderLock, takenOver } from './lock-folder.js'
 
 export const LOCK_NONE = 0
 export const LOCK_SHARED = 1
@@ -20,6 +21,8 @@ export interface DatabaseFileEvents {
   readonly changed: (path: string) => void
   /** Bytes are about to reach the file: what must be on disk first (its journal) is written out. */
   readonly beforeWrite: (path: string) => void
+  /** Other realms may use the database's log from now on: the index this one kept of it is stale. */
+  readonly sharedAgain: (database: DatabaseFile) => void
 }
 
 export class DatabaseFile {
@@ -35,6 +38,8 @@ export class DatabaseFile {
   #pending: Connection | undefined
   #exclusive: Connection | undefined
   #lost = false
+  /** This realm keeps every other out for as long as it uses a write-ahead log: the log's index is its own memory. */
+  #alone = false
   readonly #events: DatabaseFileEvents
 
   constructor (path: string, files: SqliteFiles, mode: SqliteOpenMode, events: DatabaseFileEvents) {
@@ -44,16 +49,18 @@ export class DatabaseFile {
     this.#raw = files.open(path, mode)
     this.#writable = mode !== 'read'
     this.#folder = new FolderLock(files, path)
+    if (this.#raw.make !== undefined) this.#folder.asWriter(() => { this.#raw.make?.() })
     const raw = (): SqliteFile => this.#raw
     this.file = bufferedFile({
       get most () { return raw().most },
-      read: (position, length) => { this.verify(); return this.#raw.read(position, length) },
-      write: (position, data) => { this.verify(); this.#events.beforeWrite(path); this.#raw.write(position, data) },
-      size: () => { this.verify(); return this.#raw.size() },
-      truncate: (length) => { this.verify(); this.#events.beforeWrite(path); this.#raw.truncate(length) },
-      sync: () => { this.verify(); this.#raw.sync() },
+      read: (position, length) => this.#asked(() => this.#raw.read(position, length)),
+      // The journal is waited for first, and that can be long: the lock is looked at again after it.
+      write: (position, data) => { this.verify(); this.#events.beforeWrite(path); this.held(() => { this.#raw.write(position, data) }) },
+      size: () => this.#asked(() => this.#raw.size()),
+      truncate: (length) => { this.verify(); this.#events.beforeWrite(path); this.held(() => { this.#raw.truncate(length) }) },
+      sync: () => { this.held(() => { this.#announce(); this.#raw.sync() }) },
       close: () => { this.#raw.close() },
-      commit: () => { this.verify(); this.#raw.commit?.() },
+      commit: () => { this.held(() => { this.#announce(); this.#raw.commit?.() }) },
       forget: () => { this.#raw.forget?.() }
     })
   }
@@ -72,7 +79,38 @@ export class DatabaseFile {
   /** Throws once the lock was taken from this realm: nothing this realm holds in memory may reach the file. */
   verify (): void {
     if (!this.#lost && this.#shared.size > 0 && !this.#folder.verify()) this.#lost = true
-    if (this.#lost) throw new Error('the database lock was taken over: this thread was silent for too long while holding it')
+    if (this.#lost) throw takenOver()
+  }
+
+  /** What `call` reads of the database: looked at only if the lock was still this realm's once it was answered, which can be long after it was asked. */
+  #asked<T> (call: () => T): T {
+    this.verify()
+    const found = call()
+    this.verify()
+    return found
+  }
+
+  /** Runs `call`, which changes the database, its journal or its log, under the lock: not at all once the lock was taken, and refused where it would be carried out after it could have been. */
+  held<T> (call: () => T): T {
+    this.verify()
+    return this.#shared.size === 0 ? call() : carriedOutBefore(this.#folder.deadline, call)
+  }
+
+  /** Keeps every other realm out until `shareAgain`, for a connection that holds the shared lock; false is SQLITE_BUSY. */
+  keepAlone (): boolean {
+    if (this.#alone) return true
+    const writer = this.#writer()
+    if (writer === undefined && !this.#folder.reserve(true)) return false
+    this.#alone = this.#folder.exclude()
+    if (!this.#alone && writer === undefined) this.#folder.unreserve()
+    return this.#alone
+  }
+
+  shareAgain (): void {
+    if (!this.#alone) return
+    this.#alone = false
+    this.#events.sharedAgain(this)
+    if (this.#writer() === undefined) this.#folder.unreserve()
   }
 
   /** Whether any connection, here or in another realm, holds RESERVED or more. */
@@ -93,10 +131,16 @@ export class DatabaseFile {
       connection.level = LOCK_SHARED
     }
     if (level === LOCK_SHARED) return true
+    // What this connection read is what it is about to write from.
+    this.verify()
     const writer = this.#writer()
     if (writer !== undefined && writer !== connection) return false
     // The first step above SHARED takes the writers' mutex for the realm.
-    if (writer === undefined && !this.#folder.reserve(level === LOCK_RESERVED)) return false
+    if (writer === undefined && !this.#alone) {
+      if (!this.#folder.reserve(level === LOCK_RESERVED)) return false
+      // Without RESERVED it is to play back a journal, looked for again now: the writer it was seen beside may have ended it since.
+      if (level !== LOCK_RESERVED) this.#events.changed(this.path)
+    }
     if (level === LOCK_RESERVED) {
       this.#reserved = connection
       connection.level = LOCK_RESERVED
@@ -104,7 +148,7 @@ export class DatabaseFile {
     }
     this.#pending = connection
     connection.level = LOCK_PENDING
-    const alone = this.#folder.exclude()
+    const alone = this.#alone || this.#folder.exclude()
     if (!alone || this.#shared.size > 1) return false
     this.#exclusive = connection
     connection.level = LOCK_EXCLUSIVE
@@ -118,8 +162,15 @@ export class DatabaseFile {
     if (this.#pending === connection) this.#pending = undefined
     if (this.#exclusive === connection) this.#exclusive = undefined
     connection.level = level
-    if (wrote) this.#folder.unreserve()
-    if (level === LOCK_NONE && this.#shared.delete(connection) && this.#shared.size === 0) this.#folder.unshare()
+    if (level === LOCK_NONE) this.#shared.delete(connection)
+    try {
+      if (wrote && !this.#alone) this.#folder.unreserve()
+    } finally {
+      if (this.#shared.size === 0) {
+        this.shareAgain()
+        this.#folder.unshare()
+      }
+    }
   }
 
   /** The realm's shared lock, taken for its first connection. */
@@ -152,7 +203,12 @@ export class DatabaseFile {
     this.#raw = raw
   }
 
-  /** Tells the other realms this file has been replaced, under this realm's EXCLUSIVE lock. */
+  /** A page that holds the database whole commits by renaming a new file over it: a thread's open handle is then on the old one. */
+  #announce (): void {
+    if (this.#raw.replacing?.() === true) this.#folder.replaced()
+  }
+
+  /** Tells the other realms this file is about to be replaced, under this realm's EXCLUSIVE lock. */
   replaced (): void {
     this.#folder.replaced()
   }

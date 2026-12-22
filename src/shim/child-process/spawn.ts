@@ -30,6 +30,7 @@ import { shellStart, startShell, utilityStart } from './shell.js'
 import { scriptRun } from './shebang.js'
 import type { ProgramStarter } from '../shell/run.js'
 import { createRemoteWorker, hasChildHost } from './host-client.js'
+import { realmsForStart } from '../worker/realm-views.js'
 import { runSpawnSync, type SpawnSyncRequest } from './spawn-sync.js'
 import { queueFromEventLoop } from '../uncaught.js'
 
@@ -156,7 +157,7 @@ export async function launchChild (
   if (child.stopped) return
   if (viaHost && hasChildHost()) {
     child.input.useMessages()
-    child.attach(createRemoteWorker(hostStart), { dispose: async () => {} })
+    child.attach(createRemoteWorker(hostStart.type === 'fork' ? { ...hostStart, ...realmsForStart() } : hostStart), { dispose: async () => {} })
     return
   }
 
@@ -202,7 +203,7 @@ export async function launchChild (
   const threads = (base as { type?: string }).type === 'fork' ? childThreads() : undefined
   try {
     worker.postMessage(
-      { ...base, orivon: channel.port2, ...(mail === undefined ? {} : { orivonMail: mail }), ...(threads === undefined ? {} : { threadMaker: threads.port }) } as ToWorker,
+      { ...base, ...realmsForStart(), orivon: channel.port2, ...(mail === undefined ? {} : { orivonMail: mail }), ...(threads === undefined ? {} : { threadMaker: threads.port }) } as ToWorker,
       [channel.port2, ...(threads === undefined ? [] : [threads.port]), ...extraTransfer]
     )
   } catch (error) {

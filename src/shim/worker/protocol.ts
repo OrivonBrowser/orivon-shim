@@ -5,6 +5,7 @@
 
 import type { PageMail } from './page-wait.js'
 import type { PortMail } from './node-port.js'
+import type { RealmsKnown } from './realm-views.js'
 import type { ThreadIdBlock } from './thread-hub.js'
 
 /** What a Worker is handed to run: a compiled preview1 module, or where a component's jco output is. */
@@ -51,6 +52,8 @@ export interface ForkStart {
   /** The shared-memory pipe descriptor 0 reads (stdin-pipe.ts), in a cross-origin isolated app; without one, input comes as messages. */
   readonly stdinPipe?: SharedArrayBuffer
   readonly orivon: MessagePort
+  /** What is known of the site's other realms (realm-views.ts). */
+  readonly realms?: RealmsKnown
   /** The child's maker port (child-threads.ts). */
   readonly threadMaker?: MessagePort
 }
@@ -90,6 +93,8 @@ export interface ThreadStart {
   readonly evalSource?: string
   /** The thread's end of its control channel to the process's thread hub (`./thread-hub.ts`). */
   readonly control?: MessagePort
+  /** What is known of the site's other realms (realm-views.ts). */
+  readonly realms?: RealmsKnown
   /** The root makes the threads this thread starts, so one it blocks on after starting does run (hosted-workers.ts). */
   readonly hostsThreads?: boolean
   /** The thread's own maker port, set by the realm that makes its Web Worker (hosted-workers.ts). */

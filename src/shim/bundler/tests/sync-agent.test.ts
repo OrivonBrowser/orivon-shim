@@ -39,6 +39,29 @@ describe('a program that names no call that needs the helper', () => {
   }, 60_000)
 })
 
+describe('a program that names a call that only asks what is there', () => {
+  it.each([
+    ['named', "import { statSync } from 'fs'\nglobalThis.out = typeof statSync\n"],
+    ['a member of the default export', "import fs from 'fs'\nglobalThis.out = typeof fs.readdirSync\n"],
+    ['a package handed the whole of fs', "import fs from 'fs'\nimport look from 'looker'\nglobalThis.out = look(fs)\n"]
+  ])('is marked in an ES module, with no wait, no helper and no warning (%s)', async (_how, source) => {
+    const built = await build({ 'app.js': source, 'node_modules/looker/index.js': 'module.exports = (io) => typeof io.existsSync\n' }, 'esm')
+    expect(built.text).toContain('Symbol.for("orivon.shim.sync-looks")] = true')
+    expect(built.text).not.toContain('begin("')
+    expect(built.text).not.toMatch(HOLD)
+    expect(built.emitted).toBe(false)
+    expect(built.warnings).toEqual([])
+  }, 60_000)
+
+  it('runs a classic script at once, marked', async () => {
+    const { text } = await build({ 'app.js': "require('fs').lstatSync\nglobalThis.out = globalThis[Symbol.for('orivon.shim.sync-looks')]\n" }, 'iife')
+    const context = createContext({ TextDecoder, TextEncoder, Blob, File, URL, console, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, performance, crypto: globalThis.crypto, MessageChannel, AbortController, AbortSignal, EventTarget, Event, document: new EventTarget(), orivon: {}, process })
+    runInContext('globalThis.window = globalThis; globalThis.self = globalThis; window.addEventListener = () => {}; window.removeEventListener = () => {}', context)
+    runInContext(text, context)
+    expect((context as { out?: unknown }).out).toBe(true)
+  }, 60_000)
+})
+
 describe('a program that names one', () => {
   it.each([
     ['always', "import { execSync } from 'child_process'\nglobalThis.out = typeof execSync\n"],
@@ -67,7 +90,7 @@ describe('a program that names one', () => {
 
   const run = async (source: string): Promise<{ now: unknown, later: unknown }> => {
     const { text } = await build({ 'app.js': source }, 'iife')
-    const context = createContext({ Blob, TextDecoder, TextEncoder, URL, console, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, performance, crypto: globalThis.crypto, MessageChannel, AbortController, AbortSignal, EventTarget, Event, document: new EventTarget(), orivon: {}, process })
+    const context = createContext({ TextDecoder, TextEncoder, Blob, File, URL, console, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, performance, crypto: globalThis.crypto, MessageChannel, AbortController, AbortSignal, EventTarget, Event, document: new EventTarget(), orivon: {}, process })
     runInContext('globalThis.window = globalThis; globalThis.self = globalThis; window.addEventListener = () => {}; window.removeEventListener = () => {}', context)
     runInContext(text, context)
     const now = (context as { out?: unknown }).out

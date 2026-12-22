@@ -61,10 +61,8 @@ describe('the exports the package has nothing for', () => {
     expect(missingExports([], ['app', 'net'])).toEqual(['app', 'net'])
   })
 
-  it('for the rows of the package, are stand-ins and none of the specifiers that answer the module', () => {
-    const missing = missingExports(SUPPORT_ROWS)
-    expect(missing).toEqual(expect.arrayContaining(['systemPreferences', 'contentTracing', 'BrowserView', 'Notification']))
-    expect(missing.filter((name) => ['app', 'BrowserWindow', 'session', 'Menu', 'Tray', 'net', 'nativeImage', 'WebContentsView', 'View', 'BaseWindow'].includes(name) || name.includes('/'))).toEqual([])
+  it('are none for the rows of the package: every export of Electron has a row', () => {
+    expect(missingExports(SUPPORT_ROWS)).toEqual([])
   })
 })
 

@@ -28,12 +28,14 @@ import { PROCESS_EXPORTS_GLOBAL, listedProcesses, unlistedProcess, type UtilityS
 import { registerBuiltin } from '../polyfills/cjs-builtins.js'
 import { createRequire } from '../polyfills/module.js'
 import type { ParentChannel } from '../worker/parent.js'
+import type { RealmsKnown } from '../worker/realm-views.js'
 import { type ForkScope, routeConsole, setupChildProcess } from '../worker/runtime-fork.js'
 import { takeSiteAddress } from './utility-address.js'
 
 /** What the page posts to start a process: the launch's own start, and the two ports of the Worker. */
 export interface UtilityProcessStart extends UtilityStart {
   readonly type: 'utility'
+  readonly realms?: RealmsKnown
   readonly cwd: string
   /** The process's end of the channel its parent posts on. */
   readonly port: MessagePort
@@ -138,7 +140,7 @@ export async function runUtility (start: UtilityProcessStart, parent: ParentChan
   takeSiteAddress(scope, start.runtime)
   const own = (scope.process as { env?: Record<string, string | undefined> } | undefined)?.env ?? {}
   const env = Object.fromEntries(Object.entries({ ...own, ...start.env }).filter((entry): entry is [string, string] => entry[1] !== undefined))
-  const { proc, liveness, crash } = setupChildProcess(scope, parent, { type: 'fork', argv: start.argv, execArgv: start.execArgv, env, cwd: start.cwd, orivon: start.orivon })
+  const { proc, liveness, crash } = setupChildProcess(scope, parent, { type: 'fork', argv: start.argv, execArgv: start.execArgv, env, cwd: start.cwd, orivon: start.orivon, ...(start.realms === undefined ? {} : { realms: start.realms }) })
   routeConsole(scope.console as Record<string, unknown> | undefined, proc)
   liveness.ref()
 

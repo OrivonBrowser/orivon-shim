@@ -14,8 +14,8 @@
 
 import { direntNamed, direntOf, lazyDirent, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
 import { checkTimes, dropTimesUnder, keepTimes, moveTimes } from './times.js'
-import { creationMode, keepNewMode } from './modes.js'
-import { flushRecordsSync, setRecord } from './records.js'
+import { creationMode, keepNewMode, permits } from './modes.js'
+import { flushRecordsSync, loadRecordsSync, setRecord } from './records.js'
 import { touches, touchSync } from './touch.js'
 import { dataKeyOf } from './store-keys.js'
 import { followRemoval, followRename } from './open-paths.js'
@@ -45,7 +45,7 @@ import type { FsCall } from './errors.js'
 import { toNodeError } from '../node-errors.js'
 import { encode, encodingOf } from '../encoding.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
-import { assertLinkEncoding, assertNoFolderOverFile, cutAtSeparator, linkTargetResult, pathIsDirectoryError, warnRecursiveRmdir } from './core.js'
+import { permissionsAsked, assertLinkEncoding, assertNoFolderOverFile, cutAtSeparator, linkTargetResult, pathIsDirectoryError, warnRecursiveRmdir } from './core.js'
 import type { Found, MkdirOptions, ReaddirOptions, ReadFileOptions, WriteFileOptions } from './core.js'
 import { getOptions, invalidType, removalOptions, warnedOnce } from './arguments.js'
 import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
@@ -460,7 +460,14 @@ export function doAccessSync (path: PathLike, syscall = 'access', api = 'fs.acce
   }
   const confined = confineSync(path, syscall, api)
   if (isRootPath(confined)) return
-  throughNewLinksSync(path, syscall, api, confined, (at) => { if (!isRootPath(at)) guardedSync(() => syncFs(api).stat(at), { syscall, path }) })
+  const wanted = permissionsAsked(mode)
+  if (wanted === 0) {
+    throughNewLinksSync(path, syscall, api, confined, (at) => { if (!isRootPath(at)) guardedSync(() => syncFs(api).stat(at), { syscall, path }) })
+    return
+  }
+  const { stat, identity } = findStatSync(path, syscall, api, true)
+  loadRecordsSync()
+  if (!permits(wanted, identity, stat.isDirectory)) throw fsError('EACCES', 'permission denied', syscall, pathText(path))
 }
 
 /** doReadlink's synchronous twin (core.ts's own doc comment has the detail). */

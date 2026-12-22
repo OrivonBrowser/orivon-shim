@@ -43,10 +43,35 @@ async function removeStale (own) {
   }
 }
 
+/** Holds the Web Lock `name` until this child ends, once it is granted. */
+async function hold (name) {
+  const locks = globalThis.navigator?.locks
+  if (locks === undefined) return
+  await new Promise((resolve) => { locks.request(name, () => { resolve(); return new Promise(() => {}) }).catch(resolve) })
+}
+
+const REALM = 'orivon-sqlite-holder:'
+
+/**
+ * The pages whose helper runs, and the realms of this child's lock manager, read as every realm that opens a database
+ * reads them (sqlite/realm-presence.ts): under one lock, with a number above every living one's.
+ */
+async function realms (name) {
+  const locks = globalThis.navigator?.locks
+  if (locks?.query === undefined) return {}
+  const held = async (prefix) => (await locks.query()).held.flatMap((lock) => lock.name.startsWith(prefix) ? [lock.name.slice(prefix.length)] : [])
+  return await locks.request('orivon-sqlite-birth', async () => {
+    const born = Math.max(Date.now(), ...(await held(REALM)).map((realm) => parseInt(realm, 36) + 1).filter(Number.isFinite))
+    const by = `${born.toString(36)}-${name.replace('.', '')}-h`
+    await hold(REALM + by)
+    return { helpers: (await held(LOCK)).map((each) => each.split('.')[0]), view: { manager: 'h', by, born, held: await held(REALM) } }
+  })
+}
+
 async function hello (name) {
   folder = `${ROOT}/${name}`
   // Held until this child ends, so a later agent knows which folders have none.
-  void globalThis.navigator?.locks?.request(LOCK + name, () => new Promise(() => {}))
+  await hold(LOCK + name)
   await admitted(() => fs().mkdir(folder, { recursive: true }))
   reply = await admitted(() => fs().open(`${folder}/reply`, 'w+'))
   await removeStale(name).catch(() => {})
@@ -156,6 +181,10 @@ async function onFile (request) {
     throw held
   }
   const { handle } = file
+  // A change made under a lock that may be another's by now (sqlite/lock-folder.ts).
+  if (request.before !== undefined && Date.now() > request.before && (request.op === 'pwrite' || request.op === 'ftruncate')) {
+    throw Object.assign(new Error('the call was carried out too late: what it was made under may have ended'), { code: 'timeout', platformCode: 'ETIMEDOUT' })
+  }
   if (request.op === 'pread') return await readAll(handle, request.position, request.length)
   if (request.op === 'pwrite') await writeAll(handle, request.position, request.data)
   else if (request.op === 'ftruncate') await admitted(() => handle.truncate(request.length))
@@ -220,6 +249,7 @@ async function answer (seq, failed, body) {
 }
 
 let queue = Promise.resolve()
+let realmsSaid
 
 process.on('message', (request) => {
   arrived += 1
@@ -239,6 +269,11 @@ process.on('message', (request) => {
         return
       }
       process.send({ ready: true })
+      return
+    }
+    if (request.op === 'realms') {
+      realmsSaid ??= realms(folder.slice(ROOT.length + 1))
+      process.send({ realms: await realmsSaid.catch(() => ({})) })
       return
     }
     if (request.seq === undefined) {

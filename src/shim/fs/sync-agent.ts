@@ -15,8 +15,11 @@ import { createRemoteWorker, hasChildHost } from '../child-process/host-client.j
 import { getOrivon } from '../orivon-global.js'
 import type { SpawnSyncRequest } from '../child-process/spawn-sync.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
+import { callDeadline } from '../worker/call-deadline.js'
 import type { FromWorker, ToWorker, WorkerLike } from '../worker/protocol.js'
+import { type RealmView, realmToken } from '../worker/realm-views.js'
 import type { SyncOrivonFs } from './sync-orivon.js'
+import { holdWritten } from './held-writes.js'
 
 /** The browser's cap on one synchronous read or write of the page. */
 export const PAGE_CAP = 2 * 1024 * 1024
@@ -36,6 +39,8 @@ const APPEAR_MS = 3000
 /** How long a helper may take to say it can be asked before what waits for it goes on without one. */
 const START_MS = 15_000
 const STALL_MS = 30_000
+/** How long the helper may take to say which realms there are. */
+const REALMS_MS = 1000
 const POSTS = 3
 
 type Op = { readonly op: 'read', readonly path: string, readonly position: number, readonly length: number }
@@ -53,13 +58,19 @@ interface Agent {
   /** Where the helper may load `RUN_FILE` from. */
   readonly runModules: readonly string[]
   readonly started: Promise<void>
+  /** Who waits for what the helper says of the realms there are. */
+  heardRealms?: ((said: HelperRealms) => void) | undefined
 }
+
+/** The pages whose helper runs, and the realms of the helper's own lock manager: the children and their threads. */
+export interface HelperRealms { readonly helpers: readonly string[], readonly view?: RealmView }
 
 let agent: Agent | undefined
 /** What the last helper was made with, for the one that replaces it. */
 let factory: ((url: string) => WorkerLike) | undefined
 let given: readonly string[] | undefined
 let noted = false
+let launched = 0
 
 /** The script holding this code, read while it runs: by the time the helper is first wanted another script may be. */
 const SCRIPT = (globalThis as { document?: { currentScript?: { src?: string } | null } }).document?.currentScript?.src
@@ -106,7 +117,9 @@ function launch (urls: readonly string[], name: string, create: (url: string) =>
     let over = false
     worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
       if (current.dead || over) return
-      const said = data.type === 'ipc' ? (data.message as { ready?: boolean } | null)?.ready : undefined
+      const message = data.type === 'ipc' ? data.message as { ready?: boolean, realms?: HelperRealms } | null : undefined
+      if (message?.realms !== undefined) { current.heardRealms?.(message.realms); return }
+      const said = message?.ready
       if (said === true) {
         current.ready = true
         clearTimeout(limit)
@@ -142,7 +155,8 @@ export function startSyncAgent (create?: (url: string) => WorkerLike, runModules
   // With no location to resolve against (a test), the plain name.
   given = runModules ?? given
   const urls = (globalThis as { location?: unknown }).location === undefined ? [`/${AGENT_FILE}`] : agentUrls()
-  agent = launch(urls, token(), make, given ?? urls.map((url) => url.slice(0, url.lastIndexOf('/') + 1) + RUN_FILE))
+  // The page's own name is in it, so that another page can tell whose helper still runs.
+  agent = launch(urls, `${realmToken()}.${String(++launched)}`, make, given ?? urls.map((url) => url.slice(0, url.lastIndexOf('/') + 1) + RUN_FILE))
 }
 
 const hiding: Array<() => void> = []
@@ -165,13 +179,19 @@ export function readyAgent (): object | undefined { return usable() }
 export function askAgent (twin: SyncOrivonFs, request: object, bytes: number): Uint8Array {
   const current = usable()
   if (current === undefined) throw orivonError('internal', 'the synchronous helper is not running', 'EIO')
-  return ask(twin, current, request as Op, bytes)
+  return ask(twin, current, timed(request) as Op, bytes)
+}
+
+/** `message` with the time after which the helper refuses it, where its caller set one. */
+function timed (message: object): object {
+  const before = callDeadline()
+  return before === undefined ? message : { ...message, before }
 }
 
 /** A message the page does not wait for. */
 export function postAgent (message: object): void {
   const current = usable()
-  if (current !== undefined) send(current, message)
+  if (current !== undefined) send(current, timed(message))
 }
 
 export function stopSyncAgent (): void {
@@ -185,12 +205,25 @@ export async function syncAgentReady (): Promise<void> {
   await agent?.started
 }
 
+/** What the helper sees of the site's other realms, or `undefined` where it cannot be asked. A page with no child host has no helper, nor had another. */
+export async function askHelperRealms (): Promise<HelperRealms | undefined> {
+  startSyncAgent()
+  await agent?.started
+  const current = usable()
+  if (current === undefined) return hasChildHost() ? undefined : { helpers: [] }
+  return await new Promise((resolve) => {
+    const limit = setTimeout(() => { resolve(undefined) }, REALMS_MS)
+    current.heardRealms = (said) => { clearTimeout(limit); resolve(said) }
+    send(current, { op: 'realms' })
+  })
+}
+
 /**
  * Records that the site holds a file over the page's cap, so that the next load is held until the helper is up. A
  * program whose own code names a call that reads such a file also gets the helper now.
  */
 export function noteLarge (): void {
-  if ((globalThis as Record<symbol, unknown>)[Symbol.for('orivon.shim.sync-names')] === true) startSyncAgent()
+  if (namesSync()) startSyncAgent()
   if (noted) return
   noted = true
   void (async () => {
@@ -198,6 +231,38 @@ export function noteLarge (): void {
     await fs.mkdir(FOLDER, { recursive: true })
     await fs.writeFile(`${FOLDER}/large`, new Uint8Array(0))
   })().catch(() => { noted = false })
+}
+
+/** Whether the program's own code names a synchronous call that needs the helper, as the hold before its entry noted. */
+function namesSync (): boolean { return (globalThis as Record<symbol, unknown>)[Symbol.for('orivon.shim.sync-names')] === true }
+
+/** A helper that has been started and cannot be asked yet. */
+export function helperStarting (): boolean { return agent !== undefined && !agent.ready && !agent.dead }
+
+/** Whether an asynchronous call should learn a file's size: a large one would have it wait for a helper. */
+export function helperMayBeWaitedFor (): boolean {
+  if (!namesSync()) return false
+  if (agent !== undefined) return helperStarting()
+  return factory !== undefined || (typeof (globalThis as { document?: unknown }).document !== 'undefined' && hasChildHost())
+}
+
+/**
+ * An asynchronous call met a file over the cap. The helper is started where the program names a call that needs it, and
+ * the answer is what that call waits for before it answers, so that the next synchronous one finds it up: `undefined`
+ * where there is nothing to wait for. It settles by `START_MS` whether or not a helper came.
+ */
+export function largeSeen (): Promise<void> | undefined {
+  noteLarge()
+  return helperStarting() ? agent!.started : undefined
+}
+
+/**
+ * The first synchronous call of a program that names a large-file one starts the helper behind it, so that what another
+ * program or an earlier version put in the site's folder can be read once the page has returned to its event loop.
+ */
+export function startBehind (): void {
+  if (agent !== undefined || !namesSync()) return
+  try { startSyncAgent() } catch (error) { console.error('orivon shim sync helper:', error) }
 }
 
 // What the hold before an entry calls (sync-hold.ts), which imports nothing of the shim: in a built Electron app the
@@ -306,6 +371,13 @@ function postedWrite (twin: SyncOrivonFs, path: string, data: Uint8Array): void 
   twin.rename(part, path)
 }
 
+/** Holds what a posted write put on the disk (held-writes.ts). A refused `stat` only means it is not held. */
+function holdPosted (twin: SyncOrivonFs, path: string, data: Uint8Array): void {
+  let stat
+  try { stat = twin.stat(path) } catch { return }
+  holdWritten(path, data, stat, agent?.started)
+}
+
 function isFolder (twin: SyncOrivonFs, path: string): boolean {
   try {
     return twin.stat(path).isDirectory
@@ -324,8 +396,10 @@ export function writeLarge (twin: SyncOrivonFs, path: string, data: Uint8Array):
   noteLarge()
   startSyncAgent()
   const current = usable()
-  if (current === undefined) postedWrite(twin, path, data)
-  else ask(twin, current, { op: 'write', path, data }, data.length)
+  if (current === undefined) {
+    postedWrite(twin, path, data)
+    holdPosted(twin, path, data)
+  } else ask(twin, current, { op: 'write', path, data }, data.length)
 }
 
 /** Removes a tree the browser will not measure in one call; false where there is no helper to ask. */

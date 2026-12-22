@@ -17,7 +17,7 @@
 // FileHandle#createReadStream/createWriteStream make the stream classes of streams.ts over the handle itself, which they
 // keep open until they end (hold/release below), as Node's do.
 
-import { noteLarge, PAGE_CAP } from './sync-agent.js'
+import { helperMayBeWaitedFor, largeSeen, PAGE_CAP } from './sync-agent.js'
 import { Buffer } from 'buffer'
 import { EventEmitter } from 'events'
 import type { FileHandle, FileStat } from '../../contracts/handles.js'
@@ -357,13 +357,15 @@ export class NodeFileHandle extends EventEmitter {
       if (this.isRoot) rootWriteError()
       const { bytes } = request
       const data = request.offset === 0 && request.length === bytes.length ? bytes : bytes.subarray(request.offset, request.offset + request.length)
+      let large = false
       const bytesWritten = await guarded(async () => await this.cursor.run(request.position, async (at) => {
         const written = seeksEnd(this.file)
           ? await appendingAlone(keyOf(this.file.path), async () => await this.handle.write({ position: (await this.handle.stat()).size, data }))
           : await this.handle.write({ position: at, data })
-        if (at + written > PAGE_CAP) noteLarge()
+        large = at + written > PAGE_CAP
         return readsAfterAppend(this.file) ? { bytes: written, end: (await this.handle.stat()).size } : written
       }, data.length), { syscall: 'write' })
+      if (large) await largeSeen()
       if (this.synchronous) await this.sync()
       if (!this.file.device && this.file.detached !== true) announce(this.file.path, 'change')
       return { __proto__: null, bytesWritten, buffer: request.given }
@@ -453,7 +455,9 @@ export class NodeFileHandle extends EventEmitter {
     return await this.call('fstat', async () => {
       const bigint = wantsBigInt(options)
       await loadRecord(keyOf(this.identity))
-      return statsFor(await guarded(async () => statsOfFile(this.file, await this.handle.stat()), { syscall: 'fstat' }), bigint)
+      const stats = await guarded(async () => statsOfFile(this.file, await this.handle.stat()), { syscall: 'fstat' })
+      if (stats.isFile() && stats.size > PAGE_CAP) await largeSeen()
+      return statsFor(stats, bigint)
     })
   }
 
@@ -667,7 +671,13 @@ export async function openHandle (path: PathLike, flags: string | number | null 
   pathText(path)
   const request = openRequest(flags)
   const parsed = parseFileMode(mode, 'mode', 0o666)
-  return await NodeFileHandle.open(path, request.flags, request, parsed)
+  const handle = await NodeFileHandle.open(path, request.flags, request, parsed)
+  // A file opened to be read, already over the cap: the synchronous calls on it need the helper. One emptied or made has no size yet.
+  if (helperMayBeWaitedFor() && !/[wx]/.test(request.flags)) {
+    const stats = await handle.stat().catch(() => undefined)
+    if (stats?.isFile() === true && stats.size > PAGE_CAP) await largeSeen()
+  }
+  return handle
 }
 
 // ---- callback fs.open/fs.read/fs.write/fs.close/fs.fstat/... ----------

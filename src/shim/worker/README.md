@@ -8,7 +8,8 @@ thread hub that numbers and registers the threads of one process (`thread-hub.ts
 page-side server and Worker-side client that carry the Worker's `orivon.*` calls to the page
 (`orivon-server.ts`, `orivon-client.ts`), the shared-memory channel for its synchronous calls
 (`sync-channel.ts`), `node-port.ts` (a web `MessagePort` in Node's shape: `worker_threads`'
-`parentPort`, `MessageChannel` and `MessagePort`), and `launch.ts`, which starts a Worker.
+`parentPort`, `MessageChannel` and `MessagePort`), `held-program.ts` (a classic script that runs only
+once the SQLite engine has loaded), and `launch.ts`, which starts a Worker.
 [`../child-process/`](../child-process/) is the one user today: `child.ts`'s `ChildProcess` and
 `spawn.ts`'s launch routing back `fork` and `thread.ts`'s `Worker` alike. A Worker reaches exactly
 what its page could, since it is the app's own code
@@ -37,8 +38,10 @@ whose loop nothing holds, and is held until that is up: any number of threads ma
 run while the page waits. The page holds each as a `LinkedWorker` (`linked-worker.ts`), which relays to the Web Worker.
 A thread's `orivon.*` calls are served by that same stopped loop, so the thread also files each request in shared memory
 that the spin reads, and `orivon.fs` is answered there from the page's synchronous twin (a file it opens is held by the
-page's blocking side). What has no synchronous form waits for the page: the network, a `FileHandle`'s streams, a file
-opened before the wait, a thread started by a thread. A wait with no time limit throws where no thread could end it.
+page's blocking side; one opened before the wait is opened again by its name for each call, where who opened it says that
+the name stays its own, as a database's does: `by-name.ts`). What has no synchronous form waits for the page: the network, a
+`FileHandle`'s streams, any other file opened before the wait, a call that changes a file and was already on its way, a
+thread started by a thread. A wait with no time limit throws where no thread could end it.
 A `notify` that changes no value is not seen.
 
 **What it depends on.** [`../../contracts/`](../../contracts/) (types), [`../wasi/`](../wasi/),

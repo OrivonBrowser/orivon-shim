@@ -100,13 +100,16 @@ describe('the words and the module kind', () => {
     expect(built.out).toEqual(['function', 'function'])
   }, 60_000)
 
-  it('leaves a bundle that names none of the words as esbuild alone writes it', async () => {
+  it('adds nothing but the program\'s own name to a bundle that names none of the words', async () => {
     const root = join(dir, 'none')
     mkdirSync(root)
     writeFileSync(join(root, 'main.js'), "globalThis.out = [typeof process.binding_, 'getBuiltinModules', 'process.bindings']\n")
     const options: BuildOptions = { entryPoints: [join(root, 'main.js')], absWorkingDir: root, bundle: true, platform: 'node', write: false, logLevel: 'silent' }
     const alone = (await esbuild.build(options)).outputFiles![0]!.text
-    expect((await esbuild.build({ ...options, plugins: [orivonShimPlugin()] })).outputFiles![0]!.text).toBe(alone)
+    const built = await esbuild.build({ ...options, metafile: true, plugins: [orivonShimPlugin()] })
+    // Every program's entry states its name first (program-identity.ts): `process.argv[1]` is read without naming anything.
+    expect(Object.keys(built.metafile!.inputs).filter((input) => !input.startsWith('orivon-shim-entry:'))).toEqual(['main.js'])
+    expect(built.outputFiles![0]!.text.endsWith(alone)).toBe(true)
   })
 
   it('under shared modules adds only the recorder of listeners, which runs as the app does', async () => {
