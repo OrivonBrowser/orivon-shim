@@ -142,7 +142,7 @@ describe('a pointer pressed in an isolated page', () => {
     window.focus()
     let [isActive, over] = [true, false]
     Object.defineProperty(tab.view.navigator, 'userActivation', { configurable: true, get: () => ({ isActive }) })
-    frame.matches = (selector) => selector === ':hover' && over
+    Object.defineProperty(frame, 'matches', { value: (selector: string) => selector === ':hover' && over })
     await say({ say: 'pressed' })
     ;[isActive, over] = [false, true]
     await new Promise((resolve) => { setTimeout(resolve, 600) })
