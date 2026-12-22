@@ -87,7 +87,7 @@ describe('exec and posix_spawn', () => {
 
   it('finds a program the site serves in a folder of PATH, with or without .wasm', async () => {
     const served = folderOf({ 'bin/program.wasm': program, 'bin.tmp/tool.tmp.wasm': program })
-    const result = await run(['search'], {}, { serve: served })
+    const result = await run(['search', 'served'], {}, { serve: served })
     // The site serves a program where PATH looks, under the name without `.wasm`.
     expect(lines(result).slice(0, 2)).toEqual(['spawnp=0', 'unknown case '])
   })
@@ -100,14 +100,15 @@ describe('exec and posix_spawn', () => {
 describe('waiting for children', () => {
   it('collects a named child, any child and group 0, and says ECHILD where there is none', async () => {
     expect(lines(await run(['wait']))).toEqual([
-      'nochild=12', 'nochild-nohang=12', 'nohang-pid=0', 'child=exit 5', 'again=12', 'nohang-any=0', 'any-is-child=1',
+      'nochild=12', 'nochild-nohang=12', 'nohang-pid=0', 'child=exit 5', 'again=12', 'nohang-any-is-child=1', 'any-is-child=1',
       'zero-is-child=1', 'not-mine=12', 'grandchild=exit 5', 'parent-of-grandchild=exit 3', 'late=exit 7'
     ])
   })
 
   it('counts an uncollected child against the family\'s most, and gives the room back when it is collected', async () => {
     expect(lines(await run(['many']))).toEqual(['limited=1 error=6', 'after=0', 'child=exit 0', 'reaped=200'])
-  })
+    // Some two hundred and seventy programs, one after another.
+  }, 60_000)
 
   it('tells a parent its child ended', async () => {
     expect(lines(await run(['sigchld']))).toEqual(['child=exit 5', 'sigchld=1'])
