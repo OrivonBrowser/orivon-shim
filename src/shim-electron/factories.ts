@@ -26,7 +26,7 @@ import { createNet, createSessionFetch, type MainNetwork, type NetRealm } from '
 import { openToOtherOrigins } from './other-origins.js'
 import { createPowerSaveBlocker } from './power-save-blocker.js'
 import { createProtocol } from './protocol.js'
-import { createSafeStorage } from './safe-storage.js'
+import { createSafeStorage, type SafeStorageNode } from './safe-storage.js'
 import { createScreen, type ScreenRealm } from './screen.js'
 import type { CreateWindowModel, ModuleFactory, RealmGlobal, RuntimeApi, RuntimeEnv, RuntimeFactories } from './seams.js'
 import { appUserAgent, createSession, sessionConnections, type ElectronSession } from './session.js'
@@ -50,7 +50,13 @@ const fileUrlsModule: ModuleFactory = ({ global }) => {
 
 const dialogModule: ModuleFactory = ({ orivon }) => ({ dialog: createDialog(orivon) })
 
-const safeStorageModule: ModuleFactory = ({ orivon }) => ({ safeStorage: createSafeStorage(orivon) })
+const safeStorageModule: ModuleFactory = ({ orivon, global, electron }) => ({
+  safeStorage: createSafeStorage(orivon, {
+    node: () => safeStorageNode(global),
+    folder: () => (electron().app as { getPath: (name: string) => string }).getPath('sessionData'),
+    warn
+  })
+})
 
 /** A realm with no document (a worker) has no paste to hear, so `readText` answers `''` there. */
 const clipboardModule: ModuleFactory = ({ global }) => ({
@@ -118,6 +124,14 @@ function nodeLayer (global: RealmGlobal): NodeLayer | undefined {
 
 function runtimeFs (global: RealmGlobal): (CookieFs & TrashFs) | undefined {
   try { return (runtimeOf(global)?.require('fs') as { promises?: CookieFs & TrashFs } | undefined)?.promises } catch { return undefined }
+}
+
+/** What `safeStorage` takes of the realm's Node layer, read at each use. */
+function safeStorageNode (global: RealmGlobal): SafeStorageNode | undefined {
+  const runtime = runtimeOf(global)
+  const fs = runtimeFs(global) as SafeStorageNode['fs'] | undefined
+  if (runtime === undefined || fs === undefined) return undefined
+  try { return { crypto: runtime.require('crypto') as SafeStorageNode['crypto'], fs } } catch { return undefined }
 }
 
 /** The default session of the realm's `electron`, read at each use; `undefined` while there is none. */

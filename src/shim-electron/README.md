@@ -162,11 +162,13 @@ unsupported API throws an error naming why, never a bare `TypeError`. Keep the r
 calling an undecided API `'not-built'` tells a porter it is coming when nobody agreed it is, and
 calling it `'desktop-shell'` says it is impossible.
 
-**`safeStorage`: `isEncryptionAvailable()` answers `false` on purpose.** The async trio is backed
-by `orivon.secrets`
-([`ADR-0033`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0033-an-app-may-hold-an-origin-bound-secret-in-the-os-keyring.md));
-the sync trio cannot be (`safe-storage.ts` says why), and `false` is the signal Element Desktop's
-and AirGap Vault's documented non-keyring fallbacks check for.
+**`safeStorage` opens its key while the boot holds the page (`safe-storage.ts`).** Electron's calls are synchronous and
+`orivon.secrets`
+([`ADR-0033`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0033-an-app-may-hold-an-origin-bound-secret-in-the-os-keyring.md))
+is not, so the boot opens a data key for a manifest that declares `secrets`, before main runs, and the ciphers are then
+the realm's `crypto`. The sealed key is in `Local State` of the site's private folder, so it needs `fs` too. A file that
+cannot be read or opened is left as it is and `isEncryptionAvailable()` stays `false`: the fallbacks Element Desktop and
+AirGap Vault have for a machine with no keyring then apply.
 
 **Each partition is a session of its own (`session.ts`).** As in Electron, `session.fromPartition(name)` answers the
 same session for the same name, `defaultSession` for `''`, and otherwise a session with its own cookie store, its own

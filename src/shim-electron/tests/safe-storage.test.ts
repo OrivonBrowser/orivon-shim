@@ -1,7 +1,50 @@
 import { describe, expect, it } from 'vitest'
-import { createSafeStorage } from '../safe-storage.js'
+import { createSafeStorage, openSafeStorage, OPEN_KEY, type SafeStorageNode } from '../safe-storage.js'
+import { RUNTIME_GLOBAL, type BootEnv } from '../seams.js'
+import crypto from '../../shim/polyfills/crypto.js'
+import facts from '../../../scripts/data/electron-facts.json'
 import { ElectronShimError } from '../errors.js'
 import type { Orivon } from '../../contracts/capability-api.js'
+
+/** A page with no Node layer. */
+const NONE = { node: () => undefined, folder: () => '/s', warn: () => {} }
+
+/** The realm's Node layer: the page's `crypto`, and a folder in memory. */
+function node (files = new Map<string, string>()): { layer: SafeStorageNode, files: Map<string, string> } {
+  const layer: SafeStorageNode = {
+    crypto: crypto as unknown as SafeStorageNode['crypto'],
+    fs: {
+      mkdir: async () => {},
+      readFile: async (path) => {
+        const text = files.get(path)
+        if (text === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+        return text
+      },
+      writeFile: async (path, data, options) => {
+        if (options?.flag === 'wx' && files.has(path)) throw Object.assign(new Error('EEXIST'), { code: 'EEXIST' })
+        files.set(path, data)
+      }
+    }
+  }
+  return { layer, files }
+}
+
+/** `orivon.secrets` as a reversible stand-in: a sealed value is the bytes under a marker. */
+const sealing = (available = true): Pick<Orivon, 'secrets'> => fakeSecrets({
+  available: async () => available,
+  encrypt: async (plain) => new Uint8Array([0x7a, ...plain]),
+  decrypt: async (sealed) => {
+    if (sealed[0] !== 0x7a) throw Object.assign(new Error('invalid'), { code: 'invalid' })
+    return sealed.slice(1)
+  }
+})
+
+async function opened (files = new Map<string, string>(), orivon = sealing(), warnings: string[] = []) {
+  const { layer } = node(files)
+  const storage = createSafeStorage(orivon, { node: () => layer, folder: () => '/s/', warn: (message) => { warnings.push(message) } })
+  await (storage as unknown as { [OPEN_KEY]: () => Promise<void> })[OPEN_KEY]()
+  return { storage, files, warnings }
+}
 
 function fakeSecrets (overrides: Partial<Orivon['secrets']> = {}): Pick<Orivon, 'secrets'> {
   return {
@@ -17,16 +60,16 @@ function fakeSecrets (overrides: Partial<Orivon['secrets']> = {}): Pick<Orivon, 
 describe('createSafeStorage -- the async trio (ADR-0033)', () => {
   it('isAsyncEncryptionAvailable mirrors orivon.secrets.available()', async () => {
     const trueOrivon = fakeSecrets({ available: async () => true })
-    expect(await createSafeStorage(trueOrivon).isAsyncEncryptionAvailable()).toBe(true)
+    expect(await createSafeStorage(trueOrivon, NONE).isAsyncEncryptionAvailable()).toBe(true)
 
     const falseOrivon = fakeSecrets({ available: async () => false })
-    expect(await createSafeStorage(falseOrivon).isAsyncEncryptionAvailable()).toBe(false)
+    expect(await createSafeStorage(falseOrivon, NONE).isAsyncEncryptionAvailable()).toBe(false)
   })
 
   it('encryptStringAsync UTF-8 encodes the string and hands it to orivon.secrets.encrypt, returning a Buffer', async () => {
     let seen: Uint8Array | undefined
     const orivon = fakeSecrets({ encrypt: async (plaintext) => { seen = plaintext; return new Uint8Array([9]) } })
-    const result = await createSafeStorage(orivon).encryptStringAsync('a secret 🔑')
+    const result = await createSafeStorage(orivon, NONE).encryptStringAsync('a secret 🔑')
     expect(seen).toEqual(new TextEncoder().encode('a secret 🔑'))
     expect(Buffer.isBuffer(result)).toBe(true)
     expect([...result]).toEqual([9])
@@ -34,48 +77,77 @@ describe('createSafeStorage -- the async trio (ADR-0033)', () => {
 
   it('decryptStringAsync UTF-8 decodes what orivon.secrets.decrypt returns, with shouldReEncrypt always false', async () => {
     const orivon = fakeSecrets({ decrypt: async () => new TextEncoder().encode('a secret 🔑') })
-    const result = await createSafeStorage(orivon).decryptStringAsync(Buffer.from([1]))
+    const result = await createSafeStorage(orivon, NONE).decryptStringAsync(Buffer.from([1]))
     expect(result).toEqual({ shouldReEncrypt: false, result: 'a secret 🔑' })
   })
 
   it('decryptStringAsync refuses (not-built) rather than return mangled text for bytes that are not valid UTF-8', async () => {
     const orivon = fakeSecrets({ decrypt: async () => new Uint8Array([0xff, 0xfe, 0xfd]) })
-    await expect(createSafeStorage(orivon).decryptStringAsync(Buffer.from([1]))).rejects.toThrow(ElectronShimError)
+    await expect(createSafeStorage(orivon, NONE).decryptStringAsync(Buffer.from([1]))).rejects.toThrow(ElectronShimError)
   })
 })
 
-describe('createSafeStorage -- the sync trio refuses by name (async-only orivon.secrets)', () => {
-  it('isEncryptionAvailable is unconditionally false -- a ported app takes its own documented fallback', () => {
-    expect(createSafeStorage(fakeSecrets()).isEncryptionAvailable()).toBe(false)
+describe('safeStorage, synchronous, once the boot has opened the key', () => {
+  const measured = facts.facts.system.basic
+
+  it('with no key answers as Electron on Linux with no keyring: unavailable, and its own messages', () => {
+    const storage = createSafeStorage(sealing(), NONE)
+    expect([storage.isEncryptionAvailable(), storage.getSelectedStorageBackend()]).toEqual([false, 'unknown'])
+    expect(() => storage.encryptString('x')).toThrow(facts.facts.system.storage.plain.threw)
+    expect(() => storage.decryptString(Buffer.from('v10'))).toThrow(facts.facts.system.storage.notEncrypted.threw)
   })
 
-  it('encryptString throws a named not-built error rather than a bare TypeError', () => {
-    const storage = createSafeStorage(fakeSecrets())
-    expect(() => storage.encryptString('x')).toThrow(ElectronShimError)
-    try {
-      storage.encryptString('x')
-    } catch (error) {
-      expect((error as ElectronShimError).reason).toBe('not-built')
-      expect((error as ElectronShimError).api).toBe('safeStorage.encryptString')
+  it('after setUsePlainTextEncryption(true) writes the very bytes Electron writes under its fixed key', async () => {
+    const { layer } = node()
+    const storage = createSafeStorage(sealing(false), { node: () => layer, folder: () => '/s', warn: () => {} })
+    storage.setUsePlainTextEncryption(true)
+    expect([storage.isEncryptionAvailable(), storage.getSelectedStorageBackend()]).toEqual([measured.after, measured.backend])
+    expect(storage.encryptString('a secret \u00e9').toString('base64')).toBe(measured.text.value)
+    expect(storage.encryptString('').toString('base64')).toBe(measured.empty.value)
+    expect(storage.decryptString(Buffer.from(measured.text.value, 'base64'))).toBe(measured.back.value)
+    expect(() => storage.decryptString(Buffer.from('plain'))).toThrow(measured.notEncrypted.threw)
+    expect(() => storage.decryptString('v10' as never)).toThrow(measured.notBuffer.threw)
+    await expect(storage.decryptStringAsync(Buffer.from(measured.text.value, 'base64'))).resolves.toEqual({ shouldReEncrypt: false, result: measured.back.value })
+  })
+
+  it('keeps a sealed key in Local State, and the next start reads what the first wrote', async () => {
+    const first = await opened()
+    expect([first.storage.isEncryptionAvailable(), first.storage.getSelectedStorageBackend()]).toEqual([true, 'gnome_libsecret'])
+    const written = first.storage.encryptString('token')
+    expect(written.subarray(0, 3).toString()).toBe('v11')
+    expect([...first.files.keys()]).toEqual(['/s/Local State'])
+    const second = await opened(first.files)
+    expect(second.storage.decryptString(written)).toBe('token')
+    // The asynchronous calls read and write the same format, and still read what `orivon.secrets` sealed.
+    await expect(second.storage.decryptStringAsync(written)).resolves.toMatchObject({ result: 'token' })
+    expect(second.storage.decryptString(await second.storage.encryptStringAsync('later'))).toBe('later')
+    await expect(second.storage.decryptStringAsync(Buffer.from([0x7a, 0x68, 0x69]))).resolves.toMatchObject({ result: 'hi' })
+    const tampered = Buffer.from(written)
+    tampered[tampered.length - 1] = (tampered[tampered.length - 1] ?? 0) ^ 1
+    expect(() => second.storage.decryptString(tampered)).toThrow('Error while decrypting')
+  })
+
+  it('never replaces a key file it cannot open', async () => {
+    for (const held of ['not json', JSON.stringify({ os_crypt: { encrypted_key: Buffer.from('other').toString('base64') } })]) {
+      const files = new Map([['/s/Local State', held]])
+      const { storage, warnings } = await opened(files)
+      expect([storage.isEncryptionAvailable(), files.get('/s/Local State'), warnings.length]).toEqual([false, held, 1])
     }
   })
 
-  it('decryptString throws a named not-built error rather than a bare TypeError', () => {
-    const storage = createSafeStorage(fakeSecrets())
-    expect(() => storage.decryptString(Buffer.from([1]))).toThrow(ElectronShimError)
+  it('keeps what else Local State holds', async () => {
+    const { files } = await opened(new Map([['/s/Local State', '{"browser":{"a":1}}']]))
+    expect(JSON.parse(files.get('/s/Local State') ?? '')).toMatchObject({ browser: { a: 1 }, os_crypt: {} })
   })
-})
 
-describe('createSafeStorage -- reading an unconsidered member is safe (A169); calling it refuses by name', () => {
-  it.each(['getSelectedStorageBackend', 'setUsePlainTextEncryption', 'somethingNotRealEither'])('safeStorage.%s', (method) => {
-    const storage = createSafeStorage(fakeSecrets()) as unknown as Record<string, () => unknown>
-    expect(() => storage[method]).not.toThrow()
-    expect(() => storage[method]!()).toThrow(ElectronShimError)
-    try {
-      storage[method]!()
-    } catch (error) {
-      expect((error as ElectronShimError).reason).toBe('unimplemented')
-      expect((error as ElectronShimError).api).toBe(`safeStorage.${method}`)
+  it('the boot\'s step opens the key only for a manifest that declares secrets', async () => {
+    const run = async (capabilities: object): Promise<number> => {
+      let calls = 0
+      const electron = { safeStorage: { [OPEN_KEY]: async () => { calls++ } } }
+      await openSafeStorage({ orivon: { app: { manifest: async () => ({ capabilities }) } }, global: { [RUNTIME_GLOBAL]: { runtime: { require: () => electron } } } } as unknown as BootEnv)
+      return calls
     }
+    await expect(run({ secrets: {} })).resolves.toBe(1)
+    await expect(run({ fs: {} })).resolves.toBe(0)
   })
 })
