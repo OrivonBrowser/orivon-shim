@@ -924,11 +924,11 @@ describe('domain follows what async_hooks reports, and a page reports less than 
       ;(async () => { await null; log('await carried', domain.active === d) })()
     })`
 
-  it('a promise continuation and an await carry the domain in Node, and in a page they do not', async () => {
+  it('a then carries the domain as in Node, and an await no build rewrote does not', async () => {
     const node = domainInNode(PROMISES)
     const page = await domainInShim(PROMISES)
     expect([...node.log].sort()).toEqual(['await carried true', 'then carried true'])
-    expect([...page.log].sort()).toEqual(['await carried false', 'then carried false'])
+    expect([...page.log].sort()).toEqual(['await carried false', 'then carried true'])
   })
 
   it('an error thrown from a timer\'s callback is thrown at whoever runs the timer, and no domain hears it', async () => {

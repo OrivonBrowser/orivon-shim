@@ -30,7 +30,7 @@ import { blockListOption, ipBlocked, isBlocked, type AddressScreen } from './blo
 import { refusedConnect } from './refused.js'
 import { connectPort, normalizeConnectArgs, type ConnectTarget } from './args.js'
 import { ConnectAbandoned, ConnectFailure, dialResolved, planConnect, type ConnectContext, type LookupPlan } from './connect-lookup.js'
-import { fromEventLoop } from '../uncaught.js'
+import { frameHere, fromEventLoop } from '../uncaught.js'
 
 export type NetDialFn = (opts: ConnectOptions) => Promise<TcpSocket>
 
@@ -74,6 +74,8 @@ export class Socket extends Duplex {
 
   protected readonly dial: NetDialFn
   private handle: TcpSocket | null = null
+  /** The context the handle was made in: what the socket reads and tells runs there, whoever asked for it. */
+  private made: object | undefined
   private reader: ReadableStreamDefaultReader<Uint8Array> | null = null
   private writer: WritableStreamDefaultWriter<Uint8Array> | null = null
   private connectPromise: Promise<TcpSocket> | null = null
@@ -241,6 +243,7 @@ export class Socket extends Duplex {
   /** The one place a resolved TcpSocket becomes this instance's live handle, for connect() and fromAccepted() alike. */
   protected attachHandle (handle: TcpSocket): void {
     this.handle = handle
+    this.made = frameHere()
     this.remoteAddress = handle.remoteAddress
     this.remotePort = handle.remotePort
     this.localAddress = handle.localAddress
@@ -278,21 +281,21 @@ export class Socket extends Duplex {
     this.pumping = true
     this.reader.read().then(({ done, value }) => {
       this.pumping = false
-      if (done) { fromEventLoop(() => { this.push(null) }); return }
+      if (done) { fromEventLoop(() => { this.push(null) }, this.made); return }
       this.bytesRead += value.length
       this.refreshIdleTimer()
       // true: still below the high-water mark, pull the next chunk now.
       // false: wait for _read(), which fires once a consumer drains.
       // A 'data' listener that threw had the chunk: Node goes on reading, and so does this.
       let more = true
-      fromEventLoop(() => { more = this.push(value) })
+      fromEventLoop(() => { more = this.push(value) }, this.made)
       if (more) {
         this.wantsRead = true
         this.maybePump()
       }
     }, (error: unknown) => {
       this.pumping = false
-      fromEventLoop(() => { this.destroy(toNodeError(error, { syscall: 'read' })) })
+      fromEventLoop(() => { this.destroy(toNodeError(error, { syscall: 'read' })) }, this.made)
     })
   }
 
