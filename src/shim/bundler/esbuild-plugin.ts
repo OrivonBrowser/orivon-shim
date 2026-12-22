@@ -121,6 +121,8 @@ function requireWrapper (file: string): OnResolveResult {
   return { path: wrapperName(file), namespace: REQUIRE_NAMESPACE, pluginData: file }
 }
 
+const ATOMICS_WAIT = join(SHIM_DIR, 'polyfills', 'atomics-wait.ts')
+
 /** Specifiers a port imports by a name of the shim's own choosing. */
 const SHIM_SUBPATHS: Readonly<Record<string, string>> = {
   'orivon-node-shim/sqlite-ready': join(SHIM_DIR, 'sqlite', 'ready.ts'),
@@ -413,6 +415,9 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       const optional = registerOptions(build, options, PACKAGE_SOURCES)
       const packageRows: Record<string, Promise<Awaited<ReturnType<PluginBuild['resolve']>>>> = {}
       registerLoadEnv(build)
+      // `Atomics.wait` where the bundle names it (polyfills/atomics-wait.ts); left out of one that does not.
+      build.initialOptions.inject = [...build.initialOptions.inject ?? [], ATOMICS_WAIT]
+      build.onResolve({ filter: /[\\/]polyfills[\\/]atomics-wait\.ts$/ }, (args) => args.path === ATOMICS_WAIT ? { path: ATOMICS_WAIT, sideEffects: false } : undefined)
       build.onResolve({ filter: /^(orivon-node-shim\/(?:sqlite|sync)-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
         const shimPath = SHIM_SUBPATHS[args.path]
         return { path: shimPath ?? sqliteEngine() }

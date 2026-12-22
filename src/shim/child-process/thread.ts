@@ -25,6 +25,7 @@ import { mapDeep, unwrapPortsDeep } from '../worker/deep-ports.js'
 import { snapshotEnvironmentData } from '../worker/environment-data.js'
 import { hostedWorker, serveHostedWorkers } from '../worker/hosted-workers.js'
 import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL } from '../worker/symbols.js'
+import { offerPageFs, offerSpares, pageWaits, takeThreadWorker, threadEnded } from '../worker/page-wait.js'
 import { threadHub, type ThreadAllocation } from '../worker/thread-hub.js'
 import type { HostStart } from '../worker/host-protocol.js'
 import { ChildProcess } from './child.js'
@@ -34,6 +35,16 @@ import { checkExecArgv } from './worker-exec-argv.js'
 import { type ResourceLimits, settledResourceLimits, startingResourceLimits } from './worker-resource-limits.js'
 
 const warnOnce = createWarnOnce('orivon worker_threads.Worker')
+
+// A page whose bundle also waits keeps a spare thread started, and answers its threads' files while it waits. Not
+// in a thread, which may block and whose threads its root makes.
+if ((globalThis as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL] === undefined) {
+  offerSpares(() => {
+    void import('../fs/sync-orivon.js').then(({ trySyncFs, syncFsForFiles, retriedSync }) => {
+      offerPageFs({ fs: trySyncFs, forFiles: () => syncFsForFiles('fs.open'), retried: retriedSync })
+    })
+  })
+}
 const SHARE_ENV = Symbol.for('nodejs.worker_threads.SHARE_ENV')
 
 /** The name a thread has when `name` is not given, and the one a script given as a string runs under. */
@@ -244,6 +255,7 @@ export class Worker extends EventEmitter {
       this.#exited = true
       this.#releaseOuterRef()
       this.#releaseFromHub()
+      threadEnded(child)
       if (this.#listed !== undefined) processResources()?.remove(this.#listed)
       hub.unregister(this.#threadId)
       this.emit('exit', this.#exitCode)
@@ -309,7 +321,9 @@ export class Worker extends EventEmitter {
     // `HostStart` no longer has a thread member at all.
     // Where a root makes this realm's threads (../worker/hosted-workers.ts), the request leaves before `new Worker` returns.
     const request = hub.requestWorker
-    const createWorker = request === undefined ? undefined : (workerName: string) => hostedWorker(request, workerName)
+    let createWorker = request === undefined ? undefined : (workerName: string): Worker | ReturnType<typeof hostedWorker> => hostedWorker(request, workerName)
+    // On a page that waits, the thread is started before `new Worker` returns: in the spare, which can run at once.
+    if (createWorker === undefined && pageWaits()) createWorker = (workerName) => takeThreadWorker(child, workerName)
     void launchChild(child, label, threadStart as unknown as HostStart, () => threadStart, [portChannel.port2, control.port2, ...transferList], false, createWorker, createWorker !== undefined)
   }
 

@@ -15,6 +15,7 @@ import { NODE_IDENTITY } from '../node-identity.js'
 import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../virtual-root.js'
 import { Liveness, trackScope } from './liveness.js'
 import { createOrivonClient } from './orivon-client.js'
+import type { PageMail } from './page-wait.js'
 import type { ParentChannel } from './parent.js'
 import { FORK_LIVENESS_SYMBOL } from './symbols.js'
 import { isInternalMessage, type ForkStart, type StreamName, type ToWorker } from './protocol.js'
@@ -72,7 +73,7 @@ function serialize (message: unknown, serialization: ForkStart['serialization'])
  * caller's own ref counts as still open (an IPC channel for a fork, a ref'd
  * parentPort listener for a thread).
  */
-export function setupChildProcess (scope: ForkScope, parent: ParentChannel, start: { type: 'fork' | 'thread', argv: readonly string[], env: Readonly<Record<string, string>>, cwd: string, orivon: MessagePort }): ChildProcessSetup {
+export function setupChildProcess (scope: ForkScope, parent: ParentChannel, start: { type: 'fork' | 'thread', argv: readonly string[], env: Readonly<Record<string, string>>, cwd: string, orivon: MessagePort, orivonMail?: PageMail }): ChildProcessSetup {
   // The runtime installed these before its polyfills loaded (early-globals.ts); a test scope has none yet.
   if (scope.process === undefined) installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, scope)
   const proc = scope.process as BaseProcess
@@ -87,7 +88,7 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
     end(code)
   }, (run) => { later(run) })
   const later = trackScope(scope as Parameters<typeof trackScope>[0], liveness)
-  scope.orivon = createOrivonClient(start.orivon, liveness)
+  scope.orivon = createOrivonClient(start.orivon, liveness, start.orivonMail)
   scope.Buffer = Buffer
   // esbuild's `__require` helper reads a global `require` when its call runs; the module
   // set-up runs before any of the app's code, so a bundle's dynamic require finds this one.

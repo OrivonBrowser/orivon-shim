@@ -203,7 +203,8 @@ function isLimit (error: unknown): boolean {
 /** Blocks for `ms`, or returns false where a thread may not block (a page's main thread): there the caller spins. */
 function sleepSync (ms: number): boolean {
   try {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+    // The platform's own, never the page's spinning one the plugin puts in a bundle: this caller waits its own way.
+    ;(Reflect.get(Atomics, 'wait') as typeof Atomics.wait)(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
     return true
   } catch {
     return false
