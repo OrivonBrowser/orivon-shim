@@ -85,16 +85,19 @@ describe('a malformed request on a connection that already answered one', () => 
 })
 
 describe('listen() while a close() is still draining', () => {
-  it('throws ERR_SERVER_ALREADY_LISTEN and leaves the pending close alone', async () => {
+  it('listens again, as Node does, and the answer in flight still arrives; the close before emits no event', async () => {
     const { server, port } = await startServer((_req, res) => { setTimeout(() => res.end('done'), 250) })
     const inflight = fetchFrom(port, '/')
     await new Promise((r) => setTimeout(r, 60))
     const events: string[] = []
     server.on('close', () => events.push('close'))
     server.close(() => events.push('callback'))
-    expect(() => server.listen(0)).toThrow(expect.objectContaining({ code: 'ERR_SERVER_ALREADY_LISTEN' }))
-    expect(server.listening).toBe(false)
+    server.listen(0)
+    await waitFor(() => server.listening)
     expect((await inflight).text).toBe('done')
+    await new Promise((r) => setTimeout(r, 50))
+    expect(events).toEqual([])
+    server.close()
     await waitFor(() => events.length === 2)
     expect(events).toEqual(['close', 'callback'])
   })

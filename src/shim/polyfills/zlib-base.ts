@@ -9,6 +9,27 @@
 // codec's constructor makes and hands both to the handle and to `this._writeState` before calling `ZlibBase`);
 // `reset()` and `close()`; and `onerror(message, errno, code)`, which `ZlibBase` sets and the handle calls on a
 // failure. `processCallback` is what a codec passes its handle as the completion callback.
+//
+// Copyright Joyent, Inc. and other Node contributors.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a
+// copy of this software and associated documentation files (the
+// "Software"), to deal in the Software without restriction, including
+// without limitation the rights to use, copy, modify, merge, publish,
+// distribute, sublicense, and/or sell copies of the Software, and to permit
+// persons to whom the Software is furnished to do so, subject to the
+// following conditions:
+//
+// The above copyright notice and this permission notice shall be included
+// in all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+// MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+// NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+// OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+// USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 import { Buffer } from 'buffer'
 import { finished, Transform } from 'stream'
@@ -157,18 +178,18 @@ export function isAnyArrayBuffer (value: unknown): value is ArrayBuffer | Shared
 }
 
 /** Node's `validateFiniteNumber`: false for `undefined` and `NaN` (the caller's default applies), true for a finite number, a throw for the rest. */
-function validateFiniteNumber (value: unknown, name: string): value is number {
+function validateFiniteNumber (value: unknown, name: string, option = true): value is number {
   if (value === undefined) return false
   if (Number.isFinite(value)) return true
   if (Number.isNaN(value)) return false
-  if (typeof value !== 'number') throw invalidOption(name, 'of type number', value)
-  throw outOfRangeError(`options.${name}`, 'a finite number', value)
+  if (typeof value !== 'number') throw option ? invalidOption(name, 'of type number', value) : invalidArgType(name, 'of type number', value)
+  throw outOfRangeError(option ? `options.${name}` : name, 'a finite number', value)
 }
 
-/** Node's `checkRangesOrGetDefault`, for an `options.<name>` property. */
-export function checkRangesOrGetDefault (value: unknown, name: string, lower: number, upper: number, defaultValue: number): number {
-  if (!validateFiniteNumber(value, name)) return defaultValue
-  if (value < lower || value > upper) throw outOfRangeError(`options.${name}`, `>= ${lower} and <= ${upper}`, value)
+/** Node's `checkRangesOrGetDefault`, for an `options.<name>` property, or with `option` false for an argument called `<name>`. */
+export function checkRangesOrGetDefault (value: unknown, name: string, lower: number, upper: number, defaultValue: number, option = true): number {
+  if (!validateFiniteNumber(value, name, option)) return defaultValue
+  if (value < lower || value > upper) throw outOfRangeError(option ? `options.${name}` : name, `>= ${lower} and <= ${upper}`, value)
   return value
 }
 

@@ -22,6 +22,14 @@
       "types": "./src/shim/bundler/index.d.ts",
       "default": "./src/shim/bundler/index.js"
     },
+    "./vite": {
+      "types": "./src/shim/bundler/vite.d.ts",
+      "default": "./src/shim/bundler/vite.js"
+    },
+    "./webpack": {
+      "types": "./src/shim/bundler/webpack.d.ts",
+      "default": "./src/shim/bundler/webpack.js"
+    },
     "./node/sqlite/ready": {
       "types": "./dist/types/sqlite/ready.d.ts",
       "default": "./dist/node/sqlite/ready.js"
@@ -79,17 +87,21 @@
     "shimPackages": [
       "@emnapi/core",
       "@emnapi/runtime",
+      "@noble/ciphers",
+      "@noble/curves",
       "@noble/hashes",
+      "@noble/post-quantum",
       "@sqlite.org/sqlite-wasm",
       "acorn",
       "acorn-walk",
       "amaro",
-      "browserify-zlib",
       "buffer",
       "crypto-browserify",
       "dns-packet",
       "elliptic",
       "events",
+      "fast-png",
+      "jpeg-js",
       "minimatch",
       "os-browserify",
       "pako",
@@ -100,17 +112,21 @@
   "dependencies": {
     "@emnapi/core": "^1.11.3",
     "@emnapi/runtime": "^1.11.3",
+    "@noble/ciphers": "^2.5.0",
+    "@noble/curves": "^2.5.1",
     "@noble/hashes": "^2.5.1",
+    "@noble/post-quantum": "^0.8.0",
     "@sqlite.org/sqlite-wasm": "3.53.4-build1",
     "acorn": "8.15.0",
     "acorn-walk": "8.3.5",
     "amaro": "1.1.4",
-    "browserify-zlib": "^0.2.0",
     "buffer": "^6.0.3",
     "crypto-browserify": "^3.12.1",
     "dns-packet": "^5.6.1",
     "elliptic": "^6.6.1",
     "events": "^3.3.0",
+    "fast-png": "^8.0.0",
+    "jpeg-js": "^0.4.4",
     "minimatch": "10.2.6",
     "os-browserify": "^0.3.0",
     "pako": "^3.0.1",

@@ -261,15 +261,14 @@ describe('the arguments of a call', () => {
 })
 
 describe('what the shim cannot see', () => {
-  it('lists no folder but the ones inside the root: a pattern that must list the app\'s root fails as readdir of it does', async () => {
+  it('lists the app\'s root from the names the shim has seen there, as a pattern that walks it asks', async () => {
     const { fs } = await load()
     await fixture(fs)
-    const root = { code: 'EACCES', syscall: 'scandir' }
-    expect(() => fs.globSync('*')).toThrow(expect.objectContaining(root))
-    expect(() => fs.globSync('**/*.txt', { cwd: '.' })).toThrow(expect.objectContaining(root))
-    await expect(collect(fs.promises.glob('*'))).rejects.toMatchObject(root)
-    await expect(viaCallback(fs, '/orivon/app/*', {})).rejects.toMatchObject(root)
-    // A pattern that names its first folder reaches the files without listing the root.
+    expect(fs.globSync('*').sort()).toEqual(['abs', 'fixtures'])
+    expect(fs.globSync('./*').sort()).toEqual(['abs', 'fixtures'])
+    expect(fs.globSync('**/d', { cwd: '.' }).sort()).toContain('fixtures/a/b/c/d')
+    expect((await collect(fs.promises.glob('*'))).sort()).toEqual(['abs', 'fixtures'])
+    expect((await viaCallback(fs, '/orivon/app/*', {})).map(String).sort()).toEqual(['/orivon/app/abs', '/orivon/app/fixtures'])
     expect(fs.globSync('fixtures/a/b/**')).toEqual(['fixtures/a/b', 'fixtures/a/b/c', 'fixtures/a/b/c/d'])
     expect(fs.globSync('/orivon/app/abs/*').sort()).toEqual(['foo', 'bar', 'baz', 'asdf', 'quux', 'qwer', 'rewq'].sort().map((name) => `/orivon/app/abs/${name}`))
   })
@@ -288,13 +287,15 @@ describe('what the shim cannot see', () => {
     expect(sorted(await viaCallback(fs, 'a/*', { cwd: 'fixtures' }) as string[])).toEqual(['a/abcdef', 'a/abcfed', 'a/b', 'a/bc', 'a/c', 'a/cb', 'a/symlink', 'a/x', 'a/z'])
   })
 
-  it('walks a folder the person picked with glob, and refuses globSync on one: a pick has no synchronous wire', async () => {
+  it('walks a folder the person picked with glob and globSync alike', async () => {
     const { fs } = await load()
-    const { registerPickedDirectory } = await import('../../../shim-electron/picked-paths.js')
+    const { holdPickedDirectory } = await import('../../../shim-electron/picked-sync.js')
     const { createFakeDirectoryHandle } = await import('../../tests/support/fake-directory-handle.js')
-    const folder = registerPickedDirectory(createFakeDirectoryHandle().handle)
-    expect(() => fs.globSync('*', { cwd: folder })).toThrow(expect.objectContaining({ code: 'ENOSYS' }))
-    expect(() => fs.globSync(`${folder}/*`)).toThrow(expect.objectContaining({ code: 'ENOSYS' }))
-    expect(await viaCallback(fs, '*', { cwd: folder })).toEqual([])
+    const directory = createFakeDirectoryHandle()
+    directory.put('inside.txt', 'x')
+    const folder = await holdPickedDirectory(directory.handle, () => {})
+    expect(fs.globSync('*', { cwd: folder })).toEqual(['inside.txt'])
+    expect(fs.globSync(`${folder}/*`)).toEqual([`${folder}/inside.txt`])
+    expect(await viaCallback(fs, '*', { cwd: folder })).toEqual(['inside.txt'])
   })
 })

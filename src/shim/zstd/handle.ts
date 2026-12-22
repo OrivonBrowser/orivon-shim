@@ -10,6 +10,7 @@
 import { codedError } from '../node-errors.js'
 import { ownerSymbol, type ZlibBaseStream, type ZlibHandle } from '../polyfills/zlib-base.js'
 import { loadZstdEngine, zstdEngineSync, type ZstdEngine } from './engine.js'
+import { handleFrame } from '../async-context/handle-frame.js'
 
 /** A size no input can have, standing for a pledge that is not a size (`NaN`, `Infinity`, 2^64 and over). */
 const IMPOSSIBLE_SIZE = 0x8000000000000000n
@@ -83,6 +84,7 @@ export class ZstdHandle implements ZlibHandle {
   [ownerSymbol]: ZlibBaseStream | undefined
   onerror: ((this: ZlibHandle, message: string, errno: number, code: string) => void) | undefined
   buffer: Uint8Array | null = null
+  readonly #frame = handleFrame('ZLIB', this)
   cb: ((error?: Error | null) => void) | undefined
   availOutBefore = 0
   availInBefore = 0
@@ -274,7 +276,7 @@ export class ZstdHandle implements ZlibHandle {
       if (done) this.#callback?.call(this)
     }
     if (this.#ctx !== 0 || this.#closed) {
-      later(finish)
+      later(() => { this.#frame.call(finish) })
       return
     }
     void loadZstdEngine().then((engine) => {
@@ -284,7 +286,7 @@ export class ZstdHandle implements ZlibHandle {
         this.onerror?.call(this, (error as Error).message, 0, (error as { code: string }).code)
         return
       }
-      later(finish)
+      later(() => { this.#frame.call(finish) })
     }, (error: unknown) => {
       // The host would not compile or start the module (a policy without 'wasm-unsafe-eval'): the stream fails as Node's does when it cannot start its library.
       this.onerror?.call(this, `the zstd engine could not be started: ${error instanceof Error ? error.message : String(error)}`, -1, 'ERR_ZLIB_INITIALIZATION_FAILED')
@@ -307,6 +309,7 @@ export class ZstdHandle implements ZlibHandle {
   close (): void {
     this.#closed = true
     this.#release()
+    this.#frame.end()
   }
 
   /** Frees the context and the buffers held in the engine's memory. */

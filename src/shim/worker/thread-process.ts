@@ -9,7 +9,7 @@
 // - `umask(mask)` throws `Setting process.umask() is not supported in workers`, and `umask()` reads the mask;
 // - `_debugEnd`, `_debugProcess`, `_startProfilerIdleNotifier` and `_stopProfilerIdleNotifier` do not exist.
 // Everything else (`exit`, which ends only the thread, `kill`, `env`, `title`, `cwd`, `stdin` and the rest) is a worker's
-// as it is a main thread's. Node also refuses `process.execve` in a worker; this shim has no `execve` to refuse.
+// as it is a main thread's. `execve` warns and throws `Calling process.execve is not supported in workers`.
 
 import { codedError } from '../node-errors.js'
 
@@ -35,6 +35,10 @@ export function restrictThreadProcess (proc: object, threadId: number): void {
   const target = proc as Record<string, unknown>
   for (const name of REFUSING) target[name] = unavailable(`process.${name}()`)
   for (const name of ABSENT) delete target[name]
+  target.execve = function execve (): never {
+    ;(target.emitWarning as ((message: string, type: string) => void) | undefined)?.call(target, 'process.execve is an experimental feature and might change at any time', 'ExperimentalWarning')
+    throw unsupported('Calling process.execve')
+  }
 
   const umask = target.umask as () => number
   target.umask = function wrappedUmask (mask?: unknown): number {

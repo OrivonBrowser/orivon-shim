@@ -9,17 +9,17 @@
 // `WebSocket` opens its connection with this module's `request` for `ws:` and
 // with `https.ts`'s for `wss:`.
 
-import { getOrivon } from '../orivon-global.js'
 import { ClientRequest, createHttpModule } from './client.js'
 import { IncomingMessage } from './message.js'
 import { otherHttpMember } from './unsupported.js'
-import { Server, createServer } from './server.js'
+import { Server, createServer, _connectionListener } from './server.js'
 import { ServerResponse } from './server-response.js'
 import { OutgoingMessage } from './outgoing-message.js'
 import { validateHeaderName, validateHeaderValue } from './header-validation.js'
 import { MAX_HEADER_SIZE as maxHeaderSize } from './request-parser.js'
 import { STATUS_CODES, METHODS } from './status-codes.js'
-import { Agent, globalAgent } from './agent.js'
+import { Agent, globalAgent, type Agent as Agent_ } from './agent.js'
+import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 import { request as httpsRequest } from './https.js'
 import { createWebSocket } from './websocket.js'
@@ -27,12 +27,14 @@ import { CloseEvent, MessageEvent } from './websocket-events.js'
 import { invalidArgType, outOfRangeError } from '../arg-errors.js'
 
 export { ClientRequest, IncomingMessage }
-export { STATUS_CODES, METHODS, createServer, Server, ServerResponse, OutgoingMessage, validateHeaderName, validateHeaderValue, maxHeaderSize, Agent, globalAgent }
+
+export { STATUS_CODES, METHODS, createServer, Server, ServerResponse, OutgoingMessage, validateHeaderName, validateHeaderValue, maxHeaderSize, Agent, globalAgent, _connectionListener }
 
 const { request, get } = createHttpModule({
-  connect: (opts) => getOrivon().net.connect(opts),
   defaultPort: 80,
-  protocol: 'http:'
+  protocol: 'http:',
+  // Read at each request: a program may assign `http.globalAgent`.
+  defaultAgent: () => (moduleExports as unknown as { globalAgent: Agent_ }).globalAgent
 })
 
 export { request, get }
@@ -57,9 +59,10 @@ export * from './generated/http.js'
 // ...) names the gap instead of reading `undefined` -- see http/unsupported.ts.
 // `websocketMask` and `websocketUnmask` are the exception: `ws` takes a native masking path when
 // either is there, and the Node this shim reports has neither, so each reads `undefined`.
-export default refusingProxy({
-  request, get, createServer, Server, ServerResponse, OutgoingMessage, IncomingMessage, ClientRequest,
+const moduleExports = refusingProxy({
+  request, get, createServer, _connectionListener, Server, ServerResponse, OutgoingMessage, IncomingMessage, ClientRequest,
   validateHeaderName, validateHeaderValue, maxHeaderSize, STATUS_CODES, METHODS, Agent, globalAgent,
   WebSocket, CloseEvent, MessageEvent, setMaxIdleHTTPParsers,
   websocketMask: undefined, websocketUnmask: undefined
-}, otherHttpMember('http'))
+}, otherHttpMember('http'), REFUSED_NAMES.http ?? [])
+export default moduleExports

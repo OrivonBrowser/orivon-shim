@@ -6,6 +6,43 @@ import type { ModuleFactory, RealmGlobal } from './seams.js'
 export interface ContextBridge {
   exposeInMainWorld: (apiKey: string, api: unknown) => void
   exposeInIsolatedWorld: (worldId: number, apiKey: string, api: unknown) => void
+  executeInMainWorld: (script: MainWorldScript) => unknown
+}
+
+export interface MainWorldScript {
+  readonly func: (...args: never[]) => unknown
+  readonly args?: readonly unknown[]
+}
+
+/** Data as the other world would receive it: arrays and plain objects copied, anything else as it is. */
+function copied (value: unknown, seen = new Map<object, unknown>()): unknown {
+  if (typeof value !== 'object' || value === null) return value
+  const prototype = Object.getPrototypeOf(value) as object | null
+  if (!Array.isArray(value) && prototype !== null && Object.getPrototypeOf(prototype) !== null) return value
+  const held = seen.get(value)
+  if (held !== undefined) return held
+  const copy = (Array.isArray(value) ? [] : {}) as Record<string, unknown>
+  seen.set(value, copy)
+  for (const [key, each] of Object.entries(value)) copy[key] = copied(each, seen)
+  return copy
+}
+
+/**
+ * `func` built again from its source in the page's global scope, so it sees what the page sees and closes over nothing,
+ * as in Electron. A page whose policy forbids `eval` runs the function itself.
+ */
+function inMainWorld (global: RealmGlobal, func: MainWorldScript['func']): MainWorldScript['func'] {
+  const evaluate = (global as { eval?: (code: string) => unknown }).eval
+  if (typeof evaluate !== 'function') return func
+  const source = String(func)
+  for (const code of [`(${source})`, `({${source}})[${JSON.stringify(func.name)}]`]) {
+    try {
+      return evaluate.call(global, code) as MainWorldScript['func']
+    } catch (error) {
+      if ((error as Error | null)?.name !== 'SyntaxError') break
+    }
+  }
+  return func
 }
 
 /**
@@ -24,7 +61,7 @@ export interface ContextBridge {
  */
 export function createContextBridge (global: RealmGlobal): ContextBridge {
   const exposed = new Set<string>()
-  const expose = (member: keyof ContextBridge, apiKey: string, api: unknown): void => {
+  const expose = (member: 'exposeInMainWorld' | 'exposeInIsolatedWorld', apiKey: string, api: unknown): void => {
     const key = String(apiKey)
     if (exposed.has(key)) {
       throw refuse(`contextBridge.${member}`, 'invalid-usage',
@@ -46,7 +83,12 @@ export function createContextBridge (global: RealmGlobal): ContextBridge {
   }
   return {
     exposeInMainWorld: (apiKey, api) => { expose('exposeInMainWorld', apiKey, api) },
-    exposeInIsolatedWorld: (_worldId, apiKey, api) => { expose('exposeInIsolatedWorld', apiKey, api) }
+    exposeInIsolatedWorld: (_worldId, apiKey, api) => { expose('exposeInIsolatedWorld', apiKey, api) },
+    executeInMainWorld: (script) => {
+      if (typeof script?.func !== 'function') throw new TypeError('Function provided to executeInMainWorld must be a function')
+      const args = (script.args ?? []).map((each) => copied(each))
+      return (inMainWorld(global, script.func) as (...all: unknown[]) => unknown)(...args)
+    }
   }
 }
 

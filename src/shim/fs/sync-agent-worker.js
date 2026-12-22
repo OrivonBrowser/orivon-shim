@@ -8,6 +8,8 @@ const ROOT = '.orivon-shim-sync'
 const LOCK = 'orivon-shim-sync:'
 /** A reply file: the request's number (written last), 0 or 1 for done or failed, the body's length, then the body. */
 const HEADER = 12
+/** The most one answer carries, so the page reads the reply file in one call. */
+const PART = 2 * 1024 * 1024 - HEADER
 
 const fs = () => globalThis.orivon.fs
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -32,8 +34,10 @@ let source
 async function removeStale (own) {
   const locks = globalThis.navigator?.locks
   if (locks === undefined) return
+  // Listed before the locks are asked: a helper that starts in between holds its lock and is not in the list.
+  const names = await admitted(() => fs().readdir(ROOT))
   const held = new Set((await locks.query()).held.map((lock) => lock.name))
-  for (const name of await admitted(() => fs().readdir(ROOT))) {
+  for (const name of names) {
     // `large` is no helper's folder: it records that the site holds a file over the page's cap (sync-agent.ts).
     if (name !== own && name !== 'large' && !held.has(LOCK + name)) await admitted(() => fs().rm(`${ROOT}/${name}`, { recursive: true })).catch(() => {})
   }
@@ -59,6 +63,46 @@ async function read ({ path, position, length }) {
     source = undefined
   }
   return bytes
+}
+
+/** The result of the last synchronous child, asked for in parts. */
+let result
+
+/** The module that runs a child (child-process/sync-run.ts, built beside this file). */
+async function runner (modules) {
+  let failure
+  for (const url of modules) {
+    try {
+      return await import(url)
+    } catch (error) {
+      failure = error
+    }
+  }
+  throw new Error(`no synchronous child can run: the site serves no orivon-shim-sync-run.js, which its manifest lists in assets (${String(failure?.message ?? failure)})`)
+}
+
+/** Runs a child, counting in bytes 4 to 8 of the reply file while it does, so the page knows the helper is alive. */
+async function runChild ({ modules, spawn }) {
+  const { run: start } = await runner(modules)
+  await reply.truncate(HEADER)
+  let beats = 1
+  let beating = Promise.resolve()
+  const timer = setInterval(() => {
+    const count = new Uint8Array(4)
+    new DataView(count.buffer).setUint32(0, ++beats)
+    beating = beating.then(() => write(4, count)).catch(() => {})
+  }, 2000)
+  try {
+    result = await start(spawn)
+  } finally {
+    clearInterval(timer)
+    await beating
+  }
+  const first = result.subarray(0, PART - 4)
+  const body = new Uint8Array(4 + first.length)
+  new DataView(body.buffer).setUint32(0, result.length)
+  body.set(first, 4)
+  return body
 }
 
 /** The open files of the page's descriptors, by the page's number for each, and the first failure of each. */
@@ -153,6 +197,8 @@ async function end () {
 
 async function run (request) {
   if (FILE_OPS.has(request.op)) return await onFile(request)
+  if (request.op === 'run') return await runChild(request)
+  if (request.op === 'more') return result.subarray(request.position, request.position + PART)
   if (request.op === 'read') return await read(request)
   if (request.op === 'write') await admitted(() => fs().writeFile(request.path, request.data))
   else if (request.op === 'rm') await admitted(() => fs().rm(request.path, { recursive: true }))
@@ -187,7 +233,15 @@ process.on('message', (request) => {
   }
   queue = queue.then(async () => {
     if (request.op === 'hello') {
-      await hello(request.name)
+      try {
+        await hello(request.name)
+      } catch (error) {
+        // Said, and ended: the page waits for one of the two.
+        console.error('orivon shim sync helper:', error)
+        process.send({ ready: false })
+        setTimeout(() => process.exit(1), 100)
+        return
+      }
       process.send({ ready: true })
       return
     }

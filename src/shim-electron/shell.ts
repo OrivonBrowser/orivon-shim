@@ -1,29 +1,36 @@
-// `shell.openExternal`: the browser itself is the system's handler for a URL. `shell.trashItem` deletes a file or
-// folder of the site's own files: they have no trash, so what it deletes cannot be restored. The other members act on
-// host paths or the desktop and refuse by name.
+// `shell`, as a tab can do it: the browser is the system's handler for a URL (`openExternal`), a file is handed to the
+// browser (`open-path.ts`), a deletion goes to a trash in the site's private folder (`trash.ts`), `beep` is a tone
+// (`beep.ts`), and the shortcut calls read `undefined`, as on Linux, where Electron has neither.
 
+import { createBeep, type BeepRealm } from './beep.js'
 import { refuse } from './errors.js'
+import { createOpenPath, type OpenPathDeps, type OpenPathFs } from './open-path.js'
 import { resolvePickedPath } from './picked-paths.js'
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
+import { createTrash, type TrashFs } from './trash.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
 export interface ElectronShell {
   openExternal(url: string, options?: { readonly activate?: boolean }): Promise<void>
   trashItem(path: string): Promise<void>
+  openPath(path: string): Promise<string>
+  showItemInFolder(path: string): void
+  beep(): void
+  readonly readShortcutLink: undefined
+  readonly writeShortcutLink: undefined
 }
 
-/** The member of `fs.promises` that `trashItem` calls: the shim's own `fs` removes what it is asked to, under the site's files. */
-export interface TrashFs {
-  rm: (path: string, options: { recursive: true }) => Promise<void>
-}
+export type { TrashFs }
 
 export interface ShellDeps {
   readonly open: (url: string, target: string, features: string) => unknown
   /** `fs.promises` of the runtime's Node layer, read at each use; `undefined` in a page with no runtime. */
-  readonly fs: () => TrashFs | undefined
+  readonly fs: () => (TrashFs & OpenPathFs) | undefined
+  /** `app.getPath('home')`, where the trash is. */
+  readonly home: () => string
+  readonly realm: OpenPathDeps['realm'] & BeepRealm
+  readonly theme: OpenPathDeps['theme']
 }
-
-/** Members that act on a host path or the desktop: out of scope by design, not merely unbuilt. */
-const DESKTOP_SHELL: ReadonlySet<string> = new Set(['openPath', 'showItemInFolder', 'beep'])
 
 /** Electron's own message when an item cannot be moved to the trash; the reason follows it. */
 const TRASH_FAILED = 'Failed to move item to trash'
@@ -32,7 +39,7 @@ function trashFailure (reason: string, cause?: unknown): Error {
   return new Error(`${TRASH_FAILED}: ${reason}`, cause === undefined ? undefined : { cause })
 }
 
-async function trashItem (deps: ShellDeps, path: unknown): Promise<void> {
+async function trashItem (deps: ShellDeps, trash: ReturnType<typeof createTrash>, path: unknown): Promise<void> {
   if (typeof path !== 'string' || path === '') {
     throw refuse('shell.trashItem', 'invalid-usage', 'shell.trashItem needs the path of a file or folder, as a string.')
   }
@@ -43,14 +50,21 @@ async function trashItem (deps: ShellDeps, path: unknown): Promise<void> {
   const fs = deps.fs()
   if (fs === undefined) throw trashFailure('this page has no file system of the site\'s own to delete from')
   try {
-    await fs.rm(path, { recursive: true })
+    await trash(fs, path)
   } catch (error) {
     throw trashFailure(error instanceof Error ? error.message : String(error), error)
   }
 }
 
 export function createShell (deps: ShellDeps): ElectronShell {
+  const trash = createTrash(deps.home)
+  const paths = createOpenPath(deps)
   const known: ElectronShell = {
+    openPath: paths.openPath,
+    showItemInFolder: paths.showItemInFolder,
+    beep: createBeep(deps.realm),
+    readShortcutLink: undefined,
+    writeShortcutLink: undefined,
     async openExternal (url) {
       if (typeof url !== 'string' || !URL.canParse(url)) {
         throw refuse('shell.openExternal', 'invalid-usage',
@@ -66,12 +80,8 @@ export function createShell (deps: ShellDeps): ElectronShell {
       }
     },
     async trashItem (path) {
-      await trashItem(deps, path)
+      await trashItem(deps, trash, path)
     }
   }
-  return refusingProxy(known, (prop) => DESKTOP_SHELL.has(prop)
-    ? refuse(`shell.${prop}`, 'desktop-shell',
-      `shell.${prop} acts on the host's files or desktop, out of scope for a Web3site by design ` +
-      '(compatibility-matrix.md Table 2).')
-    : notConsidered(`shell.${prop}`))
+  return refusingProxy(known, (prop) => notConsidered(`shell.${prop}`), REFUSED_MEMBERS.shell ?? [])
 }

@@ -1,9 +1,6 @@
-// What the table says tls.connect cannot do: the browser runs the handshake, so the options that would shape it
-// (`minVersion`, `maxVersion`, `ciphers`, `ecdhCurve`, `sigalgs`, `honorCipherOrder`, `secureProtocol`) are dropped
-// without an error and never reach the call that opens the connection, which means a pin such as
-// `minVersion: 'TLSv1.3'` is not enforced here; and the TLSSocket methods that report or change the handshake read
-// `undefined` (`getCipher`, `exportKeyingMaterial` and the rest), where Node's has each. What the socket does report
-// is held in tls.test.ts.
+// Which options and members of tls.connect the browser's route has, and which move a connection to the shim's own
+// TLS (../../tls-engine/route.ts), where they behave as Node's (../../tls-engine/tests/engine.test.ts). A version
+// pin is never dropped. On the browser's route the members only the engine can answer read undefined.
 
 import nodeTls from 'node:tls'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -17,7 +14,7 @@ function installBroker (): Array<Record<string, unknown>> {
   const secureCalls: Array<Record<string, unknown>> = []
   ;(globalThis as GlobalWithOrivon).orivon = {
     net: {
-      connect: async () => { throw new Error('not used') },
+      connect: async () => { throw new Error('the plain dial') },
       connectSecure: async (opts: Record<string, unknown>) => { secureCalls.push(opts); return createFakeTcpSocket({ remotePort: 443 }).socket }
     }
   } as unknown as Orivon
@@ -37,70 +34,56 @@ afterEach(() => {
 describe('tls.connect with the options that shape a handshake', () => {
   const SHAPING = {
     minVersion: 'TLSv1.3',
-    maxVersion: 'TLSv1.3',
+    maxVersion: 'TLSv1.2',
     ciphers: 'TLS_AES_256_GCM_SHA384',
     ecdhCurve: 'P-384',
     sigalgs: 'rsa_pss_rsae_sha256',
-    honorCipherOrder: true,
-    secureProtocol: 'TLSv1_3_method'
+    secureProtocol: 'TLSv1_2_method'
   }
 
-  it('drops each of them, connects, and asks the browser for nothing but the host and the port', async () => {
-    const secureCalls = installBroker()
-    const tls = await import('../tls.js')
-    const socket = tls.connect({ host: 'pinned.example', port: 443, ...SHAPING })
-    expect(await connected(socket)).toBe('secureConnect')
-    expect(secureCalls).toEqual([{ host: 'pinned.example', port: 443, signal: expect.any(AbortSignal) }])
-    socket.destroy()
-  })
-
-  it('drops one of them alone just as silently', async () => {
+  it('never gives one of them to the browser: each dials plain, for the shim\'s own TLS', async () => {
     for (const [name, value] of Object.entries(SHAPING)) {
       const secureCalls = installBroker()
       const tls = await import('../tls.js')
       const socket = tls.connect({ host: 'pinned.example', port: 443, [name]: value })
-      expect(await connected(socket), name).toBe('secureConnect')
-      expect(Object.keys(secureCalls[0] ?? {}).sort(), name).toEqual(['host', 'port', 'signal'])
-      socket.destroy()
+      expect(await connected(socket), name).toBe('error: the plain dial')
+      expect(secureCalls, name).toEqual([])
       vi.resetModules()
     }
   })
 
-  it('does not read them: a minVersion Node refuses as invalid connects here, so a pin is not even checked for form', async () => {
-    expect(() => nodeTls.connect({ host: 'pinned.example', port: 443, minVersion: 'TLSv9' as never })).toThrow(/not a valid minimum TLS protocol version/)
+  it('refuses a minVersion that is no version, at once, as Node does', async () => {
+    const refusal = /not a valid minimum TLS protocol version/
+    expect(() => nodeTls.connect({ host: 'pinned.example', port: 443, minVersion: 'TLSv9' as never })).toThrow(refusal)
     installBroker()
     const tls = await import('../tls.js')
-    const socket = tls.connect({ host: 'pinned.example', port: 443, minVersion: 'TLSv9' as never })
-    expect(await connected(socket)).toBe('secureConnect')
-    socket.destroy()
+    expect(() => tls.connect({ host: 'pinned.example', port: 443, minVersion: 'TLSv9' as never })).toThrow(refusal)
   })
 })
 
-describe('the methods of a TLSSocket', () => {
-  const UNDEFINED = [
-    'getCipher', 'exportKeyingMaterial', 'getSharedSigalgs', 'getEphemeralKeyInfo', 'getFinished', 'getPeerFinished', 'getTLSTicket',
-    'getX509Certificate', 'getPeerX509Certificate', 'setKeyCert', 'setMaxSendFragment', 'setServername', 'setSession', 'renegotiate',
-    'disableRenegotiation', 'enableTrace'
-  ]
+describe('the methods of a TLSSocket the browser made', () => {
+  const UNDEFINED = ['getCipher', 'getFinished', 'getPeerFinished', 'getTLSTicket', 'getX509Certificate', 'getPeerX509Certificate']
 
-  it('that report or change the handshake read undefined on a connected socket, where Node\'s TLSSocket has each', async () => {
+  async function socketOf (): Promise<Record<string, () => unknown> & NodeJS.EventEmitter & { destroy: () => void }> {
     installBroker()
     const tls = await import('../tls.js')
-    const socket = tls.connect({ host: 'pinned.example', port: 443 }) as unknown as Record<string, unknown> & NodeJS.EventEmitter
+    const socket = tls.connect({ host: 'pinned.example', port: 443 }) as never
     expect(await connected(socket)).toBe('secureConnect')
+    return socket
+  }
+
+  it('that only the handshake\'s owner can answer say nothing', async () => {
+    const socket = await socketOf()
     expect(UNDEFINED.filter((name) => !(name in nodeTls.TLSSocket.prototype))).toEqual([])
-    expect(UNDEFINED.filter((name) => socket[name] !== undefined)).toEqual([])
-    ;(socket as unknown as { destroy: () => void }).destroy()
+    expect(UNDEFINED.map((name) => socket[name]!())).toEqual(UNDEFINED.map(() => undefined))
+    socket.destroy()
   })
 
   it('that the browser can answer are there', async () => {
-    installBroker()
-    const tls = await import('../tls.js')
-    const socket = tls.connect({ host: 'pinned.example', port: 443 }) as unknown as Record<string, unknown> & NodeJS.EventEmitter
-    expect(await connected(socket)).toBe('secureConnect')
+    const socket = await socketOf()
     for (const name of ['getPeerCertificate', 'getProtocol', 'getSession', 'isSessionReused', 'getCertificate']) {
       expect(typeof socket[name], name).toBe('function')
     }
-    ;(socket as unknown as { destroy: () => void }).destroy()
+    socket.destroy()
   })
 })

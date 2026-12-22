@@ -54,7 +54,7 @@ node.on('unhandledRejection', (reason) => { tell('unhandledrejection', { reason 
 /** The process: about twenty lines of an app's own code. */
 const SERVER = `import fs from 'node:fs'
 import { basename } from 'node:path'
-import { connect } from 'node:http2'
+import { fork } from 'node:child_process'
 
 process.parentPort.on('message', async ({ data, ports }) => {
   if (data.exit !== undefined) process.exit(data.exit)
@@ -68,7 +68,7 @@ process.parentPort.on('message', async ({ data, ports }) => {
   const kept = fs.readFileSync('/orivon/app/data/said.txt', 'utf8')
   if (ports.length > 0) ports[0].postMessage('through the port: ' + kept)
   let refused
-  try { connect('https://example.org') } catch (error) { refused = error.api }
+  try { fork('x.js', { execPath: '/usr/bin/python3' }) } catch (error) { refused = error.api }
   process.parentPort.postMessage({ said: kept, type: process.type, file: basename(__filename), home: process.env.HOME, mode: process.env.MODE, argv: process.argv.slice(2), refused, location: String(self.location) })
 })
 `
@@ -221,7 +221,7 @@ describe('a utility process in a thread of its own', () => {
   it('answers a message, a port and a listed file it imports by path, writes a file synchronously, and exits with its code', async () => {
     expect(await converse('server.js')).toEqual({
       // HOME is the Worker's own, under the variables fork gave. A member the shim refuses, imported by name, is a function that throws by name here too.
-      reply: { said: 'HELLO!', type: 'utility', file: 'server.js', home: '/orivon/app', mode: 'real', argv: ['--flag'], refused: 'http2.connect', location: pathToFileURL(script).href },
+      reply: { said: 'HELLO!', type: 'utility', file: 'server.js', home: '/orivon/app', mode: 'real', argv: ['--flag'], refused: 'child_process.fork options.execPath', location: pathToFileURL(script).href },
       throughPort: 'through the port: HELLO!',
       code: 7
     })
@@ -230,7 +230,7 @@ describe('a utility process in a thread of its own', () => {
 
   it('runs a process built as an ES module from the same script, imported as a module', async () => {
     expect(await converse('module-server.js')).toEqual({
-      reply: { said: 'HELLO!', type: 'utility', file: 'module-server.js', home: '/orivon/app', mode: 'real', argv: ['--flag'], refused: 'http2.connect', location: pathToFileURL(script).href },
+      reply: { said: 'HELLO!', type: 'utility', file: 'module-server.js', home: '/orivon/app', mode: 'real', argv: ['--flag'], refused: 'child_process.fork options.execPath', location: pathToFileURL(script).href },
       throughPort: 'through the port: HELLO!',
       code: 7
     })

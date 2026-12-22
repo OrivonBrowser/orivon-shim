@@ -54,9 +54,11 @@ export function sourceUrlOf (filename: string): string {
  * names (a compiled function body would put it two lines lower); only a column on the first line counts the head's characters.
  * `wrapped` is the whole text of a `Module.wrap` an app replaced (a function expression to run), which is used as it is.
  */
-export function compileWrapper (filename: string, content: string, wrapped?: string): (...args: unknown[]) => unknown {
+export function compileWrapper (filename: string, content: string, wrapped?: string, extra: readonly string[] = []): (...args: unknown[]) => unknown {
   const sourceUrl = `\n//# sourceURL=${sourceUrlOf(filename)}`
-  const text = wrapped ?? `${WRAPPER[0]}${stripBOM(content).replace(/^#!/, '//')}${WRAPPER[1]}`
+  // The names `extra` adds go into the head, on the file's first line, so no line of the file moves.
+  const head = extra.length === 0 ? WRAPPER[0] : WRAPPER[0].replace('__dirname)', `__dirname, ${extra.join(', ')})`)
+  const text = wrapped ?? `${head}${stripBOM(content).replace(/^#!/, '//')}${WRAPPER[1]}`
   try {
     return runInThisContext(`${text}${sourceUrl}`) as (...args: unknown[]) => unknown
   } catch (error) {

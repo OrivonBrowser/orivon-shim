@@ -43,7 +43,8 @@ function installSyncTwin (fs: Record<string, (...args: never[]) => unknown>): Ar
   const calls: Array<{ member: string, args: unknown[] }> = []
   const recording: Record<string, (...args: unknown[]) => unknown> = {}
   for (const [member, run] of Object.entries(fs)) {
-    recording[member] = (...args: unknown[]) => { calls.push({ member, args }); return (run as (...a: unknown[]) => unknown)(...args) }
+    // The shim's index of the root's names (root-index.ts) is written beside the app's calls, and is not one of them.
+    recording[member] = (...args: unknown[]) => { if (!String(args[0]).startsWith('.orivon-shim-root')) calls.push({ member, args }); return (run as (...a: unknown[]) => unknown)(...args) }
   }
   ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({ [SYNCHRONOUS]: { fs: recording } } as unknown as Orivon)
   return calls
@@ -349,7 +350,7 @@ describe('the Worker-only *Sync calls, over the synchronous twin', () => {
 
   it('mkdtempSync appends six random characters and creates it through the twin', async () => {
     const created: string[] = []
-    installSyncTwin({ mkdir: (path: string) => { created.push(path) } })
+    installSyncTwin({ mkdir: (path: string) => { if (!path.startsWith('.orivon-shim-root')) created.push(path) }, writeFile: () => {} })
     const fs = await import('../fs.js')
     const path = fs.mkdtempSync('orivon-')
     expect(path.startsWith('orivon-')).toBe(true)
@@ -366,6 +367,7 @@ describe('every *Sync export creates os.tmpdir() on first use, like the async tw
     const parent = (p: string): string => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '.'
     installSyncTwin({
       stat: (p: string) => { calls.push(`stat ${p}`); if (!dirs.has(p)) throw orivonError('notFound', 'ENOENT'); return { size: 0, isFile: false, isDirectory: true, mtimeMs: 0 } },
+      writeFile: (p: string) => { calls.push(`writeFile ${p}`) },
       mkdir: (p: string, o?: { recursive?: boolean }) => { calls.push(`mkdir ${p}`); if (o?.recursive !== true && !dirs.has(parent(p))) throw orivonError('notFound', 'ENOENT'); dirs.add(p) },
       readdir: (p: string) => { calls.push(`readdir ${p}`); if (!dirs.has(p)) throw orivonError('notFound', 'ENOENT'); return [] },
       rename: (from: string, to: string) => { calls.push(`rename ${from} ${to}`); if (!dirs.has(parent(from))) throw orivonError('notFound', 'ENOENT'); dirs.add(to) },

@@ -131,7 +131,7 @@ describe('session.fromPartition', () => {
     const potoken = page().electron.session.fromPartition('potoken') as Record<string, any>
     expect([potoken.setPermissionCheckHandler(() => false), potoken.setPermissionRequestHandler(() => {})]).toEqual([undefined, undefined])
     await expect(potoken.setProxy({ proxyRules: 'http://127.0.0.1:1' })).rejects.toMatchObject({ name: 'ElectronShimError', api: 'session.setProxy' })
-    await expect(potoken.getCacheSize()).rejects.toMatchObject({ name: 'ElectronShimError', api: 'session.getCacheSize' })
+    await expect(potoken.getCacheSize()).resolves.toBe(0)
     expect(() => potoken.anything()).toThrow(expect.objectContaining({ name: 'ElectronShimError', api: 'session.anything' }))
     expect(potoken.on('will-download', () => {})).toBe(potoken)
   })

@@ -18,7 +18,7 @@ export function validatePort (port: unknown, name = 'Port', allowZero = true): n
   if ((typeof port !== 'number' && typeof port !== 'string') || blank ||
       numeric !== (numeric >>> 0) || numeric > 0xffff || (numeric === 0 && !allowZero)) {
     throw codedError(RangeError, 'ERR_SOCKET_BAD_PORT',
-      `${name} should be >= 0 and < 65536. Received ${describeReceived(port)}.`)
+      `${name} should be ${allowZero ? '>=' : '>'} 0 and < 65536. Received ${describeReceived(port)}.`)
   }
   return numeric
 }
@@ -86,6 +86,14 @@ export function normalizeConnectArgs (args: readonly unknown[]): { options: Conn
 
 /** The port a connect call dials, validated the way Node validates it before any I/O happens. */
 export function connectPort (options: ConnectTarget): number {
+  for (const name of ['objectMode', 'readableObjectMode', 'writableObjectMode']) {
+    if (Boolean(options[name])) {
+      throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The property 'options.${name}' is not supported. Received ${String(options[name])}`)
+    }
+  }
+  if (Boolean(options.host) && typeof options.host !== 'string') {
+    throw codedError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "options.host" property must be of type string. Received ${describeReceived(options.host)}`)
+  }
   if (options.port === undefined) {
     throw codedError(TypeError, 'ERR_MISSING_ARGS', 'The "options" or "port" or "path" argument must be specified')
   }

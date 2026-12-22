@@ -4,13 +4,13 @@
 // exposes the identical object at both `fs.constants` and
 // `fs.promises.constants`.
 
-import { NodeFileHandle, openHandle } from './handle.js'
+import { isCustomIterable, NodeFileHandle, openHandle } from './handle.js'
 import { doOpendir, type Dir, type OpendirOptions } from './dir.js'
 import { doCopyFile, doMkdtemp } from './copy.js'
 import { doCp, type CpOptions } from './cp.js'
 import { globIterate, type GlobOptions } from './glob.js'
 import { doChmod } from './permissions.js'
-import { getOptions, mkdirOptions } from './arguments.js'
+import { getOptions, mkdirOptions, parseFileMode } from './arguments.js'
 import { doChown } from './ownership.js'
 import { doLink } from './hard-links.js'
 import { doTruncate } from './truncate.js'
@@ -22,12 +22,14 @@ import {
   doSymlink, doUnlink, doUtimes,
   type MkdirOptions, type ReaddirOptions, type ReadFileOptions, type RmdirOptions, type RmOptions, type WriteFileOptions
 } from './core.js'
+import { readdirRecursivePromise, wantsRecursive } from './readdir-recursive.js'
 import { statsFor, wantsBigInt, type NodeBigIntStats, type NodeDirent, type NodeStats, type StatOptions } from './stats.js'
 import { FS_CONSTANTS } from './constants.js'
 import { prepareWriteFile, writeFilePrepared } from './write-file.js'
 import { encodingOf } from '../encoding.js'
 import { pathText, type PathLike } from './paths.js'
 import { checkedTimes } from './timestamp.js'
+import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 import { refuseShim } from '../errors.js'
 import { Buffer } from 'buffer'
@@ -46,7 +48,21 @@ async function writeFile (path: PathLike | NodeFileHandle, data: unknown, option
 
 async function appendFile (path: PathLike | NodeFileHandle, data: unknown, options?: WriteFileOptions | string | null): Promise<void> {
   if (!(path instanceof NodeFileHandle)) pathText(path)
+  // Node's promise form is `writeFile` with the flag `a`, which takes an iterable of pieces, undocumented here.
+  if (isCustomIterable(data)) return await appendPieces(path, data, options)
   await doAppendFile(path, data, options)
+}
+
+async function appendPieces (path: PathLike | NodeFileHandle, data: unknown, options?: WriteFileOptions | string | null): Promise<void> {
+  const given = getOptions(options, { encoding: 'utf8', mode: 0o666, flag: 'a' } as WriteFileOptions) as WriteFileOptions
+  if (path instanceof NodeFileHandle) return await path.writeFile(data, given)
+  const handle = await openHandle(path, given.flag === undefined || given.flag === '' ? 'a' : given.flag, parseFileMode(given.mode, 'mode', 0o666))
+  try {
+    await handle.writeFile(data, given)
+    if (given.flush === true) await handle.sync()
+  } finally {
+    await handle.close()
+  }
 }
 
 async function mkdir (path: PathLike, options?: MkdirOptions | number | string | null): Promise<string | undefined> {
@@ -60,6 +76,7 @@ async function readdir (path: PathLike, options: ReaddirOptions & { withFileType
 async function readdir (path: PathLike, options: ReaddirOptions & { encoding: 'buffer' }): Promise<readonly Uint8Array[]>
 async function readdir (path: PathLike, options?: ReaddirOptions | string | null): Promise<readonly string[]>
 async function readdir (path: PathLike, options?: ReaddirOptions | string | null): Promise<ReadonlyArray<string | Uint8Array | NodeDirent>> {
+  if (wantsRecursive(options, false)) return await readdirRecursivePromise(path, options)
   return await doReaddir(path, options)
 }
 
@@ -142,9 +159,9 @@ async function * glob (pattern: string | readonly string[], options?: GlobOption
   yield * globIterate(pattern, options)
 }
 
-/** `mode` is accepted for Node signature parity; doAccess's own header says why it cannot be distinguished. */
-async function access (path: PathLike, _mode?: number): Promise<void> {
-  await doAccess(path)
+/** `mode` is read only for the system's programs (system-bin.ts); doAccess's own header says why elsewhere it is not. */
+async function access (path: PathLike, mode?: number): Promise<void> {
+  await doAccess(path, 'access', mode)
 }
 
 /** No mode to set (permissions.ts): succeeds after an existence check. */
@@ -161,7 +178,7 @@ async function lchown (path: PathLike, uid: number, gid: number): Promise<void> 
   await doChown(path, uid, gid, 'lchown')
 }
 
-/** Always `EPERM` once the arguments, the source and the destination are checked (hard-links.ts). */
+/** A second name for a file (hard-links.ts). */
 async function link (existingPath: PathLike, newPath: PathLike): Promise<void> {
   await doLink(existingPath, newPath)
 }
@@ -218,7 +235,7 @@ const promises = refusingProxy({
   utimes,
   watch: watchPromise,
   writeFile
-}, otherFsPromisesMember)
+}, otherFsPromisesMember, REFUSED_NAMES['fs/promises'] ?? [])
 
 // The `fs/promises` module target (module-map.ts) is this file itself: the
 // same object as fs.promises, as default export and as named members.

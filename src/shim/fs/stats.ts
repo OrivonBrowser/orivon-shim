@@ -5,7 +5,10 @@
 // webtorrent's own torrent.js calls `stat.mtime.getTime()`, which a plain `mtimeMs` field would not satisfy.
 
 import type { FileStat } from '../../contracts/handles.js'
+import { modeOf } from './modes.js'
+import { linkCount } from './links.js'
 import { keptTimes } from './times.js'
+import { systemMode } from '../system-programs.js'
 
 interface StatsFields<Value extends number | bigint> {
   readonly dev: Value
@@ -62,6 +65,8 @@ const S_IFLNK = 0o120000
 const S_IFSOCK = 0o140000
 const BLOCK_SIZE = 4096
 const NANOSECONDS_PER_MS = 1_000_000
+/** The owner and group of the app's files: the user `process.getuid()` answers. */
+const OWNER = 1000
 
 type Instance = Record<string, unknown>
 type ModeCheck = (this: Instance, property: number) => boolean
@@ -186,7 +191,7 @@ Object.defineProperty(deprecated, 'name', { value: 'deprecated', configurable: t
 export const FsStats = deprecated as unknown as StatsConstructor
 
 /** FNV-1a over the confined path, kept below 2^53 so it stays a safe integer. */
-function inodeOf (identity: string): number {
+export function inodeOf (identity: string): number {
   let high = 0x811c9dc5
   let low = 0x01000193
   for (let i = 0; i < identity.length; i++) {
@@ -200,22 +205,24 @@ function inodeOf (identity: string): number {
  * `identity` is the confined path the stat was taken of: two stats of one path
  * agree on `ino`, and two paths differ. orivon.fs reports only size, kind and
  * mtime, so every other field is a fixed, plausible answer (README.md's Design
- * notes has the list) and atime, ctime and birthtime all follow mtime, unless the times of the file were set (times.ts). `linkTarget` is given for the stat of a symbolic link
+ * notes has the list): the mode is the kept one (modes.ts) or the usual one, and atime, ctime and birthtime follow mtime
+ * unless the store says otherwise (times.ts). `linkTarget` is given for the stat of a symbolic link
  * (links.ts): the entry reads as a link whose size is its target's byte length, with the mode `lstat` gives a link.
  * orivon.fs never reports a symlink as its own kind (handle-contracts.md's FileHandle section: symlinks that would
  * escape confinement are denied before any access, and one that does not escape resolves transparently to whatever it
  * points at); only a link the shim keeps itself (links.ts) is one.
  */
-export function toNodeStats (stat: FileStat, identity = '', linkTarget?: string): NodeStats {
+export function toNodeStats (stat: FileStat, identity = '', linkTarget?: string, socket = false): NodeStats {
   const link = linkTarget !== undefined
-  const size = link ? new TextEncoder().encode(linkTarget).length : stat.size
+  // A socket entry (socket-entries.ts) is a file that holds a mark: it reads as the empty socket file Node's is.
+  const size = socket ? 0 : link ? new TextEncoder().encode(linkTarget).length : stat.size
   const times = keptTimes(identity, stat)
   return new NewStats(
     1,
-    link ? S_IFLNK | 0o777 : stat.isDirectory ? S_IFDIR | 0o700 : S_IFREG | 0o600,
-    1,
-    0,
-    0,
+    systemMode(identity) ?? (socket ? S_IFSOCK | 0o755 : link ? S_IFLNK | 0o777 : (stat.isDirectory ? S_IFDIR : S_IFREG) | modeOf(identity, stat.isDirectory)),
+    linkCount(identity),
+    OWNER,
+    OWNER,
     0,
     BLOCK_SIZE,
     inodeOf(identity),
@@ -279,6 +286,15 @@ const UV_DIRENT_BLOCK = 7
 
 const kType = Symbol('type')
 
+/** The type of an entry whose kind is not asked yet (`lazyDirent`), and how each such entry asks. */
+const UNASKED = -1
+const asks = new WeakMap<Dirent, () => number>()
+
+function typeOf (entry: Dirent): number {
+  if (entry[kType] === UNASKED) entry[kType] = (asks.get(entry) as () => number)()
+  return entry[kType]
+}
+
 /**
  * `fs.Dirent`, as Node 24 has it: `name`, `parentPath` and the type under a symbol, with no `path` (Node removed it).
  * `readdir(path, { withFileTypes: true })`'s entries are these, made by `direntOf`.
@@ -294,13 +310,13 @@ export class Dirent {
     this[kType] = type
   }
 
-  isDirectory (): boolean { return this[kType] === UV_DIRENT_DIR }
-  isFile (): boolean { return this[kType] === UV_DIRENT_FILE }
-  isBlockDevice (): boolean { return this[kType] === UV_DIRENT_BLOCK }
-  isCharacterDevice (): boolean { return this[kType] === UV_DIRENT_CHAR }
-  isSymbolicLink (): boolean { return this[kType] === UV_DIRENT_LINK }
-  isFIFO (): boolean { return this[kType] === UV_DIRENT_FIFO }
-  isSocket (): boolean { return this[kType] === UV_DIRENT_SOCKET }
+  isDirectory (): boolean { return typeOf(this) === UV_DIRENT_DIR }
+  isFile (): boolean { return typeOf(this) === UV_DIRENT_FILE }
+  isBlockDevice (): boolean { return typeOf(this) === UV_DIRENT_BLOCK }
+  isCharacterDevice (): boolean { return typeOf(this) === UV_DIRENT_CHAR }
+  isSymbolicLink (): boolean { return typeOf(this) === UV_DIRENT_LINK }
+  isFIFO (): boolean { return typeOf(this) === UV_DIRENT_FIFO }
+  isSocket (): boolean { return typeOf(this) === UV_DIRENT_SOCKET }
 }
 
 Object.defineProperty(Dirent, 'name', { value: 'Dirent', configurable: true })
@@ -313,7 +329,25 @@ export type NodeDirent = Dirent
  * `buffer`, a string for the others) or the folder was opened with a path that is not a string (a `Buffer`, as Node's are).
  */
 export function direntNamed (entry: Dirent, name: string | Uint8Array, parentPath: string | Uint8Array): Dirent {
-  return new Dirent(name as string, entry[kType], parentPath as string)
+  const named = new Dirent(name as string, entry[kType], parentPath as string)
+  if (entry[kType] === UNASKED) asks.set(named, () => typeOf(entry))
+  return named
+}
+
+/** An entry whose kind is asked, once, the first time any of its `is` methods is called. */
+export function lazyDirent (name: string, parentPath: string, ask: () => { readonly stat: FileStat | undefined, readonly link: boolean, readonly socket?: boolean }): Dirent {
+  const entry = new Dirent(name, UNASKED, parentPath)
+  asks.set(entry, () => {
+    const { stat, link, socket } = ask()
+    return typeFrom(stat, link, socket)
+  })
+  return entry
+}
+
+function typeFrom (stat: FileStat | undefined, link: boolean, socket = false): number {
+  if (socket) return UV_DIRENT_SOCKET
+  if (link) return UV_DIRENT_LINK
+  return stat?.isDirectory === true ? UV_DIRENT_DIR : stat?.isFile === true ? UV_DIRENT_FILE : UV_DIRENT_UNKNOWN
 }
 
 /**
@@ -321,9 +355,6 @@ export function direntNamed (entry: Dirent, name: string | Uint8Array, parentPat
  * stat per entry; an entry that vanished between the two calls reads as neither file nor directory. `link` says the entry
  * is a symbolic link the shim keeps (links.ts): it is neither a file nor a folder, whatever its own file is.
  */
-export function direntOf (name: string, parentPath: string, stat: FileStat | undefined, link = false): Dirent {
-  const type = link
-    ? UV_DIRENT_LINK
-    : stat?.isDirectory === true ? UV_DIRENT_DIR : stat?.isFile === true ? UV_DIRENT_FILE : UV_DIRENT_UNKNOWN
-  return new Dirent(name, type, parentPath)
+export function direntOf (name: string, parentPath: string, stat: FileStat | undefined, link = false, socket = false): Dirent {
+  return new Dirent(name, typeFrom(stat, link, socket), parentPath)
 }

@@ -4,7 +4,6 @@ import type { TcpServer, UdpSocket } from '../../../contracts/handles.js'
 import type { BindScope } from '../../../contracts/index.js'
 import { createFakeTcpServer } from '../../tests/support/fake-tcp-server.js'
 import { createFakeUdpSocket } from '../../tests/support/fake-udp-socket.js'
-import { OrivonShimError } from '../../errors.js'
 import { Server } from '../server.js'
 import type { NetListenFn } from '../server.js'
 import { Socket } from '../dgram-socket.js'
@@ -86,9 +85,12 @@ describe('net.Server#listen -- the scope a host asks for', () => {
     expect(listen).toHaveBeenCalledTimes(1)
   })
 
-  it('a host that is one other address is still refused by name, before the broker is asked', () => {
+  it('a host that is one other address is EADDRNOTAVAIL, before the broker is asked', async () => {
     const listen = vi.fn<NetListenFn>(async () => createFakeTcpServer().server as TcpServer)
-    expect(() => new Server(listen).listen(6881, '192.168.1.5')).toThrow(OrivonShimError)
+    const server = new Server(listen)
+    const failure = new Promise<Error & { code?: string }>((resolve) => server.once('error', resolve))
+    server.listen(6881, '192.168.1.5')
+    expect((await failure).code).toBe('EADDRNOTAVAIL')
     expect(listen).not.toHaveBeenCalled()
   })
 })
@@ -138,9 +140,12 @@ describe('dgram.Socket#bind -- the scope an address asks for', () => {
     expect(socket.address()).toEqual({ address: '127.0.0.1', port: 6881, family: 'IPv4' })
   })
 
-  it('an address that is one other interface is refused by name, before the broker is asked', () => {
+  it('an address that is one other interface is EADDRNOTAVAIL, before the broker is asked', async () => {
     const bindFn = vi.fn(async () => bound().socket as UdpSocket)
-    expect(() => new Socket(bindFn).bind(6881, '192.168.1.5')).toThrow(OrivonShimError)
+    const socket = new Socket(bindFn)
+    const failure = new Promise<Error & { code?: string }>((resolve) => socket.once('error', resolve))
+    socket.bind(6881, '192.168.1.5')
+    expect((await failure).code).toBe('EADDRNOTAVAIL')
     expect(bindFn).not.toHaveBeenCalled()
   })
 })

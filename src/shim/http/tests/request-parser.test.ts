@@ -51,19 +51,23 @@ describe('HttpRequestParser: the head', () => {
     ['unknown method', 'FOO / HTTP/1.1\r\n\r\n', 'HPE_INVALID_METHOD'],
     ['lower-case method', 'get / HTTP/1.1\r\n\r\n', 'HPE_INVALID_METHOD'],
     ['unsupported version', 'GET / HTTP/9.9\r\n\r\n', 'HPE_INVALID_VERSION'],
-    ['space in the target', 'GET /a b HTTP/1.1\r\n\r\n', 'HPE_INVALID_URL'],
+    ['space in the target', 'GET /a b HTTP/1.1\r\n\r\n', 'HPE_INVALID_CONSTANT'],
     ['header without a colon', 'GET / HTTP/1.1\r\nBad\r\n\r\n', 'HPE_INVALID_HEADER_TOKEN'],
     ['space before the colon', 'GET / HTTP/1.1\r\nA : b\r\n\r\n', 'HPE_INVALID_HEADER_TOKEN'],
     ['a folded header', 'GET / HTTP/1.1\r\nA: b\r\n c\r\n\r\n', 'HPE_INVALID_HEADER_TOKEN'],
-    ['both length and chunking', 'POST / HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n', 'HPE_UNEXPECTED_CONTENT_LENGTH'],
+    ['both length and chunking', 'POST / HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n', 'HPE_INVALID_TRANSFER_ENCODING'],
     ['a repeated Content-Length', 'POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\n', 'HPE_UNEXPECTED_CONTENT_LENGTH'],
-    ['a Content-Length that is not a number', 'POST / HTTP/1.1\r\nContent-Length: abc\r\n\r\n', 'HPE_INVALID_CONTENT_LENGTH'],
-    ['a coding that does not end in chunked', 'POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n', 'HPE_INVALID_TRANSFER_ENCODING']
+    ['a Content-Length that is not a number', 'POST / HTTP/1.1\r\nContent-Length: abc\r\n\r\n', 'HPE_INVALID_CONTENT_LENGTH']
   ])('rejects %s with llhttp\'s code', (_name, text, code) => {
     const { seen, parser } = parse([text])
     expect(seen.errors).toEqual([code])
     expect(seen.heads).toHaveLength(0)
     expect(parser.finished).toBe(true)
+  })
+
+  it('reads the head of a request whose coding does not end in chunked before refusing its body, as llhttp does', () => {
+    const { seen } = parse(['POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n'])
+    expect([seen.heads.length, seen.errors]).toEqual([1, ['HPE_INVALID_TRANSFER_ENCODING']])
   })
 
   it('fails a head past the size cap with HPE_HEADER_OVERFLOW, terminated or not', () => {
@@ -98,7 +102,7 @@ describe('HttpRequestParser: the body', () => {
   it('decodes chunks with extensions and collects the trailers', () => {
     const { seen } = parse(['POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n3;ext=1\r\ndef\r\n0\r\nX-T: 1\r\n\r\n'])
     expect(seen.body.join('')).toBe('abcdef')
-    expect(seen.trailers).toEqual([['X-T: 1']])
+    expect(seen.trailers).toEqual([['X-T', '1']])
     expect(seen.complete).toBe(1)
   })
 
@@ -115,7 +119,7 @@ describe('HttpRequestParser: the body', () => {
   it('accepts a trailer section within the bound', () => {
     const { seen } = parse(['POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nX-A: 1\r\nX-B: 2\r\n\r\n'], { maxHeaderSize: 1024 })
     expect(seen.errors).toEqual([])
-    expect(seen.trailers).toEqual([['X-A: 1', 'X-B: 2']])
+    expect(seen.trailers).toEqual([['X-A', '1', 'X-B', '2']])
     expect(seen.complete).toBe(1)
   })
 

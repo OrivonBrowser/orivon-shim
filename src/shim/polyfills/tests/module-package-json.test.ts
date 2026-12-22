@@ -19,7 +19,7 @@ describe.skipIf(process.platform === 'win32')('findPackageJSON against Node 24',
 
   it('refuses a call with no specifier and a base that is not a string or a URL, as Node does', () => {
     const shimFind = (sides.shimModule as unknown as { findPackageJSON: (...args: unknown[]) => unknown }).findPackageJSON
-    for (const args of [[], [5], [undefined], [{}], ['./x', 5], ['./x', null], ['./x', {}]] as unknown[][]) {
+    for (const args of [[], [5], [undefined], [{}], ['pkg'], ['pkg', 'foo:bar'], ['./x', 5], ['./x', null], ['./x', {}]] as unknown[][]) {
       let expected: unknown
       let actual: unknown
       try { nodeModule.findPackageJSON(...args) } catch (error) { expected = { code: (error as { code?: string }).code, name: (error as Error).name, message: (error as Error).message } }

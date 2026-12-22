@@ -47,6 +47,6 @@ describe('webFrame', () => {
 
   it('any other member throws by name', () => {
     const webFrame = createWebFrame(fakeWindow()) as unknown as Record<string, () => unknown>
-    expect(() => webFrame.getResourceUsage!()).toThrow(/webFrame\.getResourceUsage/)
+    expect(() => webFrame.findFrameByName!()).toThrow(/webFrame\.findFrameByName/)
   })
 })

@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { callDeadline, carriedOutBefore, refuseLate } from '../call-deadline.js'
 import { serveOrivon } from '../orivon-server.js'
+import { LATE } from '../sync-channel.js'
 
 afterEach(() => { vi.restoreAllMocks() })
 
@@ -28,12 +29,12 @@ describe('a call that must not be carried out late', () => {
     const written: string[] = []
     const { port1, port2 } = new MessageChannel()
     const server = serveOrivon(port1, { fs: { rm: async (path: string) => { written.push(path) } } })
-    const reply = async (id: number, before: number): Promise<{ ok: boolean, error?: { code?: string } }> => await new Promise((resolve) => {
+    const reply = async (id: number, by: number): Promise<{ ok: boolean, error?: { code?: string } }> => await new Promise((resolve) => {
       port2.onmessage = ({ data }: MessageEvent<{ id: number, ok: boolean }>) => { if (data.id === id) resolve(data) }
-      port2.postMessage({ path: ['fs', 'rm'], args: [String(id)], id, before })
+      port2.postMessage({ path: ['fs', 'rm'], args: [String(id)], id, by })
     })
     expect(await reply(1, Date.now() + 60_000)).toMatchObject({ ok: true })
-    expect(await reply(2, Date.now() - 1)).toMatchObject({ ok: false, error: { code: 'timeout' } })
+    expect(await reply(2, Date.now() - 1)).toMatchObject({ ok: false, error: { code: LATE } })
     expect(written).toEqual(['1'])
     await server.dispose()
     port1.close()

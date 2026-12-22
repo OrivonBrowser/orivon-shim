@@ -23,6 +23,17 @@ type Reading = Record<string, unknown>
 
 const PERCENTILES = [0.0001, 0.5, 1, 10, 25, 49.99, 50, 75, 90, 99, 99.9, 99.99, 99.999, 100]
 
+/**
+ * Node computes `stddev` as a square root in its native histogram's double arithmetic, and Node built for arm64 (the macOS
+ * runners) can answer a few binary digits apart from Node on x64, whose answer the shim gives (812452102621288.4 where x64
+ * answers 812452102621288.5). On another architecture than x64, Node's `stddev` is the expected value within 15
+ * significant digits, compared with the shim's in full; on x64 every digit must be equal.
+ */
+function stddevOf (histogram: unknown, value: number): unknown {
+  if (process.arch === 'x64' || histogram instanceof Histogram || value === 0 || !Number.isFinite(value)) return value
+  return expect.closeTo(value, 14 - Math.floor(Math.log10(Math.abs(value))))
+}
+
 /** Everything a histogram answers, as plain data. */
 function read (histogram: ReturnType<typeof nodeCreateHistogram>): Reading {
   const out: Reading = {
@@ -33,18 +44,24 @@ function read (histogram: ReturnType<typeof nodeCreateHistogram>): Reading {
     max: histogram.max,
     maxBigInt: histogram.maxBigInt,
     mean: histogram.mean,
-    stddev: histogram.stddev,
+    stddev: stddevOf(histogram, histogram.stddev),
     exceeds: histogram.exceeds,
     exceedsBigInt: histogram.exceedsBigInt,
     percentiles: [...histogram.percentiles],
     percentilesBigInt: [...histogram.percentilesBigInt],
-    json: (histogram as unknown as { toJSON: () => unknown }).toJSON()
+    json: jsonOf(histogram)
   }
   for (const percentile of PERCENTILES) {
     out[`p${percentile}`] = histogram.percentile(percentile)
     out[`pb${percentile}`] = histogram.percentileBigInt(percentile)
   }
   return out
+}
+
+/** A histogram's `toJSON()`, with its `stddev` read as `stddevOf` reads it. */
+function jsonOf (histogram: unknown): unknown {
+  const json = (histogram as { toJSON: () => unknown }).toJSON() as { stddev?: unknown }
+  return typeof json?.stddev === 'number' ? { ...json, stddev: stddevOf(histogram, json.stddev) } : json
 }
 
 /** The same call on both histograms. */

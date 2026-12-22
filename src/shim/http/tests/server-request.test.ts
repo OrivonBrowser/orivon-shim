@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { request } from 'node:http'
 import { Readable } from 'node:stream'
 import type { IncomingMessage } from '../message.js'
+import { createServer } from '../server.js'
 import { fetchFrom, rawExchange, splitReply, startServer, stopServers, waitFor } from '../../tests/support/http-server-harness.js'
 
 afterEach(stopServers)
@@ -208,5 +209,12 @@ describe('Expect: 100-continue', () => {
     server.on('checkExpectation', (_req, res) => { res.writeHead(418); res.end() })
     const handled = await rawExchange(port, 'POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nExpect: foo\r\n\r\n', { until: '418' })
     expect(handled.data).toContain('HTTP/1.1 418')
+  })
+})
+
+describe('createServer', () => {
+  it.each([undefined, null, {}])('attaches the listener given after %s options, as Node\'s does', (options) => {
+    const listener = (): void => {}
+    expect(createServer(options as never, listener).listeners('request')).toEqual([listener])
   })
 })

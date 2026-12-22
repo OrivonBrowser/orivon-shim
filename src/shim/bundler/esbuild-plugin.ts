@@ -10,8 +10,16 @@ import { builtinModules, createRequire } from 'node:module'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OnResolveArgs, OnResolveResult, Plugin, PluginBuild, TransformFailure } from 'esbuild'
+import { globalBindingsStep } from './global-bindings.ts'
 import { FEATURE_MODULES, namedFeaturesStep } from './named-features.ts'
-import { registerOptions } from './plugin-options.ts'
+import { carryMapped as mapped } from './carry-mapped.ts'
+import { carryContext as carry, registerContext } from './context-step.ts'
+import { registerOptions, virtualDirnameStep } from './plugin-options.ts'
+import { registerBrowserBuildsWarning } from './browser-builds.ts'
+import { registerChildModules } from './child-modules.ts'
+import { NODE_EXPORT_EVERYWHERE, nodeExportOf, takesNodeBuilds, useNodeBuilds } from './program-platform.ts'
+import { requireMembersStep } from './require-members.ts'
+import { registerRequireEsm } from './require-esm.ts'
 import { registerSourcePass } from './source-pass.ts'
 import { registerSyncHold } from './sync-agent.ts'
 
@@ -64,6 +72,9 @@ const EMPTY_MODULE = `${HERE}empty.cjs`
  */
 const REMOTE_MAIN = '@electron/remote/main'
 const REMOTE_MAIN_MODULE = `${HERE}remote-main.cjs`
+/** The table's row for `electron`, and the module the plugin answers it with (`page-electron.ts`). */
+const ELECTRON_ROW = '../shim-electron/index.js'
+const PAGE_ELECTRON_MODULE = `${HERE}page-electron.ts`
 const PACKAGE_RESOLVE_MARK = 'orivon-shim-package-resolve'
 const REQUIRE_NAMESPACE = 'orivon-shim-require'
 const PACKAGE_SOURCES = `${join(realpathSync(PACKAGE_ROOT), 'src')}${sep}`
@@ -133,6 +144,8 @@ function requireWrapper (file: string): OnResolveResult {
   return { path: wrapperName(file), namespace: REQUIRE_NAMESPACE, pluginData: file }
 }
 
+const ATOMICS_WAIT = join(SHIM_DIR, 'polyfills', 'atomics-wait.ts')
+
 /** Specifiers a port imports by a name of the shim's own choosing. */
 const SHIM_SUBPATHS: Readonly<Record<string, string>> = {
   'orivon-node-shim/sqlite-ready': join(SHIM_DIR, 'sqlite', 'ready.ts'),
@@ -152,7 +165,9 @@ const PACKAGE_REPLACEMENTS: Readonly<Record<string, string>> = {
 export function shimAssets (): readonly { readonly name: string, readonly path: string }[] {
   return [
     { name: 'sqlite3.wasm', path: join(shimPackageDir('@sqlite.org/sqlite-wasm'), 'dist', 'sqlite3.wasm') },
-    { name: 'orivon-shim-sync-agent.js', path: join(SHIM_DIR, 'fs', 'sync-agent-worker.js') }
+    { name: 'orivon-shim-sync-agent.js', path: join(SHIM_DIR, 'fs', 'sync-agent-worker.js') },
+    // What `node -e` and a script of the site's folder run in (child-process/node-program.ts).
+    { name: 'orivon-node.js', path: join(SHIM_DIR, 'child-process', 'node-runner.js') }
   ]
 }
 
@@ -375,6 +390,20 @@ async function viaEsbuild (build: PluginBuild, args: OnResolveArgs): Promise<OnR
   return await nestedResolve(build, args.path, args)
 }
 
+/**
+ * For another esbuild plugin whose `onLoad` answers for a file, which this plugin's pass then never sees: the text it is
+ * about to return, with the calls that carry `AsyncLocalStorage`'s store across each `await`. `source` is JavaScript,
+ * or TypeScript with no `enum`, JSX or parameter property; the answer goes under the same loader.
+ */
+export function carryContext (source: string, file: string): string {
+  return carry(source, file)
+}
+
+// What `@orivon/shim/vite` and `@orivon/shim/webpack` (vite.js, webpack.js) rewrite a module with.
+export function carryMapped (source: string, options: { readonly carrier: string, readonly scripts?: 'require', readonly mappings?: string | undefined }): { readonly code: string, readonly mappings: string } | undefined {
+  return mapped(source, options)
+}
+
 /** Which code of a built Electron app a bundle holds: the page's own scripts, the main process, the preload, or a utility process. */
 export type BundleRole = 'page' | 'main' | 'preload' | 'process'
 
@@ -390,8 +419,14 @@ export interface StandIn {
   readonly line: number
 }
 
-/** Every option is off where it is left out; README.md says what each is for, and what the plugin does with none. */
+/** Each option but `asyncContext` is off where it is left out; README.md says what each is for, and what the plugin does with none. */
 export interface ShimPluginOptions {
+  /**
+   * `'node'`: a package with a Node build and a browser build gives the Node one, whatever `platform` says, as a page
+   * with Node integration takes it. `'browser'`: the browser one where `platform` is `'browser'`. Left out, it is
+   * `'node'` under `role: 'main'` and `'process'` and `'browser'` otherwise; `platform: 'node'` always takes Node's.
+   */
+  readonly builds?: 'node' | 'browser'
   /**
    * `'bundled'`, the default: the shim's modules are in the bundle. `'shared'`: the bundle holds none of them. Each
    * built-in and `electron` is a stub that reads the module from the one runtime a built Electron app loads first
@@ -415,24 +450,55 @@ export interface ShimPluginOptions {
    * stand-ins of the build that ran last, in order of file and line. In the app's own files both stay build errors.
    */
   readonly standIns?: StandIn[]
+  /**
+   * Whether the app's async functions are rewritten so that `AsyncLocalStorage`'s store and the ids of async_hooks
+   * follow an `await`. `'auto'`, the default under `modules: 'bundled'`: when the app's own code asks for
+   * `async_hooks`, `domain` or `node:test`. `true`, the default under `modules: 'shared'`, where each bundle is built
+   * alone and cannot know whether another asks, rewrites whatever the app imports. `false` rewrites nothing.
+   */
+  readonly asyncContext?: boolean | 'auto'
+  /**
+   * A `fork` of a file the build can read is bundled beside the output, under `orivon-child/`, for the site to list in
+   * its manifest (child-modules.ts). `false` leaves every child to the build that uses the plugin, where it bundles them
+   * itself; a list names, against the app's folder, the files a program forks by a path it makes only as it runs.
+   */
+  readonly forks?: false | readonly string[]
+  /** Given a list, the plugin fills it with each child bundle it wrote: its name below the output, and its path. */
+  readonly children?: Array<{ readonly name: string, readonly path: string }> | undefined
 }
 
 export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
   return {
     name: 'orivon-shim',
     setup (build) {
+      if (takesNodeBuilds(options.builds, options.role)) useNodeBuilds(build.initialOptions)
+      build.onResolve({ filter: NODE_EXPORT_EVERYWHERE }, (args) => {
+        const dir = installedAt(args.path, args.resolveDir)
+        const file = dir === undefined ? undefined : nodeExportOf(dir)
+        return file === undefined ? undefined : { path: file }
+      })
+      registerRequireEsm(build)
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))
-      const optional = registerOptions(build, options, PACKAGE_SOURCES, TABLE.virtualRoot)
+      const context = registerContext(build, options.asyncContext ?? (options.modules === 'shared' ? true : 'auto'), PACKAGE_SOURCES, specifiers, (plugin) => plugin.name === 'orivon-shim')
+      const optional = registerOptions(build, options, isShimTree, PACKAGE_SOURCES, TABLE.virtualRoot)
       // Before the source pass, whose `onLoad` would otherwise answer for the entry the hold stands in for.
       registerSyncHold(build, {
         shared: options.modules === 'shared',
         skip: options.role === 'preload' || options.role === 'process',
-        isShimTree
+        isShimTree,
+        // The module the helper loads to run a synchronous child is built with the same plugin.
+        plugin: () => orivonShimPlugin()
       })
       // Every change to an app's own files is a step of this one pass, in the order given.
-      registerSourcePass(build, PACKAGE_SOURCES, [...optional.steps, namedFeaturesStep(build, options.modules === 'shared', isShimTree)])
+      // An Electron app's processes are listed in its manifest and built by their own builds (`dirname`).
+      const forked = options.dirname === undefined ? [registerChildModules(build, options, TABLE.virtualRoot, join(SHIM_DIR, 'child-signals-install.ts'), (each) => [orivonShimPlugin(each)]).step] : []
+      const warned = options.builds === undefined && !takesNodeBuilds(options.builds, options.role) ? [registerBrowserBuildsWarning(build, isShimTree)] : []
+      registerSourcePass(build, PACKAGE_SOURCES, [...warned, ...optional.steps, ...forked, ...(options.dirname === undefined && options.role !== 'preload' ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : []), namedFeaturesStep(build, options.modules === 'shared', isShimTree), globalBindingsStep(build, isShimTree), requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree), ...(context.step === undefined ? [] : [context.step])])
       build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join(SHIM_DIR, FEATURE_MODULES[args.path as keyof typeof FEATURE_MODULES]) } : undefined)
       const packageRows: Record<string, Promise<Awaited<ReturnType<PluginBuild['resolve']>>>> = {}
+      // `Atomics.wait` where the bundle names it (polyfills/atomics-wait.ts); left out of one that does not.
+      build.initialOptions.inject = [...build.initialOptions.inject ?? [], ATOMICS_WAIT]
+      build.onResolve({ filter: /[\\/]polyfills[\\/]atomics-wait\.ts$/ }, (args) => args.path === ATOMICS_WAIT ? { path: ATOMICS_WAIT, sideEffects: false } : undefined)
       build.onResolve({ filter: /^(orivon-node-shim\/(?:sqlite|sync)-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
         const shimPath = SHIM_SUBPATHS[args.path]
         return { path: shimPath ?? sqliteEngine() }
@@ -446,6 +512,10 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
           resolveDir: dirname(args.path)
         }))
       }
+      // `asn1.js` asks `vm` only to give a generated constructor a name, and names none where `vm` does not answer: left
+      // unanswered, `crypto`'s key decoding brings neither the context engine nor its parser into a bundle.
+      build.onResolve({ filter: /^vm$/ }, (args) => /[\\/]node_modules[\\/]asn1\.js[\\/]/.test(args.importer) ? { path: 'vm', namespace: 'orivon-unanswered' } : undefined)
+      build.onLoad({ filter: /^vm$/, namespace: 'orivon-unanswered' }, () => ({ contents: '', loader: 'js' }))
       build.onResolve({ filter: /^better-sqlite3$/ }, (args) => {
         const path = PACKAGE_REPLACEMENTS[args.path] as string
         // The package is `module.exports = Database`: a require() gets the default export, not a namespace copy.
@@ -457,7 +527,8 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
         const stub = optional.shared?.(entry.prefixOnly === true ? `node:${entry.specifier}` : entry.specifier, args)
         if (stub !== undefined) return stub
         if (entry.kind === 'local') {
-          const path = join(SHIM_DIR, entry.implementation.replace(/\.js$/, '.ts'))
+          // A bundle that holds its own modules gets the `electron` that carries what the boot gives a built app's.
+          const path = entry.implementation === ELECTRON_ROW ? PAGE_ELECTRON_MODULE : join(SHIM_DIR, entry.implementation.replace(/\.js$/, '.ts'))
           // A CommonJS `require('assert')` is the module object itself in Node, and `require('process')` is the global: esbuild would hand it a copy of the ES module's namespace.
           return args.kind === 'require-call' ? requireWrapper(path) : { path }
         }
@@ -497,7 +568,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
         const source = readFileSync(args.path, 'utf8')
         try {
           const { code } = await build.esbuild.transform(source, { loader: 'ts', tsconfigRaw: shimTsconfigRaw, sourcefile: args.path, sourcemap })
-          return { contents: withNotice(code), loader: 'js' }
+          return { contents: withNotice(await context.shimFile(code, args.path)), loader: 'js' }
         } catch (failure) {
           const errors = (failure as Partial<TransformFailure>).errors
           if (errors === undefined) throw failure

@@ -211,6 +211,9 @@ interface Flight {
 
 /** The servers of one `Resolver`, its timing options, and the queries it has in flight. */
 export class Channel {
+  /** Whether the app has given a list: a resolver that was never given one has no computer's servers to ask. */
+  named = false
+
   /** The servers, and for each how many queries in a row it has failed, which the order of the next attempts follows. */
   private roster: { servers: readonly Server[], failures: number[] } = { servers: [], failures: [] }
   localAddress: { ipv4: string | undefined, ipv6: string | undefined } = { ipv4: undefined, ipv6: undefined }
@@ -225,6 +228,7 @@ export class Channel {
 
   /** A new list starts every server with no failure, as c-ares does for the list it is given. */
   set servers (servers: readonly Server[]) {
+    this.named = true
     this.roster = { servers, failures: servers.map(() => 0) }
   }
 

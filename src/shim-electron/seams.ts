@@ -163,6 +163,8 @@ export interface PageHost {
    * `ready-to-show` listener runs before the replayed `load`.
    */
   release (): void
+  /** Ends the hold with nothing run: the first window's page is a frame over this document, which stays as it is. */
+  discard?: (() => void) | undefined
   /** Resolves once the replayed `DOMContentLoaded` has been dispatched (step 4). The same promise on every call. */
   whenDomReady (): Promise<void>
   /** Resolves two animation frames after step 4, or after 100 ms in a tab that draws no frames (step 5). It always resolves. */
@@ -198,7 +200,7 @@ export interface AppLike extends Emitter {
  * is kept; `getPath('userData')` answers; a member that reads the manifest (`getVersion`, `getName`, the schemes
  * the app is the default for) answers from what `load()` fetched; one that would ask the person
  * (`setAsDefaultProtocolClient`) answers `false`. Of the events, `will-finish-launching`, `ready`, `web-contents-created`,
- * `browser-window-created` and `open-url` fire. `window-all-closed`, `before-quit`, `will-quit` and `quit` never do: the tab closes without telling the page.
+ * `browser-window-created`, `open-url` and the events of quitting and of a second tab fire.
  */
 export interface AppCore {
   readonly app: AppLike
@@ -216,4 +218,9 @@ export interface AppCore {
   ready (): void
   /** Called by the window model at the end of every window's constructor: emits `browser-window-created` with an event and the window, so the listeners run before `new BrowserWindow()` returns. */
   windowCreated (window: BrowserWindowLike): void
+  /**
+   * Called by the window model once a window is destroyed: the last one gives `window-all-closed`, and quits the app
+   * where nothing listens for it.
+   */
+  windowClosed (window: BrowserWindowLike): void
 }

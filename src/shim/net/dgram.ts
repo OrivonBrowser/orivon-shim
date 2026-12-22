@@ -3,19 +3,33 @@
 
 import { getOrivon } from '../orivon-global.js'
 import { nodeModule } from '../polyfills/module-proxy.js'
-import { Socket } from './dgram-socket.js'
+import { callable } from '../callable-class.js'
+import { Socket as BoundSocket, type SocketOptions } from './dgram-socket.js'
+import { codedError } from '../node-errors.js'
+import { _createSocketHandle } from './dgram-handle.js'
 
-export { Socket } from './dgram-socket.js'
+/** Node's `new dgram.Socket(type[, messageListener])`: the class takes how to bind before them. */
+export const Socket = callable(BoundSocket, 'Socket', 2, ([type, listener]) => [udpBind, undefined, settingsOf(type), listener])
+export type Socket = BoundSocket
+export { _createSocketHandle } from './dgram-handle.js'
 
-/** createSocket('udp4' | 'udp6' | {type, ...}[, messageListener]) -- the type/options are accepted for API-shape compatibility; orivon.net.udpBind has no dual-stack or socket-option surface to route them to. */
+const udpBind = async (opts: Parameters<ReturnType<typeof getOrivon>['net']['udpBind']>[0]): ReturnType<ReturnType<typeof getOrivon>['net']['udpBind']> => await getOrivon().net.udpBind(opts)
+
+/** The options of `createSocket`'s first argument, a type or an object, with the type Node requires. */
+function settingsOf (typeOrOptions: unknown): Partial<SocketOptions> {
+  const settings = typeof typeOrOptions === 'object' && typeOrOptions !== null ? typeOrOptions as Partial<SocketOptions> : { type: typeOrOptions as SocketOptions['type'] }
+  if (settings.type !== 'udp4' && settings.type !== 'udp6') {
+    throw codedError(TypeError, 'ERR_SOCKET_BAD_TYPE', 'Bad socket type specified. Valid types are: udp4, udp6')
+  }
+  return settings
+}
+
+/** createSocket('udp4' | 'udp6' | options[, messageListener]). `udp6` is an IPv4 socket: udpBind has no IPv6. */
 export function createSocket (typeOrOptions: unknown, messageListener?: (msg: Buffer, rinfo: unknown) => void): Socket {
-  const socket = new Socket((opts) => getOrivon().net.udpBind(opts))
-  if (messageListener !== undefined) socket.on('message', messageListener)
-  void typeOrOptions // accepted, unused -- see this function's own doc comment.
-  return socket
+  return new BoundSocket(udpBind, undefined, settingsOf(typeOrOptions), messageListener)
 }
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/dgram.js'
 
-export default nodeModule('dgram', { createSocket, Socket })
+export default nodeModule('dgram', { createSocket, Socket, _createSocketHandle })

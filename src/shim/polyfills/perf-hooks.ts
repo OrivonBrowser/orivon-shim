@@ -2,10 +2,12 @@
 // load, with what Node adds to them built beside: `constants` (perf-constants.ts), `createHistogram` (perf-histogram.ts),
 // `monitorEventLoopDelay` (perf-event-loop.ts) and the four members of `performance` Node adds, defined on the platform's
 // `Performance` class where it has none (perf-timing.ts). A class the page lacks (a Worker without `Performance`) refuses by name.
+// The observer also delivers Node's `http2` entries (perf-entries.ts).
 
 import { refusingExport } from '../generated-refusal.js'
 import { nodeModule, nodeModuleRefusal } from './module-proxy.js'
 import { constants } from './perf-constants.js'
+import './perf-entries.js'
 import { monitorEventLoopDelay } from './perf-event-loop.js'
 import { createHistogram } from './perf-histogram.js'
 import { installNodeMembers } from './perf-timing.js'

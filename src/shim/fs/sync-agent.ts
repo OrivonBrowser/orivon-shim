@@ -13,6 +13,7 @@
 
 import { createRemoteWorker, hasChildHost } from '../child-process/host-client.js'
 import { getOrivon } from '../orivon-global.js'
+import type { SpawnSyncRequest } from '../child-process/spawn-sync.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { callDeadline } from '../worker/call-deadline.js'
 import type { FromWorker, ToWorker, WorkerLike } from '../worker/protocol.js'
@@ -25,18 +26,24 @@ const HEADER = 12
 const PART = PAGE_CAP - HEADER
 /** The name `shimAssets()` gives the helper's file, beside the bundle. */
 export const AGENT_FILE = 'orivon-shim-sync-agent.js'
+/** What the helper loads for a synchronous child, beside its own file (bundler/sync-agent.ts writes it). */
+export const RUN_FILE = 'orivon-shim-sync-run.js'
 const FOLDER = '.orivon-shim-sync'
 
 /** How long a request may go unanswered before the helper is taken for gone: a minute, and a second for each MiB it carries. */
 const answerWait = (bytes: number): number => 60_000 + bytes / 1024
 /** How long a posted write may take to show its temporary file, and to stop growing, before it is taken for refused. */
 const APPEAR_MS = 3000
+/** How long a helper may take to say it can be asked before what waits for it goes on without one. */
+const START_MS = 15_000
 const STALL_MS = 30_000
 const POSTS = 3
 
 type Op = { readonly op: 'read', readonly path: string, readonly position: number, readonly length: number }
 | { readonly op: 'write', readonly path: string, readonly data: Uint8Array }
 | { readonly op: 'rm', readonly path: string }
+| { readonly op: 'run', readonly modules: readonly string[], readonly spawn: SpawnSyncRequest }
+| { readonly op: 'more', readonly position: number }
 
 interface Agent {
   worker: WorkerLike
@@ -44,10 +51,15 @@ interface Agent {
   ready: boolean
   dead: boolean
   seq: number
+  /** Where the helper may load `RUN_FILE` from. */
+  readonly runModules: readonly string[]
   readonly started: Promise<void>
 }
 
 let agent: Agent | undefined
+/** What the last helper was made with, for the one that replaces it. */
+let factory: ((url: string) => WorkerLike) | undefined
+let given: readonly string[] | undefined
 let noted = false
 
 /** The script holding this code, read while it runs: by the time the helper is first wanted another script may be. */
@@ -63,7 +75,9 @@ const token = (): string => Math.random().toString(36).slice(2, 10)
 /** The helper's file: beside the script that holds this code, else at the origin's root. */
 function agentUrls (): readonly string[] {
   const page = (globalThis as { document?: { baseURI?: string } }).document
-  const beside = new URL(AGENT_FILE, SCRIPT || page?.baseURI || globalThis.location.href)
+  // An ES module has no `currentScript`: the plugin records its address (bundler/sync-agent.ts).
+  const moduleUrl = (globalThis as Record<symbol, unknown>)[Symbol.for('orivon.shim.sync-script')] as string | undefined
+  const beside = new URL(AGENT_FILE, moduleUrl || SCRIPT || page?.baseURI || globalThis.location.href)
   const root = new URL(`/${AGENT_FILE}`, globalThis.location.origin)
   const sameOrigin = beside.origin === globalThis.location.origin
   return sameOrigin && beside.href !== root.href ? [beside.href, root.href] : [root.href]
@@ -73,28 +87,38 @@ function send (current: Agent, message: unknown): void {
   current.worker.postMessage({ type: 'ipc', message } as ToWorker)
 }
 
-/** Starts the helper at the first of `urls` that answers; resolves once it can be asked, or once none can. */
-function launch (urls: readonly string[], name: string, create: (url: string) => WorkerLike): Agent {
+/**
+ * Starts the helper at the first of `urls` that answers. `started` resolves once it can be asked, or once it cannot: no
+ * address served it, it was refused its first file call, or it said nothing for `START_MS`.
+ */
+function launch (urls: readonly string[], name: string, create: (url: string) => WorkerLike, runModules: readonly string[]): Agent {
   let settle = (): void => {}
-  const current: Agent = { worker: undefined as unknown as WorkerLike, name, ready: false, dead: false, seq: 0, started: new Promise<void>((resolve) => { settle = resolve }) }
+  const current: Agent = { worker: undefined as unknown as WorkerLike, name, ready: false, dead: false, seq: 0, runModules, started: new Promise<void>((resolve) => { settle = resolve }) }
+  const fail = (): void => {
+    current.dead = true
+    clearTimeout(limit)
+    current.worker?.terminate()
+    settle()
+  }
+  const limit = setTimeout(fail, START_MS)
   const attempt = (index: number): void => {
-    const url = urls[index]!
-    const worker = create(url)
+    const worker = create(urls[index]!)
     current.worker = worker
-    let settled = false
-    const gone = (): void => {
-      if (settled) { current.dead = true; return }
-      settled = true
-      if (index + 1 < urls.length) { attempt(index + 1); return }
-      current.dead = true
-      settle()
-    }
+    let over = false
     worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
-      if (data.type === 'ipc' && (data.message as { ready?: boolean } | null)?.ready === true) {
-        settled = true
+      if (current.dead || over) return
+      const said = data.type === 'ipc' ? (data.message as { ready?: boolean } | null)?.ready : undefined
+      if (said === true) {
         current.ready = true
+        clearTimeout(limit)
         settle()
-      } else if (data.type === 'failed' || data.type === 'exit') gone()
+      } else if (said === false) {
+        fail()
+      } else if (data.type === 'failed' || data.type === 'exit') {
+        over = true
+        if (!current.ready && index + 1 < urls.length) attempt(index + 1)
+        else fail()
+      }
     }
     send(current, { op: 'hello', name })
   }
@@ -102,16 +126,24 @@ function launch (urls: readonly string[], name: string, create: (url: string) =>
   return current
 }
 
-/** Starts the helper, once, in a page that has a child host. Anywhere else there is none to start. */
-export function startSyncAgent (create?: (url: string) => WorkerLike): void {
-  if (agent !== undefined) return
-  if (create === undefined) {
+/**
+ * Starts the helper in a page that has a child host; anywhere else there is none to start. One that was up and has ended
+ * is replaced. One that never came up is not asked for again while the page lasts, so that a site which cannot have one
+ * does not fork at every call.
+ */
+export function startSyncAgent (create?: (url: string) => WorkerLike, runModules?: readonly string[]): void {
+  if (agent !== undefined && !(agent.dead && agent.ready)) return
+  let make = create ?? factory
+  if (make === undefined) {
     if (typeof (globalThis as { document?: unknown }).document === 'undefined' || !hasChildHost()) return
-    create = (url) => createRemoteWorker({ type: 'fork', url, argv: ['node', new URL(url).pathname], env: {}, cwd: VIRTUAL_ROOT, serialization: 'advanced' })
+    make = (url) => createRemoteWorker({ type: 'fork', url, argv: ['node', new URL(url).pathname], env: {}, cwd: VIRTUAL_ROOT, serialization: 'advanced' })
     globalThis.addEventListener?.('pagehide', (event) => { pageHiding((event as PageTransitionEvent).persisted) })
   }
+  factory = make
   // With no location to resolve against (a test), the plain name.
-  agent = launch((globalThis as { location?: unknown }).location === undefined ? [`/${AGENT_FILE}`] : agentUrls(), token(), create)
+  given = runModules ?? given
+  const urls = (globalThis as { location?: unknown }).location === undefined ? [`/${AGENT_FILE}`] : agentUrls()
+  agent = launch(urls, token(), make, given ?? urls.map((url) => url.slice(0, url.lastIndexOf('/') + 1) + RUN_FILE))
 }
 
 const hiding: Array<() => void> = []
@@ -183,12 +215,16 @@ function orivonError (code: string, message: string, platformCode?: string): Err
   return Object.assign(new Error(message), { name: 'OrivonError', code, ...(platformCode === undefined ? {} : { platformCode }) })
 }
 
-/** One request, and the reply file polled until it carries that request's number. */
-function ask (twin: SyncOrivonFs, current: Agent, request: Op, bytes: number): Uint8Array {
+/**
+ * One request, and the reply file polled until it carries that request's number. `until` is the page's own clock for a
+ * child with a `timeout`; a long request says it is alive by counting in bytes 4 to 8, which puts the wait off.
+ */
+function ask (twin: SyncOrivonFs, current: Agent, request: Op, bytes: number, until = Infinity): Uint8Array {
   const seq = ++current.seq
   send(current, { seq, ...request })
   const path = `${FOLDER}/${current.name}/reply`
-  const deadline = performance.now() + answerWait(bytes)
+  let deadline = performance.now() + answerWait(bytes)
+  let beat: number | undefined
   for (let gap = 2; ; gap = Math.min(gap * 1.5, 20)) {
     spin(gap)
     let reply: Uint8Array | undefined
@@ -208,8 +244,15 @@ function ask (twin: SyncOrivonFs, current: Agent, request: Op, bytes: number): U
         throw orivonError(error.code ?? 'internal', error.message ?? 'the synchronous helper failed', error.platformCode)
       }
     }
+    if (reply !== undefined && reply.length >= 8) {
+      const count = new DataView(reply.buffer, reply.byteOffset, reply.byteLength).getUint32(4)
+      if (beat !== undefined && count !== beat) deadline = performance.now() + answerWait(bytes)
+      beat = count
+    }
+    if (performance.now() > until) throw orivonError('internal', 'the child ran past its timeout', 'ETIMEDOUT')
     if (performance.now() > deadline) {
       current.dead = true
+      current.worker.terminate()
       throw orivonError('internal', 'the synchronous helper stopped answering', 'EIO')
     }
   }
@@ -299,4 +342,33 @@ export function removeLarge (twin: SyncOrivonFs, path: string): boolean {
   if (current === undefined) { startSyncAgent(); return false }
   ask(twin, current, { op: 'rm', path }, 0)
   return true
+}
+
+/** How long past a child's own `timeout` the page waits for the helper to say it ended. */
+const TIMEOUT_GRACE_MS = 10_000
+
+export type SyncRun = (twin: SyncOrivonFs, request: SpawnSyncRequest, timeout: number | undefined) => Uint8Array | 'timeout'
+
+/** A synchronous child run by the helper, its result in parts; `undefined` where there is no helper to ask. */
+export function pageRunner (): SyncRun | undefined {
+  const current = usable()
+  if (current === undefined) return undefined
+  return (twin, request, timeout) => {
+    const until = timeout === undefined || timeout <= 0 ? Infinity : performance.now() + timeout + TIMEOUT_GRACE_MS
+    try {
+      const first = ask(twin, current, { op: 'run', modules: current.runModules, spawn: request }, request.input?.length ?? 0, until)
+      const total = new DataView(first.buffer, first.byteOffset, first.byteLength).getUint32(0)
+      const out = new Uint8Array(total)
+      out.set(first.subarray(4))
+      for (let position = first.length - 4; position < total;) {
+        const part = ask(twin, current, { op: 'more', position }, PART)
+        out.set(part, position)
+        position += part.length
+      }
+      return out
+    } catch (error) {
+      if ((error as { platformCode?: unknown }).platformCode === 'ETIMEDOUT') return 'timeout'
+      throw error
+    }
+  }
 }

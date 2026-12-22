@@ -4,6 +4,7 @@
 
 import { nodeModule } from './module-proxy.js'
 import promises from './timers-promises.js'
+import { addTimerPromises } from '../node-globals/timer-promises.js'
 
 type TimerName = 'setTimeout' | 'clearTimeout' | 'setInterval' | 'clearInterval' | 'setImmediate' | 'clearImmediate'
 
@@ -20,11 +21,8 @@ export const setImmediate = current('setImmediate')
 export const clearImmediate = current('clearImmediate')
 export { promises }
 
-// Node's `setTimeout` and `setImmediate` carry `util.promisify`'s form under its registry symbol: an enumerable getter that
-// answers the `timers/promises` function of the same name. These two forwarders carry it as well, so `promisify(timers.setTimeout)`
-// resolves with the value as Node's does; the page's own `setTimeout` and `setImmediate` carry it from globals.ts.
-Object.defineProperty(setTimeout, Symbol.for('nodejs.util.promisify.custom'), { get: () => promises.setTimeout, enumerable: true, configurable: false })
-Object.defineProperty(setImmediate, Symbol.for('nodejs.util.promisify.custom'), { get: () => promises.setImmediate, enumerable: true, configurable: false })
+// `util.promisify` of the module's own two answers the `timers/promises` functions, as Node's does.
+addTimerPromises(setTimeout, setImmediate)
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/timers.js'

@@ -1,6 +1,6 @@
 // `shell.trashItem` of the realm's `electron`, composed from the real parts, over the shim's own `fs` (`src/shim/fs/`),
 // which the runtime holds as the `fs` a bundle requires, and over a real temporary folder standing in for the files
-// the site keeps. It deletes what `fs.rm` of the same path deletes and nothing else.
+// the site keeps. It moves what `fs.rename` of the same path moves, into the site's trash, and nothing else.
 
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -33,7 +33,8 @@ async function load () {
   const page = realPage()
   page.runtime.define('fs', fs)
   ;(page.global as { __orivonElectron?: unknown }).__orivonElectron = { runtime: page.runtime }
-  return { shell: page.electron.shell as { trashItem: (path: string) => Promise<void> }, picked, fs }
+  const home = (page.electron.app as { getPath: (name: string) => string }).getPath('home')
+  return { shell: page.electron.shell as { trashItem: (path: string) => Promise<void> }, picked, fs, home }
 }
 
 async function put (path: string, text = 'data'): Promise<void> {
@@ -47,7 +48,7 @@ const rejection = async (promise: Promise<unknown>): Promise<Error> => {
 }
 
 describe('shell.trashItem over the site\'s own files', () => {
-  it('deletes a file and resolves undefined: it is gone from the files, and cannot be restored', async () => {
+  it('takes a file from its place and resolves undefined; the trash of the site\'s folder holds it', async () => {
     await put('Downloads/film.mp4', 'frames')
     const { shell } = await load()
     await expect(shell.trashItem('/orivon/app/Downloads/film.mp4')).resolves.toBeUndefined()
@@ -55,7 +56,7 @@ describe('shell.trashItem over the site\'s own files', () => {
     expect(await disk.existsOnDisk('Downloads')).toBe(true)
   })
 
-  it('deletes a folder with what it holds', async () => {
+  it('takes a folder with what it holds', async () => {
     await put('Downloads/season/one.mp4')
     await put('Downloads/season/more/two.mp4')
     await put('Downloads/keep.txt')
@@ -125,11 +126,11 @@ describe('shell.trashItem over the site\'s own files', () => {
     }
   })
 
-  it('leaves the members that act on the desktop refusing by name', async () => {
-    const { shell } = await load()
-    const others = shell as unknown as Record<string, () => unknown>
-    for (const member of ['openPath', 'showItemInFolder', 'beep']) {
-      expect(() => others[member]!(), member).toThrow(expect.objectContaining({ name: 'ElectronShimError', reason: 'desktop-shell', api: `shell.${member}` }))
-    }
+  it('keeps what it moved in the trash of the site\'s folder, with its .trashinfo', async () => {
+    await put('Downloads/film.mp4', 'frames')
+    const { shell, fs, home } = await load()
+    await shell.trashItem('/orivon/app/Downloads/film.mp4')
+    await expect(fs.promises.readFile(`${home}/.local/share/Trash/files/film.mp4`, 'utf8')).resolves.toBe('frames')
+    await expect(fs.promises.readFile(`${home}/.local/share/Trash/info/film.mp4.trashinfo`, 'utf8')).resolves.toContain('Path=/orivon/app/Downloads/film.mp4')
   })
 })

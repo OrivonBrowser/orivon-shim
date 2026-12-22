@@ -5,10 +5,10 @@
 // listens on this computer; a host the site was not granted is refused before any socket opens.
 
 import { afterEach, describe, expect, it } from 'vitest'
-import { REAL_FACTORIES, createPageHost } from '../factories.js'
-import { startPageRuntime, type ElectronModule } from '../runtime.js'
+import type { ElectronModule } from '../runtime.js'
 import { grantedHttp, serve, type Served } from './support/granted-http.js'
 import { openPage, type HeldPage } from './support/held-page.js'
+import { openIsolatedFrames, startFittedRuntime } from './support/isolated-frame.js'
 import { pageOrivon } from './support/real-page.js'
 
 const pages: HeldPage[] = []
@@ -29,12 +29,13 @@ async function server (name: string, extra: Record<string, string> = {}): Promis
   return made
 }
 
-/** A page with no boot at `http://site.test` whose runtime carries the shim's `http` with `hosts` granted. */
+/** A page a build fitted at `http://site.test` whose runtime carries the shim's `http` with `hosts` granted. */
 async function tab (hosts: readonly Served[]): Promise<ElectronModule> {
   const held = await openPage({ html: '<!doctype html><html><head></head><body></body></html>', url: 'http://site.test/index.html' })
   pages.push(held)
   Object.assign(held.global, { orivon: pageOrivon(), reportError: () => {} })
-  const runtime = startPageRuntime(REAL_FACTORIES, createPageHost, held.global)
+  openIsolatedFrames(held, pages)
+  const runtime = startFittedRuntime(held)
   const { layer } = grantedHttp(hosts.map((each) => `127.0.0.1:${String(each.port)}`))
   const modules: Record<string, unknown> = { http: layer.http, https: layer.https }
   // The runtime script writes its slot after the parts are composed, as it does here.

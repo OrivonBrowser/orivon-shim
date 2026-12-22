@@ -306,6 +306,7 @@ export interface ShimProcess extends ProcessControlMembers, ProcessIdentityMembe
   readonly uptime: () => number
   readonly memoryUsage: (() => Record<'rss' | 'heapTotal' | 'heapUsed' | 'external' | 'arrayBuffers', number>) & { rss: () => number }
   readonly umask: (mask?: number) => number
+  readonly execve: (execPath: string, args?: readonly string[], env?: Readonly<Record<string, string>>) => never
   /** Emits 'exit' once, as Node does, then `reallyExit`: on a page that throws, as an app tab cannot end its own process. */
   readonly exit: (code?: number) => never
 }
@@ -388,4 +389,7 @@ export interface GlobalsTarget {
   /** An `Immediate`, or the number an earlier `setImmediate` of the shim returned. */
   clearImmediate?: (handle?: unknown) => void
   reportError?: (error: unknown) => void
+  // Methods, not properties, so a realm that types the events it listens for still is one of these.
+  addEventListener?(type: string, listener: Function): void
+  removeEventListener?(type: string, listener: Function): void
 }

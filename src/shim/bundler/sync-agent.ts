@@ -1,12 +1,13 @@
 // What the plugin does for the page's synchronous calls past its blocking channel: it reads which of a program's own
 // files name a call that needs the helper (fs/sync-agent.ts), puts the wait for it before such an entry (fs/sync-hold.ts),
-// writes the helper's file beside the bundle and says so when the manifest does not list it. A program that names none
-// is built exactly as without this file. Like the plugin, erasable TypeScript with `node:` imports only.
+// writes the helper's file beside the bundle and says so when the manifest does not list it. The same wait holds a
+// program that both calls `Atomics.wait` and imports `worker_threads` until its spare thread is up
+// (worker/spare-slot.ts). A program that needs neither is built exactly as without this file. Like the plugin, erasable TypeScript with `node:` imports only.
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { ImportKind, Loader, PluginBuild } from 'esbuild'
+import type { ImportKind, Loader, Plugin, PluginBuild } from 'esbuild'
 
 export type SyncNeed = 'always' | 'large'
 
@@ -18,7 +19,9 @@ export const SYNC_NAMES: Readonly<Record<SyncNeed, readonly string[]>> = {
   always: ['spawnSync', 'execSync', 'execFileSync', 'DatabaseSync'],
   large: [
     'readFileSync', 'copyFileSync', 'cpSync', 'truncateSync', 'rmSync',
-    'openSync', 'readSync', 'writeSync', 'readvSync', 'writevSync', 'appendFileSync', 'ftruncateSync', 'fsyncSync', 'fdatasyncSync', 'Utf8Stream'
+    'openSync', 'readSync', 'writeSync', 'readvSync', 'writevSync', 'appendFileSync', 'ftruncateSync', 'fsyncSync', 'fdatasyncSync', 'Utf8Stream',
+    // `node:wasi`'s `start` reads and writes files synchronously on a page.
+    'WASI'
   ]
 }
 /** A package whose use is a synchronous database, by the name a program imports it with. */
@@ -27,10 +30,19 @@ const ALWAYS_PACKAGES = ['better-sqlite3']
 /** A program with one also has the SQLite engine loaded before it starts (sqlite/held.ts): a database opens synchronously. */
 const DATABASE = new RegExp(`\\bDatabaseSync\\b|['"](?:${ALWAYS_PACKAGES.join('|')})['"]`)
 const ALWAYS = new RegExp(`\\b(?:${SYNC_NAMES.always.join('|')})\\b|['"](?:${ALWAYS_PACKAGES.join('|')})['"]`)
+/** The names that run a child while the page waits: the helper loads `RUN_NAME` for them. */
+const CHILD = /\b(?:spawnSync|execSync|execFileSync)\b/
 const LARGE = new RegExp(`\\b(?:${SYNC_NAMES.large.join('|')})\\b`)
+
+/** Both together need the spare thread: a wait, and threads it could be waiting for. */
+const WAITS = /\bAtomics\s*\.\s*wait\b/
+const THREADS = new Set(['worker_threads', 'node:worker_threads'])
 
 const SHIM_DIR = fileURLToPath(new URL('../', import.meta.url))
 export const AGENT_NAME = 'orivon-shim-sync-agent.js'
+/** The module the helper loads to run a synchronous child (child-process/sync-run.ts), by the name fs/sync-agent.ts asks for. */
+export const RUN_NAME = 'orivon-shim-sync-run.js'
+const RUN_ENTRY = join(SHIM_DIR, 'child-process', 'sync-run.ts')
 const SCRIPT = /\.(?:[cm]?[jt]s|[jt]sx)$/
 const LOADERS: Readonly<Record<string, Loader>> = { '.js': 'js', '.cjs': 'js', '.mjs': 'js', '.jsx': 'jsx', '.ts': 'ts', '.cts': 'ts', '.mts': 'ts', '.tsx': 'tsx' }
 const ENTRY_SUFFIX = '?orivon-sync'
@@ -39,12 +51,14 @@ const BEGIN = 'orivon-shim-sync-begin:'
 const BEGIN_NAMESPACE = 'orivon-shim-sync-begin'
 const MODULES: Readonly<Record<string, string>> = {
   'orivon-node-shim/sync-slot': join('fs', 'sync-agent.ts'),
+  'orivon-node-shim/spare-slot': join('worker', 'spare-slot.ts'),
   'orivon-node-shim/sync-hold': join('fs', 'sync-hold.ts'),
   'orivon-node-shim/sqlite-held': join('sqlite', 'held.ts'),
   'orivon-node-shim/sqlite-held-esm': join('sqlite', 'held-esm.ts')
 }
 
-interface Entry { readonly need: SyncNeed, readonly database: boolean, readonly exportsAnything: boolean, readonly exportsDefault: boolean }
+/** `need` is the helper's, `spare` the spare thread's, `database` the SQLite engine's; an entry is held where the first two, or `database`, ask. */
+interface Entry { readonly need: SyncNeed | undefined, readonly spare: boolean, readonly database: boolean, readonly exportsAnything: boolean, readonly exportsDefault: boolean, readonly runsChild: boolean }
 
 export interface SyncHoldOptions {
   /** `modules: 'shared'`: the helper's code is the shared runtime's, so the bundle gets the wait alone. */
@@ -53,6 +67,8 @@ export interface SyncHoldOptions {
   readonly skip: boolean
   /** True for a file of the shim or of a package it stands on, whose names are not the program's. */
   readonly isShimTree: (file: string) => boolean
+  /** This plugin, which builds the module that runs a child. */
+  readonly plugin: () => Plugin
 }
 
 /** The file an entry point names, by its real path, or undefined where it is none on disk. */
@@ -64,21 +80,21 @@ function entryFile (build: PluginBuild, path: string): string | undefined {
   return found === undefined ? undefined : realpathSync(found)
 }
 
-interface Source { readonly need: SyncNeed | undefined, readonly database: boolean, readonly imports: readonly (readonly [string, ImportKind])[], readonly exportsAnything: boolean, readonly exportsDefault: boolean }
+interface Source { readonly child: boolean, readonly need: SyncNeed | undefined, readonly waits: boolean, readonly database: boolean, readonly imports: readonly (readonly [string, ImportKind])[], readonly exportsAnything: boolean, readonly exportsDefault: boolean }
 
 const IMPORTS = /(?:\brequire\s*\(\s*|\bimport\s*\(\s*|\bimport\s*|\bfrom\s*)(["'])((?:(?!\1)[^\n\\])+)\1/g
 
 /** What a file names and imports, read with its comments left out. A file esbuild cannot compile alone is read as it is. */
 async function readSource (build: PluginBuild, file: string): Promise<Source> {
   let source: string
-  try { source = readFileSync(file, 'utf8') } catch { return { need: undefined, database: false, imports: [], exportsAnything: false, exportsDefault: false } }
+  try { source = readFileSync(file, 'utf8') } catch { return { child: false, need: undefined, waits: false, database: false, imports: [], exportsAnything: false, exportsDefault: false } }
   let code = source
   try {
     const loader = build.initialOptions.loader?.[extname(file)] ?? LOADERS[extname(file)] ?? 'js'
     code = (await build.esbuild.transform(source, { loader, minifyWhitespace: true, legalComments: 'none', logLevel: 'silent' })).code
   } catch {}
   const imports = [...code.matchAll(IMPORTS)].map((match) => [match[2]!, match[0].startsWith('require') ? 'require-call' : 'import-statement'] as const)
-  return { need: ALWAYS.test(code) ? 'always' : LARGE.test(code) ? 'large' : undefined, database: DATABASE.test(code), imports, exportsAnything: /\bexports?\b/.test(code), exportsDefault: /\bexport\s*default\b|\bas default\b/.test(code) }
+  return { child: CHILD.test(code), need: ALWAYS.test(code) ? 'always' : LARGE.test(code) ? 'large' : undefined, waits: WAITS.test(code), database: DATABASE.test(code), imports, exportsAnything: /\bexports?\b/.test(code), exportsDefault: /\bexport\s*default\b|\bas default\b/.test(code) }
 }
 
 /**
@@ -93,13 +109,19 @@ async function needOfEntry (build: PluginBuild, entry: string, isShimTree: (file
   }
   const seen = new Set<string>([entry])
   let need: SyncNeed | undefined
+  let runsChild = false
+  let waits = false
+  let threads = false
   let database = false
   let level = [entry]
-  while (level.length > 0 && !(need === 'always' && database)) {
+  while (level.length > 0 && !(need === 'always' && waits && threads && database && runsChild)) {
     const next: string[] = []
     await Promise.all(level.map(async (file) => {
       const source = await read(file)
+      runsChild ||= source.child
       if (source.need === 'always' || need === undefined) need = source.need ?? need
+      waits ||= source.waits
+      threads ||= source.imports.some(([specifier]) => THREADS.has(specifier))
       database ||= source.database
       await Promise.all(source.imports.map(async ([specifier, kind]) => {
         const found = await build.resolve(specifier, { kind, resolveDir: dirname(file), importer: file, namespace: 'file' })
@@ -111,18 +133,22 @@ async function needOfEntry (build: PluginBuild, entry: string, isShimTree: (file
     }))
     level = next
   }
-  if (need === undefined) return undefined
+  const spare = waits && threads
+  if (need === undefined && !spare) return undefined
   const { exportsAnything, exportsDefault } = await read(entry)
-  return { need, database, exportsAnything, exportsDefault }
+  return { need, spare, database, runsChild, exportsAnything, exportsDefault }
 }
+
+const slotsOf = (entry: Pick<Entry, 'need' | 'spare'>): readonly string[] =>
+  [...entry.need === undefined ? [] : ['orivon-node-shim/sync-slot'], ...entry.spare ? ['orivon-node-shim/spare-slot'] : []]
 
 /** The entry in place of `file`: the wait, then the program. */
 function heldEntry (file: string, entry: Entry, format: string, shared: boolean): string {
   const held = JSON.stringify(HELD + file)
-  const slot = shared ? '' : 'orivon-node-shim/sync-slot'
+  const slots = shared ? [] : slotsOf(entry)
   if (format === 'esm') {
     return [
-      `import { end } from ${JSON.stringify(BEGIN + entry.need)}`,
+      `import { end } from ${JSON.stringify(BEGIN + (entry.need ?? 'none') + (entry.spare ? '+spare' : ''))}`,
       ...(entry.database ? ["import 'orivon-node-shim/sqlite-held-esm'"] : []),
       `import ${held}`,
       `export * from ${held}`,
@@ -133,21 +159,21 @@ function heldEntry (file: string, entry: Entry, format: string, shared: boolean)
   }
   const engine = entry.database ? ", function () { return require('orivon-node-shim/sqlite-held').engine() }" : ''
   return [
-    ...(slot === '' ? [] : [`require(${JSON.stringify(slot)})`]),
+    ...slots.map((slot) => `require(${JSON.stringify(slot)})`),
     // A Worker has no `module`: only a program that exports something passes it on.
-    `${entry.exportsAnything ? 'module.exports = ' : ''}require('orivon-node-shim/sync-hold').hold(function () { return require(${held}) }, ${JSON.stringify(entry.need)}${engine})`,
+    `${entry.exportsAnything ? 'module.exports = ' : ''}require('orivon-node-shim/sync-hold').hold(function () { return require(${held}) }, ${JSON.stringify(entry.need ?? 'none')}, ${String(entry.spare)}${engine})`,
     ''
   ].join('\n')
 }
 
 /** The manifest of the app the bundle is written into, where one lies in its folder or above it. */
-function listed (outDir: string): boolean {
+function listed (outDir: string, name: string): boolean {
   for (const dir of [outDir, dirname(outDir), dirname(dirname(outDir))]) {
     const manifest = join(dir, '.well-known', 'orivon.json')
     if (!existsSync(manifest)) continue
     try {
       const { assets } = JSON.parse(readFileSync(manifest, 'utf8')) as { assets?: unknown }
-      return Array.isArray(assets) && assets.some((asset) => typeof asset === 'string' && asset.split('/').pop() === AGENT_NAME)
+      return Array.isArray(assets) && assets.some((asset) => typeof asset === 'string' && asset.split('/').pop() === name)
     } catch {
       return false
     }
@@ -174,38 +200,52 @@ export function registerSyncHold (build: PluginBuild, options: SyncHoldOptions):
   })
   build.onResolve({ filter: new RegExp(`^${HELD}`) }, (args) => ({ path: args.path.slice(HELD.length), sideEffects: true }))
   build.onResolve({ filter: new RegExp(`^${BEGIN}`) }, (args) => ({ path: args.path.slice(BEGIN.length), namespace: BEGIN_NAMESPACE }))
-  build.onResolve({ filter: /^orivon-node-shim\/(?:sync-(?:slot|hold)|sqlite-held(?:-esm)?)$/ }, (args) => ({ path: join(SHIM_DIR, MODULES[args.path]!), sideEffects: true }))
-  build.onLoad({ filter: /.*/, namespace: BEGIN_NAMESPACE }, (args) => ({
-    contents: [
-      ...(options.shared ? [] : ["import 'orivon-node-shim/sync-slot'"]),
-      "import { begin } from 'orivon-node-shim/sync-hold'",
-      `const held = begin(${JSON.stringify(args.path)})`,
-      "export const end = typeof held === 'function' ? held : await held",
-      ''
-    ].join('\n'),
-    loader: 'js',
-    resolveDir: SHIM_DIR
-  }))
+  build.onResolve({ filter: /^orivon-node-shim\/(?:sync-(?:slot|hold)|spare-slot|sqlite-held(?:-esm)?)$/ }, (args) => ({ path: join(SHIM_DIR, MODULES[args.path]!), sideEffects: true }))
+  build.onLoad({ filter: /.*/, namespace: BEGIN_NAMESPACE }, (args) => {
+    const [need, spare] = args.path.split('+')
+    const slots = options.shared ? [] : slotsOf({ need: need === 'none' ? undefined : need as SyncNeed, spare: spare !== undefined })
+    return {
+      contents: [
+        // Where the helper is looked for: a module script has no `document.currentScript` to say where it is.
+        "globalThis[Symbol.for('orivon.shim.sync-script')] = import.meta.url",
+        ...slots.map((slot) => `import ${JSON.stringify(slot)}`),
+        "import { begin } from 'orivon-node-shim/sync-hold'",
+        `const held = begin(${JSON.stringify(need)}, ${String(spare !== undefined)})`,
+        "export const end = typeof held === 'function' ? held : await held",
+        ''
+      ].join('\n'),
+      loader: 'js',
+      resolveDir: SHIM_DIR
+    }
+  })
   build.onLoad({ filter: SCRIPT, namespace: 'file' }, (args) => {
     const entry = args.suffix === ENTRY_SUFFIX ? held.get(args.path) : undefined
     if (entry === undefined) return undefined
     const format = build.initialOptions.format ?? (build.initialOptions.platform === 'node' ? 'cjs' : 'iife')
     return { contents: heldEntry(args.path, entry, format, options.shared), loader: 'js', resolveDir: dirname(args.path), watchFiles: [args.path] }
   })
-  build.onEnd((result) => {
-    if (held.size === 0) return
+  build.onEnd(async (result) => {
+    if (![...held.values()].some((entry) => entry.need !== undefined)) return
     const { outdir, outfile, write, absWorkingDir } = build.initialOptions
     const target = outdir ?? (outfile === undefined ? undefined : dirname(outfile))
     if (target === undefined) return
     const outDir = resolve(absWorkingDir ?? process.cwd(), target)
+    const runs = [...held.values()].some((entry) => entry.runsChild)
     if (write !== false) {
       mkdirSync(outDir, { recursive: true })
       copyFileSync(join(SHIM_DIR, 'fs', 'sync-agent-worker.js'), join(outDir, AGENT_NAME))
+      if (runs && result.errors.length === 0) {
+        await build.esbuild.build({
+          entryPoints: [RUN_ENTRY], outfile: join(outDir, RUN_NAME), bundle: true, format: 'esm', platform: 'browser',
+          minify: true, legalComments: 'eof', logLevel: 'silent', plugins: [options.plugin()]
+        })
+      }
     }
-    if (!listed(outDir)) {
+    for (const name of runs ? [AGENT_NAME, RUN_NAME] : [AGENT_NAME]) {
+      if (listed(outDir, name)) continue
       result.warnings.push({
         id: 'orivon-shim-sync-agent', pluginName: 'orivon-shim', location: null, notes: [], detail: undefined,
-        text: `This program makes synchronous calls that need ${AGENT_NAME}: add "${AGENT_NAME}" to "assets" in the app's .well-known/orivon.json, and serve it beside the bundle.`
+        text: `This program makes synchronous calls that need ${name}: add "${name}" to "assets" in the app's .well-known/orivon.json, and serve it beside the bundle.`
       })
     }
   })

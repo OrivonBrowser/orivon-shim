@@ -49,15 +49,10 @@ describe('crypto.hkdfSync', () => {
       'RSA-sha256', 'blake2b-512', 'BLAKE2S-256', 'dss1', 'ssl3-md5', '2.16.840.1.101.3.4.2.1', '1.3.14.3.2.26', '2.16.840.1.101.3.4.2.8', '1.3.36.3.2.1', '1.2.840.113549.2.5',
       'md4', 'MDC2', 'whirlpool', 'SHAKE-128', 'shake256', 'nope', '', 'SHA 256', 'sha256 ', 'sha256  ', ' sha256', 'sha256\t', 'sha256\0', 'sha256\0nope', 'sha256,', ' '
     ])
-    const refused = (name: string): boolean => /^(sm3|rsa-sm3|sm3withrsaencryption|md5-sha1|1\.2\.156\.10197\.1\.401)$/i.test(name)
     for (const name of names) {
       const node = outcomeOf(() => nodeHkdfSync(name, 'key', 'salt', 'info', 20))
       const shim = outcomeOf(() => hkdfSync(name, 'key', 'salt', 'info', 20))
-      // The two digests no hash of this build stands for are refused by name where Node derives.
-      if (refused(name)) {
-        expect(node, name).toHaveProperty('value')
-        expect(shim, name).toEqual({ error: expect.objectContaining({ name: 'OrivonShimError' }) })
-      } else expect(shim, name).toEqual(node)
+      expect(shim, name).toEqual(node)
     }
   })
 
@@ -67,7 +62,7 @@ describe('crypto.hkdfSync', () => {
       const node = outcomeOf(() => nodeHkdfSync(name, 'key', 'salt', 'info', 255 * size + 1))
       expect(node, name).toEqual({ error: expect.objectContaining({ code: 'ERR_CRYPTO_INVALID_KEYLEN' }) })
       expect(outcomeOf(() => hkdfSync(name, 'key', 'salt', 'info', 255 * size + 1)), name).toEqual(node)
-      if (name !== 'sm3' && name !== 'md5-sha1' && !/^(shake|md4|whirlpool)/.test(name)) {
+      if (!/^(shake|md4|whirlpool)/.test(name)) {
         expect(outcomeOf(() => hkdfSync(name, 'key', 'salt', 'info', 255 * size)), name).toEqual(outcomeOf(() => nodeHkdfSync(name, 'key', 'salt', 'info', 255 * size)))
       }
     }
@@ -179,10 +174,11 @@ describe('crypto.hkdfSync', () => {
     })
   })
 
-  it('refuses by name a digest Node computes and this build has no hash for', () => {
+  it('derives Node\'s key with SM3 and MD5-SHA1, which this package computes itself', async () => {
     for (const name of ['sm3', 'RSA-SM3', 'sm3WithRSAEncryption', 'md5-sha1', 'MD5-SHA1']) {
-      expect(() => hkdfSync(name, 'key', 'salt', 'info', 16), name).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'crypto.hkdfSync', reason: 'unimplemented' }))
-      expect(() => hkdf(name, 'key', 'salt', 'info', 16, () => {}), name).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'crypto.hkdf' }))
+      expect(outcomeOf(() => hkdfSync(name, 'key', 'salt', 'info', 100)), name).toEqual(outcomeOf(() => nodeHkdfSync(name, 'key', 'salt', 'info', 100)))
+      expect(await callbackOutcome((done) => { hkdf(name, 'key', 'salt', 'info', 100, done) }), name)
+        .toEqual(await callbackOutcome((done) => { nodeHkdf(name, 'key', 'salt', 'info', 100, done) }))
     }
   })
 })

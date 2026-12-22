@@ -1,0 +1,198 @@
+// The support rows of `webContents`.
+
+import { LISTEN, each, of, type SupportRow } from '../support-row.ts'
+
+const CONTENTS_CODE = '`executeJavaScript` runs the code in the page with the page\'s own `eval`, once it has stopped loading, and answers the value as ' +
+  'that page made it, with no copy. In a window\'s page there is one world, so the code sees what the preload and the page defined. A view\'s ' +
+  '`about:blank` or `data:` page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` ' +
+  'adds a style the page\'s own `<meta>` policy does not drop (a constructed sheet; a `<style>` element for CSS with `@import`), and ' +
+  '`removeInsertedCSS` removes it by the key `insertCSS` answered. A page whose own `<meta>` policy leaves `\'unsafe-eval\'` out of ' +
+  '`script-src` refuses `eval`, so `executeJavaScript` rejects there with `EvalError` until the policy names it.'
+const HISTORY_LIST = 'The tab\'s history is the browser\'s. A page reads the entries of its own site in it, through the Navigation API, and not the ones ' +
+  'before and after the site.'
+const CONTENTS_FOCUS = '`focus` focuses the page as far as a browser lets a page take focus.'
+const FRAMED = 'The first window\'s page runs in a frame over the tab where the build lists more than one page that is not hidden, sets ' +
+  '`pageFrames`, or the first load asks for another page than the tab\'s, `about:blank`, a `data:` address or another site\'s; a later window\'s ' +
+  'always does. A framed page reads `window.top !== window`.'
+const DEBUGGER = 'The DevTools protocol is the browser\'s, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app ' +
+  'holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view\'s page is closed. ' +
+  '`sendCommand` carries out what the page can: `Runtime.evaluate` and `callFunctionOn` by value; `Page.navigate`, `reload`, `bringToFront`, ' +
+  '`getFrameTree`, the navigation history and `addScriptToEvaluateOnNewDocument` (for loads that follow it); `Network.enable` with its events ' +
+  'and `getResponseBody` for the requests of `fetch` and `XMLHttpRequest`, and the session\'s cookies; `Input` events, which the page reads as ' +
+  'untrusted; the user agent overrides; and, on a view\'s page only, `Emulation.setDeviceMetricsOverride` (`width` and `height` only) and its ' +
+  'clearing. Any other command rejects with an error that names it.'
+
+/** The `about` of the export's module in `support.json`. */
+export const ABOUT = 'The page of a window or a view, as main reaches it'
+
+/** The rows of its members. */
+export const MEMBERS: readonly SupportRow[] = [
+  ...of('webContents')('different', 'getAllWebContents fromId getFocusedWebContents', 'Answer among the pages of the app\'s windows and views ' +
+    'that are not closed. The tab\'s exists from the start, whether or not main constructs a window.', 'answers among the pages of the app\'s windows'),
+  ...each('webContents')('works', 'id ipc getTitle isLoading isLoadingMainFrame', '', ''),
+  ...each('webContents')('different', 'mainFrame', 'The page as a `WebFrameMain`, also `event.senderFrame`: `url`, `origin`, `name`, `top`, ' +
+    '`parent`, `frames`, `framesInSubtree`, `visibilityState`, `detached`, `executeJavaScript`, `reload`, `send`, `postMessage`, `ipc` and ' +
+    '`isDestroyed`. Its ids are the shim\'s own. The frames are the page\'s `iframe`s; one of another origin runs no code, and none hears `send`, ' +
+    'as none has a preload.', 'the page and its iframes, with ids of the shim\'s own'),
+  ...each('webContents')('works', 'session', 'The window\'s session: the one `webPreferences.session` is, else the partition ' +
+    '`webPreferences.partition` names, else the default session.', ''),
+  ...each('webContents')('different', 'getURL',
+    'Answers the address `loadURL` or `loadFile` was given, as it was given but for the slash of a bare host (`app://-/`), with the page\'s live hash once the page runs. In a page with no ' +
+    'main it answers the page\'s own address until a window loads another.',
+    'the address the window was loaded with'),
+  ...each('webContents')('different', 'loadURL loadFile',
+    `A load shows a page the build lists, matched by the path the address ends with, or an empty \`about:blank\`, or a \`data:\` HTML document, or ` +
+    'shows another site\'s page in a `<webview>` under the `web.embed` grant (with no preload and no Node), and fires the load events; where the ' +
+    'tab has no `<webview>` it refuses by name. A load asked while ' +
+    'one is under way ends it, and its promise rejects with `ERR_ABORTED` (-3), as in Electron (a change of hash alone waits its turn); after a ' +
+    'load that failed with no page, `executeJavaScript` rejects. ' + FRAMED +
+    ' There a load of another page, or the same one again, opens a new document, whose preload and scripts run anew, and only a change of hash keeps ' +
+    'it. The tab\'s own page cannot be replaced: a later load there moves it to another path, query or hash under the same scheme and host, with ' +
+    '`history.pushState` and a `popstate` event, and rejects for any other address. A page that is not listed is refused by name, except one of a scheme `protocol` serves, whose handler\'s document runs in the frame with the preload and its scripts (see `protocol.handle`). A view\'s first load opens its frame (see `WebContentsView`): a page ' +
+    '`orivon.json` lists, `about:blank`, or a `data:` address of HTML; `loadFile` of a view takes a listed page, and any other ' +
+    'address is refused. A page of a `data:` address has an origin of its own, as in Electron: a frame that reaches neither the app nor its ' +
+    'storage, with no preload and no Node. `executeJavaScript`, `insertCSS`, the title, the load events, printing, focus, `window.open`, links and ' +
+    'forms that `GET` work there; `capturePage`, `sendInputEvent`, `findInPage`, zoom of its text, a form that posts and a `location` its script ' +
+    'sets do not reach `webContents`, an `on...` attribute does not run, and a page no build gave the runtime runs no code of main\'s, nor does ' +
+    'one of a Web3site served from `127.0.0.1`, where Chromium refuses the runtime to a frame of no origin. Of the options only `baseURLForDataURL` is read, for a `data:` address: it is the page\'s `<base>` and the origin its requests are sent as, never ' +
+    'the page\'s own origin or address. A view\'s page of `about:blank` or a `data:` address takes no later address.',
+    'loads the pages the build lists'),
+  ...each('webContents')('different', 'send postMessage',
+    'Reach the page\'s `ipcRenderer` listeners of the channel in a later task, queued until the page\'s `dom-ready`. The arguments arrive ' +
+    'copied, as Electron\'s IPC copies them.',
+    'reaches the page\'s ipcRenderer listeners'),
+  ...each('webContents')('different', LISTEN,
+    'The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, ' +
+    '`did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a ' +
+    'load that does not happen. The page\'s own are heard in the page from the first listener to the last: `will-navigate` and ' +
+    '`will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, ' +
+    '`did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser\'s menu ' +
+    'stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, ' +
+    '`will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, ' +
+    '`before-mouse-event`, `input-event` and `context-menu` are heard in the page\'s frames of its own origin too; a frame of another site, or one ' +
+    'inside a shadow tree, is not heard. Where this differs: a listener of ' +
+    'the page\'s own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` ' +
+    'reports main\'s lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main ' +
+    'frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, ' +
+    '`unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the ' +
+    '`select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: ' +
+    '`will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, ' +
+    '`did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` ' +
+    'answers where it is.',
+    'devtools, paint and dialog events never fire',
+    { events: ['did-start-loading', 'did-start-navigation', 'did-frame-navigate', 'did-navigate', 'dom-ready', 'did-frame-finish-load', 'did-finish-load',
+      'did-stop-loading', 'did-fail-load', 'did-fail-provisional-load', 'will-navigate', 'will-frame-navigate', 'did-navigate-in-page', 'page-title-updated',
+      'page-favicon-updated', 'did-change-theme-color', 'before-input-event', 'before-mouse-event', 'input-event', 'context-menu', 'console-message',
+      'media-started-playing', 'media-paused', 'audio-state-changed', 'enter-html-full-screen', 'leave-html-full-screen', 'focus', 'blur', 'zoom-changed',
+      'update-target-url', 'content-bounds-updated', 'render-process-gone', 'will-attach-webview', 'will-prevent-unload', 'ipc-message', 'ipc-message-sync', 'destroyed'] }),
+  ...each('webContents')('different', 'setWindowOpenHandler',
+    'The windows the page asks for, with `window.open` or a link whose target is `_blank`, are put to the handler. `deny` opens nothing. `allow` ' +
+    'leaves the window to the browser, which opens a tab: no `BrowserWindow` is made for it.',
+    'allow opens a browser tab, not a BrowserWindow'),
+  ...each('webContents')('different', 'executeJavaScript', CONTENTS_CODE, 'a window\'s one world; a view\'s page has a world of its own'),
+  ...each('webContents')('different', 'insertCSS removeInsertedCSS', CONTENTS_CODE, 'a style the page\'s policy does not drop'),
+  ...each('webContents')('different', 'getUserAgent setUserAgent', '`setUserAgent` is kept and answered by `getUserAgent`; requests leave with the ' +
+    'browser\'s own user agent.', 'kept; requests use the browser\'s user agent'),
+  ...each('webContents')('different', 'getZoomFactor setZoomFactor getZoomLevel setZoomLevel', 'Set and read the zoom of the page, apart from the ' +
+    'zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron. A page in a frame is laid out smaller and drawn larger, ' +
+    'so its size, `vh` and media queries follow, as in Electron; the tab\'s own page takes a CSS `zoom`, which `100vh` does not follow.',
+    'a CSS zoom on the tab\'s own page'),
+  ...each('webContents')('different', 'focus', CONTENTS_FOCUS, 'focuses the page as far as a browser lets it'),
+  ...each('webContents')('different', 'reload reloadIgnoringCache', 'Reloads a page in a frame, and main goes on running, as in Electron. The ' +
+    'tab\'s own page is reloaded with the tab, which starts the app over, main included. ' + FRAMED, 'the tab\'s own page starts the app over'),
+  ...each('webContents')('inert', 'openDevTools closeDevTools toggleDevTools', 'Do nothing: the browser\'s DevTools are the person\'s to open.',
+    'does nothing: DevTools are the person\'s to open'),
+  ...each('webContents')('inert', 'isDevToolsOpened isDevToolsFocused isBeingCaptured isOffscreen',
+    'Answer `false`: the page lives as long as the tab, and a page cannot see the tab\'s DevTools.', 'always false', { returns: false }),
+  ...each('webContents')('different', 'setAudioMuted isAudioMuted isCurrentlyAudible', 'Mute the page\'s own sound and answer what was set. A muted ' +
+    'page\'s `audio` and `video` elements are silent, the ones it has and the ones it plays later, and the page goes on reading the `muted` it set. ' +
+    'Web Audio is muted for connections to the speakers made after the first mute: a context connected before it goes on sounding. An ' +
+    '`OfflineAudioContext` renders as ever. ' +
+    '`isCurrentlyAudible` answers whether an element of the page is playing and not muted; sound made with Web Audio alone reads `false`.',
+    'mutes the page\'s media, not the tab'),
+  ...each('webContents')('works', 'isDestroyed', '', ''),
+  ...each('webContents')('different', 'close', 'Closes a view\'s page or a later window\'s: its frame goes, `destroyed` fires, `isDestroyed()` ' +
+    'answers `true`, and a load or `executeJavaScript` rejects with an error that names it. The first window\'s does nothing: a page cannot close its ' +
+    'tab. `waitForBeforeUnload` is not read.', 'the first window\'s does nothing'),
+  ...each('webContents')('works', 'debugger.attach debugger.detach debugger.isAttached', DEBUGGER, ''),
+  ...each('webContents')('partial', 'debugger.sendCommand', DEBUGGER, 'only the commands a page can carry out'),
+  ...each('webContents')('different', 'isFocused', 'Answers whether the page\'s document has the focus, as `BrowserWindow.isFocused` does: a window and its ' +
+    'page are one here.', 'reads the page\'s focus'),
+  ...each('webContents')('inert', 'setBackgroundThrottling setFrameRate setImageAnimationPolicy ' +
+    'setWebRTCIPHandlingPolicy stop',
+    'Do nothing: a page cannot throttle, stop or close its tab.', 'does nothing'),
+  ...each('webContents')('works', 'setIgnoreMenuShortcuts', '', ''),
+  ...each('webContents')('different', 'canGoBack canGoForward canGoToOffset navigationHistory.canGoBack navigationHistory.canGoForward ' +
+    'navigationHistory.canGoToOffset', HISTORY_LIST + ' Answer whether it has an entry to go back to, forward to, or by that offset.',
+    'reads the site\'s entries in the tab\'s history'),
+  ...each('webContents')('different', 'goBack goForward goToIndex goToOffset navigationHistory.goBack navigationHistory.goForward ' +
+    'navigationHistory.goToIndex navigationHistory.goToOffset',
+    'Move the tab through its history with `history.back()`, `history.forward()` and `history.go()`, within the entries of the page\'s own site: where ' +
+    'the matching `canGo` call answers `false` nothing happens, so the page never leaves its site by one, and an offset of 0 does nothing. A move to ' +
+    'another document of the site loads that page, which starts the app over; a move between the entries of one document fires `popstate`.',
+    'moves in the tab\'s history, within the site'),
+  ...each('webContents')('different', 'navigationHistory.length navigationHistory.getActiveIndex', HISTORY_LIST + ' Answer how many entries it has, and the ' +
+    'position of the current one.', 'counts the site\'s entries in the tab\'s history'),
+  ...each('webContents')('inert', 'clearHistory navigationHistory.clear', 'Do nothing: the tab\'s history is the browser\'s, and a page cannot clear it.',
+    'does nothing: the history is the browser\'s'),
+  ...each('webContents')('inert', 'navigationHistory.removeEntryAtIndex', 'Answers `false`: a page cannot remove an entry of the tab\'s history.',
+    'always false', { returns: false }),
+  ...each('webContents')('different', 'navigationHistory.restore', 'Replaces the current entry with the first one given and pushes the others, ' +
+    'then goes back to `index`, with `history.pushState`: the entries of the site before the current one stay. Only entries of the page\'s own ' +
+    'site are taken. `pageState` is not put back.', 'pushes the entries into the tab\'s history'),
+  ...each('webContents')('different', 'navigationHistory.getEntryAtIndex navigationHistory.getAllEntries', HISTORY_LIST + ' Answer the address ' +
+    'and title of each, or of the one at that index, `null` where there is none. The title of an entry left before the page last loaded is `\'\'`.',
+    'reads the site\'s entries in the tab\'s history'),
+  ...each('webContents')('different', 'undo redo cut copy delete selectAll unselect', 'Run the document command of that name where the focus ' +
+    'is, in the page or in a frame of its own origin. `copy` and `cut` need no click.', 'runs the document command'),
+  ...each('webContents')('partial', 'paste pasteAndMatchStyle', 'The browser refuses a page the paste command, so the clipboard\'s text is read ' +
+    'and typed in, which works only where the browser lets the site read the clipboard; else nothing is pasted and the console says so.',
+    'pastes only where the site may read the clipboard'),
+  ...each('webContents')('different', 'downloadURL', 'A download in the window\'s session, as `session.downloadURL` makes one: its `will-download` ' +
+    'fires, and unless prevented the file is saved where its listener says, or handed to the browser.', 'through the session\'s will-download'),
+  ...each('webContents')('different', 'findInPage stopFindInPage', 'Finds in the page\'s visible text and marks the matches with the CSS highlight API, firing `found-in-page` ' +
+    'with the count and the active match. Text inside form fields is not searched.', 'finds in visible text, not in form fields'),
+  ...each('webContents')('different', 'insertText', 'Types the text at the focus. The page gets `input` and no `beforeinput`, which Electron fires first.', 'no beforeinput'),
+  ...each('webContents')('different', 'sendInputEvent', 'Dispatches the events on the page and does what the browser does with them: types, deletes, moves the ' +
+    'focus, clicks, scrolls. The events are untrusted, so what needs a person\'s gesture stays refused, and ' +
+    '`:hover` does not follow.', 'untrusted events on the page'),
+  ...each('webContents')('partial', 'print', 'Opens the browser\'s print dialog. `pageSize`, `landscape`, `margins`, `scaleFactor`, `color`, ' +
+    '`printBackground`, `header` and `footer` are put on the page as a print style for that job. The printer, the copies, the page ranges and ' +
+    'whether to print at all are chosen in the dialog, so `silent`, `deviceName`, `copies`, `pageRanges`, `collate`, `duplexMode`, `dpi` and ' +
+    '`pagesPerSheet` are not applied. The callback answers success as the dialog closes, a cancel included, and the errors Electron gives for a ' +
+    'wrong argument.', 'the dialog picks printer, copies and ranges'),
+  ...each('webContents')('rejects', 'printToPDF capturePage takeHeapSnapshot', 'Reject with an error that names the function: a page cannot make a PDF or a picture of itself, or a heap ' +
+    'snapshot.', 'rejects: the browser does not give a page this'),
+  ...each('webContents')('different', 'savePage', 'Writes the three kinds as Electron does: `HTMLOnly` the document as the site sent it, ' +
+    '`HTMLComplete` the page with its pictures, scripts, style sheets and frames in `<name>_files`, `MHTML` one file with what the page draws. ' +
+    'A resource of another site is saved where CORS or the site\'s network permission lets it be read, and is otherwise left as its address. The ' +
+    'bytes of the files differ from Chromium\'s.', 'saves the page; unreadable resources stay as addresses'),
+  ...each('webContents')('different', 'copyImageAt copyVideoFrameAt saveVideoFrameAs', 'Take the picture at the point: an image, a canvas, an ' +
+    'SVG, a CSS background or a video\'s frame, through shadow trees and frames the page may read. A picture of another site is read through ' +
+    'CORS or the site\'s network permission. Where the browser refuses the copy for want of a click, it is made at the next one. ' +
+    '`saveVideoFrameAs` saves `frame.png` to Downloads and asks no name.', 'copies at the next click where the browser asks for one'),
+  ...each('webContents')('different', 'clone', 'Answers a new `webContents`, shown nowhere, that loads the same address, with the entries of the ' +
+    'history as its own list. It has no preload or `webPreferences` of the one copied.', 'a new view at the same address, with no preload of its own'),
+  ...each('webContents')('different', 'forcefullyCrashRenderer isCrashed', 'The page of a window in a frame ends: `render-process-gone` fires with ' +
+    'reason `killed`, the page runs nothing, and `reload` loads it anew. The tab\'s own page runs main too and cannot be ended: it is hidden and ' +
+    'receives no messages until `reload`, which starts the app over.', 'the tab\'s own page is hidden, not killed'),
+  ...each('webContents')('partial', 'enableDeviceEmulation disableDeviceEmulation', 'A page in a frame is laid out at `viewSize` (or the screen ' +
+    'size, for a `mobile` position) and drawn at `scale`; scripts and `matchMedia` read the emulated screen, pixel ratio and place. The tab\'s ' +
+    'own page cannot be resized: its root element is held to the size, and `vw` and CSS width media queries do not follow. CSS `@media` rules ' +
+    'on `device-width` and `resolution` stay the browser\'s.', 'the tab\'s own page keeps its CSS media queries'),
+  ...each('webContents')('partial', 'startDrag', 'Fills the drag the browser is making, so it works only while the `dragstart` that sent the ' +
+    'message is being dispatched: main must call it with no `await` before. A drop inside the app reads the files from `dataTransfer`; onto a folder or another ' +
+    'program only the first one goes, and as a copy.', 'only inside dragstart; one file leaves the app'),
+  ...each('webContents')('works', 'adjustSelection centerSelection replace scrollToTop scrollToBottom', '', ''),
+  ...each('webContents')('different', 'replaceMisspelling', 'Replaces the selection: the browser does not tell a page which word it marked.', 'replaces the selection'),
+  ...each('webContents')('different', 'executeJavaScriptInIsolatedWorld', 'Runs the scripts in the page\'s one world, which the page\'s own globals are in.', 'runs in the page\'s world'),
+  ...each('webContents')('different', 'sendToFrame', 'Sends to the main frame, the only one there is to send to.', 'the main frame only'),
+  ...each('webContents')('works', 'getType isWaitingForResponse isPainting getBackgroundThrottling getFrameRate getWebRTCIPHandlingPolicy getWebRTCUDPPortRange getDevToolsTitle setDevToolsTitle isCaretBrowsingEnabled', '', ''),
+  ...each('webContents')('different', 'getOSProcessId getProcessId getMediaSourceId getOrCreateDevToolsTargetId', 'Answer a number or a name of the app\'s own: a tab is one process, and nothing outside the page reads ' +
+    'them.', 'an id of the page\'s own'),
+  ...each('webContents')('different', 'getZoomMode setZoomMode setCaretBrowsingEnabled setVisualZoomLevelLimits', 'Keep what they are given and change nothing: zoom and caret browsing are the browser\'s.', 'kept, not applied'),
+  ...each('webContents')('different', 'getPrintersAsync getAllSharedWorkers', 'Answer an empty list: a page cannot list them.', 'always empty'),
+  ...each('webContents')('inert', 'addWorkSpace removeWorkSpace inspectElement inspectServiceWorker inspectSharedWorker inspectSharedWorkerById invalidate setDevToolsWebContents showDefinitionForSelection startPainting stopPainting endFrameSubscription setWebRTCUDPPortRange', 'Do nothing: the DevTools are the browser\'s, and there is no offscreen painting to ' +
+    'stop.', 'does nothing'),
+  ...each('webContents')('throws', 'beginFrameSubscription', 'Throws an error that names the function: a page cannot read its own frames.', 'throws: the browser does not give a page this')
+]

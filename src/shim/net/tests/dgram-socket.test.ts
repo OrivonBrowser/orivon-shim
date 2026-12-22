@@ -16,7 +16,7 @@ describe('dgram.Socket over a fake UdpSocket', () => {
 
   it('throws calling address() before bind resolves -- no cache filled in later (Handle rule 3)', () => {
     const socket = new Socket(async () => createFakeUdpSocket().socket)
-    expect(() => socket.address()).toThrow(/not bound/)
+    expect(() => socket.address()).toThrow(expect.objectContaining({ code: 'EBADF', syscall: 'getsockname' }))
   })
 
   it('emits "message" with a real Buffer and the rinfo shape k-rpc-socket reads', async () => {
@@ -45,7 +45,7 @@ describe('dgram.Socket over a fake UdpSocket', () => {
     const buf = new Uint8Array([0xaa, 0xbb, 0xcc, 0xdd])
     const cb = vi.fn()
     socket.send(buf, 1, 2, 6881, '5.6.7.8', cb)
-    await vi.waitFor(() => expect(cb).toHaveBeenCalledWith(null))
+    await vi.waitFor(() => expect(cb).toHaveBeenCalledWith(null, 2))
 
     const [datagram] = fake.sent
     expect(datagram).toBeDefined()
@@ -59,7 +59,7 @@ describe('dgram.Socket over a fake UdpSocket', () => {
     const cb = vi.fn()
     socket.send(new Uint8Array([1]), 6881, '9.9.9.9', cb)
     await vi.waitFor(() => expect(fake.sent).toHaveLength(1))
-    expect(cb).toHaveBeenCalledWith(null)
+    expect(cb).toHaveBeenCalledWith(null, 1)
   })
 
   it('bind() forwards every argument shape k-rpc-socket\'s bind.apply can produce', async () => {
@@ -188,7 +188,7 @@ describe('dgram.Socket over a fake UdpSocket', () => {
 
     expect(() => {
       socket.send([new Uint8Array([1, 2, 3, 4]), new Uint8Array([5, 6])], 0, 2, 9999, '203.0.113.9', () => {})
-    }).toThrow(/offset\/length with an array message/)
+    }).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }))
     expect(fake.sent).toHaveLength(0)
   })
 })
@@ -251,11 +251,14 @@ describe('dgram.Socket#send -- validated in the shim, as Node validates it, befo
     expect(fake.sent).toHaveLength(0)
   })
 
-  it('an oversized send with no callback surfaces as the socket\'s "error", as Node does', async () => {
-    const { socket } = await bound()
-    const error = new Promise<Error & { code?: string }>((resolve) => socket.once('error', resolve))
+  it('drops an oversized send with no callback, as Node does: no "error", and the socket goes on', async () => {
+    const { socket, fake } = await bound()
+    const errors: Error[] = []
+    socket.on('error', (error: Error) => errors.push(error))
     socket.send(new Uint8Array(70000), 6881, '1.2.3.4')
-    expect((await error).code).toBe('EMSGSIZE')
+    socket.send(new Uint8Array([1]), 6881, '1.2.3.4')
+    await vi.waitFor(() => expect(fake.sent).toHaveLength(1))
+    expect(errors).toHaveLength(0)
   })
 
   it('resolves a hostname before sending, and reports a failed lookup instead of sending', async () => {

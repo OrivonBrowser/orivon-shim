@@ -1,0 +1,12 @@
+// The support rows of `WebSocket`.
+
+import { of, type SupportRow } from '../support-row.ts'
+
+/** The `about` of the export's module in `support.json`. */
+export const ABOUT = 'The page\'s own'
+
+/** The row of the export itself. */
+export const OWN: readonly SupportRow[] = [
+  ...of('')('different', 'WebSocket', 'The page\'s own `WebSocket`, to the hosts the site may reach. Electron\'s main has a class of its own with ' +
+    'more options.', 'the page\'s own WebSocket')
+]

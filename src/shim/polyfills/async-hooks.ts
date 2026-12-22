@@ -1,17 +1,16 @@
 // `async_hooks` module target (module-map.ts): `createHook` over a registry of enabled hooks, `AsyncResource` and
 // `AsyncLocalStorage` over one table of "current stores", and the ids of the code that is running.
 //
-// A page has no per-continuation context. A store set by `run()` is carried into a callback bound with
+// The engine carries no context of its own. A store set by `run()` is carried into a callback bound with
 // `AsyncResource.bind` and, once something has enabled a hook or used an `AsyncLocalStorage`, into the callbacks of
-// `setTimeout`, `setInterval`, `setImmediate`, `process.nextTick` and `queueMicrotask` (async-hooks-timers.ts); a
-// continuation after an `await` or a `.then` sees none, and neither does a callback of an event, a fetch or a
-// worker message. A native promise and every I/O resource are never reported to a hook either. README.md's Design
-// notes say more. Derived from Node 24.11.1's lib/async_hooks.js and its AsyncContextFrame-based
+// the timers, ticks and microtasks (async-hooks-timers.ts), of a `.then` and of the shim's own I/O, and past each
+// `await` of the code a build or a loader of the shim rewrote (../async-context/README.md, which also says where a
+// store is lost). README.md's Design notes say what a hook is told. Derived from Node 24.11.1's lib/async_hooks.js and its AsyncContextFrame-based
 // AsyncLocalStorage (MIT, Node.js contributors).
 
 import { invalidArgType } from '../arg-errors.js'
 import { nodeModule } from './module-proxy.js'
-import { currentFrame, createHook, setStores } from './async-hooks-registry.js'
+import { currentFrame, createHook, runWithStore, setStores } from './async-hooks-registry.js'
 import { releaseStorage, retainStorage } from './async-hooks-timers.js'
 import { AsyncResource } from './async-resource.js'
 
@@ -70,24 +69,23 @@ export class AsyncLocalStorage<T> {
   run<R, Args extends unknown[]> (store: T, fn: (...args: Args) => R, ...args: Args): R {
     const prior = this.getStore()
     if (Object.is(prior, store)) return Reflect.apply(fn, null, args) as R
-    this.enterWith(store)
-    try {
-      return Reflect.apply(fn, null, args) as R
-    } finally {
-      this.enterWith(prior as T)
-    }
+    this.#retain()
+    return runWithStore(this, store, prior, () => Reflect.apply(fn, null, args) as R)
   }
 
   exit<R, Args extends unknown[]> (fn: (...args: Args) => R, ...args: Args): R {
     return this.run(undefined as T, fn, ...args)
   }
 
-  /** Sets the store until something restores the table: the end of an enclosing run() or bound callback. Outside one, it stays for the page's whole life, as long as no other call replaces it. */
+  #retain (): void {
+    if (this.#held) return
+    this.#held = true
+    retainStorage()
+  }
+
+  /** Sets the store until something restores the table: the end of an enclosing run() or bound callback, or else of the running task, with what that task awaits and schedules. */
   enterWith (store: T): void {
-    if (!this.#held) {
-      this.#held = true
-      retainStorage()
-    }
+    this.#retain()
     setStores(new Map(currentFrame().stores).set(this, store))
   }
 

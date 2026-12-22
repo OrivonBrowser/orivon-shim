@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import fsDefault, * as fsNamespace from '../../fs/fs.js'
 import shimModule from '../module.js'
-import { register, registerHooks, syncBuiltinESMExports, type ModuleHooks } from '../module-customization.js'
+import { registerHooks, syncBuiltinESMExports, type ModuleHooks } from '../module-customization.js'
+import { register } from '../module-import.js'
 
 type Register = (hooks?: unknown) => ModuleHooks
 
@@ -148,10 +149,10 @@ describe('syncBuiltinESMExports', () => {
 })
 
 describe('register', () => {
-  it('refuses by name, says why, and points to registerHooks, however it is called', () => {
-    for (const args of [[], ['./hooks.mjs'], ['./hooks.mjs', import.meta.url], ['./hooks.mjs', { parentURL: import.meta.url, data: 1 }]]) {
-      expect(() => register(...(args as [unknown, unknown?, unknown?]))).toThrow(/module\.register.*ES module loader.*cannot hook.*module\.registerHooks/s)
-    }
+  it('answers undefined for a hook module it can resolve, and throws what Node throws for one it cannot', () => {
+    expect(register('data:text/javascript,', 'data:')).toBeUndefined()
+    expect(() => register('node:nowhere')).toThrow(expect.objectContaining({ code: 'ERR_UNKNOWN_BUILTIN_MODULE' }))
+    expect(() => register(5)).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }))
   })
 
   it('is the member `require(\'module\')` holds, with registerHooks and syncBuiltinESMExports beside it', () => {

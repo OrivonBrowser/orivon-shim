@@ -121,4 +121,17 @@ describe('the helper', () => {
     expect(forks.urls).toEqual(['https://app.example/orivon-shim-sync-agent.js'])
     await vi.waitFor(() => { expect(made).toContain('.orivon-shim-sync/large') })
   }, 60_000)
+
+  it('is looked for beside an ES module bundle, at the address the plugin records', async () => {
+    const script = Symbol.for('orivon.shim.sync-script')
+    realm[script] = 'https://app.example/out/app.js'
+    try {
+      const agent = await import('../sync-agent.js')
+      agent.startSyncAgent()
+      expect(forks.urls).toEqual(['https://app.example/out/orivon-shim-sync-agent.js'])
+      agent.stopSyncAgent()
+    } finally {
+      delete realm[script]
+    }
+  }, 60_000)
 })

@@ -76,3 +76,5 @@ export function crc32 (data: unknown, value: unknown = 0): number {
   // `-0` is an integer in range: Node's own check lets it through to a native assertion that ends the process, so it is 0 here.
   return bytes === undefined ? 0 : update(start >>> 0, bytes)
 }
+// A bundle renames a function that shares its name with another module's: Node's keeps `crc32`.
+Object.defineProperty(crc32, 'name', { value: 'crc32', configurable: true })

@@ -1,0 +1,20 @@
+// The support rows of `nativeTheme`.
+
+import { LISTEN, of, type SupportRow } from '../support-row.ts'
+
+/** The `about` of the export's module in `support.json`. */
+export const ABOUT = 'The person\'s colour scheme'
+
+/** The rows of its members. */
+export const MEMBERS: readonly SupportRow[] = [
+  ...of('nativeTheme')('different', 'shouldUseDarkColors shouldUseDarkColorsForSystemIntegratedUI themeSource',
+    '`shouldUseDarkColors` follows the person\'s colour scheme while `themeSource` is `system`. Set to `light` or `dark`, the media rules of the sheets ' +
+    'the page can read, `matchMedia` and the root\'s `color-scheme` follow it too; a sheet of another origin served without CORS, a frame and ' +
+    '`<picture>` sources go on following the person. In the page of a hidden window, `nativeTheme` is the tab\'s.',
+    'follows the person\'s colour scheme, or the one set'),
+  ...of('nativeTheme')('different', 'shouldUseHighContrastColors shouldUseInvertedColorScheme inForcedColorsMode prefersReducedTransparency',
+    'Each reads its own media query of the tab\'s page, from the page of a hidden window too: `prefers-contrast`, `inverted-colors`, ' +
+    '`forced-colors` and `prefers-reduced-transparency`.', 'reads the matching media query'),
+  ...of('nativeTheme')('inert', 'shouldDifferentiateWithoutColor', 'Reads `false`.', 'always false', { returns: false }),
+  ...of('nativeTheme')('works', LISTEN, '`updated` fires when one of the answers changes; Electron has no other event.', '', { events: ['updated'] })
+]
