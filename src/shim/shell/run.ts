@@ -27,6 +27,7 @@ export function shellWorker (request: ShellRequest, startProgram: ProgramStarter
   const controller = new AbortController()
   const chunks: Uint8Array[] = []
   let ended = false
+  let exited = false
   let sink: { write: (data: Uint8Array) => void, end: () => void } | undefined
   let finished: ((input: Uint8Array) => void) | undefined
   const post = (message: FromWorker): void => {
@@ -45,12 +46,13 @@ export function shellWorker (request: ShellRequest, startProgram: ProgramStarter
         finished?.(Buffer.concat(chunks))
       }
     },
-    terminate (): void { controller.abort() }
+    // After the exit, what still runs is a job with its output sent elsewhere, which goes on.
+    terminate (): void { if (!exited) controller.abort() }
   }
   const run = async (): Promise<void> => {
     post({ type: 'started' })
     const { runSession } = await import('./session.js')
-    const code = await runSession(request, {
+    const status = await runSession(request, {
       write: (stream, data) => { post({ type: 'output', stream, data }) },
       readInput: async () => ended ? Buffer.concat(chunks) : await new Promise((done) => { finished = done }),
       feedInput: (next) => {
@@ -61,7 +63,8 @@ export function shellWorker (request: ShellRequest, startProgram: ProgramStarter
       signal: controller.signal,
       startProgram
     })
-    post({ type: 'exit', code, signal: null })
+    exited = true
+    post({ type: 'exit', ...status })
   }
   // After attach() has set onmessage and sent what was written before the worker existed.
   queueMicrotask(() => {
