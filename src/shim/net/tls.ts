@@ -8,11 +8,9 @@
 // checkServerIdentity; what cannot cross to the broker refuses by name. A
 // `secureContext` (./tls-context.ts) stands for the trust, certificate and key it holds.
 //
-// tls.Server is the other direction, over orivon.net.listenSecure: the broker
-// terminates TLS with the app's own certificate and key, and each connection
-// arrives after its handshake, already plaintext, with what the handshake
-// established. A server-side TLSSocket is that connection. ./tls-server-options.ts
-// translates the options and refuses by name what the listener cannot honour.
+// tls.Server is the other direction, over orivon.net.listen: each accepted
+// connection runs the shim's own TLS (../tls-engine/README.md), so every option,
+// event and method of Node's server works.
 
 import { Socket, kDial, socketOptionsFrom, type NetDialFn, type SocketOptions } from './socket.js'
 import { Server as NetServer, kSecureAccept, kListenKind, type NetListenFn, type SecureAcceptFn, type ServerOptions } from './server.js'
@@ -22,6 +20,7 @@ import { connectNeedsEngine } from '../tls-engine/route.js'
 import { EngineSocket, type CipherInfo } from '../tls-engine/socket-state.js'
 import { dialEngine, DialFailure, type ServerSide } from '../tls-engine/dial.js'
 import { SecureListenerState } from '../tls-engine/listener.js'
+import { loadTlsEngine } from '../tls-engine/engine.js'
 import type { DuplexLike } from '../tls-engine/transport.js'
 import { codedError } from '../node-errors.js'
 import { invalidArgType } from '../arg-errors.js'
@@ -40,7 +39,6 @@ import { setDefaultCACertificates } from './tls-default-ca.js'
 import { ROOT_CERTIFICATES, bundledRootCertificates } from './root-certificates.js'
 import type { SecureConnectOptions } from '../../contracts/capability-api.js'
 import type { SecureHandshake, TcpSocket } from '../../contracts/handles.js'
-import type { AcceptedSecureSocket } from '../../contracts/secure-listen.js'
 
 // The contexts, the ALPN and cipher helpers and the module's default values (./tls-context.ts).
 export {
@@ -94,6 +92,9 @@ function secureDial (dial: SecureDialFn, plan: TlsPlan | OrivonShimError, state:
 
 /** `new TLSSocket(socket, options)`'s options besides Node's: the server that made it. */
 type TlsSocketOptions = TlsConnectOptions & Record<string, unknown>
+
+/** How an accepted socket finds the context `addContext` gave a name. */
+const kContextFor: unique symbol = Symbol('orivon-node-shim.context-for')
 
 export class TLSSocket extends Socket {
   readonly encrypted = true
@@ -173,7 +174,9 @@ export class TLSSocket extends Socket {
         signal,
         listening: (event) => this.listenerCount(event) > 0,
         emit: (event, ...args) => { fromEventLoop(() => { this.emit(event, ...args) }) },
-        server: this.server
+        server: this.server,
+        socket: this,
+        contextFor: this.tlsOptions[kContextFor] as ((name: string) => unknown) | undefined
       })
       this.servername = verdict.servername
       this.state.handle = Object.assign(handle, { alpnProtocol: verdict.alpnProtocol }) as SecureHandle
@@ -224,23 +227,6 @@ export class TLSSocket extends Socket {
     const servername = typeof options.servername === 'string' ? options.servername : host
     this.servername = servername !== '' && isIP(servername) === 0 ? servername : false
     return super.connect(...args)
-  }
-
-  /**
-   * A connection a secure listener accepted: the broker finished the handshake
-   * before it reached the app, so the socket is connected and secure at once,
-   * and 'connect' and 'secureConnect' never fire, as on a Node server.
-   * `getPeerCertificate()` is the CLIENT's, `{}` when it presented none.
-   */
-  static fromAcceptedSecure (handle: AcceptedSecureSocket, options: SocketOptions = {}): TLSSocket {
-    const socket = new TLSSocket(undefined, { ...options })
-    socket.state.handle = handle
-    socket.authorized = handle.authorized
-    socket.authorizationError = handle.authorizationError ?? null
-    socket.alpnProtocol = handle.alpnProtocol
-    socket.servername = handle.servername
-    socket.attachHandle(handle)
-    return socket
   }
 
   protected override onConnected (): void {
@@ -387,46 +373,35 @@ export interface SecureListener {
 }
 
 /**
- * The listener behind `tls.createServer` and `https.createServer`: the browser's (`orivon.net.listenSecure`) for
- * what it honours as Node would, the shim's own TLS over `orivon.net.listen` for the rest. The route is read when
- * `listen()` runs.
+ * The listener behind `tls.createServer` and `https.createServer`: `orivon.net.listen`, with the shim's own TLS over
+ * each connection it accepts.
  */
-export function secureListener (options: Record<string, unknown>, api: string): SecureListener {
-  const state = new SecureListenerState(options, api)
-  const listen = async ({ port, scope }: Parameters<NetListenFn>[0]): ReturnType<NetListenFn> => {
-    state.listening = true
-    if (state.onEngine) return await getOrivon().net.listen({ port, scope })
-    return await getOrivon().net.listenSecure({ ...state.broker, port, scope })
-  }
-  // Listeners of the same certificate and options may take over each other's kept handle (server.ts); on the engine
-  // the handle is a plain listener's.
-  Object.defineProperty(listen, kListenKind, {
-    get: () => state.onEngine ? 'tcp' : `tls:${JSON.stringify(state.broker, (_key, value: unknown) => value instanceof Uint8Array ? Array.from(value).join(',') : value)}`
-  })
+export function secureListener (options: Record<string, unknown>): SecureListener {
+  const state = new SecureListenerState(options)
+  const listen = Object.assign(async ({ port, scope }: Parameters<NetListenFn>[0]): ReturnType<NetListenFn> => {
+    // Loaded ahead of the first connection; a failure is that connection's own.
+    void loadTlsEngine().catch(() => {})
+    return await getOrivon().net.listen({ port, scope })
+  }, { [kListenKind]: 'tcp' })
   return {
     state,
     listen,
     accept: {
-      accept: (handle, socketOptions) => state.onEngine
-        ? Socket.fromAccepted(handle, { ...socketOptions, allowHalfOpen: true })
-        : TLSSocket.fromAcceptedSecure(handle as AcceptedSecureSocket, socketOptions),
-      announce: (server, socket) => {
-        if (state.onEngine) upgradeAccepted(state, server as unknown as ServerSide, socket)
-        else server.emit('secureConnection', socket)
-      }
+      accept: (handle, socketOptions) => Socket.fromAccepted(handle, { ...socketOptions, allowHalfOpen: true }),
+      announce: (server, socket) => { upgradeAccepted(state, server as unknown as ServerSide, socket) }
     }
   }
 }
 
 /** The handshake of one accepted connection on the engine: 'secureConnection', or the server's 'tlsClientError'. */
 function upgradeAccepted (state: SecureListenerState, server: ServerSide, raw: Socket): void {
-  const side: ServerSide = Object.assign(Object.create(server) as ServerSide, { contextFor: (name: string) => state.contextFor(name) })
   const options = state.options
   const socket = new TLSSocket(raw, {
     ...options,
     secureContext: state.secureContext(),
     isServer: true,
-    server: side,
+    server,
+    [kContextFor]: (name: string) => state.contextFor(name),
     allowHalfOpen: (raw as Socket & { allowHalfOpen?: boolean }).allowHalfOpen === true && options.allowHalfOpen === true
   } as TlsConnectOptions)
   let settled = false
@@ -466,13 +441,10 @@ function acceptedSocketOptions (options: Record<string, unknown>): SocketOptions
 export type SecureConnectionListener = (socket: TLSSocket) => void
 
 /**
- * `new tls.Server([options][, secureConnectionListener])`: a `net.Server` that
- * listens through `orivon.net.listenSecure`. Every connection reaches the app
- * after its handshake: 'connection' is emitted with the secure socket, then
- * 'secureConnection' with the same one. (In Node 'connection' carries the
- * socket before the handshake; a handler that tracks sockets for shutdown
- * works as it does there.) 'tlsClientError' is never emitted: the broker
- * resets a failed handshake and counts it, and the app never sees it.
+ * `new tls.Server([options][, secureConnectionListener])`: a `net.Server` whose
+ * 'connection' carries the plain socket and whose 'secureConnection' carries the
+ * `TLSSocket` once its handshake is done, as in Node; a handshake that fails is
+ * 'tlsClientError'.
  */
 export class Server extends NetServer {
   private readonly secure: SecureListenerState
@@ -480,7 +452,7 @@ export class Server extends NetServer {
   constructor (optionsOrListener?: Record<string, unknown> | SecureConnectionListener, maybeListener?: SecureConnectionListener) {
     const options = typeof optionsOrListener === 'function' ? {} : optionsOrListener ?? {}
     const listener = typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener
-    const secure = secureListener(options, 'tls.createServer')
+    const secure = secureListener(options)
     const serverOptions: ServerOptions = { ...acceptedSocketOptions(options), [kSecureAccept]: secure.accept }
     // `tls.Server` is a `net.Server` in Node, so it takes the list and checks it, though `tls.connect` takes none.
     if (options.blockList) serverOptions.blockList = options.blockList

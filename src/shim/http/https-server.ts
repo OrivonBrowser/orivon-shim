@@ -21,7 +21,7 @@ export class Server extends HttpServer {
   constructor (optionsOrListener?: HttpServerOptions | RequestListener, maybeListener?: RequestListener) {
     const options: HttpServerOptions = typeof optionsOrListener === 'function' ? {} : optionsOrListener ?? {}
     const listener = typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener
-    const secure = secureListener(options, 'https.createServer')
+    const secure = secureListener(options)
     // In Node an https.Server is a tls.Server, so it takes the list and checks it as `net.createServer` does; an
     // http.Server hands the net server fixed options and takes none.
     const blockList = blockListOption({ blockList: options.blockList })

@@ -1,5 +1,6 @@
-// Which connections the browser's TLS (`orivon.net.connectSecure`, `listenSecure`) makes exactly as Node would, and
-// which the shim's own engine makes: every option the browser takes no field for, and every event it never reports.
+// Which client connections the browser's TLS (`orivon.net.connectSecure`) makes exactly as Node would, and which the
+// shim's own engine makes: every option the browser takes no field for, and every event it never reports. A server
+// always runs on the engine (./listener.ts).
 
 import {
   contextState, createSecureContext, tlsExports, DEFAULT_CIPHERS, DEFAULT_ECDH_CURVE, DEFAULT_MAX_VERSION, DEFAULT_MIN_VERSION,
@@ -10,13 +11,6 @@ import {
 const CLIENT_ONLY_ENGINE = [
   'ciphers', 'sigalgs', 'session', 'pskCallback', 'requestOCSP', 'secureProtocol', 'secureOptions', 'crl', 'dhparam',
   'allowPartialTrustChain', 'enableTrace', 'maxSendFragment', 'minDHSize', 'keylog', 'ticketKeys'
-] as const
-
-/** The listener options the browser has no field for. */
-const SERVER_ONLY_ENGINE = [
-  'SNICallback', 'ALPNCallback', 'sessionTimeout', 'ticketKeys', 'pskCallback', 'pskIdentityHint', 'ciphers',
-  'sigalgs', 'secureProtocol', 'secureOptions', 'crl', 'dhparam', 'honorCipherOrder', 'allowPartialTrustChain', 'enableTrace',
-  'handshakeTimeout', 'sessionIdContext'
 ] as const
 
 function set (value: unknown): boolean {
@@ -72,16 +66,4 @@ export function connectNeedsEngine (options: Record<string, unknown>): boolean {
     own = Object.fromEntries(Object.entries(options).filter(([name]) => !CONTEXT_OPTIONS.includes(name)))
   }
   return tunedVersions(own) || several(own.cert) || several(own.key) || several(own.pfx) || CLIENT_ONLY_ENGINE.some((name) => set(own[name]))
-}
-
-/** Whether a listener's options need the engine. */
-export function listenNeedsEngine (options: Record<string, unknown>): boolean {
-  if (defaultsAssigned() || SERVER_ONLY_ENGINE.some((name) => set(options[name]))) return true
-  if (tunedVersions(options) || several(options.cert) || several(options.key) || several(options.pfx)) return true
-  // `{ pem, passphrase }` and `{ buf, passphrase }` are Node's shapes for keys and bundles with their own passphrase.
-  const wrapped = (value: unknown): boolean => {
-    const entry = Array.isArray(value) ? value[0] : value
-    return typeof entry === 'object' && entry !== null && !ArrayBuffer.isView(entry)
-  }
-  return wrapped(options.cert) || wrapped(options.key) || wrapped(options.pfx)
 }

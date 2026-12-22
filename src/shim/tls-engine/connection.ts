@@ -29,6 +29,9 @@ export interface ConnectionEvents {
   failed?: (error: Error) => void
 }
 
+/** Whether the peer's certificate is asked for (1), and a client that sends none is refused too (2). */
+export type VerifyMode = 0 | 1 | 2
+
 const HIGH_WATER_MARK = 64 * 1024
 
 export class TlsConnection {
@@ -53,12 +56,12 @@ export class TlsConnection {
   private readonly closed: Promise<void>
   private readonly readable: ReadableStream<Uint8Array>
 
-  constructor (engine: TlsEngine, contextHandle: number, transport: Transport, server: boolean, verify: boolean) {
+  constructor (engine: TlsEngine, contextHandle: number, transport: Transport, server: boolean, verify: VerifyMode) {
     this.engine = engine
     this.transport = transport
     this.server = server
     engine.clearErrors()
-    this.handle = engine.call('conn_new', contextHandle, server ? 1 : 0, verify ? 1 : 0) >>> 0
+    this.handle = engine.call('conn_new', contextHandle, server ? 1 : 0, verify) >>> 0
     if (this.handle === 0) throw engine.takeError() ?? new Error('unable to create a TLS connection')
     engine.connections.set(this.handle, this.callbacks)
     this.closed = new Promise<void>((resolve, reject) => { this.closedSettle = { resolve, reject } })

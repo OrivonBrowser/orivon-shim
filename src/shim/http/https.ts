@@ -2,7 +2,7 @@
 // connections: `tls.connect`, port 443, over net/tls.ts's TLSSocket -- the browser makes the TLS connection and hands back
 // a plaintext socket. TLS options come from the request and its agent's options, merged as Node merges them, and go to
 // net/tls.ts, which honours them or refuses by name as the request's 'error'. The server half is ./https-server.ts, over
-// `orivon.net.listenSecure`.
+// the shim's own TLS on `orivon.net.listen`.
 
 import { createHttpModule } from './client.js'
 import { otherHttpMember } from './unsupported.js'

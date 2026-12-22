@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { BlockList } from '../../net/block-list.js'
 import { createFakeTcpSocket } from '../../tests/support/fake-tcp-socket.js'
-import { installFakeSecureOrivon } from '../../tests/support/fake-secure-orivon.js'
+import { installFakeTlsListen, SERVER_PAIR } from '../../tests/support/fake-tls-listen.js'
 import { fetchFrom, startServer, stopServers } from '../../tests/support/http-server-harness.js'
 import { Agent } from '../agent.js'
 import { createHttpModule } from '../client.js'
@@ -200,10 +200,10 @@ describe('http.createServer ignores the blockList option, as Node does', () => {
 })
 
 describe('https.createServer takes the blockList option as net.createServer does, since Node\'s is a tls.Server', () => {
-  const cert = { cert: 'C', key: 'K' }
+  const cert = SERVER_PAIR
 
-  async function started (options: Record<string, unknown> = {}): Promise<{ fake: ReturnType<typeof installFakeSecureOrivon>, server: ReturnType<typeof shimHttps.createServer> }> {
-    const fake = installFakeSecureOrivon()
+  async function started (options: Record<string, unknown> = {}): Promise<{ fake: ReturnType<typeof installFakeTlsListen>, server: ReturnType<typeof shimHttps.createServer> }> {
+    const fake = installFakeTlsListen()
     const server = shimHttps.createServer({ ...cert, ...options })
     await new Promise<void>((resolve) => { server.once('listening', resolve); server.listen(8443, '127.0.0.1') })
     await vi.waitFor(() => expect(fake.server.pullCount()).toBe(1))
@@ -211,7 +211,7 @@ describe('https.createServer takes the blockList option as net.createServer does
   }
 
   it('throws what Node throws for a value that is no BlockList, and takes a falsy one for no option', async () => {
-    installFakeSecureOrivon()
+    installFakeTlsListen()
     const https = shimHttps
     for (const value of [{}, [], 5, 'x', true, { check: () => true }]) {
       const node = thrownBy(() => createRealHttpsServer({ blockList: value } as never))
@@ -225,7 +225,7 @@ describe('https.createServer takes the blockList option as net.createServer does
   })
 
   it('keeps the list as the property blockList of the server', () => {
-    installFakeSecureOrivon()
+    installFakeTlsListen()
     const { shim, node } = listsOf('10.1.2.3')
     expect(shimHttps.createServer({ ...cert, blockList: shim }).blockList).toBe(shim)
     expect((createRealHttpsServer({ blockList: node } as never) as unknown as { blockList?: unknown }).blockList).toBe(node)
@@ -241,20 +241,18 @@ describe('https.createServer takes the blockList option as net.createServer does
     server.on('request', () => events.push('request'))
     server.on('drop', () => events.push('drop'))
 
-    const blocked = fake.deliver({}, { remoteAddress: '10.1.2.3' })
-    await sleep(10)
-    blocked.push(new TextEncoder().encode('GET / HTTP/1.1\r\nHost: a\r\n\r\n'))
-    await sleep(10)
+    const blocked = fake.deliver({ remoteAddress: '10.1.2.3' })
+    blocked.client.write('GET / HTTP/1.1\r\nHost: a\r\n\r\n')
+    await sleep(20)
     expect(events).toEqual([])
-    expect(blocked.closed()).toBe(true)
-    expect(blocked.written).toEqual([])
+    expect(blocked.fake.closed()).toBe(true)
+    expect(blocked.fake.written.length).toBe(0)
 
-    const allowed = fake.deliver({}, { remoteAddress: '10.2.2.3' })
-    await sleep(10)
-    allowed.push(new TextEncoder().encode('GET / HTTP/1.1\r\nHost: a\r\n\r\n'))
+    const allowed = fake.deliver({ remoteAddress: '10.2.2.3' })
+    allowed.client.write('GET / HTTP/1.1\r\nHost: a\r\n\r\n')
     await vi.waitFor(() => expect(events).toContain('request'))
     expect(events).toEqual(['connection', 'secureConnection', 'request'])
-    expect(allowed.closed()).toBe(false)
+    expect(allowed.fake.closed()).toBe(false)
     server.closeAllConnections()
     await new Promise((resolve) => server.close(resolve))
   })

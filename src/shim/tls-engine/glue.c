@@ -392,7 +392,8 @@ static int client_hello_cb(SSL *ssl, int *alert, void *arg) {
     memcpy(c->hello_alpn, p + 2, c->hello_alpn_len);
   }
   c->hello_ocsp = SSL_client_hello_get0_ext(ssl, TLSEXT_TYPE_status_request, &p, &len);
-  c->hello_ticket = SSL_client_hello_get0_ext(ssl, TLSEXT_TYPE_session_ticket, &p, &len);
+  /* A ticket the client holds, as Node reads it: an empty extension only says tickets are welcome. */
+  c->hello_ticket = SSL_client_hello_get0_ext(ssl, TLSEXT_TYPE_session_ticket, &p, &len) && len > 0;
   len = SSL_client_hello_get0_session_id(ssl, &p);
   free(c->hello_session_id);
   c->hello_session_id_len = (int)len;
@@ -449,6 +450,11 @@ static unsigned int psk_server(SSL *ssl, const char *identity, unsigned char *ps
 
 static int verify_cb(int ok, X509_STORE_CTX *store) { return 1; }
 
+/* 0 asks for no certificate, 1 asks for the peer's, 2 also refuses a client that sends none, as Node's
+   requestCert with rejectUnauthorized does. */
+static int verify_mode(int verify) {
+  return verify ? SSL_VERIFY_PEER | (verify == 2 ? SSL_VERIFY_FAIL_IF_NO_PEER_CERT : 0) : SSL_VERIFY_NONE;
+}
 EXPORT(orv_conn_new) orv_conn *orv_conn_new(orv_ctx *h, int server, int verify) {
   orv_conn *c = calloc(1, sizeof *c);
   if (!c) return NULL;
@@ -459,7 +465,7 @@ EXPORT(orv_conn_new) orv_conn *orv_conn_new(orv_ctx *h, int server, int verify) 
   c->wire = BIO_new(BIO_s_mem());
   SSL_set_bio(c->ssl, c->in, c->wire);
   SSL_set_app_data(c->ssl, c);
-  SSL_set_verify(c->ssl, verify ? SSL_VERIFY_PEER : SSL_VERIFY_NONE, verify_cb);
+  SSL_set_verify(c->ssl, verify_mode(verify), verify_cb);
   /* A server resumes only sessions of its own context; a client's must stay empty for a PSK to be usable. */
   if (server && !h->has_session_id_context) SSL_set_session_id_context(c->ssl, (const unsigned char *)"orivon", 6);
   if (server) SSL_set_accept_state(c->ssl); else SSL_set_connect_state(c->ssl);
@@ -507,7 +513,7 @@ EXPORT(orv_conn_set_context) int orv_conn_set_context(orv_conn *c, orv_ctx *h) {
   return 1;
 }
 EXPORT(orv_conn_set_verify) void orv_conn_set_verify(orv_conn *c, int verify) {
-  SSL_set_verify(c->ssl, verify ? SSL_VERIFY_PEER : SSL_VERIFY_NONE, verify_cb);
+  SSL_set_verify(c->ssl, verify_mode(verify), verify_cb);
 }
 static int set_session(orv_conn *c, const unsigned char *der, int length, int server) {
   const unsigned char *p = der;
