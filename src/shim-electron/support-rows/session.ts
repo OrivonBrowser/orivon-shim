@@ -131,7 +131,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'loads and runs as CommonJS, with `require` of `electron` and, out of the sandbox, of Node\'s modules; a page whose own policy leaves ' +
     '`\'unsafe-eval\'` out runs none of it, and a missing file is reported in the page\'s console in Electron\'s words. A `service-worker` script is refused: the browser loads a worker\'s script itself and ' +
     'it never passes through the shim, and the shim starts no worker for a scheme the app serves with `allowServiceWorkers`.',
-    'a file the build did not list is evaluated as CommonJS; no service-worker scripts'),
+    'an unlisted file is evaluated; no service-worker scripts'),
   ...each('session')('different', 'unregisterPreloadScript getPreloadScripts setPreloads getPreloads', 'As Electron\'s, over the session\'s list; ' +
     '`setPreloads` replaces the `frame` scripts, and takes a path as `registerPreloadScript` does.', 'the session\'s preload list'),
   ...each('session')('different', 'addWordToSpellCheckerDictionary removeWordFromSpellCheckerDictionary listWordsInSpellCheckerDictionary',

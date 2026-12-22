@@ -101,7 +101,7 @@ async function tab (hosts: readonly Served[]): Promise<{ held: HeldPage, electro
 const PAGE = 'data:text/html,<!DOCTYPE html><html lang="en"><head><title></title></head><body></body></html>'
 
 describe('what the rows of a view say, run', () => {
-  it('reads only session, partition, webSecurity and offscreen of a view\'s webPreferences', async () => {
+  it('reads only session, partition, webSecurity, offscreen, nodeIntegration and sandbox of a view\'s webPreferences', async () => {
     const { electron } = await tab([])
     const read = new Set<string>()
     const preferences = new Proxy({
@@ -112,7 +112,7 @@ describe('what the rows of a view say, run', () => {
     await view.webContents.executeJavaScript('1')
     view.setBounds({ x: 0, y: 0, width: 300, height: 200 })
     view.webContents.close()
-    expect([...read].sort()).toEqual(['offscreen', 'partition', 'session', 'webSecurity'])
+    expect([...read].sort()).toEqual(['nodeIntegration', 'offscreen', 'partition', 'sandbox', 'session', 'webSecurity'])
   })
 
   it('sends a data: page\'s request with its own user agent, the Origin of the base, and none of the browser\'s own headers, as its hooks see it', async () => {
