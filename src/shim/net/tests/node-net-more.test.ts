@@ -1,8 +1,10 @@
 // More of what Node's own tests of `net` found: each case run on Node's module and on the shim's, over the loopback.
 
+import * as nodeHttp from 'node:http'
 import * as nodeNet from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import shimNet from '../net.js'
+import shimHttp from '../../http/http.js'
 import { listenViaRealSocket } from '../../tests/support/real-tcp-listen.js'
 import { connectViaRealSocket } from '../../tests/support/real-tcp-connect.js'
 
@@ -160,4 +162,15 @@ describe('net, beside Node', () => {
       expect(await run(sides.shim)).toEqual(node)
     })
   }
+})
+
+describe('http.Server, beside Node', () => {
+  it('is a function, with or without new', async () => {
+    const served = async (module: typeof nodeHttp): Promise<unknown[]> => {
+      const Server = module.Server as unknown as (listener: nodeHttp.RequestListener) => nodeHttp.Server
+      const server = Server((_request, response) => { response.end() })
+      return [server instanceof module.Server, server.constructor === module.Server, server.listenerCount('request')]
+    }
+    expect(await served(shimHttp as unknown as typeof nodeHttp)).toEqual(await served(nodeHttp))
+  })
 })

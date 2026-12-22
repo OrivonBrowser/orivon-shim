@@ -12,7 +12,8 @@
 import { ClientRequest, createHttpModule } from './client.js'
 import { IncomingMessage } from './message.js'
 import { otherHttpMember } from './unsupported.js'
-import { Server, createServer, _connectionListener } from './server.js'
+import { Server as HttpServer, createServer, _connectionListener } from './server.js'
+import { callable } from '../net/callable.js'
 import { ServerResponse } from './server-response.js'
 import { OutgoingMessage } from './outgoing-message.js'
 import { validateHeaderName, validateHeaderValue } from './header-validation.js'
@@ -26,6 +27,9 @@ import { CloseEvent, MessageEvent } from './websocket-events.js'
 import { invalidArgType, outOfRangeError } from '../arg-errors.js'
 
 export { ClientRequest, IncomingMessage }
+// Node's is a function: `http.Server(listener)` works as `new http.Server(listener)` does.
+const Server = callable(HttpServer)
+
 export { STATUS_CODES, METHODS, createServer, Server, ServerResponse, OutgoingMessage, validateHeaderName, validateHeaderValue, maxHeaderSize, Agent, globalAgent, _connectionListener }
 
 const { request, get } = createHttpModule({
