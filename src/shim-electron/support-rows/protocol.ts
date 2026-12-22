@@ -20,7 +20,8 @@ export const MEMBERS: readonly SupportRow[] = [
     '`self.location` are not the app\'s; a `SharedWorker` there is not served. `handle` of `http`, `https` or ' +
     '`file` intercepts it, never the site\'s own origin, which the site serves. A document the app did not make under a scheme of its own never has ' +
     'the Web3site\'s origin: an answer of another site given back as it came is that site\'s page, in a `<webview>` under the `web.embed` grant, ' +
-    'or in an `<iframe>` a frame sandboxed without `allow-same-origin`; a page a handler of `http` or `https` makes itself is shown with an origin ' +
+    'or in an `<iframe>` a frame sandboxed without `allow-same-origin`; no inline script runs in a document the shim or a `data:` address gives an ' +
+    '`<iframe>`, whose policy is the Web3site\'s; a page a handler of `http` or `https` makes itself is shown with an origin ' +
     'of its own, with no preload, no Node and no storage, so an app that intercepts `http://localhost` or an `https` address to serve its own ' +
     'pages (`next-electron-rsc` is one) needs those pages listed by the build or served under a scheme of its own.',
     'a page of the app\'s scheme has the site\'s origin'),

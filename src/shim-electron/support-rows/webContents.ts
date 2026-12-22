@@ -50,8 +50,8 @@ export const MEMBERS: readonly SupportRow[] = [
     'address is refused. A page of a `data:` address has an origin of its own, as in Electron: a frame that reaches neither the app nor its ' +
     'storage, with no preload and no Node. `executeJavaScript`, `insertCSS`, the title, the load events, printing, focus, `window.open`, links and ' +
     'forms that `GET` work there; `capturePage`, `sendInputEvent`, `findInPage`, zoom of its text, a form that posts and a `location` its script ' +
-    'sets do not reach `webContents`, an `on...` attribute does not run, and a page no build gave the runtime runs no code of main\'s. Of the ' +
-    'options only `baseURLForDataURL` is read, for a `data:` address: it is the page\'s `<base>` and the origin its requests are sent as, never ' +
+    'sets do not reach `webContents`, an `on...` attribute does not run, and a page no build gave the runtime runs no code of main\'s, nor does ' +
+    'one of a Web3site served from `127.0.0.1`, where Chromium refuses the runtime to a frame of no origin. Of the options only `baseURLForDataURL` is read, for a `data:` address: it is the page\'s `<base>` and the origin its requests are sent as, never ' +
     'the page\'s own origin or address. A view\'s page of `about:blank` or a `data:` address takes no later address.',
     'loads the pages the build lists'),
   ...each('webContents')('different', 'send postMessage',
