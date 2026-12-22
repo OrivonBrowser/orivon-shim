@@ -10670,72 +10670,72 @@
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["serviceWorkers"],
-          "note": "The browser tells a page no version of its service workers: `getAllRunning` answers none even while one runs, a version is unknown (the two `get` calls that throw for it in Electron throw), `getWorkerFromVersionID` answers `undefined` and `startWorkerForScope` rejects, so no `ServiceWorkerMain` is ever given.",
-          "report": "no service worker is listed or given",
+          "note": "The service workers of the site, read off `navigator.serviceWorker`, the same for every session. A worker counts as running from when it is seen until it is redundant, whether or not the browser has stopped it for idleness, and its version id is this run's; one registered before the app first reads `serviceWorkers` is listed a moment after. A `ServiceWorkerMain` has `scope`, `scriptURL`, `versionId`, `isDestroyed`, `startTask`, `send` and `ipc`: `send` and `ipc` talk to a preload script of the worker, which a tab runs none of, and `startTask` keeps no worker alive (the browser wakes it for the next event).",
+          "report": "the site's service workers; idle ones count as running",
           "absent": false,
-          "behaviour": "partial",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "partial",
-          "members": ["serviceWorkers.getAllRunning"],
-          "note": "The browser tells a page no version of its service workers: `getAllRunning` answers none even while one runs, a version is unknown (the two `get` calls that throw for it in Electron throw), `getWorkerFromVersionID` answers `undefined` and `startWorkerForScope` rejects, so no `ServiceWorkerMain` is ever given.",
-          "report": "no service worker is listed or given",
-          "absent": false,
-          "behaviour": "partial",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "partial",
-          "members": ["serviceWorkers.getInfoFromVersionID"],
-          "note": "The browser tells a page no version of its service workers: `getAllRunning` answers none even while one runs, a version is unknown (the two `get` calls that throw for it in Electron throw), `getWorkerFromVersionID` answers `undefined` and `startWorkerForScope` rejects, so no `ServiceWorkerMain` is ever given.",
-          "report": "no service worker is listed or given",
-          "absent": false,
-          "behaviour": "partial",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "partial",
-          "members": ["serviceWorkers.getFromVersionID"],
-          "note": "The browser tells a page no version of its service workers: `getAllRunning` answers none even while one runs, a version is unknown (the two `get` calls that throw for it in Electron throw), `getWorkerFromVersionID` answers `undefined` and `startWorkerForScope` rejects, so no `ServiceWorkerMain` is ever given.",
-          "report": "no service worker is listed or given",
-          "absent": false,
-          "behaviour": "partial",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "partial",
-          "members": ["serviceWorkers.getWorkerFromVersionID"],
-          "note": "The browser tells a page no version of its service workers: `getAllRunning` answers none even while one runs, a version is unknown (the two `get` calls that throw for it in Electron throw), `getWorkerFromVersionID` answers `undefined` and `startWorkerForScope` rejects, so no `ServiceWorkerMain` is ever given.",
-          "report": "no service worker is listed or given",
-          "absent": false,
-          "behaviour": "partial",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "unsupported",
-          "members": ["serviceWorkers.startWorkerForScope"],
-          "note": "Rejects with Electron's message: the browser gives a page no hold on a service worker.",
-          "report": "rejects: no service worker is given",
-          "absent": false,
-          "behaviour": "rejects",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
-          "members": ["serviceWorkers.on"],
-          "note": "Listeners are kept; no event fires.",
-          "report": "no event fires",
+          "members": ["serviceWorkers.getAllRunning"],
+          "note": "The service workers of the site, read off `navigator.serviceWorker`, the same for every session. A worker counts as running from when it is seen until it is redundant, whether or not the browser has stopped it for idleness, and its version id is this run's; one registered before the app first reads `serviceWorkers` is listed a moment after. A `ServiceWorkerMain` has `scope`, `scriptURL`, `versionId`, `isDestroyed`, `startTask`, `send` and `ipc`: `send` and `ipc` talk to a preload script of the worker, which a tab runs none of, and `startTask` keeps no worker alive (the browser wakes it for the next event).",
+          "report": "the site's service workers; idle ones count as running",
           "absent": false,
           "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["serviceWorkers.getInfoFromVersionID"],
+          "note": "The service workers of the site, read off `navigator.serviceWorker`, the same for every session. A worker counts as running from when it is seen until it is redundant, whether or not the browser has stopped it for idleness, and its version id is this run's; one registered before the app first reads `serviceWorkers` is listed a moment after. A `ServiceWorkerMain` has `scope`, `scriptURL`, `versionId`, `isDestroyed`, `startTask`, `send` and `ipc`: `send` and `ipc` talk to a preload script of the worker, which a tab runs none of, and `startTask` keeps no worker alive (the browser wakes it for the next event).",
+          "report": "the site's service workers; idle ones count as running",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["serviceWorkers.getFromVersionID"],
+          "note": "The service workers of the site, read off `navigator.serviceWorker`, the same for every session. A worker counts as running from when it is seen until it is redundant, whether or not the browser has stopped it for idleness, and its version id is this run's; one registered before the app first reads `serviceWorkers` is listed a moment after. A `ServiceWorkerMain` has `scope`, `scriptURL`, `versionId`, `isDestroyed`, `startTask`, `send` and `ipc`: `send` and `ipc` talk to a preload script of the worker, which a tab runs none of, and `startTask` keeps no worker alive (the browser wakes it for the next event).",
+          "report": "the site's service workers; idle ones count as running",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["serviceWorkers.getWorkerFromVersionID"],
+          "note": "The service workers of the site, read off `navigator.serviceWorker`, the same for every session. A worker counts as running from when it is seen until it is redundant, whether or not the browser has stopped it for idleness, and its version id is this run's; one registered before the app first reads `serviceWorkers` is listed a moment after. A `ServiceWorkerMain` has `scope`, `scriptURL`, `versionId`, `isDestroyed`, `startTask`, `send` and `ipc`: `send` and `ipc` talk to a preload script of the worker, which a tab runs none of, and `startTask` keeps no worker alive (the browser wakes it for the next event).",
+          "report": "the site's service workers; idle ones count as running",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["serviceWorkers.startWorkerForScope"],
+          "note": "The service workers of the site, read off `navigator.serviceWorker`, the same for every session. A worker counts as running from when it is seen until it is redundant, whether or not the browser has stopped it for idleness, and its version id is this run's; one registered before the app first reads `serviceWorkers` is listed a moment after. A `ServiceWorkerMain` has `scope`, `scriptURL`, `versionId`, `isDestroyed`, `startTask`, `send` and `ipc`: `send` and `ipc` talk to a preload script of the worker, which a tab runs none of, and `startTask` keeps no worker alive (the browser wakes it for the next event).",
+          "report": "the site's service workers; idle ones count as running",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["serviceWorkers.on"],
+          "note": "`registration-completed` fires as a page's `register` resolves and `running-status-changed` as a worker appears (`starting`, `running`) or turns redundant (`stopping`, `stopped`). `console-message` never fires: the browser shows a page nothing a worker logs.",
+          "report": "no console-message",
+          "absent": false,
+          "behaviour": "partial",
           "kind": "instance",
           "side": "main"
         }

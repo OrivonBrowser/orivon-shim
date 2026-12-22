@@ -24,6 +24,8 @@ export interface SessionPagesDeps extends DownloadDeps {
   /** `session.defaultSession`, read at each use. */
   readonly defaultSession: () => unknown
   readonly token?: () => string
+  /** Told of each page's realm, for what hears it (`session.serviceWorkers`). */
+  readonly joined?: ((realm: StorageRealm) => void) | undefined
 }
 
 export interface DownloadOptions {
@@ -189,6 +191,7 @@ export function createSessionPages (deps: SessionPagesDeps): SessionPages {
     else installStorage(realm, scope)
     installDocumentCookie(realm, { cookies: () => (sessionOf(contents) as { cookies?: unknown } | undefined)?.cookies, isolated: scope !== '' })
     hearLinks(page)
+    deps.joined?.(realm)
     if (permissions) asks(page)
     return page
   }

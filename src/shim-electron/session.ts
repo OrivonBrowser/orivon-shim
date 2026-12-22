@@ -26,7 +26,7 @@ import { refuse } from './errors.js'
 import { readInterrupted, type Interrupted, type InterruptedOptions } from './interrupted-download.js'
 import type { PermissionHandlers } from './permission-handlers.js'
 import type { SessionContents } from './session-pages.js'
-import { createServiceWorkers } from './session-service-workers.js'
+import { createServiceWorkerWatch, type ServiceWorkerWatch } from './session-service-workers.js'
 import { createPreloadScripts, type FindPreload, type PreloadRegistration, type PreloadScript, type PreloadScripts } from './session-preloads.js'
 import { STORAGE_KINDS, type StorageKind } from './session-storage.js'
 import { cookieAccess, createSessionCookies, type CookieStorage, type SessionCookies } from './session-cookies.js'
@@ -63,6 +63,8 @@ export interface SessionDeps {
   readonly created?: ((session: ElectronSession) => void) | undefined
   /** Told each time a `webRequest` listener is set in any session. */
   readonly listening?: (() => void) | undefined
+  /** The site's service workers, shared by the sessions; without it none is listed. */
+  readonly serviceWorkers?: (() => ServiceWorkerWatch) | undefined
   /** The realm's `dns`, for `resolveHost`. */
   readonly dns?: (() => Lookup | undefined) | undefined
   /** Where `webRequest` says a filter is written in a deprecated way. */
@@ -256,6 +258,8 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     serviceWorkers: unknown
   }
 
+  const workers = deps.serviceWorkers?.() ?? createServiceWorkerWatch({ container: () => undefined, report })
+
   class Session extends EventEmitter implements ElectronSession {
     readonly cookies: SessionCookies
     readonly webRequest: ElectronWebRequest
@@ -399,7 +403,7 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     }
 
     get serviceWorkers (): unknown {
-      return this[STATE].serviceWorkers ??= refusing(createServiceWorkers(), 'session.serviceWorkers')
+      return this[STATE].serviceWorkers ??= refusing(workers.create(), 'session.serviceWorkers')
     }
 
     setPermissionRequestHandler (handler: PermissionHandlers['request'] | null): void {
