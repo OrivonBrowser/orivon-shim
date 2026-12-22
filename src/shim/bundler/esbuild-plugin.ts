@@ -10,6 +10,8 @@ import { builtinModules, createRequire } from 'node:module'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OnResolveArgs, OnResolveResult, Plugin, PluginBuild, TransformFailure } from 'esbuild'
+import { carryMapped as mapped } from './carry-mapped.ts'
+import { carryContext as carry, registerContext } from './context-step.ts'
 import { registerOptions } from './plugin-options.ts'
 
 interface AliasTable {
@@ -354,6 +356,20 @@ async function viaEsbuild (build: PluginBuild, args: OnResolveArgs): Promise<OnR
   return await nestedResolve(build, args.path, args)
 }
 
+/**
+ * For another esbuild plugin whose `onLoad` answers for a file, which this plugin's pass then never sees: the text it is
+ * about to return, with the calls that carry `AsyncLocalStorage`'s store across each `await`. `source` is JavaScript,
+ * or TypeScript with no `enum`, JSX or parameter property; the answer goes under the same loader.
+ */
+export function carryContext (source: string, file: string): string {
+  return carry(source, file)
+}
+
+// What `@orivon/shim/vite` and `@orivon/shim/webpack` (vite.js, webpack.js) rewrite a module with.
+export function carryMapped (source: string, options: { readonly carrier: string, readonly scripts?: 'require', readonly mappings?: string | undefined }): { readonly code: string, readonly mappings: string } | undefined {
+  return mapped(source, options)
+}
+
 /** Which code of a built Electron app a bundle holds: the page's own scripts, the main process, the preload, or a utility process. */
 export type BundleRole = 'page' | 'main' | 'preload' | 'process'
 
@@ -369,7 +385,7 @@ export interface StandIn {
   readonly line: number
 }
 
-/** Every option is off where it is left out: the plugin made with none resolves and loads exactly what it did before it had any (README.md, "Options"). */
+/** Each option but `asyncContext` is off where it is left out (README.md, "Options"). */
 export interface ShimPluginOptions {
   /**
    * `'bundled'`, the default: the shim's modules are in the bundle. `'shared'`: the bundle holds none of them. Each
@@ -394,6 +410,13 @@ export interface ShimPluginOptions {
    * stand-ins of the build that ran last, in order of file and line. In the app's own files both stay build errors.
    */
   readonly standIns?: StandIn[]
+  /**
+   * Whether the app's async functions are rewritten so that `AsyncLocalStorage`'s store and the ids of async_hooks
+   * follow an `await`. `'auto'`, the default: when the app's own code asks for `async_hooks`, `domain` or `node:test`.
+   * `true` rewrites whatever the app imports: a bundle whose context module another bundle of the program asks for.
+   * `false` rewrites nothing.
+   */
+  readonly asyncContext?: boolean | 'auto'
 }
 
 export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
@@ -401,7 +424,8 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
     name: 'orivon-shim',
     setup (build) {
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))
-      const optional = registerOptions(build, options, PACKAGE_SOURCES, isShimTree)
+      const context = registerContext(build, options.asyncContext ?? 'auto', PACKAGE_SOURCES, specifiers, (plugin) => plugin.name === 'orivon-shim')
+      const optional = registerOptions(build, options, PACKAGE_SOURCES, isShimTree, context.step === undefined ? [] : [context.step])
       const packageRows: Record<string, Promise<Awaited<ReturnType<PluginBuild['resolve']>>>> = {}
       build.onResolve({ filter: /^(orivon-node-shim\/sqlite-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
         const shimPath = SHIM_SUBPATHS[args.path]
@@ -458,7 +482,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
         const source = readFileSync(args.path, 'utf8')
         try {
           const { code } = await build.esbuild.transform(source, { loader: 'ts', tsconfigRaw: shimTsconfigRaw, sourcefile: args.path, sourcemap })
-          return { contents: withNotice(code), loader: 'js' }
+          return { contents: withNotice(await context.shimFile(code, args.path)), loader: 'js' }
         } catch (failure) {
           const errors = (failure as Partial<TransformFailure>).errors
           if (errors === undefined) throw failure

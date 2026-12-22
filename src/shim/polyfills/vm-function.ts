@@ -15,6 +15,7 @@
 // of the function therefore counts one line more than Node's when `lineOffset` is 0 and the same from 1 on, and a
 // `columnOffset` is spaces before the code's first line, which `toString()` then shows. A negative offset is taken as 0.
 
+import { carried } from '../async-context/run-time.js'
 import { invalidArgType, invalidOption } from '../arg-errors.js'
 import { validateInt32, validateObject, validateString } from '../net/validators.js'
 import type { Buffer } from './buffer.js'
@@ -137,7 +138,7 @@ export function compileFunction (code: unknown, params?: unknown, options: unkno
   const evaluation: { -readonly [K in keyof EvaluateOptions]: EvaluateOptions[K] } = { filename, lineOffset, importModuleDynamically: parsed.importModuleDynamically }
   let made: unknown
   if (record === undefined) {
-    made = indirectEval(frameText(text, { filename, lineOffset }, magicComments(code).sourceURL !== undefined))
+    made = indirectEval(frameText(carried(text), { filename, lineOffset }, magicComments(code).sourceURL !== undefined))
   } else {
     // The function is made by the engine of vm-context.ts, so its free names resolve on the context as a script's do.
     made = evaluateIn(record, text, evaluation)

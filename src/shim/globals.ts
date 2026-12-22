@@ -82,19 +82,68 @@ export function installGlobals (
     else setTimeout(() => { throw error })
   }
 
-  // KNOWN, ACCEPTED DIFFERENCE FROM REAL NODE -- ordering. Node drains its
-  // nextTick queue before any promise continuation; queueMicrotask
-  // interleaves the two FIFO. `process-nextick-args`, the package most
-  // sensitive to it, now calls this nextTick directly, so nothing in the
-  // known graph depends on the stricter order.
+  // NODE'S TICK QUEUE. Node runs a tick after every promise reaction already chained and before any other event, so
+  // an object an async function returns can emit on the next tick and the listener its caller attaches after `await`
+  // still hears it. A page cannot ask when its microtask queue is empty, so the queue waits TICK_HOPS microtasks and is
+  // then emptied, ticks added by ticks included: a chain of reactions longer than that is the one case where a tick
+  // comes early. An event the shim runs itself (a timer, an immediate, a callback of I/O: uncaught.ts) takes the ticks
+  // it queues before the reactions it chains, as Node does there.
+  const TICK_HOPS = 64
+  // Taken here, so a wrapper later put on the global (async_hooks) never sees the queue's own microtasks.
+  const hopMicrotask = (globalThis as unknown as { queueMicrotask: (run: () => void) => void }).queueMicrotask
+  let ticks: Array<{ readonly callback: Function, readonly args: readonly unknown[] } | undefined> = []
+  let firstTick = 0
+  // Counts the drains: a wait that another drain overtook ends.
+  let drains = 0
+  let waiting = false
+  let draining = false
+
   function nextTick<Args extends readonly unknown[]> (callback: (...args: Args) => void, ...args: Args): void {
-    queueMicrotask(() => {
-      try {
-        callback(...args)
-      } catch (error) {
-        report(error, 'nextTick')
+    if (typeof callback !== 'function') throw invalidCallback(callback)
+    ticks.push({ callback, args })
+    if (!waiting && !draining) waitForReactions()
+  }
+
+  function waitForReactions (): void {
+    waiting = true
+    const mine = drains
+    let left = TICK_HOPS
+    const hop = (): void => {
+      if (mine !== drains) return
+      if (left-- > 0) hopMicrotask(hop)
+      else drainTicks()
+    }
+    hopMicrotask(hop)
+  }
+
+  function drainTicks (): void {
+    if (draining) return
+    draining = true
+    drains++
+    try {
+      while (firstTick < ticks.length) {
+        const tick = ticks[firstTick]!
+        ticks[firstTick++] = undefined
+        // A program that keeps one tick queued at all times must not keep every one it has run.
+        if (firstTick > 1024 && firstTick * 2 > ticks.length) { ticks = ticks.slice(firstTick); firstTick = 0 }
+        try {
+          Reflect.apply(tick.callback, undefined, tick.args)
+        } catch (error) {
+          report(error, 'nextTick')
+        }
       }
-    })
+    } finally {
+      draining = false
+      waiting = false
+      if (firstTick < ticks.length) waitForReactions()
+      else { ticks = []; firstTick = 0 }
+    }
+  }
+
+  // Called before the program's code runs for an event: a microtask queued ahead of the reactions that code chains.
+  // Ticks already waiting belong to reactions still running, and keep their wait.
+  function ticksAtEvent (): void {
+    if (!draining && firstTick === ticks.length) hopMicrotask(drainTicks)
   }
 
   // A MessageChannel task, not setTimeout(0): timers are clamped to 4 ms once
@@ -108,6 +157,7 @@ export function installGlobals (
     const state = immediates.get(event.data)
     if (state === undefined) return
     immediates.delete(event.data)
+    ticksAtEvent()
     try {
       Reflect.apply(state.callback, state.handle, state.args)
     } catch (error) {
@@ -175,6 +225,7 @@ export function installGlobals (
         state.pending = false
         pendingTimeouts.delete(state.id)
       }
+      ticksAtEvent()
       Reflect.apply(state.callback, state.handle, state.args)
     }
     state.native = state.repeats ? nativeSetInterval(fire, state.delay) : nativeSetTimeout(fire, state.delay)
@@ -1958,9 +2009,6 @@ export function installGlobals (
 
   function _debugEnd (): void {}
 
-  // The tick queue is the microtask queue, which a script cannot drain by hand.
-  function _tickCallback (): void {}
-
   const process: ShimProcess = {
     // '[object process]' in Node, which is how detect-node-style checks tell it apart.
     [Symbol.toStringTag]: 'process',
@@ -2084,7 +2132,9 @@ export function installGlobals (
     _debugEnd,
     _startProfilerIdleNotifier: () => undefined,
     _stopProfilerIdleNotifier: () => undefined,
-    _tickCallback
+    _tickCallback: drainTicks,
+    // For uncaught.ts, which runs the shim's I/O callbacks.
+    [Symbol.for('orivon.process.event')]: ticksAtEvent
   }
 
   // Plain assignments, never a locked defineProperty: ADR-0021, an app may

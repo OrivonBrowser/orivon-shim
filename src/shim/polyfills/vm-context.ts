@@ -11,6 +11,7 @@
 //
 // Entry points for the rest of the module: `contextRecordOf`, `evaluateIn`, `functionIn` and `scopeOf`.
 
+import { carried } from '../async-context/run-time.js'
 import { invalidArgType } from '../arg-errors.js'
 import { refuseShim } from '../errors.js'
 import { codedError } from '../node-errors.js'
@@ -194,10 +195,10 @@ export function evaluateIn (record: ContextRecord, code: string, options: Evalua
   for (const name of analysis.vars) record.declared.add(name)
   for (const name of analysis.assigned) record.assigned.add(name)
   const hasUrl = analysis.sourceURL !== undefined
-  const main = frameText(analysis.code, options, hasUrl)
+  const main = frameText(carried(analysis.code), options, hasUrl)
   const declarations = analysis.functions.length === 0
     ? ''
-    : frameText(`${analysis.declarations}\n;${RESERVED_PREFIX}Put(${analysis.functions.map((name) => `${JSON.stringify(name)},${name}`).join(',')})`, options, hasUrl)
+    : frameText(`${carried(analysis.declarations)}\n;${RESERVED_PREFIX}Put(${analysis.functions.map((name) => `${JSON.stringify(name)},${name}`).join(',')})`, options, hasUrl)
   return run(record, main, declarations, analysis.functions, options)
 }
 
@@ -219,7 +220,7 @@ export function functionIn (record: ContextRecord, params: readonly string[], co
   if (analysis === undefined) new Function(...params, code) // eslint-disable-line no-new, @typescript-eslint/no-implied-eval
   else for (const name of analysis.assigned) record.assigned.add(name)
   const text = `(function anonymous(${params.join(',')}\n) {\n${code}\n})`
-  const made = run(record, frameText(text, options, false), '', [], {}) as (...args: unknown[]) => unknown
+  const made = run(record, frameText(carried(text), options, false), '', [], {}) as (...args: unknown[]) => unknown
   if (analysis === undefined || !analysis.usesThis || analysis.strict) return made
   return new Proxy(made, {
     apply (target, thisArg, args) {
