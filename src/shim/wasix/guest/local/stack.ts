@@ -6,6 +6,7 @@
 import { Errno } from '../../../wasi/errno.js'
 import { beginRewind, beginUnwind, endUnwind, framesEnd, restoreGlobals, saveGlobals, stackRoom, State, type Asyncify, type StackRoom } from '../asyncify.js'
 import type { SavedStack } from '../../messages.js'
+import { contextStack, inFirstContext } from './contexts.js'
 import { deliverSignals, stackState, switcher } from '../reentry.js'
 import { decodeState, encodeState } from '../saved.js'
 import { SNAPSHOT_STRUCT } from '../snapshots.js'
@@ -24,7 +25,10 @@ function memoryOf (guest: Guest): WebAssembly.Memory {
 }
 
 function room (guest: Guest): StackRoom {
-  return stackRoom(guest.instance, memoryOf(guest), guest.run.entry)
+  const found = stackRoom(guest.instance, memoryOf(guest), guest.run.entry)
+  // A context has its own stack, so the frames go in its free part and not the first one's.
+  const own = contextStack(guest)
+  return own === undefined ? found : { low: own.low, pointer: found.pointer }
 }
 
 /** Writes a value in the program's memory, which may have grown since the last look. */
@@ -149,7 +153,7 @@ export const stackFunctions: LocalFamily = (guest) => {
       landed(guest, asyncify)
       return Number(state.answer)
     }
-    if (guest.run.info.dynamic !== undefined || state.borrowed !== undefined) return Errno.NOTSUP
+    if (guest.run.info.dynamic !== undefined || state.borrowed !== undefined || !inFirstContext(guest)) return Errno.NOTSUP
     return copyMemory === 0 ? forkBorrow(asyncify, pidAt >>> 0) : forkCopy(asyncify, pidAt >>> 0)
   }
 

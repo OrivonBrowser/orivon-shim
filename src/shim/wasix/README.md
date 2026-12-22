@@ -25,14 +25,26 @@ other way) or a `node:` module outside `tests/`.
 ## How it works
 
 - **A thread is a Worker.** The program's memory is shared between its threads and the kernel. A call writes
-  its number and arguments in the thread's channel, rings the kernel with a message, and blocks in
-  `Atomics.wait`. The kernel reads the arguments, works, writes the program's memory, and stores the errno.
+  its number and arguments in the thread's channel, adds to a word there that the kernel waits on with
+  `Atomics.waitAsync` (where there is none, it posts a message too), and blocks in `Atomics.wait`. The kernel reads the arguments, works, writes the program's memory, and stores the errno.
   It never blocks, so many calls are open at once.
 - **Answered in the guest**: clocks, randomness, futexes. A function nobody answers fails with ENOSYS and one
   console line; one a module imports that is not WASIX's ends the program, naming it, only when called.
+- **Contexts, closures, calls of unknown type** are the guest's too (`guest/local/contexts.ts`,
+  `closures.ts`, `dynamic-call.ts`). A switch suspends the stack with `WebAssembly.Suspending`; each context
+  but the first keeps its C stack in pages the guest grows, 1 MiB for the first 32 and 128 KiB after. A closure
+  and the loading of a call's arguments are small modules the guest writes (`guest/trampoline.ts`), so no
+  JavaScript frame stands between them and the program.
 - **Waiting** in the kernel is one primitive, `call.wait`: a condition variable over `Waitable`s. A signal ends
   any wait with INTR, and the end of the process ends every wait.
 - **Ending** a thread is a wasm trap, never a JavaScript exception: a program's `catch_all` catches the latter.
   A thread that only computes is terminated; one that waits in a futex is woken until it has left.
+- **Limits** are in `kernel/limits.ts`. A browser holds only so many shared memories at once, so a program
+  that cannot be given one is refused with ENOMEM, and the family goes on.
+- **Signals**: the C library keeps the handlers and masks; the kernel marks a signal pending, ends the wait with
+  INTR and wakes a futex (`kernel/signals.ts`), and the guest runs the handler and decides what goes on
+  (`guest/local/signals.ts`). The site sends one with `child.kill`.
+- **The terminal** a site asks for (`spawn(..., { terminal })`) edits lines and echoes as a Unix one does
+  (`kernel/terminal.ts`).
 - **Limits** are in `kernel/limits.ts`.
 - **Run it in plain Node**: `node scripts/wasix-run.mjs program.wasm` (`ORIVON_WASIX_TRACE=1` prints each call).
