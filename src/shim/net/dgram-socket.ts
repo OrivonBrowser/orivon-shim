@@ -1,39 +1,28 @@
-// dgram.Socket over orivon.net.udpBind's UdpSocket (handles.ts). Node's real
-// dgram.Socket is an EventEmitter, not a stream -- one packet in, one
-// 'message' event out, matching the WHATWG side's own message-oriented
-// Datagram shape (one chunk is exactly one UDP packet, never split or
-// coalesced).
+// dgram.Socket over orivon.net.udpBind's UdpSocket (handles.ts), following the states and argument rules of Node 24's
+// `lib/dgram.js` (MIT). Node's dgram.Socket is an EventEmitter, not a stream: one packet in, one 'message' event out.
 //
-// THE WORKED EXAMPLE FROM shim/README.md REQUIREMENT 1 LIVES ONE LAYER
-// DOWN, IN net/isip.ts, NOT HERE: k-rpc-socket (bittorrent-dht's
-// transport) calls net.isIP() before every send, and getting THIS file
-// wrong in a way isIP happens to mask is exactly how that bug hid the first
-// time -- see net/isip.ts.
+// A connected socket is the shim's own: `orivon.net` has no connected datagram socket, so `connect` keeps the peer,
+// `send` goes to it, and only a datagram from it is delivered, as the system does for a connected UDP socket.
 //
-// DENIAL DOES NOT REJECT A SEND, deliberately matching handle-contracts.md's
-// UdpSocket section: `writable.write()` never rejects for a destination
-// outside the grant, only `droppedOutbound`/`refusals` would report it, and
-// the Socket does not surface either -- no real Node dgram API has a shape
-// for "which past send was silently dropped", so exposing one on the Socket
-// would be new, Orivon-specific surface no ported caller can use. A send's
-// callback therefore fires as soon as the broker has ACCEPTED the write,
-// exactly matching UDP's own fire-and-forget delivery contract. The shim's
-// own clients that need to know a datagram was refused (the DNS client) read
-// `refusals` through `refusalsOf` below, a function of this module that an
-// app cannot reach.
+// DENIAL DOES NOT REJECT A SEND, matching handle-contracts.md's UdpSocket section: `writable.write()` never rejects for
+// a destination outside the grant, only `droppedOutbound`/`refusals` report it, and the Socket surfaces neither: no
+// Node dgram API has a shape for "which past send was dropped". A send's callback therefore fires as soon as the
+// broker has ACCEPTED the write, matching UDP's fire-and-forget delivery. The shim's own clients that need to know a
+// datagram was refused (the DNS client) read `refusals` through `refusalsOf`, which an app cannot reach.
 
 import { EventEmitter } from 'events'
 import type { SendRefusal, UdpSocket } from '../../contracts/handles.js'
 import { LIMITS } from '../../contracts/limits.js'
+import { abortSignalListener } from './dgram-signal.js'
+import { invalidArgType, invalidProperty } from '../arg-errors.js'
 import { codedError, systemError, toNodeError } from '../node-errors.js'
-import { toBytes, toBytesJoined } from '../stream-bytes.js'
 import { isIP } from './isip.js'
-import { validatePort } from './args.js'
+import { BlockList } from './block-list.js'
+import { peerPort, readSend, validateNumber, validateString, validateUint32, type SendCall } from './dgram-args.js'
 import { lookup } from './dns-lookup.js'
 import * as options from './dgram-options.js'
 import { notRunning, type SocketState } from './dgram-options.js'
 import { refusedOpen } from './refused.js'
-import { refuseShim } from '../errors.js'
 import { openAtScope, scopeForHost } from '../bind-scope.js'
 import { listenSpec } from './server-handle.js'
 import { portReleased, releasingPort } from '../port-releases.js'
@@ -58,62 +47,45 @@ export interface RemoteInfo {
   size: number
 }
 
-type SendCallback = (error: Error | null, bytes?: number) => void
+/** The `lookup` option: Node calls it for the address of a `bind`, a `connect` and each `send` of an unconnected socket. */
+type CustomLookup = (address: string, family: number, callback: (error: Error | null, ip?: string) => void) => void
+
+export interface SocketOptions {
+  type: 'udp4' | 'udp6'
+  lookup?: CustomLookup
+  recvBufferSize?: number
+  sendBufferSize?: number
+  receiveBlockList?: BlockList
+  sendBlockList?: BlockList
+  signal?: AbortSignal
+}
+
+type Peer = { address: string, port: number, family: 'IPv4' | 'IPv6' }
+type Writer = WritableStreamDefaultWriter<{ data: Uint8Array, address: string, port: number, family: 'IPv4' | 'IPv6' }>
+
+/** What a buffer size reads before the app sets one: Linux's default. */
+const DEFAULT_BUFFER_SIZE = 212992
+
+function familyOf (address: string): 'IPv4' | 'IPv6' {
+  return isIP(address) === 6 ? 'IPv6' : 'IPv4'
+}
+
+function isLoopback (address: string): boolean {
+  return address.startsWith('127.') || address === '::1'
+}
+
+function blocks (list: BlockList | undefined, address: string): boolean {
+  return list?.check(address, isIP(address) === 6 ? 'ipv6' : 'ipv4') === true
+}
+
+function ipBlocked (ip: string): Error {
+  return codedError(Error, 'ERR_IP_BLOCKED', `IP(${ip}) is blocked by net.BlockList`)
+}
 
 function defaultLookup (hostname: string): Promise<string> {
   return new Promise((resolve, reject) => {
     lookup(hostname, { family: 4 }, (error, address) => { if (error !== null) reject(error); else resolve(address) })
   })
-}
-
-/** Any ArrayBufferView or string, as Node's send() accepts; toBytes itself takes Uint8Array and string only. */
-function messageBytes (value: unknown): Uint8Array {
-  if (ArrayBuffer.isView(value) && !(value instanceof Uint8Array)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
-  if (value instanceof Uint8Array || typeof value === 'string') return toBytes(value)
-  throw codedError(TypeError, 'ERR_INVALID_ARG_TYPE', 'The "buffer" argument must be of type string or an instance of Buffer, TypedArray, or DataView.')
-}
-
-/** Node's sliceBuffer: offset and length are validated against the message, and the array form refuses them outright. */
-function sliceMessage (msg: unknown, offset: unknown, length: unknown): Uint8Array {
-  if (Array.isArray(msg)) {
-    throw codedError(TypeError, 'ERR_INVALID_ARG_TYPE', 'orivon-node-shim: dgram.send() does not accept offset/length with an array message')
-  }
-  const bytes = messageBytes(msg)
-  const start = Number(offset) >>> 0
-  const size = Number(length) >>> 0
-  if (start > bytes.length) throw codedError(RangeError, 'ERR_BUFFER_OUT_OF_BOUNDS', '"offset" is outside of buffer bounds')
-  if (start + size > bytes.length) throw codedError(RangeError, 'ERR_BUFFER_OUT_OF_BOUNDS', '"length" is outside of buffer bounds')
-  return bytes.subarray(start, start + size)
-}
-
-/**
- * Node's send() argument rule, positional rather than by type: offset and
- * length are present exactly when an address, or a non-function port,
- * follows them. Port and address are validated here and throw
- * synchronously, as Node's do, so a malformed send never reaches the broker.
- */
-function parseSendArgs (args: readonly unknown[]): { bytes: Uint8Array, port: number, address: string, callback: SendCallback | undefined } {
-  let [msg, offset, length, port, address, callback] = args
-  let bytes: Uint8Array
-  if ((address !== undefined && address !== null && address !== '') || (port !== undefined && port !== null && port !== 0 && typeof port !== 'function')) {
-    bytes = sliceMessage(msg, offset, length)
-  } else {
-    callback = port
-    port = offset
-    address = length
-    bytes = Array.isArray(msg) ? toBytesJoined(msg.map(messageBytes)) : messageBytes(msg)
-  }
-  if (typeof address === 'function') { callback = address; address = undefined }
-  const validatedPort = validatePort(port, 'Port', false)
-  if (address !== undefined && address !== null && typeof address !== 'string') {
-    throw codedError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "address" argument must be of type string. Received type ${typeof address}`)
-  }
-  return {
-    bytes,
-    port: validatedPort,
-    address: typeof address === 'string' && address !== '' ? address : '127.0.0.1',
-    callback: typeof callback === 'function' ? callback as SendCallback : undefined
-  }
 }
 
 /**
@@ -145,69 +117,122 @@ const setSendSize = options.setBufferSize('uv_send_buffer_size')
 export class Socket extends EventEmitter {
   private readonly bindFn: UdpBindFn
   private readonly lookupFn: UdpLookupFn
+  private readonly settings: Partial<SocketOptions>
   private handle: UdpSocket | null = null
+  private bindState: 'unbound' | 'binding' | 'bound' = 'unbound'
   /** `null` once settled when close() came before the bind reached the broker. */
   private bindPromise: Promise<UdpSocket | null> | null = null
   private bindPort = 0
-  private writer: WritableStreamDefaultWriter<{ data: Uint8Array, address: string, port: number, family: 'IPv4' | 'IPv6' }> | null = null
+  private connectState: 'disconnected' | 'connecting' | 'connected' = 'disconnected'
+  private peer: Peer | null = null
+  private writer: Writer | null = null
+  /** The calls waiting for the bind to finish, in order. */
+  private queue: Array<() => void> | undefined
   private closing = false
+  private receiveSize = 0
+  private sendSize = 0
+  private queuedBytes = 0
+  private queuedSends = 0
   /** The context the socket was made in, which its messages and errors are told in. */
   private readonly made = frameHere()
   private refed = true
+  readonly type: string
 
-  constructor (bindFn: UdpBindFn, lookupFn: UdpLookupFn = defaultLookup) {
+  constructor (bindFn: UdpBindFn, lookupFn: UdpLookupFn = defaultLookup, settings: Partial<SocketOptions> = {}) {
     super()
     this.bindFn = bindFn
     this.lookupFn = lookupFn
+    this.settings = settings
+    this.type = settings.type ?? 'udp4'
+    const { lookup: custom, recvBufferSize, sendBufferSize, receiveBlockList, sendBlockList, signal } = settings
+    if (custom !== undefined && typeof custom !== 'function') throw invalidArgType('lookup', 'of type function', custom)
+    if (recvBufferSize) validateUint32('options.recvBufferSize', recvBufferSize)
+    if (sendBufferSize) validateUint32('options.sendBufferSize', sendBufferSize)
+    for (const [name, list] of [['receiveBlockList', receiveBlockList], ['sendBlockList', sendBlockList]] as const) {
+      if (list && !BlockList.isBlockList(list)) throw invalidProperty(`options.${name}`, 'an instance of net.BlockList', list)
+    }
+    if (signal !== undefined) abortSignalListener(this, signal)
   }
 
-  address (): { address: string, port: number, family: string } {
+  private healthCheck (): void {
+    if (this.closing) throw notRunning()
+  }
+
+  private resolveAddress (address: string, callback: (error: Error | null, ip: string) => void): void {
+    const custom = this.settings.lookup
+    if (custom !== undefined) { custom(address, this.type === 'udp6' ? 6 : 4, (error, ip) => { callback(error, ip as string) }); return }
+    if (isIP(address) !== 0) { queueMicrotask(() => { fromEventLoop(() => { callback(null, address) }) }); return }
+    this.lookupFn(address).then(
+      (ip) => { fromEventLoop(() => { callback(null, ip) }) },
+      (error: unknown) => { fromEventLoop(() => { callback(toNodeError(error, { syscall: 'getaddrinfo', hostname: address }), '') }) })
+  }
+
+  address (): { address: string, family: string, port: number } {
+    this.healthCheck()
     const handle = this.handle
-    if (handle === null) {
-      throw Object.assign(new Error('orivon-node-shim: dgram socket is not bound yet'), { code: 'ERR_SOCKET_DGRAM_NOT_RUNNING' })
-    }
-    return { address: handle.localAddress, port: handle.localPort, family: isIP(handle.localAddress) === 6 ? 'IPv6' : 'IPv4' }
+    if (handle === null) throw systemError('EBADF', 'getsockname')
+    // A socket connected over loopback reads the loopback address, as the system gives it.
+    const address = handle.localAddress === '0.0.0.0' && this.peer !== null && isLoopback(this.peer.address) ? '127.0.0.1' : handle.localAddress
+    return { address, family: familyOf(address), port: handle.localPort }
+  }
+
+  remoteAddress (): Peer {
+    this.healthCheck()
+    if (this.peer === null) throw codedError(Error, 'ERR_SOCKET_DGRAM_NOT_CONNECTED', 'Not connected')
+    return { address: this.peer.address, family: this.peer.family, port: this.peer.port }
   }
 
   /** bind([port][, address][, callback]) or bind(options[, callback]) -- every real Node overload k-rpc-socket's `bind.apply` can forward. */
   bind (...args: readonly unknown[]): this {
-    // Real Node throws ERR_SOCKET_ALREADY_BOUND here, and the throw is the
-    // point: without it the second bind() overwrote `handle`/`writer` and the
-    // FIRST UdpSocket was left open with nothing able to reach it -- measured
-    // as two handles created, zero closed. That orphan still counts against
-    // the simultaneous-socket allowance the app declared in its manifest and
-    // the user approved (A80), so the leak is spent against a number a person
-    // consented to, and surfaces later as a refusal on a socket the app did
-    // ask for.
-    if (this.handle !== null || this.bindPromise !== null) {
-      throw Object.assign(
-        new Error('orivon-node-shim: dgram socket is already bound'),
-        { code: 'ERR_SOCKET_ALREADY_BOUND' }
-      )
+    this.healthCheck()
+    // A second bind would overwrite the first UdpSocket, left open and counted against the site's declared sockets.
+    if (this.bindState !== 'unbound') throw codedError(Error, 'ERR_SOCKET_ALREADY_BOUND', 'Socket is already bound')
+    this.bindState = 'binding'
+    const callback = args.length > 0 && typeof args[args.length - 1] === 'function' ? args[args.length - 1] as () => void : undefined
+    if (callback !== undefined) {
+      const listening = (): void => { remove(); callback.call(this) }
+      const remove = (): void => { this.removeListener('error', remove); this.removeListener('listening', listening) }
+      this.on('error', remove)
+      this.on('listening', listening)
     }
-    const rest = [...args]
-    const callback = typeof rest[rest.length - 1] === 'function' ? rest.pop() as () => void : undefined
-    const first = rest[0]
+
+    const first = typeof args[0] === 'function' ? undefined : args[0]
+    const object = typeof first === 'object' && first !== null ? first as { port?: unknown, address?: unknown, fd?: unknown } : undefined
     // A handle of `dgram._createSocketHandle` names what to bind.
     const held = listenSpec(first)
-    const port = held?.port ?? (typeof first === 'object' && first !== null ? (first as { port?: number }).port ?? 0 : (typeof first === 'number' ? first : 0))
-    const address = held !== undefined ? held.host : typeof first === 'object' && first !== null ? (first as { address?: unknown }).address : rest[1]
-    // Node reads a falsy address as "every interface".
-    const host = typeof address === 'string' && address !== '' ? address : undefined
-    const wanted = scopeForHost(host)
-    if (wanted === undefined) {
-      throw refuseShim('dgram.Socket#bind(address)', 'unimplemented',
-        `orivon.net.udpBind binds loopback or every interface, never one other address, so binding '${String(address)}' ` +
-        'cannot be honoured, and binding wider than asked would expose to the network a socket the app meant to ' +
-        'keep narrower. Pass \'127.0.0.1\' for this device only, or omit the address or pass \'0.0.0.0\' for every interface.')
+    if (held === undefined && object !== undefined && typeof object.fd === 'number' && object.fd > 0) {
+      // A page holds no descriptor a socket could be opened on.
+      throw codedError(TypeError, 'ERR_INVALID_FD_TYPE', 'Unsupported fd type: UNKNOWN')
     }
-    if (callback !== undefined) this.once('listening', callback)
+    const asked = held !== undefined ? held.port : object !== undefined ? object.port : first
+    const port = Number(asked) || 0
+    const given = held !== undefined ? held.host : object !== undefined ? object.address : args[1]
+    // Node reads a falsy address as "every interface".
+    const address = typeof given === 'string' && given !== '' ? given : (this.type === 'udp6' ? '::' : '0.0.0.0')
 
+    this.resolveAddress(address, (error, ip) => {
+      if (this.closing) return
+      if (error !== null) { this.bindFailed(error); return }
+      const wanted = scopeForHost(ip)
+      // The browser binds loopback or every interface: any other address is one this computer does not give.
+      if (wanted === undefined) { this.bindFailed(systemError('EADDRNOTAVAIL', 'bind', { address: ip, ...(port !== 0 ? { port } : {}) })); return }
+      this.open(port, ip, wanted)
+    })
+    return this
+  }
+
+  private bindFailed (error: Error): void {
+    this.bindState = 'unbound'
+    this.queue = undefined
+    if (this.connectState === 'connecting') this.connectState = 'disconnected'
+    this.emit('error', error)
+  }
+
+  private open (port: number, host: string, wanted: BindScope): void {
     // A port this realm is still letting go of is asked for once the broker
     // has let it go (../port-releases.ts); a socket closed meanwhile never asks.
-    // Async-IIFE-wrapped for the same reason net/socket.ts's connect()
-    // is: `this.bindFn` can throw synchronously (getOrivon() does), and
-    // every other failure here surfaces through 'error', never a throw.
+    // `this.bindFn` can throw synchronously (getOrivon() does), and every
+    // failure here surfaces through 'error', never a throw.
     const before = portReleased('udp', port)
     this.bindPort = port
     const promise = (async () => {
@@ -226,22 +251,69 @@ export class Socket extends EventEmitter {
       if (!this.refed) holdHandle(handle, false)
       this.writer = handle.writable.getWriter()
       this._pumpMessages(handle)
-      fromEventLoop(() => { this.emit('listening') })
+      fromEventLoop(() => { this.startListening() })
     }, (error: unknown) => {
-      // A FAILED bind leaves the socket UNBOUND, so it has to stay
-      // re-bindable -- real Node resets its own bind state on failure for
-      // exactly that reason, and the retry-on-another-port-after-EADDRINUSE
-      // pattern depends on it. Without this reset the guard above bricks the
-      // Socket permanently on the commonest path there is: udpBind denied
-      // because the origin holds no grant yet, the user then approves one,
-      // and the app's retry throws ERR_SOCKET_ALREADY_BOUND forever.
-      // Compared against `promise` rather than cleared outright so a stale
-      // rejection cannot wipe out a newer bind's own in-flight promise.
+      // A FAILED bind leaves the socket UNBOUND, so it can be bound again, as
+      // Node's: an app retries after EADDRINUSE, or after the site is granted
+      // what it lacked. Compared against `promise` so a stale rejection cannot
+      // wipe out a newer bind.
       if (this.bindPromise === promise) this.bindPromise = null
       // As Node, a socket closed while it bound reports nothing more.
-      if (!this.closing) fromEventLoop(() => { this.emit('error', bindError(error, host, port)) })
+      if (!this.closing) fromEventLoop(() => { this.bindFailed(bindError(error, host, port)) })
     })
-    return this
+  }
+
+  private startListening (): void {
+    this.bindState = 'bound'
+    if (this.settings.recvBufferSize) this.receiveSize = this.settings.recvBufferSize
+    if (this.settings.sendBufferSize) this.sendSize = this.settings.sendBufferSize
+    const queued = this.queue
+    this.queue = undefined
+    this.emit('listening')
+    if (queued !== undefined) for (const call of queued) call()
+  }
+
+  /** Runs `call` once the socket is bound, after the calls already waiting. */
+  private enqueue (call: () => void): void {
+    (this.queue ??= []).push(call)
+  }
+
+  connect (port: unknown, address?: unknown, callback?: unknown): void {
+    const to = peerPort(port)
+    if (typeof address === 'function') { callback = address; address = '' } else if (address === undefined) address = ''
+    validateString('address', address)
+    if (this.connectState !== 'disconnected') throw codedError(Error, 'ERR_SOCKET_DGRAM_IS_CONNECTED', 'Already connected')
+    this.connectState = 'connecting'
+    if (this.bindState === 'unbound') this.bind({ port: 0 })
+    const run = (): void => { this.connectTo(to, address as string, callback as ((error?: Error) => void) | undefined) }
+    if (this.bindState !== 'bound') this.enqueue(run)
+    else run()
+  }
+
+  private connectTo (port: number, address: string, callback: ((error?: Error) => void) | undefined): void {
+    if (callback) this.once('connect', callback)
+    this.resolveAddress(address || (this.type === 'udp6' ? '::1' : '127.0.0.1'), (lookupError, ip) => {
+      if (this.closing) return
+      const failure = lookupError ?? (blocks(this.settings.sendBlockList, ip) ? ipBlocked(ip) : null)
+      if (failure !== null) {
+        this.connectState = 'disconnected'
+        queueMicrotask(() => {
+          fromEventLoop(() => {
+            if (callback) { this.removeListener('connect', callback); callback(failure) } else this.emit('error', failure)
+          })
+        })
+        return
+      }
+      this.connectState = 'connected'
+      this.peer = { address: ip, port, family: familyOf(ip) }
+      queueMicrotask(() => { fromEventLoop(() => { this.emit('connect') }) })
+    })
+  }
+
+  disconnect (): void {
+    if (this.connectState !== 'connected') throw codedError(Error, 'ERR_SOCKET_DGRAM_NOT_CONNECTED', 'Not connected')
+    this.connectState = 'disconnected'
+    this.peer = null
   }
 
   private _pumpMessages (handle: UdpSocket): void {
@@ -251,7 +323,10 @@ export class Socket extends EventEmitter {
         while (true) {
           const { done, value } = await reader.read()
           if (done) return
-          const rinfo: RemoteInfo = { address: value.address, port: value.port, family: value.family, size: value.data.length }
+          // A connected socket hears its peer only.
+          if (this.peer !== null && (value.address !== this.peer.address || value.port !== this.peer.port)) continue
+          if (blocks(this.settings.receiveBlockList, value.address)) continue
+          const rinfo: RemoteInfo = { address: value.address, family: value.family, port: value.port, size: value.data.length }
           // A 'message' listener that throws stops neither this loop nor the socket, as in Node.
           fromEventLoop(() => { this.emit('message', Buffer.from(value.data), rinfo) }, this.made)
         }
@@ -261,40 +336,64 @@ export class Socket extends EventEmitter {
     })()
   }
 
+  /** Node's `send`, in the forms `dgram-args.ts` reads. A send before the bind binds, and waits for it. */
   send (...args: readonly unknown[]): void {
-    if (this.closing) throw notRunning()
-    const { bytes, port, address, callback } = parseSendArgs(args)
-    // Node reports a failed send to its callback, or as 'error' when it has none.
-    const report = (error: Error | null): void => {
-      fromEventLoop(() => {
-        // Node's callback hears the bytes sent after a null error.
-        if (callback !== undefined) { if (error === null) callback(null, bytes.length); else callback(error) }
-        else if (error !== null && !this.closing) this.emit('error', error)
-      })
-    }
-    const resolved = isIP(address) !== 0 ? Promise.resolve(address) : this.lookupFn(address)
-    resolved.then((ip) => {
-      if (bytes.length > LIMITS.maxDatagramBytes) { report(systemError('EMSGSIZE', 'send', { address: ip, port })); return }
-      const family = isIP(ip) === 6 ? 'IPv6' as const : 'IPv4' as const
-      const promise = this.writer !== null ? Promise.resolve(this.writer) : this.writerOnceBound()
-      return promise.then((writer) => writer.write({ data: bytes, address: ip, port, family }))
-        .then(() => report(null), (error: unknown) => report(toNodeError(error, { syscall: 'send', address: ip, port })))
-    }, (error: unknown) => report(toNodeError(error, { syscall: 'getaddrinfo', hostname: address })))
+    const call = readSend(args, this.connectState === 'connected')
+    this.healthCheck()
+    if (this.bindState === 'unbound') this.bind({ port: 0 })
+    if (this.bindState !== 'bound') this.enqueue(() => { this.transmit(call) })
+    else this.transmit(call)
   }
 
-  /** send() before bind() binds implicitly, as Node's does. */
-  private async writerOnceBound (): Promise<WritableStreamDefaultWriter<{ data: Uint8Array, address: string, port: number, family: 'IPv4' | 'IPv6' }>> {
-    const handle = await (this.bindPromise ?? this.bind().bindPromise)
-    if (handle === null) throw notRunning()
-    return this.writer ?? handle.writable.getWriter()
+  private transmit (call: SendCall): void {
+    const { list, callback } = call
+    // A call made for a peer the socket no longer has is dropped.
+    const peer = call.port === undefined ? this.peer : null
+    const port = peer?.port ?? call.port
+    if (port === undefined) return
+    const size = list.reduce((total, part) => total + part.length, 0)
+    // Queued from the call until the broker has taken the datagram or it failed.
+    this.queuedBytes += size
+    this.queuedSends += 1
+    const report = (error: Error | null): void => {
+      this.queuedBytes -= size
+      this.queuedSends -= 1
+      // Node tells a failed send to its callback, and drops it when there is none.
+      if (callback !== undefined) queueMicrotask(() => { fromEventLoop(() => { if (error === null) callback(null, size); else callback(error) }) })
+    }
+    const put = (ip: string): void => {
+      if (this.closing) return
+      if (peer === null && blocks(this.settings.sendBlockList, ip)) { report(ipBlocked(ip)); return }
+      const context = { syscall: 'send', address: call.address ?? ip, port }
+      if (size > LIMITS.maxDatagramBytes) { report(systemError('EMSGSIZE', 'send', context)); return }
+      ;(this.writer as Writer).write({ data: Buffer.concat(list), address: ip, port, family: familyOf(ip) })
+        .then(() => { report(null) }, (error: unknown) => { report(toNodeError(error, context)) })
+    }
+    if (peer !== null) { put(peer.address); return }
+    this.resolveAddress(call.address ?? (this.type === 'udp6' && this.settings.lookup !== undefined ? '::1' : '127.0.0.1'), (error, ip) => {
+      if (error === null) { put(ip); return }
+      if (callback !== undefined) report(error)
+      else if (!this.closing) this.emit('error', error)
+    })
   }
+
+  sendto (buffer: unknown, offset: unknown, length: unknown, port: unknown, address: unknown, callback?: unknown): void {
+    validateNumber('offset', offset)
+    validateNumber('length', length)
+    validateNumber('port', port)
+    validateString('address', address)
+    this.send(buffer, offset, length, port, address, callback)
+  }
+
+  getSendQueueSize (): number { this.healthCheck(); return this.queuedBytes }
+  getSendQueueCount (): number { this.healthCheck(); return this.queuedSends }
 
   close (callback?: () => void): this {
-    // Node emits 'close' exactly once and throws ERR_SOCKET_DGRAM_NOT_RUNNING
-    // on a second call. Emitting it twice made a caller that releases
-    // resources in its own 'close' handler release them twice -- measured.
-    if (this.closing) throw notRunning()
-    if (callback !== undefined) this.once('close', callback)
+    if (typeof callback === 'function') this.on('close', callback)
+    // Behind the sends and the connect still waiting for the bind, as in Node.
+    if (this.queue !== undefined && !this.closing) { this.queue.push(() => { this.close() }); return this }
+    // Node emits 'close' exactly once and throws ERR_SOCKET_DGRAM_NOT_RUNNING on a second call.
+    this.healthCheck()
     this.closing = true
     const handle = this.handle
     const pending = handle !== null
@@ -305,6 +404,11 @@ export class Socket extends EventEmitter {
     if (handle !== null || this.bindPromise !== null) releasingPort('udp', handle?.localPort ?? this.bindPort, released)
     void released.then(() => { fromEventLoop(() => { this.emit('close') }) })
     return this
+  }
+
+  async [Symbol.asyncDispose] (): Promise<void> {
+    if (this.closing) return
+    await new Promise<void>((resolve) => { this.close(resolve) })
   }
 
   // A135: named by presence, not by absence -- real methods (not a
@@ -337,8 +441,10 @@ export class Socket extends EventEmitter {
   setMulticastLoopback<T> (flag: T): T { return options.setMulticastLoopback(this.optionState(), flag) }
   setBroadcast (_flag: boolean): void { options.setBroadcast(this.optionState()) }
   setMulticastInterface (interfaceAddress: string): void { options.setMulticastInterface(this.optionState(), interfaceAddress) }
-  setRecvBufferSize (size: number): void { setReceiveSize(this.optionState(), size) }
-  setSendBufferSize (size: number): void { setSendSize(this.optionState(), size) }
+  setRecvBufferSize (size: number): void { setReceiveSize(this.optionState(), size); if (size !== 0) this.receiveSize = size }
+  setSendBufferSize (size: number): void { setSendSize(this.optionState(), size); if (size !== 0) this.sendSize = size }
+  getRecvBufferSize (): number { setReceiveSize(this.optionState(), 0); return this.receiveSize || DEFAULT_BUFFER_SIZE }
+  getSendBufferSize (): number { setSendSize(this.optionState(), 0); return this.sendSize || DEFAULT_BUFFER_SIZE }
   addMembership (multicastAddress: string, _multicastInterface?: string): void { options.addMembership(this.optionState(), multicastAddress) }
   dropMembership (multicastAddress: string, _multicastInterface?: string): void { options.dropMembership(this.optionState(), multicastAddress) }
   addSourceSpecificMembership (sourceAddress: string, groupAddress: string, _multicastInterface?: string): void {

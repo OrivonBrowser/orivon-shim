@@ -3,17 +3,21 @@
 
 import { getOrivon } from '../orivon-global.js'
 import { nodeModule } from '../polyfills/module-proxy.js'
-import { Socket } from './dgram-socket.js'
+import { Socket, type SocketOptions } from './dgram-socket.js'
+import { codedError } from '../node-errors.js'
 import { _createSocketHandle } from './dgram-handle.js'
 
 export { Socket } from './dgram-socket.js'
 export { _createSocketHandle } from './dgram-handle.js'
 
-/** createSocket('udp4' | 'udp6' | {type, ...}[, messageListener]) -- the type/options are accepted for API-shape compatibility; orivon.net.udpBind has no dual-stack or socket-option surface to route them to. */
+/** createSocket('udp4' | 'udp6' | options[, messageListener]). `udp6` is an IPv4 socket: udpBind has no IPv6. */
 export function createSocket (typeOrOptions: unknown, messageListener?: (msg: Buffer, rinfo: unknown) => void): Socket {
-  const socket = new Socket((opts) => getOrivon().net.udpBind(opts))
-  if (messageListener !== undefined) socket.on('message', messageListener)
-  void typeOrOptions // accepted, unused -- see this function's own doc comment.
+  const settings = typeof typeOrOptions === 'object' && typeOrOptions !== null ? typeOrOptions as Partial<SocketOptions> : { type: typeOrOptions as SocketOptions['type'] }
+  if (settings.type !== 'udp4' && settings.type !== 'udp6') {
+    throw codedError(TypeError, 'ERR_SOCKET_BAD_TYPE', 'Bad socket type specified. Valid types are: udp4, udp6')
+  }
+  const socket = new Socket((opts) => getOrivon().net.udpBind(opts), undefined, settings)
+  if (typeof messageListener === 'function') socket.on('message', messageListener)
   return socket
 }
 

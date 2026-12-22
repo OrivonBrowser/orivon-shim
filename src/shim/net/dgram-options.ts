@@ -38,6 +38,7 @@ function bufferSizeError (call: string): Error {
   const error = Object.assign(new Error(`Could not get or set buffer size: ${call} returned EBADF (bad file descriptor)`),
     { code: 'ERR_SOCKET_BUFFER_SIZE', info, errno: -9, syscall: call })
   Object.defineProperty(error, 'name', { value: 'SystemError', writable: true, configurable: true })
+  Object.defineProperty(error, 'toString', { value: () => `SystemError [ERR_SOCKET_BUFFER_SIZE]: ${error.message}`, writable: true, configurable: true })
   return error
 }
 
@@ -73,6 +74,8 @@ export function setMulticastInterface (state: SocketState, address: unknown): vo
   if (typeof address !== 'string') throw invalidArgType('interfaceAddress', 'of type string', address)
   if (state === 'closed') throw notRunning()
   if (isIP(address) === 0) throw systemError('EINVAL', 'setMulticastInterface')
+  // A group is no interface of this computer.
+  if (isGroup(address)) throw systemError('EADDRNOTAVAIL', 'setMulticastInterface')
   if (state === 'unbound') throw systemError('EBADF', 'setMulticastInterface')
 }
 

@@ -1,8 +1,8 @@
 // What the table says dgram does differently. `createSocket('udp6')` gives the same IPv4 socket as 'udp4': the type is
 // accepted and not read, and the bind asks the browser for a port and a scope, never a family. A send the browser's
 // permissions refuse is not reported to the app: the write is accepted, the callback gets no error and no 'error'
-// event follows, so a datagram can vanish without a word. `connect`, `disconnect`, `remoteAddress`, `sendto` and the buffer getters are not there,
-// and Node's socket has every one of them. The options that tune delivery and the memberships are `dgram-options.test.ts`.
+// event follows, so a datagram can vanish without a word.
+// The options that tune delivery and the memberships are `dgram-options.test.ts`.
 
 import nodeDgram from 'node:dgram'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -46,10 +46,11 @@ describe('dgram.createSocket(\'udp6\')', () => {
     const { binds } = installBroker()
     const dgram = await import('../dgram.js')
     const socket = dgram.createSocket('udp6')
+    const listening = new Promise((resolve) => socket.once('listening', resolve))
     socket.bind(6881)
-    await vi.waitFor(() => expect(binds).toHaveLength(1))
+    await listening
+    expect(binds).toHaveLength(1)
     expect(Object.keys(binds[0] ?? {}).sort()).toEqual(['port', 'scope'])
-    await new Promise((resolve) => socket.once('listening', resolve))
     expect(socket.address()).toEqual({ address: '0.0.0.0', port: 6881, family: 'IPv4' })
     socket.close()
   })
@@ -97,22 +98,5 @@ describe('a send the browser refuses', () => {
     expect(refusals).toEqual([{ address: '203.0.113.9', port: 9999, code: 'denied' }])
     expect(sent).toEqual([])
     socket.close()
-  })
-})
-
-describe('the members dgram.Socket lacks', () => {
-  const MISSING = ['connect', 'disconnect', 'remoteAddress', 'sendto', 'getRecvBufferSize', 'getSendBufferSize', 'getSendQueueSize', 'getSendQueueCount']
-
-  it.each(MISSING)('%s reads undefined, where Node\'s socket has it', async (member) => {
-    installBroker()
-    const dgram = await import('../dgram.js')
-    const socket = dgram.createSocket('udp4') as unknown as Record<string, unknown>
-    const real = nodeDgram.createSocket('udp4') as unknown as Record<string, unknown>
-    try {
-      expect(member in real).toBe(true)
-      expect(socket[member]).toBeUndefined()
-    } finally {
-      ;(real.close as () => void)()
-    }
   })
 })
