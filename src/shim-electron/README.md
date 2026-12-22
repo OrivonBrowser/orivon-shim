@@ -161,15 +161,19 @@ that gives one back is known; one that reads the text and answers a text of its 
 | `http` or `https` with a handler that gives back the site's answer | that site's page in a `<webview>`, under the grant | the browser's own frame |
 | `data:` | an isolated frame | the browser's own frame, whose origin is `null` |
 | `about:blank` | an empty document of the app's | the browser's own frame |
-| one the page gives `window.open` | the app's `setWindowOpenHandler`, else a tab of the browser | |
+| one the page gives `window.open` | the app's `setWindowOpenHandler`, else a tab of the browser; for a page that is not the app's own, only at `http`, `https` and `mailto`, with no way back (`openOutside`) | |
 
 The browser gives the tab of an installed app its `<webview>` at the first `readystatechange` that does not read `loading`,
 so the hold of the tab's page tells that event again when it ends (`page-hold.ts`), and the window waits for it. In a tab
 with no `<webview>`, the load is refused by name.
 
-A sandboxed frame is the page's own `<iframe>` with a `sandbox` that never holds `allow-same-origin`, whatever the page
-writes there (`scheme-elements.ts`). A `blob:` or `data:` document in an `<iframe>` has the policy of the site, so none of
-its inline scripts run. An isolated frame (`isolated-page.ts`) is such a frame that the window's `webContents`
+No address of the site's origin ever holds another site's document, since whatever opened that address outside its frame would
+have the origin: a sandboxed frame is given a `data:` address, an isolated frame its `srcdoc`, and an element that asked for
+a picture or a script a `blob:` of a type that is no document (`givenApart`).
+
+A sandboxed frame is the page's own `<iframe>` with a `sandbox` that never holds `allow-same-origin` or a word that lets the
+document out of its frame, whatever the page writes there (`scheme-elements.ts`). A `blob:` or `data:` document in an
+`<iframe>` has the policy of the site, so none of its inline scripts run. An isolated frame (`isolated-page.ts`) is such a frame that the window's `webContents`
 drives: the first script of its document is the runtime script, whose first module (`isolated-start.ts`) starts an agent
 and evaluates nothing else. The agent runs the page's scripts and main's `executeJavaScript`, and tells the tab the title,
 the loads, the windows and links the page asks for, and its requests, all over one `MessagePort`. The tab takes that port
@@ -180,6 +184,12 @@ the page what main sends (`IpcSide.relay`) and hears what it sends as that windo
 `require`, and the tab does not hear such a message from it. A site served from
 `127.0.0.1` shows the page without its agent: Chromium keeps a frame of no origin from that address. An `<embed>` cannot be
 sandboxed, so another site's document in one fails; a picture, a video or a PDF is given as it is.
+
+What such a page posts to a window in its reach is heard by nobody (`apart-messages.ts`): the first listener of the tab, of
+each window and each view, and of the frames those have, stops a message whose sender is in an isolated frame, by its chain
+of windows. The page's greeting alone goes on, to the frame that waits for it. A page may write on its port by hand, so
+`isolated-page.ts` checks each command as if no agent had: it opens only the web, and never takes its window to `data:`,
+which only `loadURL` does.
 
 **A view's page runs in a frame of the tab too (`web-contents-view.ts`, `view-frame.ts`).** `View` and
 `WebContentsView` are the window model's: a view's `webContents` is a `webContents` as a window's is, numbered after

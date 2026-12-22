@@ -50,7 +50,7 @@ function page (answer: (url: URL) => Response | Promise<Response> = (url) => new
   })
   /** An attribute as the browser reads it, not as the page is told it. */
   const written = (element: Element, name: string): string | null => element.attributes.getNamedItem(name)?.value ?? null
-  return { window, written, document: window.document as unknown as Document, asked, revoked }
+  return { window, realm, written, document: window.document as unknown as Document, asked, revoked }
 }
 
 describe('elements that load a scheme of the app', () => {
@@ -118,7 +118,7 @@ describe('a frame, whose document would have the page\'s origin', () => {
     expect(own.written(await framed(own, 'app://x/own.html'), 'sandbox')).toBe(null)
     const theirs = page(other)
     const frame = await framed(theirs, 'app://x/theirs.html')
-    expect(theirs.written(frame, 'src')).toMatch(/^blob:/)
+    expect(theirs.written(frame, 'src')).toBe(`data:text/html;base64,${btoa('<p>theirs</p>')}`)
     expect(theirs.written(frame, 'sandbox')).toMatch(/allow-scripts/)
     expect(theirs.written(frame, 'sandbox')).not.toMatch(/allow-same-origin|allow-popups|allow-top-navigation/)
   })
@@ -131,17 +131,35 @@ describe('a frame, whose document would have the page\'s origin', () => {
     expect([passed.written(frame, 'src'), passed.written(frame, 'sandbox')]).toEqual(['https://handled.test/a', null])
   })
 
-  it('a sandbox the page wrote loses only allow-same-origin, whenever it writes it, and has it again with a document of the app\'s', async () => {
+  it('a sandbox the page wrote keeps only the words that let the document out of neither its origin nor its frame, whenever it writes it, and has it again with a document of the app\'s', async () => {
     const given = page((url) => url.pathname === '/own.html' ? html('<p>mine</p>') : other(url))
-    const frame = await framed(given, 'app://x/theirs.html', (each) => { each.setAttribute('sandbox', 'allow-scripts allow-same-origin') })
-    expect(given.written(frame, 'sandbox')).toBe('allow-scripts')
+    const frame = await framed(given, 'app://x/theirs.html', (each) => { each.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-top-navigation allow-top-navigation-by-user-activation') })
+    expect(given.written(frame, 'sandbox')).toBe('allow-scripts allow-popups')
     frame.setAttribute('sandbox', 'allow-forms allow-same-origin')
     await settle()
     expect(given.written(frame, 'sandbox')).toBe('allow-forms')
     frame.src = 'app://x/own.html'
     await settle()
     expect(given.written(frame, 'sandbox')).toBe('allow-forms allow-same-origin')
-    expect(given.revoked).toEqual(['blob:http://site.test/1'])
+  })
+
+  it('no address of the page\'s origin holds another site\'s document, whatever element asked for it', async () => {
+    const made: Blob[] = []
+    const answers: Record<string, string> = { '/a.svg': 'image/svg+xml', '/page.png': 'text/html', '/none.png': '', '/b.png': 'image/png', '/c.xml': 'application/xhtml+xml' }
+    const given = page((url) => { const answer = new Response('<svg/>', { headers: { 'content-type': answers[url.pathname] ?? '' } }); markOtherSite(answer, `https://other.test${url.pathname}`); return answer })
+    const { URL: PageURL } = given.realm as unknown as { URL: { createObjectURL: (blob: Blob) => string } }
+    const { createObjectURL } = PageURL
+    PageURL.createObjectURL = (blob) => { made.push(blob); return createObjectURL(blob) }
+    const addresses: Array<string | null> = []
+    for (const path of Object.keys(answers)) {
+      const img = given.document.createElement('img')
+      img.src = `app://x${path}`
+      await settle()
+      addresses.push(given.written(img, 'src'))
+    }
+    expect(addresses[0]).toBe(`data:image/svg+xml;base64,${btoa('<svg/>')}`)
+    expect(addresses.slice(1).every((address) => address?.startsWith('blob:'))).toBe(true)
+    expect(made.map((blob) => blob.type)).toEqual(['application/octet-stream', 'application/octet-stream', 'image/png', 'application/octet-stream'])
   })
 
   it('a PDF another site answered is shown as it is, and an embedded document of another site\'s fails', async () => {

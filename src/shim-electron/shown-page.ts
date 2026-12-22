@@ -5,7 +5,7 @@ import { refuse } from './errors.js'
 import type { PageHost, RealmGlobal } from './seams.js'
 import { hearShown, type ShownListener } from './shown-events.js'
 import { APP_ADDRESS } from './window-load.js'
-import { browserOpen } from './window-open.js'
+import { OWN_TARGETS, openOutside } from './window-open.js'
 import type { Orivon } from '../contracts/capability-api.js'
 
 interface WebviewLike extends HTMLElement {
@@ -84,12 +84,13 @@ export function openShownPage (tab: RealmGlobal, address: string, lay: (element:
     },
     document: { get title () { return answers ? element.getTitle?.() ?? '' : '' } },
     eval: async (code: string) => { await ready; return await element.executeJavaScript?.(code) },
-    open: (...args: unknown[]) => browserOpen(tab, args),
+    open: (address: unknown) => openOutside(tab, address),
     focus: () => { element.focus() }
   } as unknown as RealmGlobal
   element.addEventListener('orivon-popup', (event) => {
     const asked = (event as CustomEvent<{ url: string, frameName: string }>).detail
-    ;(global as unknown as { open: (...args: unknown[]) => unknown }).open(asked.url, asked.frameName || '_blank')
+    const name = OWN_TARGETS.has(asked.frameName.toLowerCase()) ? '' : asked.frameName
+    ;(global as unknown as { open: (...args: unknown[]) => unknown }).open(asked.url, name || '_blank')
   })
   element.setAttribute('src', address)
   document.documentElement.appendChild(element)

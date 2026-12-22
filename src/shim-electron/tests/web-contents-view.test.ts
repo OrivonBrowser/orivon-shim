@@ -125,7 +125,7 @@ describe('WebContentsView', () => {
     await encoded.webContents.loadURL(`data:text/html;base64,${Buffer.from('<p id="said">héllo</p>').toString('base64')}`)
     await expect(encoded.webContents.executeJavaScript('document.getElementById("said").textContent')).resolves.toBe('héllo')
     view.webContents.close()
-    expect([frameOf(held, view.webContents.id), frames.revoked]).toEqual([null, ['blob:http://site.test/1']])
+    expect(frameOf(held, view.webContents.id)).toBe(null)
   })
 
   it('runs the scripts of a data: page in their order, tells its title, and refuses by name to run code in one no build fitted', async () => {

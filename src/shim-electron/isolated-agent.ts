@@ -18,6 +18,7 @@ import { otherOriginXhr } from './other-origins-xhr.js'
 import { createPageHost, freshScript } from './page-hold.js'
 import type { BootConfig } from './boot-contract.js'
 import type { RealmGlobal, RuntimeSeed } from './seams.js'
+import { OWN_TARGETS } from './window-open.js'
 
 type View = Window & typeof globalThis
 
@@ -29,7 +30,7 @@ export function isolatedTag (view: View): HTMLScriptElement | undefined {
 
 export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
   const { document } = view
-  const { based, key, node: hasNode } = JSON.parse(tag.getAttribute(ISOLATED_ATTRIBUTE) ?? '{}') as AgentOptions
+  const { key, node: hasNode } = JSON.parse(tag.getAttribute(ISOLATED_ATTRIBUTE) ?? '{}') as AgentOptions
   tag.remove()
   const { port1: port, port2 } = new view.MessageChannel()
   view.parent.postMessage({ [HELLO]: key }, '*', [port2])
@@ -82,7 +83,8 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
     const text = (value: unknown): string => value === undefined || value === null ? '' : String(value)
     let address = text(url)
     if (address !== '') { try { address = new view.URL(address, document.baseURI).href } catch {} }
-    tell({ say: 'open', url: address, name: text(name), features: text(features) })
+    if (OWN_TARGETS.has(text(name).toLowerCase())) tell({ say: 'go', url: address })
+    else tell({ say: 'open', url: address, name: text(name), features: text(features) })
     return null
   }) as typeof view.open
   view.close = () => { tell({ say: 'close' }) }
@@ -92,7 +94,7 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
     try { url = new view.URL(address, document.baseURI) } catch { return }
     if (/^(javascript|data|blob|about):$/.test(url.protocol)) return
     event.preventDefault()
-    if (/^(|_self|_top|_parent)$/i.test(target)) tell({ say: 'go', url: url.href })
+    if (target === '' || OWN_TARGETS.has(target.toLowerCase())) tell({ say: 'go', url: url.href })
     else tell({ say: 'open', url: url.href, name: target, features: '' })
   }
   // On the window, in the bubble phase: after every listener of the page, so a click the page handled is its own.
@@ -102,8 +104,7 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
     if (link === null || link === undefined || link.hasAttribute('download')) return
     const written = link.getAttribute('href') ?? ''
     if (written.trim().startsWith('#')) {
-      // Under a `<base>` the browser would leave the page for the base's address.
-      if (!based) return
+      // The document has a `<base>` (`isolated-page.ts`), for whose address the browser would leave the page.
       event.preventDefault()
       view.location.hash = written.trim()
       return

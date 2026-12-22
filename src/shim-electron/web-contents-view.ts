@@ -17,6 +17,7 @@
 // (`WindowModelOptions.openToOtherOrigins`): its requests leave as a page of the origin it has in Electron would send
 // them, in the view's session.
 
+import { guardMessages } from './apart-messages.js'
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
 import type { SchemeTable } from './protocol.js'
@@ -404,6 +405,7 @@ export function createViews (deps: ViewDeps): Views {
         }
         const frame = element.contentWindow as unknown as PageWindow | null
         if (frame === null) throw refuse('webContents.loadURL', 'desktop-shell', 'the frame of this view has no page.')
+        guardMessages(frame)
         realm = () => frame
         deps.openPage?.(frame, contents, { origin: 'null', cors: webSecurity })
         opened(frameHost(frame, deps.report))
