@@ -26,10 +26,15 @@ export function createUnlisted (deps: UnlistedDeps): Record<string, unknown> {
   addAppMembers(deps.app, deps.defaultSession)
   addWindowMembers({ BrowserWindow, ...deps.window })
   addContentsMembers({ ...deps.contents, global, viewContents: () => views?.contents() ?? [] })
-  return {
+  const made: Record<string, unknown> = {
     ...createPlatformExports(global, views?.View),
     webUtils: createWebUtils(),
     Notification: createNotification({ realm: global, theme: deps.theme, task: deps.contents.task, report: deps.contents.report }),
     ...(views === undefined ? {} : createBrowserViews({ WebContentsView: views.WebContentsView, BrowserWindow, realm: global }))
   }
+  // A bundler renames a class whose name the app's script also binds; Electron's keep theirs. `WebSocket` is the page's.
+  for (const [name, value] of Object.entries(made)) {
+    if (name !== 'WebSocket' && typeof value === 'function') Object.defineProperty(value, 'name', { value: name, configurable: true })
+  }
+  return made
 }
