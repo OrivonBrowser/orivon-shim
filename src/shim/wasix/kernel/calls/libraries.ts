@@ -122,7 +122,7 @@ async function needed (call: Call): Promise<typeof NEVER> {
   const { program } = call.process
   const dynamic = program.info.dynamic as NonNullable<Program['info']['dynamic']>
   const found: Found[] = []
-  const request = { cwd: call.process.cwd, libraryPath: libraryPathOf(call.process.env), runtimePath: dynamic.runtimePath, origin: dirname(program.path), wanted: () => { live(call) } }
+  const request = { cwd: call.process.cwd, libraryPath: libraryPathOf(call.process.env), runtimePath: dynamic.runtimePath, origin: dirname(program.path), call }
   try {
     for (const name of dynamic.needed) await plan(call.kernel, name, request, state.known, found)
     if (!fits(planned(0, found))) throw new LibraryFailure('too many libraries for one program')
@@ -183,7 +183,7 @@ export const librariesCalls: CallFamily = {
     let root: number
     try {
       // A library opened while the program runs brings no runtime path of the program's: the reference gives none.
-      root = await plan(call.kernel, name, { cwd: call.process.cwd, libraryPath, runtimePath: [], origin: '/', wanted: () => { live(call) } }, state.known, found)
+      root = await plan(call.kernel, name, { cwd: call.process.cwd, libraryPath, runtimePath: [], origin: '/', call }, state.known, found)
       if (!fits(planned(root, found))) throw new LibraryFailure(`too many libraries for one call at ${name}`)
     } catch (error) {
       if (!(error instanceof LibraryFailure)) throw error

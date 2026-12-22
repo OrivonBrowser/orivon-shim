@@ -7,15 +7,17 @@
 
 import { resolve } from 'path/posix'
 import { PathError } from '../../../wasi/fds.js'
-import type { Kernel, Process, Program } from '../types.js'
+import type { Call, Kernel, Program } from '../types.js'
 import { Compiler } from './compile.js'
 import { E } from '../errno.js'
 import { LIMITS } from '../limits.js'
+import { live } from '../call.js'
 import { type ProgramFiles, programFiles } from './files.js'
 import { isScript, isWasm, parseShebang } from './format.js'
-import { Served } from './served.js'
+import { DEFAULT_PATH, folders, type Served } from './served.js'
+import { vfsFor } from '../vfs/index.js'
 
-export const DEFAULT_PATH = '/usr/local/bin:/bin:/usr/bin'
+export { DEFAULT_PATH, searchPathOf } from './served.js'
 /** Linux runs a chain of five scripts and answers ELOOP at the sixth. */
 const MAX_SCRIPTS = 5
 const MAX_NAME = 255
@@ -31,8 +33,8 @@ const finders = new WeakMap<Kernel, Finder>()
 function finderOf (kernel: Kernel): Finder {
   let finder = finders.get(kernel)
   if (finder === undefined) {
-    const { fs, fetchFile, wasm } = kernel.options
-    finder = { files: programFiles(fs), served: new Served(fetchFile), compiler: new Compiler(wasm) }
+    const served = vfsFor(kernel).served as Served
+    finder = { files: programFiles(kernel), served, compiler: new Compiler(kernel.options.wasm) }
     finders.set(kernel, finder)
   }
   return finder
@@ -43,18 +45,13 @@ interface Found {
   readonly bytes: Uint8Array
 }
 
-/** The folders of a `PATH`, each absolute: an empty one is the current folder. */
-function folders (searchPath: string, cwd: string): string[] {
-  return searchPath.split(':', LIMITS.searchFolders).map((folder) => resolve(cwd, folder))
-}
-
 function refuseLongNames (path: string): void {
   if (path.length > LIMITS.pathBytes || path.split('/').some((name) => new TextEncoder().encode(name).length > MAX_NAME)) {
     throw new PathError(E.NAMETOOLONG)
   }
 }
 
-async function find (finder: Finder, name: string, cwd: string, searchPath: string | undefined, wanted: () => void): Promise<Found> {
+async function find (finder: Finder, name: string, cwd: string, searchPath: string | undefined, call: Call | undefined): Promise<Found> {
   if (name === '') throw new PathError(E.NOENT)
   refuseLongNames(name)
   const bare = !name.includes('/')
@@ -62,10 +59,11 @@ async function find (finder: Finder, name: string, cwd: string, searchPath: stri
   const candidates = searching ? folders(searchPath, cwd).map((folder) => resolve(folder, name)) : [resolve(cwd, name)]
   let denied = false
   for (const path of candidates) {
-    wanted()
+    // A search for a program nobody waits for any more stops here.
+    if (call !== undefined) live(call)
     let found
     try {
-      found = await finder.files.stat(path)
+      found = await finder.files.stat(path, call)
     } catch (error) {
       // A file where a folder of PATH should be is passed over, as execvp passes it over.
       if (searching && error instanceof PathError && error.errno === E.NOTDIR) continue
@@ -73,7 +71,7 @@ async function find (finder: Finder, name: string, cwd: string, searchPath: stri
     }
     if (found?.kind === 'file') {
       if (name.endsWith('/')) throw new PathError(E.NOTDIR)
-      return { path, bytes: await finder.files.read(path) }
+      return { path, bytes: await finder.files.read(path, call) }
     }
     if (found !== undefined) denied = true
     const served = await finder.served.find(path)
@@ -91,8 +89,8 @@ export interface LoadOptions {
   /** Set to search a bare name in these folders, as `execvp` and `posix_spawnp` do. */
   readonly searchPath?: string | undefined
   readonly args: readonly string[]
-  /** Throws when nobody waits for the answer any more: the search then stops. */
-  readonly wanted?: () => void
+  /** Whose descriptors `/dev/fd/N` names; without it those paths are not there. */
+  readonly call?: Call | undefined
 }
 
 /** A program from bytes already in hand. */
@@ -104,13 +102,13 @@ export async function programOf (kernel: Kernel, path: string, bytes: Uint8Array
 /** The program `name` runs and the arguments it gets: a script's are those of its interpreter. */
 export async function findProgram (kernel: Kernel, name: string, options: LoadOptions): Promise<{ readonly program: Program, readonly args: readonly string[] }> {
   const finder = finderOf(kernel)
-  const { cwd, wanted: stillWanted = () => {} } = options
+  const { cwd } = options
   let { args, searchPath } = options
   // A script is handed to its interpreter under the name it was started by, or under the path PATH found it at.
   let spelled: string | undefined = name.includes('/') || searchPath === undefined ? name : undefined
   let wanted = name
   for (let scripts = 0; ; scripts++) {
-    const found = await find(finder, wanted, cwd, searchPath, stillWanted)
+    const found = await find(finder, wanted, cwd, searchPath, options.call)
     if (isWasm(found.bytes)) {
       return { program: await programOf(kernel, found.path, found.bytes), args }
     }
@@ -121,22 +119,4 @@ export async function findProgram (kernel: Kernel, name: string, options: LoadOp
     wanted = spelled = line.interpreter
     searchPath ??= DEFAULT_PATH
   }
-}
-
-/** The PATH a process searches. */
-export function searchPathOf (process: Process): string {
-  const entry = process.env.findLast((variable) => variable.startsWith('PATH='))
-  return entry === undefined ? DEFAULT_PATH : entry.slice('PATH='.length)
-}
-
-/**
- * A program the site serves as if it were a file in a folder of the process's PATH: a shell looks a command up with
- * `stat` and `access` before it runs it. Undefined anywhere else, and where the site serves no program.
- */
-export async function servedProgram (kernel: Kernel, process: Process, path: string): Promise<{ readonly size: number } | undefined> {
-  const wanted = resolve(process.cwd, path)
-  const folder = resolve(wanted, '..')
-  if (wanted === '/' || !folders(searchPathOf(process), process.cwd).includes(folder)) return undefined
-  const served = await finderOf(kernel).served.find(wanted)
-  return served === undefined ? undefined : { size: served.bytes.length }
 }

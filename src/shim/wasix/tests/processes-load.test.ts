@@ -10,8 +10,10 @@ import { createRealDiskFs } from '../../tests/support/real-disk-fs.js'
 import { Descriptors } from '../kernel/descriptors.js'
 import { processesCalls } from '../kernel/calls/processes.js'
 import { E } from '../kernel/errno.js'
+import { openPath } from '../kernel/vfs/open.js'
+import { vfsFor } from '../kernel/vfs/index.js'
 import { Budget, environment, execLines, MAX_ARGUMENT_BYTES, merged, stringArray, text } from '../kernel/programs/arguments.js'
-import { findProgram, servedProgram } from '../kernel/programs/index.js'
+import { findProgram } from '../kernel/programs/index.js'
 import { applyActions, fileActions, ignoredSignals } from '../kernel/programs/spawn.js'
 import { type Call, type Kernel, NEVER, type OpenFile, type Process } from '../kernel/types.js'
 
@@ -94,14 +96,29 @@ describe('finding a program', () => {
     expect(second.program.module).toBe(first.program.module)
   })
 
-  it('shows a served program as a file only in a folder of the process\'s PATH, asking the site once', async () => {
-    const { kernel, fetchFile } = await family({}, { '/bin/sh.wasm': WASM })
-    const process = { cwd: '/', env: ['PATH=/bin'] } as unknown as Process
-    expect(await servedProgram(kernel, process, '/bin/sh')).toEqual({ size: WASM.length })
-    expect(await servedProgram(kernel, process, '/bin/sh')).toEqual({ size: WASM.length })
+  it('shows a served program as a file in a folder programs are looked for in, asking the site once', async () => {
+    const { kernel, fetchFile } = await family({ 'etc/kept': '' }, { '/bin/sh.wasm': WASM, '/usr/sh': WASM })
+    const call = { process: { cwd: '/', env: ['PATH=/opt'], fds: new Descriptors(), program: { bytes: WASM } } } as unknown as Call
+    const vfs = vfsFor(kernel)
+    const stat = async (path: string) => await vfs.stat('/', path, true, call).then((found) => Number(found.size), (error) => (error as PathError).errno)
+    expect(await stat('/bin/sh')).toBe(WASM.length)
+    expect(await stat('/bin/sh')).toBe(WASM.length)
     expect(fetchFile.mock.calls.map(([path]) => path)).toEqual(['/bin/sh', '/bin/sh.wasm'])
-    expect(await servedProgram(kernel, process, '/usr/sh')).toBeUndefined()
-    expect(await servedProgram(kernel, process, '/bin/none')).toBeUndefined()
+    expect(await stat('/usr/sh')).toBe(E.NOENT)
+    expect(await stat('/bin/none')).toBe(E.NOENT)
+    expect((await vfs.list('/bin', call)).map((entry) => entry.name)).toEqual(['.', '..', 'sh'])
+
+    const open = async (path: string, rights: bigint, oflags = 0) => await openPath(vfs, call, { base: '/', path, follow: true, oflags, rights, fdflags: 0 })
+    expect(await (await open('/bin/sh', 2n)).read(call, 100)).toEqual(WASM)
+    // The site's files are read and never written through a program.
+    expect(await errno(open('/bin/sh', 64n))).toBe(E.ROFS)
+    expect(await errno(open('/bin/sh', 2n, 1 | 4))).toBe(E.EXIST)
+  })
+
+  it('takes a file the site\'s own files hold before what it serves', async () => {
+    const { kernel } = await family({ 'bin/sh': new Uint8Array([...WASM, 0, 1, 0]) }, { '/bin/sh': WASM })
+    const call = { process: { cwd: '/', env: [], fds: new Descriptors() } } as unknown as Call
+    expect((await vfsFor(kernel).stat('/', '/bin/sh', true, call)).size).toBe(BigInt(WASM.length + 3))
   })
 })
 

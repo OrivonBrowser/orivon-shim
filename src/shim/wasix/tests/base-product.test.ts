@@ -27,8 +27,7 @@ const bytes = fixture('base')
 
 /** Spawns the fixture as the page would, answering each chunk of output, and reports what it sent back. */
 async function spawned (args: string[], input: string): Promise<{ stdout: string, last: FromWorker }> {
-  const module = await WebAssembly.compile(bytes as Uint8Array<ArrayBuffer>)
-  const program = threadedProgram('https://app.test/base.wasm', module, bytes)
+  const program = threadedProgram('https://app.test/base.wasm', bytes)
   if (program === undefined) throw new Error('the fixture was not taken for a threaded program')
   const channel = new MessageChannel()
   let say: (message: ToWorker) => void = () => {}
@@ -66,7 +65,7 @@ describe('a spawned program that imports a shared memory', () => {
 
   it('is not this host\'s when its memory is its own', async () => {
     const own = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00])
-    expect(threadedProgram('https://app.test/x.wasm', await WebAssembly.compile(own), own)).toBeUndefined()
+    expect(threadedProgram('https://app.test/x.wasm', own)).toBeUndefined()
   })
 })
 

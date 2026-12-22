@@ -10,7 +10,7 @@ import { writeFilestat } from '../vfs/filestat.js'
 import { vfsFor } from '../vfs/index.js'
 import { MemoryFile } from '../vfs/memory.js'
 import { timesOf } from '../vfs/nodes.js'
-import { Positioned } from '../vfs/positioned.js'
+import { Positioned, Right } from '../vfs/positioned.js'
 import { timesAsked, type Vfs } from '../vfs/vfs.js'
 import { fileOf, iovecsOf, offsetOf } from './files-args.js'
 
@@ -89,6 +89,12 @@ async function readDirectory (call: Call, fd: number, bufPtr: number, bufLen: nu
   return SUCCESS
 }
 
+/** What `fd_fdstat_set_rights` took from this descriptor is refused, as Wasmer refuses it. */
+function refuseDropped (call: Call, fd: number, right: bigint): void {
+  const { rights } = call.fds.need(fd)
+  if (rights !== undefined && (rights.base & right) === 0n) fail('EACCES')
+}
+
 export const fileDescriptorCalls: CallFamily = {
   async fd_filestat_get (call: Call, fd: number, ptr: number) {
     writeFilestat(call.memory, ptr, await fileOf(call, fd).stat(call))
@@ -118,10 +124,12 @@ export const fileDescriptorCalls: CallFamily = {
     return SUCCESS
   },
   async fd_seek (call: Call, fd: number, offset: bigint, whence: number, ptr: number) {
+    refuseDropped(call, fd, Right.FD_SEEK)
     call.memory.u64(ptr, BigInt(await seek(call, fd, offset, whence)))
     return SUCCESS
   },
   fd_tell (call: Call, fd: number, ptr: number) {
+    refuseDropped(call, fd, Right.FD_TELL)
     const file = fileOf(call, fd)
     if (file instanceof Positioned) call.memory.u64(ptr, BigInt(file.tell()))
     else if (file instanceof DirectoryFile) call.memory.u64(ptr, BigInt(file.position))

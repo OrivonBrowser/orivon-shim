@@ -4,7 +4,8 @@
 import { basename, dirname, resolve } from 'path/posix'
 import { PathError } from '../../../wasi/fds.js'
 import { E } from '../errno.js'
-import type { Kernel, Program } from '../types.js'
+import { live } from '../call.js'
+import type { Call, Kernel, Program } from '../types.js'
 
 /** Where a name with no slash in it is looked for after `LD_LIBRARY_PATH` and the asking module's runtime path. */
 const SYSTEM_PATH = ['/lib', '/usr/lib', '/usr/local/lib']
@@ -30,14 +31,14 @@ export interface Request {
   readonly runtimePath: readonly string[]
   /** The folder of the module that asks, for `$ORIGIN`. */
   readonly origin: string
-  /** Throws when nobody waits for the answer any more. */
-  readonly wanted?: () => void
+  /** The call that asks: a search nobody waits for any more stops. */
+  readonly call?: Call
 }
 
 async function read (kernel: Kernel, path: string, request: Request): Promise<Program | undefined> {
-  const { cwd, wanted } = request
+  const { cwd, call } = request
   try {
-    return (await kernel.loadProgram(path, { cwd, args: [], ...(wanted === undefined ? {} : { wanted }) })).program
+    return (await kernel.loadProgram(path, { cwd, args: [], call })).program
   } catch (error) {
     if (error instanceof PathError && (error.errno === E.NOENT || error.errno === E.NOTDIR)) return undefined
     throw error
@@ -58,7 +59,7 @@ async function locate (kernel: Kernel, name: string, request: Request): Promise<
   for (const path of tried) {
     const variants = path.endsWith('.so') ? [path, `${path.slice(0, -3)}.wasm`] : [path]
     for (const variant of variants) {
-      request.wanted?.()
+      if (request.call !== undefined) live(request.call)
       const program = await read(kernel, variant.startsWith('/') ? variant : `/${variant}`, request)
       if (program !== undefined) return program
     }

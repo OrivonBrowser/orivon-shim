@@ -9,6 +9,7 @@ import { applyActions, type FileAction, fileActions, ignoredSignals } from '../p
 import { DEFAULT_PATH } from '../programs/index.js'
 import type { Call, CallFamily, Process } from '../types.js'
 import { NEVER } from '../types.js'
+import { scratch } from '../programs/as-child.js'
 import { startStdio } from '../programs/stdio.js'
 
 interface Start {
@@ -30,7 +31,7 @@ async function replace (call: Call, start: Start): Promise<number | typeof NEVER
   const env = start.env ?? process.env
   const args = start.args.length === 0 ? [name] : start.args
   withinArgumentLimit(args, env)
-  const loaded = await kernel.loadProgram(name, { cwd: process.cwd, searchPath, args, wanted: () => { live(call) } })
+  const loaded = await kernel.loadProgram(name, { cwd: process.cwd, searchPath, args, call })
   // Of two threads that exec, the one whose program is ready first stops the other here.
   live(call)
   await kernel.replaceProgram(process, loaded.program, loaded.args, env)
@@ -85,7 +86,7 @@ async function spawn (call: Call, start: Spawn, resultPtr: number): Promise<numb
     const args = start.args
     const env = start.env ?? process.env
     withinArgumentLimit(args, env)
-    const loaded = await kernel.loadProgram(start.name, { cwd, searchPath: start.searchPath, args, wanted: () => { live(call) } })
+    const loaded = await kernel.loadProgram(start.name, { cwd, searchPath: start.searchPath, args, call: scratch(call, fds, cwd).call })
     await fds.closeForExec()
     live(call)
     const child = kernel.startProcess({
@@ -169,11 +170,9 @@ async function join (call: Call, pidPtr: number, flags: number, statusPtr: numbe
   }
 
   let found = ended()
-  // Only a named child is asked about without waiting. For any child Wasmer waits whatever the flags say, and dash's
-  // `wait` depends on it: it asks this way, then loops in a sigsuspend that makes no call, so no signal reaches it.
-  if (found === undefined && wanted !== undefined && (flags & NON_BLOCKING) !== 0) {
-    // The C library takes a named child with nothing to report for WNOHANG's zero.
-    writeChild(call, pidPtr, wanted)
+  if (found === undefined && (flags & NON_BLOCKING) !== 0) {
+    // The C library reads a child number with nothing to report as WNOHANG's zero, and none at all as ECHILD.
+    writeChild(call, pidPtr, wanted ?? 0)
     writeStatus(call, statusPtr, undefined)
     return 0
   }
@@ -247,7 +246,7 @@ export const processesCalls: CallFamily = {
     const stdio = await startStdio(call, [stdin, stdout, stderr], pathText(memory, cwdPtr, cwdLength))
     try {
       withinArgumentLimit(args, process.env)
-      const loaded = await call.kernel.loadProgram(name, { cwd: stdio.cwd, args, wanted: () => { live(call) } })
+      const loaded = await call.kernel.loadProgram(name, { cwd: stdio.cwd, args, call: scratch(call, stdio.fds, stdio.cwd).call })
       await stdio.fds.closeForExec()
       live(call)
       const child = call.kernel.startProcess({
