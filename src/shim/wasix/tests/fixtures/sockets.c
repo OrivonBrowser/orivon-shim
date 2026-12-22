@@ -49,7 +49,7 @@ static int listener(void) {
 static int wait_for(int fd, short events) {
   struct pollfd p = {fd, events, 0};
   int n = poll(&p, 1, 3000);
-  return n <= 0 ? -1 : p.revents;
+  return n <= 0 ? 0 : p.revents;
 }
 
 /* A server and a client in one program over loopback, the client non-blocking. */

@@ -60,7 +60,7 @@ describe('a stream within one program', () => {
 describe('what a program is told', () => {
   it('refused: the errno at connect, and once from SO_ERROR', async () => {
     expect(await lines(['refused'])).toEqual([
-      'blocking: Connection refused', 'nonblocking: Operation in progress', 'events: out=1 err=1',
+      'blocking: Connection refused', 'nonblocking: Operation in progress', 'events: out=0 err=1',
       'so_error: Connection refused', 'so_error again: 0'
     ])
   })

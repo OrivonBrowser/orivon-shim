@@ -25,6 +25,8 @@ const MOST_REFUSED = 64
 interface Queued { readonly data: Uint8Array, readonly from: Endpoint }
 
 interface Reachable extends Target {
+  /** The socket's outside writer, which another that shares its port sends through. */
+  readonly writer: () => WritableStreamDefaultWriter<Datagram> | undefined
   readonly deliver: (data: Uint8Array, from: Endpoint) => void
 }
 
@@ -106,9 +108,14 @@ export class UdpSocket extends Socket {
         address = addressGot(at.address, handle.localAddress)
       } catch (error) {
         const errno = socketErrno(error)
+        // A port the family shares is held by the first socket's outside socket, which this one sends through.
+        const sharing = errno === E.ADDRINUSE && reusePort ? this.net.find<Reachable>('udp', { address: loopbackAddress(familyOf(at.address)), port }) : undefined
+        if (sharing !== undefined) {
+          this.#writer = sharing.writer()
+          refused = 0
+        } else
         // A port the program asked for and may not have is its error; one it did not ask for stays in the family.
-        if (errno !== E.ACCES || (!automatic && !isLoopback(at.address))) { release?.(); throw error }
-        refused = errno
+        if (errno !== E.ACCES || (!automatic && !isLoopback(at.address))) { release?.(); throw error } else refused = errno
       }
     }
     if (this.released) {
@@ -124,7 +131,7 @@ export class UdpSocket extends Socket {
     this.#handle = handle
     const reachable: Reachable = {
       protocol: 'udp', local: this.#local, owner: this, reusePort, onlyV6: this.options.flag(Option.ONLY_V6),
-      deliver: (data, from) => { this.#arrived(data, from) }
+      deliver: (data, from) => { this.#arrived(data, from) }, writer: () => this.#writer
     }
     this.#withdraw = this.net.offer(reachable)
     if (handle !== undefined) this.#attach(handle)

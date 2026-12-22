@@ -9,7 +9,7 @@ import { openAtScope } from '../../../bind-scope.js'
 import { portReleased, releasingPort } from '../../../port-releases.js'
 import type { Call, Readiness } from '../types.js'
 import { AcceptQueue } from './accept-queue.js'
-import { type Endpoint, anyAddress, familyOf, isHere, loopbackAddress } from './address.js'
+import { type Endpoint, anyAddress, bytesOfAddress, familyOf, isHere, loopbackAddress } from './address.js'
 import { Connection } from './connection.js'
 import { E, fail, failWith, socketErrno } from './errnos.js'
 import type { FamilyNet, Target } from './family.js'
@@ -197,6 +197,9 @@ export class TcpSocket extends Socket {
     if (this.#state === 'listening') fail('ISCONN')
     if (familyOf(to.address) !== family) fail('AFNOSUPPORT')
     if (to.port === 0) fail('CONNREFUSED')
+    // No stream reaches a broadcast or multicast address, which Linux says at once.
+    const first = bytesOfAddress(to.address)[0] as number
+    if (family === 4 ? first >= 224 : first === 0xff) fail('NETUNREACH')
     this.#failed = false
     this.pending = 0
     const before = this.#state

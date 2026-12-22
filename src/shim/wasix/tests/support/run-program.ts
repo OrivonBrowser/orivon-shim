@@ -57,12 +57,19 @@ export class NodeGuestWorker implements GuestWorker {
   terminate (): void { void this.#worker.terminate() }
 }
 
-/** orivon.net over this computer's sockets, loopback for listening. */
+/**
+ * orivon.net over this computer's sockets, loopback for listening. A listener or a UDP socket asked for the network
+ * scope still reports every interface, as the broker does.
+ */
 function realNet (): SocketNet {
+  const listen = listenViaRealSocket()
+  const udpBind = bindViaRealUdp()
+  const reporting = <T extends { readonly localAddress: string }>(handle: T, scope: string | undefined): T =>
+    scope === 'network' ? Object.assign(Object.create(handle) as T, { localAddress: '0.0.0.0' }) : handle
   return {
     connect: connectViaRealSocket(),
-    listen: listenViaRealSocket(),
-    udpBind: bindViaRealUdp(),
+    listen: async (opts) => reporting(await listen(opts), opts.scope),
+    udpBind: async (opts) => reporting(await udpBind(opts), opts.scope),
     lookup: async ({ hostname }) => (await lookup(hostname, { all: true })).map(({ address, family }) => ({ address, family: family as 4 | 6 }))
   } as SocketNet
 }

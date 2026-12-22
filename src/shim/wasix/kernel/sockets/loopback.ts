@@ -8,9 +8,45 @@ import type { Endpoint } from './address.js'
 
 const HELD_BYTES = 65_536
 
-function direction (): TransformStream<Uint8Array, Uint8Array> {
+/**
+ * One way of the pair. A peer that stopped reading is found out as on a real socket: the write that reaches it then is
+ * taken and lost, and the one after it fails.
+ */
+function direction (): { readonly readable: ReadableStream<Uint8Array>, readonly writable: WritableStream<Uint8Array> } {
   const strategy = (): ByteLengthQueuingStrategy => new ByteLengthQueuingStrategy({ highWaterMark: HELD_BYTES })
-  return new TransformStream<Uint8Array, Uint8Array>({}, strategy(), strategy())
+  const through = new TransformStream<Uint8Array, Uint8Array>({}, strategy(), strategy())
+  const into = through.writable.getWriter()
+  const out = through.readable.getReader()
+  let gone = false
+  let lost = false
+  const readable = new ReadableStream<Uint8Array>({
+    pull: async (controller) => {
+      const { done, value } = await out.read()
+      if (done) controller.close()
+      else controller.enqueue(value)
+    },
+    cancel: (reason) => {
+      gone = true
+      out.cancel(reason).catch(() => {})
+    }
+  }, { highWaterMark: 0 })
+  const writable = new WritableStream<Uint8Array>({
+    write: async (chunk) => {
+      if (!gone) {
+        try {
+          await into.write(chunk)
+          return
+        } catch (error) {
+          if (!gone) throw error
+        }
+      }
+      if (lost) throw Object.assign(new Error('reset'), { code: 'reset' })
+      lost = true
+    },
+    close: async () => { await into.close().catch(() => {}) },
+    abort: async (reason) => { await into.abort(reason).catch(() => {}) }
+  })
+  return { readable, writable }
 }
 
 export function loopbackPair (client: Endpoint, server: Endpoint): [TcpSocket, TcpSocket] {

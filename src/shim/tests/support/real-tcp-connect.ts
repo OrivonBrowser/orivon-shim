@@ -37,9 +37,10 @@ function streamsOf (raw: RealSocket): { readable: ReadableStream<Uint8Array>, wr
 
 /** Dials a real loopback socket for each connect, and records every address asked for. */
 export function connectViaRealSocket (dialed: Array<{ host: string, port: number }> = []): NetDialFn {
-  return async ({ host, port }) => {
+  return async ({ host, port, signal }) => {
     dialed.push({ host, port })
     const raw = connectReal({ host, port, allowHalfOpen: true })
+    signal?.addEventListener('abort', () => { raw.destroy(new Error('closed')) }, { once: true })
     await new Promise<void>((resolve, reject) => {
       raw.once('connect', resolve)
       raw.once('error', reject)
