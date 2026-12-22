@@ -149,7 +149,8 @@ int main(int argc, char **argv) {
     mkdir("bin.tmp", 0755);
     char line[600];
     snprintf(line, sizeof line, "#!%s child args\n", self);
-    write_file("bin.tmp/tool.tmp", line);
+    // "served" leaves the folder empty, so that only the site's own serving has the name.
+    if (argc < 3) write_file("bin.tmp/tool.tmp", line);
     char cwd[256] = "", paths[600];
     if (!getcwd(cwd, sizeof cwd) || !strcmp(cwd, "/")) cwd[0] = 0;
     snprintf(paths, sizeof paths, "/nowhere:%s/bin.tmp", cwd);
@@ -174,7 +175,9 @@ int main(int argc, char **argv) {
     status_of("child", pid);
     say("again", waitpid(pid, &status, 0) < 0 ? errno : 0);
     spawn(&pid, self, NULL, av, environ);
-    say("nohang-any", (int)waitpid(-1, &status, WNOHANG));
+    // Waits although asked not to, as it does under Wasmer.
+    say("nohang-any-is-child", waitpid(-1, &status, WNOHANG) == pid);
+    spawn(&pid, self, NULL, av, environ);
     say("any-is-child", waitpid(-1, &status, 0) == pid);
     spawn(&pid, self, NULL, av, environ);
     say("zero-is-child", waitpid(0, &status, 0) == pid);

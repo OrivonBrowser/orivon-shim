@@ -155,9 +155,11 @@ async function join (call: Call, pidPtr: number, flags: number, statusPtr: numbe
   }
 
   let found = ended()
-  if (found === undefined && (flags & NON_BLOCKING) !== 0) {
+  // Only a named child is asked about without waiting. For any child Wasmer waits whatever the flags say, and dash's
+  // `wait` depends on it: it asks this way, then loops in a sigsuspend that makes no call, so no signal reaches it.
+  if (found === undefined && wanted !== undefined && (flags & NON_BLOCKING) !== 0) {
     // The C library takes a named child with nothing to report for WNOHANG's zero.
-    writeChild(call, pidPtr, wanted ?? 0)
+    writeChild(call, pidPtr, wanted)
     writeStatus(call, statusPtr, undefined)
     return 0
   }
