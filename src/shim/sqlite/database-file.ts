@@ -53,10 +53,10 @@ export class DatabaseFile {
     const raw = (): SqliteFile => this.#raw
     this.file = bufferedFile({
       get most () { return raw().most },
-      read: (position, length) => { this.verify(); return this.#raw.read(position, length) },
+      read: (position, length) => this.#asked(() => this.#raw.read(position, length)),
       // The journal is waited for first, and that can be long: the lock is looked at again after it.
       write: (position, data) => { this.verify(); this.#events.beforeWrite(path); this.held(() => { this.#raw.write(position, data) }) },
-      size: () => { this.verify(); return this.#raw.size() },
+      size: () => this.#asked(() => this.#raw.size()),
       truncate: (length) => { this.verify(); this.#events.beforeWrite(path); this.held(() => { this.#raw.truncate(length) }) },
       sync: () => { this.held(() => { this.#announce(); this.#raw.sync() }) },
       close: () => { this.#raw.close() },
@@ -80,6 +80,14 @@ export class DatabaseFile {
   verify (): void {
     if (!this.#lost && this.#shared.size > 0 && !this.#folder.verify()) this.#lost = true
     if (this.#lost) throw takenOver()
+  }
+
+  /** What `call` reads of the database: looked at only if the lock was still this realm's once it was answered, which can be long after it was asked. */
+  #asked<T> (call: () => T): T {
+    this.verify()
+    const found = call()
+    this.verify()
+    return found
   }
 
   /** Runs `call`, which changes the database, its journal or its log, under the lock: not at all once the lock was taken, and refused where it would be carried out after it could have been. */

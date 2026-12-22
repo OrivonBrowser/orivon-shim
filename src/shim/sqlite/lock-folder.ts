@@ -41,6 +41,8 @@ const holderLock = (id: string): string => `orivon-sqlite-holder:${id}`
 /** The realm a name belongs to: `<realm>.<number>`. */
 const realmOf = (name: string): string => name.split('.')[0] ?? ''
 const isMark = (entry: string): boolean => entry.startsWith('s-') || entry.startsWith('p-')
+/** Whose mark `entry` is, moved aside or not. */
+const nameOf = (entry: string): string => entry.slice(2, entry.endsWith(DEAD) ? -DEAD.length : undefined)
 export const takenOver = (): Error => new Error('the database lock was taken over: this thread was silent for too long while holding it')
 const isGone = (error: unknown): boolean => (error as { code?: unknown } | null)?.code === 'ENOENT'
 
@@ -106,6 +108,8 @@ export class FolderLock {
   readonly #others = new Map<string, SqliteFile>()
   #active = false
   #writing = false
+  /** What this realm held was taken from it: it joins again only to share anew, never in the middle of what it had begun. */
+  #lost = false
   /** The mutex could not be given back: the next call that can does it. */
   #owed = false
   /** When a lock was last refused: a caller that asks again soon after is waiting by itself. */
@@ -157,6 +161,7 @@ export class FolderLock {
   /** Makes this realm's mark. A folder being removed by its last user is waited for by coming back later. */
   #join (): Mine {
     if (this.#mine !== undefined) return this.#mine
+    if (this.#lost) throw takenOver()
     hookExit()
     const name = `${holderId()}.${String(++marks)}`
     for (let attempt = 0; ; attempt++) {
@@ -236,6 +241,7 @@ export class FolderLock {
     const mine = this.#mine
     if (mine === undefined) return
     this.#mine = undefined
+    this.#lost = this.#active || this.#writing
     this.#clean = undefined
     this.#generation = undefined
     this.#token = false
@@ -368,13 +374,15 @@ export class FolderLock {
 
   /** One try at the shared lock: the state it was taken under, or whether to try at once or to wait for a writer. */
   #trySharing (): State | 'again' | 'busy' {
+    this.#lost = false
     try {
       const { name } = this.#join()
       if (this.#owed && this.#writer() === name) this.#give()
       this.#active = true
       if (!this.#beat()) return 'again'
       const state = this.#read()
-      if (state !== undefined && !state.pending) return state
+      // Asleep since the mark was written, this realm may have had it cleared before `state` was read.
+      if (state !== undefined && !state.pending) return this.verify() ? state : 'again'
       this.#active = false
       if (!this.#beat()) return 'again'
       // The folder may be one its last user is removing: then what is held open of it is of no use any more.
@@ -474,7 +482,7 @@ export class FolderLock {
     for (const [name, handle] of this.#others) {
       if (!names.includes(name)) { this.#others.delete(name); handle.close() }
     }
-    return names.some((name) => this.#reads(name) && !this.#clearIfDead(name.slice(2)))
+    return names.some((name) => this.#reads(name) && !this.#clearIfDead(nameOf(name)))
   }
 
   #reads (entry: string): boolean {
@@ -551,30 +559,33 @@ export class FolderLock {
     carriedOutBefore(Date.now() + lockTiming.staleMs / 4, call)
   }
 
-  /** Whether the realm of `name`, another one, is dead; if so what it held is cleared. */
+  /** Whether `name`, not this one, is dead: a mark nobody writes again, whatever else its realm has open. If so what it held is cleared. */
   #clearIfDead (name: string): boolean {
-    const realm = realmOf(name)
-    if (realm === self) return false
-    const stale: Array<[string, number]> = []
-    for (const entry of this.#marksOf(realm)) {
-      const written = this.#files.modified(`${this.#folder}/${entry}`)
-      if (written === undefined) continue
-      if (Date.now() - written <= lockTiming.staleMs) {
-        this.#probe(realm)
-        return false
-      }
-      stale.push([entry, written])
+    if (name === this.#mine?.name) return false
+    const its = this.#marksOf((other) => realmOf(other) === realmOf(name))
+    const isStale = ([, written]: [string, number]): boolean => Date.now() - written > lockTiming.staleMs
+    const own = its.filter(([entry]) => nameOf(entry) === name)
+    if (!own.every(isStale)) {
+      this.#probe(realmOf(name))
+      return false
     }
-    return this.#clear(realm, stale)
+    if (!this.#clear((other) => other === name, own)) return false
+    // What its realm left before goes too, or a mark of each would be read at every commit.
+    for (const [entry, written] of its) if (nameOf(entry) !== name && nameOf(entry) !== this.#mine?.name && isStale([entry, written])) this.#clearMark(entry, written)
+    return true
   }
 
-  #marksOf (realm: string): string[] {
-    return this.#files.list(this.#folder).filter((entry) => isMark(entry) && realmOf(entry.slice(2)) === realm)
+  /** The marks of the names `whose` answers for, with when each was written. */
+  #marksOf (whose: (name: string) => boolean): Array<[string, number]> {
+    return this.#files.list(this.#folder).filter((entry) => isMark(entry) && whose(nameOf(entry))).flatMap((entry) => {
+      const written = this.#files.modified(`${this.#folder}/${entry}`)
+      return written === undefined ? [] : [[entry, written] as [string, number]]
+    })
   }
 
-  /** Clears a dead realm: its marks, whose times were read before, and then the mutex. */
-  #clear (realm: string, its: ReadonlyArray<[string, number]>): boolean {
-    return its.every(([entry, written]) => this.#clearMark(entry, written)) && this.#clearMutexOf(realm)
+  /** Clears what is dead: its marks, whose times were read before, and then the mutex. */
+  #clear (whose: (name: string) => boolean, its: ReadonlyArray<[string, number]>): boolean {
+    return its.every(([entry, written]) => this.#clearMark(entry, written)) && this.#clearMutexOf(whose)
   }
 
   #clearMark (entry: string, written: number): boolean {
@@ -594,9 +605,9 @@ export class FolderLock {
     }
   }
 
-  /** Frees the writers' mutex of a dead `realm`, one caller at a time, so that one that comes late cannot undo the next writer's. */
-  #clearMutexOf (realm: string): boolean {
-    const held = (): boolean => { const writer = this.#writer(); return writer !== undefined && realmOf(writer) === realm }
+  /** Frees the writers' mutex of a dead holder, one caller at a time, so that one that comes late cannot undo the next writer's. */
+  #clearMutexOf (whose: (name: string) => boolean): boolean {
+    const held = (): boolean => { const writer = this.#writer(); return writer !== undefined && whose(writer) }
     if (!held()) return true
     const clearing = `${this.#folder}/c`
     const from = Date.now()
@@ -638,13 +649,11 @@ export class FolderLock {
         const timer = setTimeout(() => {
           if (this.#mine === undefined) return
           try {
-            const its = this.#marksOf(realm)
+            const itsOwn = (name: string): boolean => realmOf(name) === realm
+            const its = this.#marksOf(itsOwn)
             // A dead page's helper may still be writing what the page posted, until the time those writes carry.
-            if (its.some((entry) => entry.startsWith('p-'))) return
-            this.#clear(realm, its.flatMap((entry) => {
-              const written = this.#files.modified(`${this.#folder}/${entry}`)
-              return written === undefined ? [] : [[entry, written] as [string, number]]
-            }))
+            if (its.some(([entry]) => entry.startsWith('p-'))) return
+            this.#clear(itsOwn, its)
           } catch { /* no file calls left here */ }
         }, LAST_CALL_MS)
         ;(timer as unknown as { unref?: () => void }).unref?.()
@@ -666,11 +675,12 @@ export class FolderLock {
     if (this.#takeOver()) {
       // PENDING while looking: a realm joining now is either seen, or finds this and comes back.
       this.#write({ ...(this.#read() ?? unseen()), reserved: false, pending: true, writer: mine.name })
-      // Marks of realms that ended without leaving go too, or the folder would stay for good.
-      last = this.#files.list(this.#folder).every((entry) => !isMark(entry) || entry === mine.mark.entry || this.#clearIfDead(entry.slice(2)))
+      // Marks of realms that ended without leaving go too, every one: the folder would stay for good, and each is read at every commit.
+      last = this.#files.list(this.#folder).filter((entry) => isMark(entry) && entry !== mine.mark.entry && !this.#clearIfDead(nameOf(entry))).length === 0
       if (!last) {
         this.#write({ ...(this.#read() ?? unseen()), reserved: false, pending: false, writer: '' })
-        this.#give()
+        // One refused for coming late was not carried out, and nobody would give the mutex back after this.
+        try { this.#give() } catch { this.#give() }
       }
     }
     const token = this.#token

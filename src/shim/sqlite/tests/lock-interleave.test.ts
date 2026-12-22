@@ -26,6 +26,7 @@ type Kind = 'thread' | 'page'
 type Database = InstanceType<typeof import('../database.js').DatabaseSync>
 type Work = (realm: Realm) => void
 
+const [date, clock] = [Date.now.bind(Date), performance.now.bind(performance)]
 let disk: MemorySyncFs
 let skew = 0
 let running: Realm | undefined
@@ -99,6 +100,14 @@ async function realm (kind: Kind): Promise<Realm> {
   // The other realm runs nothing while this one waits.
   lockTiming.graceMs = 0
   const { DatabaseSync } = await import('../database.js')
+  // SQLite says "disk I/O error" for whatever a lock threw: what it was is kept for the message.
+  const { DatabaseFile } = await import('../database-file.js')
+  for (const name of ['lock', 'unlock'] as const) {
+    const own = DatabaseFile.prototype[name] as (...args: unknown[]) => unknown
+    DatabaseFile.prototype[name] = function (this: unknown, ...args: unknown[]): never {
+      try { return own.apply(this, args) as never } catch (error) { why = error; throw error }
+    }
+  }
   return new Realm(kind, DatabaseSync, twinOf(kind, disk))
 }
 
@@ -114,21 +123,24 @@ beforeEach(() => {
     const before = (globalThis as Record<symbol, number | undefined>)[DEADLINE]
     if (before !== undefined && Date.now() > before) throw Object.assign(new Error('too late'), { name: 'OrivonError', code: 'timeout', platformCode: 'ETIMEDOUT' })
   }
-  const [date, clock] = [Date.now.bind(Date), performance.now.bind(performance)]
-  vi.spyOn(Date, 'now').mockImplementation(() => date() + skew)
-  vi.spyOn(performance, 'now').mockImplementation(() => clock() + skew)
+  // Not spies: those keep a record of every call, and there are millions.
+  Date.now = () => date() + skew
+  performance.now = () => clock() + skew
   committed = unsure = 0
 })
 afterEach(() => {
   atCall = () => {}
-  vi.restoreAllMocks()
+  Date.now = date
+  performance.now = clock
   delete (globalThis as { orivon?: unknown }).orivon
 })
 
 let allowed: readonly number[] = [5]
+/** What a lock last threw. */
+let why: unknown
 const refused = (error: unknown): void => {
   const { errcode, message } = error as { errcode?: number, message: string }
-  if (!allowed.includes((errcode ?? 0) & 0xff)) throw new Error(`${message} (${String(errcode)})`, { cause: error })
+  if (!allowed.includes((errcode ?? 0) & 0xff)) throw new Error(`${message} (${String(errcode)}), a lock threw: ${String((why as Error | undefined)?.stack)}`, { cause: error })
 }
 
 function transaction (db: Database, before: string): void {
@@ -179,6 +191,12 @@ const whole = (realm: Realm, where: string): void => {
   unsure = 0
 }
 
+/** Starts the count again: a page without the helper holds a database of 2 MiB at most. */
+const emptied = (realm: Realm): void => {
+  try { realm.run(() => { realm.open().exec('delete from t; update counter set total = 0') }) } catch (e) { throw new Error(`${String((e as Error).message)} after ${disk.calls.slice(-60).join(' ')}`) }
+  committed = unsure = 0
+}
+
 const KINDS: ReadonlyArray<[Kind, Kind]> = [['thread', 'thread'], ['page', 'thread'], ['thread', 'page'], ['page', 'page']]
 const FIRST = ['write', 'read, then write', 'read', 'open, write and close', 'close']
 const SECOND = ['write', 'read', 'open, write and close']
@@ -186,6 +204,8 @@ const SECOND = ['write', 'read', 'open, write and close']
 /** Runs `first` in `a`, and `overtake` before its k-th call, for each k until `first` makes fewer. */
 function atEveryCall (prepare: () => void, a: () => Realm, first: string, overtake: () => void, check: (where: string) => void): number {
   for (let k = 0; ; k++) {
+    if (k > 500) throw new Error(`${first} makes no end of calls: ${disk.calls.slice(-60).join(' ')}`)
+    disk.calls.length = 0
     allowed = [5]
     prepare()
     let calls = 0
@@ -265,6 +285,7 @@ describe.each(KINDS)('a %s overtaken by a %s', (one, two) => {
           whole(a, `${where} by ${second}`)
         })
         expect(calls).toBeGreaterThan(first === 'close' ? 0 : 3)
+        emptied(b)
       }
     }
     a.close()
@@ -290,6 +311,7 @@ describe.each(KINDS)('a %s overtaken by a %s', (one, two) => {
           whole(b, `${where} by ${second}, asleep`)
           whole(a, `${where} by ${second}, asleep`)
         })
+        emptied(b)
       }
     }
   })
@@ -299,6 +321,8 @@ describe.each(KINDS)('a %s overtaken by a %s', (one, two) => {
     b.run(() => { b.open().exec(SCHEMA) })
     for (const first of ['write', 'open, write and close']) {
       for (let k = 0, over = false; !over; k++) {
+        if (k > 500) throw new Error(`${first} makes no end of calls`)
+        disk.calls.length = 0
         allowed = [5]
         WORK['read']!(a)
         let calls = 0
@@ -313,6 +337,7 @@ describe.each(KINDS)('a %s overtaken by a %s', (one, two) => {
         WORK['write']!(b)
         whole(b, `${first}, killed at call ${String(k)}, then a write`)
         a.buried()
+        emptied(b)
       }
     }
   })

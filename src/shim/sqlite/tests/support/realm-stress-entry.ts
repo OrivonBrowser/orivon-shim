@@ -52,7 +52,7 @@ for (let round = 0; Date.now() < until; round++) {
         for (let i = 0; i < (many ? 30 : 1); i++) insert.run(tag, 'x'.repeat(200 + round % 900))
       }
       db.exec(Math.random() < 0.1 ? 'rollback; begin; commit' : 'commit')
-      if (db.prepare('select count(*) as n from a where tag = ?').get(tag)?.['n'] !== 0) say({ committed: tag })
+      if ((db.prepare('select count(*) as n from a where tag = ?').get(tag) as { n: number }).n !== 0) say({ committed: tag })
     } else if (chance < 0.95) {
       const found = db.prepare('select (select count(*) from a) as a, (select count(*) from b) as b, (select sum(length(body)) from a) as x, (select sum(length(body)) from b) as y').get() as { a: number, b: number, x: number, y: number }
       say(found.a === found.b && found.x === found.y ? { read: true } : { torn: JSON.stringify(found) })

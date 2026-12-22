@@ -110,6 +110,8 @@ export function createMemorySyncFs (): MemorySyncFs {
     writeFile: (given: string, data: Uint8Array) => {
       record(`writeFile:${given}`)
       const path = canonical(given)
+      // The folders above it are made too, as the browser does.
+      for (let parent = parentOf(path); parent !== '' && !directories.has(parent); parent = parentOf(parent)) directories.set(parent, Date.now())
       if (!files.has(path)) changed(path)
       files.set(path, { bytes: data.slice(), length: data.length, mtimeMs: Date.now() })
     },
