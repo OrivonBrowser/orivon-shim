@@ -23,13 +23,15 @@ const MAIN = `(() => {
   })
 })()`
 
-/** The app whose first window loads `first`, its schemes answered by `answer`, allowed to show the sites `embed` names. */
-async function load (first: string, answer: (request: Request) => Response, embed?: readonly string[]): Promise<{ tab: HeldPage, log: string[], frames: IsolatedFrames, settled: () => Promise<void> }> {
+/** The app whose first window loads `first`, its schemes answered by `answer`, allowed to show the sites `embed` names, in a tab with a `<webview>` that loads unless `live` is false. */
+async function load (first: string, answer: (request: Request) => Response, embed?: readonly string[], live = true): Promise<{ tab: HeldPage, log: string[], frames: IsolatedFrames, settled: () => Promise<void> }> {
   const site: Site = { config: CONFIG, files: { 'orivon-electron/main.js': MAIN }, log: [], pages: opened }
   let frames: IsolatedFrames | undefined
   const tab = await openTab(site, '<!doctype html><html><head></head><body><script type="orivon/held" data-orivon-type="classic">log("the tab\'s own page")</script></body></html>', (held) => {
     Object.assign(held.view, { first, answerOf: answer })
     frames = openIsolatedFrames(held, opened)
+    const createElement = held.document.createElement.bind(held.document) as (name: string) => HTMLElement
+    if (live) held.document.createElement = ((name: string) => Object.assign(createElement(name), name === 'webview' ? { loadURL: async () => {} } : {})) as typeof held.document.createElement
     const { app } = held.global.orivon as unknown as { app: { manifest: () => Promise<Record<string, unknown>> } }
     const { manifest } = app
     if (embed !== undefined) app.manifest = async () => ({ ...await manifest(), capabilities: { web: { embed: { origins: embed } } } })
@@ -77,6 +79,13 @@ describe('the address a window loads', () => {
     await until('the page of the site', () => shown(granted.tab).length > 0)
     expect(granted.tab.document.querySelector('webview')?.getAttribute('src')).toBe(site)
     expect(granted.tab.document.querySelector('iframe')).toBe(null)
+  })
+
+  it('the page of another site in a tab whose <webview> loads nothing: refused, and never waited for', async () => {
+    const { tab, log, settled } = await load('http://other.test/page', theirs('http://other.test/page'), ['http://other.test'], false)
+    await settled()
+    expect(log.find((line) => line.startsWith('failed'))).toContain('only the tab of an installed app has')
+    expect(shown(tab)).toEqual([])
   })
 
   it('the app\'s own page of its scheme: a frame of the app\'s origin', async () => {

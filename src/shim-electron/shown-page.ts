@@ -6,6 +6,7 @@ import type { PageHost, RealmGlobal } from './seams.js'
 import type { Orivon } from '../contracts/capability-api.js'
 
 interface WebviewLike extends HTMLElement {
+  loadURL?: (url: string) => Promise<void>
   getURL?: () => string
   getTitle?: () => string
   executeJavaScript?: (code: string) => Promise<unknown>
@@ -44,6 +45,11 @@ export async function refuseUnlisted (orivon: Orivon, address: string): Promise<
 export function openShownPage (tab: RealmGlobal, address: string, lay: (element: HTMLElement) => void): ShownPage {
   const document = tab.document as Document
   const element = document.createElement('webview') as WebviewLike
+  // Any other tab has an element of that name that loads nothing and says nothing.
+  if (typeof element.loadURL !== 'function') {
+    throw refuse('webContents.loadURL', 'desktop-shell',
+      `the window cannot load '${address}': it is a page of another site, shown in a <webview>, which only the tab of an installed app has.`)
+  }
   lay(element)
   const once = async (type: string): Promise<void> => await new Promise<void>((resolve, reject) => {
     element.addEventListener(type, () => { resolve() }, { once: true })

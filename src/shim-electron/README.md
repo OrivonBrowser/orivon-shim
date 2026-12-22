@@ -145,7 +145,8 @@ that gives one back is known; one that reads the text and answers a text of its 
 | `about:blank` | an empty document of the app's | the browser's own frame |
 | one the page gives `window.open` | the app's `setWindowOpenHandler`, else a tab of the browser | |
 
-A sandboxed frame is the page's own `<iframe>` with a `sandbox` that never holds `allow-same-origin`, whatever the page
+A `<webview>` loads only in the tab of an installed app; in any other, the load is refused by name. A sandboxed frame is
+the page's own `<iframe>` with a `sandbox` that never holds `allow-same-origin`, whatever the page
 writes there (`scheme-elements.ts`). A `blob:` or `data:` document in an `<iframe>` has the policy of the site, so none of its
 inline scripts run. An isolated frame (`isolated-page.ts`) is such a frame that the window's `webContents`
 drives: the first script of its document is the runtime script, whose first module (`isolated-start.ts`) starts an agent
