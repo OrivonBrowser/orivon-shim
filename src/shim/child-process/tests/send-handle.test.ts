@@ -17,6 +17,8 @@ import { hasJspi } from '../../wasi/tests/support/jspi.js'
 import { forkModules, workers } from './support/in-process-worker.js'
 import shimDgram from '../../net/dgram.js'
 import shimNet from '../../net/net.js'
+import shimFs from '../../fs/fs.js'
+import * as realFs from 'node:fs'
 import { fork } from '../index.js'
 
 vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker }))
@@ -96,6 +98,33 @@ describe.skipIf(!hasJspi)('a handle sent to the other end of a fork', () => {
     it(`behaves as in Node: ${name}`, async () => {
       const real = await inNode(name)
       expect(await inShim(name)).toEqual(real)
+    }, 20_000)
+  }
+})
+
+const extra = createRequire(import.meta.url)(fileURLToPath(new URL('./support/extra-stdio.cjs', import.meta.url))) as typeof suite
+const PIPES = Symbol.for('orivon.process.pipes')
+const stdio = ['pipe', 'pipe', 'pipe', 'pipe', 'pipe', 'ignore', 'ipc'] as const
+
+describe.skipIf(!hasJspi)('a pipe past stderr', () => {
+  for (const name of Object.keys(extra.scenarios)) {
+    it(`behaves as in Node: ${name}`, async () => {
+      const run = async (forked: unknown, mods: unknown): Promise<unknown> => {
+        try {
+          await extra.next(forked, (message) => message === 'ready')
+          return await extra.scenarios[name]!(forked, mods, undefined, undefined)
+        } finally {
+          (forked as { kill (): void }).kill()
+        }
+      }
+      const real = await run(realFork(fileURLToPath(new URL('./support/extra-stdio.cjs', import.meta.url)), { stdio: [...stdio] }), { fs: realFs, net: realNet })
+      forkModules.set(`${ORIGIN}/child.js`, async (scope) => {
+        // A Worker's global object is its own; here the descriptors are read off the test's.
+        vi.stubGlobal(PIPES as unknown as string, (scope as unknown as Record<symbol, unknown>)[PIPES])
+        vi.resetModules()
+        extra.child(scope.process, { fs: (await import('../../fs/fs.js')).default, net: (await import('../../net/net.js')).default })
+      })
+      expect(await run(fork('/child.js', [], { stdio: [...stdio] }), { fs: shimFs, net: shimNet })).toEqual(real)
     }, 20_000)
   }
 })

@@ -153,6 +153,7 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
     if (terminal) disposeOnce()
     if (orphaned) {
       if (event.data.type === 'output') ackOutput(event.data.stream)
+      if (event.data.type === 'pipe' && event.data.data !== undefined) worker.postMessage({ type: 'pipe-ack', fd: event.data.fd, bytes: event.data.data.length })
       // Nobody reads this port any more, but it must still be freed --
       // shim finding 16: an orphaned child that never gets here otherwise
       // leaks its port pair for as long as the page's own connection lives.

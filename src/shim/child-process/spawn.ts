@@ -263,7 +263,7 @@ async function lacksProgram (command: string, args: readonly string[]): Promise<
 const startProgram: ProgramStarter = (command, args, options) => spawn(command, args, options)
 
 /** `node` as the program: a fork of the script, or of the runner for what has no script of the site. */
-async function startNode (child: ChildProcess, command: string, args: readonly string[], node: NodeCommand, invocation: NodeInvocation, ipc: boolean, options: SpawnOptions, cwd: string): Promise<void> {
+async function startNode (child: ChildProcess, command: string, args: readonly string[], node: NodeCommand, invocation: NodeInvocation, ipc: boolean, pipes: readonly number[], options: SpawnOptions, cwd: string): Promise<void> {
   if (options.cwd !== undefined && await missingDirectory(cwd)) { child.fail(spawnError('ENOENT', command, args)); return }
   if (invocation.version === true && invocation.refusal === undefined) { if (!child.stopped) answerVersion(child); return }
   let request: ForkRequest | NodeExit
@@ -284,7 +284,7 @@ async function startNode (child: ChildProcess, command: string, args: readonly s
     return
   }
   if ('exit' in request) { if (!child.stopped) answerExit(child, '', request.stderr, request.exit); return }
-  const fork = request
+  const fork = { ...request, pipes }
   await launchChild(child, `child_process node ${new URL(fork.url).pathname}`, fork, () => fork)
 }
 
@@ -305,11 +305,14 @@ export function spawn (command: string, argsOrOptions?: readonly string[] | Spaw
   const refusal = stdio.ipc && invocation === undefined
     ? refuseShim('child_process.spawn options.stdio', 'not-applicable', "'ipc' connects two Node processes; spawn node, or use fork, for a JavaScript child")
     : stdio.refusal !== undefined ? refuseShim('child_process.spawn options.stdio', 'not-applicable', stdio.refusal) : undefined
+    ?? (stdio.extra.length > 0 && invocation === undefined
+      ? refuseShim('child_process.spawn options.stdio', 'not-applicable', 'a descriptor past stderr is a pipe between two Node processes; spawn node, or use fork, for a JavaScript child')
+      : undefined)
   const ipc = stdio.ipc && invocation !== undefined
   const spawnargs = shell !== undefined && options.shell !== undefined && options.shell !== false
     ? [shell.spelled, '-c', shell.script]
     : [options.argv0 ?? command, ...texts]
-  const child = new ChildProcess({ spawnfile: shell === undefined ? command : shell.spelled, spawnargs, stdio: stdio.modes, redirects: stdio.redirects, ipc, serialization: options.serialization ?? 'json' })
+  const child = new ChildProcess({ spawnfile: shell === undefined ? command : shell.spelled, spawnargs, stdio: stdio.modes, redirects: stdio.redirects, extra: invocation === undefined ? [] : stdio.extra, stdioLength: stdio.length, ipc, serialization: options.serialization ?? 'json' })
   if (refusal !== undefined) {
     child.fail(refusal)
     return child
@@ -317,6 +320,6 @@ export function spawn (command: string, argsOrOptions?: readonly string[] | Spaw
   applyLifetime(child, options)
   if (shell !== undefined) void startShell(child, shell, cwd, environmentOf(options.env), startProgram)
   else if (node === undefined || invocation === undefined) void start(child, command, texts, options, cwd)
-  else void startNode(child, command, texts, node, invocation, ipc, options, cwd)
+  else void startNode(child, command, texts, node, invocation, ipc, stdio.extra.map(({ fd }) => fd), options, cwd)
   return child
 }

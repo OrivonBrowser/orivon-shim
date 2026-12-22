@@ -98,7 +98,11 @@ export class Socket extends Duplex {
 
   constructor (options: SocketOptions & { fd?: unknown } = {}) {
     super({ allowHalfOpen: options.allowHalfOpen ?? false, autoDestroy: true, emitClose: true })
-    if (options.fd !== undefined) {
+    // A pipe past stderr is the one descriptor a socket can be made over (../child-process/extra-pipe.ts).
+    const pipe = typeof options.fd === 'number'
+      ? (globalThis as unknown as Record<symbol, Map<number, { socketHandle: () => TcpSocket }> | undefined>)[Symbol.for('orivon.process.pipes')]?.get(options.fd)
+      : undefined
+    if (options.fd !== undefined && pipe === undefined) {
       throw refuseShim('net.Socket({ fd })', 'not-applicable',
         'wrapping an existing file descriptor is not available: a renderer holds no OS descriptors, only orivon.net handles.')
     }
@@ -112,6 +116,10 @@ export class Socket extends Duplex {
     }
     const blockList = blockListOption(options)
     if (blockList !== undefined) this.blockList = blockList
+    if (pipe !== undefined) {
+      this.isLocal = true
+      this.attachHandle(pipe.socketHandle())
+    }
   }
 
   /** `connect(options[, cb])`, `connect(path[, cb])`, `connect(port[, host][, cb])` -- Node's own overloads and argument errors. */
