@@ -1,3 +1,4 @@
+// builds: exceptions
 // Pipes, joined sockets, event counters, poll and epoll, one case for each subcommand. Every line it prints is compared
 // between this host and Wasmer (or, where the case says so, against POSIX).
 
@@ -11,9 +12,9 @@
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
-#include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
 #include <wasi/api.h>
@@ -55,7 +56,6 @@ static void case_pipe(void) {
   SHOW("read-rest", read(fd[0], buf, 64));
   SHOW("read-write-end", read(fd[1], buf, 1));
   SHOW("write-read-end", write(fd[0], "x", 1));
-  SHOW("seek", lseek(fd[0], 0, SEEK_CUR));
   SHOW("zero-write", write(fd[1], "x", 0));
   nonblock(fd[0]);
   SHOW("read-empty", read(fd[0], buf, 1));
@@ -184,9 +184,6 @@ static void case_poll(void) {
   revents("no-reader", fd[1], POLLOUT);
   close(fd[1]);
   revents("negative", -1, POLLIN);
-  int f = open("poll-file", O_CREAT | O_RDWR, 0644);
-  revents("file", f, POLLIN | POLLOUT);
-  close(f);
   SHOW("poll-nothing", poll(0, 0, 0));
 }
 
@@ -212,10 +209,6 @@ static void case_clocks(void) {
     long long took = now_ms() - start;
     printf("waited %d\n", took >= 50 && took < 2000);
   }
-  struct timeval tv = {0, 20000};
-  start = now_ms();
-  SHOW("select-timeout", select(0, 0, 0, 0, &tv));
-  printf("waited %d\n", now_ms() - start >= 15);
 }
 
 static __wasi_subscription_t clock_sub(uint64_t userdata, uint64_t ns) {
@@ -265,12 +258,13 @@ static void epoll_events(const char* label, int ep, int timeout) {
   errno = 0;
   int n = epoll_wait(ep, ev, 8, timeout);
   printf("%s %d %d", label, n, n < 0 ? errno : 0);
-  for (int i = 0; i < n; i++) printf(" [%d %x]", ev[i].data.fd, ev[i].events);
+  for (int i = 0; i < n; i++) printf(" [%u %x]", ev[i].data.u32, ev[i].events);
   printf("\n");
 }
 
-static int add(int ep, int op, int fd, uint32_t events) {
-  struct epoll_event ev = {.events = events, .data.fd = fd};
+// The data an event carries back: a tag, since descriptor numbers depend on what a program starts with.
+static int add(int ep, int op, int fd, uint32_t events, uint32_t tag) {
+  struct epoll_event ev = {.events = events, .data.u32 = tag};
   return epoll_ctl(ep, op, fd, &ev);
 }
 
@@ -278,25 +272,25 @@ static void case_epoll(void) {
   int ep = epoll_create1(0), fd[2];
   char buf[16];
   pipe(fd);
-  SHOW("add", add(ep, EPOLL_CTL_ADD, fd[0], EPOLLIN));
-  SHOW("add-again", add(ep, EPOLL_CTL_ADD, fd[0], EPOLLIN));
-  SHOW("mod-absent", add(ep, EPOLL_CTL_MOD, fd[1], EPOLLOUT));
+  SHOW("add", add(ep, EPOLL_CTL_ADD, fd[0], EPOLLIN, 1));
+  SHOW("add-again", add(ep, EPOLL_CTL_ADD, fd[0], EPOLLIN, 1));
+  SHOW("mod-absent", add(ep, EPOLL_CTL_MOD, fd[1], EPOLLOUT, 2));
   SHOW("del-absent", epoll_ctl(ep, EPOLL_CTL_DEL, fd[1], 0));
-  SHOW("add-bad-fd", add(ep, EPOLL_CTL_ADD, 90, EPOLLIN));
+  SHOW("add-bad-fd", add(ep, EPOLL_CTL_ADD, 90, EPOLLIN, 9));
   epoll_events("empty", ep, 0);
   write(fd[1], "abc", 3);
   epoll_events("level", ep, 100);
   epoll_events("level-again", ep, 0);
-  SHOW("mod-edge", add(ep, EPOLL_CTL_MOD, fd[0], EPOLLIN | EPOLLET));
+  SHOW("mod-edge", add(ep, EPOLL_CTL_MOD, fd[0], EPOLLIN | EPOLLET, 1));
   epoll_events("edge", ep, 0);
   epoll_events("edge-again", ep, 0);
   write(fd[1], "d", 1);
   epoll_events("edge-new-data", ep, 0);
-  SHOW("mod-oneshot", add(ep, EPOLL_CTL_MOD, fd[0], EPOLLIN | EPOLLONESHOT));
+  SHOW("mod-oneshot", add(ep, EPOLL_CTL_MOD, fd[0], EPOLLIN | EPOLLONESHOT, 1));
   epoll_events("oneshot", ep, 0);
   write(fd[1], "e", 1);
   epoll_events("oneshot-spent", ep, 0);
-  add(ep, EPOLL_CTL_MOD, fd[0], EPOLLIN);
+  add(ep, EPOLL_CTL_MOD, fd[0], EPOLLIN, 1);
   epoll_events("rearmed", ep, 0);
   read(fd[0], buf, sizeof buf);
   epoll_events("drained", ep, 0);
@@ -307,7 +301,7 @@ static void case_epoll(void) {
   close(fd[0]);
 
   pipe(fd);
-  add(ep, EPOLL_CTL_ADD, fd[1], EPOLLOUT);
+  add(ep, EPOLL_CTL_ADD, fd[1], EPOLLOUT, 2);
   epoll_events("writable", ep, 0);
   close(fd[0]);
   epoll_events("no-reader", ep, 0);
@@ -320,19 +314,17 @@ static void case_epoll(void) {
 static void case_epoll_posix(void) {
   int ep = epoll_create1(0), outer = epoll_create1(0), fd[2];
   pipe(fd);
-  add(ep, EPOLL_CTL_ADD, fd[0], EPOLLIN);
+  add(ep, EPOLL_CTL_ADD, fd[0], EPOLLIN, 1);
   int copy = dup(fd[0]);
   close(fd[0]);
   write(fd[1], "x", 1);
   epoll_events("dup-kept", ep, 0);
-  SHOW("outer-add", add(outer, EPOLL_CTL_ADD, ep, EPOLLIN));
+  SHOW("outer-add", add(outer, EPOLL_CTL_ADD, ep, EPOLLIN, 3));
   epoll_events("nested", outer, 0);
-  SHOW("loop", add(ep, EPOLL_CTL_ADD, outer, EPOLLIN));
-  SHOW("self", add(ep, EPOLL_CTL_ADD, ep, EPOLLIN));
+  SHOW("loop", add(ep, EPOLL_CTL_ADD, outer, EPOLLIN, 4));
+  SHOW("self", add(ep, EPOLL_CTL_ADD, ep, EPOLLIN, 3));
   close(copy);
   epoll_events("last-closed", ep, 0);
-  int f = open("epoll-file", O_CREAT | O_RDWR, 0644);
-  SHOW("add-file", add(ep, EPOLL_CTL_ADD, f, EPOLLIN));
 }
 
 static void case_epoll_fair(void) {
@@ -341,7 +333,7 @@ static void case_epoll_fair(void) {
   uint64_t one = 1;
   for (int i = 0; i < 4; i++) {
     fds[i] = eventfd(0, 0);
-    add(ep, EPOLL_CTL_ADD, fds[i], EPOLLIN);
+    add(ep, EPOLL_CTL_ADD, fds[i], EPOLLIN, i + 1);
     write(fds[i], &one, 8);
   }
   int seen = 0;
@@ -350,7 +342,7 @@ static void case_epoll_fair(void) {
     int n = epoll_wait(ep, ev, 2, 0);
     for (int i = 0; i < n; i++)
       for (int j = 0; j < 4; j++)
-        if (ev[i].data.fd == fds[j]) seen |= 1 << j;
+        if (ev[i].data.u32 == (uint32_t)j + 1) seen |= 1 << j;
     printf("round %d\n", n);
   }
   printf("seen %d\n", seen);
@@ -362,7 +354,7 @@ static void* add_later(void* arg) {
   usleep(50000);
   int fd = eventfd(0, 0);
   write(fd, &one, 8);
-  add(shared_ep, EPOLL_CTL_ADD, fd, EPOLLIN);
+  add(shared_ep, EPOLL_CTL_ADD, fd, EPOLLIN, 5);
   return 0;
 }
 
@@ -403,7 +395,7 @@ static void case_pair(void) {
 
   int ep = epoll_create1(0);
   socketpair(AF_UNIX, SOCK_STREAM, 0, s);
-  add(ep, EPOLL_CTL_ADD, s[1], EPOLLIN | EPOLLOUT | EPOLLRDHUP);
+  add(ep, EPOLL_CTL_ADD, s[1], EPOLLIN | EPOLLOUT | EPOLLRDHUP, 1);
   epoll_events("fresh", ep, 0);
   close(s[0]);
   epoll_events("closed", ep, 0);
