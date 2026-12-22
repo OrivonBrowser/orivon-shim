@@ -78,6 +78,7 @@ describe('the first window of an app with two pages', () => {
     expect(win.webContents.getURL()).toBe(`file://${APP}/static/login.html`)
     // `ready-to-show` is a window's once; the second page's messages name the new address.
     expect(events(log)).toEqual(['main: did-start-loading', 'main: dom-ready', 'main: did-finish-load'])
+    await until('the login page\'s message', () => hellos(log).length > 0)
     expect(hellos(log)).toEqual([`main: hello login at file://${APP}/static/login.html`])
 
     log.length = 0

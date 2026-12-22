@@ -8,11 +8,11 @@
 //   (`loadFile('worker.html')`): the frame loads it from the site, its boot joins the app, and it has a runtime and
 //   modules of its own.
 // - `about:blank`: an empty document of the frame's own, which main scripts with `executeJavaScript`.
-// - A `data:` address of HTML: the document it holds is written into an empty frame, so that main can script it, as
-//   Electron's main scripts a view whatever its page. In Chromium such a page has an origin of its own: here it is
-//   the site's, and the origin it has in Electron is what its requests are sent as (`other-origins.ts`): the origin of
-//   `baseURLForDataURL` where the load gave one, else an origin of its own (`null`). `baseURLForDataURL` is also the
-//   document's base address, so a relative address in it resolves as in Electron.
+// - A `data:` address of HTML: the document it holds, in a frame with an origin of its own (`isolated-page.ts`), as in
+//   Chromium, which main scripts as Electron's main scripts a view whatever its page. Its requests are sent as the
+//   origin the page has in Electron sends them (`other-origins.ts`): that of `baseURLForDataURL` where the load gave
+//   one, else an origin of its own (`null`). `baseURLForDataURL` is also the document's base address, so a relative
+//   address in it resolves as in Electron.
 // - Any other address is refused by name: a page of another site cannot be framed by the site, whose policy lets it
 //   frame only its own pages, nor scripted from the tab if it were, both by the browser's rule.
 //
@@ -22,6 +22,7 @@
 
 import { refuse } from './errors.js'
 import { openHiddenFrame } from './hidden-frame.js'
+import type { IsolatedDocument } from './isolated-page.js'
 import type { PageHost, RealmGlobal } from './seams.js'
 import { matchPage, type PageWindow } from './window-load.js'
 
@@ -37,7 +38,7 @@ const NO_FRAME_MS = 100
 export type ViewPage =
   | { readonly kind: 'listed', readonly path: string }
   | { readonly kind: 'blank' }
-  | { readonly kind: 'written', readonly html: string, readonly base: string | undefined, readonly origin: string }
+  | { readonly kind: 'isolated', readonly page: IsolatedDocument }
 
 /** The `loadURL` options a view reads. */
 export interface ViewLoadOptions {
@@ -48,7 +49,8 @@ const parsed = (address: string): URL | undefined => { try { return new URL(addr
 
 /** The type and the text of a `data:` address, or `undefined` where it is none. */
 export function readDataAddress (address: string): { readonly type: string, readonly text: string } | undefined {
-  const match = /^data:([^,]*),(.*)$/is.exec(address)
+  // A `#` begins the address's fragment, which is no part of the document.
+  const match = /^data:([^,#]*),([^#]*)/is.exec(address)
   if (match === null) return undefined
   const [, head = '', body = ''] = match
   const parts = head.split(';').map((part) => part.trim())
@@ -68,6 +70,15 @@ export function readDataAddress (address: string): { readonly type: string, read
   return { type, text: decoder.decode(bytes) }
 }
 
+/** The document a `data:` address of HTML holds, with the base and the origin `baseURLForDataURL` gives it; `undefined` for an address of anything else. */
+export function readDataPage (address: string, options: ViewLoadOptions | undefined): IsolatedDocument | undefined {
+  const data = readDataAddress(address)
+  if (data === undefined || (data.type !== 'text/html' && data.type !== 'application/xhtml+xml')) return undefined
+  const given = typeof options?.baseURLForDataURL === 'string' ? parsed(options.baseURLForDataURL) : undefined
+  const web = given !== undefined && (given.protocol === 'http:' || given.protocol === 'https:')
+  return { html: data.text, address, base: given === undefined || given.protocol === 'data:' ? undefined : given.href, origin: web ? given.origin : 'null' }
+}
+
 /**
  * What a view's first address names, or a refusal by name where a view cannot show it. `listed` are the pages the
  * build lists hidden after the first.
@@ -76,15 +87,12 @@ export function readViewAddress (address: string, options: ViewLoadOptions | und
   const url = parsed(address)
   if (url?.href === 'about:blank') return { kind: 'blank' }
   if (url?.protocol === 'data:') {
-    const data = readDataAddress(address)
-    if (data === undefined || (data.type !== 'text/html' && data.type !== 'application/xhtml+xml')) {
+    const page = readDataPage(address, options)
+    if (page === undefined) {
       throw refuse('webContents.loadURL', 'desktop-shell',
-        `a view cannot load '${address.slice(0, 80)}': a view shows a data: address of HTML, which is written into its frame.`)
+        `a view cannot load '${address.slice(0, 80)}': a view shows a data: address of HTML and no other.`)
     }
-    const given = typeof options?.baseURLForDataURL === 'string' ? parsed(options.baseURLForDataURL) : undefined
-    const base = given !== undefined && given.protocol !== 'data:' ? given.href : undefined
-    const origin = given !== undefined && (given.protocol === 'http:' || given.protocol === 'https:') ? given.origin : 'null'
-    return { kind: 'written', html: data.text, base, origin }
+    return { kind: 'isolated', page }
   }
   const page = matchPage(address, listed)
   if (page !== undefined) return { kind: 'listed', path: page.path }
@@ -181,7 +189,8 @@ export function addViewFrame (tab: RealmGlobal, id: number, path?: string): HTML
 
 /**
  * Writes `html` into the empty document of `frame`, with a `<base>` of `base` first in its head where there is one, so
- * a relative address resolves against it from the first element on.
+ * a relative address resolves against it from the first element on. The document has the Web3site's origin, so only a
+ * page of the app's own files is written so (`answer-source.ts`).
  */
 export function writePage (frame: PageWindow, html: string, base: string | undefined): void {
   const document = frame.document
@@ -199,7 +208,7 @@ export function writePage (frame: PageWindow, html: string, base: string | undef
 }
 
 /**
- * The page host of a page no boot holds: `about:blank` or a written document. Nothing is held; each promise follows
+ * The page host of a page no boot holds: `about:blank`, or an extension's. Nothing is held; each promise follows
  * the frame's document, which is there from the start: ready at once, painted two animation frames later (or after
  * 100 ms in a frame that draws none), loaded at its `load`.
  */

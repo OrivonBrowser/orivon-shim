@@ -10,10 +10,11 @@ export const ABOUT = 'A page in a frame of the tab'
 export const OWN: readonly SupportRow[] = [
   ...of('')('different', 'WebContentsView',
     'A page in a frame of the tab, not a page of its own, with the members of `View`. Its first load opens it: a page `orivon.json` lists, ' +
-    'which has its own runtime and modules as a later window\'s page has; `about:blank`; or a `data:` address of HTML, written into the frame so ' +
-    'main scripts it with `executeJavaScript`. A written page has the Web3site\'s address and origin, and its `window.top` and `window.parent` are ' +
-    'the tab\'s: `baseURLForDataURL` gives it only a `<base>` and the origin its requests are sent as. An `about:blank` page\'s requests are sent ' +
-    'as origin `null`, those to the Web3site\'s own origin too. An `about:blank` page and a written page have no Node: their requests leave ' +
+    'which has its own runtime and modules as a later window\'s page has; `about:blank`; or a `data:` address of HTML, which ' +
+    'main scripts with `executeJavaScript`. A `data:` page has an origin of its own, as in Electron, and reaches nothing of the tab (see ' +
+    '`webContents.loadURL` for what does not work in it): `baseURLForDataURL` gives it a `<base>` and the origin its requests are sent as. An ' +
+    '`about:blank` page has the Web3site\'s origin, its `window.top` and `window.parent` are the tab\'s, and its requests are sent ' +
+    'as origin `null`, those to the Web3site\'s own origin too. Neither page has Node: their requests leave ' +
     'through the shim\'s `http` or `https` in the view\'s session, with its cookies and `webRequest` hooks, and the host needs the network ' +
     'permission: an answer of another origin is read only where CORS allows that origin, unless the view was made with `webSecurity: false`. A ' +
     'request carries `Origin` as the page\'s origin in Electron (to another origin, and to its own with a method other than GET or HEAD), the ' +
@@ -23,7 +24,7 @@ export const OWN: readonly SupportRow[] = [
     'is a `<webview>`, shown where `orivon.json` lists its origin under `web.embed`, with no Node, no preload and no script from main; else it ' +
     'is refused with an error that names the line to add. ' +
     `${VIEW_SHOWN} The \`webContents\` option throws.`,
-    'a frame of the tab, or a webview for another site')
+    'a frame of the tab, or a webview for another site; a data: page is apart from the app')
 ]
 
 /** The rows of its members. */

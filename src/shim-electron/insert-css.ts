@@ -11,8 +11,13 @@ interface SheetRealm {
 
 interface Adopting { adoptedStyleSheets?: unknown[] }
 
+/** On a page with no document here: adds a style to it, and answers what takes it off (`isolated-page.ts`). */
+export const PAGE_STYLE = Symbol('orivon.electron.pageStyle')
+
 /** Adds `css` to the document of `page`, and answers what takes it off again. `undefined` where it has no document. */
 export function addStyle (page: RealmGlobal | undefined, css: string): (() => void) | undefined {
+  const own = (page as { [PAGE_STYLE]?: (css: string) => () => void } | undefined)?.[PAGE_STYLE]
+  if (own !== undefined) return own(css)
   const document = page?.document
   if (document === undefined) return undefined
   const Sheet = (page as unknown as SheetRealm).CSSStyleSheet

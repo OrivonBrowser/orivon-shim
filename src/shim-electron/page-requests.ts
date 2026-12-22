@@ -6,7 +6,8 @@
 // - a scheme the app serves goes to its handler (`scheme-fetch.ts`, `scheme-elements.ts`);
 // - another origin's request that a listener of the page's session hears goes through the shim's client, under the
 //   browser's CORS rule, judged after `onHeadersReceived` (`other-origins.ts`), and so through the hooks. It needs the
-//   site's network permission for the host. A page without web security is already through the client.
+//   site's network permission for the host. A page without web security is already through the client. A frame of
+//   another site is never answered by the shim: its document would have the app's origin (`answer-source.ts`).
 
 import { clientFetch } from './client-fetch.js'
 import { installSchemeElements, type ElementRealm } from './scheme-elements.js'
@@ -59,12 +60,25 @@ export function createPageRequests (deps: PageRequestsDeps): PageRequests {
     const heard = (url: URL, type: ResourceType): boolean =>
       (url.protocol === 'http:' || url.protocol === 'https:') && url.origin !== origin && hooks()?.matches(url, type) === true
 
+    /** Whether it is a document in the page: another site's is loaded by the browser, in its own origin, so a listener can stop it or send it elsewhere, and hears no more of it. */
+    const framed = (type: ResourceType): boolean => type === 'subFrame' || type === 'object'
+
+    /** Where the app's listener says a request the browser makes itself goes; rejects where it cancels it. Only `onBeforeRequest` hears one. */
+    const asked = async (url: URL, type: ResourceType): Promise<URL> => {
+      const trip = hooks()?.trip({ resourceType: type, webContents: contents, initiatorOrigin: origin }, new AbortController().signal)
+      const instead = await trip?.beforeRequest({ url, method: 'GET', body: undefined })
+      if (instead === 'cancel') throw new TypeError('net::ERR_BLOCKED_BY_CLIENT')
+      return instead ?? url
+    }
+
     if (!isOpened(realm)) {
       openToOtherOrigins(realm, { ...network, webContents: contents, origin, cors: true, only: (url) => heard(url, 'xhr') })
     }
     if (table !== undefined) openToSchemes(realm as SchemeRealm, table)
     installSchemeElements(realm as unknown as ElementRealm, {
-      wants: (url, type) => table?.handles(url) === true || (heard(url, type) && network.node() !== undefined),
+      wants: (url, type) => table?.handles(url) === true || (heard(url, type) && (framed(type) || network.node() !== undefined)),
+      goes: async (url, type) => table?.handles(url) === true || !framed(type) ? undefined : await asked(url, type),
+      asks: (url, type) => table?.handles(url) === true ? undefined : asked(url, type),
       load: async (url, type) => {
         if (table?.handles(url) === true) return await table.serve(new Request(url.href))
         const node = network.node()

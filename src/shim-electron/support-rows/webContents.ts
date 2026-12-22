@@ -4,7 +4,7 @@ import { LISTEN, each, of, type SupportRow } from '../support-row.ts'
 
 const CONTENTS_CODE = '`executeJavaScript` runs the code in the page with the page\'s own `eval`, once it has stopped loading, and answers the value as ' +
   'that page made it, with no copy. In a window\'s page there is one world, so the code sees what the preload and the page defined. A view\'s ' +
-  '`about:blank` or written page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` ' +
+  '`about:blank` or `data:` page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` ' +
   'adds a style the page\'s own `<meta>` policy does not drop (a constructed sheet; a `<style>` element for CSS with `@import`), and ' +
   '`removeInsertedCSS` removes it by the key `insertCSS` answered. A page whose own `<meta>` policy leaves `\'unsafe-eval\'` out of ' +
   '`script-src` refuses `eval`, so `executeJavaScript` rejects there with `EvalError` until the policy names it.'
@@ -37,19 +37,23 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('webContents')('works', 'session', 'The window\'s session: the one `webPreferences.session` is, else the partition ' +
     '`webPreferences.partition` names, else the default session.', ''),
   ...each('webContents')('different', 'getURL',
-    'Answers the address `loadURL` or `loadFile` was given, as it was given, with the page\'s live hash once the page runs. In a page with no ' +
+    'Answers the address `loadURL` or `loadFile` was given, as it was given but for the slash of a bare host (`app://-/`), with the page\'s live hash once the page runs. In a page with no ' +
     'main it answers the page\'s own address until a window loads another.',
     'the address the window was loaded with'),
   ...each('webContents')('different', 'loadURL loadFile',
-    `A load shows a page the build lists, matched by the path the address ends with, or writes an \`about:blank\` or \`data:\` HTML document, or ` +
-    'shows another site\'s page in a `<webview>` under the `web.embed` grant (with no preload and no Node), and fires the load events. ' + FRAMED +
+    `A load shows a page the build lists, matched by the path the address ends with, or an empty \`about:blank\`, or a \`data:\` HTML document, or ` +
+    'shows another site\'s page in a `<webview>` under the `web.embed` grant (with no preload and no Node), and fires the load events; where the ' +
+    'page has no `<webview>` that loads, which is so in Orivon today for a page that starts with the boot, it refuses by name. ' + FRAMED +
     ' There a load of another page, or the same one again, opens a new document, whose preload and scripts run anew, and only a change of hash keeps ' +
     'it. The tab\'s own page cannot be replaced: a later load there moves it to another path, query or hash under the same scheme and host, with ' +
     '`history.pushState` and a `popstate` event, and rejects for any other address. A page that is not listed is refused by name, except one of a scheme `protocol` serves, whose handler\'s document runs in the frame with the preload and its scripts (see `protocol.handle`). A view\'s first load opens its frame (see `WebContentsView`): a page ' +
-    '`orivon.json` lists, `about:blank`, or a `data:` address of HTML written into the frame; `loadFile` of a view takes a listed page, and any other ' +
-    'address is refused. Of the options only `baseURLForDataURL` is read, for a `data:` address: it is the written page\'s `<base>` and the origin ' +
-    'its requests are sent as, never the page\'s own origin or address, which are the Web3site\'s. A view\'s page of `about:blank` or a `data:` ' +
-    'address takes no later address.',
+    '`orivon.json` lists, `about:blank`, or a `data:` address of HTML; `loadFile` of a view takes a listed page, and any other ' +
+    'address is refused. A page of a `data:` address has an origin of its own, as in Electron: a frame that reaches neither the app nor its ' +
+    'storage, with no preload and no Node. `executeJavaScript`, `insertCSS`, the title, the load events, printing, focus, `window.open`, links and ' +
+    'forms that `GET` work there; `capturePage`, `sendInputEvent`, `findInPage`, zoom of its text, a form that posts and a `location` its script ' +
+    'sets do not reach `webContents`, an `on...` attribute does not run, and a page no build gave the runtime runs no code of main\'s, nor does ' +
+    'one of a Web3site served from `127.0.0.1`, where Chromium refuses the runtime to a frame of no origin. Of the options only `baseURLForDataURL` is read, for a `data:` address: it is the page\'s `<base>` and the origin its requests are sent as, never ' +
+    'the page\'s own origin or address. A view\'s page of `about:blank` or a `data:` address takes no later address.',
     'loads the pages the build lists'),
   ...each('webContents')('different', 'send postMessage',
     'Reach the page\'s `ipcRenderer` listeners of the channel in a later task, queued until the page\'s `dom-ready`. The arguments arrive ' +

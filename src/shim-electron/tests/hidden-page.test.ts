@@ -151,13 +151,12 @@ describe('a window main opens on a page listed hidden', () => {
     expect(there(inFrame.getCurrentWebContents())).toBe(worker.webContents)
     expect(inFrame.remote.getCurrentWindow()).toBe(inFrame.getCurrentWindow())
     expect([inFrame.getCurrentWindow().id, inFrame.app.getAppPath()]).toEqual([2, inTab.app.getAppPath()])
-    // The frame's contextBridge exposes on the frame's window, and refuses by name what the tab's refuses.
+    // The frame's contextBridge exposes on the frame's window, and runs a function in its page, as the tab's does.
     expect(inFrame.contextBridge).not.toBe(inTab.contextBridge)
     inFrame.contextBridge.exposeInMainWorld('fromFrame', 1)
     expect([frame.global.fromFrame, tab.global.fromFrame]).toEqual([1, undefined])
     for (const contextBridge of [inTab.contextBridge, inFrame.contextBridge]) {
-      expect(() => contextBridge.executeInMainWorld({ func: () => 1 }))
-        .toThrow(expect.objectContaining({ name: 'ElectronShimError', api: 'contextBridge.executeInMainWorld' }))
+      expect(contextBridge.executeInMainWorld({ func: () => 1 })).toBe(1)
     }
     // `require` is the page's own only where the build says its scripts call it.
     expect([typeof frame.global.require, typeof tab.global.require]).toEqual(['function', 'undefined'])

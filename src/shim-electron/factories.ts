@@ -116,7 +116,7 @@ function readAppFile (global: RealmGlobal, path: string): Uint8Array | undefined
 const nativeImageModule: ModuleFactory = ({ global, app }) => {
   const images = imagesOf(global)
   Object.assign(app.app, { getFileIcon: createGetFileIcon(images) })
-  return { nativeImage: refusingProxy(images, (member) => notConsidered(`nativeImage.${member}`)) }
+  return { nativeImage: refusingProxy(images, (member) => notConsidered(`nativeImage.${member}`), REFUSED_MEMBERS.nativeImage ?? []) }
 }
 
 /** The version of the Electron the app was built for, which the boot or the identity script states; the newest where neither did. */
@@ -345,8 +345,8 @@ const windowModel: CreateWindowModel = (env) => {
     pageRealm: (realm, contents) => { pages.add(realm, contents); of.add(realm, contents) },
     schemes: () => schemesOf(env.electron),
     openToOtherOrigins: (realm, contents, page) => {
-      // A view's written page joins here and nowhere else.
-      if (page !== undefined) of.add(realm, contents)
+      // A view's empty page joins here and nowhere else.
+      if (page !== undefined && page.apart !== true) of.add(realm, contents)
       const sent = network(contents)
       openToOtherOrigins(realm, {
         node: sent.node,
@@ -472,7 +472,7 @@ function contentsOf (windows: Parameters<ModuleFactory>[0]['windows']): unknown[
 /** `electron.webFrameMain`: the frames of those pages (`web-frame-main.ts`). */
 const webFrameMainModule: ModuleFactory = ({ windows }) => ({
   webFrameMain: refusingProxy(createWebFrameMain(() => contentsOf(windows).map((contents) => (contents as { mainFrame: WebFrameMain }).mainFrame)),
-    (member) => notConsidered(`webFrameMain.${member}`))
+    (member) => notConsidered(`webFrameMain.${member}`), REFUSED_MEMBERS.webFrameMain ?? [])
 })
 
 /**
