@@ -7,6 +7,7 @@ import { refuseShim } from '../errors.js'
 import { prepareRealm } from './realm-presence.js'
 import type { Sqlite3 } from './engine-types.js'
 import { recordCStack } from './stack.js'
+import { noteWaits } from '../worker/page-wait.js'
 
 export type { Sqlite3 }
 
@@ -38,6 +39,8 @@ export function isSqliteEngineLoaded (): boolean {
 /** Loads the engine once; later calls return the same promise. */
 export function loadSqliteEngine (options: LoadSqliteEngineOptions = {}): Promise<Sqlite3> {
   loading ??= (async () => {
+    // A page that finds a database locked waits, for its own threads too: they are started where the wait does not hold them.
+    noteWaits()
     const holder = globalThis as unknown as { sqlite3ApiConfig?: unknown }
     // The package reads this global once while it bootstraps, then deletes it.
     holder.sqlite3ApiConfig = { disable: { vfs: DISABLED_PACKAGE_VFS } }

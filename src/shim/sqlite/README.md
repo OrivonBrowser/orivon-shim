@@ -253,8 +253,9 @@ What differs from Node:
 - **A holder silent for more than 20 s** in the middle of a transaction (a long synchronous computation, a computer that
   slept) may have its lock taken. It writes nothing after that: its statements fail with a disk I/O error, and the
   transaction is rolled back.
-- **A page that waits in `timeout` for one of its own threads** waits in vain: the thread's file calls are answered by the
-  page's event loop.
+- **A page that waits in `timeout` for one of its own threads** answers the thread's file calls from inside the wait
+  ([`tests/page-wait.test.ts`](tests/page-wait.test.ts)). A write of the thread's that was on its way when the page began
+  to wait is the exception: its answer needs the page's event loop, so the page then waits its `timeout` out.
 - The folder is visible beside the database while a realm has it open.
 
 **WAL** needs memory shared between connections, which realms do not share here, so a database in that mode is one realm's:

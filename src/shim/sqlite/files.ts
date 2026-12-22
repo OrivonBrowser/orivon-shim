@@ -7,6 +7,7 @@ import { refuseShim } from '../errors.js'
 import { confineSync } from '../fs/paths.js'
 import { guardedSync, syncFsForFiles, syncFsHasOpen, type SyncFileHandleWire } from '../fs/sync-orivon.js'
 import { VIRTUAL_TMPDIR } from '../virtual-root.js'
+import { openedByName } from '../worker/by-name.js'
 import { pageSqliteFiles } from './page-database-files.js'
 
 const API = 'sqlite.DatabaseSync'
@@ -110,15 +111,16 @@ export function orivonSqliteFiles (): SqliteFiles {
   const files: SqliteFiles = {
     open (path, mode) {
       const target = confined(path)
-      if (mode === 'read') return wrap(guardedSync(() => fs.open(target, 'r')))
-      if (mode === 'readwrite') return wrap(guardedSync(() => fs.open(target, 'r+')))
+      const opened = (flags: string): SqliteFile => wrap(guardedSync(() => openedByName(() => fs.open(target, flags))))
+      if (mode === 'read') return opened('r')
+      if (mode === 'readwrite') return opened('r+')
       // A file SQLite may create is opened for reading and writing without truncation: 'wx+' creates it, and 'r+' takes one that exists.
       try {
-        return wrap(guardedSync(() => fs.open(target, 'wx+')))
+        return opened('wx+')
       } catch (error) {
         if (mode === 'create-exclusive' || (error as { code?: string }).code !== 'EEXIST') throw error
       }
-      return wrap(guardedSync(() => fs.open(target, 'r+')))
+      return opened('r+')
     },
     exists,
     size: (path) => guardedSync(() => fs.stat(confined(path)).size),
