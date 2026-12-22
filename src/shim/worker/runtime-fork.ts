@@ -9,10 +9,11 @@ import { Buffer } from 'buffer'
 import { Readable } from 'stream'
 import { installSignals } from '../child-signals.js'
 import { asksForGc, exposeGc } from '../expose-gc.js'
+import { useMaker } from './child-threads.js'
 import { installGlobals } from '../globals.js'
 import { Console } from '../polyfills/console-class.js'
 import { createRequire } from '../polyfills/module.js'
-import type { GlobalsTarget, ProcessHost, ShimProcess } from '../globals-types.js'
+import type { GlobalsTarget, ProcessHost, ProcessResources, ShimProcess } from '../globals-types.js'
 import { NODE_IDENTITY } from '../node-identity.js'
 import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../virtual-root.js'
 import { Liveness, trackScope } from './liveness.js'
@@ -62,6 +63,28 @@ export interface ChildProcessSetup {
   readonly end: (code: number | null, signal?: string | null) => void
   /** An uncaught error or rejection: the capture callback or an app 'uncaughtException' listener may take it, otherwise it ends the child with code 1. */
   readonly crash: (error: unknown, fromPromise?: boolean) => void
+}
+
+/** Standard input holds the child while it is being read and has not ended, as Node's pipe does; `pause()` lets go. */
+function holdWhileRead (stdin: Readable, liveness: Liveness): void {
+  const reference = { held: false, referenced: true }
+  const listed = {}
+  const sync = (): void => {
+    const wanted = reference.referenced && !stdin.readableEnded && !stdin.destroyed && (stdin.readableFlowing === true || stdin.listenerCount('readable') > 0)
+    if (wanted === reference.held) return
+    reference.held = wanted
+    const resources = (globalThis as unknown as Record<symbol, ProcessResources | undefined>)[Symbol.for('orivon.process.resources')]
+    if (wanted) { liveness.ref(); resources?.add('PipeWrap', listed) } else { liveness.unref(); resources?.remove(listed) }
+  }
+  // 'resume' comes a tick after the call; the others are told at once, so the count is read once the call is done.
+  for (const event of ['resume', 'pause', 'end', 'close', 'newListener', 'removeListener'] as const) {
+    stdin.on(event, () => { queueMicrotask(sync) })
+  }
+  // A pipe's own, which Node's `process.stdin` has.
+  Object.assign(stdin, {
+    ref: () => { reference.referenced = true; sync(); return stdin },
+    unref: () => { reference.referenced = false; sync(); return stdin }
+  })
 }
 
 function serialize (message: unknown, serialization: ForkStart['serialization']): unknown {
@@ -122,6 +145,7 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
   const piped = start.type === 'fork' ? start.stdinPipe : undefined
   proc.stdin = piped === undefined ? new Readable({ read () {} }) : pipeStdin(piped, liveness)
   if (start.stdinPipe !== undefined) publishStdin(scope, start.stdinPipe, start.type === 'fork', liveness)
+  if (piped === undefined) holdWhileRead(proc.stdin, liveness)
   // `process.exit` (which emits 'exit' and calls reallyExit), `reallyExit`, `abort` and a signal sent to the process end
   // only this child, with an exit code as Node's, or the signal and no code (globals.ts); the child starts in its directory.
   const host = (proc.reallyExit as unknown as Record<symbol, ProcessHost>)[Symbol.for('orivon.process.host')] as ProcessHost
@@ -154,7 +178,13 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
     end(1)
   }
   scope.addEventListener('error', (event) => { event.preventDefault(); crash((event as ErrorEvent).error) })
-  scope.addEventListener('unhandledrejection', (event) => { event.preventDefault(); crash((event as PromiseRejectionEvent).reason, true) })
+  scope.addEventListener('unhandledrejection', (event) => {
+    event.preventDefault()
+    const { reason } = event as PromiseRejectionEvent
+    const carrier = (globalThis as { $oc$?: { inFailureFrame: (reason: unknown, fn: () => void) => void } }).$oc$
+    if (carrier === undefined) crash(reason, true)
+    else carrier.inFailureFrame(reason, () => { crash(reason, true) })
+  })
 
   return { proc, liveness, write, end, crash }
 }
@@ -188,6 +218,7 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
   const { proc: baseProc, liveness, crash } = setupChildProcess(scope, parent, start)
   routeConsole(scope.console, baseProc)
   const proc = baseProc as ForkProcess
+  if (start.threadMaker !== undefined) useMaker(start.threadMaker)
   ;(scope as unknown as Record<symbol, Liveness>)[FORK_LIVENESS_SYMBOL] = liveness
   if (start.argv0 !== undefined) proc.argv0 = start.argv0
   if (start.execArgv !== undefined) proc.execArgv = [...start.execArgv]
@@ -253,7 +284,7 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
     else if (message.type === 'stdin-end') proc.stdin.push(null)
     else if (message.type === 'disconnect') closeChannel()
   }
-  // Held until the module has run, or until it listens for 'message', which a
+  // IPC is held until the module has run, or until it listens for 'message', which a
   // module with top-level await may do before its import settles: in Node a
   // child's top level runs before any IPC message is processed.
   let held: ToWorker[] | undefined = []
@@ -262,7 +293,8 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
     held = undefined
     for (const message of early ?? []) deliver(message)
   }
-  parent.onMessage((message) => { if (held === undefined) deliver(message); else held.push(message) })
+  // Input is a pipe the program reads when it likes, so it is never held: a module may await it at its top.
+  parent.onMessage((message) => { if (held === undefined || message.type === 'stdin' || message.type === 'stdin-end') deliver(message); else held.push(message) })
   for (const method of ['on', 'addListener', 'once', 'prependListener', 'prependOnceListener', 'off', 'removeListener', 'removeAllListeners'] as const) {
     const register = (proc as unknown as Record<string, unknown>)[method] as ((event: string, ...rest: unknown[]) => unknown) | undefined
     if (register === undefined) continue

@@ -9,10 +9,26 @@ import LcovReporter from './lcov.js'
 import SpecReporter from './spec.js'
 import tap from './tap.js'
 
+interface Fed { write: (event: unknown) => unknown, end: () => unknown, destroy: (error: Error) => unknown }
+
+async function feed (source: AsyncIterable<unknown>, into: Fed): Promise<void> {
+  try {
+    for await (const event of source) into.write(event)
+    into.end()
+  } catch (error) {
+    into.destroy(error as Error)
+  }
+}
+
 /** `spec(...)` and `lcov(...)` construct, as Node's wrapper functions do. */
 function callable<C extends new (...args: never[]) => object> (Reporter: C, name: string): (...args: ConstructorParameters<C>) => InstanceType<C> {
   const wrapper = function (...args: ConstructorParameters<C>): InstanceType<C> {
-    return Reflect.construct(Reporter, args) as InstanceType<C>
+    const made = Reflect.construct(Reporter, args) as InstanceType<C>
+    // `compose(spec)` calls the reporter with the events as an async generator and reads what it returns. Node's
+    // `Duplex.from` takes a stream returned there as the stage itself; this one is fed from the generator instead.
+    const source = args[0] as unknown as AsyncIterable<unknown> & { next?: unknown } | undefined
+    if (typeof source?.next === 'function' && typeof source[Symbol.asyncIterator] === 'function') void feed(source, made as unknown as Fed)
+    return made
   }
   Object.defineProperty(wrapper, 'name', { value: name, configurable: true })
   return wrapper

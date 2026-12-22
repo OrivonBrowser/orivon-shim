@@ -3,14 +3,11 @@
 // `server instanceof net.Server` holds and listen()/address()/getConnections()
 // are the shim's own.
 //
-// close() waits for the connections that are still answering a request, as
-// Node's does, by holding back the net.Server's close until the last one is
-// gone: closing the net.Server at once would take every accepted socket down
-// with it (net/server.ts). Idle connections are closed straight away.
+// close() is the net.Server's (net/server.ts): it stops accepting and 'close' comes once the last connection has
+// ended. Idle connections are closed straight away, and a request still in flight is answered and then closed.
 
-import { Server as NetServer, kSecureAccept, type NetListenFn, type SecureAcceptFn } from '../net/server.js'
+import { Server as NetServer, kSecureAccept, kListenKind, type NetListenFn, type SecureAcceptFn } from '../net/server.js'
 import { getOrivon } from '../orivon-global.js'
-import { releasingPort } from '../port-releases.js'
 import { HttpConnection, type HttpServerHost } from './server-connection.js'
 import { serveConnection, type ForeignServer } from './foreign-server.js'
 import { IncomingMessage } from './message.js'
@@ -21,6 +18,7 @@ import { kIncomingMessage, kServerResponse } from './server-symbols.js'
 import type { Socket } from '../net/socket.js'
 
 const kAttach: unique symbol = Symbol('orivon-node-shim.attach')
+const plainListen: NetListenFn = Object.assign(async (opts: Parameters<NetListenFn>[0]) => await getOrivon().net.listen(opts), { [kListenKind]: 'tcp' })
 
 /** How a server listens. Absent, it is orivon.net.listen, looked up when listen() runs, never at construction. */
 export const kListen: unique symbol = Symbol('orivon-node-shim.listen')
@@ -66,14 +64,13 @@ export class Server extends NetServer implements HttpServerHost {
 
   private readonly active = new Set<HttpConnection>()
   private closeRequested = false
-  private closeIssued = false
 
   constructor (listener?: RequestListener)
   constructor (options: HttpServerOptions, listener?: RequestListener)
   constructor (optionsOrListener?: HttpServerOptions | RequestListener, maybeListener?: RequestListener) {
     const options: HttpServerOptions = typeof optionsOrListener === 'function' ? {} : optionsOrListener ?? {}
     const listener = typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener
-    super(options[kListen] ?? ((opts) => getOrivon().net.listen(opts)), {
+    super(options[kListen] ?? plainListen, {
       allowHalfOpen: true,
       noDelay: options.noDelay ?? true,
       ...(options.keepAlive === true ? { keepAlive: true } : {}),
@@ -89,7 +86,8 @@ export class Server extends NetServer implements HttpServerHost {
     this.maxHeaderSize = options.maxHeaderSize ?? MAX_HEADER_SIZE
     this.requestClasses = { IncomingMessage: options.IncomingMessage ?? IncomingMessage, ServerResponse: options.ServerResponse ?? ServerResponse }
     this[kUniqueHeaders] = parseUniqueHeadersOption(options.uniqueHeaders)
-    this.on('connection', _connectionListener)
+    // A secure server serves what 'secureConnection' delivers: the handshake is done by then.
+    this.on(options[kSecureAccept] === undefined ? 'connection' : 'secureConnection', _connectionListener)
     if (listener !== undefined) this.on('request', listener)
   }
 
@@ -103,54 +101,27 @@ export class Server extends NetServer implements HttpServerHost {
 
   get stopping (): boolean { return this.closeRequested }
 
-  override get listening (): boolean { return super.listening && !this.closeRequested }
-
   /** Throws, leaving a close that is still draining alone, when the server is already listening. */
   override listen (...args: readonly unknown[]): this {
     const result = super.listen(...args)
     this.closeRequested = false
-    this.closeIssued = false
     return result
   }
 
-  override address (): { address: string, port: number, family: string } | null {
-    return this.closeRequested ? null : super.address()
-  }
-
   [kAttach] (socket: Socket): void {
-    if (this.closeRequested) { socket.destroy(); return }
     this.active.add(new HttpConnection(this, socket))
   }
 
   connectionClosed (connection: HttpConnection): void {
     this.active.delete(connection)
-    this.closeWhenDrained()
   }
 
-  /** Stops listening once the connections still answering a request are done; idle ones close now. */
+  /** Stops listening; idle connections close now, one answering a request closes after it. */
   override close (callback?: (error?: Error) => void): this {
-    if (this.closeRequested && !this.closeIssued) {
-      if (callback !== undefined) this.once('close', () => callback())
-      return this
-    }
-    if (!super.listening || this.closeRequested) return super.close(callback)
-    // The port is let go once the last request ends; a listen on it in this realm waits for that, where Node's binds at once.
-    const port = super.address()?.port ?? 0
-    releasingPort('tcp', port, new Promise<void>((resolve) => { this.once('close', () => resolve()) }),
-      'A request of that server is still open: Node frees the port at close(), here it is free once the last request ends, ' +
-      'and an open event stream or upgraded socket keeps one open. server.closeAllConnections() ends them.')
     this.closeRequested = true
-    if (callback !== undefined) this.once('close', () => callback())
+    super.close(callback)
     this.closeIdleConnections()
-    this.closeWhenDrained()
     return this
-  }
-
-  private closeWhenDrained (): void {
-    if (!this.closeRequested || this.closeIssued || this.active.size > 0) return
-    this.closeIssued = true
-    // A listener the broker ended while it drained has closed already.
-    if (super.listening) super.close()
   }
 
   closeIdleConnections (): void {

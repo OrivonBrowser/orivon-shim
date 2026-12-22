@@ -18,6 +18,7 @@ import { parseJson, stripBOM } from './cjs-loader.js'
 import { Module } from './module-class.js'
 import { hasImportHooks, loadImportThroughHooks, resolveImportThroughHooks } from './module-customization.js'
 import { defaultResolve, type EsmContext } from './module-esm-resolve.js'
+import { carried } from './module-carry.js'
 import { looksLikeModule, rewriteDynamicImports, transformModule, type TransformedModule } from './module-esm-transform.js'
 import { compileImports } from './module-hooks.js'
 import { getPackageScopeConfig } from './module-package-json.js'
@@ -348,7 +349,7 @@ function makeRecord (loader: Loader, url: string, loaded: Source): ModuleRecord 
   }
   let module: TransformedModule
   try {
-    module = transformModule(text)
+    module = transformModule(carried(text))
   } catch (error) {
     throw syntaxError(url, error)
   }
@@ -784,6 +785,16 @@ async function fromBundle (native: Native, specifier: unknown, options: unknown)
     return await engine().catch(() => { throw error })
   }
   return await load(mainLoader, root)
+}
+
+/** What `specifier` in a module at `parentURL` names: its URL, as the app's imports resolve it before any hook. */
+export function resolveImport (specifier: string, parentURL: string): { url: string, format?: string | null } {
+  return defaultResolution(specifier, parentURL)
+}
+
+/** `import(specifier)` of a module at `parentURL`, through the app's module map and hooks. */
+export async function importModuleFrom (specifier: string, parentURL: string): Promise<unknown> {
+  return await importModule(mainLoader, specifier, parentURL, undefined)
 }
 
 // ---- register

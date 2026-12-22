@@ -41,6 +41,12 @@ export interface PackageInfo {
 export declare function packageOf(file: string): PackageInfo | undefined;
 /** What a package's `browser` field says about `wanted`: another file, `false` for empty, or undefined. Exported for the plugin's own tests. */
 export declare function browserRule(info: PackageInfo, wanted: string): string | false | undefined;
+/**
+ * For another esbuild plugin whose `onLoad` answers for a file, which this plugin's pass then never sees: the text it is
+ * about to return, with the calls that carry `AsyncLocalStorage`'s store across each `await`. `source` is JavaScript,
+ * or TypeScript with no `enum`, JSX or parameter property; the answer goes under the same loader.
+ */
+export declare function carryContext(source: string, file: string): string;
 /** Which code of a built Electron app a bundle holds: the page's own scripts, the main process, the preload, or a utility process. */
 export type BundleRole = 'page' | 'main' | 'preload' | 'process';
 /** One import of a package that `standIns` answered with a module that throws when required. */
@@ -54,7 +60,7 @@ export interface StandIn {
     /** The line of `file` that first names it, from 1; 0 where it was not found. */
     readonly line: number;
 }
-/** Every option is off where it is left out; README.md says what each is for, and what the plugin does with none. */
+/** Each option but `asyncContext` is off where it is left out (README.md, "Options"). */
 export interface ShimPluginOptions {
     /**
      * `'node'`: a package with a Node build and a browser build gives the Node one, whatever `platform` says, as a page
@@ -85,6 +91,13 @@ export interface ShimPluginOptions {
      * stand-ins of the build that ran last, in order of file and line. In the app's own files both stay build errors.
      */
     readonly standIns?: StandIn[];
+    /**
+     * Whether the app's async functions are rewritten so that `AsyncLocalStorage`'s store and the ids of async_hooks
+     * follow an `await`. `'auto'`, the default: when the app's own code asks for `async_hooks`, `domain` or `node:test`.
+     * `true` rewrites whatever the app imports: a bundle whose context module another bundle of the program asks for.
+     * `false` rewrites nothing.
+     */
+    readonly asyncContext?: boolean | 'auto';
     /**
      * A `fork` of a file the build can read is bundled beside the output, under `orivon-child/`, for the site to list in
      * its manifest (child-modules.ts). `false` leaves every child to the build that uses the plugin, where it bundles them

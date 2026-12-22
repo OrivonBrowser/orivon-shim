@@ -50,6 +50,11 @@ const { request, get } = createHttpModule({
   createSocket: tlsSocket
 })
 
+// A bundle renames a function or class whose name `http` also declares; Node's names stay.
+for (const [exported, name] of [[request, 'request'], [get, 'get'], [createServer, 'createServer'], [Agent, 'Agent']] as const) {
+  Object.defineProperty(exported, 'name', { value: name, configurable: true })
+}
+
 export { request, get }
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.

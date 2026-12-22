@@ -1,4 +1,4 @@
-// ChaCha20, ChaCha20-Poly1305, AES-CCM, AES-OCB and AES key wrap, held to Node's own crypto: each case runs on both and
+// ChaCha20, ChaCha20-Poly1305, AES-CCM, AES-OCB and AES key wrap (every other cipher: crypto-ciphers-all.test.ts), held to Node's own crypto: each case runs on both and
 // must give the same bytes, or the same class, code and message. Data arrives in odd pieces, both directions.
 
 import * as nodeCrypto from 'node:crypto'
@@ -235,6 +235,8 @@ describe('getCiphers', () => {
       const info = nodeCrypto.getCipherInfo(name)!
       const iv = info.ivLength ?? 0
       const options = info.mode === 'ccm' || info.mode === 'ocb' ? { authTagLength: 16 } : undefined
+      // The key wrap of triple DES draws its own vector, so its output differs at each call (crypto-ciphers-all.test.ts opens it).
+      if (/3-?wrap|3DESwrap/.test(name)) continue
       const sealed = (api: Api): unknown => { const stream = cipher(api, name, info.keyLength, iv, options); return Buffer.concat([stream.update(bytes(32, 9)), stream.final()]) }
       expect(`${name} ${outcome(() => sealed(shim))}`).toBe(`${name} ${outcome(() => sealed(nodeCrypto))}`)
       expect(shim.getCipherInfo(name)).toEqual(info)

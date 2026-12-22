@@ -16,7 +16,8 @@ export { validateCommand }
 import { getOrivon } from '../orivon-global.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { createChildWorker } from '../worker/launch.js'
-import type { HostedWorker } from '../worker/hosted-workers.js'
+import { childThreads, type HostedWorker } from '../worker/hosted-workers.js'
+import type { LinkedWorker } from '../worker/linked-worker.js'
 import { serveOrivon } from '../worker/orivon-server.js'
 import { createPageMail, pageWaits, type PageMail } from '../worker/page-wait.js'
 import type { ToWorker } from '../worker/protocol.js'
@@ -26,6 +27,7 @@ import { answerExit, answerVersion, nodeCommand, nodeForkStart, parseNodeArgumen
 import { readStdio } from './stdio.js'
 import { loadProgram, spawnError } from './program.js'
 import { shellStart, startShell, utilityStart } from './shell.js'
+import { scriptRun } from './shebang.js'
 import type { ProgramStarter } from '../shell/run.js'
 import { createRemoteWorker, hasChildHost } from './host-client.js'
 import { runSpawnSync, type SpawnSyncRequest } from './spawn-sync.js'
@@ -133,7 +135,7 @@ export async function launchChild (
   localStart: () => Promise<Omit<ToWorker, 'orivon'>> | Omit<ToWorker, 'orivon'>,
   extraTransfer: readonly Transferable[] = [],
   viaHost = true,
-  createWorker: (name: string) => Worker | HostedWorker = createChildWorker,
+  createWorker: (name: string) => Worker | LinkedWorker | HostedWorker = createChildWorker,
   immediate = false
 ): Promise<void> {
   if (child.stopped) return
@@ -153,7 +155,7 @@ export async function launchChild (
   }
   if (child.stopped) return
 
-  let worker: Worker | HostedWorker
+  let worker: Worker | LinkedWorker | HostedWorker
   let server: ReturnType<typeof serveOrivon>
   const channel = new MessageChannel()
   let mail: PageMail | undefined
@@ -182,17 +184,22 @@ export async function launchChild (
   else child.input.useMessages()
   if (stdinPipe !== undefined) base = { ...base, stdinPipe } as typeof base
 
+  const threads = (base as { type?: string }).type === 'fork' ? childThreads() : undefined
   try {
-    worker.postMessage({ ...base, orivon: channel.port2, ...(mail === undefined ? {} : { orivonMail: mail }) } as ToWorker, [channel.port2, ...extraTransfer])
+    worker.postMessage(
+      { ...base, orivon: channel.port2, ...(mail === undefined ? {} : { orivonMail: mail }), ...(threads === undefined ? {} : { threadMaker: threads.port }) } as ToWorker,
+      [channel.port2, ...(threads === undefined ? [] : [threads.port]), ...extraTransfer]
+    )
   } catch (error) {
     // Neither leaked: nothing else will ever terminate this Worker or dispose this server once
     // `child.fail()` has already reported the start as never having happened.
     worker.terminate()
     void server.dispose()
+    threads?.end()
     child.fail(error as Error)
     return
   }
-  child.attach(worker, server)
+  child.attach(worker, threads === undefined ? server : { dispose: async () => { threads.end(); await server.dispose() } })
 }
 
 /**
@@ -219,6 +226,14 @@ async function start (child: ChildProcess, command: string, args: readonly strin
   // A program the app ships under a utility's name wins; with none, the utility runs.
   if (utility !== undefined && await lacksProgram(command, args)) {
     await startShell(child, utility, cwd, env, startProgram)
+    return
+  }
+  const script = utility === undefined ? await scriptRun(command, args, options.cwd, env) : undefined
+  if (script !== undefined) {
+    if (child.stopped) return
+    if ('missing' in script) child.fail(spawnError('ENOENT', command, args))
+    else if ('shell' in script) await startShell(child, script.shell, options.cwd, env, startProgram)
+    else await startNode(child, command, args, parseNodeArguments(script.node), false, options)
     return
   }
   await launchChild(

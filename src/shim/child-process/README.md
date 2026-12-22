@@ -111,18 +111,24 @@ refused by name as `ENOEXEC` with `reason: 'excluded'`; anything missing is `ENO
 answer, so "is the tool installed" checks take their ordinary branch. A port whose code spawns a
 computed path ships the WebAssembly build at that path, or its bridge rewrites the path.
 
-**`spawnSync`/`execSync`/`execFileSync` work only in a Worker of a cross-origin isolated app**
-([`ADR-0016`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)'s
-amendment), over a request kind of their own on the Worker's synchronous channel
-(`spawn-sync.ts`'s `runSpawnSync`, served where a Worker's `orivon.*` already is, `spawn.ts`'s
-`launch()`) -- the grandchild runs on the SERVING side (the page, or a forked child serving its
-own nested thread) exactly as `spawn`/`execFile`/`exec` would there, and only the Worker that asked
-blocks. Elsewhere -- the page, or a Worker with no `SharedArrayBuffer` -- they still refuse by
-name: that thread cannot wait either way.
+**`spawnSync`/`execSync`/`execFileSync`** run the child somewhere else while the caller waits, through
+`spawn-sync.ts`'s `runSpawnSync` over the same `spawn` as every other child. `execSync`'s line goes to the shell, and
+`options.shell` sends the other two there, as in Node. Where the child runs:
 
-**A shell** ([`../shell/`](../shell/)) runs `exec`'s line, a `spawn` or `execFile` with `shell`, `sh -c`, and a utility
-spawned by name where the app ships no program of that name (`shell.ts` decides which). `execSync` takes a plain command
-only (`command-line.ts`).
+- **On a page** (`sync-page.ts`), in the synchronous file helper ([`../fs/`](../fs/), "Large files on the page"). The
+  helper runs on the browser's version of the shim, so it loads the module that runs a child (`sync-run.ts`) from
+  `orivon-shim-sync-run.js` beside its own file; the plugin writes that file into a bundle's output folder when the
+  program names one of the three, and holds its entry until the helper is up (`../bundler/sync-agent.ts`). The site's
+  manifest lists both files in `assets`. The page
+  spins until the answer is in the helper's reply file, a `timeout` is kept by its clock too, and what Node writes to the
+  parent's streams arrives with the result. A call before the helper is up refuses by name.
+- **In a Worker of a cross-origin isolated app**, over its synchronous channel
+  ([`ADR-0016`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)'s
+  amendment), served by the side that started the Worker.
+- **Anywhere else** they refuse by name: that thread cannot wait.
+
+**A shell** ([`../shell/`](../shell/)) runs `exec`'s and `execSync`'s line, a `spawn` or `execFile` with `shell`, `sh -c`, and
+a utility spawned by name where the app ships no program of that name (`shell.ts` decides which).
 
 **Refused by name:** `'ipc'` in `spawn` of anything but `node`, a stdio entry past stderr, and a `fork` `execPath` that does not name Node. Of these, what Node would run is no throw at the call:
 `spawn`, `execFile` and `exec` return a child that fails with the refusal, as Node's does when its program or shell cannot
@@ -191,3 +197,9 @@ dies with its process.
 reaches `internalMessage` listeners on either end of the channel (`ChildProcess` in the page, `process` in the Worker), never `message`
 ones, as in Node. [`../cluster/`](../cluster/) talks to its workers this way. A child that ends emits `disconnect` before `exit` when its
 channel was open, as Node does.
+
+## A script by its path
+
+`shebang.ts` reads the first line of a script started by its path, or found by name on a `PATH` folder of the app, and
+starts `node`, the shell or a utility with it, as the kernel would. No file mode is kept, so no executable bit is asked
+for. A script the site serves is found by its path only.

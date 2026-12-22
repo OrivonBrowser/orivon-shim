@@ -8,7 +8,7 @@
 import { retryLimited, retryLimitedListen } from '../limit-retry.js'
 import { getOrivon } from '../orivon-global.js'
 import { Socket, createConnectFactory } from './socket.js'
-import { Server, createServerFactory } from './server.js'
+import { Server, createServerFactory, kListenKind } from './server.js'
 import { isIP, isIPv4, isIPv6 } from './isip.js'
 import { BlockList } from './block-list.js'
 import { SocketAddress } from './socket-address.js'
@@ -20,8 +20,10 @@ import {
 import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 import { otherNetMember } from './module-refusals.js'
+import { _createServerHandle } from './server-handle.js'
 
 export { Socket } from './socket.js'
+export { _createServerHandle } from './server-handle.js'
 export { Server } from './server.js'
 export { isIP, isIPv4, isIPv6 } from './isip.js'
 export { BlockList } from './block-list.js'
@@ -36,7 +38,8 @@ export {
 export { Socket as Stream } from './socket.js'
 
 const connect = createConnectFactory(async (opts) => await retryLimited(async () => await getOrivon().net.connect(opts)))
-const createServer = createServerFactory(async (opts) => await retryLimitedListen(async () => await getOrivon().net.listen(opts)))
+const listen = Object.assign(async (opts: { port: number, scope: 'local' | 'network' }) => await retryLimitedListen(async () => await getOrivon().net.listen(opts)), { [kListenKind]: 'tcp' })
+const createServer = createServerFactory(listen)
 
 export { connect, createServer }
 export const createConnection = connect
@@ -50,7 +53,7 @@ export * from './generated/net.js'
 export default refusingProxy(
   {
     connect, createConnection: connect, Socket, Stream: Socket, createServer, Server, isIP, isIPv4, isIPv6,
-    BlockList, SocketAddress, _normalizeArgs: normalizeArgs,
+    BlockList, SocketAddress, _normalizeArgs: normalizeArgs, _createServerHandle,
     getDefaultAutoSelectFamily, setDefaultAutoSelectFamily,
     getDefaultAutoSelectFamilyAttemptTimeout, setDefaultAutoSelectFamilyAttemptTimeout
   },
