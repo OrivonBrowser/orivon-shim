@@ -26,9 +26,9 @@ export function giveFrameGlobals (frame: RealmGlobal): void {
   const tab = tabOf(frame)?.tab
   if (tab === undefined) return
   installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, frame as unknown as GlobalsTarget)
-  installNodeBuffer(bufferPackage.Buffer as unknown as Parameters<typeof installNodeBuffer>[0])
+  const FrameBuffer = installNodeBuffer(bufferPackage.Buffer as unknown as Parameters<typeof installNodeBuffer>[0])
   const target = frame
-  Object.defineProperty(target, 'Buffer', { value: bufferPackage.Buffer, writable: true, configurable: true, enumerable: false })
+  Object.defineProperty(target, 'Buffer', { value: FrameBuffer, writable: true, configurable: true, enumerable: false })
   // A literal of this module, which the frame evaluates: the frame's own object, holding the tab's strings.
   const own = frame.process as unknown as { env: ShimProcess['env'] }
   own.env = { ...tab.process?.env }

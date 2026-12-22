@@ -20,8 +20,10 @@ describe('the shim\'s `buffer` module and the page\'s Buffer global', () => {
     vi.stubGlobal('Buffer', GlobalBuffer)
     const buffer = await freshBufferModule()
 
-    expect(buffer.Buffer).toBe(GlobalBuffer)
-    expect(buffer.default.Buffer).toBe(GlobalBuffer)
+    // The class with Node's call form takes the page global's place, over the same prototype.
+    expect(buffer.Buffer).toBe(globalThis.Buffer)
+    expect(buffer.default.Buffer).toBe(globalThis.Buffer)
+    expect(buffer.Buffer.prototype).toBe(GlobalBuffer.prototype)
     expect(buffer.SlowBuffer(2)).toBeInstanceOf(GlobalBuffer)
     expect(() => buffer.SlowBuffer('not a size')).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }) as Error)
   })
@@ -30,7 +32,7 @@ describe('the shim\'s `buffer` module and the page\'s Buffer global', () => {
     const buffer = await freshBufferModule()
 
     expect(globalThis.Buffer).not.toBe(PageBuffer)
-    expect(buffer.Buffer).toBe(PageBuffer)
+    expect(buffer.Buffer.prototype).toBe(PageBuffer.prototype)
   })
 
   it('puts Node\'s members on the page\'s own class, so a buffer made before the shim loaded has them too', async () => {
@@ -47,13 +49,14 @@ describe('the shim\'s `buffer` module and the page\'s Buffer global', () => {
     vi.stubGlobal('Buffer', PageClass)
     const buffer = await freshBufferModule()
 
-    expect(buffer.Buffer).toBe(PageClass)
+    expect(buffer.Buffer).toBe(globalThis.Buffer)
+    expect(buffer.Buffer.prototype).toBe(PageClass.prototype)
     expect(before.toString('base64url')).toBe('AQID')
     const made = PageClass.from('page')
     expect(made).toBeInstanceOf(PageClass)
     expect(Object.getPrototypeOf(made)).toBe(PageClass.prototype)
-    expect(made.constructor).toBe(PageClass)
-    expect(PageClass.alloc(3).filter(() => true).constructor).toBe(PageClass)
+    expect(made.constructor).toBe(buffer.Buffer)
+    expect(PageClass.alloc(3).filter(() => true).constructor).toBe(buffer.Buffer)
     expect(PageClass.poolSize).toBe(8192)
   })
 })
