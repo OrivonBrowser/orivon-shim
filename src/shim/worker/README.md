@@ -98,6 +98,13 @@ The Worker's own console still gets every call.
 cannot copy, so the server reads it one socket at a time (`HANDLE_STREAMS`). A new contract stream
 of handles must be added there, or its transfer fails.
 
+**A Worker's writable stream is the page's own, one step away** (`relayed-writable.ts`). The stream is transferred, so a
+write in the Worker answers once its chunk is posted. `close()` and `abort()` there wait until the page has made them, and a
+handle's `close` call carries how many chunks were posted before it, which the page writes first (for at most
+`WRITTEN_WAIT_MS`, as a peer may take none). Without it the call overtakes the chunks, being on another port, and an HTTP
+response that closes its connection loses its last bytes. Both ends of the relay are always of one build: a forked child's
+are in the host that starts it, not in the app's bundle.
+
 **A handle's plain fields are copied once**, when it crosses: a live counter such as
 `UdpSocket.droppedInbound` reads its value at that moment.
 
