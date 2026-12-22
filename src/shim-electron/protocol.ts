@@ -5,6 +5,9 @@
 // module keeps. The site's own origin is never intercepted: the app's own files are served by the site. A navigation
 // to a scheme, a stylesheet's `url()` and a worker's script are the browser's, which has no such scheme.
 
+import { askAfter, askBefore, failed } from './scheme-hooks.js'
+import type { HookTrip } from './web-request.js'
+import type { ResourceType } from './web-request-filter.js'
 import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { markFetched, markServed } from './answer-source.js'
 import { CALLBACK_KINDS, fromCallback, type CallbackDeps, type OldHandler } from './protocol-callbacks.js'
@@ -27,8 +30,12 @@ export interface ElectronProtocol {
 export interface SchemeTable {
   /** Whether a request for `url` goes to a handler of the app's. */
   readonly handles: (url: URL) => boolean
-  /** The handler's answer for `request`, its redirects followed. Rejects as a request that failed. */
-  readonly serve: (request: Request) => Promise<Response>
+  /**
+   * The handler's answer for `request`, its redirects followed. Rejects as a request that failed. `type` is what kind
+   * of request a page makes, for a table that shows it to the session's hooks (`scheme-hooks.ts`); `trip` is those
+   * hooks, which every address of the request is then shown to.
+   */
+  readonly serve: (request: Request, type?: ResourceType, trip?: HookTrip) => Promise<Response>
   /** Calls `listener` once a first handler is kept, at once where one already is. */
   readonly onFirst: (listener: () => void) => void
 }
@@ -81,31 +88,50 @@ export function createProtocol (deps: ProtocolDeps = unconfigured): ElectronProt
       if (!handlers.has(scheme)) return false
       return !(scheme === 'http' || scheme === 'https') || url.origin !== deps.origin()
     },
-    serve: async (first) => {
+    serve: async (first, _type, trip) => {
       let request = first
       for (let hops = 0; ; hops++) {
         const url = new URL(request.url)
-        const entry = handlers.get(url.protocol.slice(0, -1))
-        if (entry === undefined) throw new TypeError('net::ERR_UNKNOWN_URL_SCHEME')
-        const answer = await entry.handler(request)
-        if (!(answer instanceof Response) || answer.type === 'error') throw new TypeError('net::ERR_FAILED')
-        const location = REDIRECTS.includes(answer.status) ? answer.headers.get('location') : null
-        if (location === null || first.redirect === 'manual') {
-          markFetched(answer, deps.origin())
-          markServed(answer, url.href)
-          if (answer.url !== '') return answer
-          Object.defineProperty(answer, 'url', { configurable: true, value: url.href })
-          return answer
+        let outgoing = { url, method: request.method, body: undefined as Uint8Array | undefined }
+        if (trip !== undefined) {
+          const before = await askBefore(trip, request)
+          if ('to' in before) {
+            // A redirect that never left, which keeps the method and the body.
+            if (hops >= MAX_REDIRECTS) throw failed(trip, outgoing, new TypeError('net::ERR_TOO_MANY_REDIRECTS'))
+            request = new Request(before.to.href, request)
+            if (!table.handles(before.to)) return await deps.http(before.to.href, { method: request.method, headers: request.headers })
+            continue
+          }
+          request = before.sent
+          outgoing = before.outgoing
         }
-        if (first.redirect === 'error' || hops >= MAX_REDIRECTS) throw new TypeError('net::ERR_TOO_MANY_REDIRECTS')
-        const to = new URL(location, url).href
-        const keepMethod = answer.status === 307 || answer.status === 308
+        const entry = handlers.get(url.protocol.slice(0, -1))
+        if (entry === undefined) throw failed(trip, outgoing, new TypeError('net::ERR_UNKNOWN_URL_SCHEME'))
+        let answer: unknown
+        try { answer = await entry.handler(request) } catch (error) { throw failed(trip, outgoing, error) }
+        if (!(answer instanceof Response) || answer.type === 'error') throw failed(trip, outgoing, new TypeError('net::ERR_FAILED'))
+        const follows = (given: Response): string | null => {
+          const location = REDIRECTS.includes(given.status) && first.redirect !== 'manual' ? given.headers.get('location') : null
+          return location === null ? null : new URL(location, url).href
+        }
+        let given: Response = answer
+        if (trip !== undefined) given = await askAfter(trip, outgoing, answer, follows)
+        const to = follows(given)
+        if (to === null) {
+          markFetched(given, deps.origin())
+          markServed(given, url.href)
+          if (given.url !== '') return given
+          Object.defineProperty(given, 'url', { configurable: true, value: url.href })
+          return given
+        }
+        if (first.redirect === 'error' || hops >= MAX_REDIRECTS) throw failed(trip, outgoing, new TypeError('net::ERR_TOO_MANY_REDIRECTS'))
+        const keepMethod = given.status === 307 || given.status === 308
         const headers = new Headers(request.headers)
         const next = new URL(to)
         // What was written for the address it leaves is not sent on to another.
         if (next.protocol !== url.protocol || next.host !== url.host) headers.delete('authorization')
         request = new Request(to, { method: keepMethod ? request.method : 'GET', headers, signal: request.signal })
-        if (!table.handles(new URL(to))) return await deps.http(to, { method: request.method, headers: request.headers })
+        if (!table.handles(next)) return await deps.http(to, { method: request.method, headers: request.headers })
       }
     },
     onFirst: (listener) => {

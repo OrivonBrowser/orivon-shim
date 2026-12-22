@@ -321,8 +321,9 @@ request the shim's client sends passes them: `net.fetch`, `session.fetch`, `net.
 web security, and, once a first listener is set, the other-origin requests of every page that a filter takes
 (`page-requests.ts`): `fetch` and `XMLHttpRequest` under the browser's CORS rule, judged after `onHeadersReceived`, and
 the elements that load an address. Of an element the browser's parser made, and of a frame of another site, only
-`onBeforeRequest` hears: the browser has asked for it, or loads it itself. A request to the site's own origin, a navigation, a stylesheet's `url()` and a
-WebSocket pass no hook. The client speaks HTTP/1.1, so `requestHeaders` names are written as HTTP/1.1 writes them,
+`onBeforeRequest` hears: the browser has asked for it, or loads it itself. A request of a page for a scheme the app serves passes them too, around its handler
+(`scheme-hooks.ts`), where `onCompleted` is called as the answer is handed over. A request to the site's own origin that no
+handler answers, a navigation of the web, a stylesheet's `url()` and a WebSocket pass no hook. The client speaks HTTP/1.1, so `requestHeaders` names are written as HTTP/1.1 writes them,
 `responseHeaders` names in lower case as Chromium shows an HTTP/2 answer, and what a hook gives back is read without
 regard to case.
 

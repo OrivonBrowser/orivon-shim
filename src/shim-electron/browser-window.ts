@@ -41,7 +41,9 @@ import { WindowStack, type PaintedWindow } from './window-stack.js'
 import { addStyle } from './insert-css.js'
 import { siteUrl } from './page-hold.js'
 import { createReplaceableSeat } from './page-seat.js'
+import { heardBy } from './scheme-hooks.js'
 import type { ServedPages } from './served-page.js'
+import { webRequestHooks } from './web-request.js'
 import type { BrowserWindowLike, CreateWindowModel, FrameJoin, FrameSeat, PageHost, RealmGlobal, WindowModel } from './seams.js'
 import type { SchemeTable } from './protocol.js'
 import { createFramedSeat, listedPage, otherSite, written, type FramedSeatOptions } from './tab-page.js'
@@ -188,7 +190,11 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     size,
     pages,
     window: () => window,
-    schemes: beside.schemes,
+    // The served page's own requests are heard by the hooks of the window's session, which it may choose after this.
+    schemes: () => {
+      const table = beside.schemes?.()
+      return table === undefined ? undefined : heardBy(table, () => webRequestHooks((window.webContents as { session?: { webRequest?: unknown } }).session?.webRequest), window.webContents)
+    },
     served: beside.served,
     runtime: runtimeAddress,
     network: (page, origin) => { beside.openToOtherOrigins?.(page, window.webContents, { origin, cors: window[STATE].webSecurity, apart: true }) },
