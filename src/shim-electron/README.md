@@ -266,17 +266,19 @@ a link sent while there is none waits, held for the page, until the app adds one
 ([`ADR-0072`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0072-a-link-scheme-an-app-declares-opens-in-the-app-the-person-chooses.md)).
 
 **Menus are drawn in the page (`menu.ts`, `menu-host.ts`); a `Tray` shows no icon (`tray.ts`).** `menu.ts` holds what a
-menu is and what a click on an item does, with no DOM; `menu-roles.ts` the labels, accelerators and actions of the
-roles, as recorded from Electron; `menu-host.ts` what shows one: the bar, `popup`, the accelerators (`menu-keys.ts`,
-`accelerators.ts`) and the menu members of a window and of `app`. `menu-draw.ts` draws in the page layer and never
-takes the focus, so an edit role acts on what the person had selected. The roles call public members of `webContents`,
-the window and `app`, so each does what that member does.
+menu is and what a click on an item does, with no DOM, `menu-template.ts` the order a template is built in, and
+`menu-roles.ts` the labels, accelerators and actions of the roles, as recorded from Electron; `menu-host.ts` what shows
+one: the bar (`menu-bar.ts`), `popup`, the accelerators (`menu-keys.ts`, `accelerators.ts`, and `menu-editing.ts` for
+the keys a field keeps) and the menu members of a window and of `app`. `menu-draw.ts` draws in the page layer. A press
+with the pointer leaves the focus where it is, so an edit role acts on what the person had selected; a menu walked with
+the keys takes the focus to the item chosen, which a screen reader then says, and gives it back before anything runs. The
+roles call public members of `webContents`, the window and `app`, so each does what that member does.
 
 The bar is drawn only for a menu the app set: Electron draws its default menu for an app that sets none, which here
-would change the page of an app that never asked for a menu. It takes room as Electron's does (`page-room.ts`). A
-tab's viewport cannot be made smaller, so while the document does not scroll its root is the box under the bar, which
-also holds the fixed and absolute elements, and once it scrolls it is pushed down instead; `vh` lengths are written to
-subtract the bar. A page framed by the shim could be given a smaller frame, which would be exact.
+would cover the page of an app that never asked for a menu. It is an overlay at the top of the tab and takes no room: a
+tab's viewport cannot be made smaller, and rewriting the page to leave a strip free changes what every coordinate and
+length in it means. So it shows for a moment as the menu is first set, and after that only when asked for. A key is read
+after every listener of the page's, and an event a script made is not read at all.
 
 What a member of `electron` does where no file builds it (nothing, a rejection, a throw) is one table,
 `support-rows.ts`: `inert.ts` gives each such member to its module, class or instance, makes the export whose own row

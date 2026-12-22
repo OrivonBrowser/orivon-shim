@@ -5026,6 +5026,86 @@
         },
         {
           "level": "different",
+          "members": ["setMenu"],
+          "note": "The menu bar of the first window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A hidden window keeps what it is told and draws nothing.",
+          "report": "a menu bar over the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["removeMenu"],
+          "note": "The menu bar of the first window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A hidden window keeps what it is told and draws nothing.",
+          "report": "a menu bar over the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setMenuBarVisibility"],
+          "note": "The menu bar of the first window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A hidden window keeps what it is told and draws nothing.",
+          "report": "a menu bar over the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isMenuBarVisible"],
+          "note": "The menu bar of the first window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A hidden window keeps what it is told and draws nothing.",
+          "report": "a menu bar over the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setAutoHideMenuBar"],
+          "note": "The menu bar of the first window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A hidden window keeps what it is told and draws nothing.",
+          "report": "a menu bar over the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isMenuBarAutoHide"],
+          "note": "The menu bar of the first window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A hidden window keeps what it is told and draws nothing.",
+          "report": "a menu bar over the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["menuBarVisible"],
+          "note": "The menu bar of the first window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A hidden window keeps what it is told and draws nothing.",
+          "report": "a menu bar over the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["autoHideMenuBar"],
+          "note": "The menu bar of the first window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A hidden window keeps what it is told and draws nothing.",
+          "report": "a menu bar over the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
           "members": ["hide"],
           "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
           "report": "does nothing: the browser owns the window",
@@ -5296,36 +5376,6 @@
         },
         {
           "level": "different",
-          "members": ["setFullScreen"],
-          "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
-          "report": "does nothing: the browser owns the window",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["setSimpleFullScreen"],
-          "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
-          "report": "does nothing: the browser owns the window",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["setKiosk"],
-          "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
-          "report": "does nothing: the browser owns the window",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["setSkipTaskbar"],
           "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
           "report": "does nothing: the browser owns the window",
@@ -5357,46 +5407,6 @@
         {
           "level": "different",
           "members": ["setProgressBar"],
-          "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
-          "report": "does nothing: the browser owns the window",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["setMenu"],
-          "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
-          "report": "does nothing: the browser owns the window",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["removeMenu"],
-          "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
-          "report": "does nothing: the browser owns the window",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["setMenuBarVisibility"],
-          "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
-          "report": "does nothing: the browser owns the window",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["setAutoHideMenuBar"],
           "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
           "report": "does nothing: the browser owns the window",
           "absent": false,
@@ -5629,51 +5639,7 @@
         },
         {
           "level": "different",
-          "members": ["isKiosk"],
-          "note": "Answer `false`, as a plain tab would. A page cannot tell a minimized window from a hidden tab: `isVisible()` says that.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["isSimpleFullScreen"],
-          "note": "Answer `false`, as a plain tab would. A page cannot tell a minimized window from a hidden tab: `isVisible()` says that.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["isModal"],
-          "note": "Answer `false`, as a plain tab would. A page cannot tell a minimized window from a hidden tab: `isVisible()` says that.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["isMenuBarVisible"],
-          "note": "Answer `false`, as a plain tab would. A page cannot tell a minimized window from a hidden tab: `isVisible()` says that.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["isMenuBarAutoHide"],
           "note": "Answer `false`, as a plain tab would. A page cannot tell a minimized window from a hidden tab: `isVisible()` says that.",
           "report": "always false",
           "absent": false,
@@ -5861,17 +5827,61 @@
         {
           "level": "different",
           "members": ["getNormalBounds"],
-          "note": "Answers an empty rectangle: a page does not know the window's size when it is not maximized.",
-          "report": "always an empty rectangle",
+          "note": "Answers the current bounds, or, while the window is maximized or full screen, the ones last read before it was.",
+          "report": "the bounds last read before filling the screen",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
-          "returns": {
-            "x": 0,
-            "y": 0,
-            "width": 0,
-            "height": 0
-          },
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setFullScreen"],
+          "note": "The tab's window shows its page full screen, or leaves it: at once just after a click or a key, and else at the next one, because the browser allows it only then. `isKiosk` and `isSimpleFullScreen` answer what was set. The person can leave full screen at any time, and a kiosk does not hold them. A hidden window does nothing.",
+          "report": "full screen of the page, after a click or a key",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setSimpleFullScreen"],
+          "note": "The tab's window shows its page full screen, or leaves it: at once just after a click or a key, and else at the next one, because the browser allows it only then. `isKiosk` and `isSimpleFullScreen` answer what was set. The person can leave full screen at any time, and a kiosk does not hold them. A hidden window does nothing.",
+          "report": "full screen of the page, after a click or a key",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setKiosk"],
+          "note": "The tab's window shows its page full screen, or leaves it: at once just after a click or a key, and else at the next one, because the browser allows it only then. `isKiosk` and `isSimpleFullScreen` answer what was set. The person can leave full screen at any time, and a kiosk does not hold them. A hidden window does nothing.",
+          "report": "full screen of the page, after a click or a key",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isSimpleFullScreen"],
+          "note": "The tab's window shows its page full screen, or leaves it: at once just after a click or a key, and else at the next one, because the browser allows it only then. `isKiosk` and `isSimpleFullScreen` answer what was set. The person can leave full screen at any time, and a kiosk does not hold them. A hidden window does nothing.",
+          "report": "full screen of the page, after a click or a key",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isKiosk"],
+          "note": "The tab's window shows its page full screen, or leaves it: at once just after a click or a key, and else at the next one, because the browser allows it only then. `isKiosk` and `isSimpleFullScreen` answer what was set. The person can leave full screen at any time, and a kiosk does not hold them. A hidden window does nothing.",
+          "report": "full screen of the page, after a click or a key",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
           "side": "main"
         },
         {
@@ -8654,42 +8664,42 @@
     {
       "runtime": "electron",
       "name": "electron.Menu",
-      "about": "A tab has no menu bar",
+      "about": "Menus drawn in the page",
       "rows": [
         {
           "level": "different",
-          "members": ["buildFromTemplate"],
-          "note": "A menu is built and never shown. It keeps its structure, so an app reads `items` and their submenus back and sets `enabled` and `checked` on them. `getApplicationMenu` answers the menu that was set, and `null` before.",
-          "report": "built and never shown",
-          "absent": false,
-          "behaviour": "different",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["setApplicationMenu"],
-          "note": "A menu is built and never shown. It keeps its structure, so an app reads `items` and their submenus back and sets `enabled` and `checked` on them. `getApplicationMenu` answers the menu that was set, and `null` before.",
-          "report": "built and never shown",
+          "note": "The application menu an app sets has a bar over the top of the page, which moves nothing in it: the page keeps its size and coordinates. The bar shows for three seconds as the menu is first set, comes back with Alt alone, F10 or the pointer resting at the top edge, and leaves with Escape, a click elsewhere, a chosen item or the pointer leaving it. `autoHideMenuBar` leaves it to Alt and F10; full screen to those and the edge. An app that sets no menu has no bar: Electron's default menu is answered and never drawn, and none of its keys are taken. A menu walked with the keys takes the focus, and gives it back. Accelerators of the application menu run for a key the page did not take, and leave a text field its editing keys, as in Electron. A key the browser keeps for itself (Ctrl+W, Ctrl+T, Ctrl+N, Ctrl+Tab among them) never reaches the page, and a role's own edit, zoom or developer tools key is left to the browser. A key event a script makes presses nothing.",
+          "report": "a menu bar over the page",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
           "side": "main"
         },
         {
-          "level": "different",
-          "members": ["getApplicationMenu"],
-          "note": "A menu is built and never shown. It keeps its structure, so an app reads `items` and their submenus back and sets `enabled` and `checked` on them. `getApplicationMenu` answers the menu that was set, and `null` before.",
-          "report": "built and never shown",
+          "level": "full",
+          "members": ["buildFromTemplate"],
+          "note": "Submenus, ids, checkboxes, radio groups, roles, `before`, `after`, the group positions and the separators are as in Electron.",
+          "report": "",
           "absent": false,
-          "behaviour": "different",
+          "behaviour": "works",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getApplicationMenu"],
+          "note": "Submenus, ids, checkboxes, radio groups, roles, `before`, `after`, the group positions and the separators are as in Electron.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
           "kind": "static",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["sendActionToFirstResponder"],
-          "note": "Does nothing.",
+          "note": "Does nothing, as on Linux.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
@@ -8737,89 +8747,83 @@
           "side": "main"
         },
         {
+          "level": "full",
+          "members": ["closePopup"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
           "level": "different",
           "members": ["popup"],
-          "note": "Do nothing: no menu is shown.",
-          "report": "does nothing: no menu is shown",
+          "note": "The menu is drawn in the page, at `x` and `y` of the page or where the pointer last was, at its natural size whatever the zoom, with submenus, the keyboard, and its `callback`. It cannot reach past the page's edges, and `frame`, `window` of a hidden window and `sourceType` are not read. A `role` has Electron's label and accelerator on Linux, and its action: the edit roles, reload, zoom, full screen, minimize, close and quit call the member of that name of the focused window, its `webContents` or `app`, so each does what that member does here.",
+          "report": "drawn in the page",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
-          "members": ["closePopup"],
-          "note": "Do nothing: no menu is shown.",
-          "report": "does nothing: no menu is shown",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "partial",
           "members": ["on"],
-          "note": "A listener is kept and never called: `menu-will-show` and `menu-will-close` never fire.",
-          "report": "kept and never called",
+          "note": "`menu-will-show` and `menu-will-close` fire for the menus drawn here: by `popup` and from the bar.",
+          "report": "fire for the menus drawn in the page",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
-          "events": [],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["once"],
-          "note": "A listener is kept and never called: `menu-will-show` and `menu-will-close` never fire.",
-          "report": "kept and never called",
+          "note": "`menu-will-show` and `menu-will-close` fire for the menus drawn here: by `popup` and from the bar.",
+          "report": "fire for the menus drawn in the page",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
-          "events": [],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["addListener"],
-          "note": "A listener is kept and never called: `menu-will-show` and `menu-will-close` never fire.",
-          "report": "kept and never called",
+          "note": "`menu-will-show` and `menu-will-close` fire for the menus drawn here: by `popup` and from the bar.",
+          "report": "fire for the menus drawn in the page",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
-          "events": [],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["removeListener"],
-          "note": "A listener is kept and never called: `menu-will-show` and `menu-will-close` never fire.",
-          "report": "kept and never called",
+          "note": "`menu-will-show` and `menu-will-close` fire for the menus drawn here: by `popup` and from the bar.",
+          "report": "fire for the menus drawn in the page",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
-          "events": [],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["off"],
-          "note": "A listener is kept and never called: `menu-will-show` and `menu-will-close` never fire.",
-          "report": "kept and never called",
+          "note": "`menu-will-show` and `menu-will-close` fire for the menus drawn here: by `popup` and from the bar.",
+          "report": "fire for the menus drawn in the page",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
-          "events": [],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["removeAllListeners"],
-          "note": "A listener is kept and never called: `menu-will-show` and `menu-will-close` never fire.",
-          "report": "kept and never called",
+          "note": "`menu-will-show` and `menu-will-close` fire for the menus drawn here: by `popup` and from the bar.",
+          "report": "fire for the menus drawn in the page",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
-          "events": [],
           "side": "main"
         }
       ]
