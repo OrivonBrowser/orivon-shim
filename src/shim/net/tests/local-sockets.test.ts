@@ -73,6 +73,50 @@ async function connectFails (side: Side, path: string): Promise<Coded> {
 }
 
 describe('a local server and its clients', () => {
+  it('connects a client made in the turn of the listen, as Node does', async () => {
+    nodeFs.mkdirSync(real().at('d'))
+    await fs.promises.mkdir('d')
+    const told = async (side: Side, path: string): Promise<string[]> => {
+      const seen: string[] = []
+      const server = side.net.createServer((socket) => socket.end('hi'))
+      server.listen(side.at(path), () => seen.push('listening'))
+      const client = side.net.connect(side.at(path), () => seen.push('connect'))
+      await new Promise<void>((resolve) => {
+        client.on('error', (error: Coded) => { seen.push(error.code as string); resolve() })
+        client.on('data', (data) => seen.push(String(data)))
+        client.on('close', () => resolve())
+      })
+      await closed(server)
+      return seen
+    }
+    for (const path of ['d/turn.sock', 'turn.sock']) {
+      const node = await told(real(), path)
+      expect(node).toEqual(['listening', 'connect', 'hi'])
+      expect(await told(shimmed(), path)).toEqual(node)
+    }
+    const pipe = '\\\\.\\pipe\\turn'
+    expect(await told({ net: shimmed().net, at: (name) => name }, pipe)).toEqual(['listening', 'connect', 'hi'])
+  })
+
+  it('finds nothing at a server closed in the turn before the connect, listening or not yet, as Node does', async () => {
+    const tried = async (side: Side, bound: boolean): Promise<string> => {
+      const server = side.net.createServer()
+      if (bound) await new Promise<void>((resolve) => server.listen(side.at('late.sock'), resolve))
+      else server.listen(side.at('late.sock'))
+      server.close()
+      const client = side.net.connect(side.at('late.sock'))
+      return await new Promise<string>((resolve) => {
+        client.on('error', (error: Coded) => resolve(error.code as string))
+        client.on('connect', () => resolve('connect'))
+      })
+    }
+    for (const bound of [true, false]) {
+      const node = await tried(real(), bound)
+      expect(node).toBe('ENOENT')
+      expect(await tried(shimmed(), bound)).toBe(node)
+    }
+  })
+
   it('answers address() with the path, leaves a socket entry at it and removes it on close, as Node does', async () => {
     // In a folder: orivon.fs does not list the app's root itself.
     nodeFs.mkdirSync(real().at('d'))
