@@ -34,8 +34,8 @@ so declarations, `_`, `_error`, `console`, `.clear` and `context` behave as in N
 - `global` inside a context is the context object, not the `globalThis` of the code, so `global === globalThis` is false.
 - With `useGlobal`, a second `let`, `const` or `class` of a name is not refused, and the first value stays.
 - In strict mode a `var` declaration prints the value it was given.
-- An error thrown by a timer, and an unhandled rejection, reach the page and are not printed by the REPL. A throw from a
-  tick, an immediate or an event handler is printed.
+- An unhandled rejection reaches the page and is not printed by the REPL. A throw from a timer, a tick, an immediate or an
+  event handler is printed.
 
 The inspector is absent, so a REPL has no preview of an input and a completion has no global lexical names, which is what
 Node does without one. The engine does not say where a syntax error is, so the line and caret Node prints above its message

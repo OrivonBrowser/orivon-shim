@@ -346,3 +346,11 @@ listen in place of `orivon.net.listen`; the `cluster` module registers one while
 ([`../cluster/`](../cluster/)), so `net/` imports nothing of it and a page that never forks a worker never calls one. The function returns a
 `TcpServer` whose connections are the ones the primary relays, which the server accepts as it accepts its own: a listen of a worker is the
 primary's listen, with the port shared between the workers, and the answer to `address()` is the primary's.
+
+## Which context a callback runs in
+
+`frames.ts`. A handle keeps the context it was made in and tells its events there, as Node's resources do: a socket
+the one `connect` was called in, a server the one of `listen` (kept listeners included), an accepted TCP socket none,
+an accepted TLS socket the server's, a datagram socket the one it was created in, an HTTP request the one it was made
+in whatever pooled socket carries it, and a `write` or `end` callback the one of that call. Node tells the callback of
+a write queued behind another in the first's context; here every write is queued, so each gets its own.
