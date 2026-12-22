@@ -33,7 +33,7 @@ import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestor
 import { entryStatSync } from './entry-kinds.js'
 import { nameIn } from './entry-name.js'
 import { kindOf, rememberStat } from './kind-cache.js'
-import { pickedExistsSync, pickedPresenceSync } from './picked.js'
+import { isPicked, syncTarget, type SyncTarget } from './sync-target.js'
 import { openHandleSync } from './handle.js'
 import { announce, announceWrite, watchersExist } from './notices.js'
 import { markRoot } from './root-index.js'
@@ -55,6 +55,10 @@ import { dirname, join } from 'path/posix'
 export function findStatSync (path: PathLike, syscall: string, api: string, follows: boolean): Found {
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) return { stat: ancestorStat(), identity: ancestor.path }
+  if (isPicked(path)) {
+    const target = syncTarget(path, syscall, api)
+    return { stat: guardedSync(() => target.fs.stat(target.at), { syscall, path }), identity: target.at }
+  }
   let confined = confineSync(path, syscall, api, follows)
   if (isRootPath(confined)) return { stat: rootStat(), identity: confined }
   if (!follows) {
@@ -118,6 +122,11 @@ export function doWriteFileSync (path: PathLike, data: unknown, options: WriteFi
   const flag = typeof options === 'object' && options !== null ? options.flag : undefined
   const mode = typeof options === 'object' && options !== null ? options.mode : undefined
   if (flag !== undefined && flag !== 'w') { writeThroughHandleSync(path, bytes, flag, mode); return }
+  if (isPicked(path)) {
+    const target = syncTarget(path, 'open', 'fs.writeFileSync')
+    guardedSync(() => { target.fs.writeFile(target.at, bytes) }, { syscall: 'open', path })
+    return
+  }
   const confined = confineSync(path, 'open', 'fs.writeFileSync')
   if (isRootPath(confined)) rootIsDirectoryError('open')
   const kept = creationMode(mode, false)
@@ -169,6 +178,11 @@ function firstFolderMadeSync (text: string, exists: (spelling: string) => boolea
 function folderOrFileExistsSync (spelling: string): boolean {
   if (ancestorOf(spelling) !== undefined) return true
   try {
+    if (isPicked(spelling)) {
+      const target = syncTarget(spelling, 'mkdir', 'fs.mkdirSync')
+      guardedSync(() => { target.fs.stat(target.at) }, { syscall: 'mkdir', path: spelling })
+      return true
+    }
     const confined = confineSync(spelling, 'mkdir', 'fs.mkdirSync')
     if (isRootPath(confined)) return true
     guardedSync(() => { syncFs('fs.mkdirSync').stat(confined) }, { syscall: 'mkdir', path: spelling })
@@ -182,6 +196,13 @@ function folderOrFileExistsSync (spelling: string): boolean {
 export function doMkdirSync (path: PathLike, opts: MkdirOptions | undefined, call: FsCall = { syscall: 'mkdir', path }): string | undefined {
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) { assertAncestorMkdirAllowed(ancestor, opts); return undefined }
+  if (isPicked(path)) {
+    const target = syncTarget(path, 'mkdir', 'fs.mkdirSync')
+    const recursive = opts?.recursive === true
+    const first = recursive ? firstFolderMadeSync(pathText(path), folderOrFileExistsSync) : undefined
+    guardedSync(() => { target.fs.mkdir(target.at, recursive ? { recursive: true } : undefined) }, call)
+    return first
+  }
   const recursive = opts?.recursive === true
   const confined = confineSync(path, 'mkdir', 'fs.mkdirSync')
   if (isRootPath(confined)) { assertRootMkdirAllowed(opts); return undefined }
@@ -215,6 +236,7 @@ export function doReaddirSync (path: PathLike, options: ReaddirOptions | string 
     }
     return encodingOf(options) === 'buffer' ? [Buffer.from(entry)] : [entry]
   }
+  if (isPicked(path)) return readPickedFolderSync(syncTarget(path, syscall, api), path, options, syscall)
   let confined = confineSync(path, syscall, api)
   const fs = syncFs(api)
   const root = isRootPath(confined) ? listRootSync(syscall, api) : undefined
@@ -250,8 +272,29 @@ export function doReaddirSync (path: PathLike, options: ReaddirOptions | string 
   return names.map((name) => nameIn(name, encodingOf(options)))
 }
 
+/** doReaddirSync over what is held of a pick. */
+function readPickedFolderSync (target: SyncTarget, path: PathLike, options: ReaddirOptions | string | null | undefined, syscall: string): ReadonlyArray<string | Uint8Array | NodeDirent> {
+  const { at, fs } = target
+  const names = guardedSync(() => fs.readdir(at), { syscall, path })
+  if (typeof options === 'object' && options?.withFileTypes === true) {
+    const parentPath = typeof path === 'string' ? path : at
+    return names.map((name) => direntOf(name, parentPath, entryStatSync(() => fs.stat(join(at, name)), { syscall: 'lstat', path: join(parentPath, name) })))
+  }
+  return encodingOf(options) === 'buffer' ? names.map((name) => Buffer.from(name)) : names
+}
+
 export function doRmSync (path: PathLike, opts: unknown): void {
   const options = removalOptions(opts, true)
+  if (isPicked(path)) {
+    const target = syncTarget(path, 'rm', 'fs.rmSync', false)
+    try {
+      if (!options.recursive && guardedSync(() => target.fs.stat(target.at), { syscall: 'lstat', path }).isDirectory) throw pathIsDirectoryError(path)
+      guardedSync(() => { target.fs.rm(target.at, { recursive: options.recursive }) }, { syscall: 'lstat', path })
+    } catch (error) {
+      if (!options.force || (error as { code?: string }).code !== 'ENOENT') throw error
+    }
+    return
+  }
   const confined = confineSync(path, 'rm', 'fs.rmSync', false)
   if (isRootPath(confined)) rootNotRemovableError('rm')
   const brokerOpts = { recursive: options.recursive }
@@ -296,6 +339,14 @@ function forgetLinksUnder (confined: string): void {
 export function doRmdirSync (path: PathLike, opts: unknown): void {
   const options = removalOptions(opts, false)
   if (options.recursive) warnRecursiveRmdir()
+  if (isPicked(path)) {
+    const target = syncTarget(path, 'rmdir', 'fs.rmdirSync', false)
+    const call = { syscall: 'rmdir', path }
+    if (!guardedSync(() => target.fs.stat(target.at), call).isDirectory) throw fsError('ENOTDIR', 'not a directory', 'rmdir', pathText(path))
+    if (!options.recursive && guardedSync(() => target.fs.readdir(target.at), call).length > 0) throw fsError('ENOTEMPTY', 'directory not empty', 'rmdir', pathText(path))
+    guardedSync(() => { target.fs.rm(target.at, { recursive: true }) }, call)
+    return
+  }
   const confined = confineSync(path, 'rmdir', 'fs.rmdirSync', false)
   if (isRootPath(confined)) rootNotRemovableError('rmdir')
   const fs = syncFs('fs.rmdirSync')
@@ -323,12 +374,23 @@ export function doRmdirSync (path: PathLike, opts: unknown): void {
 export function doRealpathSync (path: PathLike): string {
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) return ancestor.path
+  if (isPicked(path)) {
+    const target = syncTarget(path, 'lstat', 'fs.realpathSync')
+    guardedSync(() => { target.fs.stat(target.at) }, { syscall: 'lstat', path })
+    return target.at
+  }
   const confined = confineSync(path, 'lstat', 'fs.realpathSync', 'names')
   if (!isRootPath(confined)) guardedSync(() => { syncFs('fs.realpathSync').stat(confined) }, { syscall: 'lstat', path })
   return isRootPath(confined) ? VIRTUAL_ROOT : join(VIRTUAL_ROOT, confined)
 }
 
 export function doRenameSync (from: PathLike, to: PathLike): void {
+  if (isPicked(from) || isPicked(to)) {
+    const source = isPicked(from) ? syncTarget(from, 'rename', 'fs.renameSync') : undefined
+    const dest = isPicked(to) ? syncTarget(to, 'rename', 'fs.renameSync') : undefined
+    guardedSync(() => { (source ?? dest)!.fs.rename(source?.at ?? pathText(from), dest?.at ?? pathText(to)) }, { syscall: 'rename', path: from, dest: to })
+    return
+  }
   toConfinedPath(from, 'rename')
   toConfinedPath(to, 'rename')
   const source = confineSync(from, 'rename', 'fs.renameSync', false)
@@ -349,6 +411,11 @@ export function doRenameSync (from: PathLike, to: PathLike): void {
 }
 
 export function doUnlinkSync (path: PathLike): void {
+  if (isPicked(path)) {
+    const target = syncTarget(path, 'unlink', 'fs.unlinkSync', false)
+    guardedSync(() => { target.fs.rm(target.at) }, { syscall: 'unlink', path })
+    return
+  }
   const confined = confineSync(path, 'unlink', 'fs.unlinkSync', false)
   if (isRootPath(confined)) rootNotRemovableError('unlink')
   guardedSync(() => { syncFs('fs.unlinkSync').rm(confined) }, { syscall: 'unlink', path })
@@ -364,24 +431,27 @@ export function doUnlinkSync (path: PathLike): void {
 
 export function doAccessSync (path: PathLike, syscall = 'access', api = 'fs.accessSync'): void {
   if (ancestorOf(pathText(path)) !== undefined) return
+  if (isPicked(path)) {
+    const target = syncTarget(path, syscall, api)
+    guardedSync(() => { target.fs.stat(target.at) }, { syscall, path })
+    return
+  }
   const confined = confineSync(path, syscall, api)
   if (isRootPath(confined)) return
   guardedSync(() => { syncFs(api).stat(confined) }, { syscall, path })
 }
 
-/**
- * doReadlink's synchronous twin (core.ts's own doc comment has the detail). A pick has no synchronous wire, so the table
- * of picks answers what it can (its own paths are present, a stale pick or another name in a picked file's folder is
- * absent) and the rest meets the same ENOSYS every *Sync call on a pick does.
- */
+/** doReadlink's synchronous twin (core.ts's own doc comment has the detail). */
 export function doReadlinkSync (path: PathLike, options?: ReadFileOptions | string | null): string | Buffer {
   const text = pathText(path)
   const encoding = encodingOf(options)
   assertLinkEncoding(encoding)
-  const presence = pickedPresenceSync(path)
-  if (presence === 'present') throw notALinkError(text)
-  if (presence === 'absent') throw noSuchLinkError(text)
   try {
+    // A pick holds no links: what is there is EINVAL, what is not is ENOENT.
+    if (isPicked(path)) {
+      doAccessSync(path, 'readlink', 'fs.readlinkSync')
+      throw notALinkError(text)
+    }
     if (ancestorOf(text) !== undefined) throw notALinkError(text)
     const confined = confineSync(path, 'readlink', 'fs.readlinkSync', false)
     if (isRootPath(confined)) throw notALinkError(text)
@@ -481,6 +551,11 @@ export function doMkdtempSync (prefix: PathLike, options?: unknown): string | Bu
   const call = { syscall: 'mkdtemp', path: `${text}XXXXXX` }
   for (let attempt = 0; attempt < MKDTEMP_ATTEMPTS; attempt++) {
     const path = `${text}${randomSuffix()}`
+    if (isPicked(path)) {
+      const target = syncTarget(path, 'mkdtemp', 'fs.mkdtempSync')
+      guardedSync(() => { target.fs.mkdir(target.at) }, call)
+      return linkTargetResult(path, encoding)
+    }
     const confined = confineSync(path, 'mkdtemp', 'fs.mkdtempSync')
     try {
       guardedSync(() => { fs.mkdir(confined) }, call)
@@ -520,10 +595,12 @@ export function randomSuffix (): string {
  * this maps its error exactly once, itself.
  */
 export function existsSyncCore (path: PathLike, readFileSyncFallback: (confined: string) => Uint8Array): boolean {
-  const pickedAnswer = pickedExistsSync(path)
-  if (pickedAnswer !== undefined) return pickedAnswer
   let confined: string
   try {
+    if (isPicked(path)) {
+      try { doAccessSync(path) } catch (error) { return (error as { there?: boolean }).there === true }
+      return true
+    }
     if (ancestorOf(pathText(path)) !== undefined) return true
     confined = confineSync(path, 'access', 'fs.existsSync')
   } catch {

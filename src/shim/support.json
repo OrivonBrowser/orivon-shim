@@ -8890,32 +8890,32 @@
       "about": "The file pickers and message boxes",
       "rows": [
         {
-          "level": "partial",
+          "level": "different",
           "members": ["showOpenDialog"],
-          "note": "Opens Orivon's picker, and needs a click or a key press just before. The paths it answers are stand-ins (`/orivon/picked/...`) that the asynchronous `fs` calls read and write. The synchronous ones throw `ENOSYS`, apart from `existsSync`, which says `true` for the picked path and `false` for any other, and `readlinkSync` of the picked path, which answers `EINVAL`, as Node does for a file, or `ENOENT` once the pick is gone, and `symlinkSync` on a picked path, which is `EPERM`, since a pick holds no links. A file whose extension is outside `filters` is said to be so, and the picker opens again. `defaultPath`, `title`, `buttonLabel` and `message` are not applied.",
+          "note": "Opens Orivon's picker, and needs a click or a key press just before. The paths it answers are stand-ins (`/orivon/picked/...`) that `fs` reads and writes, synchronously too. Where the program names a synchronous file call, the names of what was picked are listed (20,000 entries of a folder) and files up to 64 MiB are read before the promise resolves; else only a folder's own names and each file's size. At most 256 MiB of every pick is kept, the file used longest ago let go first, and a pick waits 20 s for the site's call budget. A synchronous call on what is not held throws `EAGAIN` and has it read, so a later task finds it, and `ENOSYS` for a file or folder past those limits. Synchronous calls do not see what another program changes after the pick; a synchronous write is carried out behind, and one that fails is an uncaught exception. `chmodSync`, `chownSync`, `linkSync` and `statfsSync` refuse the path. A file whose extension is outside `filters` is said to be so, and the picker opens again. `defaultPath`, `title`, `buttonLabel` and `message` are not applied.",
           "report": "opens Orivon's picker; needs a click just before",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["showSaveDialog"],
-          "note": "Opens the browser's save dialog, with the last part of `defaultPath` as the name and `filters` as file types, and answers a stand-in path that the asynchronous `fs` calls write. The file exists, empty, as soon as the person chooses it.",
+          "note": "Opens the browser's save dialog, with the last part of `defaultPath` as the name and `filters` as file types, and answers a stand-in path that `fs` writes, synchronously too: `writeFileSync` returns at once, the file is written behind, and a failure is an uncaught exception. The file exists, empty, as soon as the person chooses it.",
           "report": "opens the browser's save dialog; needs a click",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["showSaveDialogSync"],
-          "note": "Asks for a name with the browser's own box, which stops the page, and answers a stand-in path. What is written to it is kept in memory and saved to Downloads, once for each content; the person is not asked where. The synchronous `fs` calls throw `ENOSYS` on the path. `buttonLabel`, `filters` and the macOS options are not applied.",
+          "note": "Asks for a name with the browser's own box, which stops the page, and answers a stand-in path. What is written to it, synchronously or not, is kept in memory and saved to Downloads, once for each content; the person is not asked where. `buttonLabel`, `filters` and the macOS options are not applied.",
           "report": "asks for a name; what is written is saved to Downloads",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         },

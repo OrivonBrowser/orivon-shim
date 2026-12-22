@@ -213,7 +213,14 @@ describe('a picked path', () => {
   async function load () {
     const registry = await import('../../../shim-electron/picked-paths.js')
     const fs = await import('../fs.js')
-    return { ...registry, fs }
+    const { holdPickedDirectory, holdPickedFile } = await import('../../../shim-electron/picked-sync.js')
+    // As a dialog holds them.
+    return {
+      ...registry,
+      fs,
+      pickFile: async () => await holdPickedFile(pickedFile('x'), 'note.txt', () => {}),
+      pickFolder: async (handle = createFakeDirectoryHandle().handle) => await holdPickedDirectory(handle, () => {})
+    }
   }
 
   function pickedFile (text: string) {
@@ -222,8 +229,8 @@ describe('a picked path', () => {
 
   it('a picked file, and the stand-in folder around it, exist and are not links', async () => {
     install()
-    const { registerPickedFile, fs } = await load()
-    const file = registerPickedFile(pickedFile('x'), 'note.txt')
+    const { pickFile, fs } = await load()
+    const file = await pickFile()
     const folder = file.slice(0, file.lastIndexOf('/'))
     for (const path of [file, folder]) {
       for (const error of Object.values(await allForms(fs, path))) expect(error).toMatchObject({ code: 'EINVAL', syscall: 'readlink', path })
@@ -232,8 +239,8 @@ describe('a picked path', () => {
 
   it('another name in a picked file\'s folder is ENOENT in every form, and the error carries the stand-in path only', async () => {
     install()
-    const { registerPickedFile, fs } = await load()
-    const file = registerPickedFile(pickedFile('x'), 'note.txt')
+    const { pickFile, fs } = await load()
+    const file = await pickFile()
     const other = `${file.slice(0, file.lastIndexOf('/'))}/other.txt`
     for (const error of Object.values(await allForms(fs, other))) {
       expect(error).toMatchObject({ code: 'ENOENT', syscall: 'readlink', path: other })
@@ -243,10 +250,10 @@ describe('a picked path', () => {
 
   it('a picked folder: its root and an existing entry are EINVAL, a missing entry ENOENT (asynchronous forms)', async () => {
     install()
-    const { registerPickedDirectory, fs } = await load()
+    const { pickFolder, fs } = await load()
     const directory = createFakeDirectoryHandle()
     directory.put('inside.txt', 'x')
-    const folder = registerPickedDirectory(directory.handle)
+    const folder = await pickFolder(directory.handle)
     for (const path of [folder, `${folder}/inside.txt`]) {
       const callback = await new Promise<Coded>((resolve) => { fs.readlink(path, resolve as never) })
       const promise = await fs.promises.readlink(path).catch((error: Coded) => error)
@@ -268,25 +275,25 @@ describe('a picked path', () => {
     expect(forms.sync).toMatchObject({ code: 'ENOENT', syscall: 'readlink', path: stale })
   })
 
-  it('the synchronous form answers what the table in memory knows and is ENOSYS, like every *Sync call, for what only a wire could tell', async () => {
+  it('the synchronous form answers from what is held of the pick', async () => {
     install()
-    const { registerPickedFile, registerPickedDirectory, fs } = await load()
-    const file = registerPickedFile(pickedFile('x'), 'note.txt')
-    const folder = registerPickedDirectory(createFakeDirectoryHandle().handle)
+    const { pickFile, pickFolder, fs } = await load()
+    const file = await pickFile()
+    const folder = await pickFolder()
     const folderOfFile = file.slice(0, file.lastIndexOf('/'))
     const code = (path: string): string | undefined => { try { fs.readlinkSync(path) } catch (error) { return (error as Coded).code } return undefined }
     expect(code(file)).toBe('EINVAL')
     expect(code(folderOfFile)).toBe('EINVAL')
     expect(code(folder)).toBe('EINVAL')
     expect(code(`${folderOfFile}/other.txt`)).toBe('ENOENT')
-    expect(code(`${folder}/inside.txt`)).toBe('ENOSYS')
-    expect(code('/orivon/picked')).toBe('ENOSYS')
+    expect(code(`${folder}/inside.txt`)).toBe('ENOENT')
+    expect(code('/orivon/picked')).toBe('EACCES')
   })
 
-  it('answers a pick from the table of picks and never reaches the broker', async () => {
+  it('answers a pick from what is held of it and never reaches the broker', async () => {
     const touched = installUntouchable()
-    const { registerPickedFile, fs } = await load()
-    const file = registerPickedFile(pickedFile('x'), 'note.txt')
+    const { pickFile, fs } = await load()
+    const file = await pickFile()
     const errors = Object.values(await allForms(fs, file))
     expect(errors.map((error) => error.code)).toEqual(['EINVAL', 'EINVAL', 'EINVAL'])
     expect(touched).toEqual([])

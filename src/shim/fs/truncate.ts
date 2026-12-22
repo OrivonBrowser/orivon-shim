@@ -13,6 +13,7 @@ import { assertRootOpenAllowed, isRootPath } from './root.js'
 import { confineSync, fsError, pathText, type PathLike } from './paths.js'
 import { guardedSync, syncFs, trySyncFs } from './sync-orivon.js'
 import { toFsError } from './errors.js'
+import { isPicked } from './sync-target.js'
 import { fromEventLoop } from '../uncaught.js'
 
 /** Node's length: an integer, and never below zero (a negative length truncates to nothing). */
@@ -75,7 +76,7 @@ function rewriteOnPage (path: PathLike, length: unknown): void {
 export function truncateSync (path: PathLike, length?: number | null): void {
   const wanted: unknown = length === undefined ? 0 : length
   validatedPath(path)
-  if (trySyncFs()?.open === undefined) { rewriteOnPage(path, wanted); return }
+  if (!isPicked(path) && trySyncFs()?.open === undefined) { rewriteOnPage(path, wanted); return }
   const handle = openHandleSync(path, 'r+')
   try {
     handle.truncate(lengthOf(wanted))

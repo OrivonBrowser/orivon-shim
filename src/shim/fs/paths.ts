@@ -68,7 +68,7 @@ export async function guarded<T> (run: () => Promise<T>, call?: FsCall, pause?: 
 /** A picked path (shim-electron/picked-paths.ts) reaches the asynchronous fs calls through fs/picked.ts; every other route meets this. */
 export function pickedSyncError (syscall: string, path: string): NodeFsError {
   return fsError('ENOSYS',
-    'function not implemented (a picked path is served by the asynchronous fs calls only: a pick has no synchronous wire)',
+    'function not implemented (this call on a picked path has no synchronous form: use the asynchronous one)',
     syscall, path)
 }
 

@@ -55,6 +55,7 @@ import { closeBlockingSide, handleOverBlocking, openBlockingSide, openFiles, rea
 import { toFsError } from './errors.js'
 import { standardSides } from './std-descriptors.js'
 import { pickedOpen, pickedTarget, READ_CHUNK } from './picked.js'
+import { isPicked, openTarget } from './sync-target.js'
 import { fromEventLoop, queueFromEventLoop, throwUncaught } from '../uncaught.js'
 
 export type NodeCallback<T> = (error: Error | null, result?: T) => void
@@ -956,6 +957,14 @@ export class SyncNodeFileHandle {
   }
 
   private static openFile (path: PathLike, flags: string, mode?: unknown): SyncNodeFileHandle {
+    if (isPicked(path)) {
+      const target = openTarget(path, 'open', 'fs.openSync')
+      return guardedSync(() => {
+        const blocking = openFlaggedSync((at, mode) => target.fs.open(at, mode), target.at, flags)
+        const cursor = openCursorSync(blocking, flags)
+        return new SyncNodeFileHandle(NodeFileHandle.register({ blocking, cursor, path: target.at, flags }))
+      }, { syscall: 'open', path })
+    }
     const confined = confineSync(path, 'open', 'fs.openSync')
     if (isRootPath(confined)) {
       assertRootOpenAllowed(flags)
