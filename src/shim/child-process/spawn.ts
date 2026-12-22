@@ -25,6 +25,7 @@ import type { HostStart } from '../worker/host-protocol.js'
 import { ChildProcess, type StdioMode } from './child.js'
 import { answerExit, answerVersion, nodeCommand, nodeForkStart, parseNodeArguments, type ForkRequest, type NodeCommand, type NodeExit, type NodeInvocation } from './node-program.js'
 import { readStdio } from './stdio.js'
+import { leadsGroup } from './pids.js'
 import { loadProgram, spawnError } from './program.js'
 import { shellStart, startShell, utilityStart } from './shell.js'
 import { scriptRun } from './shebang.js'
@@ -88,6 +89,7 @@ export function environmentOf (env: SpawnOptions['env']): Record<string, string>
 
 /** `signal` and `timeout`, which end a child the same way `kill()` does. */
 export function applyLifetime (child: ChildProcess, options: SpawnOptions): void {
+  if (options.detached === true) leadsGroup(child)
   const killSignal = options.killSignal ?? 'SIGTERM'
   if (options.signal !== undefined) {
     const abort = (): void => {
@@ -233,7 +235,7 @@ async function start (child: ChildProcess, command: string, args: readonly strin
     if (child.stopped) return
     if ('missing' in script) child.fail(spawnError('ENOENT', command, args))
     else if ('shell' in script) await startShell(child, script.shell, cwd, env, startProgram)
-    else await startNode(child, command, args, { args: script.node, env: (each) => ({ ...each }) }, parseNodeArguments(script.node), false, options, cwd)
+    else await startNode(child, command, args, { args: script.node, env: (each) => ({ ...each }) }, parseNodeArguments(script.node), false, [], options, cwd)
     return
   }
   await launchChild(
@@ -263,7 +265,7 @@ async function lacksProgram (command: string, args: readonly string[]): Promise<
 const startProgram: ProgramStarter = (command, args, options) => spawn(command, args, options)
 
 /** `node` as the program: a fork of the script, or of the runner for what has no script of the site. */
-async function startNode (child: ChildProcess, command: string, args: readonly string[], node: NodeCommand, invocation: NodeInvocation, ipc: boolean, options: SpawnOptions, cwd: string): Promise<void> {
+async function startNode (child: ChildProcess, command: string, args: readonly string[], node: NodeCommand, invocation: NodeInvocation, ipc: boolean, pipes: readonly number[], options: SpawnOptions, cwd: string): Promise<void> {
   if (options.cwd !== undefined && await missingDirectory(cwd)) { child.fail(spawnError('ENOENT', command, args)); return }
   if (invocation.version === true && invocation.refusal === undefined) { if (!child.stopped) answerVersion(child); return }
   let request: ForkRequest | NodeExit
@@ -284,7 +286,7 @@ async function startNode (child: ChildProcess, command: string, args: readonly s
     return
   }
   if ('exit' in request) { if (!child.stopped) answerExit(child, '', request.stderr, request.exit); return }
-  const fork = request
+  const fork = { ...request, pipes }
   await launchChild(child, `child_process node ${new URL(fork.url).pathname}`, fork, () => fork)
 }
 
@@ -304,12 +306,16 @@ export function spawn (command: string, argsOrOptions?: readonly string[] | Spaw
   // An IPC channel to a program that is not Node, a descriptor past stderr: Node throws neither at the call, so each is the child's failure.
   const refusal = stdio.ipc && invocation === undefined
     ? refuseShim('child_process.spawn options.stdio', 'not-applicable', "'ipc' connects two Node processes; spawn node, or use fork, for a JavaScript child")
-    : stdio.refusal !== undefined ? refuseShim('child_process.spawn options.stdio', 'not-applicable', stdio.refusal) : undefined
+    : stdio.refusal !== undefined
+      ? refuseShim('child_process.spawn options.stdio', 'not-applicable', stdio.refusal)
+      : stdio.extra.length > 0 && invocation === undefined
+        ? refuseShim('child_process.spawn options.stdio', 'not-applicable', 'a descriptor past stderr is a pipe between two Node processes; spawn node, or use fork, for a JavaScript child')
+        : undefined
   const ipc = stdio.ipc && invocation !== undefined
   const spawnargs = shell !== undefined && options.shell !== undefined && options.shell !== false
     ? [shell.spelled, '-c', shell.script]
     : [options.argv0 ?? command, ...texts]
-  const child = new ChildProcess({ spawnfile: shell === undefined ? command : shell.spelled, spawnargs, stdio: stdio.modes, redirects: stdio.redirects, ipc, serialization: options.serialization ?? 'json' })
+  const child = new ChildProcess({ spawnfile: shell === undefined ? command : shell.spelled, spawnargs, stdio: stdio.modes, redirects: stdio.redirects, extra: invocation === undefined ? [] : stdio.extra, stdioLength: stdio.length, ipc, serialization: options.serialization ?? 'json' })
   if (refusal !== undefined) {
     child.fail(refusal)
     return child
@@ -317,6 +323,6 @@ export function spawn (command: string, argsOrOptions?: readonly string[] | Spaw
   applyLifetime(child, options)
   if (shell !== undefined) void startShell(child, shell, cwd, environmentOf(options.env), startProgram)
   else if (node === undefined || invocation === undefined) void start(child, command, texts, options, cwd)
-  else void startNode(child, command, texts, node, invocation, ipc, options, cwd)
+  else void startNode(child, command, texts, node, invocation, ipc, stdio.extra.map(({ fd }) => fd), options, cwd)
   return child
 }

@@ -16,6 +16,10 @@ export interface Stdio {
   readonly modes: [StdioMode, StdioMode, StdioMode]
   readonly redirects: [Redirect | undefined, Redirect | undefined, Redirect | undefined]
   readonly ipc: boolean
+  /** The entries past stderr: a pipe to the parent, or what one is wired to. */
+  readonly extra: ReadonlyArray<{ readonly fd: number, readonly redirect?: Redirect }>
+  /** How many entries `child.stdio` has, as Node's: one for each asked, three at least. */
+  readonly length: number
   /** An entry a child here cannot have: Node throws nothing, so it is the child's failure. */
   readonly refusal?: string
 }
@@ -55,6 +59,7 @@ export function readStdio (stdio: unknown, sync = false): Stdio {
   const modes: [StdioMode, StdioMode, StdioMode] = ['pipe', 'pipe', 'pipe']
   const redirects: Stdio['redirects'] = [undefined, undefined, undefined]
   let ipc = false
+  const extra: Array<{ fd: number, redirect?: Redirect }> = []
   let refusal: string | undefined
   for (let index = 0; index < Math.max(list.length, 3); index++) {
     const entry = list[index]
@@ -71,7 +76,20 @@ export function readStdio (stdio: unknown, sync = false): Stdio {
       continue
     }
     if (index >= 3) {
-      if (entry !== 'ignore') refusal = 'a child here has stdin, stdout and stderr only: a further descriptor names something only a real process has'
+      // The parent has no descriptor past stderr to hand down, so 'inherit', like 'ignore', leaves the child's closed.
+      if (entry === 'ignore' || entry === 'inherit') continue
+      if (sync) refusal = 'a synchronous child has stdin, stdout and stderr only'
+      else if (entry === 'pipe' || entry === 'overlapped') extra.push({ fd: index })
+      else if (typeof entry === 'string') throw invalidStdio(entry)
+      else if (typeof entry === 'number') {
+        if (!Number.isInteger(entry) || entry < 0) throw invalidStdio(entry)
+        const standard = [processStreams().stdin, processStreams().stdout, processStreams().stderr][entry]
+        extra.push({ fd: index, redirect: entry < 3 ? { kind: 'stream', stream: standard } : { kind: 'fd', fd: entry } })
+      } else {
+        const own = processStreams()
+        const redirect = redirectOfStream(entry, index)
+        extra.push({ fd: index, redirect: redirect === 'inherit' ? { kind: 'stream', stream: [own.stdin, own.stdout, own.stderr][index] } : redirect })
+      }
       continue
     }
     if (entry === 'pipe' || entry === 'overlapped') modes[index] = 'pipe'
@@ -91,7 +109,7 @@ export function readStdio (stdio: unknown, sync = false): Stdio {
       if (redirect !== 'inherit') redirects[index] = redirect
     }
   }
-  return { modes, redirects, ipc, ...(refusal === undefined ? {} : { refusal }) }
+  return { modes, redirects, ipc, extra, length: Math.max(list.length, 3), ...(refusal === undefined ? {} : { refusal }) }
 }
 
 /** Node takes a stream that stands for something open: the parent's own, one with a descriptor, a socket, or a child's pipe. */

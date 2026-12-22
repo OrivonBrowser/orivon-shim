@@ -44,6 +44,8 @@ export interface ForkStart {
   readonly stderr?: string
   /** The shared-memory pipe descriptor 0 reads (stdin-pipe.ts), in a cross-origin isolated app; without one, input comes as messages. */
   readonly stdinPipe?: SharedArrayBuffer
+  /** The descriptors past stderr that are pipes to the parent. */
+  readonly pipes?: readonly number[]
   readonly orivon: MessagePort
   /** The child's maker port (child-threads.ts). */
   readonly threadMaker?: MessagePort
@@ -120,6 +122,12 @@ export type ToWorker =
   | { readonly type: 'ack', readonly stream: StreamName }
   | { readonly type: 'ipc', readonly message: unknown }
   | { readonly type: 'disconnect' }
+  | PipeMessage
+
+/** What an end of a pipe past stderr tells the other (../child-process/extra-pipe.ts). No `data` ends it. */
+export type PipeMessage =
+  | { readonly type: 'pipe', readonly fd: number, readonly data?: Uint8Array }
+  | { readonly type: 'pipe-ack', readonly fd: number, readonly bytes: number }
 
 export interface WireError {
   readonly name: string
@@ -144,12 +152,15 @@ export type FromWorker =
   | { readonly type: 'output', readonly stream: StreamName, readonly data: Uint8Array }
   /** `signal` is set when the child did not end by returning or calling exit. */
   /** `endMarked`: a thread's runtime posted its end mark, so its last message is still on the way if it has not arrived. */
-  | { readonly type: 'exit', readonly code: number | null, readonly signal: string | null, readonly endMarked?: true }
+  /** `orphans`: the child left children running, so its Worker stays until it says `gone`. */
+  | { readonly type: 'exit', readonly code: number | null, readonly signal: string | null, readonly endMarked?: true, readonly orphans?: true }
+  | { readonly type: 'gone' }
   | { readonly type: 'failed', readonly error: WireError }
   /** An uncaught error or rejection, raw rather than a WireError: Chromium structured-clones an Error, which a worker_threads.Worker's 'error' event wants as itself, not a plain record. */
   | { readonly type: 'crash', readonly error: unknown }
   | { readonly type: 'ipc', readonly message: unknown }
   | { readonly type: 'disconnect' }
+  | PipeMessage
 
 /**
  * What `ChildProcess` (../child-process/child.ts) needs from whatever is

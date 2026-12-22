@@ -55,7 +55,7 @@ import { besidePageFile } from './page-files.js'
 import { guardedSync, syncFs, syncFsForFiles, syncFsHasOpen, syncFsWithOpen, trySyncFs, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
 import { closeBlockingSide, handleOverBlocking, openBlockingSide, openFiles, readable, takeDescriptor, type OpenFile } from './open-files.js'
 import { toFsError, type FsCall } from './errors.js'
-import { standardSides } from './std-descriptors.js'
+import { extraPipe, pipeSides, standardSides } from './std-descriptors.js'
 import { pickedOpen, pickedTarget, READ_CHUNK } from './picked.js'
 import { isPicked, openTarget } from './sync-target.js'
 import { systemHandle } from './system-bin.js'
@@ -91,7 +91,13 @@ const standardOpened = new Set<number>()
 /** The open file of `fd`, of either family, or `undefined`. */
 export function fileOf (fd: number): OpenFile | undefined {
   const file = openFiles.get(fd)
-  if (file !== undefined || (fd !== 0 && fd !== 1 && fd !== 2) || standardOpened.has(fd)) return file
+  if (file !== undefined || standardOpened.has(fd)) return file
+  if (fd !== 0 && fd !== 1 && fd !== 2) {
+    const pipe = extraPipe(fd)
+    if (pipe === undefined) return undefined
+    standardOpened.add(fd)
+    return NodeFileHandle.register({ ...pipeSides(pipe), cursor: new LocalCursor(0), path: `/dev/fd/${fd}`, flags: 'r+', fd, device: true })
+  }
   standardOpened.add(fd)
   return NodeFileHandle.register({ ...standardSides(fd), cursor: new LocalCursor(0), path: `/dev/fd/${fd}`, flags: fd === 0 ? 'r' : 'w', fd, device: true })
 }
