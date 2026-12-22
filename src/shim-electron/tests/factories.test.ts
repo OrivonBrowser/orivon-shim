@@ -133,7 +133,8 @@ describe('REAL_FACTORIES', () => {
   it('a member no code gives throws by name, or rejects by name where Electron answers a promise, and a member Linux has not reads undefined', async () => {
     const { electron } = realPage()
     const window = new electron.BrowserWindow()
-    expect(thrown(() => window.webContents.startDrag({ file: '/x', icon: '' }))).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'webContents.startDrag' })
+    // `startDrag` is implemented: an icon it cannot load throws Electron's own `Error`.
+    expect(() => window.webContents.startDrag({ file: '/x', icon: '' })).toThrow("Failed to load image from path ''")
     await expect(window.capturePage()).rejects.toMatchObject({ reason: 'desktop-shell', api: 'BrowserWindow.capturePage' })
     await expect(window.webContents.printToPDF({})).rejects.toMatchObject({ reason: 'desktop-shell', api: 'webContents.printToPDF' })
     await expect(electron.session.defaultSession.loadExtension('/x')).rejects.toThrow('Extension directory not found: /x')

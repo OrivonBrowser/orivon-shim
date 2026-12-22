@@ -9981,18 +9981,8 @@
         },
         {
           "level": "different",
-          "members": ["loadExtension"],
-          "note": "Loads an extension of the app's own files into the app's own pages, with Electron's manifest checks and messages. Content scripts run at their `run_at` in a scope of their own, but the page's `window` is the same object, so what one writes there the page reads; a frame takes them once it has loaded. The background runs in a hidden frame with `chrome.runtime`, `storage.local`, `tabs` and `scripting`; module service workers, module scripts and `import()` run. A version 2 extension's `chrome.webRequest` hears the requests the app's `webRequest` hears, and a version 3 service worker's hears none, as in Electron. A `<webview>` of another site takes no content script, and a `devtools_page` waits for developer tools, which are the browser's.",
-          "report": "extensions run in the app's own pages only",
-          "absent": false,
-          "behaviour": "different",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["extensions"],
-          "note": "Loads an extension of the app's own files into the app's own pages, with Electron's manifest checks and messages. Content scripts run at their `run_at` in a scope of their own, but the page's `window` is the same object, so what one writes there the page reads; a frame takes them once it has loaded. The background runs in a hidden frame with `chrome.runtime`, `storage.local`, `tabs` and `scripting`; module service workers, module scripts and `import()` run. A version 2 extension's `chrome.webRequest` hears the requests the app's `webRequest` hears, and a version 3 service worker's hears none, as in Electron. A `<webview>` of another site takes no content script, and a `devtools_page` waits for developer tools, which are the browser's.",
+          "note": "Answer for the extensions `loadExtension` loaded into the app's own pages.",
           "report": "extensions run in the app's own pages only",
           "absent": false,
           "behaviour": "different",
@@ -10002,7 +9992,7 @@
         {
           "level": "different",
           "members": ["getExtension"],
-          "note": "Loads an extension of the app's own files into the app's own pages, with Electron's manifest checks and messages. Content scripts run at their `run_at` in a scope of their own, but the page's `window` is the same object, so what one writes there the page reads; a frame takes them once it has loaded. The background runs in a hidden frame with `chrome.runtime`, `storage.local`, `tabs` and `scripting`; module service workers, module scripts and `import()` run. A version 2 extension's `chrome.webRequest` hears the requests the app's `webRequest` hears, and a version 3 service worker's hears none, as in Electron. A `<webview>` of another site takes no content script, and a `devtools_page` waits for developer tools, which are the browser's.",
+          "note": "Answer for the extensions `loadExtension` loaded into the app's own pages.",
           "report": "extensions run in the app's own pages only",
           "absent": false,
           "behaviour": "different",
@@ -10012,7 +10002,7 @@
         {
           "level": "different",
           "members": ["getAllExtensions"],
-          "note": "Loads an extension of the app's own files into the app's own pages, with Electron's manifest checks and messages. Content scripts run at their `run_at` in a scope of their own, but the page's `window` is the same object, so what one writes there the page reads; a frame takes them once it has loaded. The background runs in a hidden frame with `chrome.runtime`, `storage.local`, `tabs` and `scripting`; module service workers, module scripts and `import()` run. A version 2 extension's `chrome.webRequest` hears the requests the app's `webRequest` hears, and a version 3 service worker's hears none, as in Electron. A `<webview>` of another site takes no content script, and a `devtools_page` waits for developer tools, which are the browser's.",
+          "note": "Answer for the extensions `loadExtension` loaded into the app's own pages.",
           "report": "extensions run in the app's own pages only",
           "absent": false,
           "behaviour": "different",
@@ -10022,10 +10012,20 @@
         {
           "level": "different",
           "members": ["removeExtension"],
-          "note": "Loads an extension of the app's own files into the app's own pages, with Electron's manifest checks and messages. Content scripts run at their `run_at` in a scope of their own, but the page's `window` is the same object, so what one writes there the page reads; a frame takes them once it has loaded. The background runs in a hidden frame with `chrome.runtime`, `storage.local`, `tabs` and `scripting`; module service workers, module scripts and `import()` run. A version 2 extension's `chrome.webRequest` hears the requests the app's `webRequest` hears, and a version 3 service worker's hears none, as in Electron. A `<webview>` of another site takes no content script, and a `devtools_page` waits for developer tools, which are the browser's.",
+          "note": "Answer for the extensions `loadExtension` loaded into the app's own pages.",
           "report": "extensions run in the app's own pages only",
           "absent": false,
           "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["loadExtension"],
+          "note": "Loads an extension of the app's own files into the app's own pages, with Electron's manifest checks and messages. Content scripts run at their `run_at` in a scope of their own, but the page's `window` is the same object, so what one writes there the page reads; a frame takes them once it has loaded. The background runs in a hidden frame with `chrome.runtime`, `storage.local`, `tabs` and `scripting`; module service workers, module scripts and `import()` run. A version 2 extension's `chrome.webRequest` hears the requests the app's `webRequest` hears, and a version 3 service worker's hears none, as in Electron. A `<webview>` of another site takes no content script, a `devtools_page` waits for developer tools, which are the browser's, and `chrome.webRequest` does not hear the loads of elements.",
+          "report": "extensions run in the app's own pages only",
+          "absent": false,
+          "behaviour": "partial",
           "kind": "instance",
           "side": "main"
         }
