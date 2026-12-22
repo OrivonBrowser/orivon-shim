@@ -16,8 +16,8 @@ import { runBundles, type Bundle } from './run-bundles.js'
 const SHARED_RUNTIME = fileURLToPath(new URL('../shared-runtime.ts', import.meta.url))
 const WORKER_RUNTIME = fileURLToPath(new URL('../../worker/runtime.generated.json', import.meta.url))
 
-// Run first, as a classic script of its own.
-const NO_SHARED_MEMORY = 'delete globalThis.SharedArrayBuffer; globalThis.self = globalThis'
+// Run first, as a classic script of its own. `postMessage` is what a Worker's global holds and a bare Node's does not.
+const NO_SHARED_MEMORY = 'delete globalThis.SharedArrayBuffer; globalThis.self = globalThis; globalThis.postMessage = () => {}'
 const LOADED = 'globalThis.out = typeof SharedArrayBuffer'
 
 let dir = ''
