@@ -84,7 +84,7 @@ describe('the address a window loads', () => {
   it('the page of another site in a tab whose <webview> loads nothing: refused, and never waited for', async () => {
     const { tab, log, settled } = await load('http://other.test/page', theirs('http://other.test/page'), ['http://other.test'], false)
     await settled()
-    expect(log.find((line) => line.startsWith('failed'))).toContain('only the tab of an installed app has')
+    expect(log.find((line) => line.startsWith('failed'))).toContain('this page has none that loads')
     expect(shown(tab)).toEqual([])
   })
 
