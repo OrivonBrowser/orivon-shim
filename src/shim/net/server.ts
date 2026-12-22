@@ -353,13 +353,14 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
     Object.assign(socket, { server: this, _server: this })
     this.connections.add(socket)
     listener?.track(socket)
-    const gone = (): void => {
+    const left = (): void => {
       if (!this.connections.delete(socket)) return
       const released = listener?.untrack(socket)
       if (released !== undefined) this.released = released
       inFrame(socket.destroyedIn, () => { this.emitCloseIfDrained() })
     }
     socket.once('close', left)
+    // orivon:locked-global -- a mark on a socket object, which is no page global
     Object.defineProperty(socket, kRelease, { value: left, configurable: true })
     if (this.pauseOnConnect) socket.pause()
     this.emit('connection', socket)
