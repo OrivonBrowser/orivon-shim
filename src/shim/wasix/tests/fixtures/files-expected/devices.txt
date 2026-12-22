@@ -1,0 +1,14 @@
+/dev/null open ok
+write(fd, "ab", 2) -> ok
+read 0 0
+/dev/zero open ok
+write(fd, "ab", 2) -> ok
+read 4 0
+/dev/urandom open ok
+write(fd, "ab", 2) -> ok
+read 4 0
+write(fd, "x", 1) -> ok
+stat("/dev", &s) -> ok
+stat("/tmp", &s) -> ok
+stat("/bin", &s) -> ok
+stat("/etc", &s) -> ok

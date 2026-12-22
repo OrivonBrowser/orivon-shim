@@ -1,0 +1,17 @@
+chdir("a") -> ok
+at /a
+cat b/f: [deep] 4
+chdir("b") -> ok
+at /a/b
+cat f: [deep] 4
+cat ../b/f: [deep] 4
+chdir("../..") -> ok
+back 1
+chdir("missing") -> ENOENT
+chdir("file") -> ENOTDIR
+small ERANGE
+chdir("/tmp") -> ok
+tmp /tmp
+cat /tmp/scratch-file: [t] 1
+chdir(start) -> ok
+cat a/b/f: [deep] 4
