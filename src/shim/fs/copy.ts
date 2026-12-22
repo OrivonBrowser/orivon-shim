@@ -6,11 +6,13 @@ import { Buffer } from 'buffer'
 import { doMkdir, doUnlink, findStat, linkTargetResult, type Found } from './core.js'
 import { assertMkdtempPrefix, MKDTEMP_ATTEMPTS, mkdtempArguments, randomSuffix } from './core-sync.js'
 import { asCopyFileError, copyfileError, copyFileMode, COPYFILE_EXCL, COPYFILE_FICLONE_FORCE, validatedPath } from './copy-arguments.js'
-import { fsError, type PathLike } from './paths.js'
+import { confine, fsError, type PathLike } from './paths.js'
 import { ancestorOf } from './ancestors.js'
 import { openHandle, type NodeFileHandle } from './handle.js'
 import { READ_CHUNK } from './picked.js'
-import { dropTimesUnder } from './times.js'
+import { FILE_MODE, keepNewMode, modeOf } from './modes.js'
+import { flushRecords, setRecord } from './records.js'
+import { keyOf } from './store-keys.js'
 
 /** What a stat finds at `path`, or `undefined` when nothing is there. */
 async function foundIfExists (path: string): Promise<Found | undefined> {
@@ -80,7 +82,11 @@ async function copyThroughHandles (from: string, to: string, flags: number): Pro
     throw error
   }
   await closeQuietly(reader)
-  if (target !== undefined) dropTimesUnder(target.identity)
+  // libuv gives the destination the source's mode, and a file written over starts its times again.
+  if (target !== undefined) setRecord(keyOf(target.identity), null)
+  const mode = modeOf(source.identity, false)
+  if (mode !== FILE_MODE) keepNewMode(await confine(to, 'copyfile'), mode)
+  await flushRecords()
 }
 
 /**

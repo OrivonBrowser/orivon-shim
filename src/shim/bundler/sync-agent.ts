@@ -19,7 +19,7 @@ export const SYNC_NAMES: Readonly<Record<SyncNeed, readonly string[]>> = {
   always: ['spawnSync', 'execSync', 'execFileSync', 'DatabaseSync'],
   large: [
     'readFileSync', 'copyFileSync', 'cpSync', 'truncateSync', 'rmSync',
-    'openSync', 'readSync', 'writeSync', 'readvSync', 'writevSync', 'appendFileSync', 'ftruncateSync', 'fsyncSync', 'fdatasyncSync',
+    'openSync', 'readSync', 'writeSync', 'readvSync', 'writevSync', 'appendFileSync', 'ftruncateSync', 'fsyncSync', 'fdatasyncSync', 'Utf8Stream',
     // `node:wasi`'s `start` reads and writes files synchronously on a page.
     'WASI'
   ]
@@ -186,6 +186,8 @@ export function registerSyncHold (build: PluginBuild, options: SyncHoldOptions):
     const slots = options.shared ? [] : slotsOf({ need: need === 'none' ? undefined : need as SyncNeed, spare: spare !== undefined })
     return {
       contents: [
+        // Where the helper is looked for: a module script has no `document.currentScript` to say where it is.
+        "globalThis[Symbol.for('orivon.shim.sync-script')] = import.meta.url",
         ...slots.map((slot) => `import ${JSON.stringify(slot)}`),
         "import { begin } from 'orivon-node-shim/sync-hold'",
         `const held = begin(${JSON.stringify(need)}, ${String(spare !== undefined)})`,

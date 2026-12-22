@@ -49,6 +49,7 @@ describe('a program that names one', () => {
     const built = await build({ 'app.js': source }, 'esm')
     expect(built.text).toContain(`begin("${need}", false)`)
     expect(built.text).toContain('await held')
+    expect(built.text).toContain('Symbol.for("orivon.shim.sync-script")] = import.meta.url')
     expect(built.emitted).toBe(true)
     expect(built.warnings.join()).toContain('"orivon-shim-sync-agent.js"')
   }, 60_000)

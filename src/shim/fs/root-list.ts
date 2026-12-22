@@ -3,7 +3,7 @@
 
 import { getOrivon } from '../orivon-global.js'
 import type { FileStat } from '../../contracts/handles.js'
-import { createListing, entryStatSync, isVanished, waitedOut } from './entry-kinds.js'
+import { createListing, entryStatSync, isVanished } from './entry-kinds.js'
 import { guarded } from './paths.js'
 import { dropRootName, knownRootNames, rootMarksWritten } from './root-index.js'
 import { ROOT_INDEX_DIR, SHIM_FOLDERS } from './shim-folders.js'
@@ -44,7 +44,7 @@ export function listRootSync (syscall: string, api: string): RootEntries {
   const fs = syncFs(api)
   let marked: readonly string[] = []
   try {
-    marked = waitedOut(() => guardedSync(() => fs.readdir(ROOT_INDEX_DIR), { syscall, path: '.' }))
+    marked = guardedSync(() => fs.readdir(ROOT_INDEX_DIR), { syscall, path: '.' })
   } catch (error) {
     if (!isVanished(error)) throw error
   }

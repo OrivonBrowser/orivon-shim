@@ -34,7 +34,8 @@ async function removeStale (own) {
   if (locks === undefined) return
   const held = new Set((await locks.query()).held.map((lock) => lock.name))
   for (const name of await admitted(() => fs().readdir(ROOT))) {
-    if (name !== own && !held.has(LOCK + name)) await admitted(() => fs().rm(`${ROOT}/${name}`, { recursive: true })).catch(() => {})
+    // `large` is no helper's folder: it records that the site holds a file over the page's cap (sync-agent.ts).
+    if (name !== own && name !== 'large' && !held.has(LOCK + name)) await admitted(() => fs().rm(`${ROOT}/${name}`, { recursive: true })).catch(() => {})
   }
 }
 
@@ -182,7 +183,15 @@ process.on('message', (request) => {
   }
   queue = queue.then(async () => {
     if (request.op === 'hello') {
-      await hello(request.name)
+      try {
+        await hello(request.name)
+      } catch (error) {
+        // Said, and ended: the page waits for one of the two.
+        console.error('orivon shim sync helper:', error)
+        process.send({ ready: false })
+        setTimeout(() => process.exit(1), 100)
+        return
+      }
       process.send({ ready: true })
       return
     }

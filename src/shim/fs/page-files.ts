@@ -6,7 +6,7 @@
 // microtask and before every other call that could see it. README.md, "Descriptors on the page".
 
 import type { FileHandle } from '../../contracts/handles.js'
-import { onPageHiding, PAGE_CAP, askAgent, postAgent, readyAgent } from './sync-agent.js'
+import { onPageHiding, PAGE_CAP, askAgent, noteLarge, postAgent, readyAgent, startSyncAgent } from './sync-agent.js'
 import type { SyncFileHandleWire, SyncOrivonFs } from './sync-orivon.js'
 import { pageHooks } from './page-hooks.js'
 import { OrivonFsUnsupportedError } from './unsupported.js'
@@ -87,6 +87,7 @@ const isFolder = (): Error => failure('invalid', 'illegal operation on a directo
 const lost = (): Error => failure('internal', 'the synchronous helper died with writes it had not confirmed', 'EIO')
 
 function tooLarge (): Error {
+  noteLarge()
   return new OrivonFsUnsupportedError(
     'fs.openSync',
     'a file over 2 MiB held open on the page needs the synchronous helper, which is not running here',
@@ -101,6 +102,15 @@ function statOf (path: string): Stat | undefined {
     if ((error as { code?: unknown }).code === 'notFound') return undefined
     throw error
   }
+}
+
+/** The host's whole-file write makes the folders above a file, where Node fails `ENOENT`. */
+function assertParent (path: string): void {
+  const slash = path.lastIndexOf('/')
+  if (slash <= 0) return
+  const folder = statOf(path.slice(0, slash))
+  if (folder === undefined) throw failure('notFound', 'no such file or directory', 'ENOENT')
+  if (!folder.isDirectory) throw failure('invalid', 'not a directory', 'ENOTDIR')
 }
 
 const under = (path: string, folder: string | undefined): boolean => folder === undefined || path === folder || path.startsWith(`${folder}/`)
@@ -272,6 +282,7 @@ function raise (file: OpenPageFile): void {
 /** `operation` on `file`, run again by path when the helper dies under it. */
 function run<T> (file: OpenPageFile, operation: () => T): T {
   if (file.closed) throw badDescriptor()
+  startSyncAgent()
   settleMode(file.shared)
   raise(file)
   try {
@@ -429,6 +440,7 @@ function writeAt (file: OpenPageFile, position: number, data: Uint8Array): numbe
   else patch(shared, at, own)
   shared.size = Math.max(shared.size, at + own.length)
   shared.mtime = undefined
+  if (shared.size > PAGE_CAP) noteLarge()
   if (unackedBytes >= UNACKED_BYTES || unackedWrites >= UNACKED_WRITES) barrier()
   return own.length
 }
@@ -573,9 +585,12 @@ export function openPageFile (twin: SyncOrivonFs, path: string, flags: string): 
   }
   if (stat !== undefined && flags.includes('x')) throw failure('exists', 'file already exists', 'EEXIST')
   if (stat === undefined && !/[wa]/.test(flags)) throw failure('notFound', 'no such file or directory', 'ENOENT')
+  startSyncAgent()
+  if (stat !== undefined && stat.size > PAGE_CAP) noteLarge()
   const helper = readyAgent()
   // Only the helper can make a file that must not exist, or one a second writer may be making now.
   const made = helper !== undefined && (flags.includes('x') || (stat === undefined && flags.includes('a')))
+  if (stat === undefined) assertParent(path)
   if (!made && (stat === undefined || flags.includes('w'))) channel.writeFile(path, new Uint8Array(0))
   const shared = sharedOf(path, false)
   if (flags.includes('w') || stat === undefined) {
