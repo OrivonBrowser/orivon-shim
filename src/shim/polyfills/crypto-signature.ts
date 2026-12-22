@@ -12,6 +12,7 @@ import { RunningDigest } from './crypto-digest.js'
 import { validateString } from './crypto-kdf-args.js'
 import { digestNamed as hashNamed } from './crypto-kdf-digests.js'
 import { keyKindOf } from './crypto-key-object.js'
+import { isMlDsa, isSlhDsa } from './crypto-pq-algorithms.js'
 import { resolveDigest, type Digest } from './crypto-sign-digest.js'
 import { preparedSignature, preparedVerification } from './crypto-sign-oneshot.js'
 
@@ -74,10 +75,10 @@ function spend (instance: Instance): Uint8Array {
   return hash
 }
 
-/** The failure Node ends with for a key of a curve that signs with no digest given: Ed448 is one this build cannot even read. */
+/** The failure Node ends with for a key that signs with no digest given: Ed25519, Ed448, ML-DSA and SLH-DSA. */
 function refuseEdwards (key: unknown): void {
   const kind = keyKindOf(key)
-  if (kind === 'ed25519' || kind === 'ed448') throw codedError(Error, 'ERR_CRYPTO_UNSUPPORTED_OPERATION', 'Unsupported crypto operation')
+  if (kind === 'ed25519' || kind === 'ed448' || (kind !== undefined && (isMlDsa(kind) || isSlhDsa(kind)))) throw codedError(Error, 'ERR_CRYPTO_UNSUPPORTED_OPERATION', 'Unsupported crypto operation')
 }
 
 function sign (this: Instance, key: unknown, encoding?: unknown): Buffer | string {

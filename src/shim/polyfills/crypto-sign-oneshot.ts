@@ -2,7 +2,8 @@
 // one-shot signatures, as Node's `lib/internal/crypto/sig.js` takes their arguments and its thread-pool jobs run them.
 // This file validates the arguments in Node's order and with Node's errors, reads the key (a `KeyObject`, a PEM or a
 // DER, or a JWK, alone or in an object with the signature options), and hands the rest to the primitive of the key's
-// type: RSA and RSA-PSS (crypto-rsa-signature.ts), ECDSA (crypto-ecdsa.ts) and Ed25519 (crypto-eddsa.ts). A failure
+// type: RSA and RSA-PSS (crypto-rsa-signature.ts), ECDSA (crypto-ecdsa.ts), Ed25519 (crypto-eddsa.ts), and Ed448, ML-DSA
+// and SLH-DSA (crypto-pq-algorithms.ts). A failure
 // OpenSSL reports comes out as Node's error, thrown at the call or handed to the callback (crypto-sign-failure.ts).
 
 import { Buffer } from 'buffer'
@@ -11,7 +12,9 @@ import { codedError } from '../node-errors.js'
 import { type DsaEncoding, signEcdsa, verifyEcdsa } from './crypto-ecdsa.js'
 import { signEd25519, verifyEd25519 } from './crypto-eddsa.js'
 import { bytesOf as textOrBytes } from './crypto-bytes.js'
-import type { AsymmetricKey, RsaKey as RsaSigningKey } from './crypto-key-encoding.js'
+import type { AsymmetricKey, OkpKey, RsaKey as RsaSigningKey } from './crypto-key-encoding.js'
+import { isMlDsa, isMlKem, isSlhDsa, signEd448, signPq, verifyEd448, verifyPq } from './crypto-pq-algorithms.js'
+import type { PqKey } from './crypto-pq-encoding.js'
 import {
   type KeyObject, asymmetricKeyOf, bytesOf, createPrivateKey, createPublicKey, invalidValue, isBinary, isCryptoKey, isKeyObject, wrongKeyObjectType, wrongType
 } from './crypto-key-object.js'
@@ -109,9 +112,17 @@ function refuseUnbuilt (key: AsymmetricKey, options: Options, api: string): void
   }
 }
 
+/** The signatures that hash for themselves and take a context string: a digest named for one is invalid. */
+const takesContext = (kind: string): boolean => kind === 'ed448' || isMlDsa(kind) || isSlhDsa(kind)
+
 /** What a job does with a key of each type, once the key is read: the failures here are OpenSSL's, not the arguments'. */
 function checkInit (key: AsymmetricKey, digest: Digest | undefined, context: Uint8Array | undefined): void {
-  if (key.kind === 'x25519') throw openssl(OPENSSL.unsupportedKeyType)
+  if (key.kind === 'x25519' || key.kind === 'x448' || isMlKem(key.kind)) throw openssl(OPENSSL.unsupportedKeyType)
+  if (takesContext(key.kind)) {
+    if (digest !== undefined) throw openssl(OPENSSL.invalidDigest)
+    if (context !== undefined && context.length > 255) throw codedError(RangeError, 'ERR_OUT_OF_RANGE', 'context string must be at most 255 bytes')
+    return
+  }
   if (key.kind === 'ed25519' && digest !== undefined) throw openssl(OPENSSL.invalidDigest)
   if (context !== undefined && context.length > 0) throw operationFailed('Context parameter is unsupported')
 }
@@ -120,14 +131,20 @@ function signJob (key: AsymmetricKey, digest: Digest | undefined, data: Uint8Arr
   checkInit(key, digest, options.context)
   if (key.kind === 'rsa' || key.kind === 'rsa-pss') return signRsa(key, digest, data, options)
   if (key.kind === 'ec') return signEcdsa(key, (digest ?? defaultDigest()).hash(data), options.dsaEncoding)
-  return signEd25519(key.seed!, key.publicKey, data)
+  if (key.kind === 'ed448') return signEd448(key.seed!, data, options.context)
+  if (isMlDsa(key.kind) || isSlhDsa(key.kind)) return signPq(key.kind, (key as PqKey).expanded!, data, options.context)
+  const { seed, publicKey } = key as OkpKey
+  return signEd25519(seed!, publicKey, data)
 }
 
 function verifyJob (key: AsymmetricKey, digest: Digest | undefined, data: Uint8Array, signature: Uint8Array, options: Options): boolean {
   checkInit(key, digest, options.context)
   if (key.kind === 'rsa' || key.kind === 'rsa-pss') return verifyRsa(key, digest, data, signature, options)
   if (key.kind === 'ec') return verifyEcdsa(key, (digest ?? defaultDigest()).hash(data), signature, options.dsaEncoding)
-  return verifyEd25519(key.publicKey, data, signature)
+  const { publicKey } = key as OkpKey
+  if (key.kind === 'ed448') return verifyEd448(publicKey, data, signature, options.context)
+  if (isMlDsa(key.kind) || isSlhDsa(key.kind)) return verifyPq(key.kind, publicKey, data, signature, options.context)
+  return verifyEd25519(publicKey, data, signature)
 }
 
 // ---------------------------------------------------------------------------------------------------- the streams

@@ -503,17 +503,11 @@ describe('verify and checkPrivateKey', () => {
     }
   })
   it('refuses a signature algorithm this build does not compute, by name, as no verdict', () => {
-    const certificate = M.makeCertificate({ signer: keys.ec.privateKey, signature: 'ecdsa-sha256' })
-    const outer = Buffer.from(certificate.der)
-    // Swap the ecdsa-with-SHA256 identifier for ecdsa-with-SHA3-256 in both places.
-    const sha256 = Buffer.from(M.oid('1.2.840.10045.4.3.2'))
-    const sha3 = Buffer.from(M.oid('2.16.840.1.101.3.4.3.10'))
-    const rewritten = Buffer.from(outer.toString('hex').split(sha256.toString('hex')).join(sha3.toString('hex')).replace(/^30820[0-9a-f]{3}/, ''), 'hex')
-    void rewritten
-    const unknown = Buffer.from(M.makeCertificate({ signer: keys.ed.privateKey, signature: 'ed25519' }).der)
-    const ed448 = Buffer.from(unknown.toString('hex').split(Buffer.from(M.oid('1.3.101.112')).toString('hex')).join(Buffer.from(M.oid('1.3.101.113')).toString('hex')), 'hex')
-    const read = new pageX509(ed448)
-    expect(() => (read.verify as (key: unknown) => unknown)(page.createPublicKey(publicPem(keys.ed.publicKey)))).toThrow(/does not compute/)
+    // sha256WithRSAEncryption becomes an RSA signature over SHA-512/224, which has the same length of identifier.
+    const known = Buffer.from(M.makeCertificate({ signer: keys.rsa.privateKey, signature: 'rsa-sha256' }).der)
+    const unbuilt = Buffer.from(known.toString('hex').split(Buffer.from(M.oid('1.2.840.113549.1.1.11')).toString('hex')).join(Buffer.from(M.oid('1.2.840.113549.1.1.15')).toString('hex')), 'hex')
+    const read = new pageX509(unbuilt)
+    expect(() => (read.verify as (key: unknown) => unknown)(page.createPublicKey(publicPem(keys.rsa.publicKey)))).toThrow(/does not compute/)
   })
 })
 
