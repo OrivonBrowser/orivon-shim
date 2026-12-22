@@ -19,6 +19,10 @@ import { environmentDataOf } from '../environment-data.js'
 import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL } from '../symbols.js'
 import { THREAD_HUB_SYMBOL, type ThreadHub } from '../thread-hub.js'
 
+// The page's half and the Worker's are one thread here, where a call that blocks until the page answers would wait for
+// itself: the Worker has no shared memory, as in an app that is not cross-origin isolated, so it makes none.
+vi.mock('../sync-channel.js', async (original) => ({ ...await original<typeof import('../sync-channel.js')>(), hasSharedMemory: () => false }))
+
 let disk: RealDiskFs | undefined
 let server: OrivonServer | undefined
 
@@ -136,9 +140,6 @@ describe.skipIf(!hasJspi)('runSpawn', () => {
 
   it('runs a component\'s jco output: stdin to stdout, a file through the page\'s orivon.fs, stderr, and its exit', async () => {
     const fixture = tourFixture()
-    // A Worker waits for the page to write the mark of a new first-level name (fs/root-index.ts). Page and Worker are one
-    // thread here, where that wait would never end: with a document the mark is written behind the call.
-    vi.stubGlobal('document', {})
     vi.stubGlobal('fetch', async (url: string) => {
       const core = fixture.cores.get(new URL(url).pathname.replace('/bin/tour.p2/', ''))
       return core === undefined ? new Response(null, { status: 404 }) : new Response(core as Uint8Array<ArrayBuffer>)
@@ -329,7 +330,7 @@ describe('runFork', () => {
       open (_method: string, url: string): void { this.#url = url }
       overrideMimeType (): void {}
       send (): void {
-        const found = new URL(this.#url).pathname === '/orivon/app/native/addon.node.wasm'
+        const found = new URL(this.#url).pathname === '/native/addon.node.wasm'
         this.status = found ? 200 : 404
         this.response = found ? addon.slice().buffer : null
       }
