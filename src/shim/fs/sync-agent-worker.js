@@ -1,0 +1,104 @@
+// The page's synchronous helper: a forked child that does, through its own `orivon.fs`, the file work a page's blocking
+// channel is too small for (sync-agent.ts is the page's half). It runs in another thread, so it goes on while the page
+// spins, and answers by writing a reply file the page polls with a synchronous read. Plain JavaScript with no import: it
+// is shipped as it is (bundler's `shimAssets()`), and uses only the `process` and `orivon` every forked child has.
+/*! @orivon/shim, MIT License. Copyright (c) 2026 Davide Martinico. The full licence text: https://github.com/OrivonBrowser/orivon-shim/blob/main/LICENSE */
+
+const ROOT = '.orivon-shim-sync'
+const LOCK = 'orivon-shim-sync:'
+/** A reply file: the request's number (written last), 0 or 1 for done or failed, the body's length, then the body. */
+const HEADER = 12
+
+const fs = () => globalThis.orivon.fs
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** The origin's call budget is shared with the page, which spends it polling: a refusal of it is asked again. */
+async function admitted (run) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await run()
+    } catch (error) {
+      if (attempt >= 100 || error?.code !== 'limit' || !/too frequently/.test(error.message)) throw error
+      await pause(20)
+    }
+  }
+}
+
+let folder
+let reply
+/** The file a read in parts is reading, open from its first part to its last. */
+let source
+
+async function removeStale (own) {
+  const locks = globalThis.navigator?.locks
+  if (locks === undefined) return
+  const held = new Set((await locks.query()).held.map((lock) => lock.name))
+  for (const name of await admitted(() => fs().readdir(ROOT))) {
+    if (name !== own && !held.has(LOCK + name)) await admitted(() => fs().rm(`${ROOT}/${name}`, { recursive: true })).catch(() => {})
+  }
+}
+
+async function hello (name) {
+  folder = `${ROOT}/${name}`
+  // Held until this child ends, so a later agent knows which folders have none.
+  void globalThis.navigator?.locks?.request(LOCK + name, () => new Promise(() => {}))
+  await admitted(() => fs().mkdir(folder, { recursive: true }))
+  reply = await admitted(() => fs().open(`${folder}/reply`, 'w+'))
+  await removeStale(name).catch(() => {})
+}
+
+async function read ({ path, position, length }) {
+  if (position === 0 || source?.path !== path) {
+    await source?.handle.close().catch(() => {})
+    source = { path, handle: await admitted(() => fs().open(path, 'r')) }
+  }
+  const bytes = await source.handle.read({ position, length })
+  if (bytes.length < length || position + length >= (await source.handle.stat()).size) {
+    await source.handle.close()
+    source = undefined
+  }
+  return bytes
+}
+
+async function run (request) {
+  if (request.op === 'read') return await read(request)
+  if (request.op === 'write') await admitted(() => fs().writeFile(request.path, request.data))
+  else if (request.op === 'rm') await admitted(() => fs().rm(request.path, { recursive: true }))
+  else throw new Error(`unknown request '${request.op}'`)
+  return new Uint8Array(0)
+}
+
+async function write (position, data) {
+  for (let done = 0; done < data.length;) done += await reply.write({ position: position + done, data: data.subarray(done) })
+}
+
+async function answer (seq, failed, body) {
+  const rest = new Uint8Array(HEADER - 4 + body.length)
+  const view = new DataView(rest.buffer)
+  view.setUint32(0, failed)
+  view.setUint32(4, body.length)
+  rest.set(body, HEADER - 4)
+  await reply.truncate(HEADER + body.length)
+  await write(4, rest)
+  const head = new Uint8Array(4)
+  new DataView(head.buffer).setUint32(0, seq)
+  await write(0, head)
+}
+
+let queue = Promise.resolve()
+
+process.on('message', (request) => {
+  queue = queue.then(async () => {
+    if (request.op === 'hello') {
+      await hello(request.name)
+      process.send({ ready: true })
+      return
+    }
+    try {
+      await answer(request.seq, 0, await run(request))
+    } catch (error) {
+      const { code, platformCode, message } = error ?? {}
+      await answer(request.seq, 1, new TextEncoder().encode(JSON.stringify({ code, platformCode, message })))
+    }
+  }).catch((error) => { console.error('orivon shim sync helper:', error) })
+})
