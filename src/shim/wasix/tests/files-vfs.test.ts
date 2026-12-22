@@ -61,6 +61,8 @@ describe('the calls a file costs', () => {
   it('learns in one that a file is not there, and creates one in one', async () => {
     const { vfs, calls } = await counted()
     await open(vfs, 'warm', Oflags.CREAT | Oflags.EXCL, 64n).then(async (file) => { await file.release() })
+    // The first one in a folder may take a second on Windows, to tell a folder on the way from a file.
+    await expect(open(vfs, 'include/other.h')).rejects.toThrow()
     calls.length = 0
     await expect(open(vfs, 'include/absent.h')).rejects.toThrow()
     expect(calls).toEqual(['open'])

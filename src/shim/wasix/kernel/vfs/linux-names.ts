@@ -12,6 +12,9 @@ function refusal (name: ErrnoName): Error {
   return Object.assign(new Error(`${name}: refused as on Linux`), { name: 'OrivonError', code: 'internal', platformCode: name })
 }
 
+/** The folders remembered at once. */
+const MOST_FOLDERS = 4096
+
 export function withLinuxNames (fs: WasiFs, windows = onWindows()): WasiFs {
   if (!windows) return fs
 
@@ -24,11 +27,21 @@ export function withLinuxNames (fs: WasiFs, windows = onWindows()): WasiFs {
     }
   }
 
+  // A program looks for many files that are not there in the same few folders, and each call counts against the site's
+  // budget: what was seen to be a folder is not asked about again until something is moved or removed.
+  const folders = new Set<string>()
+
   /** Whether the nearest thing that is there above `key` is a file. */
   const throughFile = async (key: string): Promise<boolean> => {
     for (let end = key.lastIndexOf('/'); end > 0; end = key.lastIndexOf('/', end - 1)) {
-      const above = await present(key.slice(0, end))
-      if (above !== undefined) return !above.isDirectory
+      const folder = key.slice(0, end)
+      if (folders.has(folder)) return false
+      const above = await present(folder)
+      if (above === undefined) continue
+      if (!above.isDirectory) return true
+      if (folders.size >= MOST_FOLDERS) folders.clear()
+      folders.add(folder)
+      return false
     }
     return false
   }
@@ -62,8 +75,12 @@ export function withLinuxNames (fs: WasiFs, windows = onWindows()): WasiFs {
     open: async (path, flags) => await told(path, async () => await fs.open(path, flags)),
     readdir: async (path) => await told(path, async () => await fs.readdir(path)),
     mkdir: async (path, options) => { await told(path, async () => { await fs.mkdir(path, options) }) },
-    rm: async (path, options) => { await told(path, async () => { await fs.rm(path, options) }) },
+    rm: async (path, options) => {
+      folders.clear()
+      await told(path, async () => { await fs.rm(path, options) })
+    },
     rename: async (from, to) => {
+      folders.clear()
       const source = await told(from, async () => await fs.stat(from))
       if (source.isDirectory) {
         const target = await present(to)

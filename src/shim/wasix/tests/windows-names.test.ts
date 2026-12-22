@@ -92,6 +92,23 @@ describe('names on a disk of Windows', () => {
     await expect(open(vfs, '/none/x')).rejects.toSatisfy(refusal('ENOENT'))
   })
 
+  it('files that are not there cost one call each, once their folder is known', async () => {
+    const asked: string[] = []
+    disk = await createRealDiskFs()
+    const windows = windowsDisk(disk.orivon.fs)
+    const fs = withLinuxNames({
+      ...windows,
+      stat: async (path) => { asked.push(`stat ${path}`); return await windows.stat(path) },
+      open: async (path, flags) => { asked.push(`open ${path}`); return await windows.open(path, flags) }
+    }, true)
+    await fs.mkdir('d')
+    for (const name of ['d/a', 'd/b', 'd/c']) await expect(fs.open(name, 'r')).rejects.toSatisfy(refusal('ENOENT'))
+    expect(asked).toEqual(['open d/a', 'stat d', 'open d/b', 'open d/c'])
+    await fs.rm('d', { recursive: true })
+    await (await fs.open('d', 'w')).close()
+    await expect(fs.open('d/a', 'r')).rejects.toSatisfy(refusal('ENOTDIR'))
+  })
+
   it('a folder never takes the place of a file, nor of a folder with something in it', async () => {
     const { vfs } = await world()
     await makeDirectory(vfs, '/', '/d')
