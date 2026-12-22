@@ -31,5 +31,8 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('protocol')('different', 'registerFileProtocol registerBufferProtocol registerStringProtocol registerHttpProtocol registerStreamProtocol ' +
     'interceptFileProtocol interceptBufferProtocol interceptStringProtocol interceptHttpProtocol interceptStreamProtocol',
     'The callback\'s answer is served as a handler of `protocol.handle` is, with the same reach. `registerHttpProtocol` sends the address the ' +
-    'callback names over `net.fetch`; an `uploadData` of a file or a blob is not read.', 'served as protocol.handle is')
+    'callback names over `net.fetch`; an `uploadData` of a file or a blob is not read.', 'served as protocol.handle is'),
+  ...of('protocol')('different', 'registerSource', 'Serves the directories of the app\'s files with the reach a handler of `protocol.handle` has. ' +
+    'The bytes of a file are read whole for each request, and a `Range` header is not applied.', 'served as protocol.handle is'),
+  ...of('protocol')('works', 'getSource', '', '')
 ]

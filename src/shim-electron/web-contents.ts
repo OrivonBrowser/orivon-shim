@@ -212,7 +212,8 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       postMessage: (channel, message, transfer) => { this.postMessage(channel, message, transfer) },
       ipc: () => this.ipc,
       execute: async (code) => await this.executeJavaScript(code),
-      reload: () => { this.reload() }
+      reload: () => { this.reload() },
+      videoFrame: (member, x, y) => { (this as unknown as Record<typeof member, (x: number, y: number) => void>)[member](x, y) }
     })
     // The page of a later window is in another realm, which the bus asks for each time a message crosses.
     const side = env.ipc.join(this, () => seat.foreign ? seat.realm() : env.global)

@@ -5,6 +5,7 @@
 
 import { handToBrowser } from './downloads-out.js'
 import { addContentsLife } from './contents-life.js'
+import { addContentsProperties } from './contents-properties.js'
 import { createFinder, type FindRealm, type Finder, type FindOptions } from './find-in-page.js'
 import { createInputSender, insertInto, type InputEvent, type InputRealm, type InputSender } from './input-events.js'
 import { createReader, type ReadAddress } from './page-read.js'
@@ -229,5 +230,6 @@ export function addContentsMembers (given: ContentsMemberDeps): void {
     isPainting () { return false }
   }
   for (const [name, member] of Object.entries(members)) if (!(name in prototype)) prototype[name] = member
+  addContentsProperties(prototype, (contents) => current.realmOf(contents))
   addContentsLife(prototype, () => current)
 }

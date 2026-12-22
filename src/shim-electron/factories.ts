@@ -496,7 +496,9 @@ const webContentsModule: ModuleFactory = ({ windows, global }) => {
     webContents: refusingProxy({
       getAllWebContents: all,
       fromId: (id: number) => all().find((contents) => (contents as { id: number }).id === id),
-      getFocusedWebContents: () => global.document?.hasFocus?.() === true ? windows.tab : null
+      getFocusedWebContents: () => global.document?.hasFocus?.() === true ? windows.tab : null,
+      fromDevToolsTargetId: (id: string) => all().find((contents) => (contents as { getOrCreateDevToolsTargetId: () => string }).getOrCreateDevToolsTargetId() === id),
+      fromFrame: (frame: unknown) => all().find((contents) => (contents as { mainFrame: WebFrameMain }).mainFrame.framesInSubtree.includes(frame as WebFrameMain))
     }, (member) => notConsidered(`webContents.${member}`), REFUSED_MEMBERS.webContents ?? [])
   }
 }
@@ -526,6 +528,7 @@ const unlistedModule: ModuleFactory = ({ global, app, windows, electron, task, r
   views: viewsOf(windows),
   BrowserWindow: windows.BrowserWindow,
   defaultSession: () => defaultSession(electron),
+  menu: () => electron().Menu as ReturnType<Parameters<typeof createUnlisted>[0]['menu']>,
   global: global as Parameters<typeof createUnlisted>[0]['global'],
   contents: { tab: windows.tab, realmOf, fs: () => runtimeFs(global), electron, readFile: (path) => readAppFile(global, path), drop: (contents) => dropDocument(contents as never), task, report },
   theme: () => electron().nativeTheme as ReturnType<Parameters<typeof createUnlisted>[0]['theme']>,

@@ -11,8 +11,10 @@
 import { refuse } from './errors.js'
 import { frameZoom, zoomFrame } from './frame-box.js'
 import { addStyle } from './insert-css.js'
+import { insertInto } from './input-events.js'
 import { resourceUsage, type ResourceUsage } from './resource-usage.js'
 import { FRAME_MARK } from './hidden-frame.js'
+import { OWN_FRAMES } from './web-frame-main.js'
 import type { RealmGlobal } from './seams.js'
 import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
@@ -35,12 +37,52 @@ export interface ElectronWebFrame {
   setSpellCheckProvider: (language: string, provider: { readonly spellCheck: (words: string[], callback: (misspelled: string[]) => void) => void }) => void
   getResourceUsage: () => ResourceUsage
   clearCache: () => void
+  insertText: (text: string) => void
+  findFrameByName: (name: string) => ElectronWebFrame | null
+  findFrameByRoutingId: (routingId: number) => ElectronWebFrame | null
+  findFrameByToken: (frameToken: string) => ElectronWebFrame | null
+  getFrameForSelector: (selector: string) => ElectronWebFrame | null
+  getWordSuggestions: (word: string) => string[]
+  isWordMisspelled: (word: string) => boolean
+  setIsolatedWorldInfo: (worldId: number, info: unknown) => void
+  readonly routingId: number
+  readonly frameToken: string
+  readonly top: ElectronWebFrame | null
+  readonly parent: ElectronWebFrame | null
+  readonly opener: ElectronWebFrame | null
+  readonly firstChild: ElectronWebFrame | null
+  readonly nextSibling: ElectronWebFrame | null
 }
+
+/** One `webFrame` for each frame's window, so the same frame answers the same object, and the ids that name it. */
+const frames = new WeakMap<object, ElectronWebFrame>()
+let lastRoutingId = 0
+
+/** The frames of a page that are the app's own, each with its window where the page may read it. */
+const childWindows = (realm: RealmGlobal): RealmGlobal[] => Array.from((realm.document?.querySelectorAll?.(OWN_FRAMES) ?? []) as ArrayLike<{ contentWindow?: RealmGlobal | null }>)
+  .flatMap((element) => {
+    try {
+      const window = element.contentWindow
+      return window?.document === undefined ? [] : [window]
+    } catch {
+      return []
+    }
+  })
 
 /** A level is a power of this factor, as Chromium's zoom levels are. */
 const LEVEL_STEP = 1.2
 
 export function createWebFrame (page: RealmGlobal): ElectronWebFrame {
+  const before = frames.get(page)
+  if (before !== undefined) return before
+  const routingId = ++lastRoutingId
+  /** The frame above, where the app's own page holds this one: the page of a window or a view is a main frame. */
+  const above = (): RealmGlobal | undefined => {
+    const view = page as { parent?: RealmGlobal, frameElement?: { hasAttribute?: (name: string) => boolean } | null }
+    const element = view.frameElement
+    if (element === null || element === undefined || element.hasAttribute?.(FRAME_MARK) === true || element.hasAttribute?.('data-orivon-electron-view') === true) return undefined
+    return view.parent
+  }
   const styles = new Map<string, () => void>()
   let inserted = 0
   let zoom = 1
@@ -93,7 +135,58 @@ export function createWebFrame (page: RealmGlobal): ElectronWebFrame {
       if (typeof language !== 'string' || typeof provider?.spellCheck !== 'function') throw new TypeError('setSpellCheckProvider needs a language and a provider with a spellCheck function')
     },
     getResourceUsage: () => resourceUsage((page as { performance?: Parameters<typeof resourceUsage>[0] }).performance),
-    clearCache: () => {}
+    clearCache: () => {},
+    insertText: (text) => {
+      const document = page.document
+      if (document !== undefined) insertInto(document, String(text))
+    },
+    findFrameByName: (name) => search((frame, window) => String((window as { name?: unknown }).name ?? '') === name),
+    findFrameByRoutingId: (id) => search((frame) => frame.routingId === id),
+    findFrameByToken: (token) => search((frame) => frame.frameToken === token),
+    getFrameForSelector: (selector) => {
+      const element = page.document?.querySelector(selector) as ({ contentWindow?: RealmGlobal | null }) | null | undefined
+      const window = element?.contentWindow
+      return window === null || window === undefined || !childWindows(page).includes(window) ? null : createWebFrame(window)
+    },
+    // The browser checks spelling itself and tells a page nothing of it, as Electron answers with no dictionary loaded.
+    getWordSuggestions: () => [],
+    isWordMisspelled: () => false,
+    // There is one world, the page's own.
+    setIsolatedWorldInfo: () => {},
+    get routingId () { return routingId },
+    get frameToken () { return `orivon-web-frame-${String(routingId)}` },
+    get top () {
+      const parent = known.parent
+      return parent === null ? self : parent.top
+    },
+    get parent () {
+      const window = above()
+      return window === undefined ? null : createWebFrame(window)
+    },
+    get opener () { return null },
+    get firstChild () {
+      const [first] = childWindows(page)
+      return first === undefined ? null : createWebFrame(first)
+    },
+    get nextSibling () {
+      const window = above()
+      if (window === undefined) return null
+      const siblings = childWindows(window)
+      const next = siblings[siblings.indexOf(page) + 1]
+      return siblings.includes(page) && next !== undefined ? createWebFrame(next) : null
+    }
   }
-  return refusingProxy(known, (member) => notConsidered(`webFrame.${member}`), REFUSED_MEMBERS.webFrame ?? [])
+  const search = (matches: (frame: ElectronWebFrame, window: RealmGlobal) => boolean): ElectronWebFrame | null => {
+    const queue = childWindows(page)
+    for (let at = 0; at < queue.length; at++) {
+      const window = queue[at]!
+      const frame = createWebFrame(window)
+      if (matches(frame, window)) return frame
+      queue.push(...childWindows(window))
+    }
+    return null
+  }
+  const self = refusingProxy(known, (member) => notConsidered(`webFrame.${member}`), REFUSED_MEMBERS.webFrame ?? [])
+  frames.set(page, self)
+  return self
 }
