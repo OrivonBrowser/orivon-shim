@@ -38,9 +38,12 @@ import { EventEmitter } from 'events'
 import { refuseUncloneable } from '../uncloneable.js'
 import { refuseUntransferable } from '../untransferable.js'
 import { codedError } from '../node-errors.js'
+import { handleFrame } from '../async-context/handle-frame.js'
 import { mapDeep } from './deep-map.js'
 import { Fifo } from './fifo.js'
+import { decode, encode, INLINE, Mailbox, PLATFORM, type MailRecord } from './port-mailbox.js'
 import { FORK_LIVENESS_SYMBOL } from './symbols.js'
+import { carrySignals, receivedSignal } from './signal-transfer.js'
 
 const INTERNAL = Symbol('orivon.node-message-port')
 /** The method a transfer calls on the wrapper it took the port from: a symbol every copy of this module shares, as the wrapper may be another copy's. */
@@ -57,10 +60,75 @@ interface PortRegistry {
   readonly ports: WeakSet<object>
   readonly standIns: WeakMap<object, NodeMessagePort>
   readonly transferred: WeakSet<object>
+  /** The memory beside a web port that has it (port-mailbox.ts): what the port's holder reads, and what it writes. */
+  boxes?: WeakMap<MessagePort, PortBox>
+  /** Whether a module of this realm can ask for a message while its thread is blocked: ports that leave it then take memory with them. */
+  synchronous?: boolean
 }
+
+/** The two directions of a port's memory: `in` is read by whoever holds the port, `out` is written by it. */
+export interface PortMail {
+  readonly in: SharedArrayBuffer
+  readonly out: SharedArrayBuffer
+}
+interface PortBox { readonly in: Mailbox, readonly out: Mailbox }
 const REGISTRY_SYMBOL = Symbol.for('orivon.node-message-port.registry')
 const registry = ((globalThis as Record<symbol, PortRegistry | undefined>)[REGISTRY_SYMBOL] ??= { wrappers: new WeakMap(), ports: new WeakSet(), standIns: new WeakMap(), transferred: new WeakSet() }) as PortRegistry
 const wrappers = registry.wrappers
+const boxes = (registry.boxes ??= new WeakMap())
+
+/** The key of a web message that names a record, and the one of a port that arrives with its memory. */
+const MAIL = 'orivon.mail'
+const MAIL_PORT = 'orivon.mail.port'
+
+/** `worker_threads` is loaded: from here on a port that leaves this realm carries memory, where the site can make it. */
+export function enableSynchronousPorts (): void {
+  registry.synchronous = true
+}
+
+/** The two ends' memory for one web channel, or none: a page that is not cross-origin isolated has no shared memory. */
+export function createPortMail (): [PortMail, PortMail] | undefined {
+  if (registry.synchronous !== true || typeof SharedArrayBuffer !== 'function') return undefined
+  try {
+    const first = new Mailbox()
+    const second = new Mailbox()
+    return [{ in: first.buffer, out: second.buffer }, { in: second.buffer, out: first.buffer }]
+  } catch {
+    // No room to reserve it: the ports work as they do without it.
+    return undefined
+  }
+}
+
+/** Records the memory of `port`, for the wrapper that comes to hold it. */
+export function setPortMail (port: MessagePort, mail: PortMail): void {
+  boxes.set(port, { in: new Mailbox(mail.in), out: new Mailbox(mail.out) })
+}
+
+/** The record a web message names, where it is such a message. */
+function mailed (data: unknown): { seq: number, value: unknown } | undefined {
+  if (typeof data !== 'object' || data === null || !Object.hasOwn(data, MAIL)) return undefined
+  return { seq: (data as Record<string, number>)[MAIL] as number, value: (data as { v?: unknown }).v }
+}
+
+/** Whether every entry of a transfer list is an ArrayBuffer: a copy of the bytes then carries what the transfer would. */
+const onlyBuffers = (transfer: readonly Transferable[]): boolean => transfer.every((item) => Object.prototype.toString.call(item) === '[object ArrayBuffer]')
+
+/** Posts `value` on `port`, filing it in `out` first where the port has memory, so a blocked reader has it. */
+function post (port: MessagePort, out: Mailbox | undefined, value: unknown, transfer: Transferable[]): void {
+  if (out === undefined || out.closed) { port.postMessage(value, transfer); return }
+  const bytes = onlyBuffers(transfer) ? encode(value) : undefined
+  let kind = bytes === undefined ? PLATFORM : INLINE
+  let filed = out.write(kind, bytes ?? new Uint8Array(0))
+  if (filed === undefined && kind === INLINE) { kind = PLATFORM; filed = out.write(kind, new Uint8Array(0)) }
+  if (filed === undefined) { port.postMessage(value, transfer); return }
+  try {
+    const bell = kind === INLINE ? { [MAIL]: filed.seq } : { [MAIL]: filed.seq, v: value }
+    port.postMessage(filed.raw ? value : bell, transfer)
+  } catch (error) {
+    out.retract(filed.seq)
+    throw error
+  }
+}
 type DomListener = (event: Event | MessageEvent) => void
 
 /** A `{}`-literal-shaped object, never a Date, Map, RegExp, port or other class instance: those clone (or transfer) as themselves, not as a record of ports to unwrap or wrap. */
@@ -100,9 +168,18 @@ export function transferredAway (list: readonly unknown[]): void {
   }
 }
 
-function toRaw (item: unknown): unknown {
+/** The web port under a wrapper, for a transfer list. */
+function toRawPort (item: unknown): unknown {
   const wrapper = wrapperOf(item)
   return wrapper === undefined ? item : wrapper.rawPort()
+}
+
+/** The same for a port inside a message, which takes its memory along. */
+function toRaw (item: unknown): unknown {
+  const port = toRawPort(item)
+  if (port === item) return item
+  const box = boxes.get(port as MessagePort)
+  return box === undefined ? port : { [MAIL_PORT]: port, in: box.in.buffer, out: box.out.buffer }
 }
 
 /** The tasks waiting for the bell, and the platform channel that rings it once for each: made on the first delivery, and kept. */
@@ -156,12 +233,16 @@ function transferablesIn (value: unknown, found: Set<Transferable> = new Set(), 
 }
 
 /** Posts on `port` a message that is a clone already (one from a queue, or one read off another port), as it was. */
-function forward (port: MessagePort, data: unknown): void {
-  port.postMessage(data, transferablesIn(data))
+function forward (port: MessagePort, data: unknown, out?: Mailbox): void {
+  post(port, out, data, transferablesIn(data))
 }
 
 function wrapReceived (item: unknown): unknown {
-  return item instanceof MessagePort ? wrapPort(item) : item
+  if (item instanceof MessagePort) return wrapPort(item)
+  if (typeof item !== 'object' || item === null || !Object.hasOwn(item, MAIL_PORT)) return receivedSignal(item)
+  const { [MAIL_PORT]: port, in: read, out: written } = item as unknown as { [MAIL_PORT]: MessagePort } & PortMail
+  setPortMail(port, { in: read, out: written })
+  return wrapPort(port)
 }
 
 let linkPair: (first: NodeMessagePort, second: NodeMessagePort) => void
@@ -170,6 +251,7 @@ let linkPair: (first: NodeMessagePort, second: NodeMessagePort) => void
 export class NodeMessagePort extends EventEmitter {
   /** The web port under this one; none while a pair made by `createMessageChannel` has not left this realm. */
   #port: MessagePort | undefined
+  readonly #frame = handleFrame('MESSAGEPORT', this)
   readonly #onActive?: ((active: boolean) => void) | undefined
   readonly #domListeners = new Map<string, Map<DomListener, (...args: any[]) => void>>()
   /** What has reached this port and no one has read, as `event.data` carries it (ports in it are still web ports). */
@@ -178,6 +260,8 @@ export class NodeMessagePort extends EventEmitter {
   #peer: NodeMessagePort | undefined
   #twin: NodeMessagePort | undefined
   #peerGone = false
+  /** The memory beside the web port, where it has it. */
+  #box: PortBox | undefined
   #drainPending = false
   #started = false
   /** Whether the web port is read into the queue: from the first `start()` or `takeMessage()`, never before. */
@@ -219,6 +303,8 @@ export class NodeMessagePort extends EventEmitter {
   #adopt (port: MessagePort): void {
     this.#port = port
     this.#peer = undefined
+    this.#box = boxes.get(port)
+    this.#box?.in.attach()
     wrappers.set(port, this)
     // A port that a relay took the place of (`#relay`) no longer speaks for this wrapper.
     port.addEventListener('close', () => { if (this.#port === port) this.#peerClosed() })
@@ -233,9 +319,9 @@ export class NodeMessagePort extends EventEmitter {
     port.onmessage = (event: MessageEvent) => {
       if (this.#closed) return
       this.#arrive(event.data)
-      if (this.#started && !this.#drainPending) this.#deliverOne()
+      if (this.#started && !this.#drainPending && this.#queue.length > 0) this.#deliverOne()
     }
-    port.onmessageerror = (event: MessageEvent) => { if (this.#started) this.emit('messageerror', event.data) }
+    port.onmessageerror = (event: MessageEvent) => { if (this.#started) this.#frame.call(() => { this.emit('messageerror', event.data) }) }
     if (this.#started) (port as { ref?: () => void }).ref?.()
     else (port as { unref?: () => void }).unref?.()
   }
@@ -358,7 +444,10 @@ export class NodeMessagePort extends EventEmitter {
     refuseUntransferable(list)
     // Before the one-level unwrapping below, which copies a plain object and with it forgets its mark.
     refuseUncloneable(value)
-    this.#send(mapDeep(value, toRaw), list.map(toRaw) as Transferable[])
+    const signals = carrySignals(value, list)
+    const raw = mapDeep(signals.value, toRaw)
+    this.#send(raw, signals.list.map(toRawPort) as Transferable[])
+    signals.commit()
     transferredAway(list)
   }
 
@@ -371,12 +460,14 @@ export class NodeMessagePort extends EventEmitter {
       if (!this.#closed) peer.#receive(clone)
       return
     }
-    this.#channel().postMessage(value, transfer)
+    const port = this.#channel()
+    post(port, this.#box?.out, value, transfer)
   }
 
   /** The oldest message no one has read, in Node's `{ message }` shape, or `undefined`: it is not delivered to a listener afterwards. The one reader of the queue. */
   takeMessage (): { message: unknown } | undefined {
     this.#read()
+    if (this.#queue.length === 0) this.#pull(1)
     if (this.#queue.length === 0) return undefined
     const message = this.#next()
     // The last unread message of a port whose other end is gone: the port closes behind it.
@@ -410,7 +501,7 @@ export class NodeMessagePort extends EventEmitter {
     // A port this one was reading goes on being read, into the moved wrapper's queue and not this one's.
     moved.#reading = this.#reading
     const port = this.#port
-    this.#port = this.#peer = this.#twin = undefined
+    this.#port = this.#peer = this.#twin = this.#box = undefined
     this.#detached = this.#closed = true
     this.#refd = false
     if (this.#active) { this.#active = false; this.#onActive?.(false) }
@@ -438,6 +529,7 @@ export class NodeMessagePort extends EventEmitter {
     this.#closed = true
     // This wrapper no longer speaks for the web port: whoever is handed that object next gets a wrapper of its own.
     if (this.#port !== undefined) wrappers.delete(this.#port)
+    this.#box = undefined
     nextTask(() => { this.#finish() })
   }
 
@@ -445,7 +537,10 @@ export class NodeMessagePort extends EventEmitter {
   #finish (): void {
     // What was not read by now is gone: until this task, `receiveMessageOnPort` still answers it, as in Node.
     this.#queue.drain()
-    this.emit('close')
+    this.#box?.in.close()
+    this.#box = undefined
+    this.#frame.call(() => { this.emit('close') })
+    this.#frame.end()
     this.#refd = false
     if (this.#active) { this.#active = false; this.#onActive?.(false) }
   }
@@ -456,9 +551,15 @@ export class NodeMessagePort extends EventEmitter {
     const peer = this.#peer
     if (this.#port === undefined && peer !== undefined) {
       const channel = new MessageChannel()
+      const mail = createPortMail()
       this.#adopt(channel.port1)
+      // Recorded after this wrapper took the port, which is on its way out: the memory is for whoever receives it.
+      if (mail !== undefined) {
+        setPortMail(channel.port1, mail[0])
+        setPortMail(channel.port2, mail[1])
+      }
       // Before the other end adopts its half: a closed one closes it, and what this port holds must have been posted by then.
-      this.#replay(channel.port2)
+      this.#replay(channel.port2, boxes.get(channel.port2)?.out)
       peer.#adopt(channel.port2)
     }
     this.#replay()
@@ -470,7 +571,9 @@ export class NodeMessagePort extends EventEmitter {
    * the other end's own web port. A port with no such end to post through (one that came from another thread, or whose
    * pair left or closed) hands a channel of its own on instead.
    */
-  #replay (channel?: MessagePort): void {
+  #replay (channel?: MessagePort, channelOut?: Mailbox): void {
+    // What is filed and has not arrived here yet goes with what has, ahead of anything posted from now on.
+    this.#pull(Infinity)
     if (this.#queue.length === 0) return
     const twin = this.#twin
     const through = channel ?? (twin === undefined || twin.#closed || this.#peerGone || registry.transferred.has(twin) ? undefined : twin.#port)
@@ -478,8 +581,9 @@ export class NodeMessagePort extends EventEmitter {
       if (this.#port !== undefined && !this.#closed) this.#relay()
       return
     }
+    const out = channel !== undefined ? channelOut : twin === undefined ? undefined : twin.#box?.out
     for (const entry of this.#queue.drain()) {
-      try { forward(through, entry) } catch { /* the twin has left already: nothing can carry it */ }
+      try { forward(through, entry, out) } catch { /* the twin has left already: nothing can carry it */ }
     }
   }
 
@@ -494,7 +598,10 @@ export class NodeMessagePort extends EventEmitter {
   #relay (): void {
     const old = this.#port as MessagePort
     const { port1: near, port2: far } = new MessageChannel()
+    const box = this.#box
+    box?.in.announce(this.#queue.length)
     for (const entry of this.#queue.drain()) forward(near, entry)
+    if (box !== undefined) boxes.set(far, box)
     if (this.#peerGone) {
       // The other end closed already: nothing more will come, and the port closes behind what was posted.
       near.close()
@@ -539,7 +646,37 @@ export class NodeMessagePort extends EventEmitter {
 
   /** Where every message that reaches this port lands, unread. */
   #arrive (data: unknown): void {
-    this.#queue.push(data)
+    const box = this.#box?.in
+    if (box === undefined) { this.#queue.push(data); return }
+    const mail = mailed(data)
+    if (mail !== undefined) { this.#collect(box, mail.seq, mail.value); return }
+    const seq = box.bare()
+    if (seq === undefined) this.#queue.push(data)
+    else this.#collect(box, seq, data)
+  }
+
+  /** The web message for record `seq` came: the record is queued, unless a blocked reader has taken it already. */
+  #collect (box: Mailbox, seq: number, value: unknown): void {
+    for (let head = box.peek(); head !== undefined && head.seq <= seq; head = box.peek()) {
+      box.shift()
+      if (head.seq === seq) this.#queue.push(this.#valueOf(head, value))
+    }
+  }
+
+  #valueOf (record: MailRecord, posted: unknown): unknown {
+    return record.kind === INLINE ? decode(record.bytes) : posted
+  }
+
+  /** Queues up to `count` records whose web message has not come: those the memory holds whole, and no further. */
+  #pull (count: number): void {
+    const box = this.#box?.in
+    if (box === undefined || box.ahead > 0) return
+    for (let taken = 0; taken < count; taken++) {
+      const head = box.peek()
+      if (head === undefined || head.kind !== INLINE) return
+      box.shift()
+      this.#queue.push(decode(head.bytes))
+    }
   }
 
   /** The one place a message is read, its ports in Node's shape: only when one is waiting. */
@@ -548,7 +685,7 @@ export class NodeMessagePort extends EventEmitter {
   }
 
   #deliverOne (): void {
-    this.emit('message', this.#next())
+    this.#frame.call(() => { this.emit('message', this.#next()) })
   }
 
   /** One message to a task, the rest after it, so what a listener awaits has run before the next one is called, as in Node. */
@@ -611,6 +748,11 @@ export function receiveMessageOnPort (port: unknown): { message: unknown } | und
 /** What a raw `postMessage` needs instead of a wrapped port found in a value, at any depth: a message, `workerData`, a `Worker`'s own transferList and a `postMessageToThread` each cross this way. */
 export function unwrapPorts (value: unknown): unknown {
   return mapDeep(value, toRaw)
+}
+
+/** What a transfer list needs instead of a wrapped port: the web port alone. */
+export function unwrapTransferred (item: unknown): unknown {
+  return toRawPort(item)
 }
 
 /** The other direction: every raw web `MessagePort` found in `value`, at any depth, in Node's shape. */

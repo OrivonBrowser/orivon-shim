@@ -2,7 +2,7 @@
 // by Node (`node:module`, real files in a temporary folder) and by the shim's loader (the same folder as the app's own fs).
 // What each hook is called with, in what order, what it may answer and what its mistakes throw must be the same text.
 
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import nodeModule, { createRequire as nodeCreateRequire, registerHooks as nodeRegisterHooks } from 'node:module'
 import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -80,11 +80,14 @@ function attempt (run: () => unknown): unknown {
 }
 
 let disk: RealDiskFs
+/** The folder's real path: Node names a file it loaded by its real path (a macOS temporary folder is a link, /var to /private/var). */
+let root: string
 beforeAll(async () => {
   disk = await createRealDiskFs()
+  root = realpathSync(disk.root)
   for (const [name, content] of Object.entries(FILES)) {
-    mkdirSync(join(disk.root, name, '..'), { recursive: true })
-    writeFileSync(join(disk.root, name), content)
+    mkdirSync(join(root, name, '..'), { recursive: true })
+    writeFileSync(join(root, name), content)
   }
 })
 afterAll(async () => { await disk.cleanup() })
@@ -92,7 +95,7 @@ beforeEach(() => { vi.stubGlobal('orivon', disk.orivon) })
 
 function sides (): Side[] {
   return [
-    { name: 'node', root: disk.root, registerHooks: nodeRegisterHooks as never, createRequire: nodeCreateRequire as never },
+    { name: 'node', root, registerHooks: nodeRegisterHooks as never, createRequire: nodeCreateRequire as never },
     { name: 'shim', root: VIRTUAL_ROOT, registerHooks: shimRegisterHooks as never, createRequire: shimCreateRequire as never }
   ]
 }
@@ -125,7 +128,9 @@ function same (scenario: (given: Scenario) => unknown): void {
 
 const target = (given: Scenario, file: string): string => `file://${given.root}/${file}`
 
-describe('the hooks of registerHooks, through require', () => {
+// On Windows the running Node's hooks are given `file:///C:/` URLs and Windows paths, which the shim's guest, a POSIX machine, never
+// has: the comparison is made on Linux and macOS (module-sides.ts, `itBesideNode`).
+describe.skipIf(process.platform === 'win32')('the hooks of registerHooks, through require', () => {
   it('see the request as written, the importer as a file URL, Node\'s conditions, and answer a null-prototype result', () => {
     same((given) => {
       const handle = given.register({

@@ -88,7 +88,9 @@ function readName (state: ScopeState, name: string, pageEval: unknown): unknown 
   if (name === 'undefined' || name === 'NaN' || name === 'Infinity') return (globalThis as unknown as Record<string, unknown>)[name]
   if (Reflect.has(sandbox, name)) {
     try {
-      return Reflect.get(sandbox, name, sandbox)
+      const value = Reflect.get(sandbox, name, sandbox)
+      // A property that holds the sandbox itself reads as the context's global, as Node answers it (`global` in a REPL).
+      return value === sandbox ? state.thisValue : value
     } catch {
       // A getter that throws reads as a name nothing declared, as the engine's own context answers it.
       throw new ReferenceError(`${name} is not defined`)
@@ -162,7 +164,8 @@ export function createGlobal (state: ScopeState, pageEval: unknown): object {
 export function createGuard (state: ScopeState): object {
   return new Proxy(Object.create(null) as object, {
     has (_target, key) {
-      if (typeof key !== 'string' || isReserved(key) || state.hoisting?.has(key) === true) return false
+      // `$oc$` is what the calls of a rewritten script name (async-context/carrier.ts): the page's answers it in a context too.
+      if (typeof key !== 'string' || key === '$oc$' || isReserved(key) || state.hoisting?.has(key) === true) return false
       return state.assigned.has(key) || key === 'arguments' || key in globalThis
     },
     get () { return undefined },

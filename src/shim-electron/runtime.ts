@@ -110,7 +110,8 @@ export function createElectronRuntime (seed: RuntimeSeed, factories: RuntimeFact
 /** The module over `members`, given its own `remote`. A name not among them reads as a function that throws by name. */
 function electronModule (members: Readonly<Record<string, unknown>>): ElectronModule {
   const own = { ...members }
-  const electron = refusingProxy(own, notConsidered)
+  // Every export of Electron is a member, a stand-in where no part gives one, so no name is left to refuse.
+  const electron = refusingProxy(own, notConsidered, [])
   addRemote(own, electron)
   return electron
 }
@@ -130,7 +131,7 @@ function refusingCallable (name: string): unknown {
   // A `function`, never an arrow: an arrow has no prototype, so `new` and `extends` would fail with a bare TypeError.
   const callable = function (): never { throw notConsidered(name) }
   Object.defineProperty(callable, 'name', { value: name, configurable: true })
-  return refusingProxy(callable, (member) => notConsidered(`${name}.${member}`))
+  return refusingProxy(callable, (member) => notConsidered(`${name}.${member}`), 'any')
 }
 
 /** `RuntimeApi.process`: the realm's own `process` for every role but main, whose own object inherits from it. */
@@ -229,6 +230,19 @@ export function startSharedRuntime (factories: RuntimeFactories, global: RealmGl
 /** The runtime each realm started for a page with no boot. */
 const pageRuntimes = new WeakMap<object, RuntimeApi>()
 
+/** The step a page with no boot takes between its app being loaded and made ready, as the boot takes its own. */
+const readySteps = new WeakMap<object, (runtime: RuntimeApi) => Promise<void>>()
+
+/** Has `step` run before `ready` in a page with no boot; called as the page's modules are evaluated, before `ready` can fire. */
+export function beforePageReady (step: (runtime: RuntimeApi) => Promise<void>, global: RealmGlobal = realm()): void {
+  readySteps.set(global, step)
+}
+
+/** The runtime started for a page with no boot, or `undefined` in one a boot started. */
+export function pageRuntimeOf (global: RealmGlobal = realm()): RuntimeApi | undefined {
+  return pageRuntimes.get(global)
+}
+
 /**
  * The runtime of a page that imports `electron` and has no boot. Answers the boot's where one runs, and the one it
  * started before in this realm. Otherwise builds an env with no config over a page host that holds nothing, composes
@@ -247,7 +261,10 @@ export function startPageRuntime (factories: RuntimeFactories, createPageHost: C
   const runtime = createElectronRuntime({ ...base, page }, factories)
   pageRuntimes.set(global, runtime)
   const { app, report } = runtime.parts
-  void app.load().then(() => { app.ready() }).catch(report)
+  void app.load()
+    .then(async () => { await readySteps.get(global)?.(runtime).catch(report) })
+    .then(() => { app.ready() })
+    .catch(report)
   return runtime
 }
 

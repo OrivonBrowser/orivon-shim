@@ -107,6 +107,19 @@ export function netError (error: unknown): string {
 }
 
 const HOOKS = Symbol.for('orivon.electron.webRequestHooks')
+const EXTRA = Symbol.for('orivon.electron.webRequestExtra')
+
+/** A listener beside the app's own, as an extension's `chrome.webRequest` is: given the same details, answering as an app's callback does. */
+export interface ExtraHook {
+  readonly matches: (url: URL, type: ResourceType) => boolean
+  readonly hear: (details: Record<string, unknown>) => Record<string, unknown> | undefined
+}
+
+/** Adds `hook` for `event` of a session's `webRequest`, and answers what takes it away; `undefined` for anything else. */
+export function addExtraHook (webRequest: unknown, event: string, hook: ExtraHook): (() => void) | undefined {
+  if (typeof webRequest !== 'object' || webRequest === null) return undefined
+  return (webRequest as { [EXTRA]?: (event: string, hook: ExtraHook) => () => void })[EXTRA]?.(event, hook)
+}
 
 /** The hooks a session's `webRequest` holds, for the shim's client, or `undefined` for anything else. */
 export function webRequestHooks (webRequest: unknown): RequestHooks | undefined {
@@ -138,6 +151,7 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 
 export function createWebRequest (deps: WebRequestDeps): ElectronWebRequest {
   const listeners = new Map<HookEvent, { readonly filter: RequestFilter, readonly listener: (...args: unknown[]) => unknown }>()
+  const extras = new Map<string, Set<ExtraHook>>()
   const now = deps.now ?? Date.now
   let lastId = 0
 
@@ -156,7 +170,7 @@ export function createWebRequest (deps: WebRequestDeps): ElectronWebRequest {
   }
 
   const trip = (asker: Asker, signal: AbortSignal): HookTrip | undefined => {
-    if (listeners.size === 0) return undefined
+    if (listeners.size === 0 && extras.size === 0) return undefined
     const id = ++lastId
     const { webContents, initiatorOrigin, resourceType } = asker
     const detailsOf = (request: Outgoing, more: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -179,8 +193,20 @@ export function createWebRequest (deps: WebRequestDeps): ElectronWebRequest {
       return hook !== undefined && hook.filter.matches(request.url, resourceType) ? hook.listener : undefined
     }
 
-    /** Tells the listener of `event`, which is given no callback. */
+    const extrasOf = (event: HookEvent, request: Outgoing): ExtraHook[] => [...extras.get(event) ?? []].filter((hook) => hook.matches(request.url, resourceType))
+    const heard = (hooks: readonly ExtraHook[], details: () => Record<string, unknown>): Record<string, unknown> | undefined => {
+      let answer: Record<string, unknown> | undefined
+      for (const hook of hooks) {
+        let given: Record<string, unknown> | undefined
+        try { given = hook.hear(details()) } catch (error) { deps.report(error); continue }
+        if (given !== undefined) answer = { ...given, ...answer?.cancel === true ? { cancel: true } : {}, ...answer?.redirectURL === undefined ? {} : { redirectURL: answer.redirectURL } }
+      }
+      return answer
+    }
+
+    /** Tells the listeners of `event`, which are given no callback. */
     const tell = (event: HookEvent, request: Outgoing, details: () => Record<string, unknown>): void => {
+      heard(extrasOf(event, request), details)
       const listener = listenerOf(event, request)
       if (listener === undefined) return
       try { listener(details()) } catch (error) { deps.report(error) }
@@ -188,7 +214,8 @@ export function createWebRequest (deps: WebRequestDeps): ElectronWebRequest {
     /** What the listener of `event` gave its callback: an object, or `undefined` where there is no listener or it gave none. */
     const ask = async (event: HookEvent, request: Outgoing, details: () => Record<string, unknown>): Promise<Record<string, unknown> | undefined> => {
       const listener = listenerOf(event, request)
-      if (listener === undefined) return undefined
+      const extra = heard(extrasOf(event, request), details)
+      if (listener === undefined) return extra
       if (signal.aborted) throw signal.reason
       return await new Promise((resolve, reject) => {
         let settled = false
@@ -198,7 +225,9 @@ export function createWebRequest (deps: WebRequestDeps): ElectronWebRequest {
           if (settled) return
           settled = true
           signal.removeEventListener('abort', stop)
-          resolve(isObject(response) ? response : undefined)
+          // An extension's answer stands where the app's says nothing; either may cancel.
+          const own = isObject(response) ? response : undefined
+          resolve(extra === undefined ? own : { ...extra, ...own, ...(extra['cancel'] === true || own?.['cancel'] === true ? { cancel: true } : {}) })
         }
         try { listener(details(), callback) } catch (error) { deps.report(error) }
       })
@@ -254,6 +283,14 @@ export function createWebRequest (deps: WebRequestDeps): ElectronWebRequest {
   }
 
   const webRequest = Object.fromEntries(EVENTS.map((event) => [event, setter(event)])) as ElectronWebRequest
-  const matches = (url: URL, type: ResourceType): boolean => [...listeners.values()].some((hook) => hook.filter.matches(url, type))
-  return Object.assign(webRequest, { [HOOKS]: { trip, matches } satisfies RequestHooks })
+  const matches = (url: URL, type: ResourceType): boolean => [...listeners.values()].some((hook) => hook.filter.matches(url, type)) ||
+    [...extras.values()].some((hooks) => [...hooks].some((hook) => hook.matches(url, type)))
+  const add = (event: string, hook: ExtraHook): (() => void) => {
+    let hooks = extras.get(event)
+    if (hooks === undefined) { hooks = new Set(); extras.set(event, hooks) }
+    hooks.add(hook)
+    deps.listening?.()
+    return () => { hooks.delete(hook); if (hooks.size === 0) extras.delete(event) }
+  }
+  return Object.assign(webRequest, { [HOOKS]: { trip, matches } satisfies RequestHooks, [EXTRA]: add })
 }

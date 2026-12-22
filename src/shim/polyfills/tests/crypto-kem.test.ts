@@ -260,10 +260,11 @@ describe('arguments and errors', () => {
     expect([shim.encapsulate.length, shim.decapsulate.length, shim.encapsulate.name, shim.decapsulate.name]).toEqual([real.encapsulate.length, real.decapsulate.length, real.encapsulate.name, real.decapsulate.name])
   })
 
-  it('refuses a CryptoKey by name', async () => {
-    const cryptoKey = await nodeCrypto.webcrypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])
-    for (const call of [() => shim.encapsulate(cryptoKey.publicKey), () => shim.decapsulate(cryptoKey.privateKey, Buffer.alloc(1)), () => shim.encapsulate({ key: cryptoKey.publicKey })]) {
-      expect(outcome(call)).toMatch(/OrivonShimError|CryptoKey/)
+  it('takes a CryptoKey of crypto.webcrypto.subtle, alone or in an object', async () => {
+    const own = page.webcrypto.subtle
+    const pair = await own.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']) as CryptoKeyPair
+    for (const [open, sealed] of [[pair.privateKey, shim.encapsulate(pair.publicKey as never)!], [{ key: pair.privateKey }, shim.encapsulate({ key: pair.publicKey } as never)!]] as const) {
+      expect(Buffer.from(shim.decapsulate(open as never, sealed.ciphertext)!)).toEqual(Buffer.from(sealed.sharedKey))
     }
   })
 })

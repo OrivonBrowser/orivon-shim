@@ -4,8 +4,10 @@
 import { getOrivon } from '../orivon-global.js'
 import { nodeModule } from '../polyfills/module-proxy.js'
 import { Socket } from './dgram-socket.js'
+import { _createSocketHandle } from './dgram-handle.js'
 
 export { Socket } from './dgram-socket.js'
+export { _createSocketHandle } from './dgram-handle.js'
 
 /** createSocket('udp4' | 'udp6' | {type, ...}[, messageListener]) -- the type/options are accepted for API-shape compatibility; orivon.net.udpBind has no dual-stack or socket-option surface to route them to. */
 export function createSocket (typeOrOptions: unknown, messageListener?: (msg: Buffer, rinfo: unknown) => void): Socket {
@@ -18,4 +20,4 @@ export function createSocket (typeOrOptions: unknown, messageListener?: (msg: Bu
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/dgram.js'
 
-export default nodeModule('dgram', { createSocket, Socket })
+export default nodeModule('dgram', { createSocket, Socket, _createSocketHandle })

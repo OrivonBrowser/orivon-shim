@@ -382,7 +382,8 @@ export async function buildDist (outDir: string = join(ROOT, 'dist')): Promise<D
     chunkNames: 'chunks/[name]-[hash]',
     metafile: true,
     logLevel: 'silent',
-    plugins: [entriesPlugin(sources), engineWorkersPlugin(), orivonShimPlugin()]
+    // Left as written: a site's bundler rewrites them with its own code, through `@orivon/shim/vite` or `/webpack`.
+    plugins: [entriesPlugin(sources), engineWorkersPlugin(), orivonShimPlugin({ asyncContext: false })]
   })
   const exportsOf: Record<string, readonly string[]> = {}
   for (const [path, output] of Object.entries(modules.metafile.outputs)) {
@@ -410,7 +411,8 @@ export async function buildDist (outDir: string = join(ROOT, 'dist')): Promise<D
       platform: 'browser',
       target: 'es2023',
       logLevel: 'silent',
-      plugins: [orivonShimPlugin()],
+      // No build of an app reads these again, and each loads before anything is known of it.
+      plugins: [orivonShimPlugin({ asyncContext: true })],
       ...(entry.minify === undefined ? {} : MINIFY[entry.minify])
     })
     written.push(entry.out)

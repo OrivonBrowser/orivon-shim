@@ -7,11 +7,13 @@ import type { ExtensionEnv, Loaded, PageTarget } from './host.js'
 import { joined, matchPattern, type ContentScript } from './manifest.js'
 import { createChrome, contentContext } from './chrome-api.js'
 import { extensionPath } from './pages.js'
+import { extensionLinker, withImports } from './modules.js'
+import type { Linker } from '../esm-link.js'
 import { fetchWith } from './resources.js'
 import type { RealmGlobal } from '../seams.js'
 
 /** The scope's `eval`, run in the page's realm. It is sloppy code, so a script's `var` and functions stay in the scope. */
-const WORLD = '(function (chrome, browser, fetch) { var next = (function* () { var code = yield; for (;;) { try { code = yield { value: eval(code) } } ' +
+const WORLD = '(function (chrome, browser, fetch, __ovImport) { var next = (function* () { var code = yield; for (;;) { try { code = yield { value: eval(code) } } ' +
   'catch (error) { code = yield { error: error } } } })(); next.next(); return function (code) { return next.next(code).value } })'
 
 export interface World {
@@ -31,13 +33,20 @@ export function worldOf (env: ExtensionEnv, loaded: Loaded, page: PageTarget): W
   if (world === undefined) {
     const context = contentContext(env, loaded, page)
     const chrome = createChrome(env, loaded, context)
-    const make = realmEval(page.realm)(WORLD) as (chrome: unknown, browser: unknown, fetch: unknown) => (code: string) => { value?: unknown, error?: unknown }
+    const make = realmEval(page.realm)(WORLD) as (chrome: unknown, browser: unknown, fetch: unknown, importer: unknown) => (code: string) => { value?: unknown, error?: unknown }
     const own = (page.realm as unknown as { fetch?: unknown }).fetch
-    const step = make(chrome, chrome, fetchWith(page.realm as object, own, (address) => extensionPath(address, loaded), env.files))
+    // `import()` of a content script: a module of the extension, evaluated in this scope so it has the same `chrome`.
+    let linker: Linker | undefined
+    const importer = async (specifier: unknown, options?: unknown): Promise<unknown> => {
+      linker ??= extensionLinker(env, loaded, (code) => world?.run(code))
+      if (linker === undefined) throw new TypeError(`Failed to fetch dynamically imported module: ${String(specifier)}`)
+      return await linker.import(specifier, loaded.extension.url, options)
+    }
+    const step = make(chrome, chrome, fetchWith(page.realm as object, own, (address) => extensionPath(address, loaded), env.files), importer)
     world = {
       run: (code) => {
         // `window.chrome` in an isolated world is the extension's: the page's own is not that object.
-        const answer = step(code.replace(/\b(?:window|self|globalThis)(?:\?\.|\.)chrome\b/g, 'chrome'))
+        const answer = step(withImports(env, code, '__ovImport').code.replace(/\b(?:window|self|globalThis)(?:\?\.|\.)chrome\b/g, 'chrome'))
         if ('error' in answer) throw answer.error
         return answer.value
       }

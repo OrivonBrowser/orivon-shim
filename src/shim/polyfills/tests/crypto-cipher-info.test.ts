@@ -3,7 +3,6 @@
 // cipher the page does not have is `undefined`, where Node answers.
 
 import { getCipherInfo as nodeGetCipherInfo } from 'node:crypto'
-import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
 import crypto, { getCipherInfo } from '../crypto.js'
 import { outcomeOf } from './support/crypto-outcome.js'
@@ -12,13 +11,12 @@ type Info = (...args: unknown[]) => unknown
 const shimInfo = getCipherInfo as unknown as Info
 const realInfo = nodeGetCipherInfo as unknown as Info
 
-// The names the page's createCipheriv takes: browserify-cipher's own list, which a page build gets from its browser entry.
-const taken = createRequire(import.meta.url)('browserify-cipher/browser') as { getCiphers: () => string[] }
-const NAMES = taken.getCiphers()
+// The names the page's createCipheriv takes.
+const NAMES = (crypto as unknown as { getCiphers: () => string[] }).getCiphers()
 
 describe('crypto.getCipherInfo', () => {
   it('answers for every cipher the page has as Node does, by name in any case and by number', () => {
-    expect(NAMES).toHaveLength(35)
+    expect(NAMES).toHaveLength(58)
     for (const name of NAMES) {
       const real = realInfo(name) as { nid: number }
       expect(real, name).toBeDefined()
@@ -30,11 +28,11 @@ describe('crypto.getCipherInfo', () => {
   })
 
   it('is undefined for a name or number the page has no cipher for, where Node knows ciphers', () => {
-    for (const name of ['aes-128-xts', 'chacha20-poly1305', 'aes-128-ccm', 'camellia-128-cbc', 'id-aes128-gcm', 'nope', '', '419', 'des-ede3-ecb']) {
+    for (const name of ['aes-128-xts', 'aria-128-gcm', 'camellia-128-cbc', 'sm4-cbc', 'nope', '', '419', 'des-ede3-ecb']) {
       expect(shimInfo(name), name).toBeUndefined()
     }
-    for (const nid of [0, 1, -1, 9999999, 1019, 913, 958]) expect(shimInfo(nid), String(nid)).toBeUndefined()
-    expect(realInfo('chacha20-poly1305')).toBeDefined()
+    for (const nid of [0, 1, -1, 9999999, 913]) expect(shimInfo(nid), String(nid)).toBeUndefined()
+    expect(realInfo('aes-128-xts')).toBeDefined()
   })
 
   it('gives Node\'s answer for the keyLength and ivLength options, a vector of any length for GCM, and refuses a size the cipher does not take', () => {

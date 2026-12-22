@@ -251,4 +251,9 @@ export function createInterface (input?: any, output?: any, completer?: any, ter
   return new Interface(input, output, completer, terminal)
 }
 
+// `readline-interface.ts` has an `Interface` and a `createInterface` of its own: bundled into one file, one of each pair is
+// renamed (`Interface2`), so both are named as Node names them, whatever a bundler calls the bindings.
+Object.defineProperty(Interface, 'name', { __proto__: null, value: 'Interface', configurable: true } as PropertyDescriptor)
+Object.defineProperty(createInterface, 'name', { __proto__: null, value: 'createInterface', configurable: true } as PropertyDescriptor)
+
 export default { Interface, Readline, createInterface }

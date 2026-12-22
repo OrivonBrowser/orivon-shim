@@ -4313,6 +4313,61 @@
       },
       "partition": 2
     },
+    "extension-requests": {
+      "imported": {
+        "default": "from m",
+        "url": "chrome-extension://"
+      },
+      "bg": {
+        "word": "dep",
+        "count": 3,
+        "lazy": "import() is disallowed on ServiceWorkerGlobalScope by the HT",
+        "events": [],
+        "all": [
+          {
+            "id": 2,
+            "active": false,
+            "url": "/two"
+          },
+          {
+            "id": 1,
+            "active": false,
+            "url": "/one"
+          }
+        ],
+        "active": [],
+        "activeHere": [],
+        "here": [
+          {
+            "id": 2,
+            "active": false,
+            "url": "/two"
+          },
+          {
+            "id": 1,
+            "active": false,
+            "url": "/one"
+          }
+        ],
+        "last": [],
+        "inactive": [
+          {
+            "id": 2,
+            "active": false,
+            "url": "/two"
+          },
+          {
+            "id": 1,
+            "active": false,
+            "url": "/one"
+          }
+        ],
+        "sender": {
+          "id": 2,
+          "active": false
+        }
+      }
+    },
     "later-windows": {
       "titleBefore": "Given",
       "titleAfter": "Paged",

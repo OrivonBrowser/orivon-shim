@@ -11,7 +11,7 @@ import { validatedPath } from './argument-checks.js'
 import { doRm } from './core.js'
 import { doRmSync, doMkdtempSync } from './core-sync.js'
 import { doMkdtemp } from './copy.js'
-import { pathText, type PathLike } from './paths.js'
+import { pathText, workingDirectory, type PathLike } from './paths.js'
 
 export interface MkdtempOptions { encoding?: string | null }
 
@@ -43,13 +43,17 @@ function refuseBuffer (path: Buffer): never {
   throw invalidArgType('paths[1]', 'of type string', path)
 }
 
+/** `made` from the root, as Node resolves it while the folder is made: a later `chdir` does not move what `remove` takes. */
+const resolved = (made: string): string => made.startsWith('/') ? made : `${workingDirectory()}/${made}`
+
 export function mkdtempDisposableSync (prefix: PathLike, options?: MkdtempOptions | string | null): DisposableDirectory {
   const encoding = encodingOption(options)
   validatedPath(prefix, 'prefix')
   const made = doMkdtempSync(pathText(prefix))
   if (typeof made !== 'string') return refuseBuffer(made)
   if (encoding === 'buffer') refuseBuffer(Buffer.from(made))
-  const remove = (): void => { doRmSync(made, { recursive: true, force: true }) }
+  const full = resolved(made)
+  const remove = (): void => { doRmSync(full, { recursive: true, force: true }) }
   return { path: made, remove, [Symbol.dispose] () { remove() } }
 }
 
@@ -58,6 +62,7 @@ export async function mkdtempDisposable (prefix: PathLike, options?: MkdtempOpti
   validatedPath(prefix, 'prefix')
   const made = await doMkdtemp(prefix, options)
   if (typeof made !== 'string') return refuseBuffer(made)
-  const remove = async (): Promise<void> => { await doRm(made, { recursive: true, force: true }) }
+  const full = resolved(made)
+  const remove = async (): Promise<void> => { await doRm(full, { recursive: true, force: true }) }
   return { __proto__: null, path: made, remove, async [Symbol.asyncDispose] () { await remove() } } as AsyncDisposableDirectory
 }

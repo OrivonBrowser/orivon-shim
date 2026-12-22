@@ -15,6 +15,7 @@ import type { SchemeTable } from './protocol.js'
 import { resolveHost, type Lookup, type ResolvedHost } from './resolve-host.js'
 import { createMainFetch, type NodeLayer } from './main-fetch.js'
 import { cookieAccess } from './session-cookies.js'
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import type { RequestHooks } from './web-request.js'
 
@@ -121,5 +122,5 @@ export function createNet (realm: NetRealm, main?: MainNetwork, requests?: Reque
     isOnline: online,
     get online () { return online() }
   }
-  return refusingProxy(known, (member) => notConsidered(`net.${member}`))
+  return refusingProxy(known, (member) => notConsidered(`net.${member}`), REFUSED_MEMBERS.net ?? [])
 }

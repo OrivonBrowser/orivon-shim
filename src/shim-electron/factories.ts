@@ -20,6 +20,7 @@ import { createCookieStorage, type CookieFs } from './cookie-storage.js'
 import { contextBridgeModule } from './context-bridge.js'
 import { watchDownloads, type WatchedFs } from './downloads-watch.js'
 import { installExtensions } from './extensions/module.js'
+import { moduleToolkit } from './esm-link.js'
 import { createDesktopCapturer, type LegacyNavigator } from './desktop-capturer.js'
 import { createDialog, dialogDeps } from './dialog.js'
 import type { DialogWindow } from './message-box.js'
@@ -53,12 +54,14 @@ import type { DownloadFs } from './download-item.js'
 import { cookieAccess } from './session-cookies.js'
 import { createShell, type ShellDeps, type TrashFs } from './shell.js'
 import { Tray } from './tray.js'
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import { createUnlisted } from './unlisted.js'
 import { utilityProcessModule } from './utility-process.js'
 import { realmOf, dropDocument } from './web-contents.js'
 import { createWebFrame } from './web-frame.js'
 import { createWebFrameMain, type WebFrameMain } from './web-frame-main.js'
+import { pageRuntimeOf } from './runtime.js'
 import { webRequestHooks } from './web-request.js'
 
 export { createPageHost } from './page-hold.js'
@@ -177,7 +180,7 @@ const desktopCapturerModule: ModuleFactory = ({ global }) => ({
     images: imagesOf(global),
     onGesture: (run) => { for (const type of ['pointerdown', 'keydown']) global.document?.addEventListener(type, run, true) },
     random: () => crypto.randomUUID()
-  }), (member) => notConsidered(`desktopCapturer.${member}`))
+  }), (member) => notConsidered(`desktopCapturer.${member}`), REFUSED_MEMBERS.desktopCapturer ?? [])
 })
 
 /** `Menu` and `MenuItem`, and what shows them: the application menu a runtime keeps is its own. */
@@ -213,12 +216,12 @@ const downloadsModule: ModuleFactory = ({ global, app }) => {
 const trayModule: ModuleFactory = () => ({ Tray })
 
 /**
- * The realm's Node layer: the `http`, `https`, `zlib` and `fs` a built app's runtime carries, which `require` answers
- * once the runtime script has run. A realm with no runtime (a page that only imports `electron`) has none, and so
- * has a runtime that lacks one of them: each read asks again, so a layer that arrives later is found.
+ * The realm's Node layer: the `http`, `https`, `zlib` and `fs` of its runtime, which `require` answers once a built
+ * app's runtime script, or the plugin's `electron` module of a page with no boot, has given them. A runtime that lacks
+ * one of them has no layer: each read asks again, so a layer that arrives later is found.
  */
 function runtimeOf (global: RealmGlobal): RuntimeApi | undefined {
-  return global.__orivonElectron?.runtime ?? undefined
+  return global.__orivonElectron?.runtime ?? pageRuntimeOf(global)
 }
 
 function nodeLayer (global: RealmGlobal): NodeLayer | undefined {
@@ -400,6 +403,7 @@ const sessionModule: ModuleFactory = ({ global, electron, app, windows, task, re
     session: module,
     fs: () => runtimeModule(global, 'fs'),
     crypto: () => runtimeModule(global, 'crypto'),
+    modules: () => moduleToolkit(runtimeModule(global, 'module')),
     contents: () => contentsOf(windows),
     realmOf,
     task,
@@ -484,7 +488,7 @@ const webContentsModule: ModuleFactory = ({ windows, global }) => {
       getAllWebContents: all,
       fromId: (id: number) => all().find((contents) => (contents as { id: number }).id === id),
       getFocusedWebContents: () => global.document?.hasFocus?.() === true ? windows.tab : null
-    }, (member) => notConsidered(`webContents.${member}`))
+    }, (member) => notConsidered(`webContents.${member}`), REFUSED_MEMBERS.webContents ?? [])
   }
 }
 

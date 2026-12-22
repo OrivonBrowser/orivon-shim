@@ -7,6 +7,7 @@
 // asynchronous calls read both, and what `orivon.secrets` sealed directly.
 
 import { refuse } from './errors.js'
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import { RUNTIME_GLOBAL, type BootStep } from './seams.js'
 import type { Orivon } from '../contracts/capability-api.js'
@@ -212,7 +213,7 @@ export function createSafeStorage (orivon: Pick<Orivon, 'secrets'>, deps: SafeSt
       return { shouldReEncrypt: false, result }
     }
   }
-  return refusingProxy(known, (prop) => notConsidered(`safeStorage.${prop}`))
+  return refusingProxy(known, (prop) => notConsidered(`safeStorage.${prop}`), REFUSED_MEMBERS.safeStorage ?? [])
 }
 
 /**
@@ -220,6 +221,10 @@ export function createSafeStorage (orivon: Pick<Orivon, 'secrets'>, deps: SafeSt
  * `orivon.secrets.available()` is `false` for a site with no `secrets` grant, and nothing is opened or written then.
  */
 export const openSafeStorage: BootStep = async (env) => {
-  const electron = env.global[RUNTIME_GLOBAL]?.runtime?.require('electron') as { safeStorage?: { [OPEN_KEY]?: () => Promise<void> } } | undefined
-  await electron?.safeStorage?.[OPEN_KEY]?.()
+  await openKeyOf(env.global[RUNTIME_GLOBAL]?.runtime?.require('electron'))
+}
+
+/** Opens the key of the `safeStorage` of `electron`, where it has one. */
+export async function openKeyOf (electron: unknown): Promise<void> {
+  await (electron as { safeStorage?: { [OPEN_KEY]?: () => Promise<void> } } | undefined)?.safeStorage?.[OPEN_KEY]?.()
 }

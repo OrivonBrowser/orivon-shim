@@ -30,14 +30,16 @@ import { toBytes, toBytesJoined } from '../stream-bytes.js'
 import { isIP } from './isip.js'
 import { validatePort } from './args.js'
 import { lookup } from './dns-lookup.js'
+import { installConnect } from './dgram-connect.js'
 import * as options from './dgram-options.js'
 import { notRunning, type SocketState } from './dgram-options.js'
 import { refusedOpen } from './refused.js'
 import { refuseShim } from '../errors.js'
 import { openAtScope, scopeForHost } from '../bind-scope.js'
+import { listenSpec } from './server-handle.js'
 import { portReleased, releasingPort } from '../port-releases.js'
 import type { BindScope } from '../../contracts/index.js'
-import { fromEventLoop } from '../uncaught.js'
+import { frameHere, fromEventLoop } from '../uncaught.js'
 // One of the eight approved core-polyfill packages (module-map.ts) --
 // imported directly rather than relying on a global `Buffer`. bencode
 // (underneath bittorrent-dht) calls Buffer.isBuffer() on what a 'message'
@@ -140,6 +142,13 @@ export function refusalsOf (socket: Socket): ReadableStream<SendRefusal> | undef
 const setReceiveSize = options.setBufferSize('uv_recv_buffer_size')
 const setSendSize = options.setBufferSize('uv_send_buffer_size')
 
+export interface Socket {
+  connect (port: number, address?: string, callback?: (error?: Error) => void): void
+  connect (port: number, callback?: (error?: Error) => void): void
+  disconnect (): void
+  remoteAddress (): { address: string, family: string, port: number }
+}
+
 export class Socket extends EventEmitter {
   private readonly bindFn: UdpBindFn
   private readonly lookupFn: UdpLookupFn
@@ -149,6 +158,8 @@ export class Socket extends EventEmitter {
   private bindPort = 0
   private writer: WritableStreamDefaultWriter<{ data: Uint8Array, address: string, port: number, family: 'IPv4' | 'IPv6' }> | null = null
   private closing = false
+  /** The context the socket was made in, which its messages and errors are told in. */
+  private readonly made = frameHere()
 
   constructor (bindFn: UdpBindFn, lookupFn: UdpLookupFn = defaultLookup) {
     super()
@@ -183,8 +194,10 @@ export class Socket extends EventEmitter {
     const rest = [...args]
     const callback = typeof rest[rest.length - 1] === 'function' ? rest.pop() as () => void : undefined
     const first = rest[0]
-    const port = typeof first === 'object' && first !== null ? (first as { port?: number }).port ?? 0 : (typeof first === 'number' ? first : 0)
-    const address = typeof first === 'object' && first !== null ? (first as { address?: unknown }).address : rest[1]
+    // A handle of `dgram._createSocketHandle` names what to bind.
+    const held = listenSpec(first)
+    const port = held?.port ?? (typeof first === 'object' && first !== null ? (first as { port?: number }).port ?? 0 : (typeof first === 'number' ? first : 0))
+    const address = held !== undefined ? held.host : typeof first === 'object' && first !== null ? (first as { address?: unknown }).address : rest[1]
     // Node reads a falsy address as "every interface".
     const host = typeof address === 'string' && address !== '' ? address : undefined
     const wanted = scopeForHost(host)
@@ -245,10 +258,10 @@ export class Socket extends EventEmitter {
           if (done) return
           const rinfo: RemoteInfo = { address: value.address, port: value.port, family: value.family, size: value.data.length }
           // A 'message' listener that throws stops neither this loop nor the socket, as in Node.
-          fromEventLoop(() => { this.emit('message', Buffer.from(value.data), rinfo) })
+          fromEventLoop(() => { this.emit('message', Buffer.from(value.data), rinfo) }, this.made)
         }
       } catch (error) {
-        if (!this.closing) fromEventLoop(() => { this.emit('error', toNodeError(error)) })
+        if (!this.closing) fromEventLoop(() => { this.emit('error', toNodeError(error)) }, this.made)
       }
     })()
   }
@@ -333,3 +346,7 @@ export class Socket extends EventEmitter {
     options.dropSourceSpecificMembership(this.optionState(), sourceAddress, groupAddress)
   }
 }
+
+installConnect(Socket)
+// Node's name, whatever a bundler calls the class beside `net`'s.
+Object.defineProperty(Socket, 'name', { value: 'Socket' })

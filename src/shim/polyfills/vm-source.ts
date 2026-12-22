@@ -274,6 +274,12 @@ export function analyseScript (source: string): ScriptAnalysis {
 
   const declarations: AstNode[] = []
   for (const statement of body) collectVarDeclarations(statement, declarations)
+  // What a `for` declares is part of its head, and is no statement of its own.
+  const heads = new Set<AstNode>()
+  walk(program as unknown as AstNode, (node) => {
+    const head = node.type === 'ForStatement' ? node.init : node.type === 'ForInStatement' || node.type === 'ForOfStatement' ? node.left : undefined
+    if (isNode(head)) heads.add(head)
+  })
   for (const declaration of declarations) {
     const names: string[] = []
     let simple = true
@@ -282,8 +288,14 @@ export function analyseScript (source: string): ScriptAnalysis {
       if ((declarator.id as AstNode).type !== 'Identifier') simple = false
     }
     vars.push(...names)
-    // A strict script's own `var` would stay local to its evaluation, so the keyword gives way to an assignment on the context.
-    if (strict && simple) edits.push({ start: declaration.start, end: declaration.start + 3, text: '   ' })
+    // A strict script's own `var` would stay local to its evaluation, so the keyword gives way to an assignment on the
+    // context: in a `for`'s head by blanking it, and as a statement inside a declaration that completes with nothing.
+    if (strict && heads.has(declaration)) {
+      if (simple) edits.push({ start: declaration.start, end: declaration.start + 3, text: '   ' })
+    } else if (strict) {
+      const last = (declaration.declarations as AstNode[]).at(-1) as AstNode
+      edits.push({ start: declaration.start, end: declaration.start + 3, text: `var ${RESERVED_PREFIX}D=void(` }, { start: last.end, end: last.end, text: ')' })
+    }
   }
   for (const name of vars) assigned.add(name)
 
@@ -298,6 +310,28 @@ export function analyseScript (source: string): ScriptAnalysis {
     strict,
     ...magicComments(source)
   }
+}
+
+/**
+ * `source` with its top-level `let`, `const` and `class` declarations written as `var`, so a script of the page's own
+ * context leaves them for the next one. A declaration of a name `keeps` refuses stays as written. `let` and `const`
+ * give way to `var` in as many characters, so no column moves.
+ */
+export function lexicalsAsVars (source: string, keeps: (name: string) => boolean): string {
+  const program = ScriptParser.parse(source, { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: true })
+  const edits: Edit[] = []
+  for (const statement of program.body as unknown as AstNode[]) {
+    const names: string[] = []
+    if (statement.type === 'ClassDeclaration') {
+      patternNames(statement.id, names)
+      if (names.every(keeps)) edits.push({ start: statement.start, end: statement.start, text: `var ${names[0] as string}=` }, { start: statement.end, end: statement.end, text: ';' })
+    } else if (statement.type === 'VariableDeclaration' && (statement.kind === 'let' || statement.kind === 'const')) {
+      for (const declarator of statement.declarations as AstNode[]) patternNames(declarator.id, names)
+      const keyword = statement.kind === 'let' ? 'var' : 'var  '
+      if (names.every(keeps)) edits.push({ start: statement.start, end: statement.start + keyword.length, text: keyword })
+    }
+  }
+  return applyEdits(source, edits)
 }
 
 /** `source` with everything outside `ranges` blanked. */

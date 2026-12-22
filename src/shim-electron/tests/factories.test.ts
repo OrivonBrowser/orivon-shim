@@ -34,7 +34,8 @@ const BUILT = [
   'shell', 'powerSaveBlocker', 'desktopCapturer', 'Menu', 'MenuItem', 'Tray', 'webContents', 'session', 'protocol', 'nativeTheme',
   'webFrame', 'net', 'screen', 'powerMonitor', 'crashReporter', 'globalShortcut', 'autoUpdater', 'nativeImage', 'View', 'WebContentsView', 'BaseWindow',
   'BrowserView', 'webUtils', 'Notification', 'systemPreferences', 'inAppPurchase', 'pushNotifications', 'netLog', 'contentTracing',
-  'sharedTexture', 'ShareMenu', 'TouchBar', 'ImageView', 'WebSocket', 'parentPort', 'IpcMainServiceWorker'
+  'sharedTexture', 'ShareMenu', 'TouchBar', 'ImageView', 'WebSocket', 'parentPort', 'IpcMainServiceWorker',
+  'utilityProcess'
 ]
 
 function thrown (run: () => unknown): { name?: string, reason?: string, api?: string } {
@@ -87,7 +88,7 @@ describe('REAL_FACTORIES', () => {
     expect(electron.powerSaveBlocker.isStarted(1)).toBe(false)
     expect(typeof electron.desktopCapturer.getSources).toBe('function')
     expect(typeof electron.MessageChannelMain).toBe('function')
-    expect(thrown(() => electron.desktopCapturer.somethingElse())).toMatchObject({ name: 'ElectronShimError', api: 'desktopCapturer.somethingElse' })
+    expect(electron.desktopCapturer.somethingElse).toBeUndefined()
     for (const { name, type } of EXPORT_DATA.exports) {
       if (BUILT.includes(name)) continue
       const standIn = electron[name]
@@ -108,12 +109,12 @@ describe('REAL_FACTORIES', () => {
     expect(realPage().electron.Menu.getApplicationMenu().items.map((item: { label: string }) => item.label)).toEqual(['File', 'Edit', 'View', 'Window'])
   })
 
-  it('an export no file builds is made from its rows: its listed members answer, any other throws by name', () => {
+  it('an export no file builds is made from its rows: its listed members answer, a name Electron does not have is undefined', () => {
     const { electron } = realPage()
     expect([electron.crashReporter.start({ submitURL: 'https://example.com/' }), electron.autoUpdater.checkForUpdates()]).toEqual([undefined, undefined])
     expect(electron.powerMonitor.on('suspend', () => {})).toBe(electron.powerMonitor)
     expect(electron.nativeImage.createFromPath('/orivon/app/icon.png').isEmpty()).toBe(true)
-    expect(thrown(() => electron.powerMonitor.somethingElse())).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'powerMonitor.somethingElse' })
+    expect(electron.powerMonitor.somethingElse).toBeUndefined()
   })
 
   it('globalShortcut answers as Electron does for a key it cannot take: register false, the rest quiet, and no member throws', () => {
@@ -126,13 +127,14 @@ describe('REAL_FACTORIES', () => {
       .toEqual([undefined, undefined, undefined])
     expect([keys.isSuspended(), keys.setSuspended(true)]).toEqual([false, undefined])
     expect(pressed).toBe(0)
-    expect(thrown(() => keys.somethingElse())).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'globalShortcut.somethingElse' })
+    expect(keys.somethingElse).toBeUndefined()
   })
 
   it('a member no code gives throws by name, or rejects by name where Electron answers a promise, and a member Linux has not reads undefined', async () => {
     const { electron } = realPage()
     const window = new electron.BrowserWindow()
-    expect(thrown(() => window.webContents.startDrag({ file: '/x', icon: '' }))).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'webContents.startDrag' })
+    // `startDrag` is implemented: an icon it cannot load throws Electron's own `Error`.
+    expect(() => window.webContents.startDrag({ file: '/x', icon: '' })).toThrow("Failed to load image from path ''")
     await expect(window.capturePage()).rejects.toMatchObject({ reason: 'desktop-shell', api: 'BrowserWindow.capturePage' })
     await expect(window.webContents.printToPDF({})).rejects.toMatchObject({ reason: 'desktop-shell', api: 'webContents.printToPDF' })
     await expect(electron.session.defaultSession.loadExtension('/x')).rejects.toThrow('Extension directory not found: /x')

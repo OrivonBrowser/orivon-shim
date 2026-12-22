@@ -1,22 +1,25 @@
-// chmod and lchmod. orivon.fs has no mode to set (README.md's Design notes),
-// so each succeeds after the check that matters to a caller: the path exists
-// and is inside the app's files. A library that tightens a directory on first
-// start (`chmod 0700`) then runs; what it asked for is not stored, and stat
-// reports the fixed mode stats.ts documents. ownership.ts does the same for chown.
+// chmod and lchmod. orivon.fs has no mode to set, so the shim keeps it (modes.ts): the path must exist and be inside the
+// app's files, and `stat` answers the mode from then on. ownership.ts is chown's.
 
-import { doAccess } from './core.js'
+import { findStat } from './core.js'
+import { findStatSync } from './core-sync.js'
+import { changeMode } from './modes.js'
+import { flushRecords, flushRecordsSync } from './records.js'
+import { trySyncFs } from './sync-orivon.js'
 import { assertMode, confineSync, fsError, pathText, type PathLike } from './paths.js'
 import type { NodeCallback } from './handle.js'
 import { fromEventLoop } from '../uncaught.js'
 
 export async function doChmod (path: PathLike, mode: unknown): Promise<void> {
   assertMode(mode)
-  await doAccess(path, 'chmod')
+  const { stat, identity } = await findStat(path, 'chmod', true)
+  changeMode(identity, stat, mode)
+  await flushRecords()
 }
 
 export function chmod (path: PathLike, mode: unknown, callback: NodeCallback<void>): void {
   assertMode(mode)
-  doAccess(path, 'chmod').then(
+  doChmod(path, mode).then(
     () => { fromEventLoop(() => { callback(null) }) },
     (error) => { fromEventLoop(() => { callback(error as Error) }) }
   )
@@ -25,12 +28,18 @@ export function chmod (path: PathLike, mode: unknown, callback: NodeCallback<voi
 export const lchmod = chmod
 
 /**
- * `exists` is the caller's existence check: fs.existsSync, which works on a page too. It answers
- * false for a path outside the app's files, so the confinement check comes first and reports the
- * denial the asynchronous forms do.
+ * With a synchronous twin (the page's or a Worker's) the mode is kept. Without one, `exists` (fs.existsSync, which works
+ * there too) is the only check there is: it answers false for a path outside the app's files, so the confinement check
+ * comes first and reports the denial the asynchronous forms do, and nothing is kept.
  */
 export function chmodSyncWith (exists: (path: PathLike) => boolean, path: PathLike, mode: unknown): void {
   assertMode(mode)
-  confineSync(path, 'chmod', 'fs.chmodSync')
-  if (!exists(path)) throw fsError('ENOENT', 'no such file or directory', 'chmod', pathText(path))
+  if (trySyncFs() === undefined) {
+    confineSync(path, 'chmod', 'fs.chmodSync')
+    if (!exists(path)) throw fsError('ENOENT', 'no such file or directory', 'chmod', pathText(path))
+    return
+  }
+  const { stat, identity } = findStatSync(path, 'chmod', 'fs.chmodSync', true)
+  changeMode(identity, stat, mode)
+  flushRecordsSync('fs.chmodSync')
 }

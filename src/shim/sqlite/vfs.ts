@@ -1,8 +1,13 @@
 // A SQLite VFS over the app's files (files.ts), registered through the
 // package's JavaScript VFS interface. No locking, like SQLite's own
-// `unix-none`: one connection uses a database file at a time. The rollback
-// journal is a real file beside the database, so a commit is durable and only
-// the pages a transaction changed are written.
+// `unix-none`: one connection uses a database file at a time, and the VFS
+// holds to that: a second open of a database file this engine has open is
+// refused as `SQLITE_BUSY`, which is also what `ATTACH` and `VACUUM INTO` of
+// such a file get. A connection in another Worker is not seen from here. The
+// rollback journal, or the write-ahead log, is a real file beside the
+// database, so a commit is durable and only the pages a transaction changed
+// are written. The write-ahead log's index is shared memory in the engine's
+// heap, not a file.
 
 import { bufferedFile, type BufferedFile } from './buffered-file.js'
 import { orivonSqliteFiles, type SqliteFile, type SqliteOpenMode } from './files.js'
@@ -14,6 +19,9 @@ const SECTOR_SIZE = 4096
 const MAX_PATHNAME = 1024
 const LOCK_SHARED = 1
 const FCNTL_COMMIT_PHASETWO = 22
+const SHM_UNLOCK = 1
+const WAL_HEADER_BYTES = 32
+const WAL_FRAME_HEADER_BYTES = 24
 /** The journal header's fields: the bytes SQLite rewrites at offset 0 to mark records valid or, in exclusive mode, the journal finished. */
 const JOURNAL_HEADER_FIELDS = 28
 
@@ -21,6 +29,8 @@ interface OpenFile {
   readonly file: BufferedFile
   readonly path: string
   readonly deleteOnClose: boolean
+  /** Whether SQLite opened the file as a named main database (not a journal, a log, or a temporary file). */
+  readonly database: boolean
 }
 
 const installed = new WeakSet<object>()
@@ -50,13 +60,34 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
     }
   }
 
+  // The write-ahead log's index lives in memory shared between the connections of one file. One connection uses a file at a
+  // time, so the regions are the engine's own memory, one set for each open file, and every lock is granted.
+  const regionsOf = new Map<number, number[]>()
+  const releaseRegions = (pFile: number): void => {
+    for (const region of regionsOf.get(pFile) ?? []) wasm.dealloc(region)
+    regionsOf.delete(pFile)
+  }
+
+  /** The log files whose latest frame header marked a commit: the next write to each is that frame's page. */
+  const commitFramePending = new Set<number>()
+  /** Writes out every open file, the database's first: a commit or a checkpoint is done when what it wrote is in the files, however the connection locks. */
+  const everyFileFlushed = (): number => {
+    for (const pFile of open.keys()) {
+      const pending = flushed(pFile)
+      if (pending !== 0) return pending
+    }
+    return 0
+  }
+
   const ioMethods = new capi.sqlite3_io_methods()
-  ioMethods.$iVersion = 1
+  ioMethods.$iVersion = 2
   sqlite3.vfs.installVfs({
     io: {
       struct: ioMethods,
       methods: {
         xClose (pFile: number) {
+          releaseRegions(pFile)
+          commitFramePending.delete(pFile)
           const entry = open.get(pFile)
           if (entry === undefined) return 0
           open.delete(pFile)
@@ -88,9 +119,15 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
         xWrite (pFile: number, pSrc: number, amount: number, offset: number | bigint) {
           try {
             const entry = open.get(pFile)!
-            entry.file.write(Number(offset), wasm.heap8u().slice(Number(pSrc), Number(pSrc) + amount))
+            const heap = wasm.heap8u()
+            entry.file.write(Number(offset), heap.slice(Number(pSrc), Number(pSrc) + amount))
             // A connection that keeps its lock ends a transaction by zeroing the journal header, after every signal a commit gives.
             if (Number(offset) === 0 && amount <= JOURNAL_HEADER_FIELDS && entry.path.endsWith('-journal')) entry.file.flush()
+            if (entry.path.endsWith('-wal')) {
+              // A frame is its header and then its page; a commit frame says the database's size in pages after it, and its page is the end of the commit.
+              if (commitFramePending.delete(pFile)) return everyFileFlushed()
+              if (amount === WAL_FRAME_HEADER_BYTES && Number(offset) >= WAL_HEADER_BYTES && new DataView(heap.buffer, heap.byteOffset + Number(pSrc) + 4, 4).getUint32(0) !== 0) commitFramePending.add(pFile)
+            }
             return 0
           } catch (error) {
             return fail(error, capi.SQLITE_IOERR_WRITE)
@@ -136,7 +173,30 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
         // The end of a commit is also announced here, which is the only signal when the connection keeps its lock (exclusive mode).
         xFileControl: (pFile: number, op: number) => op === FCNTL_COMMIT_PHASETWO ? flushed(pFile) : capi.SQLITE_NOTFOUND,
         xSectorSize: () => SECTOR_SIZE,
-        xDeviceCharacteristics: () => 0
+        xDeviceCharacteristics: () => 0,
+        xShmMap (pFile: number, region: number, bytes: number, extend: number, pOut: number) {
+          const regions = regionsOf.get(pFile) ?? []
+          regionsOf.set(pFile, regions)
+          if (regions[region] === undefined) {
+            if (extend === 0) {
+              wasm.poke32(pOut, 0)
+              return 0
+            }
+            const memory = wasm.alloc(bytes)
+            wasm.heap8u().fill(0, memory, memory + bytes)
+            regions[region] = memory
+          }
+          wasm.poke32(pOut, regions[region])
+          return 0
+        },
+        // A write-ahead log's transaction ends when the writer lets go of its lock, which is also when a checkpoint ends: the moment
+        // what was written, to the log and to the database, must be in the files.
+        xShmLock: (_pFile: number, _offset: number, _count: number, flags: number) => (flags & SHM_UNLOCK) === 0 ? 0 : everyFileFlushed(),
+        xShmBarrier: () => 0,
+        xShmUnmap (pFile: number) {
+          releaseRegions(pFile)
+          return 0
+        }
       }
     }
   })
@@ -167,9 +227,16 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
             else if (!(flags & capi.SQLITE_OPEN_CREATE)) mode = 'readwrite'
             else mode = (flags & capi.SQLITE_OPEN_EXCLUSIVE) || !named ? 'create-exclusive' : 'create'
             if (open.size === 0) accessed.clear()
+            const database = named && (flags & capi.SQLITE_OPEN_MAIN_DB) !== 0
+            // Two connections on one file would each keep their own cache and write-ahead log index, and lose each other's commits.
+            if (database) {
+              for (const held of open.values()) {
+                if (held.database && files.isSameFile(held.path, path)) return fail(new Error(`database file ${path} is already open on this engine`), capi.SQLITE_BUSY)
+              }
+            }
             const file = bufferedFile(files.open(path, mode))
             accessed.set(path, true)
-            open.set(pFile, { file, path, deleteOnClose: !named || (flags & capi.SQLITE_OPEN_DELETEONCLOSE) !== 0 })
+            open.set(pFile, { file, path, deleteOnClose: !named || (flags & capi.SQLITE_OPEN_DELETEONCLOSE) !== 0, database })
             const sqliteFile = new capi.sqlite3_file(pFile)
             sqliteFile.$pMethods = ioMethods.pointer
             sqliteFile.dispose()

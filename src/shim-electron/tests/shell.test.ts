@@ -276,8 +276,8 @@ describe('the rest of shell', () => {
     expect([shell.readShortcutLink, shell.writeShortcutLink]).toEqual([undefined, undefined])
   })
 
-  it('a name Electron does not have refuses by name', () => {
+  it('a name Electron does not have is undefined, as on Electron\'s', () => {
     const { shell } = setup()
-    expect(() => (shell as unknown as Record<string, () => unknown>).somethingElse!()).toThrow(ElectronShimError)
+    expect((shell as unknown as Record<string, unknown>).somethingElse).toBeUndefined()
   })
 })

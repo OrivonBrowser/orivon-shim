@@ -142,11 +142,13 @@ describe('fs.readvSync, in a Worker\'s synchronous channel, beside Node\'s', () 
     expect(() => fs.readSync(4, filled(1, 0), 0, 1, null)).toThrow(expect.objectContaining({ code: 'EBADF', syscall: 'read' }))
   })
 
-  it('is EBADF naming read for a descriptor that fs.open made, as readSync is', async () => {
+  it('reads through a descriptor that fs.open made, as readSync does', async () => {
     const { fs } = await load()
     const asynchronous = await new Promise<number>((resolve, reject) => { fs.open('r.txt', 'r', (error, fd) => { if (error !== null) reject(error); else resolve(fd as number) }) })
-    expect(() => fs.readvSync(asynchronous, [filled(1, 0)])).toThrow(expect.objectContaining({ code: 'EBADF', syscall: 'read' }))
-    expect(() => fs.readSync(asynchronous, filled(1, 0), 0, 1, null)).toThrow(expect.objectContaining({ code: 'EBADF', syscall: 'read' }))
+    const view = filled(1, 0)
+    expect(fs.readvSync(asynchronous, [view])).toBe(1)
+    expect(fs.readSync(asynchronous, view, 0, 1, null)).toBe(1)
+    fs.closeSync(asynchronous)
   })
 })
 

@@ -14,6 +14,7 @@ import { addStyle } from './insert-css.js'
 import { resourceUsage, type ResourceUsage } from './resource-usage.js'
 import { FRAME_MARK } from './hidden-frame.js'
 import type { RealmGlobal } from './seams.js'
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
 type Callback = (result: unknown, error?: unknown) => void
@@ -94,5 +95,5 @@ export function createWebFrame (page: RealmGlobal): ElectronWebFrame {
     getResourceUsage: () => resourceUsage((page as { performance?: Parameters<typeof resourceUsage>[0] }).performance),
     clearCache: () => {}
   }
-  return refusingProxy(known, (member) => notConsidered(`webFrame.${member}`))
+  return refusingProxy(known, (member) => notConsidered(`webFrame.${member}`), REFUSED_MEMBERS.webFrame ?? [])
 }

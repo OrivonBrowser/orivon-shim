@@ -15,27 +15,39 @@ import { refuse } from './errors.js'
 import type { ElectronShimError } from './errors.js'
 
 /**
- * Wraps `known` so every property already on it works exactly as it does
- * today. Any OTHER property no longer throws on the read itself (A169) --
- * it returns a function (named after the prop, for a legible stack) whose
- * body is `classify(prop)`'s Error, so `typeof`/optional-chaining/
- * destructuring/`in` all see the same thing real Node shows for a member
- * that genuinely does not exist, and only an actual CALL still refuses by
- * name. `classify` returns the Error to throw for whatever prop was
- * accessed -- the call sites below classify differently (a whole member vs.
- * one extra method on an existing object), which is why this stays a
- * parameter rather than a fixed message baked in here.
+ * What a program or a library looks up on any object without meaning a member of it: `JSON.stringify` asks `toJSON`,
+ * `await` asks `then`, a compiled default import asks `__esModule`, React, test matchers and DOM checks ask theirs.
+ * A stand-in would be called, or taken for the thing asked about. It matters only to an object that stands for a
+ * whole module that is refused, which answers every other name. Symbols pass through to the object already.
  */
-export function refusingProxy<T extends object> (known: T, classify: (prop: string) => Error): T {
+const PROBED_NAMES: ReadonlySet<string> = new Set(['__esModule', 'then', 'toJSON', 'inspect', 'constructor', '$$typeof', 'asymmetricMatch', 'nodeType'])
+
+/**
+ * The names an object answers with a stand-in: those the real module or object has and `known` does not, from a
+ * generated list, or `'any'` for one that stands for a whole module this package does not implement.
+ */
+export type RefusedNames = readonly string[] | 'any'
+
+/**
+ * Wraps `known` so every property already on it works exactly as it does
+ * today. A name in `refused` that `known` lacks reads as a function (named
+ * after the prop, for a legible stack) whose body throws `classify(prop)`'s
+ * Error, so the read is safe and only a CALL refuses by name. Every other
+ * name reads `undefined`, as it does on the real object: a library that asks
+ * `fs._stat` or `crypto.getFips2` must not be handed a function. `in` and
+ * `Object.keys` never show a stand-in. `classify` returns the Error to throw
+ * for whatever prop was accessed -- the call sites classify differently (a
+ * whole member vs. one extra method on an existing object), which is why it
+ * is a parameter rather than a fixed message baked in here.
+ */
+export function refusingProxy<T extends object> (known: T, classify: (prop: string) => Error, refused: RefusedNames): T {
+  const listed = refused === 'any' ? undefined : new Set(refused)
   const standIns = new Map<string, RefusingFunction>()
   return new Proxy(known, {
     get (target, prop, receiver) {
-      if (typeof prop === 'symbol' || Reflect.has(target, prop)) {
+      if (typeof prop === 'symbol' || Reflect.has(target, prop) || (listed === undefined ? PROBED_NAMES.has(prop) : !listed.has(prop))) {
         return Reflect.get(target, prop, receiver)
       }
-      // A Node module has neither: a stand-in for `__esModule` makes a compiled default import (TypeScript's
-      // `__importDefault`) take a stand-in as the module, and one for `then` makes `await` call it.
-      if (prop === '__esModule' || prop === 'then') return undefined
       let standIn = standIns.get(prop)
       if (standIn === undefined) {
         standIn = refusingFunction(prop, classify)
@@ -84,5 +96,5 @@ export function notConsidered (api: string): ElectronShimError {
  * first, the way a porting app's own defensive check does, stays safe (A169).
  */
 export function unimplementedMember (api: string): object {
-  return refusingProxy({}, (prop) => notConsidered(`${api}.${prop}`))
+  return refusingProxy({}, (prop) => notConsidered(`${api}.${prop}`), 'any')
 }

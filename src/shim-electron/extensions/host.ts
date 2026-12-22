@@ -1,5 +1,6 @@
 // What one loaded extension is, and what its contexts and the parts of the shim ask of each other.
 
+import type { Toolkit } from '../esm-link.js'
 import type { Context } from './hub.js'
 import type { ContentScript, ExtensionFiles, ReadManifest } from './manifest.js'
 import type { ExtensionStore } from './storage.js'
@@ -53,6 +54,8 @@ export interface ExtensionEnv {
   readonly files: ExtensionFiles
   readonly task: (run: () => void) => void
   readonly report: (error: unknown) => void
+  /** The runtime's rewrite of a module's text, or `undefined` in a runtime without it. */
+  readonly modules: () => Toolkit | undefined
   readonly language: () => string
   /** Every `webContents` of `session`. */
   readonly contentsOf: (session: unknown) => Contents[]

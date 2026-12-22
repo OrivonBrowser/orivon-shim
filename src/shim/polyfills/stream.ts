@@ -13,21 +13,29 @@
 //   or leaves as stubs that throw;
 // - `_isUint8Array` tells a Uint8Array by the typed array's tag, as Node does, so another realm's array is one and an object
 //   that only inherits from `Uint8Array.prototype` is not, and `_uint8ArrayToBuffer` builds the buffer of what the array's
-//   fields name, as Node does, so a value with no `buffer` is an empty buffer; `write` and `push` read both at call time;
+//   fields name, as Node does, so a value with no `buffer` is an empty buffer; `write`, `end`, `push` and `unshift` read `_isArrayBufferView` and
+//   `_uint8ArrayToBuffer` at call time, as Node's do;
+// - what a stream takes as a chunk, and says when it refuses one, and the `null` a write's callback is called with: Node 24's, not
+//   the package's Node 18 (stream-chunks.ts);
 // - `_isArrayBufferView`, `Writable#[Symbol.asyncDispose]` and `Readable#[Symbol.asyncDispose]` as async functions, and
 //   `Duplex#destroy` the one of `Writable`; `Readable#asIndexedPairs`, which Node 24 removed, is gone.
 
 import { Buffer } from 'buffer'
 import stream from 'readable-stream/lib/stream.js'
 import { abortError } from '../node-errors.js'
+import { bindingCallback } from '../async-context/handle-frame.js'
 import { registerStreamClasses } from './process-slots.js'
+import { installChunkChecks } from './stream-chunks.js'
 import { duplexPair } from './stream-duplex-pair.js'
 import { readableFrom, type FromReadableClass } from './stream-from.js'
 import { installWebAdapters } from './stream-web.js'
 
-const { Duplex, Readable, Writable, finished } = stream
+const { Duplex, Readable, Writable } = stream
+const finished = bindingCallback(stream.finished)
+stream.finished = finished
 
 stream.setDefaultHighWaterMark(false, 64 * 1024)
+installChunkChecks()
 
 Readable.from = function (iterable: unknown, options?: object) {
   return readableFrom(Readable as unknown as FromReadableClass, iterable, options) as unknown as InstanceType<typeof Readable>

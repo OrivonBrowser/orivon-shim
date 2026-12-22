@@ -6,14 +6,13 @@
 import { Buffer } from 'buffer'
 import { Transform, type TransformOptions } from 'stream'
 import { invalidArgType } from '../arg-errors.js'
-import { refuseShim } from '../errors.js'
 import { codedError } from '../node-errors.js'
 import { isAnyArrayBuffer } from './brand-checks.js'
 import { bytesOf, encodeKnown, isEncodingName, unknownEncoding } from './crypto-bytes.js'
 import { RunningDigest } from './crypto-digest.js'
 import { validateString, validateUint32 } from './crypto-kdf-args.js'
 import { digestNamed, type Digest } from './crypto-kdf-digests.js'
-import { isCryptoKey, isKeyObject, secretKeyBytes } from './crypto-key-object.js'
+import { KeyObject, isCryptoKey, isKeyObject, secretKeyBytes } from './crypto-key-object.js'
 import { deprecate } from './util-deprecate.js'
 
 interface State { readonly digest: RunningDigest, readonly found: Digest, finalized: boolean }
@@ -161,12 +160,10 @@ const KEY_TYPES = 'of type string or an instance of ArrayBuffer, Buffer, TypedAr
 function keyBytes (key: unknown, options: unknown): Uint8Array {
   const encoding = (options as { encoding?: unknown } | undefined | null)?.encoding ?? undefined
   if (encoding !== undefined) validateString(encoding, 'options.encoding')
-  if (isKeyObject(key)) {
-    if (key.type !== 'secret') throw codedError(TypeError, 'ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', `Invalid key object type ${key.type}, expected secret.`)
-    return secretKeyBytes(key)
-  }
-  if (isCryptoKey(key)) {
-    throw refuseShim('crypto.createHmac', 'unimplemented', 'crypto.createHmac cannot read a CryptoKey, whose key material the platform gives only asynchronously through crypto.subtle.exportKey.')
+  const object = isCryptoKey(key) ? KeyObject.from(key) : key
+  if (isKeyObject(object)) {
+    if (object.type !== 'secret') throw codedError(TypeError, 'ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', `Invalid key object type ${object.type}, expected secret.`)
+    return secretKeyBytes(object)
   }
   if (typeof key === 'string') {
     if (encoding !== undefined && encoding !== '' && encoding !== 'buffer' && !isEncodingName(encoding)) throw unknownEncoding(encoding)

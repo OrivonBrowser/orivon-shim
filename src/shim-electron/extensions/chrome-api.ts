@@ -6,6 +6,7 @@ import type { ExtensionEnv, Contents, Loaded, PageTarget, Registered } from './h
 import { chromeEvent, connect, copyFor, fire, newContext, sendMessage, type Context } from './hub.js'
 import { matchPattern, readMessages } from './manifest.js'
 import { matches, worldOf } from './inject.js'
+import { webRequestOf } from './web-request.js'
 
 const EXTENSION_ID = /^[a-p]{32}$/
 
@@ -39,9 +40,10 @@ const unavailable = (area: string): never => { throw new Error(`"${area}" is not
 const originOf = (address: string): string => { try { const url = new URL(address); return url.origin === 'null' ? `${url.protocol}//` : url.origin } catch { return address } }
 
 /** The `Tab` of a `webContents`, with Electron's fields. */
-export function tabOfContents (contents: Contents): Record<string, unknown> {
+/** The page shown is the active one; `active` is what a query says, as a sender's tab says `false` in Electron. */
+export function tabOfContents (contents: Contents, active = false): Record<string, unknown> {
   return {
-    active: false, audible: false, autoDiscardable: false, discarded: false, frozen: false, groupId: 0, highlighted: false,
+    active, audible: false, autoDiscardable: false, discarded: false, frozen: false, groupId: 0, highlighted: false,
     id: contents.id, incognito: false, index: 0, lastAccessed: 0, mutedInfo: { muted: contents.isAudioMuted?.() === true, reason: 'user' },
     pinned: false, selected: false, splitViewId: -1, title: contents.getTitle(), url: contents.getURL(), windowId: 0
   }
@@ -287,17 +289,21 @@ function scriptingOf (env: ExtensionEnv, loaded: Loaded, context: Context): Reco
 function tabsOf (env: ExtensionEnv, loaded: Loaded, context: Context): Record<string, unknown> {
   const all = (): Contents[] => env.contentsOf(loaded.session)
   const sender = (): Context => ({ ...context, sender: () => extensionSender(loaded) })
+  // The tab's page is the one on the screen; a later window of the app runs hidden. Electron reads `active` alone:
+  // `currentWindow` and `lastFocusedWindow` narrow nothing.
+  const shown = (contents: Contents): Record<string, unknown> => tabOfContents(contents, contents.id === 1)
   return {
     query: method(context, (filter: Record<string, unknown> = {}) => all().filter((contents) => {
-      const tab = tabOfContents(contents)
+      const tab = shown(contents)
+      if (typeof filter['active'] === 'boolean' && tab['active'] !== filter['active']) return false
       if (filter['url'] !== undefined) {
         const patterns = ([] as unknown[]).concat(filter['url']).map(String)
         if (!matches({ matches: patterns, excludeMatches: [] }, contents.getURL())) return false
       }
       if (typeof filter['title'] === 'string' && !new RegExp(`^${filter['title'].replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`).test(String(tab['title']))) return false
       return filter['windowId'] === undefined || filter['windowId'] === 0 || filter['windowId'] === -2
-    }).map(tabOfContents)),
-    get: method(context, (tabId) => tabOfContents(contentsOfTab(env, loaded, tabId))),
+    }).map(shown)),
+    get: method(context, (tabId) => shown(contentsOfTab(env, loaded, tabId))),
     sendMessage: (...args: unknown[]) => {
       const callback = typeof args.at(-1) === 'function' ? [args.pop()] : []
       const [tabId, message, options] = args
@@ -363,6 +369,7 @@ export function createChrome (env: ExtensionEnv, loaded: Loaded, context: Contex
   }
   if (context.kind === 'content') return chrome
   chrome['tabs'] = tabsOf(env, loaded, context)
+  if ((loaded.extension.manifest['permissions'] as unknown[] | undefined)?.includes('webRequest') === true) chrome['webRequest'] = webRequestOf(loaded, context)
   chrome['scripting'] = scriptingOf(env, loaded, context)
   chrome['management'] = managementOf(siblings, loaded, context)
   const runtime = chrome['runtime'] as Runtime & { getURL: unknown }

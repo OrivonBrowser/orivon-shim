@@ -11,12 +11,13 @@ public module is made of, and answers its default export and each key by name, s
 sees every key as well. What Node's module holds that the public one does not (`readStart`, `translatePeerCertificate`, the
 header checks of `_http_common`) is Node's own code, copied.
 
-What stays: `HTTPParser` and `freeParser` (a native parser, which `http/` does not use), `_connectionListener`,
-and `_stream_wrap`, which wraps a libuv handle. Each refuses by name; `parsers`, Node's pool of those parsers, reads `undefined`.
+`_http_common`'s `HTTPParser` is [`../../llhttp/`](../../llhttp/); `parsers`, Node's pool of them, and `freeParser` are
+[`http-parsers.ts`](http-parsers.ts). `_connectionListener` is `http`'s. What stays: `_stream_wrap`, which wraps a libuv
+handle and refuses by name.
 [`refusals.ts`](refusals.ts) holds what `_http_common` and `_http_server` say of the other members, apart from those modules
 so that neither namespace lists a name of its own.
 
-**What it may depend on.** [`../../http/`](../../http/), [`../../net/`](../../net/), `stream`, [`../../errors.ts`](../../errors.ts),
+**What it may depend on.** [`../../http/`](../../http/), [`../../net/`](../../net/), [`../../llhttp/`](../../llhttp/), `stream`, [`../../errors.ts`](../../errors.ts),
 [`../../arg-errors.ts`](../../arg-errors.ts) and [`../../unimplemented.ts`](../../unimplemented.ts).
 
 **What it must never import.** The reverse: nothing in `http/`, `net/` or the other `polyfills/` imports from here. A change
