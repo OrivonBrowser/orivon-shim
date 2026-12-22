@@ -331,7 +331,7 @@ describe('modules, requests and tab queries', () => {
 
   it('hears the session\'s requests in Chrome\'s shape, cancels, redirects and adds a header for version 2, after the app\'s listener', async () => {
     const { model, session, errors, frames } = host()
-    const webRequest = createWebRequest({ report: (error) => { errors.push(error) } })
+    const webRequest = createWebRequest({ report: (error) => { errors.push(error) }, warn: () => {} })
     Object.assign(session, { webRequest })
     const bg = [
       'self.seen = []',
