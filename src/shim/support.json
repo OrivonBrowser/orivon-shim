@@ -2106,7 +2106,7 @@
         {
           "level": "different",
           "members": ["fileURLToPath", "fileURLToPathBuffer"],
-          "note": "Node 24.11.1's own conversions over the engine's `URL`: a string argument is parsed by the engine, and Chromium parses some strings differently from ada. Measured in Chromium 151 on Linux, 7 of 39 file URLs differ: a `C|` drive letter is kept (`file:///C|/x` gives `/C|/x` where Node gives `/C:/x`, and with `{ windows: true }` it throws `ERR_INVALID_FILE_URL_PATH` where Node gives `C:\\x`); `file:////srv/share` gives `/srv/share` where Node keeps `//srv/share`, and `file://///x` gives `/x` where Node gives `///x`; `..` climbs past a drive letter (`file:///C:/../../x` gives `/x` where Node gives `/C:/x`); and `file://C:/x` throws `ERR_INVALID_URL` where Node reads the drive. A `URL` the app already holds carries the engine's parse. A UNC path whose host the engine's URL parser refuses throws `ERR_INVALID_URL`, where Node aborts the process.",
+          "note": "Node 24.11.1's own conversions over the engine's `URL`: a string argument is parsed by the engine, and Chromium parses some strings differently from ada. Measured in Chromium 151 on Linux, 7 of 39 file URLs differ: a `C|` drive letter is kept (`file:///C|/x` gives `/C|/x` where Node gives `/C:/x`, and with `{ windows: true }` it throws `ERR_INVALID_FILE_URL_PATH` where Node gives `C:\\x`); `file:////srv/share` gives `/srv/share` where Node keeps `//srv/share`, and `file://///x` gives `/x` where Node gives `///x`; `..` climbs past a drive letter (`file:///C:/../../x` gives `/x` where Node gives `/C:/x`); and `file://C:/x` throws `ERR_INVALID_URL` where Node reads the drive. A `URL` the app already holds carries the engine's parse. A UNC path whose host the engine's URL parser refuses throws `ERR_INVALID_URL`, where Node aborts the process. An `http:` or `https:` address of the page's own origin, which is what a bundle's `import.meta.url` holds, converts as the file at its path below `/orivon/app`, where Node throws `ERR_INVALID_URL_SCHEME`.",
           "report": "reads a file URL string as the engine's parser does",
           "absent": false
         },
@@ -2382,8 +2382,8 @@
         {
           "level": "different",
           "members": ["Console"],
-          "note": "Node's own class, a port of its constructor, and `console.Console` is set on the page's console when the `console` module loads, so a bundle that never loads the module reads it as `undefined`. A stream with no `once`, `listenerCount` or `removeListener` (the page's `process.stdout`) is written to without Node's error handler, where Node throws, and `table` of a Map or Set iterator prints a table with no rows, since a script cannot read what an iterator has left. The trace event Node writes for each `count` and `time` call is not written, as a page has no sink for it.",
-          "report": "console.Console is there only once the console module loads",
+          "note": "Node's own class, a port of its constructor, and `console.Console` is set on the page's console when the `console` module loads, and the plugin loads it in a bundle whose code reads `console.Console`; code that reaches the name another way reads `undefined`. A stream with no `once`, `listenerCount` or `removeListener` (the page's `process.stdout`) is written to without Node's error handler, where Node throws, and `table` of a Map or Set iterator prints a table with no rows, since a script cannot read what an iterator has left. The trace event Node writes for each `count` and `time` call is not written, as a page has no sink for it.",
+          "report": "writes no trace event, and a Map iterator has no rows",
           "absent": false
         },
         {
@@ -2583,9 +2583,16 @@
         },
         {
           "level": "different",
-          "members": ["pid", "ppid", "argv", "execArgv", "execPath", "env"],
-          "note": "Fixed values: `pid` 1, `ppid` 0, `argv` and `execArgv` empty, `execPath` an empty string, and `env` holding only `HOME`, `USERPROFILE`, `APPDATA`, `TMPDIR`, `TMP` and `TEMP`.",
+          "members": ["pid", "ppid", "execArgv", "execPath", "env"],
+          "note": "Fixed values: `pid` 1, `ppid` 0, `execArgv` empty, `execPath` an empty string, and `env` holding only `HOME`, `USERPROFILE`, `APPDATA`, `TMPDIR`, `TMP` and `TEMP`.",
           "report": "answers a fixed value, not this device",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["argv"],
+          "note": "In a bundle built through the plugin, `argv` is `execPath` (`/usr/local/bin/node` where that is empty) and the entry point's source file below `/orivon/app`, with a forked child's arguments after it. Nothing of a command line follows on a page. A script built another way reads an empty `argv`, or in a forked child the path it is served at.",
+          "report": "holds the program's own path and no command line",
           "absent": false
         },
         {
@@ -2872,7 +2879,7 @@
             "fork", "Worker", "setupPrimary", "setupMaster", "disconnect", "workers", "settings",
             "schedulingPolicy"
           ],
-          "note": "A worker is a module started by `child_process.fork` in a Web Worker, with `NODE_UNIQUE_ID` in its env and the cluster's messages on the fork's IPC channel. `exec` defaults to `process.argv[1]`, which must name the entry module on the app's origin: a page with none names the worker with `setupPrimary({ exec })`, and `fork()` without one refuses by name. A worker's `net.Server#listen` is shared by a relay in the primary: the primary listens, accepts, and pipes each connection to a worker over a `BroadcastChannel` named with random bytes, so a connection costs the primary a hop and its socket has no `_handle` and no file descriptor. `SCHED_RR` hands the next connection to the next worker that took the last, and `SCHED_NONE` (no operating system to choose) to the worker holding the fewest; `dgram` sockets are not shared. A worker module imports `cluster` before it listens, since a Worker has no start-up that does it as Node's does (a listen without it refuses by name; `exclusive: true` listens for the worker alone). A named import of `settings` is the object at load, and `worker.process` never sees the cluster's own messages.",
+          "note": "A worker is a module started by `child_process.fork` in a Web Worker, with `NODE_UNIQUE_ID` in its env and the cluster's messages on the fork's IPC channel. `exec` defaults to `process.argv[1]`, which a bundle built through the plugin sets to its entry point and which loads the script the bundle is served as. A page with no `argv[1]` names the worker with `setupPrimary({ exec })`, and `fork()` without one refuses by name. A worker's `net.Server#listen` is shared by a relay in the primary: the primary listens, accepts, and pipes each connection to a worker over a `BroadcastChannel` named with random bytes, so a connection costs the primary a hop and its socket has no `_handle` and no file descriptor. `SCHED_RR` hands the next connection to the next worker that took the last, and `SCHED_NONE` (no operating system to choose) to the worker holding the fewest; `dgram` sockets are not shared. A worker module imports `cluster` before it listens, since a Worker has no start-up that does it as Node's does (a listen without it refuses by name; `exclusive: true` listens for the worker alone). A named import of `settings` is the object at load, and `worker.process` never sees the cluster's own messages.",
           "report": "workers are Web Workers; the port is shared by a relay",
           "absent": false
         }
@@ -3141,7 +3148,7 @@
         {
           "level": "different",
           "members": ["createRequire"],
-          "note": "Takes a file URL, a file URL string, an absolute path or a folder, and refuses anything else with Node's error. It also takes an `https:` or `http:` address, by its path, which is where a bundle's `import.meta.url` points and which Node refuses. The `require` it returns loads the site's own CommonJS files, Node's modules and `.node` addons as their WebAssembly builds, and finds a package by `_resolveFilename`.",
+          "note": "Takes a file URL, a file URL string, an absolute path or a folder, and refuses anything else with Node's error. It also takes an `https:` or `http:` address, by its path below `/orivon/app`, which is where a bundle's `import.meta.url` points and which Node refuses. The `require` it returns loads the site's own CommonJS files, Node's modules and `.node` addons as their WebAssembly builds, and finds a package by `_resolveFilename`. In a bundle built through the plugin, a call of `createRequire(import.meta.url)` with one string is bundled, so it finds a package or a file beside the source; a request built at run time finds only what something wrote to the app's folder.",
           "report": "also takes an https: address",
           "absent": false
         },
