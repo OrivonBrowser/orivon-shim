@@ -1,6 +1,7 @@
 // The extensions of the app's sessions, put together for `factories.ts`: the realm's files (the app's own), the
 // `webContents` of the app and the members a session has for extensions.
 
+import type { Toolkit } from '../esm-link.js'
 import { onDocumentStarting, setWrittenPages } from '../document-starting.js'
 import { createExtensions, type ElectronExtensions, type ExtensionModel } from './extensions.js'
 import type { Contents } from './host.js'
@@ -29,6 +30,7 @@ export interface ExtensionModuleDeps {
   readonly realmOf: (contents: unknown) => RealmGlobal | undefined
   readonly task: (run: () => void) => void
   readonly report: (error: unknown) => void
+  readonly modules: () => Toolkit | undefined
 }
 
 /** The `ExtensionFiles` over the realm's `fs` and `crypto`, read at each use. */
@@ -66,6 +68,7 @@ export function installExtensions (deps: ExtensionModuleDeps): ExtensionModel | 
       files,
       task: deps.task,
       report: deps.report,
+      modules: deps.modules,
       language: () => deps.tab.navigator?.language ?? 'en-US',
       contentsOf: (session) => (deps.contents() as Contents[]).filter((contents) => contents.session === session)
     },

@@ -10,12 +10,14 @@
 //   path, so that modules, `import()`, `url()` and `@import` work as in any page;
 // - a classic script the handler makes at run time, and an inline one, is evaluated (the policy allows `eval`), so
 //   its top-level `let` and `const` are its own;
-// - a module the handler makes at run time, and an inline module that imports, cannot run;
+// - a module the handler makes at run time, and an inline one, is linked from its source (`esm-link.ts`): what it
+//   imports is read through the handler, and `import.meta.url` is the app's address;
 // - any other resource the handler makes at run time is given to its element as `data:`, a stylesheet as a `<style>`.
 //
 // The page's `fetch` and `XMLHttpRequest` of its own paths ask the handler, under the address the app knows.
 
 import { loadBundle, createPageHost, freshScript } from './page-hold.js'
+import { createLinker, moduleToolkit, type Linker, type Toolkit } from './esm-link.js'
 import { netErrorCode } from './protocol-callbacks.js'
 import { openToSchemes, type SchemeRealm } from './scheme-fetch.js'
 import { typeOfPath } from './file-response.js'
@@ -155,7 +157,37 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
     const doctype = parsed.doctype === null ? '' : '<!doctype html>'
     const text = doctype + parsed.documentElement.outerHTML
 
+    /** The frame's modules that are not files of the site, or `undefined` in a runtime that rewrites none. */
+    const linkers = new WeakMap<PageWindow, { toolkit: Toolkit, linker: Linker } | undefined>()
+    const modulesOf = (frame: PageWindow): { toolkit: Toolkit, linker: Linker } | undefined => {
+      if (linkers.has(frame)) return linkers.get(frame)
+      const view = frame as unknown as { eval: (code: string) => unknown }
+      const toolkit = moduleToolkit((frame as unknown as RealmGlobal)[RUNTIME_GLOBAL]?.runtime?.require('module'))
+      const native = (address: string): Promise<Record<string, unknown>> =>
+        (view.eval('(function (address) { return import(address) })') as (address: string) => Promise<Record<string, unknown>>)(address)
+      const made = toolkit === undefined ? undefined : {
+        toolkit,
+        linker: createLinker(toolkit, {
+          evaluate: (code) => view.eval(code),
+          // A file of the site with the same bytes is the module the page's own tags load.
+          outside: async (url) => {
+            const to = new URL(url)
+            if (!schemes.handles(to)) return await native(url)
+            const found = await resolve(url, to).catch(() => undefined)
+            return found !== undefined && 'path' in found ? await native(found.path) : undefined
+          },
+          read: async (url) => {
+            const given = await schemes.serve(new Request(url))
+            return given.ok ? await given.text() : undefined
+          }
+        })
+      }
+      linkers.set(frame, made)
+      return made
+    }
+
     /** Runs one held script of the frame's document, and resolves once it has run or failed. */
+    let imported = 0
     const runScript = (frame: PageWindow) => async (held: HTMLScriptElement): Promise<void> => {
       const view = frame as unknown as Window & typeof globalThis
       const document = view.document
@@ -171,18 +203,29 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
         held.replaceWith(fresh)
         await ran
       }
-      const evaluate = (code: string, name: string): void => {
-        if (module && /^\s*(import[\s{*'"]|export[\s{*])|[;\n]\s*(import|export)[\s{*'"]/.test(code)) {
-          throw new Error(`${name} is a module the handler makes at run time, and it imports or exports: the Web3site's policy runs no such script.`)
+      const evaluate = async (code: string, name: string, address: string): Promise<void> => {
+        const modules = modulesOf(frame)
+        if (module) {
+          if (modules === undefined) throw new Error(`${name} is a module the handler makes at run time, and this runtime runs none.`)
+          await modules.linker.run(code, address)
+          return
+        }
+        // A classic script's `import()` of a relative address means the handler's, not the site's.
+        const rewritten = modules?.toolkit.rewriteDynamicImports(code)
+        let script = code
+        if (modules !== undefined && rewritten !== undefined) {
+          const call = `__ovImport${++imported}`
+          ;(view as unknown as Record<string, unknown>)[call] = async (specifier: unknown, options?: unknown) => await modules.linker.import(specifier, address, options)
+          script = rewritten.replaceAll('__ovImport', call)
         }
         Object.defineProperty(document, 'currentScript', { configurable: true, get: () => held })
         try {
-          view.eval(`${module ? `(async () => {'use strict';${code}\n})()` : code}\n//# sourceURL=${name}`)
+          view.eval(`${script}\n//# sourceURL=${name}`)
         } finally { delete (document as { currentScript?: unknown }).currentScript }
       }
       try {
         if (src === null) {
-          evaluate(held.textContent ?? '', `${toApp(view.location.href)}#inline`)
+          await evaluate(held.textContent ?? '', `${toApp(view.location.href)}#inline`, base.href)
           return
         }
         const to = new URL(src, base)
@@ -197,7 +240,7 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
           held.setAttribute('src', found.path)
           await insert()
         } else {
-          evaluate(new TextDecoder().decode(found.bytes), to.href)
+          await evaluate(new TextDecoder().decode(found.bytes), to.href, to.href)
           fire('load')
         }
       } catch (error) {

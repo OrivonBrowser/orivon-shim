@@ -18,6 +18,7 @@ import { createCookieStorage, type CookieFs } from './cookie-storage.js'
 import { contextBridgeModule } from './context-bridge.js'
 import { watchDownloads, type WatchedFs } from './downloads-watch.js'
 import { installExtensions } from './extensions/module.js'
+import { moduleToolkit } from './esm-link.js'
 import { createDesktopCapturer, type LegacyNavigator } from './desktop-capturer.js'
 import { createDialog, dialogDeps } from './dialog.js'
 import type { DialogWindow } from './message-box.js'
@@ -394,6 +395,7 @@ const sessionModule: ModuleFactory = ({ global, electron, app, windows, task, re
     session: module,
     fs: () => runtimeModule(global, 'fs'),
     crypto: () => runtimeModule(global, 'crypto'),
+    modules: () => moduleToolkit(runtimeModule(global, 'module')),
     contents: () => contentsOf(windows),
     realmOf,
     task,

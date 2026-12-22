@@ -13,6 +13,8 @@ import { extensionFiles } from '../extensions/module.js'
 import { readPage } from '../extensions/pages.js'
 import { idOf, matchPattern } from '../extensions/manifest.js'
 import { createStore } from '../extensions/storage.js'
+import { createWebRequest, webRequestHooks } from '../web-request.js'
+import { rewriteDynamicImports, transformModule } from '../../shim/polyfills/module-esm-transform.js'
 import type { Contents } from '../extensions/host.js'
 import type { RealmGlobal } from '../seams.js'
 
@@ -53,6 +55,7 @@ function host (): { model: ReturnType<typeof createExtensions>, session: object,
     documentElement: { appendChild: () => {} },
     createElement: () => {
       const global = realm()
+      global.self = global
       frames.push(global)
       return { contentWindow: global, style: {}, setAttribute: () => {}, remove: () => {} }
     }
@@ -64,6 +67,7 @@ function host (): { model: ReturnType<typeof createExtensions>, session: object,
       task: (run) => { setImmediate(run) },
       report: (error) => { errors.push(error) },
       language: () => 'en-US',
+      modules: () => ({ transform: transformModule, rewriteDynamicImports }),
       contentsOf: (which) => which === session ? pages.map((each) => each.contents) : []
     },
     realmOf: (contents) => pages.find((each) => each.contents === contents)?.global as RealmGlobal | undefined,
@@ -291,5 +295,64 @@ describe('chrome.storage.local', () => {
     expect(seen).toEqual([{ a: { newValue: 1 } }, { a: { oldValue: 1 } }])
     expect(store.get('a')).toEqual({})
     expect(store.bytesInUse()).toBe(0)
+  })
+})
+
+describe('modules, requests and tab queries', () => {
+  it('runs a module service worker, whose import() Chrome refuses, and import() in a content script', async () => {
+    const { model, session, errors, frames, page } = host()
+    const root = folder({
+      'manifest.json': manifest({ background: { service_worker: 'sw/bg.js', type: 'module' }, content_scripts: [{ matches: ['<all_urls>'], js: ['c.js'] }] }),
+      'sw/bg.js': 'import { n } from "./dep.js"; self.got = [n, import.meta.url.endsWith("/sw/bg.js"), this]; import("./dep.js").catch((error) => { self.refused = error.message })',
+      'sw/dep.js': 'export const n = 4',
+      'c.js': 'import(chrome.runtime.getURL("m.js")).then((m) => { results.push(m.id === chrome.runtime.id) })',
+      'm.js': 'export const id = chrome.runtime.id'
+    })
+    const one = page('https://app.test/index.html')
+    await model.of(session).loadExtension(root)
+    model.starting(one.contents)
+    await settle()
+    expect(frames[0]?.['got']).toEqual([4, true, undefined])
+    expect(frames[0]?.['refused']).toMatch(/^import\(\) is disallowed on ServiceWorkerGlobalScope/)
+    expect([...one.global['results'] as unknown[]]).toEqual([true])
+    expect(errors).toEqual([])
+  })
+
+  it('answers tabs.query with the shown page as the active one, whatever window is asked', async () => {
+    const { model, session, errors, frames, page } = host()
+    const ask = 'Promise.all([{ active: true, currentWindow: true }, { currentWindow: true }, { active: false }].map((filter) => chrome.tabs.query(filter))).then((all) => { self.ids = JSON.stringify(all.map((tabs) => tabs.map((tab) => tab.id))) })'
+    page('https://app.test/index.html')
+    page('https://app.test/second.html')
+    await model.of(session).loadExtension(folder({ 'manifest.json': manifest({ permissions: ['tabs'], background: { service_worker: 'bg.js' } }), 'bg.js': ask }))
+    await settle()
+    expect(JSON.parse(frames[0]?.['ids'] as string)).toEqual([[1], [1, 2], [2]])
+    expect(errors).toEqual([])
+  })
+
+  it('hears the session\'s requests in Chrome\'s shape, cancels, redirects and adds a header for version 2, after the app\'s listener', async () => {
+    const { model, session, errors, frames } = host()
+    const webRequest = createWebRequest({ report: (error) => { errors.push(error) } })
+    Object.assign(session, { webRequest })
+    const bg = [
+      'self.seen = []',
+      'chrome.webRequest.onBeforeRequest.addListener((d) => { seen.push([d.type, d.tabId, d.url]); if (d.url.endsWith("/no")) return { cancel: true }; if (d.url.endsWith("/old")) return { redirectUrl: "https://a.test/new" } }, { urls: ["<all_urls>"] }, ["blocking"])',
+      'chrome.webRequest.onBeforeSendHeaders.addListener((d) => ({ requestHeaders: [...d.requestHeaders, { name: "x-ext", value: "1" }] }), { urls: ["https://a.test/*"] }, ["blocking", "requestHeaders"])'
+    ].join('\n')
+    const extensions = model.of(session)
+    const loaded = await extensions.loadExtension(folder({ 'manifest.json': manifest({ manifest_version: 2, permissions: ['webRequest'], background: { scripts: ['bg.js'] } }), 'bg.js': bg }))
+    await settle()
+    const trip = (): any => webRequestHooks(webRequest)?.trip({ resourceType: 'xhr' }, new AbortController().signal)
+    const request = (url: string): object => ({ url: new URL(url), method: 'GET', headers: new Headers() })
+    expect(await trip().beforeRequest(request('https://a.test/yes'))).toBeUndefined()
+    expect(await trip().beforeRequest(request('https://a.test/no'))).toBe('cancel')
+    expect((await trip().beforeRequest(request('https://a.test/old'))).href).toBe('https://a.test/new')
+    expect((await trip().beforeSendHeaders(request('https://a.test/yes'), new Map())).get('x-ext')).toBe('1')
+    expect(frames[0]?.['seen'][0]).toEqual(['xmlhttprequest', -1, 'https://a.test/yes'])
+    webRequest.onBeforeRequest((_details: unknown, callback: (answer: object) => void) => { callback({ cancel: false }) })
+    expect(await trip().beforeRequest(request('https://a.test/no'))).toBe('cancel')
+    extensions.removeExtension(loaded.id)
+    webRequest.onBeforeRequest(null)
+    expect(trip()).toBeUndefined()
+    expect(errors).toEqual([])
   })
 })
