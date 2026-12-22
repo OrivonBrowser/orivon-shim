@@ -57,7 +57,7 @@ would be a `src/contracts/` change, not one here.
 **A key is its material, written byte for byte as Node writes it** ([`crypto-key-object.ts`](crypto-key-object.ts):
 `KeyObject`, `createSecretKey`, `createPublicKey`, `createPrivateKey`). The material of a key sits in a table
 there, not on the object, and `export` is the only way to read it. [`crypto-key-encoding.ts`](crypto-key-encoding.ts)
-holds the encodings of `rsa`, `rsa-pss`, `ec` (P-256, P-384, P-521, secp256k1), `ed25519` and `x25519` (PKCS#1, PKCS#8,
+holds the encodings of `rsa`, `rsa-pss`, `ec` (P-256, P-384, P-521, secp256k1), `ed25519`, `x25519`, `ed448` and `x448` (PKCS#1, PKCS#8,
 SEC1, SPKI, JWK), read by the structure of the bytes as OpenSSL's decoders do, so a PKCS#8 given as `pkcs1` still reads
 (only `spki` is held to its own structure); an EC point keeps the form it came in (compressed, hybrid), as OpenSSL keeps it.
 [`crypto-key-encryption.ts`](crypto-key-encryption.ts) holds the passphrase forms (PBES2 and the traditional
@@ -67,8 +67,8 @@ neither depends on `asn1.js` or `elliptic`, which `crypto-browserify` carries (`
 [`crypto-key-args.ts`](crypto-key-args.ts) turns a `KeyObject` in the key position of `createSign`, `createVerify`,
 `publicEncrypt`, `publicDecrypt`, `privateEncrypt`, `privateDecrypt`, `createCipheriv`, `createDecipheriv` and
 `createHmac` into the PEM or bytes `crypto-browserify` reads. What the page cannot do is refused by name: a CryptoKey
-(`KeyObject.from`, `toCryptoKey`, `createPublicKey(cryptoKey)`) needs the platform's asynchronous Web Crypto, and Ed448,
-X448, DSA, DH, other curves and JWK `AKP` are key types this build has no arithmetic for. The key-handling code is JavaScript
+(`KeyObject.from`, `toCryptoKey`, `createPublicKey(cryptoKey)`) needs the platform's asynchronous Web Crypto, and DSA,
+DH and other curves are key types this build has no arithmetic for. The key-handling code is JavaScript
 and not constant-time ([`../support.json`](../support.json) files the names at the `security` level).
 
 **Keys are generated in JavaScript, from the platform's random source** ([`crypto-keygen.ts`](crypto-keygen.ts):
@@ -82,10 +82,16 @@ RFC 7748 says. [`crypto-rsa-generation.ts`](crypto-rsa-generation.ts) searches R
 below 2^15, then Miller-Rabin with the rounds of FIPS 186-5 (a chance of a composite below 2^-100). The search is a generator, so
 the synchronous forms run it to the end and hold the page (about 0.1 s at 2048 bits, 1 to 4 s at 4096 on a laptop), and the
 callback forms give the page back every 10 ms after asking Web Crypto for the two primes where it takes the size and the
-exponent (3 or 65537). Key types Node generates and the page has no arithmetic for (Ed448, X448, DSA, DH, the post-quantum
-types), other curves, explicit curve parameters, an RSA-PSS digest outside SHA-1 and SHA-2 and an RSA key above 16384 bits are
+exponent (3 or 65537). Key types Node generates and the page has no arithmetic for (DSA, DH), other curves, explicit curve parameters, an RSA-PSS digest outside SHA-1 and SHA-2 and an RSA key above 16384 bits are
 refused by name. `generateKeyPair` carries `util.promisify`'s custom form so that a promisified call resolves with both keys,
 as Node's does through a symbol no script can reach.
+
+**Ed448, X448, ML-DSA, ML-KEM and SLH-DSA are `@noble/curves` and `@noble/post-quantum`**
+([`crypto-pq-algorithms.ts`](crypto-pq-algorithms.ts), over bytes; their encodings are
+[`crypto-pq-encoding.ts`](crypto-pq-encoding.ts)'s). An ML key keeps its seed beside the expanded key and is written with
+both, as OpenSSL writes it; `crypto.subtle` writes the seed alone, and reads either
+([`webcrypto/curves-pq.ts`](webcrypto/curves-pq.ts), which files Ed448, X448, ML-DSA and ML-KEM in the table of
+[`webcrypto/`](webcrypto/); SLH-DSA has `KeyObject`s only, as in Node). Signing with an `s` set of SLH-DSA takes seconds.
 
 **`sign`, `verify` and `diffieHellman` are Node's one-shot calls over the keys' arithmetic** ([`crypto-sign-oneshot.ts`](crypto-sign-oneshot.ts),
 [`crypto-key-agreement.ts`](crypto-key-agreement.ts)). Their arguments are read in Node's order and refuse with Node's errors; a key is a
