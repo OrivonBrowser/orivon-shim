@@ -218,6 +218,8 @@ export interface PageLoad {
    * origin of the first, and an `about:` or `data:` page, which has no origin to move in, takes none.
    */
   load: (address: string, options?: unknown) => Promise<void>
+  /** Ends the load under way, whose promise rejects with `ERR_FAILED`: its `webContents` is going, and fires no more of a load. */
+  close: () => void
 }
 
 /** One load, as a later one ends it. */
@@ -228,7 +230,7 @@ interface Run {
   aborted: boolean
   /** The page has loaded: nothing is left to end. */
   done: boolean
-  abort: () => void
+  abort: (name?: 'ERR_ABORTED' | 'ERR_FAILED') => void
 }
 
 function createRun (url: string): Run {
@@ -240,10 +242,11 @@ function createRun (url: string): Run {
     url,
     aborted: false,
     done: false,
-    abort: () => {
+    abort: (name = 'ERR_ABORTED') => {
       if (run.done || run.aborted) return
       run.aborted = true
-      end(Object.assign(new Error(`ERR_ABORTED (-3) loading '${run.url.slice(0, 200)}'`), { errno: -3, code: 'ERR_ABORTED', url: run.url }))
+      const errno = name === 'ERR_ABORTED' ? -3 : -2
+      end(Object.assign(new Error(`${name} (${String(errno)}) loading '${run.url.slice(0, 200)}'`), { errno, code: name, url: run.url }))
     }
   }
   return run
@@ -260,6 +263,7 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
   /** The run of the newest load, the one a next load ends. */
   let newest: Run | undefined
   let failed = false
+  let closed = false
   /** `true` once the document that is there has been opened to the app. */
   let opened = false
 
@@ -389,6 +393,7 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
   })
 
   seat.onLeave?.(() => {
+    if (closed) return
     turn++
     target.leave?.()
     wake()
@@ -417,6 +422,7 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     address = url
     loading = true
     await nextTask()
+    if (run.aborted) await run.cut
     fire(contents, 'did-start-loading')
     started(url, false)
     await carry(run, given, false)
@@ -504,6 +510,7 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
       })
       void run.catch((error: unknown) => {
         env.task(() => {
+          if (closed) return
           failedLoad(contents, url, frame, env.report, error)
           if (!ended) return
           // The page Electron shows in the place of one that failed finishes loading as any other.
@@ -511,6 +518,11 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
         })
       })
       return await run
+    },
+    close: () => {
+      closed = true
+      loading = false
+      newest?.abort('ERR_FAILED')
     }
   }
 }

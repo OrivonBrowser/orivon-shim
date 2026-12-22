@@ -372,6 +372,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     if (state.seat.close === undefined || state.destroyed) return
     state.destroyed = true
     state.events?.stop()
+    state.load.close()
     state.seat.close()
     try {
       state.debug?.closed()
