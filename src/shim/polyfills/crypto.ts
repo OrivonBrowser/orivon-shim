@@ -13,11 +13,13 @@
 import cryptoBrowserify from 'crypto-browserify'
 import { getCipherInfo } from './crypto-cipher-info.js'
 import { Certificate } from './crypto-certificate.js'
+import { constants } from './crypto-constants.js'
 import { createECDH, ECDH, getCurves } from './crypto-ecdh.js'
 import { hash } from './crypto-hash.js'
+import { createHash, createHmac, getHashes, Hash, Hmac } from './crypto-hash-stream.js'
 import { argon2, argon2Sync, hkdf, hkdfSync, scrypt, scryptSync } from './crypto-kdf.js'
 import { diffieHellman } from './crypto-key-agreement.js'
-import { createCipheriv, createDecipheriv, createHmac, privateDecrypt, privateEncrypt, publicDecrypt, publicEncrypt } from './crypto-key-args.js'
+import { createCipheriv, createDecipheriv, privateDecrypt, privateEncrypt, publicDecrypt, publicEncrypt } from './crypto-key-args.js'
 import { decapsulate, encapsulate } from './crypto-kem.js'
 import { createPrivateKey, createPublicKey, createSecretKey, KeyObject } from './crypto-key-object.js'
 import { generateKey, generateKeyPair, generateKeyPairSync, generateKeySync } from './crypto-keygen.js'
@@ -28,21 +30,22 @@ import { X509Certificate } from './crypto-x509.js'
 import { createSign, createVerify, Sign, Verify } from './crypto-signature.js'
 import { sign, verify } from './crypto-sign-oneshot.js'
 import { nodeModule } from './module-proxy.js'
-import { pbkdf2 } from './pbkdf2-native.js'
+import { pbkdf2, pbkdf2Sync } from './pbkdf2-native.js'
 import { registerPart } from './process-slots.js'
 import { randomInt } from './random-int.js'
 
 export const {
-  createHash, getHashes, pbkdf2Sync, randomBytes, randomFill, randomFillSync,
+  randomBytes, randomFill, randomFillSync,
   getCiphers, createDiffieHellman, createDiffieHellmanGroup, getDiffieHellman,
-  constants, Hash, Hmac,
   Cipheriv, Decipheriv, DiffieHellman, DiffieHellmanGroup
 } = cryptoBrowserify
 
-export { createSign, createVerify, Sign, Verify, pbkdf2, randomInt }
+export { createSign, createVerify, Sign, Verify, pbkdf2, pbkdf2Sync, randomInt }
+// Digests (crypto-hash-stream.ts) and Node's constants (crypto-constants.ts).
+export { createHash, createHmac, getHashes, Hash, Hmac, constants }
 // Keys (crypto-key-object.ts), and the functions that take one as their key (crypto-key-args.ts).
 export { KeyObject, createSecretKey, createPublicKey, createPrivateKey }
-export { createHmac, createCipheriv, createDecipheriv, publicEncrypt, privateEncrypt, publicDecrypt, privateDecrypt }
+export { createCipheriv, createDecipheriv, publicEncrypt, privateEncrypt, publicDecrypt, privateDecrypt }
 // Key generation (crypto-keygen.ts).
 export { generateKey, generateKeySync, generateKeyPair, generateKeyPairSync }
 // The one-shot signatures (crypto-sign-oneshot.ts) and the key agreement of two KeyObjects (crypto-key-agreement.ts).
@@ -78,6 +81,7 @@ export * from './generated/crypto.js'
 export default nodeModule('crypto', {
   ...cryptoBrowserify, createSign, createVerify, Sign, Verify, pbkdf2, webcrypto, subtle, getRandomValues, randomUUID, randomInt,
   sign, verify, diffieHellman,
+  createHash, getHashes, Hash, Hmac, pbkdf2Sync, constants,
   KeyObject, createSecretKey, createPublicKey, createPrivateKey,
   createHmac, createCipheriv, createDecipheriv, publicEncrypt, privateEncrypt, publicDecrypt, privateDecrypt,
   generateKey, generateKeySync, generateKeyPair, generateKeyPairSync,

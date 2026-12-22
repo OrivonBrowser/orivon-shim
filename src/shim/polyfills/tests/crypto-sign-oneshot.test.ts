@@ -455,9 +455,28 @@ describe('the keys that cannot sign, and the digests', () => {
   ])
 })
 
-describe('digests the page does not compute', () => {
-  it.each(['sha3-256', 'RSA-SHA3-512', 'sha512-256', 'RSA-SHA512/224', 'sm3', 'md5-sha1', 'blake2b512', 'shake128', 'sha512-224WithRSAEncryption'])('%s is refused by name where Node takes it', (name) => {
-    expect(() => real.sign(name, d, priv(real, 'p256'))).not.toThrow(expect.objectContaining({ code: 'ERR_CRYPTO_INVALID_DIGEST' }))
+describe('the digests of createHash in a signature', () => {
+  const NAMES = [
+    'sha3-224', 'sha3-256', 'RSA-SHA3-384', 'id-rsassa-pkcs1-v1_5-with-sha3-512', 'sha512-224', 'RSA-SHA512/256', 'sha512-224WithRSAEncryption',
+    'sm3', 'RSA-SM3', 'md5-sha1', 'blake2b512', 'blake2s256'
+  ]
+
+  it.each(NAMES)('%s signs and verifies as Node does, or fails with Node\'s error', (name) => {
+    for (const [key, options] of [['p256', {}], ['rsa', {}], ['rsa', { padding: 6 }]] as const) {
+      const made = outcome(() => shim.sign(name, d, { key: priv(shim, key), ...options }))
+      const node = outcome(() => real.sign(name, d, { key: priv(real, key), ...options }))
+      // An ECDSA or PSS signature has a nonce or salt of its own, so each side verifies the other's.
+      if (made.startsWith('returns') || node.startsWith('returns')) {
+        const ours = shim.sign(name, d, { key: priv(shim, key), ...options })
+        const theirs = real.sign(name, d, { key: priv(real, key), ...options })
+        expect(real.verify(name, d, { key: pub(real, key), ...options }, ours), `${key} ${name}`).toBe(true)
+        expect(shim.verify(name, d, { key: pub(shim, key), ...options }, theirs), `${key} ${name}`).toBe(true)
+        if (key === 'rsa' && !('padding' in options)) expect(made).toBe(node)
+      } else expect(made, `${key} ${name}`).toBe(node)
+    }
+  })
+
+  it.each(['shake128', 'shake256', 'md4', 'whirlpool'])('%s is refused by name', (name) => {
     expect(() => shim.sign(name, d, priv(shim, 'p256'))).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'crypto.sign' }))
     expect(() => shim.verify(name, d, pub(shim, 'p256'), Buffer.alloc(1))).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'crypto.verify' }))
   })

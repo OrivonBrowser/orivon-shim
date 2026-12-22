@@ -92,8 +92,8 @@ as Node's does through a symbol no script can reach.
 `KeyObject` or whatever `createPrivateKey` and `createPublicKey` read, alone or in an object with the options. The work is done by
 [`crypto-rsa-signature.ts`](crypto-rsa-signature.ts) (PKCS#1 v1.5 and PSS, with OpenSSL's rules for which padding, digest and salt length a key allows),
 [`crypto-ecdsa.ts`](crypto-ecdsa.ts) (DER and IEEE P1363), [`crypto-eddsa.ts`](crypto-eddsa.ts) and the curve arithmetic of
-[`crypto-curves.ts`](crypto-curves.ts); [`crypto-sign-digest.ts`](crypto-sign-digest.ts) names the digests, md5 to sha512 and ripemd160, and
-refuses by name the ones Node has and the page does not. A failure OpenSSL reports is a `JobFailure`
+[`crypto-curves.ts`](crypto-curves.ts); [`crypto-sign-digest.ts`](crypto-sign-digest.ts) names the digests a signature takes and refuses by
+name SHAKE, MD4, MDC2 and Whirlpool. A failure OpenSSL reports is a `JobFailure`
 ([`crypto-sign-failure.ts`](crypto-sign-failure.ts)): thrown with its `code` when the call returns its result, and handed to the callback without one
 when there is a callback, as Node's jobs do; the callback runs after the call has returned, on the page's own thread. RSA PKCS#1 v1.5 and Ed25519
 signatures are Node's bytes; an ECDSA nonce and a PSS salt are drawn from the platform's random source, so those signatures differ from one call to the next.
@@ -126,8 +126,7 @@ decodes the extensions that decide `ca` and `checkIssued`, and a certificate any
 
 **`crypto` members that stand on a file of their own.** [`crypto-timing-safe-equal.ts`](crypto-timing-safe-equal.ts)
 compares every byte with no early exit (a page gives no constant-time guarantee, which the table says).
-[`crypto-hash.ts`](crypto-hash.ts) is Node 24's one-shot `hash` over the page's `createHash`, so its algorithms are
-`createHash`'s and any other fails as an unknown digest. [`crypto-ecdh.ts`](crypto-ecdh.ts) is the `ECDH` class over
+[`crypto-hash.ts`](crypto-hash.ts) is Node 24's one-shot `hash` over the digests of `createHash`. [`crypto-ecdh.ts`](crypto-ecdh.ts) is the `ECDH` class over
 `elliptic` for six curves (`createECDH` makes it, `getCurves` lists them): a private key comes from the page's random
 source, a curve OpenSSL has and the page lacks is refused by name, and any other name is Node's `Invalid EC curve name`.
 [`crypto-cipher-info.ts`](crypto-cipher-info.ts) holds Node's answer for each of the 35 names `createCipheriv` takes, read from
@@ -136,7 +135,7 @@ no engine and no secure heap, and refuses `setFips(true)`. [`crypto-bytes.ts`](c
 rule they share: a string in an encoding or binary data in, a `Buffer` or a string out. Their tests run the same call on
 Node's own `crypto` and compare what each did (`tests/support/crypto-outcome.ts`), and
 [`../bundler/tests/crypto-one-shot-page-build.test.ts`](../bundler/tests/crypto-one-shot-page-build.test.ts) does so in the
-build a page gets, where `createHash` and `createCipheriv` are the JavaScript ones.
+build a page gets, where `createCipheriv` is the JavaScript one.
 
 **[`util.ts`](util.ts) stands on the `util` package, and corrects it** (`d-0074`, Orivon's Rule 6, prefer mature components):
 the `types` predicates are costly to get right by hand, and `isArray`, `_extend` and the legacy `is*` helpers are the package's
@@ -146,11 +145,18 @@ thirty small pure-JS packages in any bundle importing `util`, which is every bun
 `stream`. The package reads `process.env.NODE_DEBUG` at load, so it needs the `process` global
 installed first. What `util.ts` replaces, and why: its header.
 
+**Digests are `@noble/hashes` behind Node's classes.** [`crypto-hash-stream.ts`](crypto-hash-stream.ts) is `createHash`,
+`createHmac`, `Hash`, `Hmac` and `getHashes`, ported from Node's `lib/internal/crypto/hash.js` with its lazy stream, so
+`update().digest()` builds no stream; [`crypto-digest.ts`](crypto-digest.ts) stands where Node's native handle does.
+[`crypto-kdf-digests.ts`](crypto-kdf-digests.ts) is the one table of names every digest user reads;
+[`crypto-sm3.ts`](crypto-sm3.ts) and [`crypto-md5-sha1.ts`](crypto-md5-sha1.ts) are the two hashes `@noble/hashes`
+lacks. `pbkdf2` and `pbkdf2Sync` are [`pbkdf2-native.ts`](pbkdf2-native.ts), and `crypto.constants` is
+[`crypto-constants.ts`](crypto-constants.ts).
+
 **`hkdf`, `scrypt` and `argon2` are Node's checks over `@noble/hashes`.** [`crypto-kdf.ts`](crypto-kdf.ts) takes
 Node's arguments and throws Node's errors before it derives anything, as Node does even for a callback form
 ([`crypto-kdf-args.ts`](crypto-kdf-args.ts): the validators and the words of their messages, including the
 `Received ...` tail), and gives the derivation to the package's JavaScript, which returns the keys OpenSSL does.
-The digests `hkdf` takes, under each name OpenSSL answers to, are in [`crypto-kdf-digests.ts`](crypto-kdf-digests.ts);
 `hkdf` with a callback hands `sha1`, `sha256`, `sha384` and `sha512` to SubtleCrypto and computes the rest itself.
 Where Node's own check aborts its process (an `hkdf` length of 2^32 bytes or more) or fails an internal assertion
 (`argon2`'s `secret` that is not bytes), the call fails with the error a caller can act on. The cost limits of `scrypt`
