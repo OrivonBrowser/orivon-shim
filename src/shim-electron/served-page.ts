@@ -202,7 +202,7 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
       const view = frame as unknown as { eval: (code: string) => unknown }
       const toolkit = moduleToolkit((frame as unknown as RealmGlobal)[RUNTIME_GLOBAL]?.runtime?.require('module'))
       const native = (address: string): Promise<Record<string, unknown>> =>
-        (view.eval('(function (address) { return import(address) })') as (address: string) => Promise<Record<string, unknown>>)(address)
+        (view.eval('(function (address) { return import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ address) })') as (address: string) => Promise<Record<string, unknown>>)(address)
       const made = toolkit === undefined ? undefined : {
         toolkit,
         linker: createLinker(toolkit, {
