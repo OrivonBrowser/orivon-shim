@@ -8,9 +8,15 @@ import { PathError } from '../../../wasi/fds.js'
 /** The most a program may queue, whatever it asks for. */
 const MOST_BACKLOG = 1024
 
+interface Waiting {
+  readonly handle: TcpSocket
+  readonly queued: () => void
+  readonly refused: (error: Error) => void
+}
+
 export class AcceptQueue {
   readonly #queue: TcpSocket[] = []
-  readonly #waiting: Array<{ readonly handle: TcpSocket, readonly queued: () => void, readonly refused: (error: Error) => void }> = []
+  readonly #waiting: Waiting[] = []
   #backlog = 1
   #closed = false
   #drained: (() => void) | undefined
@@ -59,7 +65,7 @@ export class AcceptQueue {
 
   #refill (): void {
     while (!this.#full && this.#waiting.length > 0) {
-      const next = this.#waiting.shift() as typeof this.#waiting[number]
+      const next = this.#waiting.shift() as Waiting
       this.#push(next.handle)
       next.queued()
     }
