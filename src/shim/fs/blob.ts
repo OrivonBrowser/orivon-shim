@@ -49,7 +49,7 @@ class FileBlob extends Blob {
     return await super.text()
   }
 
-  async bytes (): Promise<Uint8Array<ArrayBuffer>> {
+  override async bytes (): Promise<Uint8Array<ArrayBuffer>> {
     return new Uint8Array(await this.arrayBuffer())
   }
 
