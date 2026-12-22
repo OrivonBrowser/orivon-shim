@@ -461,6 +461,12 @@ points the rest of the module builds on are `contextRecordOf`, `evaluateIn`, `fu
 options as Node does, and [`vm.ts`](vm.ts) assembles the module. `tests/vm-context.test.ts` runs the same cases on Node's
 `vm` and the shim's and asserts the differences by name.
 
+**A `timeout` is clock checks written into the script** ([`vm-timeout.ts`](vm-timeout.ts)). Nothing can interrupt a
+synchronous run, so only a run with a `timeout` gets its text rewritten: a check at the head of each loop body and
+function, one that always reads the clock at the head of each `catch` and `finally`, and the argument of a direct `eval`
+read the same way as it arrives. The checks are a property of the page's global under the reserved prefix, and cost
+nothing but a length test once no timed run is going on. `tests/vm-timeout.test.ts` runs each case on Node's `vm` too.
+
 **`vm.compileFunction`, `vm.measureMemory` and `vm.constants` sit beside the context engine.**
 [`vm-function.ts`](vm-function.ts) makes the function as an anonymous function expression, so `toString()` and `name` are
 Node's, after `new Function` has read the parameters and the body on their own (the engine's own syntax error, and no body
