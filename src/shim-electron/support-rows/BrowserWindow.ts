@@ -14,13 +14,15 @@ export const ABOUT = 'The tab, and the windows painted in it'
 export const OWN: readonly SupportRow[] = [
   ...of('')('different', 'BrowserWindow',
     'The first window constructed is the tab: its size, frame and other options are not applied, but for `show`, `backgroundColor`, ' +
-    '`webPreferences.webSecurity`, `session` and `partition`, and `autoHideMenuBar`, `frame` and `titleBarStyle`, which its menu bar reads. A later window is painted inside the tab while it ' +
+    '`webPreferences.webSecurity`, `session`, `partition`, `preload` and `sandbox`, and `autoHideMenuBar`, `frame` and `titleBarStyle`, which its menu bar reads. A later window is painted inside the tab while it ' +
     'is shown (`show` left out shows it), at its size and place, over its `parent`, with `modal`, `alwaysOnTop` and its other window options; one ' +
     'made with `show: false` and never shown runs laid out and never painted. Its page is any the build lists, the one the first ' +
     'window shows among them, which then runs a second copy of it, with its preload, over the one main; `about:blank`; a `data:` address of HTML, which runs apart from the app, with no preload, and where ' +
     '`nodeIntegration: true` with `contextIsolation: false` and no `sandbox: true` gives `require(\'electron\').ipcRenderer`, without `sendSync`, and nothing else of Electron or Node (any other module refuses by name, and there is no `process`); ' +
     'or, under `web.embed`, another site. Any other address fails to load (`did-fail-load`) with an error that names it, and that window ' +
-    'is not painted. `webPreferences.session`, or else `partition`, puts the window in that session. With ' +
+    'is not painted. `webPreferences.session`, or else `partition`, puts the window in that session. The window\'s preload is the one the build bundled; a ' +
+    '`webPreferences.preload` naming a file outside the app\'s install folder, or any where the build bundled none, is read from the app\'s files as ' +
+    '`session.registerPreloadScript` reads one. With ' +
     '`webSecurity: false` the window\'s page reads other sites\' answers, as in Electron: its `fetch`, and its asynchronous `XMLHttpRequest`, send a ' +
     'request to another origin through the shim\'s `http` or `https`, which needs the network permission of the host and carries the cookies of the ' +
     'window\'s session, never the person\'s, through its `webRequest` hooks. A request body is read whole before it leaves, and `cache`, `integrity` ' +
