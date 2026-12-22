@@ -1,6 +1,7 @@
 // A program's bytes compiled, once for each content: a build tool starts the same compiler hundreds of times.
 
 import { PathError } from '../../../wasi/fds.js'
+import { followMemoryGrowth } from '../../memory-bounds.js'
 import { MalformedModule, type ModuleInfo, readModuleInfo } from '../../module-info.js'
 import { E } from '../errno.js'
 import { Recent } from './lru.js'
@@ -44,7 +45,7 @@ export class Compiler {
 
   async #compileNew (bytes: Uint8Array): Promise<Compiled> {
     try {
-      const runnable = importOwnMemory(bytes)
+      const runnable = followMemoryGrowth(importOwnMemory(bytes))
       const info = readModuleInfo(runnable)
       return { info, module: await this.#wasm.compile(runnable as Uint8Array<ArrayBuffer>) }
     } catch (error) {

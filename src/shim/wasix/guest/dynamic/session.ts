@@ -2,6 +2,7 @@
 // thread's linker level with the kernel's record (log.ts), and tells the kernel what it placed.
 
 import { readModuleInfo } from '../../module-info.js'
+import { followMemoryGrowth } from '../../memory-bounds.js'
 import type { AnyCallName } from '../../abi.js'
 import { Flag } from '../../channel.js'
 import type { PlacedLibrary } from '../../messages.js'
@@ -204,7 +205,7 @@ export class Session {
       let at = 0
       for (const part of parts) { bytes.set(part, at); at += part.length }
       // The thread is blocked, so nothing can be posted to it; a Worker may compile any size synchronously.
-      source = { handle: planned.handle, path: planned.path, module: new this.#guest.wasm.Module(bytes), info: readModuleInfo(bytes) }
+      source = { handle: planned.handle, path: planned.path, module: new this.#guest.wasm.Module(followMemoryGrowth(bytes) as Uint8Array<ArrayBuffer>), info: readModuleInfo(bytes) }
       this.#sources.set(planned.handle, source)
       addTypes(this.#guest, source.info.types)
     }
