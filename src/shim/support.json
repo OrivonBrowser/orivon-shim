@@ -3344,8 +3344,8 @@
         {
           "level": "different",
           "members": ["WASI"],
-          "note": "Runs preview1 programs, and its `start()` returns a promise.",
-          "report": "start() returns a promise",
+          "note": "Runs preview1 and unstable programs: on a page, and in a Worker of a cross-origin isolated site, `start()` returns the exit number and `initialize()` has run `_initialize` when it returns. In any other Worker both return promises, so declare `crossOriginIsolated`. `preopens` name paths in the site's own files, and a program cannot list their root. It cannot make or read links, set file times or use sockets. The default `stdin` of a forked child reads what has already arrived, then fails with `EAGAIN` until the parent ends it. No `ExperimentalWarning` is printed.",
+          "report": "no links, file times or sockets in a WASI program",
           "absent": false
         }
       ]

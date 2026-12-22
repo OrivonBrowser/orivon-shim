@@ -28,6 +28,7 @@ import { creationMode, keepNewMode } from './modes.js'
 import { flushRecords, loadRecord, loadRecords, setRecord } from './records.js'
 import { touch, touches } from './touch.js'
 import { dataKeyOf } from './store-keys.js'
+import { pageHooks } from './page-hooks.js'
 import type { FileStat } from '../../contracts/handles.js'
 import { asyncHandleOf, NodeFileHandle, openHandle } from './handle.js'
 import { announce, announceWrite, watchersExist } from './notices.js'
@@ -534,6 +535,7 @@ export async function doRm (path: PathLike, opts: unknown): Promise<void> {
         : await guarded(async () => await getOrivon().fs.stat(confined), { syscall: 'lstat', path })
       if (stat.isDirectory) throw pathIsDirectoryError(path)
     }
+    if (picked === undefined) pageHooks.removing(confined)
     await withRetries(options, async () => {
       if (picked !== undefined) await pickedRm(picked, brokerOpts)
       // Node's rm reports a missing path from the lstat it makes first.
@@ -544,6 +546,7 @@ export async function doRm (path: PathLike, opts: unknown): Promise<void> {
     throw error
   }
   if (picked === undefined) {
+    pageHooks.removed(confined)
     await dropRecordsUnder(confined)
     await forgetLinksUnder(confined)
     announce(confined, 'rename', true)
@@ -595,7 +598,9 @@ export async function doRmdir (path: PathLike, opts: unknown, viaPromise = false
     // Node looks before it removes a tree: a missing path is ENOENT (an `lstat`, or a `stat` for the promise form), a file ENOTDIR.
     const found = await guarded(async () => await getOrivon().fs.stat(confined), { syscall: viaPromise ? 'stat' : 'lstat', path })
     if (!found.isDirectory) throw fsError('ENOTDIR', 'not a directory', 'rmdir', pathText(path))
+    pageHooks.removing(confined)
     await withRetries(options, async () => { await guarded(async () => { await getOrivon().fs.rm(confined, { recursive: true }) }, call) })
+    pageHooks.removed(confined)
     await dropRecordsUnder(confined)
     await forgetLinksUnder(confined)
     announce(confined, 'rename', true)
@@ -605,7 +610,9 @@ export async function doRmdir (path: PathLike, opts: unknown, viaPromise = false
   if (!stat.isDirectory) throw fsError('ENOTDIR', 'not a directory', 'rmdir', pathText(path))
   const entries = await guarded(async () => await getOrivon().fs.readdir(confined), call)
   if (entries.length > 0) throw fsError('ENOTEMPTY', 'directory not empty', 'rmdir', pathText(path))
+  pageHooks.removing(confined)
   await guarded(async () => { await getOrivon().fs.rm(confined, { recursive: true }) }, call)
+  pageHooks.removed(confined)
   await dropRecordsUnder(confined)
   await forgetLinksUnder(confined)
   announce(confined, 'rename', true)
@@ -648,7 +655,9 @@ export async function doRename (from: PathLike, to: PathLike): Promise<void> {
   const target = await confine(to, 'rename', false)
   if (isRootPath(source) || isRootPath(target)) rootNotRemovableError('rename')
   if (sameFile(keyOf(source), keyOf(target))) return
+  pageHooks.removing(target)
   await guarded(async () => { await getOrivon().fs.rename(source, target) }, { syscall: 'rename', path: from, dest: to })
+  pageHooks.moved(source, target)
   await loadRecords()
   moveTimes(source, target)
   await flushRecords().catch(() => {})
@@ -667,7 +676,9 @@ export async function doUnlink (path: PathLike): Promise<void> {
   if (picked !== undefined) { await pickedRm(picked, undefined); return }
   const confined = await confine(path, 'unlink', false)
   if (isRootPath(confined)) rootNotRemovableError('unlink')
+  pageHooks.removing(confined)
   await guarded(async () => { await getOrivon().fs.rm(confined) }, { syscall: 'unlink', path })
+  pageHooks.removed(confined)
   setRecord(keyOf(confined), null)
   await flushRecords().catch(() => {})
   if (hasEntry(keyOf(confined))) {

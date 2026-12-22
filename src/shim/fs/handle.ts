@@ -47,7 +47,8 @@ import { touch, touches, touchSync } from './touch.js'
 import {
   assertRootOpenAllowed, isRootPath, rootDirectoryHandle, rootDirectoryHandleSync, rootReadError, rootTruncateError, rootWriteError
 } from './root.js'
-import { guardedSync, syncFs, syncFsHasOpen, syncFsWithOpen, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
+import { besidePageFile } from './page-files.js'
+import { guardedSync, syncFs, syncFsForFiles, syncFsHasOpen, syncFsWithOpen, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
 import { closeBlockingSide, handleOverBlocking, openBlockingSide, openFiles, readable, takeDescriptor, type OpenFile } from './open-files.js'
 import { toFsError } from './errors.js'
 import { standardSides } from './std-descriptors.js'
@@ -228,7 +229,7 @@ export class NodeFileHandle extends EventEmitter {
       const handle = await openFlagged(async (at, mode) => await getOrivon().fs.open(at, mode), confined, flags)
       const cursor = new LocalCursor(await initialCursor(handle, flags))
       const { blocking, refused } = openBlockingSide(confined, flags)
-      const file = NodeFileHandle.register({ asynchronous: handle, blocking, refused, cursor, path: confined, flags })
+      const file = NodeFileHandle.register({ asynchronous: besidePageFile(handle, blocking), blocking, refused, cursor, path: confined, flags })
       if (!existed) announce(confined, 'rename')
       return file.handle
     }, { syscall: 'open', path })
@@ -955,7 +956,7 @@ export class SyncNodeFileHandle {
     const kept = canCreate(flags) ? creationMode(mode, false) : undefined
     const existed = !(canCreate(flags) && (kept !== undefined || watchersExist())) || tryStatSync(confined) !== false
     const made = guardedSync(() => {
-      const blocking = openFlaggedSync((at, mode) => syncFsWithOpen('fs.openSync').open(at, mode), confined, flags)
+      const blocking = openFlaggedSync((at, mode) => syncFsForFiles('fs.openSync').open(at, mode), confined, flags)
       const cursor = new LocalCursor(initialCursorSync(blocking, flags))
       const file = NodeFileHandle.register({ blocking, cursor, path: confined, flags })
       if (!existed) announce(confined, 'rename')
@@ -994,7 +995,7 @@ export class SyncNodeFileHandle {
     const read = (): FileStat => guardedSync(() => handle.handle.stat(), { syscall: 'futime' })
     let stat = read()
     checkTimes(atime, mtime, 'futime')
-    if (touches(handle.file.path, mtime) && touchSync(syncFsWithOpen('fs.futimesSync'), handle.file.path, stat)) stat = read()
+    if (touches(handle.file.path, mtime) && touchSync(syncFsForFiles('fs.futimesSync'), handle.file.path, stat)) stat = read()
     keepTimes(handle.file.path, stat, atime, mtime, 'futime')
     flushRecordsSync('fs.futimesSync')
   }

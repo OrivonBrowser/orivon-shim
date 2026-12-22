@@ -16,6 +16,7 @@ import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import { syncFs } from './sync-orivon.js'
 import { fsError, pathText, toFsError, type FsCall, type NodeFsError, type PathLike } from './errors.js'
 import { followLinks, hasLinks, keyOf, learnLinks, learnLinksSync, loadTable, loadTableSync, namesAnything } from './links.js'
+import { pageHooks } from './page-hooks.js'
 
 export { fsError, pathText, type FsCall, type NodeFsError, type PathLike }
 
@@ -171,6 +172,8 @@ export async function confine (path: PathLike, syscall: string, followLast: bool
     tmpdirReady ??= getOrivon().fs.mkdir(TMPDIR_CONFINED, { recursive: true }).catch(() => { tmpdirReady = undefined })
     await tmpdirReady
   }
+  // A path call of the callback family sees what an open descriptor of the page has written.
+  pageHooks.settle(confined)
   return confined
 }
 
