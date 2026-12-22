@@ -111,24 +111,10 @@ describe('tls.createServer asks listenSecure for the app\'s own certificate', ()
     server.close()
   })
 
-  it('drops the options tls.connect drops, without an error', async () => {
+  it('keeps the browser\'s listener for options that ask for what it does anyway', async () => {
     const fake = installFakeSecureOrivon()
     const tls = await tlsModule()
-    const server = tls.createServer({
-      cert: 'C',
-      key: 'K',
-      minVersion: 'TLSv1.2',
-      maxVersion: 'TLSv1.3',
-      ciphers: 'TLS_AES_128_GCM_SHA256',
-      honorCipherOrder: true,
-      ecdhCurve: 'prime256v1',
-      handshakeTimeout: 5000,
-      secureOptions: 0,
-      crl: 'CRL',
-      dhparam: 'DH',
-      sessionIdContext: 'app',
-      pauseOnConnect: true
-    })
+    const server = tls.createServer({ cert: 'C', key: 'K', minVersion: 'TLSv1.2', maxVersion: 'TLSv1.3', ecdhCurve: 'auto', pauseOnConnect: true })
     await listening(server, 8443, '127.0.0.1')
 
     expect(fake.listenCalls[0]).toEqual({ cert: 'C', key: 'K', port: 8443, scope: 'local' })
@@ -169,55 +155,68 @@ describe('tls.createServer asks listenSecure for the app\'s own certificate', ()
   })
 })
 
-describe('what the broker cannot serve refuses by name, when the server is built', () => {
-  const NOT_OFFERED: Array<[string, unknown]> = [
+describe('what the browser\'s listener cannot serve goes to the shim\'s own TLS', () => {
+  const ENGINE_ONLY: Array<[string, unknown]> = [
     ['SNICallback', () => undefined],
     ['ALPNCallback', () => 'h2'],
-    ['secureContext', {}],
     ['sessionTimeout', 300],
     ['ticketKeys', Buffer.alloc(48)],
-    ['pskCallback', () => undefined]
+    ['pskCallback', () => undefined],
+    ['minVersion', 'TLSv1.3'],
+    ['cert', ['RSA-CERT', 'EC-CERT']],
+    ['key', [{ pem: 'K', passphrase: 'pw' }]]
   ]
 
-  it.each(NOT_OFFERED)('%s', async (name, value) => {
-    installFakeSecureOrivon()
+  it.each(ENGINE_ONLY)('%s: the server listens with net.listen', async (name, value) => {
+    const fake = installFakeSecureOrivon({ plain: true })
     const tls = await tlsModule()
-    const OrivonShimError = await shimErrorClass()
-    const build = (): unknown => tls.createServer({ cert: 'C', key: 'K', [name]: value })
-    expect(build).toThrow(OrivonShimError)
-    expect(build).toThrow(new RegExp(`tls\\.createServer: the '${name}' option is not available -- .*Orivon`))
-    expect(() => new tls.Server({ [name]: value })).toThrow(OrivonShimError)
+    const server = tls.createServer({ cert: 'C', key: 'K', [name]: value })
+    await listening(server, 8443, '127.0.0.1')
+    expect(fake.plainListenCalls).toHaveLength(1)
+    expect(fake.listenCalls).toEqual([])
+    server.close()
   })
 
-  it('treats an option that is undefined or null as absent', async () => {
-    installFakeSecureOrivon()
+  it('treats an option that is undefined, null or a secureContext, which Node ignores, as absent', async () => {
+    const fake = installFakeSecureOrivon()
     const tls = await tlsModule()
-    expect(() => tls.createServer({ cert: 'C', key: 'K', SNICallback: undefined, secureContext: null, ticketKeys: undefined })).not.toThrow()
+    const server = tls.createServer({ cert: 'C', key: 'K', SNICallback: undefined, secureContext: {}, ticketKeys: undefined })
+    await listening(server, 8443, '127.0.0.1')
+    expect(fake.listenCalls).toHaveLength(1)
+    server.close()
   })
 
-  it('refuses several certificates or keys, and an object that carries its own passphrase', async () => {
+  it('refuses a ca or a pfx that is no bytes and no text', async () => {
     installFakeSecureOrivon()
     const tls = await tlsModule()
-    expect(() => tls.createServer({ cert: ['RSA-CERT', 'EC-CERT'], key: ['RSA-KEY', 'EC-KEY'] })).toThrow(/tls\.createServer: this 'cert' shape is not available/)
-    expect(() => tls.createServer({ cert: 'C', key: ['RSA-KEY', 'EC-KEY'] })).toThrow(/this 'key' shape/)
-    expect(() => tls.createServer({ cert: 'C', key: [{ pem: 'K', passphrase: 'pw' }] })).toThrow(/this 'key' shape/)
-    expect(() => tls.createServer({ cert: 'C', key: { pem: 'K', passphrase: 'pw' } })).toThrow(/this 'key' shape/)
-    expect(() => tls.createServer({ pfx: [{ buf: Buffer.from('P'), passphrase: 'pw' }] })).toThrow(/this 'pfx' shape/)
     expect(() => tls.createServer({ pfx: 'not bytes' })).toThrow(/this 'pfx' shape/)
     expect(() => tls.createServer({ ca: [1, 2] })).toThrow(/this 'ca' shape/)
     expect(() => tls.createServer({ ca: 42 })).toThrow(/this 'ca' shape/)
   })
 
-  it('names the four methods Orivon does not offer when one is called, and still has them for feature detection', async () => {
+  it('moves a server that has not listened yet when addContext, setSecureContext or the ticket keys are used', async () => {
+    const fake = installFakeSecureOrivon({ plain: true })
+    const tls = await tlsModule()
+    const server = tls.createServer({ cert: 'C', key: 'K' })
+    server.addContext('a.example', { cert: 'C2', key: 'K2' })
+    server.setSecureContext({ cert: 'C3', key: 'K3' })
+    server.setTicketKeys(PageBuffer.alloc(48, 7))
+    expect(server.getTicketKeys()).toEqual(PageBuffer.alloc(48, 7))
+    await listening(server, 8443, '127.0.0.1')
+    expect(fake.plainListenCalls).toHaveLength(1)
+    server.close()
+  })
+
+  it('refuses those four on a server that already listens with the browser\'s own TLS', async () => {
     installFakeSecureOrivon()
     const tls = await tlsModule()
     const OrivonShimError = await shimErrorClass()
     const server = tls.createServer({ cert: 'C', key: 'K' })
-    for (const method of ['addContext', 'setSecureContext', 'setTicketKeys', 'getTicketKeys'] as const) {
-      expect(typeof server[method]).toBe('function')
-      expect(() => server[method]()).toThrow(OrivonShimError)
-      expect(() => server[method]()).toThrow(new RegExp(`tls\\.Server#${method} is not available -- Orivon`))
+    await listening(server, 8443, '127.0.0.1')
+    for (const call of [() => server.addContext('a', { cert: 'C', key: 'K' }), () => server.setSecureContext({}), () => server.setTicketKeys(PageBuffer.alloc(48)), () => server.getTicketKeys()]) {
+      expect(call).toThrow(OrivonShimError)
     }
+    server.close()
   })
 })
 

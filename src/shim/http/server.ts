@@ -81,7 +81,8 @@ export class Server extends NetServer implements HttpServerHost {
     this.requireHostHeader = options.requireHostHeader ?? true
     this.maxHeaderSize = options.maxHeaderSize ?? MAX_HEADER_SIZE
     this.requestClasses = { IncomingMessage: options.IncomingMessage ?? IncomingMessage, ServerResponse: options.ServerResponse ?? ServerResponse }
-    this.on('connection', (socket: Socket) => this.attach(socket))
+    // A secure server serves what 'secureConnection' delivers: the handshake is done by then.
+    this.on(options[kSecureAccept] === undefined ? 'connection' : 'secureConnection', (socket: Socket) => this.attach(socket))
     if (listener !== undefined) this.on('request', listener)
   }
 
