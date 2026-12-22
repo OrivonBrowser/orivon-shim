@@ -147,8 +147,6 @@ async function join (call: Call, pidPtr: number, flags: number, statusPtr: numbe
   if (tag > 1) return E.INVAL
   // Every child is in one process group here, so group 0 is any child.
   const wanted = tag === 1 ? memory.readU32(unsigned(pidPtr) + 4) || undefined : undefined
-  writeChild(call, pidPtr, undefined)
-  writeStatus(call, statusPtr, undefined)
 
   const matching = (): Process[] => [...process.children].filter((child) => wanted === undefined || child.pid === wanted)
   const ended = (): Process | 'none' | undefined => {
@@ -160,6 +158,7 @@ async function join (call: Call, pidPtr: number, flags: number, statusPtr: numbe
   if (found === undefined && (flags & NON_BLOCKING) !== 0) {
     // The C library takes a named child with nothing to report for WNOHANG's zero.
     writeChild(call, pidPtr, wanted ?? 0)
+    writeStatus(call, statusPtr, undefined)
     return 0
   }
   if (found === undefined) {
@@ -176,7 +175,12 @@ async function join (call: Call, pidPtr: number, flags: number, statusPtr: numbe
       waiter.joining--
     }
   }
-  if (found === 'none' || found === undefined) return E.CHILD
+  // Nothing is written before the wait ends: after a signal the C library calls again with the same question.
+  if (found === 'none' || found === undefined) {
+    writeChild(call, pidPtr, undefined)
+    writeStatus(call, statusPtr, undefined)
+    return E.CHILD
+  }
   writeChild(call, pidPtr, found.pid)
   writeStatus(call, statusPtr, found)
   kernel.collect(found)

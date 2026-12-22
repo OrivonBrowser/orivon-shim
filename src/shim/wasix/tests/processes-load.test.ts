@@ -217,3 +217,19 @@ describe('exec in a vfork', () => {
     expect(endProcess).toHaveBeenCalledWith(call.process, { code: E.NOENT })
   })
 })
+
+describe('waiting when a signal arrives', () => {
+  it('leaves the question as the program wrote it, since the C library asks it again', async () => {
+    const memory = new GuestMemory()
+    memory.bind(new WebAssembly.Memory({ initial: 1 }))
+    memory.u8(100, 1)
+    memory.u32(104, 7)
+    const child = { pid: 7, status: undefined } as unknown as Process
+    const call = {
+      kernel: {}, process: { children: new Set([child]) }, memory, thread: {},
+      wait: async () => { throw new PathError(E.INTR) }
+    } as unknown as Call
+    await expect((processesCalls.proc_join as (...args: unknown[]) => Promise<number>)(call, 100, 0, 200)).rejects.toMatchObject({ errno: E.INTR })
+    expect([memory.readU8(100), memory.readU32(104)]).toEqual([1, 7])
+  })
+})
