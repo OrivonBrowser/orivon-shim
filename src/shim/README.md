@@ -13,7 +13,7 @@
 
 | Folder | Holds |
 |---|---|
-| (top level) | `globals.ts`, `virtual-root.ts`, `module-map.ts` (the alias table), `node-errors.ts`, `errors.ts`, `uncaught.ts`, `unimplemented.ts`, `pin-names.ts` (the names a bundle keeps), `orivon-global.ts`, `bind-scope.ts`, `port-releases.ts`, `stream-bytes.ts`, `encoding.ts`, `warn-once.ts`, `untransferable.ts` (what `markAsUntransferable` marks, and the `DataCloneError` a transfer list naming it gets), `transferable-signal.ts` (the signals `util.transferableAbortSignal` marks), `support.json` (the table of what works, member by member, served as `@orivon/shim/support.json`; `support-table.ts` is its type) |
+| (top level) | `globals.ts`, `virtual-root.ts`, `module-map.ts` (the alias table), `node-errors.ts`, `errors.ts`, `uncaught.ts`, `unimplemented.ts`, `pin-names.ts` (the names a bundle keeps), `orivon-global.ts`, `bind-scope.ts`, `origin-channel.ts` (a channel every realm of the app hears, a forked child too), `port-releases.ts`, `stream-bytes.ts`, `encoding.ts`, `warn-once.ts`, `untransferable.ts` (what `markAsUntransferable` marks, and the `DataCloneError` a transfer list naming it gets), `transferable-signal.ts` (the signals `util.transferableAbortSignal` marks), `support.json` (the table of what works, member by member, served as `@orivon/shim/support.json`; `support-table.ts` is its type) |
 | [`node-globals/`](node-globals/) | What Node has on `globalThis` and a page lacks, loaded by a bundle that names it |
 | [`fs/`](fs/) | Node's `fs` over `orivon.fs` |
 | [`net/`](net/) | `net`, `tls`, `dgram` and `dns` over `orivon.net` |
@@ -94,6 +94,31 @@ before writing a line here; code cites its rules by number:
 In Orivon, also read [`.claude/skills/orivon-electron/SKILL.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/.claude/skills/orivon-electron/SKILL.md), and its `references/webtorrent-and-node-deps.md` and `references/main-process-apis.md`.
 
 ## Design notes
+
+**A realm speaks to the app's others over [`origin-channel.ts`](origin-channel.ts), never over a bare `BroadcastChannel`.**
+Orivon runs a site's forked children in a session partition of their own, and `BroadcastChannel` and Web Locks end there: the
+site's tabs and their threads hear each other, its children and theirs hear each other, and nothing passes between. A handed
+socket, `cluster`'s relay, `net` over a path and the notices of `fs` all do pass, over the message link the fork has
+([`worker/origin-link.ts`](worker/origin-link.ts)). Only `worker_threads`' own `BroadcastChannel` stays inside, as in Node it
+stays inside a process.
+
+- *Who carries.* A page with children carries for its partition, and a child for the realms of the children's partition that
+  chose it: its threads and what it forks by its own hand, or, for a realm with no such child (the child host, a child whose
+  tab was closed), the first that answers. They agree over one more channel, `orivon.origin`: a realm says what it has open, a
+  carrier what is open across, and what crosses goes there and not on the name's own channel. A page with no child has that
+  channel and one message on it, and no other cost.
+- *One way to each end.* A child has one parent, a realm in its partition one carrier, a page forwards to its own children
+  only, and what has crossed is not forwarded again. So a message arrives once and in the order it was sent, with nothing to
+  number or compare. Sending over every way and dropping what came before would not hold: a way that opens in mid-stream
+  delivers message 7 while 5 and 6 are still on the other, and the receiver, having had 7, would drop them.
+- *Only what is wanted.* A message goes to the link when the name is open on the other side and not otherwise, and a `pair`
+  (two ends, a random name) whose other end is across posts nothing in its own partition.
+- *Its end.* A name closes on the other side when its last end does, when the child ends, or when its realm is ended without a
+  word, which the carrier hears through a Web Lock the realm holds: `onaway`. There is no lock both partitions see, so what
+  asks one (is that server there, is that end alive) asks across whether the name is open: a path both sides take in the same
+  instant is given to both.
+- *What it needs.* The child's end is in the Worker runtime, which is the browser's: under an Orivon whose child host holds an
+  older version of this package a child never answers the page's offer, and channels stay inside their partition.
 
 **`globals.ts` writes its globals by plain assignment**, never a locked `defineProperty`:
 [`ADR-0021`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0021-page-globals-carry-the-platform-descriptor.md).

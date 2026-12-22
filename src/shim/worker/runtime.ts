@@ -9,6 +9,7 @@ import type { ToWorker } from './protocol.js'
 import { type ForkScope, runFork } from './runtime-fork.js'
 import { runThread, type LoadThreadBuiltins } from './runtime-thread.js'
 import { runSpawn } from './runtime-spawn.js'
+import { carryFrom } from './origin-link.js'
 
 const scope = globalThis as unknown as ForkScope & {
   postMessage (message: unknown, transfer: Transferable[]): void
@@ -46,8 +47,13 @@ function asNodesChild (): void {
   Object.defineProperty(scope, 'postMessage', { configurable: true, writable: true, value: undefined })
 }
 
+/** Set where the page that started this child carries the app's channels to it (origin-link.ts). */
+let isLinks: ((message: ToWorker) => boolean) | undefined
+
 scope.onmessage = (event) => {
   const message = event.data
+  if (isLinks?.(message) === true) return
+  if ((message.type === 'fork' || message.type === 'spawn') && message.origin !== undefined) isLinks = carryFrom(message.origin, parent.post, message.type === 'fork')
   if (message.type === 'fork' || message.type === 'thread') asNodesChild()
   if (message.type === 'spawn') void runSpawn(message, parent).finally(() => { scope.close() })
   else if (message.type === 'fork') void runFork(message, parent, scope, async (url) => await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ url)).catch(failedToStart)

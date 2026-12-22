@@ -31,6 +31,7 @@ import { shellStart, startShell, utilityStart } from './shell.js'
 import { scriptRun } from './shebang.js'
 import type { ProgramStarter } from '../shell/run.js'
 import { createRemoteWorker, hasChildHost } from './host-client.js'
+import { carriedWorker } from '../worker/origin-link.js'
 import { realmsForStart } from '../worker/realm-views.js'
 import { runSpawnSync, type SpawnSyncRequest } from './spawn-sync.js'
 import { queueFromEventLoop } from '../uncaught.js'
@@ -159,7 +160,8 @@ export async function launchChild (
   if (child.stopped) return
   if (viaHost && hasChildHost()) {
     child.input.useMessages()
-    child.attach(createRemoteWorker(hostStart.type === 'fork' ? { ...hostStart, ...realmsForStart() } : hostStart), { dispose: async () => {} })
+    const start = hostStart.type === 'fork' ? { ...hostStart, ...realmsForStart() } : hostStart
+    child.attach(carriedWorker((origin) => createRemoteWorker({ ...start, origin })), { dispose: async () => {} })
     return
   }
 
