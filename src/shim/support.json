@@ -3417,15 +3417,15 @@
         {
           "level": "different",
           "members": ["AsyncLocalStorage"],
-          "note": "The store follows `run`, `enterWith`, a bound callback and, once a storage holds a store, the callbacks of `setTimeout`, `setInterval`, `setImmediate`, `process.nextTick` and `queueMicrotask`. It is lost, silently, after an `await` or in a `.then`, and in an event, fetch, stream or worker-message callback: the engine carries no context across them.",
-          "report": "the store is lost after an await or a promise reaction",
+          "note": "The store follows `run`, `enterWith`, a bound callback, a `.then`, the callbacks of timers, ticks and the shim's own I/O and, in the code the esbuild plugin, `@orivon/shim/vite` or `@orivon/shim/webpack` builds and in what `require`, `import()` and `vm` load, every `await`: the engine carries nothing across one, so the code that awaits is rewritten, and does what it did, turn by turn. A Vite or webpack site adds that line itself. The store is lost, silently, after an `await` in the page's own `eval` and `new Function`, in code run at run time that holds an `await using`, and in a file or function the build names in a warning (one another plugin loaded, one that declares a function twice or stands in a `with`). It is also lost in a callback the page's own objects make later (a `ReadableStream`'s `pull`, a `MessagePort`'s `onmessage`), in the mapper of `Array.fromAsync`, and in the `then` of an object that is no promise where a `finally` callback, `Promise.try` or `Promise.withResolvers` takes it. A rewritten function's `toString()` shows the calls.",
+          "report": "the store is lost in eval'd code and some page callbacks",
           "absent": false
         },
         {
           "level": "different",
           "members": ["executionAsyncId", "executionAsyncResource", "triggerAsyncId"],
-          "note": "Answer the running resource's ids and object inside an `AsyncResource` scope and, once a hook is enabled or a storage holds a store, inside the callback of a timer, an immediate, a tick or a microtask. While a hook is enabled they also answer the resource's inside the callbacks of a socket, a server, a datagram socket, a lookup and an HTTP request. Inside a promise reaction or another event or I/O callback they answer the entry code's: 1, 0 and an empty object.",
-          "report": "ids stay the entry code's in a promise or an event",
+          "note": "Answer the running resource's ids and object inside an `AsyncResource` scope; once a hook is enabled or a storage holds a store, inside the callback of a timer, an immediate, a tick or a microtask; and while a hook is enabled, in a promise's callback, in one of the shim's own I/O and after an `await` of rewritten code (the row of `AsyncLocalStorage` says which code is). The numbers are the shim's own count. In an event or another callback of the page's own objects, and after an `await` nothing rewrote, they answer the entry code's: 1, 0 and an empty object.",
+          "report": "ids stay the entry code's in an event of the page",
           "absent": false
         },
         {

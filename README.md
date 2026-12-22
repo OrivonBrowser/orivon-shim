@@ -116,7 +116,8 @@ one line, and a site that adds none reads an empty store after an `await`:
   `worker.plugins` lists it there too.
 - **webpack 5**: `module.rules: [{ test: /\.[cm]?[jt]sx?$/, enforce: 'post', use: '@orivon/shim/webpack' }]`.
 
-Each names, in a warning, a file it could not read.
+Each names, in a warning, a file it could not read and a function it left as it was written, since the calls would change
+what it does ([`src/shim/async-context/`](src/shim/async-context/README.md) lists those).
 [`scripts/tests/dist-bundlers-context.test.ts`](scripts/tests/dist-bundlers-context.test.ts) builds and serves one
 program with each and reads the stores Node reads. Code run at run time (`require`, `import()`, `vm`) is rewritten
 where the shim loads it; the page's own `eval` and `new Function` are not, and lose the store across an `await`.

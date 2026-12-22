@@ -370,11 +370,13 @@ describe('a module of the runtime, in a shared bundle', () => {
     const main = await bundle('carry-main', {
       'main.js': "import { AsyncLocalStorage } from 'async_hooks'\nconst storage = new AsyncLocalStorage()\nglobalThis.out = {}\nstorage.run('request 1', async () => { globalThis.out.seen = await globalThis.viaPreload(() => storage.getStore()) })\n"
     }, 'main.js', SHARED)
-    const preload = await bundle('carry-preload', { 'main.js': 'globalThis.viaPreload = async (read) => { await null; const answer = await globalThis.viaPage(); return [answer, read()] }\n' }, 'main.js', { modules: 'shared', role: 'preload' })
-    const page = await bundle('carry-page', { 'main.js': "globalThis.viaPage = async () => { await null; return 'page' }\n" }, 'main.js', { modules: 'shared', role: 'page' })
+    const preload = await bundle('carry-preload', { 'main.js': 'globalThis.viaPreload = async (read) => { await null; const answer = await globalThis.viaPage(read); return [answer, read()] }\n' }, 'main.js', { modules: 'shared', role: 'preload' })
+    const pageSource = { 'main.js': 'globalThis.viaPage = async (read) => { await null; await null; return read() }\n' }
+    const page = await bundle('carry-page', pageSource, 'main.js', { modules: 'shared', role: 'page' })
     const ran = run([[page, 'iife'], [preload, 'iife'], [main, 'iife']])
     expect(ran.status, ran.stderr).toBe(0)
-    expect(ran.out).toEqual({ seen: ['page', 'request 1'] })
+    expect(ran.out).toEqual({ seen: ['request 1', 'request 1'] })
+    expect(await bundle('carry-off', pageSource, 'main.js', { modules: 'shared', role: 'page', asyncContext: false })).not.toContain('$oc$')
   }, 60_000)
 
   it('is one object for every bundle of the page: a member one bundle replaces is what the others read', async () => {

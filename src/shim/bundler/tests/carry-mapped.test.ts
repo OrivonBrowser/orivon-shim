@@ -29,3 +29,12 @@ it('names a file it cannot read, and leaves it as written', () => {
   expect(Reflect.apply(plugin.transform, { warn: (message: string) => warnings.push(message) }, [text, '/site/other.js'])).toBeNull()
   expect(warnings).toEqual([expect.stringContaining('/site/broken.js'), expect.stringContaining('/site/other.js')])
 })
+
+it('names a function it leaves as written', () => {
+  const text = 'export const a = 1\nexport const f = async () => { await using b = a; await 0 }\n'
+  const warnings: string[] = []
+  Reflect.apply(orivonShimLoader, { resourcePath: '/site/a.js', emitWarning: (error: Error) => warnings.push(error.message), callback: () => {} }, [text])
+  const plugin = orivonShim() as unknown as { transform: (this: object, code: string, id: string) => unknown }
+  Reflect.apply(plugin.transform, { warn: (message: string) => warnings.push(message) }, [text, '/site/b.js'])
+  expect(warnings).toEqual([expect.stringMatching(/\/site\/a\.js.*line 2 holds an `await using`/s), expect.stringMatching(/\/site\/b\.js.*line 2 holds an `await using`/s)])
+})
