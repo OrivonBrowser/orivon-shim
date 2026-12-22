@@ -243,8 +243,19 @@ async function compile (build: PluginBuild, source: string, file: string, loader
   return one.outputFiles![0]!.text
 }
 
-/** Whether the app's own graph asks for a context module: a build of it alone, nothing written, what the shim provides left outside. */
+/** Whether the app's own graph asks for a context module. */
 async function scan (build: PluginBuild, shimNames: ReadonlySet<string>, isShimPlugin: (plugin: Plugin) => boolean): Promise<boolean> {
+  return await asks(build, shimNames, isShimPlugin,
+    (path) => CONTEXT_MODULE.test(path) && (path.startsWith('node:') || path !== 'test'),
+    // p-queue asks for the module by name at run time, which no import shows.
+    (source) => CONTEXT_WORDS.test(source) || (source.includes('getBuiltinModule') && source.includes('async_hooks')))
+}
+
+/**
+ * Whether the app's own graph imports a specifier or holds a source that is asked about: a build of it alone, nothing
+ * written, what the shim provides left outside. A graph it cannot follow answers yes.
+ */
+export async function asks (build: PluginBuild, shimNames: ReadonlySet<string>, isShimPlugin: (plugin: Plugin) => boolean, specifier: (path: string) => boolean, text: (source: string) => boolean): Promise<boolean> {
   const { inject: _inject, plugins = [], ...options } = build.initialOptions
   let needed = false
   const quiet = (): void => {}
@@ -256,14 +267,12 @@ async function scan (build: PluginBuild, shimNames: ReadonlySet<string>, isShimP
     name: 'orivon-shim-scan',
     setup (b) {
       b.onResolve({ filter: /^[^./]/ }, ({ path }) => {
-        if (CONTEXT_MODULE.test(path) && (path.startsWith('node:') || path !== 'test')) needed = true
+        if (specifier(path)) needed = true
         return path.startsWith('node:') || BUILTINS.has(path) || shimNames.has(path) || PLUGIN_ONLY.test(path) ? { path, external: true } : undefined
       })
       b.onLoad({ filter: /\.node$/ }, () => ({ contents: '' }))
       b.onLoad({ filter: /\.(?:[cm]?[jt]s|[jt]sx)$/, namespace: 'file' }, ({ path }) => {
-        const source = readFileSync(path, 'utf8')
-        // p-queue asks for the module by name at run time, which no import shows.
-        if (CONTEXT_WORDS.test(source) || (source.includes('getBuiltinModule') && source.includes('async_hooks'))) needed = true
+        if (text(readFileSync(path, 'utf8'))) needed = true
         return undefined
       })
     }
@@ -271,7 +280,7 @@ async function scan (build: PluginBuild, shimNames: ReadonlySet<string>, isShimP
   try {
     await build.esbuild.build({ ...options, plugins: [look, ...others], bundle: true, write: false, sourcemap: false, minify: false, metafile: false, treeShaking: false, splitting: false, logLevel: 'silent', ...(options.outfile === undefined && options.outdir === undefined ? { outdir: 'orivon-shim-scan' } : {}) })
   } catch {
-    return true // A graph the scan cannot follow is taken to need it.
+    return true
   }
   return needed
 }
