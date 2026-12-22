@@ -57,8 +57,8 @@ import './main.js' // and whatever else requires 'node:sqlite'
 The plugin also bundles the engine's browser build (`@sqlite.org/sqlite-wasm/dist/index.mjs`) under
 `platform: 'node'`; the package's `node` condition names a build that reads the disk with Node's `fs`.
 The engine fetches `sqlite3.wasm` at `new URL('sqlite3.wasm', import.meta.url)`: **relative to the
-module that holds its code, which is the bundle file itself**, whether a page or a forked child
-loads it. Copy each file `shimAssets()` lists into the bundle's directory, with the name it gives:
+module that holds its code, which is the bundle file itself**. The bundle of a forked child, in `orivon-child/`, asks for
+the page's copy, in the folder above. Copy each file `shimAssets()` lists into the bundle's directory, with the name it gives:
 
 ```js
 import { copyFileSync } from 'node:fs'
