@@ -10,6 +10,7 @@ import { installSchemeElements, type ElementDeps, type ElementRealm } from '../s
 let unwrap = (): void => {}
 function wrapsOnce (prototypes: ReadonlyArray<{ readonly prototype: object }>): void {
   const before = prototypes.map(({ prototype }) => [prototype, Object.getOwnPropertyDescriptors(prototype)] as const)
+  // orivon:locked-global -- puts a test DOM's prototypes back as they were
   unwrap = () => { for (const [prototype, all] of before) for (const [name, each] of Object.entries(all)) if (each.configurable === true) Object.defineProperty(prototype, name, each) }
 }
 

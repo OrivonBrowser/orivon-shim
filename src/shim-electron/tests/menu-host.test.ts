@@ -225,7 +225,9 @@ describe('the menu bar', () => {
     electron.Menu.setApplicationMenu(electron.Menu.buildFromTemplate(template([])))
     await settle()
     let full: unknown = window.document.body
-    Object.defineProperty(window.document, 'fullscreenElement', { get: () => full })
+    const { document: shown } = window
+    // orivon:locked-global -- a test DOM's document
+    Object.defineProperty(shown, 'fullscreenElement', { get: () => full })
     window.document.dispatchEvent(new window.Event('fullscreenchange'))
     expect([titles(host()), main.isMenuBarVisible()]).toEqual([[], false])
     tap(window, 'Alt')

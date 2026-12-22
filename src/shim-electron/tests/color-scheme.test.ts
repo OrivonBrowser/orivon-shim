@@ -16,6 +16,7 @@ function page () {
   const root = { style: { colorScheme: '' } }
   const truth = (query: string): boolean => query.includes('(min-width: 0px)') || (query === '(prefers-color-scheme: light)')
   const realm = {
+    // orivon:locked-global -- a test's own event target
     matchMedia: (query: string) => Object.assign(Object.create(Object.defineProperty(new EventTarget(), 'matches', { configurable: true, get: () => truth(query) })), { media: query }) as EventTarget & { matches: boolean, media: string },
     document: { styleSheets: [sheet], adoptedStyleSheets: [], documentElement: root, addEventListener: () => {}, removeEventListener: () => {} }
   }
