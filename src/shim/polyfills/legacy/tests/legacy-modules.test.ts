@@ -114,8 +114,8 @@ describe('_http_server', () => {
     expect(httpServerNs._connectionListener).toBe(httpServer._connectionListener)
   })
 
-  it('refuses a name Node\'s module lacks, by name', () => {
-    expect(refusal(read(httpServer, 'noSuchMember'))).toMatchObject({ name: 'OrivonShimError', api: '_http_server.noSuchMember' })
+  it('reads a name Node\'s module lacks as undefined, as in Node', () => {
+    expect(read(httpServer, 'noSuchMember')).toBeUndefined()
   })
 })
 
@@ -130,8 +130,8 @@ describe('_http_common', () => {
     }
   })
 
-  it('refuses a name Node\'s module lacks, by name', () => {
-    expect(refusal(read(httpCommon, 'noSuchMember'))).toMatchObject({ name: 'OrivonShimError', api: '_http_common.noSuchMember' })
+  it('reads a name Node\'s module lacks as undefined, as in Node', () => {
+    expect(read(httpCommon, 'noSuchMember')).toBeUndefined()
   })
 
   it('lists the methods in the order Node lists them, and `http.METHODS` is that list sorted', () => {

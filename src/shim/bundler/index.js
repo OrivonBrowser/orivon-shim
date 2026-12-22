@@ -1175,7 +1175,7 @@ function isEsm(mask, file) {
   const extension = extname2(file);
   if (extension === ".mjs" || extension === ".mts") return true;
   if (extension === ".cjs" || extension === ".cts") return false;
-  return /(?:^|[;}\n])\s*(?:import(?:\s+[\w$*{'"]|\s*[*{'"])|export(?:\s+[\w$*{]|\s*[*{]))|\bimport\s*\.\s*meta\b/.test(mask);
+  return /(?:^|[;}\n])\s*(?:import\b(?:\s+[\w$*{'"]|\s*[*{'"])|export(?:\s+[\w$*{]|\s*[*{]))|\bimport\s*\.\s*meta\b/.test(mask);
 }
 var CONSOLE_CLASS = /(?<![\w$.])console\s*(?:\.\s*Console(?![\w$])|\[\s*['"]Console['"]\s*\])|\{[^{}]*(?<![\w$])Console(?![\w$])[^{}]*\}\s*=\s*console(?![\w$.])/g;
 var OWN_MODULE = /\b(?:const|let|var|function|class)\s+module(?![\w$])|[(,]\s*module\s*(?=[,)=])|(?<![\w$.])module\s*=>|\{[^{}]*(?<![\w$.])module(?![\w$])[^{}]*\}\s*(?:=[^=]|of\b)/;
@@ -1293,10 +1293,11 @@ function esbuildBundles(argument2) {
   while (left.type === "BinaryExpression" && left.operator === "+") left = left.left;
   return left !== argument2 && isString(left) && RELATIVE.test(left.value);
 }
+var IMPORT = "import";
 var LOADER = '(s,o)=>import("node:module").then((m)=>m.default[Symbol.for("orivon.module.import")]((a,b)=>{const t=b?.with?.type;return t==="json"?import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ a,{with:{type:"json"}}):t==="css"?import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ a,{with:{type:"css"}}):import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ a)},s,o))';
 var OPEN = `Reflect.apply(${LOADER},void 0,[`;
 var CLOSE = "])";
-var OPENING = /import(?:\s|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/|\/\/[^\n]*\n)*\(/y;
+var OPENING = /import\b(?:\s|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/|\/\/[^\n]*\n)*\(/y;
 var EVALUATED = 'globalThis[Symbol.for("orivon.module.evalImports")]';
 var stringValue = (node) => isString(node) ? node.value : isPlainTemplate(node) ? node.quasis[0].value.cooked : void 0;
 function compiledCode(node, bound) {
@@ -1358,7 +1359,7 @@ async function compiledChanges(build, source, nodes, file) {
       const resolved = await build.resolve(name, { kind: "dynamic-import", resolveDir: dirname4(file), importer: file });
       if (resolved.errors.length === 0 && !resolved.external) seen.push(name);
     }
-    const literals = seen.map((name) => `s===${JSON.stringify(name)}?import(${JSON.stringify(name)}):`).join("");
+    const literals = seen.map((name) => `s===${JSON.stringify(name)}?${IMPORT}(${JSON.stringify(name)}):`).join("");
     const { start, end } = found.literal;
     const lines = source.slice(start, end).replace(/[^\n]/g, "");
     changes.push({ start, end, text: `((${EVALUATED}??={})["${id}"]??=(s,o)=>${literals}(${LOADER})(s,o),${JSON.stringify(code)})${lines}` });

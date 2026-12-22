@@ -26,6 +26,8 @@ export function esbuildBundles (argument: AnyNode): boolean {
   return left !== argument && isString(left) && RELATIVE.test(left.value)
 }
 
+/** The keyword of the calls written into an app's code, apart so this file holds no call of its own for a scan of it to read. */
+const IMPORT = 'import'
 /** What `import(` becomes: a function that gives its own file's `import()` to the loader, so a relative specifier resolves as it did. */
 const LOADER = '(s,o)=>import("node:module").then((m)=>m.default[Symbol.for("orivon.module.import")]((a,b)=>{const t=b?.with?.type;return t==="json"?import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ a,{with:{type:"json"}}):t==="css"?import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ a,{with:{type:"css"}}):import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ a)},s,o))'
 const OPEN = `Reflect.apply(${LOADER},void 0,[`
@@ -37,7 +39,7 @@ interface Change { readonly start: number, readonly end: number, readonly text: 
  * From `import` to the `(` of its arguments. A block comment is spelled so that it ends at its first close: a lazy one
  * can also span the next comment, and a run of comments before a mismatch then takes exponential time.
  */
-export const OPENING = /import(?:\s|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/|\/\/[^\n]*\n)*\(/y
+export const OPENING = /import\b(?:\s|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/|\/\/[^\n]*\n)*\(/y
 
 /** Where the engine's compiled strings find the `import()` of the file that wrote them. */
 const EVALUATED = 'globalThis[Symbol.for("orivon.module.evalImports")]'
@@ -125,7 +127,7 @@ async function compiledChanges (build: PluginBuild, source: string, nodes: reado
       const resolved = await build.resolve(name, { kind: 'dynamic-import', resolveDir: dirname(file), importer: file })
       if (resolved.errors.length === 0 && !resolved.external) seen.push(name)
     }
-    const literals = seen.map((name) => `s===${JSON.stringify(name)}?import(${JSON.stringify(name)}):`).join('')
+    const literals = seen.map((name) => `s===${JSON.stringify(name)}?${IMPORT}(${JSON.stringify(name)}):`).join('')
     const { start, end } = found.literal
     const lines = source.slice(start, end).replace(/[^\n]/g, '')
     changes.push({ start, end, text: `((${EVALUATED}??={})["${id}"]??=(s,o)=>${literals}(${LOADER})(s,o),${JSON.stringify(code)})${lines}` })

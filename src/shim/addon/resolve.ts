@@ -3,17 +3,21 @@
 // tools produce. The `.node` file itself is never fetched: machine code
 // does not run here (ADR-0040).
 
+import { VIRTUAL_ROOT } from '../virtual-root.js'
+
 export const WASM_MAGIC = [0x00, 0x61, 0x73, 0x6d] as const
 
 /**
  * The addon's path on the app's origin, from the path or URL it was asked
  * for: `file:` and same-origin URLs give their path, and `.`/`..` segments
- * are resolved. Undefined for another origin.
+ * are resolved. A path below the app's folder, as `__dirname` and `createRequire`
+ * give it, is served from the origin's root. Undefined for another origin.
  */
 export function addonPath (filename: string, origin: string): string | undefined {
   const url = /^[a-z][a-z0-9+.-]*:/i.test(filename) ? new URL(filename) : new URL(filename.startsWith('/') ? filename : `/${filename}`, origin)
-  if (url.protocol === 'file:') return new URL(url.pathname, origin).pathname
-  return url.origin === new URL(origin).origin ? url.pathname : undefined
+  if (url.protocol !== 'file:' && url.origin !== new URL(origin).origin) return undefined
+  const path = url.protocol === 'file:' ? new URL(url.pathname, origin).pathname : url.pathname
+  return path.startsWith(`${VIRTUAL_ROOT}/`) ? path.slice(VIRTUAL_ROOT.length) : path
 }
 
 /** `file.node` -> `file.node.wasm`, `file.wasm` (emnapi), `file.wasm32-wasi.wasm` (napi-rs). */

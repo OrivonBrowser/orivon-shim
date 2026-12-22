@@ -104,7 +104,7 @@ describe('session and keylog listeners added right after tls.connect()', () => {
   })
 
   it('but a listener of the shim\'s own leaves the connection on the browser\'s route', async () => {
-    const { kOwnListener } = await import('../../net/tls.js')
+    const { kOwnListener } = await import('../../net/tls-marks.js')
     const socket = shim.connect({ port: 443, host: 'example.test' })
     socket.on('session', Object.assign(() => {}, { [kOwnListener]: true }))
     socket.on('error', () => {})

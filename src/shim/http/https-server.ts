@@ -11,7 +11,8 @@
 import { Server as HttpServer, kListen, type HttpServerOptions, type RequestListener } from './server.js'
 import { kSecureAccept } from '../net/server.js'
 import { blockListOption } from '../net/block-list-option.js'
-import { checkServerArgument, kTlsServer, secureListener } from '../net/tls.js'
+import { secureListener } from '../net/tls.js'
+import { checkServerArgument, kTlsServer } from '../net/tls-marks.js'
 import type { SecureListenerState } from '../tls-engine/listener.js'
 import { callable } from '../callable-class.js'
 
