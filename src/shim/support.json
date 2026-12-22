@@ -3672,9 +3672,16 @@
         },
         {
           "level": "different",
-          "members": ["start", "REPLServer", "writer"],
+          "members": ["start", "REPLServer"],
           "note": "Node's lib/repl.js over the page's readline.Interface, so the prompt, the multi-line buffer and what makes an input unfinished, _ and _error, the dot commands (.break, .clear, .exit, .help, .save, .load, .editor), the editor mode, tab completion of commands, globals, properties, require and import paths, the history file, defineCommand, a custom eval and writer and top-level await are measured equal in a scripted session beside Node. What differs: code runs in the page's own realm through vm, so a context is a scope in front of that realm; with useGlobal a let, const or class is kept as a property of the global object, so a const can be assigned to, and in strict mode it does not reach the next line; an error thrown by a timer, and an unhandled rejection, are printed when the value carries a stack that names the line (an Error does), and any other rejected value is left to the page; a syntax error is printed without the line and caret Node puts above it; a stack frame reads Proxy.eval (REPL1:1:1) where Node's reads REPL1:1:1; the inspector is absent, so there is no preview of an input and no names of the global lexical scope in a completion; breakEvalOnSigint is accepted and cannot interrupt a script; util.types.isProxy cannot tell a proxy, so completion can run a getter behind one; a REPL takes the streams it is given and never process.stdin. The text a value prints as is the page's util.inspect's, so a Promise prints `<pending>` and a Proxy as the object it stands for.",
           "report": "runs in the page's realm",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["writer"],
+          "note": "Prints with the page's `util.inspect`, with `showProxy` as Node's does, so it prints as Node's does except where `inspect` cannot read what the engine reads: a Promise prints `<pending>` where Node prints its value, and a Proxy prints as the object it stands for, since `util.types.isProxy` cannot tell one.",
+          "report": "a Promise or a Proxy prints differently",
           "absent": false
         }
       ]

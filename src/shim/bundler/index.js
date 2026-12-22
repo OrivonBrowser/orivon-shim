@@ -785,18 +785,25 @@ function carryContext(source, file) {
     return source;
   }
 }
+var NAMES_ATOMICS_WAIT = /\bAtomics\s*(?:\??\.\s*wait\b|\[\s*["'`]wait["'`])/;
 function registerContext(build, asked, packageSources, shimNames, isShimPlugin) {
+  let scanned;
+  const look = async () => await (scanned ??= scan2(build, shimNames, isShimPlugin));
+  const waits = async () => (await look()).waits;
+  build.onStart(() => {
+    scanned = void 0;
+  });
   if (asked === false || build.initialOptions.bundle !== true) {
     if (asked !== false) {
       build.onStart(async () => {
-        if (asked === true || await scan2(build, shimNames, isShimPlugin)) await tell(build, [{ text: "AsyncLocalStorage does not follow an await in what this build writes: only a bundle (`bundle: true`) can hold what carries it." }]);
+        if (asked === true || (await look()).context) await tell(build, [{ text: "AsyncLocalStorage does not follow an await in what this build writes: only a bundle (`bundle: true`) can hold what carries it." }]);
       });
     }
-    return { step: void 0, shimFile: async (code) => code };
+    return { step: void 0, shimFile: async (code) => code, waits };
   }
   const maps = () => build.initialOptions.sourcemap !== void 0 && build.initialOptions.sourcemap !== false;
   let needed;
-  const isNeeded = async () => await (needed ??= asked === true ? Promise.resolve(true) : scan2(build, shimNames, isShimPlugin));
+  const isNeeded = async () => await (needed ??= asked === true ? Promise.resolve(true) : look().then((found) => found.context));
   const seen = /* @__PURE__ */ new Set();
   const unread = /* @__PURE__ */ new Set();
   const left = /* @__PURE__ */ new Map();
@@ -872,6 +879,7 @@ function registerContext(build, asked, packageSources, shimNames, isShimPlugin) 
     }
   };
   return {
+    waits,
     step,
     async shimFile(code, file) {
       if (file.startsWith(CARRIER_FOLDER) || !mayCarry(code) || !await isNeeded()) return code;
@@ -902,18 +910,9 @@ async function compile(build, source, file, loader, maps) {
   return one.outputFiles[0].text;
 }
 async function scan2(build, shimNames, isShimPlugin) {
-  return await asks(
-    build,
-    shimNames,
-    isShimPlugin,
-    (path) => CONTEXT_MODULE.test(path) && (path.startsWith("node:") || path !== "test"),
-    // p-queue asks for the module by name at run time, which no import shows.
-    (source) => CONTEXT_WORDS.test(source) || source.includes("getBuiltinModule") && source.includes("async_hooks")
-  );
-}
-async function asks(build, shimNames, isShimPlugin, specifier, text) {
   const { inject: _inject, plugins = [], ...options } = build.initialOptions;
   let needed = false;
+  let waits = false;
   const quiet = () => {
   };
   const others = plugins.filter((plugin) => !isShimPlugin(plugin)).map((plugin) => ({
@@ -924,12 +923,14 @@ async function asks(build, shimNames, isShimPlugin, specifier, text) {
     name: "orivon-shim-scan",
     setup(b) {
       b.onResolve({ filter: /^[^./]/ }, ({ path }) => {
-        if (specifier(path)) needed = true;
+        if (CONTEXT_MODULE.test(path) && (path.startsWith("node:") || path !== "test")) needed = true;
         return path.startsWith("node:") || BUILTINS.has(path) || shimNames.has(path) || PLUGIN_ONLY.test(path) ? { path, external: true } : void 0;
       });
       b.onLoad({ filter: /\.node$/ }, () => ({ contents: "" }));
       b.onLoad({ filter: /\.(?:[cm]?[jt]s|[jt]sx)$/, namespace: "file" }, ({ path }) => {
-        if (text(readFileSync2(path, "utf8"))) needed = true;
+        const source = readFileSync2(path, "utf8");
+        if (NAMES_ATOMICS_WAIT.test(source)) waits = true;
+        if (CONTEXT_WORDS.test(source) || source.includes("getBuiltinModule") && source.includes("async_hooks")) needed = true;
         return void 0;
       });
     }
@@ -937,9 +938,9 @@ async function asks(build, shimNames, isShimPlugin, specifier, text) {
   try {
     await build.esbuild.build({ ...options, plugins: [look, ...others], bundle: true, write: false, sourcemap: false, minify: false, metafile: false, treeShaking: false, splitting: false, logLevel: "silent", ...options.outfile === void 0 && options.outdir === void 0 ? { outdir: "orivon-shim-scan" } : {} });
   } catch {
-    return true;
+    return { context: true, waits: true };
   }
-  return needed;
+  return { context: needed, waits };
 }
 
 // plugin-options.ts
@@ -2546,8 +2547,8 @@ function wrapperName(file) {
 function requireWrapper(file) {
   return { path: wrapperName(file), namespace: REQUIRE_NAMESPACE, pluginData: file };
 }
+var NO_WAIT = "orivon-shim-no-atomics-wait";
 var ATOMICS_WAIT = join9(SHIM_DIR2, "polyfills", "atomics-wait.ts");
-var NAMES_WAIT = /\bAtomics\s*(?:\?\.\s*|\.\s*|(?:\?\.)?\[\s*['"`])wait\b/;
 var SHIM_SUBPATHS = {
   "orivon-node-shim/sqlite-ready": join9(SHIM_DIR2, "sqlite", "ready.ts"),
   "orivon-node-shim/sync-ready": join9(SHIM_DIR2, "fs", "sync-ready.ts")
@@ -2758,16 +2759,12 @@ function orivonShimPlugin(options = {}) {
       build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join9(SHIM_DIR2, FEATURE_MODULES[args.path]) } : void 0);
       const packageRows = {};
       build.initialOptions.inject = [...build.initialOptions.inject ?? [], ATOMICS_WAIT];
-      let waits;
-      build.onStart(() => {
-        waits = void 0;
-      });
       build.onResolve({ filter: /[\\/]polyfills[\\/]atomics-wait\.ts$/ }, async (args) => {
         if (args.path !== ATOMICS_WAIT) return void 0;
-        if (options.modules !== "shared" || await (waits ??= asks(build, specifiers, (plugin) => plugin.name === "orivon-shim", () => false, (source) => NAMES_WAIT.test(source)))) return { path: ATOMICS_WAIT, sideEffects: false };
-        return { path: "orivon-shim-wait", namespace: "orivon-shim-no-wait", sideEffects: false };
+        const named = build.initialOptions.bundle !== true || await context.waits();
+        return named ? { path: ATOMICS_WAIT, sideEffects: false } : { path: ATOMICS_WAIT, namespace: NO_WAIT, sideEffects: false };
       });
-      build.onLoad({ filter: /.*/, namespace: "orivon-shim-no-wait" }, () => ({ contents: "", loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: NO_WAIT }, () => ({ contents: "", loader: "js" }));
       build.onResolve({ filter: /^(orivon-node-shim\/(?:sqlite|sync)-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
         const shimPath = SHIM_SUBPATHS[args.path];
         return { path: shimPath ?? sqliteEngine() };
