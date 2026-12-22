@@ -366,6 +366,23 @@ describe('the token of the store', () => {
     expect([other.statSync('a')?.nlink, readdirSync(join(disk.root, LOCK))]).toEqual([3, ['free']])
   })
 
+  it.each(['link', 'symlink'] as const)('a %s whose token goes to another realm as it takes it waits for it again', async (call) => {
+    const { one, other, disk, sync } = await twoRealms()
+    one.writeFileSync('a', 'bytes')
+    one.linkSync('a', 'b')
+    const rename = sync['rename'] as (from: string, to: string) => unknown
+    let taken = 0
+    // Windows grants two renames of one file at the same moment: the second takes it from the name the first gave it.
+    sync['rename'] = (from: string, to: string) => {
+      rename(from, to)
+      if (from !== `${LOCK}/free` || taken++ > 0) return
+      rename(to, `${LOCK}/held-other-0`)
+      setTimeout(() => { rename(`${LOCK}/held-other-0`, `${LOCK}/free`) }, 20)
+    }
+    await other.promises[call]('a', 'c')
+    expect([taken > 1, text(other, 'c'), readdirSync(join(disk.root, LOCK))]).toEqual([true, 'bytes', ['free']])
+  })
+
   it('a state a holder wrote after it was taken over from is no second token', async () => {
     const { one, other, disk } = await twoRealms()
     one.writeFileSync('a', 'bytes')

@@ -337,6 +337,8 @@ that does not come through this package's `fs` or its WASI host (a child on an o
 **The link store: one change at a time, by whoever holds its token** ([`link-lock.ts`](link-lock.ts), [`link-changes.ts`](link-changes.ts),
 [`links.ts`](links.ts), [`names.ts`](names.ts); provisional). `orivon.fs` has no lock, no exchange of two files and no second name for one, and
 a change to a file's names is several of its calls; its `rename` is atomic and has one winner. Everything below rests on that.
+Windows can grant two renames of one file made at the same moment, the later one taking it from the name the first gave it, so a
+realm holds the token once it has read it under its own name, and one that finds nothing there waits again.
 
 - *The token* is one file, `.orivon-shim-links/lock/free`. Taking it is a rename to `held-<holder>-<n>`, giving it back is a rename back. A
   `link`, a `symlink`, and a removal or rename of a name of one run while it is held, from the first look to the last call, so of any number of

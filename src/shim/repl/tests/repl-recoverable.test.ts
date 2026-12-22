@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest'
 import nodeReplTyped from 'node:repl'
+import { PassThrough } from 'node:stream'
 import { inNode, inShim, withoutFrames, type Context } from './repl-support.js'
 
 // The members of Node's module that its types leave out.
@@ -16,18 +17,23 @@ describe('which inputs want more, beside Node 24.11.1', () => {
   it('has 80 inputs', () => { expect(INPUTS).toHaveLength(80) })
 
   it('answers each input as Node does', async () => {
-    const mismatches: string[] = []
-    for (const code of INPUTS) {
-      const session = async ({ repl, input, output, send }: Context): Promise<void> => {
+    // A REPL of its own for each input, all from one copy of the module.
+    const sessions = (answers: string[]) => async ({ repl, wait }: Context): Promise<void> => {
+      for (const code of INPUTS) {
+        const [input, output] = [new PassThrough(), new PassThrough()]
+        let out = ''
+        output.on('data', (chunk: Buffer) => { out += String(chunk) })
         repl.start({ input, output, terminal: false, prompt: '> ' })
-        await send(code + '\n', 8)
+        try { input.write(code + '\n') } catch (error) { out += `WRITE THREW ${String(error)}` }
+        await wait(8)
+        answers.push(withoutFrames({ out, log: [] }).out)
       }
-      const node = withoutFrames(await inNode(session))
-      const shim = withoutFrames(await inShim(session))
-      if (JSON.stringify(shim) !== JSON.stringify(node)) mismatches.push(`${JSON.stringify(code)}: node ${JSON.stringify(node.out)} shim ${JSON.stringify(shim.out)}`)
     }
-    expect(mismatches).toEqual([])
-  }, 400_000) // 160 REPL sessions, one after another.
+    const [node, shim]: [string[], string[]] = [[], []]
+    expect([(await inNode(sessions(node))).log, (await inShim(sessions(shim))).log]).toEqual([[], []])
+    expect(node).toHaveLength(80)
+    expect(INPUTS.map((code, index) => [code, shim[index]])).toEqual(INPUTS.map((code, index) => [code, node[index]]))
+  }, 60_000)
 })
 
 describe('Recoverable and isValidSyntax', () => {

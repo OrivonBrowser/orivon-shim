@@ -502,15 +502,27 @@ function * attempt<T> (wait: Wait, body: (hold: Hold) => Steps<T>): Steps<{ read
   hold.prove(asked)
   try {
     return { value: yield * holding(hold, started(hold, others, body)) }
+  } catch (error) {
+    if (error === NOT_TAKEN) return undefined
+    throw error
   } finally {
     yield * hold.release()
   }
 }
 
+/** Another realm has the token after all. Of two renames of one file at the same moment Windows can grant both, the later one taking the file from the name the first gave it. */
+const NOT_TAKEN = new Error('the token went to another realm as it was taken')
+
 function * started<T> (hold: Hold, others: readonly string[], body: (hold: Hold) => Steps<T>): Steps<T> {
+  let readable: boolean
+  try {
+    readable = yield * hold.read()
+  } catch (error) {
+    throw isMissing(error) ? NOT_TAKEN : error
+  }
   for (const name of others) yield * discard(`${LOCK_DIR}/${name}`)
   // A state that cannot be read was being written by a holder that died before it changed anything.
-  if (!(yield * hold.read())) yield * hold.restart()
+  if (!readable) yield * hold.restart()
   if (hold.from !== undefined) {
     try {
       yield * recover(hold)
