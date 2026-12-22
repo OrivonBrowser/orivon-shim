@@ -9,9 +9,9 @@ export const TYPE_CODE: Readonly<Record<ScalarKind, number>> = { i32: 0x7f, i64:
 const FUNCREF = 0x70
 
 export const Op = {
-  UNREACHABLE: 0x00, IF: 0x04, END: 0x0b, RETURN: 0x0f, CALL_INDIRECT: 0x11,
+  UNREACHABLE: 0x00, IF: 0x04, ELSE: 0x05, END: 0x0b, RETURN: 0x0f, CALL: 0x10, CALL_INDIRECT: 0x11,
   LOCAL_GET: 0x20, LOCAL_SET: 0x21, LOCAL_TEE: 0x22, GLOBAL_GET: 0x23, GLOBAL_SET: 0x24, TABLE_GET: 0x25,
-  I32_CONST: 0x41, I32_ADD: 0x6a, I32_SUB: 0x6b,
+  I32_CONST: 0x41, I32_EQ: 0x46, I32_ADD: 0x6a, I32_SUB: 0x6b,
   /** The empty block type. */
   VOID: 0x40,
   GC: 0xfb, REF_TEST: 0x14, SIMD: 0xfd
@@ -58,6 +58,7 @@ export const functionType = (parameters: readonly ScalarKind[], results: readonl
   [0x60, ...vector(parameters.map((kind) => [TYPE_CODE[kind]])), ...vector(results.map((kind) => [TYPE_CODE[kind]]))]
 
 export const imports = {
+  function: (module: string, field: string, type: number): number[] => [...name(module), ...name(field), 0x00, ...unsignedLeb(type)],
   table: (module: string, field: string): number[] => [...name(module), ...name(field), 0x01, FUNCREF, 0x00, 0],
   /** A shared memory must be declared shared, with a largest size at least as big as the real one's. */
   memory: (module: string, field: string, shared: boolean): number[] =>
@@ -76,7 +77,7 @@ export interface Body {
 }
 
 /** A module of the given types, imports and functions; the first function is exported as `name`. */
-export function writeModule (parts: { types: ReadonlyArray<readonly number[]>, imports: ReadonlyArray<readonly number[]>, body: Body, exportName: string }): Uint8Array {
+export function writeModule (parts: { types: ReadonlyArray<readonly number[]>, imports: ReadonlyArray<readonly number[]>, body: Body, exportName: string, importedFunctions?: number }): Uint8Array {
   const section = (id: number, content: number[]): number[] => [id, ...unsignedLeb(content.length), ...content]
   const locals = vector(parts.body.locals.map((kind) => [1, TYPE_CODE[kind]]))
   const code = [...locals, ...parts.body.code, Op.END]
@@ -85,7 +86,7 @@ export function writeModule (parts: { types: ReadonlyArray<readonly number[]>, i
     ...section(1, vector(parts.types)),
     ...(parts.imports.length === 0 ? [] : section(2, vector(parts.imports))),
     ...section(3, vector([unsignedLeb(parts.body.type)])),
-    ...section(7, vector([[...name(parts.exportName), 0x00, 0x00]])),
+    ...section(7, vector([[...name(parts.exportName), 0x00, ...unsignedLeb(parts.importedFunctions ?? 0)]])),
     ...section(10, vector([[...unsignedLeb(code.length), ...code]]))
   ])
 }

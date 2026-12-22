@@ -1,10 +1,12 @@
 // Calling a function of the table with its arguments and results in memory, and saying what type it has.
 
+import { direct } from '../direct.js'
+import { reentrant } from '../reentry.js'
 import type { Guest, ImportFunction } from '../types.js'
-import { byteLength, makeCaller, type Signature, signatureKey, SIZE } from '../trampoline.js'
+import { byteLength, guardedImport, makeCaller, type Signature, signatureKey, SIZE } from '../trampoline.js'
 import type { ScalarKind } from '../wasm-writer.js'
 import { closureSlotsOf } from './closure-slots.js'
-import { mustSuspend } from './contexts.js'
+import { cannotSuspend } from './contexts.js'
 import { Errno } from './errnos.js'
 import { linkOf, signaturesOf, stackPointerOf, tableOf } from './functions.js'
 import { VALUE_TYPES } from './value-types.js'
@@ -57,7 +59,7 @@ export function dynamicCallFunctions (guest: Guest): { call_dynamic: ImportFunct
     Suspending?: new (fn: (...args: never[]) => unknown) => object
     promising?: (fn: Call) => (...args: Parameters<Call>) => Promise<void>
   }
-  const suspendable = Suspending !== undefined && guest.run.info.imports.some((entry) => entry.name === 'context_switch')
+  const suspendable = Suspending !== undefined && promising !== undefined && guest.run.info.imports.some((entry) => entry.name === 'context_switch')
 
   const callerOf = (table: WebAssembly.Table, type: Signature): Call => {
     const key = signatureKey(type)
@@ -66,7 +68,7 @@ export function dynamicCallFunctions (guest: Guest): { call_dynamic: ImportFunct
     return caller
   }
 
-  const call = (slot: number, values: number, valuesLength: number, results: number, resultsLength: number, strict: number): number | Promise<number> => {
+  const call = (suspend: boolean, slot: number, values: number, valuesLength: number, results: number, resultsLength: number, strict: number): number | Promise<number> => {
     guest.attend()
     const table = tableOf(guest)
     const pointer = stackPointerOf(guest)
@@ -94,16 +96,25 @@ export function dynamicCallFunctions (guest: Guest): { call_dynamic: ImportFunct
     }
     const restore = (): void => { pointer.value = before }
     const caller = callerOf(table, type)
-    // With more than one context the function may switch, which only a promising call allows.
-    if (suspendable && mustSuspend(guest) && promising !== undefined) {
-      return promising(caller)(slot >>> 0, valuesAt, resultsAt).then(finish).finally(restore)
-    }
+    // The function may switch contexts, which only a promising call allows.
+    if (suspend) return (promising as NonNullable<typeof promising>)(caller)(slot >>> 0, valuesAt, resultsAt).then(finish).finally(restore)
     try {
       caller(slot >>> 0, valuesAt, resultsAt)
       return finish()
     } finally {
       restore()
     }
+  }
+
+  let import_: Function = (...args: Parameters<typeof call>) => call(false, ...args)
+  if (suspendable) {
+    const ask = (...args: Parameters<typeof call> extends [boolean, ...infer Rest] ? Rest : never): number => {
+      guest.attend()
+      return cannotSuspend(guest) ? call(false, ...args) as number : -1
+    }
+    import_ = guardedImport(guest.wasm, Array<'i32'>(6).fill('i32'), reentrant(guest, ask as ImportFunction),
+      new (Suspending as NonNullable<typeof Suspending>)((...args: never[]) => call(true, ...args as unknown as [number, number, number, number, number, number])))
+    direct.add(import_)
   }
 
   const reflect = (slot: number, argumentsAt: number, argumentsRoom: number, resultsAt: number, resultsRoom: number, info: number): number => {
@@ -131,7 +142,7 @@ export function dynamicCallFunctions (guest: Guest): { call_dynamic: ImportFunct
   }
 
   return {
-    call_dynamic: suspendable ? new (Suspending as NonNullable<typeof Suspending>)(call) : call,
+    call_dynamic: import_,
     reflect_signature: reflect
   }
 }
