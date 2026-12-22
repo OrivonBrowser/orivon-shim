@@ -6018,12 +6018,12 @@
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["mainFrame"],
-          "note": "Has `url`, `routingId` and `processId`; it is also `event.senderFrame`. Its other members read `undefined`.",
-          "report": "has url, routingId and processId only",
+          "note": "The page as a `WebFrameMain`, also `event.senderFrame`: `url`, `origin`, `name`, `top`, `parent`, `frames`, `framesInSubtree`, `visibilityState`, `detached`, `executeJavaScript`, `reload`, `send`, `postMessage`, `ipc` and `isDestroyed`. Its ids are the shim's own. The frames are the page's `iframe`s; one of another origin runs no code, and none hears `send`, as none has a preload.",
+          "report": "the page and its iframes, with ids of the shim's own",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
@@ -6088,86 +6088,122 @@
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["on"],
-          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`, and `destroyed` when a view's page is closed. A listener for any other event is kept and never called.",
-          "report": "only the load events, ipc-message and destroyed fire",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make the page unload; `did-frame-navigate` and `will-frame-navigate` are of the main frame only. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `render-process-gone`, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself.",
+          "report": "devtools, paint and process events never fire",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "events": [
-            "did-start-loading", "dom-ready", "did-frame-finish-load", "did-finish-load", "did-stop-loading",
-            "ipc-message", "ipc-message-sync", "destroyed"
+            "did-start-loading", "did-start-navigation", "did-frame-navigate", "did-navigate", "dom-ready",
+            "did-frame-finish-load", "did-finish-load", "did-stop-loading", "did-fail-load",
+            "did-fail-provisional-load", "will-navigate", "will-frame-navigate", "did-navigate-in-page",
+            "page-title-updated", "page-favicon-updated", "did-change-theme-color", "before-input-event",
+            "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
+            "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
+            "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
+            "will-attach-webview", "will-prevent-unload", "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["once"],
-          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`, and `destroyed` when a view's page is closed. A listener for any other event is kept and never called.",
-          "report": "only the load events, ipc-message and destroyed fire",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make the page unload; `did-frame-navigate` and `will-frame-navigate` are of the main frame only. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `render-process-gone`, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself.",
+          "report": "devtools, paint and process events never fire",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "events": [
-            "did-start-loading", "dom-ready", "did-frame-finish-load", "did-finish-load", "did-stop-loading",
-            "ipc-message", "ipc-message-sync", "destroyed"
+            "did-start-loading", "did-start-navigation", "did-frame-navigate", "did-navigate", "dom-ready",
+            "did-frame-finish-load", "did-finish-load", "did-stop-loading", "did-fail-load",
+            "did-fail-provisional-load", "will-navigate", "will-frame-navigate", "did-navigate-in-page",
+            "page-title-updated", "page-favicon-updated", "did-change-theme-color", "before-input-event",
+            "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
+            "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
+            "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
+            "will-attach-webview", "will-prevent-unload", "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["addListener"],
-          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`, and `destroyed` when a view's page is closed. A listener for any other event is kept and never called.",
-          "report": "only the load events, ipc-message and destroyed fire",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make the page unload; `did-frame-navigate` and `will-frame-navigate` are of the main frame only. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `render-process-gone`, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself.",
+          "report": "devtools, paint and process events never fire",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "events": [
-            "did-start-loading", "dom-ready", "did-frame-finish-load", "did-finish-load", "did-stop-loading",
-            "ipc-message", "ipc-message-sync", "destroyed"
+            "did-start-loading", "did-start-navigation", "did-frame-navigate", "did-navigate", "dom-ready",
+            "did-frame-finish-load", "did-finish-load", "did-stop-loading", "did-fail-load",
+            "did-fail-provisional-load", "will-navigate", "will-frame-navigate", "did-navigate-in-page",
+            "page-title-updated", "page-favicon-updated", "did-change-theme-color", "before-input-event",
+            "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
+            "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
+            "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
+            "will-attach-webview", "will-prevent-unload", "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["removeListener"],
-          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`, and `destroyed` when a view's page is closed. A listener for any other event is kept and never called.",
-          "report": "only the load events, ipc-message and destroyed fire",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make the page unload; `did-frame-navigate` and `will-frame-navigate` are of the main frame only. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `render-process-gone`, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself.",
+          "report": "devtools, paint and process events never fire",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "events": [
-            "did-start-loading", "dom-ready", "did-frame-finish-load", "did-finish-load", "did-stop-loading",
-            "ipc-message", "ipc-message-sync", "destroyed"
+            "did-start-loading", "did-start-navigation", "did-frame-navigate", "did-navigate", "dom-ready",
+            "did-frame-finish-load", "did-finish-load", "did-stop-loading", "did-fail-load",
+            "did-fail-provisional-load", "will-navigate", "will-frame-navigate", "did-navigate-in-page",
+            "page-title-updated", "page-favicon-updated", "did-change-theme-color", "before-input-event",
+            "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
+            "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
+            "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
+            "will-attach-webview", "will-prevent-unload", "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["off"],
-          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`, and `destroyed` when a view's page is closed. A listener for any other event is kept and never called.",
-          "report": "only the load events, ipc-message and destroyed fire",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make the page unload; `did-frame-navigate` and `will-frame-navigate` are of the main frame only. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `render-process-gone`, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself.",
+          "report": "devtools, paint and process events never fire",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "events": [
-            "did-start-loading", "dom-ready", "did-frame-finish-load", "did-finish-load", "did-stop-loading",
-            "ipc-message", "ipc-message-sync", "destroyed"
+            "did-start-loading", "did-start-navigation", "did-frame-navigate", "did-navigate", "dom-ready",
+            "did-frame-finish-load", "did-finish-load", "did-stop-loading", "did-fail-load",
+            "did-fail-provisional-load", "will-navigate", "will-frame-navigate", "did-navigate-in-page",
+            "page-title-updated", "page-favicon-updated", "did-change-theme-color", "before-input-event",
+            "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
+            "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
+            "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
+            "will-attach-webview", "will-prevent-unload", "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["removeAllListeners"],
-          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`, and `destroyed` when a view's page is closed. A listener for any other event is kept and never called.",
-          "report": "only the load events, ipc-message and destroyed fire",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make the page unload; `did-frame-navigate` and `will-frame-navigate` are of the main frame only. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `render-process-gone`, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself.",
+          "report": "devtools, paint and process events never fire",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "events": [
-            "did-start-loading", "dom-ready", "did-frame-finish-load", "did-finish-load", "did-stop-loading",
-            "ipc-message", "ipc-message-sync", "destroyed"
+            "did-start-loading", "did-start-navigation", "did-frame-navigate", "did-navigate", "dom-ready",
+            "did-frame-finish-load", "did-finish-load", "did-stop-loading", "did-fail-load",
+            "did-fail-provisional-load", "will-navigate", "will-frame-navigate", "did-navigate-in-page",
+            "page-title-updated", "page-favicon-updated", "did-change-theme-color", "before-input-event",
+            "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
+            "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
+            "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
+            "will-attach-webview", "will-prevent-unload", "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
@@ -6439,7 +6475,7 @@
         {
           "level": "full",
           "members": ["debugger.attach"],
-          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view's page, laying it out at that `width` and `height` and nothing more: `deviceScaleFactor`, `mobile`, `screenWidth`, `screenHeight`, `positionX`, `positionY` and `screenOrientation` are not applied, so the page reads the tab's screen and pixel ratio. It also carries out `Emulation.clearDeviceMetricsOverride`; any other command, or either on a window's page, rejects with an error that names it.",
+          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out what the page can: `Runtime.evaluate` and `callFunctionOn` by value; `Page.navigate`, `reload`, `bringToFront`, `getFrameTree`, the navigation history and `addScriptToEvaluateOnNewDocument` (for loads that follow it); `Network.enable` with its events and `getResponseBody` for the requests of `fetch` and `XMLHttpRequest`, and the session's cookies; `Input` events, which the page reads as untrusted; the user agent overrides; and, on a view's page only, `Emulation.setDeviceMetricsOverride` (`width` and `height` only) and its clearing. Any other command rejects with an error that names it.",
           "report": "",
           "absent": false,
           "behaviour": "works",
@@ -6449,7 +6485,7 @@
         {
           "level": "full",
           "members": ["debugger.detach"],
-          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view's page, laying it out at that `width` and `height` and nothing more: `deviceScaleFactor`, `mobile`, `screenWidth`, `screenHeight`, `positionX`, `positionY` and `screenOrientation` are not applied, so the page reads the tab's screen and pixel ratio. It also carries out `Emulation.clearDeviceMetricsOverride`; any other command, or either on a window's page, rejects with an error that names it.",
+          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out what the page can: `Runtime.evaluate` and `callFunctionOn` by value; `Page.navigate`, `reload`, `bringToFront`, `getFrameTree`, the navigation history and `addScriptToEvaluateOnNewDocument` (for loads that follow it); `Network.enable` with its events and `getResponseBody` for the requests of `fetch` and `XMLHttpRequest`, and the session's cookies; `Input` events, which the page reads as untrusted; the user agent overrides; and, on a view's page only, `Emulation.setDeviceMetricsOverride` (`width` and `height` only) and its clearing. Any other command rejects with an error that names it.",
           "report": "",
           "absent": false,
           "behaviour": "works",
@@ -6459,7 +6495,7 @@
         {
           "level": "full",
           "members": ["debugger.isAttached"],
-          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view's page, laying it out at that `width` and `height` and nothing more: `deviceScaleFactor`, `mobile`, `screenWidth`, `screenHeight`, `positionX`, `positionY` and `screenOrientation` are not applied, so the page reads the tab's screen and pixel ratio. It also carries out `Emulation.clearDeviceMetricsOverride`; any other command, or either on a window's page, rejects with an error that names it.",
+          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out what the page can: `Runtime.evaluate` and `callFunctionOn` by value; `Page.navigate`, `reload`, `bringToFront`, `getFrameTree`, the navigation history and `addScriptToEvaluateOnNewDocument` (for loads that follow it); `Network.enable` with its events and `getResponseBody` for the requests of `fetch` and `XMLHttpRequest`, and the session's cookies; `Input` events, which the page reads as untrusted; the user agent overrides; and, on a view's page only, `Emulation.setDeviceMetricsOverride` (`width` and `height` only) and its clearing. Any other command rejects with an error that names it.",
           "report": "",
           "absent": false,
           "behaviour": "works",
@@ -6469,8 +6505,8 @@
         {
           "level": "partial",
           "members": ["debugger.sendCommand"],
-          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view's page, laying it out at that `width` and `height` and nothing more: `deviceScaleFactor`, `mobile`, `screenWidth`, `screenHeight`, `positionX`, `positionY` and `screenOrientation` are not applied, so the page reads the tab's screen and pixel ratio. It also carries out `Emulation.clearDeviceMetricsOverride`; any other command, or either on a window's page, rejects with an error that names it.",
-          "report": "only width and height of setDeviceMetricsOverride, on a view",
+          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out what the page can: `Runtime.evaluate` and `callFunctionOn` by value; `Page.navigate`, `reload`, `bringToFront`, `getFrameTree`, the navigation history and `addScriptToEvaluateOnNewDocument` (for loads that follow it); `Network.enable` with its events and `getResponseBody` for the requests of `fetch` and `XMLHttpRequest`, and the session's cookies; `Input` events, which the page reads as untrusted; the user agent overrides; and, on a view's page only, `Emulation.setDeviceMetricsOverride` (`width` and `height` only) and its clearing. Any other command rejects with an error that names it.",
+          "report": "only the commands a page can carry out",
           "absent": false,
           "behaviour": "partial",
           "kind": "instance",
@@ -6855,6 +6891,33 @@
           "absent": false,
           "behaviour": "partial",
           "kind": "instance",
+          "side": "main"
+        }
+      ]
+    },
+    {
+      "runtime": "electron",
+      "name": "electron.webFrameMain",
+      "about": "The frames of the app's pages, as main reaches them",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["fromId"],
+          "note": "Answer a frame of the app's pages: the page of a window or a view, and the `iframe`s in it. The ids are the shim's own, and a frame's token is made from its id.",
+          "report": "answers a frame of the app's pages",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["fromFrameToken"],
+          "note": "Answer a frame of the app's pages: the page of a window or a view, and the `iframe`s in it. The ids are the shim's own, and a frame's token is made from its id.",
+          "report": "answers a frame of the app's pages",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
           "side": "main"
         }
       ]
@@ -9941,7 +10004,7 @@
     "electron": [
       "BrowserView", "ClipboardItem", "contentTracing", "ImageView", "inAppPurchase", "IpcMainServiceWorker",
       "netLog", "Notification", "parentPort", "pushNotifications", "sharedTexture", "ShareMenu",
-      "systemPreferences", "TouchBar", "webFrameMain", "WebSocket", "webUtils"
+      "systemPreferences", "TouchBar", "WebSocket", "webUtils"
     ]
   }
 }

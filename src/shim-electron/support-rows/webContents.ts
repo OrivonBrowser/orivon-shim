@@ -16,10 +16,11 @@ const FRAMED = 'The first window\'s page runs in a frame over the tab where the 
   'always does. A framed page reads `window.top !== window`.'
 const DEBUGGER = 'The DevTools protocol is the browser\'s, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app ' +
   'holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view\'s page is closed. ' +
-  '`sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view\'s page, laying it out at that `width` and `height` and nothing more: ' +
-  '`deviceScaleFactor`, `mobile`, `screenWidth`, `screenHeight`, `positionX`, `positionY` and `screenOrientation` are not applied, so the page ' +
-  'reads the tab\'s screen and pixel ratio. It also carries out `Emulation.clearDeviceMetricsOverride`; any other command, or either on a ' +
-  'window\'s page, rejects with an error that names it.'
+  '`sendCommand` carries out what the page can: `Runtime.evaluate` and `callFunctionOn` by value; `Page.navigate`, `reload`, `bringToFront`, ' +
+  '`getFrameTree`, the navigation history and `addScriptToEvaluateOnNewDocument` (for loads that follow it); `Network.enable` with its events ' +
+  'and `getResponseBody` for the requests of `fetch` and `XMLHttpRequest`, and the session\'s cookies; `Input` events, which the page reads as ' +
+  'untrusted; the user agent overrides; and, on a view\'s page only, `Emulation.setDeviceMetricsOverride` (`width` and `height` only) and its ' +
+  'clearing. Any other command rejects with an error that names it.'
 
 /** The `about` of the export's module in `support.json`. */
 export const ABOUT = 'The page of a window or a view, as main reaches it'
@@ -29,8 +30,10 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('webContents')('different', 'getAllWebContents fromId getFocusedWebContents', 'Answer among the pages of the app\'s windows and views ' +
     'that are not closed. The tab\'s exists from the start, whether or not main constructs a window.', 'answers among the pages of the app\'s windows'),
   ...each('webContents')('works', 'id ipc getTitle isLoading isLoadingMainFrame', '', ''),
-  ...each('webContents')('partial', 'mainFrame', 'Has `url`, `routingId` and `processId`; it is also `event.senderFrame`. Its other members read ' +
-    '`undefined`.', 'has url, routingId and processId only'),
+  ...each('webContents')('different', 'mainFrame', 'The page as a `WebFrameMain`, also `event.senderFrame`: `url`, `origin`, `name`, `top`, ' +
+    '`parent`, `frames`, `framesInSubtree`, `visibilityState`, `detached`, `executeJavaScript`, `reload`, `send`, `postMessage`, `ipc` and ' +
+    '`isDestroyed`. Its ids are the shim\'s own. The frames are the page\'s `iframe`s; one of another origin runs no code, and none hears `send`, ' +
+    'as none has a preload.', 'the page and its iframes, with ids of the shim\'s own'),
   ...each('webContents')('works', 'session', 'The window\'s session: the one `webPreferences.session` is, else the partition ' +
     '`webPreferences.partition` names, else the default session.', ''),
   ...each('webContents')('different', 'getURL',
@@ -52,12 +55,25 @@ export const MEMBERS: readonly SupportRow[] = [
     'Reach the page\'s `ipcRenderer` listeners of the channel in a later task, queued until the page\'s `dom-ready`. The arguments arrive ' +
     'copied, as Electron\'s IPC copies them.',
     'reaches the page\'s ipcRenderer listeners'),
-  ...each('webContents')('partial', LISTEN,
-    'The load events fire, in Electron\'s order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and ' +
-    '`did-stop-loading`; so do `ipc-message` and `ipc-message-sync`, and `destroyed` when a view\'s page is closed. A listener for any other ' +
-    'event is kept and never called.',
-    'only the load events, ipc-message and destroyed fire',
-    { events: ['did-start-loading', 'dom-ready', 'did-frame-finish-load', 'did-finish-load', 'did-stop-loading', 'ipc-message', 'ipc-message-sync', 'destroyed'] }),
+  ...each('webContents')('different', LISTEN,
+    'The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, ' +
+    '`did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a ' +
+    'load that does not happen. The page\'s own are heard in the page from the first listener to the last: `will-navigate` and ' +
+    '`will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, ' +
+    '`did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser\'s menu ' +
+    'stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, ' +
+    '`will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. Where this differs: a listener of ' +
+    'the page\'s own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` ' +
+    'reports main\'s lines too; `will-prevent-unload` cannot make the page unload; `did-frame-navigate` and `will-frame-navigate` are of the main ' +
+    'frame only. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `render-process-gone`, ' +
+    '`unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the ' +
+    '`select-*` questions, which the browser asks the person itself.',
+    'devtools, paint and process events never fire',
+    { events: ['did-start-loading', 'did-start-navigation', 'did-frame-navigate', 'did-navigate', 'dom-ready', 'did-frame-finish-load', 'did-finish-load',
+      'did-stop-loading', 'did-fail-load', 'did-fail-provisional-load', 'will-navigate', 'will-frame-navigate', 'did-navigate-in-page', 'page-title-updated',
+      'page-favicon-updated', 'did-change-theme-color', 'before-input-event', 'before-mouse-event', 'input-event', 'context-menu', 'console-message',
+      'media-started-playing', 'media-paused', 'audio-state-changed', 'enter-html-full-screen', 'leave-html-full-screen', 'focus', 'blur', 'zoom-changed',
+      'update-target-url', 'content-bounds-updated', 'will-attach-webview', 'will-prevent-unload', 'ipc-message', 'ipc-message-sync', 'destroyed'] }),
   ...each('webContents')('different', 'setWindowOpenHandler',
     'The windows the page asks for, with `window.open` or a link whose target is `_blank`, are put to the handler. `deny` opens nothing. `allow` ' +
     'leaves the window to the browser, which opens a tab: no `BrowserWindow` is made for it.',
@@ -87,7 +103,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'answers `true`, and a load or `executeJavaScript` rejects with an error that names it. The first window\'s does nothing: a page cannot close its ' +
     'tab. `waitForBeforeUnload` is not read.', 'the first window\'s does nothing'),
   ...each('webContents')('works', 'debugger.attach debugger.detach debugger.isAttached', DEBUGGER, ''),
-  ...each('webContents')('partial', 'debugger.sendCommand', DEBUGGER, 'only width and height of setDeviceMetricsOverride, on a view'),
+  ...each('webContents')('partial', 'debugger.sendCommand', DEBUGGER, 'only the commands a page can carry out'),
   ...each('webContents')('different', 'isFocused', 'Answers whether the page\'s document has the focus, as `BrowserWindow.isFocused` does: a window and its ' +
     'page are one here.', 'reads the page\'s focus'),
   ...each('webContents')('inert', 'setBackgroundThrottling setIgnoreMenuShortcuts setFrameRate setImageAnimationPolicy ' +

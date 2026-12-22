@@ -37,7 +37,7 @@ import type { BrowserWindowLike, CreateWindowModel, FrameJoin, FrameSeat, PageHo
 import { createFramedSeat, otherSite, written, type FramedSeatOptions } from './tab-page.js'
 import { WebContents, chooseSession, sideOf, type WindowEnv } from './web-contents.js'
 import { createViews, type ViewLike, type Views } from './web-contents-view.js'
-import { electronEvent, matchPage, type PageSeat, type PageWindow } from './window-load.js'
+import { electronEvent, failedLoad, matchPage, type PageSeat, type PageWindow } from './window-load.js'
 
 /** The options a window reads. Every other one is accepted and has no effect: there is no window to shape. */
 interface WindowOptions {
@@ -177,6 +177,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       return () => { frames.delete(element) }
     },
     closed: () => { window.destroy() },
+    failed: (address) => { failedLoad(window.webContents, address, window.webContents.mainFrame, env.report) },
     moved: full ? () => { if (tabFrame !== undefined) tabSeat.replace(tabFrame) } : undefined,
     report: env.report
   })
@@ -187,7 +188,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
    * document that has loaded unjoined never joins, and its window or view goes on waiting. The empty document a frame
    * begins with is not its page yet.
    */
-  const watchFrame = (element: HTMLIFrameElement, who: string, path: string, joined: () => boolean): void => {
+  const watchFrame = (element: HTMLIFrameElement, who: string, path: string, joined: () => boolean, failed: () => void): void => {
     let told = false
     element.addEventListener('load', () => {
       if (told || joined()) return
@@ -197,6 +198,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
         // A document of another origin stands where the page should be: it is not the app's, and cannot join.
       }
       told = true
+      failed()
       env.report(refuse('BrowserWindow.loadURL', 'desktop-shell',
         `${who} loaded '${path}' in its frame, and the page did not join the app, so it never finishes loading. ` +
         'The page of a later window is a file of the Web3site that a build listed and fitted, as is a view\'s: it starts with the boot, which joins the app from the frame.'))
@@ -396,7 +398,8 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     },
     join: async ({ element, path, contents, owner, webSecurity }) => await new Promise<FrameJoin>((resolve) => {
       waiting.push({ owner, contents, webSecurity, path, element, join: resolve })
-      watchFrame(element, `the view of webContents ${String(contents.id)}`, path, () => !waiting.some((entry) => entry.element === element))
+      watchFrame(element, `the view of webContents ${String(contents.id)}`, path, () => !waiting.some((entry) => entry.element === element),
+        () => { failedLoad(contents, contents.getURL(), contents.mainFrame, env.report) })
     }),
     openPage: beside.openToOtherOrigins === undefined ? undefined : (realm, contents, page) => { beside.openToOtherOrigins?.(realm, contents, page) },
     first: () => windows[0],

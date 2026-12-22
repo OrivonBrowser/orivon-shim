@@ -154,6 +154,16 @@ function arrivedAddress (previous: string, entry: string, here: { readonly href:
   return to.href
 }
 
+/** A load that did not happen, as Electron reports one: `ERR_FAILED`. */
+export function failedLoad (contents: Emitter, address: string, frame: LoadTarget['frame'], report: (error: unknown) => void): void {
+  for (const event of ['did-fail-provisional-load', 'did-fail-load']) {
+    try { contents.emit(event, electronEvent(), -2, 'ERR_FAILED', address, true, frame.processId, frame.routingId) } catch (error) { report(error) }
+  }
+}
+
+/** The response code and status text `did-navigate` names: there is a response only for an address of the web. */
+const answered = (address: string): [number, string] => /^https?:/i.test(address) ? [200, 'OK'] : [-1, '']
+
 /** What a load is driven on: one `webContents`, the seat of its page, and its end of the IPC bus. */
 export interface LoadTarget {
   /** The `webContents`: every load event but `ready-to-show` fires on it. */
@@ -165,6 +175,10 @@ export interface LoadTarget {
   open: () => void
   /** Called as the page's document goes: what was bound to it is dropped, and what main sends waits for the next. */
   leave?: (() => void) | undefined
+  /** Called as each document is let go, before any script of a held page runs. */
+  starting?: (() => void) | undefined
+  /** Called just before `dom-ready` is emitted: what the parsed document says of itself comes first. */
+  ready?: (() => void) | undefined
 }
 
 export interface PageLoad {
@@ -172,6 +186,8 @@ export interface PageLoad {
   readonly address: string
   /** `true` from the call of `load` until `did-stop-loading`. */
   readonly loading: boolean
+  /** `true` while the load itself moves the page's history. */
+  readonly moving: boolean
   /**
    * Loads `address`, with the options `loadURL` was given. One load runs at a time: one asked meanwhile waits its
    * turn. It rejects, with nothing kept and no event fired, for a first address the seat does not accept, and for a
@@ -185,6 +201,7 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
   const { contents, seat, frame } = target
   let address = ''
   let loading = false
+  let moving = false
   /** The address of the first load and where the page itself was then: what a later address is read against. */
   let first: { readonly url: URL | undefined, entry: string } | undefined
   let last: Promise<void> | undefined
@@ -193,6 +210,16 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
   /** Every event of a load fires from a task of the runtime's own, so a listener's throw has no caller: it is reported. */
   const fire = (emitter: Emitter | undefined, event: string, ...args: unknown[]): void => {
     try { emitter?.emit(event, electronEvent(), ...args) } catch (error) { env.report(error) }
+  }
+  const started = (url: string, inPlace: boolean): void => {
+    try {
+      contents.emit('did-start-navigation', Object.assign(electronEvent(), { url, isSameDocument: inPlace, isMainFrame: true }),
+        url, inPlace, true, frame.processId, frame.routingId)
+    } catch (error) { env.report(error) }
+  }
+  const navigated = (url: string): void => {
+    fire(contents, 'did-frame-navigate', url, ...answered(url), true, frame.processId, frame.routingId)
+    fire(contents, 'did-navigate', url, ...answered(url))
   }
   const finish = (): void => {
     fire(contents, 'did-frame-finish-load', true, frame.processId, frame.routingId)
@@ -225,6 +252,7 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     to.search = url.search
     to.hash = url.hash
     page.history.pushState(null, '', to.pathname + to.search + to.hash)
+    moving = false
     if (typeof page.PopStateEvent === 'function') page.dispatchEvent?.(new page.PopStateEvent('popstate', { state: null }))
   }
 
@@ -251,13 +279,17 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
         address = arrivedAddress(address, entry, location)
         first = { url: parsed(address), entry: location.href }
       } else {
-        try { place(given, page.held) } catch (error) { env.report(error) }
+        moving = true
+        try { place(given, page.held) } catch (error) { env.report(error) } finally { moving = false }
       }
       entry = first?.entry ?? ''
+      try { target.starting?.() } catch (error) { env.report(error) }
       page.release()
       await unlessGone(page.whenDomReady())
       if (turn !== at) { byPage = true; continue }
       target.open()
+      navigated(address)
+      target.ready?.()
       fire(contents, 'dom-ready')
       await unlessGone(page.whenPainted())
       if (turn !== at) { byPage = true; continue }
@@ -303,6 +335,7 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     loading = true
     await nextTask()
     fire(contents, 'did-start-loading')
+    started(url, false)
     await carry(given, false)
   }
 
@@ -312,10 +345,13 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     await nextTask()
     fire(contents, 'did-start-loading')
     address = url
+    started(url, false)
     const given = parsed(url)
     first = { url: given, entry: '' }
     target.leave?.()
-    seat.renew?.(url)
+    // The going page hears its own `navigate` here: this load is not one the page asked for.
+    moving = true
+    try { seat.renew?.(url) } finally { moving = false }
     await carry(given, false)
   }
 
@@ -333,9 +369,16 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     loading = true
     await nextTask()
     fire(contents, 'did-start-loading')
+    const before = address
     address = url
-    try { move(to, from) } catch (error) { env.report(error) }
+    const inPlace = to.hash !== '' && url.replace(/#.*$/s, '') === before.replace(/#.*$/s, '')
+    started(url, inPlace)
+    moving = true
+    try { move(to, from) } catch (error) { env.report(error) } finally { moving = false }
     await nextTask()
+    if (inPlace) fire(contents, 'did-navigate-in-page', url, true, frame.processId, frame.routingId)
+    else navigated(url)
+    target.ready?.()
     fire(contents, 'dom-ready')
     finish()
   }
@@ -343,7 +386,12 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
   return {
     get address () { return address },
     get loading () { return loading },
-    // Asked with nothing in progress, the load begins inside this call: the address is kept, or refused, before it returns.
-    load: (url, options) => queue(async () => { await (first === undefined ? firstLoad(url, options) : laterLoad(url, first.url)) })
+    get moving () { return moving },
+    load: async (url, options) => {
+      // Asked with nothing in progress, the load begins inside this call: the address is kept, or refused, before it returns.
+      const run = queue(async () => { await (first === undefined ? firstLoad(url, options) : laterLoad(url, first.url)) })
+      void run.catch(() => { env.task(() => { failedLoad(contents, url, frame, env.report) }) })
+      return await run
+    }
   }
 }
