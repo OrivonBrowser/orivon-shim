@@ -36,7 +36,7 @@ afterEach(async () => {
 const PEM = { publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } } as const
 const PAIRS = {
   rsa: nodeCrypto.generateKeyPairSync('rsa', { modulusLength: 2048, ...PEM }),
-  pss: nodeCrypto.generateKeyPairSync('rsa-pss', { modulusLength: 2048, hashAlgorithm: 'sha256', mgf1HashAlgorithm: 'sha256', saltLength: 16, ...PEM }),
+  pss: nodeCrypto.generateKeyPairSync('rsa-pss', { modulusLength: 2048, hashAlgorithm: 'sha256', mgf1HashAlgorithm: 'sha256', saltLength: 16 as never, ...PEM }),
   ec: nodeCrypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1', ...PEM }),
   ed25519: nodeCrypto.generateKeyPairSync('ed25519', PEM),
   x25519: nodeCrypto.generateKeyPairSync('x25519', PEM)

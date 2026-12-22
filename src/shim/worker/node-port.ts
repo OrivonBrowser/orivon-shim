@@ -461,6 +461,8 @@ export class NodeMessagePort extends EventEmitter {
     // This wrapper no longer speaks for the web port: whoever is handed that object next gets a wrapper of its own.
     if (this.#port !== undefined) wrappers.delete(this.#port)
     nextTask(() => { this.#finish() })
+    // The handle is gone with the port, at once; `'close'` still comes in its own task.
+    if (this.#active) { this.#active = false; this.#onActive?.(false) }
   }
 
   /** What follows a close, once: `'close'`, then nothing holds the process or says it is referenced. */
