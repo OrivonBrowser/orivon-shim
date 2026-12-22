@@ -120,6 +120,8 @@ export interface Process extends Waitable {
   readonly threads: Map<number, Thread>
   libraries: PlacedLibrary[]
   readonly signals: ProcessSignals
+  /** How many of its threads wait for a child to end: a signal from a program then goes to the children. */
+  joining?: number
   /** Set when it has ended; it stays in the parent's `children` until the parent collects it. */
   status: ExitStatus | undefined
   /** Runs when the process ends or is replaced, before its files are closed: a lane's own state goes here. */

@@ -50,7 +50,9 @@ export const SIGNATURES = {
  */
 export const PRIVATE_SIGNATURES = {
   /** The entry function returned: (kind of ending, value). */
-  $ended: 'ii'
+  $ended: 'ii',
+  /** A signal's default action ran and the program ends by it: (signal). */
+  $signal_exit: 'i'
 } as const satisfies Readonly<Record<string, string>>
 
 export type CallName = keyof typeof SIGNATURES
