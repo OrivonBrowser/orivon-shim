@@ -53,6 +53,7 @@ export {
 } from './tls-context.js'
 export { createSecureContext } from '../tls-engine/secure-context.js'
 import { callable } from '../callable-class.js'
+import { checkServerArgument, kOwnListener, kTlsServer } from './tls-marks.js'
 
 export type TlsConnectOptions = ConnectTarget & { [kDial]?: NetDialFn }
 
@@ -110,8 +111,6 @@ type TlsSocketOptions = TlsConnectOptions & Record<string, unknown>
 /** Set by `tls.connect`, whose handshake starts at once. */
 const kStart: unique symbol = Symbol('orivon-node-shim.start')
 /** How an accepted socket finds the context `addContext` gave a name. */
-/** Marks a listener of the shim's own, such as the agent's session cache: it does not choose the connection's route. */
-export const kOwnListener: unique symbol = Symbol('orivon-node-shim.own-listener')
 const kContextFor: unique symbol = Symbol('orivon-node-shim.context-for')
 
 class NodeTLSSocket extends Socket {
@@ -604,17 +603,6 @@ function acceptedSocketOptions (options: Record<string, unknown>): SocketOptions
 
 export type SecureConnectionListener = (socket: TLSSocket) => void
 
-/** The first argument of a secure server, refused as Node refuses it: options, a listener, or nothing. */
-export function checkServerArgument (value: unknown): void {
-  if (value === undefined || value === null || typeof value === 'function') return
-  if (typeof value !== 'object' || Array.isArray(value)) throw invalidArgType('options', 'of type object', value)
-  const { SNICallback } = value as { SNICallback?: unknown }
-  if (!SNICallback || typeof SNICallback === 'function') return
-  const error = invalidArgType('options.SNICallback', 'of type function', SNICallback)
-  error.message = error.message.replace('" argument ', '" property ')
-  throw error
-}
-
 /**
  * `new tls.Server([options][, secureConnectionListener])`: a `net.Server` whose
  * 'connection' carries the plain socket and whose 'secureConnection' carries the
@@ -655,8 +643,6 @@ class TlsServer extends NetServer {
 }
 export const Server = callable(TlsServer, 'Server', 2)
 export type Server = TlsServer
-
-export const kTlsServer: unique symbol = Symbol('orivon-node-shim.tls-server')
 
 /** `tls.createServer([options][, secureConnectionListener])`. */
 export function createServer (optionsOrListener?: Record<string, unknown> | SecureConnectionListener, listener?: SecureConnectionListener): Server {
