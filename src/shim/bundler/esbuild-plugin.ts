@@ -10,7 +10,12 @@ import { builtinModules, createRequire } from 'node:module'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OnResolveArgs, OnResolveResult, Plugin, PluginBuild, TransformFailure } from 'esbuild'
+import { globalBindingsStep } from './global-bindings.ts'
+import { FEATURE_MODULES, namedFeaturesStep } from './named-features.ts'
 import { registerOptions } from './plugin-options.ts'
+import { NODE_EXPORT_EVERYWHERE, nodeExportOf, takesNodeBuilds, useNodeBuilds } from './program-platform.ts'
+import { registerSourcePass } from './source-pass.ts'
+import { registerSyncHold } from './sync-agent.ts'
 
 interface AliasTable {
   readonly virtualRoot: string
@@ -120,9 +125,12 @@ function requireWrapper (file: string): OnResolveResult {
   return { path: wrapperName(file), namespace: REQUIRE_NAMESPACE, pluginData: file }
 }
 
+const ATOMICS_WAIT = join(SHIM_DIR, 'polyfills', 'atomics-wait.ts')
+
 /** Specifiers a port imports by a name of the shim's own choosing. */
 const SHIM_SUBPATHS: Readonly<Record<string, string>> = {
-  'orivon-node-shim/sqlite-ready': join(SHIM_DIR, 'sqlite', 'ready.ts')
+  'orivon-node-shim/sqlite-ready': join(SHIM_DIR, 'sqlite', 'ready.ts'),
+  'orivon-node-shim/sync-ready': join(SHIM_DIR, 'fs', 'sync-ready.ts')
 }
 
 /** npm packages whose API the shim provides in a module of its own, so code written for the package runs unchanged. */
@@ -130,9 +138,18 @@ const PACKAGE_REPLACEMENTS: Readonly<Record<string, string>> = {
   'better-sqlite3': join(SHIM_DIR, 'sqlite', 'better-sqlite3.ts')
 }
 
-/** Files a port copies next to its bundle: the engine fetches `sqlite3.wasm` relative to the module that holds its code. */
+/**
+ * Files a port copies next to its bundle and lists in its manifest's `assets`: the SQLite engine fetches `sqlite3.wasm`
+ * relative to the module that holds its code, and `orivon-shim-sync-agent.js` is the page's helper for synchronous calls
+ * past its cap (fs/sync-agent.ts).
+ */
 export function shimAssets (): readonly { readonly name: string, readonly path: string }[] {
-  return [{ name: 'sqlite3.wasm', path: join(shimPackageDir('@sqlite.org/sqlite-wasm'), 'dist', 'sqlite3.wasm') }]
+  return [
+    { name: 'sqlite3.wasm', path: join(shimPackageDir('@sqlite.org/sqlite-wasm'), 'dist', 'sqlite3.wasm') },
+    { name: 'orivon-shim-sync-agent.js', path: join(SHIM_DIR, 'fs', 'sync-agent-worker.js') },
+    // What `node -e` and a script of the site's folder run in (child-process/node-program.ts).
+    { name: 'orivon-node.js', path: join(SHIM_DIR, 'child-process', 'node-runner.js') }
+  ]
 }
 
 /**
@@ -369,8 +386,15 @@ export interface StandIn {
   readonly line: number
 }
 
-/** Every option is off where it is left out: the plugin made with none resolves and loads exactly what it did before it had any (README.md, "Options"). */
+/** Every option is off where it is left out; README.md says what each is for, and what the plugin does with none. */
 export interface ShimPluginOptions {
+  /**
+   * `'node'`: the program is a Node one, so a package with a Node build and a browser build gives the Node one,
+   * whatever `platform` says. `'page'`: the browser one where `platform` is `'browser'`. Left out, `role: 'main'` and
+   * `'process'` are `'node'`, `'page'` and `'preload'` are `'page'`, and with no `role` the build's own files say
+   * (program-platform.ts). `platform: 'node'` is always a Node program's.
+   */
+  readonly program?: 'node' | 'page'
   /**
    * `'bundled'`, the default: the shim's modules are in the bundle. `'shared'`: the bundle holds none of them. Each
    * built-in and `electron` is a stub that reads the module from the one runtime a built Electron app loads first
@@ -400,10 +424,28 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
   return {
     name: 'orivon-shim',
     setup (build) {
+      if (takesNodeBuilds(build.initialOptions, options.program, options.role, PACKAGE_SOURCES)) useNodeBuilds(build.initialOptions)
+      build.onResolve({ filter: NODE_EXPORT_EVERYWHERE }, (args) => {
+        const dir = installedAt(args.path, args.resolveDir)
+        const file = dir === undefined ? undefined : nodeExportOf(dir)
+        return file === undefined ? undefined : { path: file }
+      })
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))
-      const optional = registerOptions(build, options, PACKAGE_SOURCES)
+      const optional = registerOptions(build, options, isShimTree, PACKAGE_SOURCES, TABLE.virtualRoot)
+      // Before the source pass, whose `onLoad` would otherwise answer for the entry the hold stands in for.
+      registerSyncHold(build, {
+        shared: options.modules === 'shared',
+        skip: options.role === 'preload' || options.role === 'process',
+        isShimTree
+      })
+      // Every change to an app's own files is a step of this one pass, in the order given.
+      registerSourcePass(build, PACKAGE_SOURCES, [...optional.steps, namedFeaturesStep(build, options.modules === 'shared', isShimTree), globalBindingsStep(build, isShimTree)])
+      build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join(SHIM_DIR, FEATURE_MODULES[args.path as keyof typeof FEATURE_MODULES]) } : undefined)
       const packageRows: Record<string, Promise<Awaited<ReturnType<PluginBuild['resolve']>>>> = {}
-      build.onResolve({ filter: /^(orivon-node-shim\/sqlite-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
+      // `Atomics.wait` where the bundle names it (polyfills/atomics-wait.ts); left out of one that does not.
+      build.initialOptions.inject = [...build.initialOptions.inject ?? [], ATOMICS_WAIT]
+      build.onResolve({ filter: /[\\/]polyfills[\\/]atomics-wait\.ts$/ }, (args) => args.path === ATOMICS_WAIT ? { path: ATOMICS_WAIT, sideEffects: false } : undefined)
+      build.onResolve({ filter: /^(orivon-node-shim\/(?:sqlite|sync)-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
         const shimPath = SHIM_SUBPATHS[args.path]
         return { path: shimPath ?? sqliteEngine() }
       })

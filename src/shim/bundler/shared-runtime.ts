@@ -22,6 +22,9 @@
 
 // First: a module below reads Node's globals as it loads.
 import './frame-globals.js'
+// The app's bundles hold no built-in, so what a file of theirs would add for its own words is loaded here.
+import '../polyfills/cjs-builtins-all.js'
+import '../polyfills/process-bindings.js'
 import { REAL_FACTORIES } from '../../shim-electron/factories.js'
 import { startSharedRuntime } from '../../shim-electron/runtime.js'
 import type { RuntimeApi } from '../../shim-electron/seams.js'

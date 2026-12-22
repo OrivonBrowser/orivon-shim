@@ -18,7 +18,11 @@ export declare const shimTsconfigRaw: {
         readonly verbatimModuleSyntax: true;
     };
 };
-/** Files a port copies next to its bundle: the engine fetches `sqlite3.wasm` relative to the module that holds its code. */
+/**
+ * Files a port copies next to its bundle and lists in its manifest's `assets`: the SQLite engine fetches `sqlite3.wasm`
+ * relative to the module that holds its code, and `orivon-shim-sync-agent.js` is the page's helper for synchronous calls
+ * past its cap (fs/sync-agent.ts).
+ */
 export declare function shimAssets(): readonly {
     readonly name: string;
     readonly path: string;
@@ -50,8 +54,15 @@ export interface StandIn {
     /** The line of `file` that first names it, from 1; 0 where it was not found. */
     readonly line: number;
 }
-/** Every option is off where it is left out: the plugin made with none resolves and loads exactly what it did before it had any (README.md, "Options"). */
+/** Every option is off where it is left out; README.md says what each is for, and what the plugin does with none. */
 export interface ShimPluginOptions {
+    /**
+     * `'node'`: the program is a Node one, so a package with a Node build and a browser build gives the Node one,
+     * whatever `platform` says. `'page'`: the browser one where `platform` is `'browser'`. Left out, `role: 'main'` and
+     * `'process'` are `'node'`, `'page'` and `'preload'` are `'page'`, and with no `role` the build's own files say
+     * (program-platform.ts). `platform: 'node'` is always a Node program's.
+     */
+    readonly program?: 'node' | 'page';
     /**
      * `'bundled'`, the default: the shim's modules are in the bundle. `'shared'`: the bundle holds none of them. Each
      * built-in and `electron` is a stub that reads the module from the one runtime a built Electron app loads first

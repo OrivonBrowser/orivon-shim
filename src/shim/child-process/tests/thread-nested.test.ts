@@ -142,12 +142,23 @@ describe('a thread that starts a thread', () => {
       // A real thread takes longer to start than the root takes to hand it the ids of its own.
       await new Promise((resolve) => setTimeout(resolve, 5))
       if (left <= 0) return
-      try {
-        const next = inThreadRealm(scope, () => new Worker('/link.js', { workerData: { left: left - 1 } }))
-        next.on('error', (error: unknown) => { stops.push(`left ${left}: error ${String((error as Error)?.stack ?? error)}`) })
-        next.on('exit', (code: number) => { if (ids.length < 41) stops.push(`left ${left}: the next link exited with ${code} at ${ids.length} ids`) })
-      } catch (error) {
-        stops.push(`left ${left}: start threw ${String((error as Error)?.stack ?? error)}`)
+      // A link that has used the slice its parent handed it before the page's block of ids reached it is refused with
+      // ERR_WORKER_INIT_FAILED, as the threadId row says ("the ids do not run out while the page answers"): on a slow
+      // runner the page answers a few links behind. Such a link waits for the page's answer and starts the next then;
+      // any other error, or a page that never answers within 2 s, stops the chain.
+      for (let tries = 0; ; tries += 1) {
+        try {
+          const next = inThreadRealm(scope, () => new Worker('/link.js', { workerData: { left: left - 1 } }))
+          next.on('error', (error: unknown) => { stops.push(`left ${left}: error ${String((error as Error)?.stack ?? error)}`) })
+          next.on('exit', (code: number) => { if (ids.length < 41) stops.push(`left ${left}: the next link exited with ${code} at ${ids.length} ids`) })
+          return
+        } catch (error) {
+          if ((error as { code?: string }).code !== 'ERR_WORKER_INIT_FAILED' || tries === 200) {
+            stops.push(`left ${left}: start threw after ${tries} waits ${String((error as Error)?.stack ?? error)}`)
+            return
+          }
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
       }
     })
     const first = new Worker('/link.js', { workerData: { left: 40 } })
@@ -217,5 +228,39 @@ describe('a thread that starts a thread', () => {
     }
     expect(ids).toEqual([1, 2, 3])
     expect(new Worker('/quick.js').threadId).toBe(4)
+  })
+})
+
+describe('a thread that starts a thread where the site is cross-origin isolated', () => {
+  it('asks the root for the Worker before `new Worker` returns, and the thread it gets posts, hears, reads files and ends', async () => {
+    vi.stubGlobal('crossOriginIsolated', true)
+    await writeFile(join(disk.root, 'held.txt'), 'from the app')
+    const heard: unknown[] = []
+    let asked = 0
+    let inner: Worker | undefined
+    let code: number | undefined
+    threadModules.set(`${ORIGIN}/inner.js`, (scope) => {
+      const { parentPort } = globalsOf(scope)
+      parentPort.on('message', (message: unknown) => {
+        void (scope.orivon as Orivon).fs.readFile('held.txt').then((bytes) => { parentPort.postMessage([message, new TextDecoder().decode(bytes as unknown as Uint8Array)]) })
+      })
+    })
+    threadModules.set(`${ORIGIN}/outer.js`, (scope) => {
+      const hub = symbols(scope)[THREAD_HUB_SYMBOL] as { requestWorker: (name: string, link: MessagePort) => void }
+      const request = hub.requestWorker.bind(hub)
+      hub.requestWorker = (name, link) => { asked++; request(name, link) }
+      inner = inThreadRealm(scope, () => new Worker('/inner.js'))
+      // Posted in the same task as the start, as a program that then waits does it.
+      expect(asked).toBe(1)
+      inner.on('message', (value: unknown) => { heard.push(value) })
+      inner.on('exit', (exit: number) => { code = exit })
+      inner.postMessage('ask')
+      globalsOf(scope).parentPort.on('message', () => {})
+    })
+    const outer = new Worker('/outer.js')
+    await vi.waitFor(() => { expect(heard).toEqual([['ask', 'from the app']]) })
+    await inner?.terminate()
+    expect(code).toBe(1)
+    await outer.terminate()
   })
 })

@@ -1,0 +1,31 @@
+// The support rows of `WebContentsView`.
+
+import { each, of, type SupportRow } from '../support-row.ts'
+import { VIEW_SHOWN } from './shared.ts'
+
+/** The `about` of the export's module in `support.json`. */
+export const ABOUT = 'A page in a frame of the tab'
+
+/** The row of the export itself. */
+export const OWN: readonly SupportRow[] = [
+  ...of('')('partial', 'WebContentsView',
+    'A page in a frame of the tab, not a page of its own, with the members of `View`. Its first load opens it: a page `orivon.json` lists, ' +
+    'which has its own runtime and modules as a later window\'s page has; `about:blank`; or a `data:` address of HTML, written into the frame so ' +
+    'main scripts it with `executeJavaScript`. A written page has the Web3site\'s address and origin, and its `window.top` and `window.parent` are ' +
+    'the tab\'s: `baseURLForDataURL` gives it only a `<base>` and the origin its requests are sent as. An `about:blank` page\'s requests are sent ' +
+    'as origin `null`, those to the Web3site\'s own origin too. An `about:blank` page and a written page have no Node: their requests leave ' +
+    'through the shim\'s `http` or `https` in the view\'s session, with its cookies and `webRequest` hooks, and the host needs the network ' +
+    'permission: an answer of another origin is read only where CORS allows that origin, unless the view was made with `webSecurity: false`. A ' +
+    'request carries `Origin` as the page\'s origin in Electron (to another origin, and to its own with a method other than GET or HEAD), the ' +
+    '`User-Agent` of the session (the browser\'s own until `setUserAgent`), `Accept: */*`, `Accept-Encoding: identity` and the headers the page ' +
+    'set, and no `Referer`, `Sec-Fetch-*`, `Accept-Language` or client hints unless a hook adds them. Of `webPreferences` only `session`, ' +
+    '`partition` and `webSecurity` are read: `offscreen`, `sandbox`, `contextIsolation` and `backgroundThrottling` are not. A page of another site ' +
+    'is refused with an error that names it: the Web3site frames only its own pages, and the tab could not script another site\'s. ' +
+    `${VIEW_SHOWN} The \`webContents\` option throws.`,
+    'a frame of the tab; a data: page has the tab\'s address')
+]
+
+/** The rows of its members. */
+export const MEMBERS: readonly SupportRow[] = [
+  ...each('WebContentsView')('works', 'webContents', '', '')
+]

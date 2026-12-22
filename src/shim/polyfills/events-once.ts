@@ -3,10 +3,10 @@
 // with the argument of an 'error' event the emitter emits first (an EventEmitter only: an EventTarget's 'error' is an
 // event like any other), and rejects with an AbortError when `options.signal` is aborted, at once if it already was.
 //
-// What a page's EventTarget does not have: Node's `kResistStopPropagation` flag, which keeps a listener of Node's own
-// from being skipped by `stopImmediatePropagation()` on its signal's or target's event. The listener is added with
-// `{ once: true }` only.
+// The listeners it puts on an `EventTarget` and on its `signal` are ones an earlier listener's
+// `stopImmediatePropagation()` does not stop (events-resist.ts), as Node's are.
 
+import { addResistingListener } from './events-resist.js'
 import { AbortError, invalidArgType, validateAbortSignal, validateObject } from './events-validate.js'
 
 /** What `once` calls on its emitter, whichever of the two interfaces it has. */
@@ -55,36 +55,38 @@ export async function once (emitter: Target, name: string | symbol, options: { s
   if (signal?.aborted === true) { throw new AbortError(undefined, { cause: signal.reason }) }
   // Not awaited: an async function that returns a promise takes the ticks Node's does, which a test of ordering sees.
   return new Promise((resolve, reject) => {
+    let forgetAbort: (() => void) | undefined
+    let forgetEvent: (() => void) | undefined
     const errorListener = (err: unknown): void => {
       emitter.removeListener!(name, resolver)
-      if (signal != null) {
-        eventTargetAgnosticRemoveListener(signal as unknown as Target, 'abort', abortListener)
-      }
+      forgetAbort?.()
       reject(err)
     }
     const resolver = (...args: unknown[]): void => {
       if (typeof emitter.removeListener === 'function') {
         emitter.removeListener('error', errorListener)
       }
-      if (signal != null) {
-        eventTargetAgnosticRemoveListener(signal as unknown as Target, 'abort', abortListener)
-      }
+      forgetAbort?.()
       resolve(args)
     }
 
-    const opts = { __proto__: null, once: true }
-    eventTargetAgnosticAddListener(emitter, name, resolver, opts)
+    if (typeof emitter.on !== 'function' && typeof emitter.addEventListener === 'function') {
+      forgetEvent = addResistingListener(emitter, name as string, resolver)
+    } else {
+      eventTargetAgnosticAddListener(emitter, name, resolver, { __proto__: null, once: true } as { once: boolean })
+    }
     if (name !== 'error' && typeof emitter.once === 'function') {
       // EventTarget does not have `error` event semantics like Node EventEmitters, we listen to `error` events only on EventEmitters.
       emitter.once('error', errorListener)
     }
     function abortListener (): void {
-      eventTargetAgnosticRemoveListener(emitter, name, resolver)
+      if (forgetEvent !== undefined) forgetEvent()
+      else eventTargetAgnosticRemoveListener(emitter, name, resolver)
       eventTargetAgnosticRemoveListener(emitter, 'error', errorListener)
       reject(new AbortError(undefined, { cause: signal?.reason }))
     }
     if (signal != null) {
-      eventTargetAgnosticAddListener(signal as unknown as Target, 'abort', abortListener, { __proto__: null, once: true } as { once: boolean })
+      forgetAbort = addResistingListener(signal, 'abort', abortListener)
     }
   })
 }

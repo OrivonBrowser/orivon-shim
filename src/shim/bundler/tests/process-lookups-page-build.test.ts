@@ -1,7 +1,7 @@
 // What `process.loadEnvFile`, `process.binding` and `process.getBuiltinModule` answer in a bundle a page gets: the plugin
-// bundles an app that holds `util`, `os` and the page's `process`, but not the CommonJS loader's registry
-// (polyfills/cjs-builtins.ts), and a fresh Node runs it with a working synchronous fs under the slot the fs polyfill
-// would set. The modules that hold the data hand it to `process` as they load, so the lookups answer there too.
+// bundles an app that uses them, and a fresh Node runs it with a working synchronous fs under the slot the fs polyfill
+// would set. The words in the app's code make the bundle hold what each needs (named-features.ts), and the modules that
+// hold the data hand it to `process` as they load.
 
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -35,21 +35,21 @@ out.loadEnvFile = attempt(() => { page.process.loadEnvFile(file); return page.pr
 out.utilBinding = attempt(() => { const binding = page.process.binding('util'); return { keys: Object.keys(binding), map: binding.isMap(new Map()), notMap: binding.isMap({}) } })
 out.constantsBinding = attempt(() => { const binding = page.process.binding('constants'); return { keys: Object.keys(binding), os: binding.os === os.constants, fsMissing: binding.fs === undefined, trace: typeof binding.trace.TRACE_EVENT_PHASE_BEGIN, internal: Object.keys(binding.internal) } })
 out.osBinding = attempt(() => { const binding = page.process.binding('os'); return { hostname: typeof binding.getHostname(), parallelism: typeof binding.getAvailableParallelism(), information: binding.getOSInformation().length } })
-out.getBuiltinModule = attempt(() => page.process.getBuiltinModule('os'))
+out.getBuiltinModule = attempt(() => typeof page.process.getBuiltinModule('os').hostname)
 console.log(JSON.stringify(out))
 `
 
-const WITHOUT_MODULES = String.raw`${PRELUDE}
+const WORDS_ONLY = String.raw`${PRELUDE}
 out.loadEnvFile = attempt(() => { page.process.loadEnvFile(file); return page.process.env.PAGE_ENV_KEY })
 out.missingFile = attempt(() => page.process.loadEnvFile(file + '.missing'))
-out.utilBinding = attempt(() => page.process.binding('util'))
-out.constantsBinding = attempt(() => page.process.binding('constants'))
+out.utilBinding = attempt(() => Object.keys(page.process.binding('util')).length)
+out.constantsBinding = attempt(() => Object.keys(page.process.binding('constants').fs).length > 0)
 console.log(JSON.stringify(out))
 `
 
 let dir = ''
 let withModules: { inputs: string[], out: Record<string, { value?: unknown, threw?: string, code?: string, name?: string }> }
-let withoutModules: typeof withModules
+let wordsOnly: typeof withModules
 
 async function bundleAndRun (name: string, program: string): Promise<typeof withModules> {
   const entry = join(dir, `${name}.mjs`)
@@ -70,7 +70,7 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'orivon-process-lookups-'))
   writeFileSync(join(dir, 'page.env'), 'PAGE_ENV_KEY=from the file\n')
   withModules = await bundleAndRun('with-modules', WITH_MODULES)
-  withoutModules = await bundleAndRun('without-modules', WITHOUT_MODULES)
+  wordsOnly = await bundleAndRun('words-only', WORDS_ONLY)
 }, 180_000)
 
 afterAll(() => { rmSync(dir, { recursive: true, force: true }) })
@@ -92,8 +92,8 @@ describe('process lookups in a page bundle that holds the modules with the data'
     const answer = withModules.out['constantsBinding']?.value as { keys: string[], os: boolean, fsMissing: boolean, trace: string, internal: string[] }
     expect(answer.keys).toEqual(['os', 'fs', 'crypto', 'zlib', 'trace', 'internal'])
     expect(answer.os).toBe(true)
-    // The bundle holds no fs, so its group is not there; the tables Node's binding has of its own are.
-    expect(answer.fsMissing).toBe(true)
+    // The words for loadEnvFile and binding bring `fs` into the bundle, so its group is there.
+    expect(answer.fsMissing).toBe(false)
     expect(answer.trace).toBe('number')
     expect(answer.internal).toEqual(['EXTENSIONLESS_FORMAT_JAVASCRIPT', 'EXTENSIONLESS_FORMAT_WASM'])
   })
@@ -102,35 +102,23 @@ describe('process lookups in a page bundle that holds the modules with the data'
     expect(withModules.out['osBinding']?.value).toEqual({ hostname: 'string', parallelism: 'number', information: 4 })
   })
 
-  it('getBuiltinModule answers undefined: it reads the registry of a run-time require, which this bundle does not hold', () => {
-    expect(withModules.inputs.some((input) => input.endsWith('polyfills/cjs-builtins.ts'))).toBe(false)
-    expect(withModules.out['getBuiltinModule']).toEqual({})
+  it('getBuiltinModule answers the module, from the registry the word brought in', () => {
+    expect(withModules.inputs.some((input) => input.endsWith('polyfills/cjs-builtins-all.ts'))).toBe(true)
+    expect(withModules.out['getBuiltinModule']).toEqual({ value: 'function' })
   })
 })
 
-describe('process lookups in a page bundle that holds none of those modules', () => {
-  it('loadEnvFile reads the file, finds no parser, and refuses by naming it, never with an ENOENT for a file that exists', () => {
-    const failure = withoutModules.out['loadEnvFile']
-    expect(failure?.code).toBe('ERR_ORIVON_PROCESS_NO_PARSER')
-    expect(failure?.name).toBe('OrivonShimError')
-    expect(failure?.threw).toMatch(/util\.parseEnv/)
-    expect(failure?.threw).not.toMatch(/ENOENT/)
+describe('process lookups in a page bundle whose app imports none of the modules', () => {
+  it('loadEnvFile reads the file and parses it, since the word brought fs and util', () => {
+    expect(wordsOnly.out['loadEnvFile']).toEqual({ value: 'from the file' })
   })
 
   it('loadEnvFile still reports a file that is not there as ENOENT', () => {
-    expect(withoutModules.out['missingFile']?.code).toBe('ENOENT')
+    expect(wordsOnly.out['missingFile']?.code).toBe('ENOENT')
   })
 
-  it('binding refuses what it holds no data for, as Node refuses a name it does not have', () => {
-    expect(withoutModules.out['utilBinding']?.threw).toBe('No such module: util')
-    expect(withoutModules.out['constantsBinding']?.threw).toBe('No such module: constants')
-  })
-
-  it('adds nothing to the bundle: neither the parser nor the binding tables are in it', () => {
-    const holds = (part: string): boolean => withoutModules.inputs.some((input) => input.endsWith(part))
-    expect(holds('polyfills/dotenv.ts')).toBe(false)
-    expect(holds('polyfills/process-slots.ts')).toBe(false)
-    expect(holds('polyfills/process-lookups.ts')).toBe(false)
-    expect(holds('polyfills/util.ts')).toBe(false)
+  it('binding answers util and constants, which the word brought', () => {
+    expect(wordsOnly.out['utilBinding']).toEqual({ value: 16 })
+    expect(wordsOnly.out['constantsBinding']).toEqual({ value: true })
   })
 })

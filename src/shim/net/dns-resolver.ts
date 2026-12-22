@@ -5,9 +5,10 @@
 // holding the channel and the four methods every resolver has, and a subclass whose prototype carries one method per
 // record type, each named as Node's (`queryMx`) and measured at two parameters. The channel (dns-client.ts) holds the
 // servers, the timing options and the queries in flight. A resolver that no server was set on answers `resolve4` and
-// `resolve6` through the browser's lookup (dns-resolve.ts) and every other type with `UNKNOWN_ARES_ERROR`, which is what
-// Node's resolver answers for a list with no server; `reverse` and `lookupService` then fail `ENOTFOUND`. The module's
-// default resolver starts with no server, so nothing is asked of a third party until the app names one.
+// `resolve6` through the browser's lookup (dns-resolve.ts) and every other type with `ECONNREFUSED`, which is what Node
+// answers on a computer with no resolver (`UNKNOWN_ARES_ERROR` once an empty list was given, as Node's does); `reverse`
+// and `lookupService` fail `ENOTFOUND`. The module's default resolver starts with no server, so nothing is asked of a
+// third party until the app names one.
 
 import { invalidArgType, invalidOption, outOfRangeError } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
@@ -110,9 +111,12 @@ async function exchangeAndShape (channel: Channel, rrtype: string, wire: string,
 /** `resolve<Type>` of `name`: through the browser's lookup for an address record a resolver with no server is asked for, else through the servers. */
 async function resolveRecords (channel: Channel, rrtype: string, binding: string, name: string, ttl: boolean): Promise<unknown> {
   if ((rrtype === 'A' || rrtype === 'AAAA') && channel.servers.length === 0) return await lookupAddresses(name, rrtype === 'A' ? 4 : 6, ttl)
-  if (channel.servers.length === 0) throw queryError('UNKNOWN_ARES_ERROR', binding, name)
+  // Given an empty list: what Node answers for it.
+  if (channel.servers.length === 0 && channel.named) throw queryError('UNKNOWN_ARES_ERROR', binding, name)
   const wire = wireName(name)
   if (wire === undefined) throw queryError('EBADNAME', binding, name)
+  // Never given a list: what Node answers on a computer with no resolver.
+  if (channel.servers.length === 0) throw queryError('ECONNREFUSED', binding, name)
   return await exchangeAndShape(channel, rrtype, wire, binding, name, ttl)
 }
 

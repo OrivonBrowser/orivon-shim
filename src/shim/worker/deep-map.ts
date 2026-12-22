@@ -4,9 +4,15 @@
 // convert comes back as the very same object. A leaf module: `node-port.ts` converts the ports of a message with it,
 // and `deep-ports.ts` re-exports it for `workerData`.
 
+/** Whether `item` is the shim's `MessagePort`, or stands for one (`node-port.ts` files both under this symbol): a port travels as itself, never copied as the record it looks like. */
+function isShimPort (item: object): boolean {
+  const registry = (globalThis as Record<symbol, { readonly ports: WeakSet<object>, readonly standIns: WeakMap<object, unknown> } | undefined>)[Symbol.for('orivon.node-message-port.registry')]
+  return registry !== undefined && (registry.ports.has(item) || registry.standIns.has(item))
+}
+
 /** Whether a structured clone would enter `item` for the values inside it. */
 function enterable (item: unknown): item is object {
-  if (typeof item !== 'object' || item === null) return false
+  if (typeof item !== 'object' || item === null || isShimPort(item)) return false
   return Array.isArray(item) || item instanceof Map || item instanceof Set || Object.prototype.toString.call(item) === '[object Object]'
 }
 

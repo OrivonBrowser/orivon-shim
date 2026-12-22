@@ -1,6 +1,5 @@
 import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
-import { OrivonShimError } from '../../errors.js'
 import http2, * as http2Namespace from '../http2.js'
 
 const real = createRequire(import.meta.url)('node:http2') as { constants: Record<string, string | number> }
@@ -19,13 +18,18 @@ describe('http2', () => {
     expect(typeof spread.sensitiveHeaders).toBe('symbol')
   })
 
-  it('refuses every function that needs an HTTP/2 session by name', () => {
-    const module = http2 as unknown as Record<string, () => void>
-    for (const name of ['connect', 'createServer', 'createSecureServer', 'performServerHandshake']) {
-      expect(() => module[name]!(), name).toThrow(OrivonShimError)
-      expect(() => module[name]!(), name).toThrow(new RegExp(`http2\\.${name}`))
+  it('has every function of Node\'s module, under Node\'s names, and fails a bad call as Node does', () => {
+    const module = http2 as unknown as Record<string, { name: string } & ((...args: unknown[]) => unknown)>
+    const node = real as unknown as typeof module
+    for (const name of ['connect', 'createServer', 'createSecureServer', 'performServerHandshake', 'Http2ServerRequest', 'Http2ServerResponse']) {
+      expect(typeof module[name], name).toBe('function')
+      expect(module[name]!.name, name).toBe(node[name]!.name)
     }
-    expect(() => http2Namespace.connect()).toThrow(/http2\.connect/)
+    expect((http2Namespace as unknown as typeof module).connect).toBe(module.connect)
+    const codeOf = (run: () => unknown): unknown => { try { run(); return 'no throw' } catch (error) { return (error as { code?: unknown }).code } }
+    for (const call of [(m: typeof module) => m.connect!('ftp://example.org'), (m: typeof module) => m.createServer!(1), (m: typeof module) => m.connect!('http://example.org', 1)]) {
+      expect(codeOf(() => call(module))).toBe(codeOf(() => call(node)))
+    }
   })
 
   it('answers the three functions that only read and write SETTINGS frames, which http2-settings.test.ts holds to Node', () => {

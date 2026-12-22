@@ -16,6 +16,7 @@
 // whichever `stream` a socket is built on (the page's, or Node's in a test): a
 // socket whose both sides ended emits 'close' and releases its broker handle.
 
+import '../child-signals-install.js'
 import { Duplex } from 'stream'
 import type { ConnectOptions } from '../../contracts/capability-api.js'
 import type { TcpSocket } from '../../contracts/handles.js'
@@ -98,7 +99,7 @@ export class Socket extends Duplex {
     if (options.keepAlive === true) this.setKeepAlive(true, options.keepAliveInitialDelay)
     const signal = options.signal
     if (signal !== undefined) {
-      if (signal.aborted) queueMicrotask(() => this.destroy(abortError(signal.reason)))
+      if (signal.aborted) process.nextTick(() => this.destroy(abortError(signal.reason)))
       else signal.addEventListener('abort', () => this.destroy(abortError(signal.reason)), { once: true })
     }
     const blockList = blockListOption(options)
@@ -228,7 +229,7 @@ export class Socket extends Duplex {
   private refusePath (path: string, callback: (() => void) | undefined): this {
     if (callback !== undefined) this.once('connect', callback)
     this.connecting = true
-    queueMicrotask(() => {
+    process.nextTick(() => {
       this.connecting = false
       this.destroy(refuseShim('net.Socket#connect(path)', 'not-applicable',
         `connecting to the local IPC endpoint '${path}' (a Unix domain socket or named pipe) is not available: ` +

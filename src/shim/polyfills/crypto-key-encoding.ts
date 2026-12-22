@@ -11,6 +11,8 @@ import {
 import {
   type Curve, curveByJwk, curveByOid, decodePoint, ed25519PublicKey, encodePoint, isValidScalar, publicPoint, x25519PublicKey
 } from './crypto-curves.js'
+import { CURVE448, ML_DSA, curve448PublicKey, isPqKind } from './crypto-pq-algorithms.js'
+import { type PqKey, PqKeyError, encodePqJwk, encodePqPkcs8, encodePqSpki, pqFromPkcs8, pqFromPublic, pqKindByOid } from './crypto-pq-encoding.js'
 
 const OID = {
   rsa: '1.2.840.113549.1.1.1',
@@ -18,13 +20,13 @@ const OID = {
   mgf1: '1.2.840.113549.1.1.8',
   ec: '1.2.840.10045.2.1',
   ed25519: '1.3.101.112',
-  x25519: '1.3.101.110'
+  x25519: '1.3.101.110',
+  ed448: '1.3.101.113',
+  x448: '1.3.101.111'
 }
 
 /** The key types OpenSSL has and this build does not read, by the object identifier of their algorithm. */
 const REFUSED_ALGORITHMS: Record<string, string> = {
-  '1.3.101.113': 'ed448',
-  '1.3.101.111': 'x448',
   '1.2.840.10040.4.1': 'dsa',
   '1.2.840.113549.1.3.1': 'dh',
   '1.2.840.10046.2.1': 'dh'
@@ -65,24 +67,30 @@ export type RsaKey = RsaKeyOf<'rsa'> | RsaKeyOf<'rsa-pss'>
 /** `point` is the public point as the key carries it: uncompressed, compressed or hybrid, and written back the same. */
 export interface EcKey { kind: 'ec', curve: Curve, point: Uint8Array, d?: Uint8Array }
 interface OkpKeyOf<Kind extends string> { kind: Kind, publicKey: Uint8Array, seed?: Uint8Array }
-export type OkpKey = OkpKeyOf<'ed25519'> | OkpKeyOf<'x25519'>
-export type AsymmetricKey = RsaKey | EcKey | OkpKey
+export type OkpKey = OkpKeyOf<'ed25519'> | OkpKeyOf<'x25519'> | OkpKeyOf<'ed448'> | OkpKeyOf<'x448'>
+export type AsymmetricKey = RsaKey | EcKey | OkpKey | PqKey
+
+const OKP_KINDS = ['ed25519', 'x25519', 'ed448', 'x448'] as const
+export const isOkpKey = (key: AsymmetricKey): key is OkpKey => (OKP_KINDS as readonly string[]).includes(key.kind)
+export const isPqKey = (key: AsymmetricKey): key is PqKey => isPqKind(key.kind)
 
 export function hasPrivatePart (key: AsymmetricKey): boolean {
-  return key.kind === 'ec' ? key.d !== undefined : key.kind === 'ed25519' || key.kind === 'x25519' ? key.seed !== undefined : key.secret !== undefined
+  if (key.kind === 'ec') return key.d !== undefined
+  if (isOkpKey(key)) return key.seed !== undefined
+  return isPqKey(key) ? key.expanded !== undefined : key.secret !== undefined
 }
 
 /** The same key without its private part. */
 export function publicPart (key: AsymmetricKey): AsymmetricKey {
   if (key.kind === 'ec') return { kind: 'ec', curve: key.curve, point: key.point }
-  if (key.kind === 'ed25519' || key.kind === 'x25519') return { kind: key.kind, publicKey: key.publicKey }
+  if (isOkpKey(key) || isPqKey(key)) return { kind: key.kind, publicKey: key.publicKey } as AsymmetricKey
   return key.pss === undefined ? { kind: key.kind, n: key.n, e: key.e } : { kind: key.kind, n: key.n, e: key.e, pss: key.pss }
 }
 
 /** `asymmetricKeyDetails`, in Node's order of fields. */
 export function keyDetails (key: AsymmetricKey): Record<string, unknown> {
   if (key.kind === 'ec') return { namedCurve: key.curve.name }
-  if (key.kind === 'ed25519' || key.kind === 'x25519') return {}
+  if (isOkpKey(key) || isPqKey(key)) return {}
   const details: Record<string, unknown> = { modulusLength: key.n.toString(2).length, publicExponent: key.e }
   if (key.pss !== undefined) {
     details.hashAlgorithm = key.pss.hash
@@ -101,7 +109,7 @@ export function samePublicKey (left: AsymmetricKey, right: AsymmetricKey): boole
     const b = decodePoint(right.curve, right.point)
     return left.curve === right.curve && a !== undefined && b !== undefined && a.x === b.x && a.y === b.y
   }
-  if ((left.kind === 'ed25519' || left.kind === 'x25519') && (right.kind === 'ed25519' || right.kind === 'x25519')) return same(left.publicKey, right.publicKey)
+  if ((isOkpKey(left) || isPqKey(left)) && (isOkpKey(right) || isPqKey(right))) return same(left.publicKey, right.publicKey)
   if ((left.kind === 'rsa' || left.kind === 'rsa-pss') && (right.kind === 'rsa' || right.kind === 'rsa-pss')) {
     const a = left.pss
     const b = right.pss
@@ -126,7 +134,7 @@ function algorithmIdentifier (key: AsymmetricKey): Uint8Array {
   if (key.kind === 'rsa') return sequence(objectId(OID.rsa), nullValue())
   if (key.kind === 'rsa-pss') return key.pss === undefined ? sequence(objectId(OID.rsaPss)) : sequence(objectId(OID.rsaPss), pssParams(key.pss))
   if (key.kind === 'ec') return sequence(objectId(OID.ec), objectId(key.curve.oid))
-  return sequence(objectId(key.kind === 'ed25519' ? OID.ed25519 : OID.x25519))
+  return sequence(objectId(OID[(key as OkpKey).kind]))
 }
 
 export function encodeRsaPublic (key: RsaKey): Uint8Array {
@@ -148,14 +156,16 @@ function sec1Body (key: EcKey, withCurve: boolean): Uint8Array {
 export const encodeSec1 = (key: EcKey): Uint8Array => sec1Body(key, true)
 
 export function encodeSpki (key: AsymmetricKey): Uint8Array {
-  const body = key.kind === 'ec' ? key.point : key.kind === 'ed25519' || key.kind === 'x25519' ? key.publicKey : encodeRsaPublic(key)
+  if (isPqKey(key)) return encodePqSpki(key)
+  const body = key.kind === 'ec' ? key.point : isOkpKey(key) ? key.publicKey : encodeRsaPublic(key)
   return sequence(algorithmIdentifier(key), bitString(body))
 }
 
 export function encodePkcs8 (key: AsymmetricKey): Uint8Array {
+  if (isPqKey(key)) return encodePqPkcs8(key)
   const body = key.kind === 'ec'
     ? sec1Body(key, false)
-    : key.kind === 'ed25519' || key.kind === 'x25519' ? octetString(key.seed!) : encodeRsaPrivate(key)
+    : isOkpKey(key) ? octetString(key.seed!) : encodeRsaPrivate(key)
   return sequence(integer(0n), algorithmIdentifier(key), octetString(body))
 }
 
@@ -177,12 +187,14 @@ export function encodeJwk (key: AsymmetricKey): Record<string, string> | undefin
     if (key.d !== undefined) jwk.d = toBase64Url(key.d)
     return jwk
   }
-  if (key.kind === 'ed25519' || key.kind === 'x25519') {
-    const crv = key.kind === 'ed25519' ? 'Ed25519' : 'X25519'
+  if (isOkpKey(key)) {
+    const crv = JWK_CURVES[key.kind]
     return key.seed === undefined ? { crv, x: toBase64Url(key.publicKey), kty: 'OKP' } : { crv, d: toBase64Url(key.seed), x: toBase64Url(key.publicKey), kty: 'OKP' }
   }
-  return undefined
+  return isPqKey(key) ? encodePqJwk(key) : undefined
 }
+
+const JWK_CURVES = { ed25519: 'Ed25519', x25519: 'X25519', ed448: 'Ed448', x448: 'X448' } as const
 
 // ---------------------------------------------------------------------------------------------------- decoding
 
@@ -235,12 +247,16 @@ function ecFrom (curve: Curve, point: Uint8Array | undefined, d: Uint8Array | un
   return scalar === undefined ? { kind: 'ec', curve, point: encoded } : { kind: 'ec', curve, point: encoded, d: scalar }
 }
 
-function okpFrom (kind: 'ed25519' | 'x25519', publicKey: Uint8Array | undefined, seed: Uint8Array | undefined): OkpKey {
-  if (seed !== undefined && seed.length !== 32) throw new UnrecognisedKeyError('okp private')
-  if (publicKey !== undefined && publicKey.length !== 32) throw new UnrecognisedKeyError('okp public')
-  const derived = publicKey ?? (kind === 'ed25519' ? ed25519PublicKey(seed!) : x25519PublicKey(seed!))
+const OKP_LENGTHS = { ed25519: 32, x25519: 32, ...CURVE448 } as const
+
+function okpFrom (kind: OkpKey['kind'], publicKey: Uint8Array | undefined, seed: Uint8Array | undefined): OkpKey {
+  if (seed !== undefined && seed.length !== OKP_LENGTHS[kind]) throw new UnrecognisedKeyError('okp private')
+  if (publicKey !== undefined && publicKey.length !== OKP_LENGTHS[kind]) throw new UnrecognisedKeyError('okp public')
+  const derived = publicKey ?? (kind === 'ed25519' ? ed25519PublicKey(seed!) : kind === 'x25519' ? x25519PublicKey(seed!) : curve448PublicKey(kind, seed!))
   return seed === undefined ? { kind, publicKey: derived } : { kind, publicKey: derived, seed }
 }
+
+const okpKindByOid = (oid: string): OkpKey['kind'] | undefined => OKP_KINDS.find((kind) => OID[kind] === oid)
 
 function curveOf (parameters: Asn1 | undefined): Curve {
   if (!hasTag(parameters, 0x06)) throw new UnsupportedKeyError('an EC key with explicit curve parameters')
@@ -269,8 +285,10 @@ function readSpki (parts: Asn1[]): AsymmetricKey {
   if (oid === OID.rsa) return rsaFrom('rsa', undefined, readRsaPublic(parseAsn1(bytes)))
   if (oid === OID.rsaPss) return rsaFrom('rsa-pss', hasTag(parameters, SEQUENCE) ? readPssParams(parameters) : undefined, readRsaPublic(parseAsn1(bytes)))
   if (oid === OID.ec) return ecFrom(curveOf(parameters), bytes, undefined)
-  if (oid === OID.ed25519) return okpFrom('ed25519', bytes, undefined)
-  if (oid === OID.x25519) return okpFrom('x25519', bytes, undefined)
+  const okp = okpKindByOid(oid)
+  if (okp !== undefined) return okpFrom(okp, bytes, undefined)
+  const pq = pqKindByOid(oid)
+  if (pq !== undefined) return pqFromPublic(pq, bytes)
   return refuseOtherType(oid)
 }
 
@@ -299,11 +317,14 @@ function readPkcs8 (parts: Asn1[]): AsymmetricKey {
     if (!hasTag(inner[0], INTEGER) || !hasTag(inner[1], OCTET_STRING)) throw new UnrecognisedKeyError('ec private key')
     return readSec1(inner, hasTag(parameters, 0x06) ? curveOf(parameters) : undefined)
   }
-  if (oid === OID.ed25519 || oid === OID.x25519) {
+  const okp = okpKindByOid(oid)
+  if (okp !== undefined) {
     const seed = parseAsn1(payload)
     if (seed.tag !== OCTET_STRING) throw new UnrecognisedKeyError('okp private key')
-    return okpFrom(oid === OID.ed25519 ? 'ed25519' : 'x25519', undefined, seed.content)
+    return okpFrom(okp, undefined, seed.content)
   }
+  const pq = pqKindByOid(oid)
+  if (pq !== undefined) return pqFromPkcs8(pq, payload)
   return refuseOtherType(oid)
 }
 
@@ -379,18 +400,25 @@ export function decodeJwk (jwk: Record<string, unknown>, wantPrivate: boolean, f
     }
     case 'OKP': {
       const crv = jwk.crv
-      const kind = crv === 'Ed25519' ? 'ed25519' : crv === 'X25519' ? 'x25519' : undefined
+      const kind = OKP_KINDS.find((candidate) => JWK_CURVES[candidate] === crv)
       const x = fromBase64Url(text('x'))
       const d = wantPrivate ? fromBase64Url(text('d')) : undefined
-      // Curves OpenSSL has and this build does not hold, refused by name as the other forms of such a key are: a key of the
-      // length the curve gives. Another length is no key of it, which OpenSSL says as it does for any other curve.
-      if (crv === 'Ed448' || crv === 'X448') {
-        const length = crv === 'Ed448' ? 57 : 56
-        if (x.length !== length || (d !== undefined && d.length !== length)) throw fail.invalid('Invalid JWK data')
-        throw new UnsupportedKeyError(`${crv.toLowerCase()} keys`, crv.toLowerCase())
-      }
       if (kind === undefined) throw fail.invalid('Invalid JWK data')
       try { return okpFrom(kind, d === undefined ? x : undefined, d) } catch { throw fail.invalid('Invalid JWK data') }
+    }
+    case 'AKP': {
+      const alg = jwk.alg
+      const kind = (Object.keys(ML_DSA) as Array<keyof typeof ML_DSA>).find((candidate) => ML_DSA[candidate].name === alg)
+      if (kind === undefined) throw fail.unsupportedValue('alg', alg)
+      const pub = fromBase64Url(text('pub'))
+      // The public half of a private JWK is read from its seed, as Node reads it: `pub` is required and not compared.
+      try {
+        if (!wantPrivate) return pqFromPublic(kind, pub)
+        return pqFromPkcs8(kind, concatBytes(Uint8Array.of(0x80, 32), fromBase64Url(text('priv'))))
+      } catch (error) {
+        if (error instanceof PqKeyError) throw fail.invalid('Invalid JWK data')
+        throw error
+      }
     }
     default:
       throw fail.unsupportedValue('kty', jwk.kty)

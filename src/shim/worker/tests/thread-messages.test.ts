@@ -4,10 +4,11 @@
 // the "thread" the other, set up as the thread runtime sets it.
 
 import { EventEmitter } from 'node:events'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { markAsUncloneable } from '../../uncloneable.js'
+import { transferableAbortController } from '../../polyfills/util-abort.js'
 import { markAsUntransferable } from '../../untransferable.js'
-import { createMessageChannel } from '../node-port.js'
+import { createMessageChannel, receiveMessageOnPort } from '../node-port.js'
 import { type Realm, createPostMessageToThread, installRootRouter, installThreadMessages } from '../thread-messages.js'
 import { THREAD_HUB_SYMBOL, threadHub } from '../thread-hub.js'
 
@@ -196,5 +197,34 @@ describe('postMessageToThread', () => {
     process.on('workerMessage', (value: unknown) => { heardByRoot.push(value) })
     await caller.post(0, 'once')
     expect(heardByRoot).toEqual(['once'])
+  })
+})
+
+describe('postMessageToThread and a transferable signal', () => {
+  it('delivers a signal that aborts with the source, and refuses one that is not listed, as Node does', async () => {
+    const target = thread(1)
+    const heard = listening(target.process)
+    const controller = transferableAbortController()
+    await rootPost(1, { s: controller.signal }, [controller.signal])
+    const far = (heard[0]?.[0] as { s: AbortSignal }).s
+    expect([far instanceof AbortSignal, far.aborted, far === controller.signal]).toEqual([true, false, false])
+    controller.abort('stop')
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(far.reason).toBe('stop')
+    expect(await failure(rootPost(1, transferableAbortController().signal))).toMatchObject({ name: 'DataCloneError', message: 'Object that needs transfer was found in message but not listed in transferList' })
+  })
+
+  it('delivers a port in the same message as a working port', async () => {
+    const target = thread(1)
+    const heard = listening(target.process)
+    const controller = transferableAbortController()
+    const carried = createMessageChannel()
+    await rootPost(1, { s: controller.signal, p: carried.port1 }, [controller.signal, carried.port1 as never])
+    const { p } = heard[0]?.[0] as { p: { on?: unknown, postMessage: (value: unknown) => void, close: () => void } }
+    expect(typeof p.on).toBe('function')
+    p.postMessage('through')
+    await vi.waitFor(() => { expect(receiveMessageOnPort(carried.port2)).toEqual({ message: 'through' }) })
+    carried.port2.close()
+    p.close()
   })
 })

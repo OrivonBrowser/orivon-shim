@@ -22,7 +22,7 @@ const out = {}
 const attempt = (fn) => { try { return { returned: fn() } } catch (error) { return { threw: [error && error.constructor && error.constructor.name, error && error.code, String(error && error.message || error)] } } }
 const hex = (value) => Buffer.from(value).toString('hex')
 
-// hash: the digests the page's createHash computes, in each encoding, and the algorithms it does not have.
+// hash: the digests in each encoding, and the other names Node takes or does not know.
 out.hashDigests = {}
 for (const algorithm of ['md5', 'sha1', 'sha224', 'sha256', 'sha384', 'sha512', 'ripemd160', 'rmd160', 'SHA256']) {
   out.hashDigests[algorithm] = ['hex', 'base64', 'base64url', 'latin1', undefined].map((encoding) => [attempt(() => shim.hash(algorithm, 'abc', encoding)), attempt(() => real.hash(algorithm, 'abc', encoding))])
@@ -30,7 +30,7 @@ for (const algorithm of ['md5', 'sha1', 'sha224', 'sha256', 'sha384', 'sha512', 
 out.hashBuffer = [hex(shim.hash('sha256', Buffer.from('abc'), 'buffer')), hex(real.hash('sha256', Buffer.from('abc'), 'buffer'))]
 out.hashViews = [shim.hash('sha1', new Uint16Array([1, 2])), real.hash('sha1', new Uint16Array([1, 2]))]
 out.hashLength = [16, 4, 0].map((outputLength) => [attempt(() => shim.hash('md5', 'abc', { outputLength })), attempt(() => real.hash('md5', 'abc', { outputLength }))])
-out.hashUnknown = ['nope', 'sha3-256', 'shake128', 'sha512-256', 'blake2b512', 'sha-256', 'RSA-SHA256', 'md5-sha1'].map((algorithm) => [algorithm, attempt(() => shim.hash(algorithm, 'abc')), attempt(() => real.hash(algorithm, 'abc')).threw ? 'Node throws' : 'Node answers'])
+out.hashUnknown = ['nope', 'sha3-256', 'shake128', 'sha512-256', 'blake2b512', 'sm3', 'md4', 'md5-sha1'].map((algorithm) => [algorithm, attempt(() => shim.hash(algorithm, 'abc')), attempt(() => real.hash(algorithm, 'abc'))])
 
 // ECDH: the six curves, keys and secrets crossing over with Node's, and the class's shape.
 out.curves = shim.getCurves()
@@ -64,11 +64,11 @@ out.ecdhRefusals = ['ed25519', 'secp256r1', 'foo', 'secp192k1'].map((curve) => [
 out.cipherNames = shim.getCiphers().length
 out.cipherInfo = shim.getCiphers().filter((name) => JSON.stringify(shim.getCipherInfo(name)) !== JSON.stringify(real.getCipherInfo(name)))
 out.cipherInfoMissing = shim.getCiphers().filter((name) => shim.getCipherInfo(name) === undefined)
-out.cipherUnlisted = ['aes-128-xts', 'chacha20-poly1305', 'camellia-128-cbc', 'nope'].map((name) => shim.getCipherInfo(name))
+out.cipherUnlisted = ['aes-128-xts', 'aria-128-gcm', 'camellia-128-cbc', 'nope'].map((name) => shim.getCipherInfo(name))
 out.cipherUsable = shim.getCiphers().every((name) => {
   const info = shim.getCipherInfo(name)
-  const cipher = shim.createCipheriv(name, Buffer.alloc(info.keyLength, 1), Buffer.alloc(info.ivLength ?? 0, 2))
-  return Buffer.concat([cipher.update('hello world'), cipher.final()]).length > 0
+  const cipher = shim.createCipheriv(name, Buffer.alloc(info.keyLength, 1), Buffer.alloc(info.ivLength ?? 0, 2), /-(ccm|ocb)$/i.test(name) ? { authTagLength: 16 } : undefined)
+  return Buffer.concat([cipher.update('sixteen bytes ok'), cipher.final()]).length > 0
 })
 
 // timingSafeEqual and the OpenSSL state.
@@ -101,8 +101,8 @@ beforeAll(async () => {
 afterAll(() => { rmSync(dir, { recursive: true, force: true }) })
 
 describe('hash in the page\'s build', () => {
-  it('runs over the JavaScript createHash and gives Node\'s digest, in every encoding, for the seven algorithms and their aliases', () => {
-    expect(inputs.some((input) => input.includes('node_modules/create-hash/browser.js'))).toBe(true)
+  it('is computed by @noble/hashes and gives Node\'s digest, in every encoding, for the seven algorithms and their aliases', () => {
+    expect(inputs.some((input) => input.includes('node_modules/@noble/hashes/sha2.js'))).toBe(true)
     const digests = out.hashDigests as Record<string, Array<[unknown, unknown]>>
     expect(Object.keys(digests)).toHaveLength(9)
     for (const [algorithm, pairs] of Object.entries(digests)) {
@@ -120,14 +120,10 @@ describe('hash in the page\'s build', () => {
     expect(short?.[0]?.threw).toEqual(['Error', null, 'Output length 4 is invalid for md5, which does not support XOF'])
   })
 
-  it('says an algorithm createHash lacks is not supported, in the words Node uses for a name it does not know', () => {
-    const unknown = out.hashUnknown as Array<[string, { threw: [string, null, string] }, string]>
-    expect(unknown.map(([algorithm]) => algorithm)).toEqual(['nope', 'sha3-256', 'shake128', 'sha512-256', 'blake2b512', 'sha-256', 'RSA-SHA256', 'md5-sha1'])
-    for (const [algorithm, shim, node] of unknown) {
-      expect(shim.threw, algorithm).toEqual(['Error', null, `Digest method ${algorithm} is not supported`])
-      // The names Node has and the page does not: the difference the support table's note names.
-      expect(node, algorithm).toBe(algorithm === 'nope' ? 'Node throws' : 'Node answers')
-    }
+  it('gives Node\'s digest, or Node\'s error, for the other names Node knows and for one it does not', () => {
+    const other = out.hashUnknown as Array<[string, { returned?: string, threw?: unknown[] }, { returned?: string, threw?: unknown[] }]>
+    expect(other.map(([algorithm]) => algorithm)).toEqual(['nope', 'sha3-256', 'shake128', 'sha512-256', 'blake2b512', 'sm3', 'md4', 'md5-sha1'])
+    for (const [algorithm, shim, node] of other) expect(shim, algorithm).toEqual(node)
   })
 })
 
@@ -159,8 +155,8 @@ describe('ECDH in the page\'s build', () => {
 })
 
 describe('getCipherInfo in the page\'s build', () => {
-  it('answers, as Node does, for each of the 35 names the JavaScript getCiphers lists, and each can be used', () => {
-    expect(out.cipherNames).toBe(35)
+  it('answers, as Node does, for each of the 58 names the JavaScript getCiphers lists, and each can be used', () => {
+    expect(out.cipherNames).toBe(58)
     expect(out.cipherInfo).toEqual([])
     expect(out.cipherInfoMissing).toEqual([])
     expect(out.cipherUsable).toBe(true)

@@ -132,8 +132,15 @@ takes a view's frame away and destroys its `webContents`. Of the DevTools protoc
 every other command by name (`web-contents-debugger.ts`).
 
 **`support-rows.ts` holds, as rows, what a member of `electron` does here** where that is not simply the real thing,
-with `support-rows-modules.ts` (the rows of the modules beside the app, its windows and IPC) and `support-row.ts` (the
-shape of a row). The rows are the source of the `electron.*` modules of [`support.json`](../shim/support.json).
+one file for each export in `support-rows/<export>.ts`, joined in the order of `support.json` by `support-rows.ts`,
+with `support-row.ts` for the shape of a row and `support-rows/shared.ts` for sentences two exports share. The rows are the source of the `electron.*` modules of [`support.json`](../shim/support.json).
+
+**What the shim itself draws goes in one layer (`page-layer.ts`)**, a leaf any part may use: see Design notes, "page
+layer".
+
+**What Electron does where its type file does not say is measured, and committed.** Each case of `tests/facts/*.cjs`
+runs in a real Electron (`scripts/record-electron-facts.ts`) and its answer is kept in `scripts/data/electron-facts.json`,
+which a test of the shim reads.
 
 **Tests.** `tests/support/seam-fakes.ts` holds a fake of each part; a part's own test passes its neighbours' fakes where
 the real ones would go. `tests/seams.test.ts` composes the fakes and runs one app start through them, so the order
@@ -141,6 +148,13 @@ the real ones would go. `tests/seams.test.ts` composes the fakes and runs one ap
 the real parts, in a realm the test builds; a test of what `electron` answers as a whole goes through it.
 
 ## Design notes
+
+**Page layer (`page-layer.ts`).** A dialog, a menu or a painted window is drawn by the shim in a host element with a
+closed shadow root, so the app's styles and queries do not reach it, and put in the browser's top layer, which no
+`z-index` of a view or of the app stands over. Styles are constructed stylesheets (`adoptedStyleSheets`), since a
+page's policy drops a `<style>` element. A modal makes the page behind it inert, so anything opened over one goes inside
+it. Its key and pointer events stop at its own element; a capture listener of the app's on `window` or `document` still
+sees them, the event passing there first.
 
 **One `ElectronShimError` with a closed `reason` union** (`errors.ts`), not a class per refusal:
 every refusal needs the same name, reason and message, and the package's exit criterion is that an
@@ -227,15 +241,17 @@ What a member of `electron` does where no file builds it (nothing, a rejection, 
 says every function of it throws (`globalShortcut`), and `support.json` is written from the same rows.
 
 **One refusal mechanism, `unimplemented.ts`'s `refusingProxy`**, reused for an export of Electron no file here
-builds (`systemPreferences`, `contentTracing` and the rest: `runtime.ts`'s stand-ins), for one extra method (`dialog`'s others), and
-for a name Electron does not have, read off the module. `src/shim/` reuses it with its own error type.
+builds (`systemPreferences`, `contentTracing` and the rest: `runtime.ts`'s stand-ins, which refuse every name) and for one extra method
+(`dialog`'s others). An object that is built refuses only the members Electron has on it, listed in `generated/refused-members.ts` from
+`scripts/data/electron-members.json` (rewritten from Electron's type file by `scripts/electron-members.mjs`) and the support rows;
+any other name, on an object or on the module, is `undefined`, as on Electron's. `src/shim/` reuses the proxy with its own error type.
 
 **Every export name of Electron is a named export (`generated/exports.ts`).** An ES module namespace
 (`import * as electron`, `await import('electron')`) cannot be intercepted: a name never declared as an export reads
 `undefined`, by spec, and `import { thatName }` fails at bundle time, outside `ElectronShimError`. So the named
 exports are generated from Electron's own type file, one per export of the Electron the file names, each the member of
-the realm's one module. A name Electron does not have is refused only where it can be: read off the default export
-(or off `require('electron')`), it is a function that throws by that name when called.
+the realm's one module. A name Electron does not have reads `undefined` off the default export (or
+`require('electron')`), and a named import of it fails at bundle time, as Node fails to link one.
 
 `electron` is no dependency here, so what the tests read of Electron's type file is the excerpt committed as
 `scripts/data/electron-dts-excerpt.txt`: the lines the writer reads, in the file's own words. The list of exports, the
@@ -332,14 +348,34 @@ module here and not a global: the dialog fills it, `src/shim/` reads it, and one
 Worker or a forked child has a table of its own, so a path made in the page is stale there. The id is random, never a counter, so a path from before
 a reload cannot name another pick. A path is normalised before it is matched. **What each Electron option becomes:** `openFile`,
 `openDirectory` (wins when both are given, as on Windows and Linux) and `multiSelections` choose the picker's shape, and `multiSelections` on a folder is
-ignored; the other `properties`, `filters`, `defaultPath`, `title`, `buttonLabel` and `message` are not applied, since the picker is worded to name the
-app that asks and does not filter, and each is named once in the console. A save dialog takes `defaultPath`'s last segment as `suggestedName`
-and turns `filters` with real extensions into `types`; its other options are named once and not applied. The window argument is accepted and
-ignored. A call with no click or key press a moment before rejects (`invalid-usage`) naming the click, never resolves as a cancel, because
-a cancel would tell the app the person declined; a dismissed save dialog is `{ canceled: true, filePath: '' }`. A picked file's stand-in path ends in the
-name its handle carries (the basename, never a folder), made safe as one path segment, and `picked-file` where a handle carries none; a saved-to
-file keeps the browser's name. `showOpenDialogSync` and
-`showSaveDialogSync` refuse as `desktop-shell`: a page cannot block on a person. Every other `dialog` member refuses as `unimplemented`.
+ignored; the other `properties`, `defaultPath`, `title`, `buttonLabel` and `message` are not applied, since the picker is worded to name the
+app that asks, and each is named once in the console. The picker does not filter: a file whose extension is outside `filters` (`*` allows
+any) is said to be so in a message box, whose button is the click that opens the picker again. A save dialog takes `defaultPath`'s last segment
+as `suggestedName` and turns `filters` with real extensions into `types`; its other options are named once and not applied. The window argument
+only orders message boxes. A call with no click or key press a moment before rejects (`invalid-usage`) naming the click, never resolves as a
+cancel, because a cancel would tell the app the person declined; a dismissed save dialog is `{ canceled: true, filePath: '' }`. A picked file's
+stand-in path ends in the name its handle carries (the basename, never a folder), made safe as one path segment, and `picked-file` where a handle
+carries none; a saved-to file keeps the browser's name. `showOpenDialogSync` refuses as `desktop-shell`: a page cannot stop for a pick.
+`showSaveDialogSync` asks for the name with `prompt` (with `title` and `message` as its question) and answers a pick held in memory
+(`downloadedFileHandle`): each finished write is handed to the browser as a download, once for each content, since no file of the person's can be
+chosen without a promise. `showCertificateTrustDialog` throws a `TypeError`, as Electron on Linux does. Any other member of `dialog` refuses
+as `unimplemented`.
+
+**Picks are held for synchronous calls (`picked-sync.ts`).** Before a dialog's promise resolves, the names and sizes of what was picked are
+listed (up to 20,000 entries of a folder) and the bytes of each file up to 64 MiB are read (up to 256 MiB of one folder). `readPickedSync`,
+`statPickedSync`, `readdirPickedSync` and `writePickedSync` answer from that at once, and what is past a limit throws `ENOSYS` naming the
+asynchronous call. A write changes memory at once and is carried out behind, in order, through the pick's handle; one that fails is written to the
+console and thrown by the next write of that file. The handle the table holds wraps the pick's own, so an asynchronous call waits for the writes
+in flight, and what it changes is seen by the synchronous ones. What another program changes after the pick is not seen by them. The `fs` of the
+Node shim does not call these four yet: its synchronous calls on a picked path still throw `ENOSYS`.
+
+**Message boxes (`message-box.ts`).** `showMessageBox` is a modal of the page layer: the text is set as text, Enter presses the focused button
+(`defaultId` first), Escape and an aborted `signal` answer `cancelId`, which is chosen as Electron chooses it (`tests/facts/message-box.cjs`),
+and `&` marks an access key with `normalizeAccessKeys`. A box waits for the one before it of the same parent window. `showMessageBoxSync` has to
+stop the page, which only the browser's own boxes do: `alert` for one button, `confirm` for two, with "OK: label. Cancel: label." after the
+text, and `prompt` listing the buttons by number for three or more, asked again after any other answer. A browser may let the person stop a page's
+boxes, after which each answers its refusal at once, so Cancel is always the button a cancel answers. `showErrorBox` draws a box and returns at
+once; while the page is still loading it is an `alert`.
 
 **A saved-to file is a `FileHandle` over a web writer that commits on close (`web-file-handle.ts`).** A `FileSystemFileHandle`'s writer shows
 nothing in the file until it closes, so the adapter keeps one writer open, serialises every call so two writes never open two writers, and commits (closes it)

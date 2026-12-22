@@ -218,6 +218,8 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
     view.addEventListener('error', note)
     try {
       await loadBundle(global, config.main)
+      // A classic script whose first lines need the helper for synchronous calls starts when it can (shim/fs/sync-hold.ts).
+      await (global as unknown as Record<symbol, unknown>)[Symbol.for('orivon.shim.sync-held')]
     } catch (error) {
       threw = true
       page.showError(error)

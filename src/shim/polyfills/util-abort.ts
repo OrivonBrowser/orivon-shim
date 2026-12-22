@@ -2,12 +2,13 @@
 // lib/internal/abort_controller.js, over the platform's `AbortSignal` and `AbortController`.
 //
 // `aborted(signal, resource)` settles when `signal` aborts, as long as `resource` is alive: nothing here holds `resource`
-// but a `WeakRef`, and a listener whose resource was collected is taken off the signal. Node's listener also survives a
-// `stopImmediatePropagation()` of an earlier listener of the same event, which a script cannot arrange.
+// but a `WeakRef`, and a listener whose resource was collected is taken off the signal. The listener runs
+// whatever an earlier listener of the same event stops (events-resist.ts), as Node's does.
 //
 // A transferable signal is one Node can clone through a `MessagePort`. The platform's structured clone cannot carry an
-// `AbortSignal`, so the mark is kept (`isTransferableAbortSignal`) and a `postMessage` of one still fails as the
-// platform's does.
+// `AbortSignal`, so the mark is kept (`../transferable-signal.ts`), and the shim's own `MessagePort`, `Worker` and
+// `postMessageToThread` carry a marked signal (`../worker/signal-transfer.ts`). The platform's `structuredClone` and the
+// page's own `postMessage` still refuse it.
 //
 // Copyright Joyent, Inc. and other Node contributors.
 //
@@ -31,23 +32,20 @@
 // USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 import { invalidArgType } from '../arg-errors.js'
+import { isAbortSignal, isTransferableAbortSignal, markTransferableAbortSignal } from '../transferable-signal.js'
+import { addResistingListener } from './events-resist.js'
 
-const abortedGetter = typeof AbortSignal === 'undefined' ? undefined : Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'aborted')?.get
 const isPrototypeOf = Object.prototype.isPrototypeOf
 
-/** The signals marked transferable: kept in a set that nothing can read, so a signal shows no trace of it. */
-const transferable = new WeakSet<object>()
-
-/** Whether `signal` is one `transferableAbortSignal` or `transferableAbortController` marked. */
-export function isTransferableAbortSignal (signal: unknown): boolean {
-  return typeof signal === 'object' && signal !== null && transferable.has(signal)
-}
+export { isTransferableAbortSignal }
 
 /** A listener still on its signal when its resource was collected: taken off then. */
-interface Pending { readonly signal: WeakRef<AbortSignal>, readonly listener: (event: Event) => void }
-const forgetPending = new FinalizationRegistry<Pending>(({ signal, listener }) => {
-  signal.deref()?.removeEventListener('abort', listener)
+interface Pending { readonly forget: WeakRef<() => void> }
+const forgetPending = new FinalizationRegistry<Pending>(({ forget }) => {
+  forget.deref()?.()
 })
+/** Keeps a signal's removers as long as the signal, which the registry's weak reference does not. */
+const removers = new WeakMap<AbortSignal, Set<() => void>>()
 
 /**
  * The listener of an `aborted` call, made where `resource` is not in scope: a closure keeps every variable its scope
@@ -61,8 +59,10 @@ function resolveWhileAlive (held: WeakRef<object>, resolve: (event: unknown) => 
 function whenAborted (signal: AbortSignal, resource: object): Promise<void> {
   return new Promise<void>((resolve) => {
     const listener = resolveWhileAlive(new WeakRef(resource), resolve as (event: unknown) => void)
-    signal.addEventListener('abort', listener, { once: true })
-    forgetPending.register(resource, { signal: new WeakRef(signal), listener })
+    const forget = addResistingListener(signal, 'abort', listener)
+    const kept = removers.get(signal) ?? new Set()
+    removers.set(signal, kept.add(forget))
+    forgetPending.register(resource, { forget: new WeakRef(forget) })
   })
 }
 
@@ -79,27 +79,16 @@ export async function aborted (signal: AbortSignal, resource: object): Promise<v
   return whenAborted(signal, resource)
 }
 
-/** Whether `signal` has the slot of an `AbortSignal`: a Proxy of one has not. */
-function isSignal (signal: unknown): signal is AbortSignal {
-  if (typeof signal !== 'object' || signal === null || abortedGetter === undefined) return false
-  try {
-    Reflect.apply(abortedGetter, signal, [])
-    return true
-  } catch {
-    return false
-  }
-}
-
 /** Node's `util.transferableAbortSignal(signal)`: `signal`, marked as one a `MessagePort` may carry. */
 export function transferableAbortSignal (signal: AbortSignal): AbortSignal {
-  if (!isSignal(signal)) throw invalidArgType('signal', 'an instance of AbortSignal', signal)
-  transferable.add(signal)
+  if (!isAbortSignal(signal)) throw invalidArgType('signal', 'an instance of AbortSignal', signal)
+  markTransferableAbortSignal(signal)
   return signal
 }
 
 /** Node's `util.transferableAbortController()`: an `AbortController` whose signal is marked transferable. */
 export function transferableAbortController (): AbortController {
   const controller = new AbortController()
-  transferable.add(controller.signal)
+  markTransferableAbortSignal(controller.signal)
   return controller
 }

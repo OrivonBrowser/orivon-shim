@@ -5,6 +5,7 @@
 
 import { Buffer } from 'buffer'
 import cryptoBrowserify from 'crypto-browserify'
+import { cipherAlias, OWN_CIPHERS, ownCipher } from './crypto-ciphers.js'
 import type { RsaKey } from './crypto-key-encoding.js'
 import { asymmetricKeyOf, createPublicKey, isBinary, isKeyObject, pemOf, secretKeyBytes, wrongType } from './crypto-key-object.js'
 import { publicKeyFault } from './crypto-rsa-signature.js'
@@ -53,16 +54,18 @@ export function secretKeyArgument (key: unknown): unknown {
   return isKeyObject(key) ? Buffer.from(secretKeyBytes(key)) : key
 }
 
-type Call<F> = F extends (...args: infer A) => infer R ? (...args: A) => R : never
+/** The ciphers crypto-ciphers.ts runs, else `crypto-browserify`'s, with a `KeyObject` as the bytes it reads. */
+function cipherMaker (decrypting: boolean): (algorithm: unknown, key: unknown, iv?: unknown, options?: unknown) => unknown {
+  return (algorithm, key, iv, options) => {
+    const own = typeof algorithm === 'string' ? OWN_CIPHERS.get(algorithm.toLowerCase()) : undefined
+    if (own !== undefined) return ownCipher(own, algorithm as string, key, iv, options, decrypting)
+    const make = decrypting ? cryptoBrowserify.createDecipheriv : cryptoBrowserify.createCipheriv
+    return Reflect.apply(make, undefined, [typeof algorithm === 'string' ? cipherAlias(algorithm) : algorithm, secretKeyArgument(key), iv, options])
+  }
+}
 
-export const createHmac: Call<typeof cryptoBrowserify.createHmac> = (algorithm, key, options) =>
-  cryptoBrowserify.createHmac(algorithm, secretKeyArgument(key) as typeof key, options)
-
-export const createCipheriv = ((algorithm: string, key: unknown, ...rest: unknown[]) =>
-  Reflect.apply(cryptoBrowserify.createCipheriv, undefined, [algorithm, secretKeyArgument(key), ...rest])) as typeof cryptoBrowserify.createCipheriv
-
-export const createDecipheriv = ((algorithm: string, key: unknown, ...rest: unknown[]) =>
-  Reflect.apply(cryptoBrowserify.createDecipheriv, undefined, [algorithm, secretKeyArgument(key), ...rest])) as typeof cryptoBrowserify.createDecipheriv
+export const createCipheriv = cipherMaker(false) as unknown as typeof cryptoBrowserify.createCipheriv
+export const createDecipheriv = cipherMaker(true) as unknown as typeof cryptoBrowserify.createDecipheriv
 
 /** What `publicDecrypt` leaves in OpenSSL's error queue under the reason, which `publicEncrypt` does not. */
 const DECRYPT_STACK = ['error:030000EA:digital envelope routines::provider signature failure', 'error:1C880004:Provider routines::RSA lib']

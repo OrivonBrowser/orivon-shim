@@ -3,6 +3,7 @@
 **What lives here.** [`esbuild-plugin.ts`](esbuild-plugin.ts), an esbuild plugin that points a
 bundle's Node builtins (`fs`, `net`, `http`, `child_process`, `events`, ...) at this shim;
 [`plugin-options.ts`](plugin-options.ts), what its options add for the bundles of a built Electron app;
+[`source-pass.ts`](source-pass.ts), the one `onLoad` over an app's sources that every change to them is a step of;
 [`alias-table.generated.json`](alias-table.generated.json), the table it reads;
 [`shared-names.generated.json`](shared-names.generated.json), the names it gives an `import` of a shared module; and
 [`shared-runtime.ts`](shared-runtime.ts), the entry of the script those bundles share their modules through. The
@@ -64,6 +65,23 @@ import { shimAssets } from '@orivon/shim'
 
 for (const { name, path } of shimAssets()) copyFileSync(path, join(outDir, name))
 ```
+The site's manifest lists each in `assets`. `orivon-shim-sync-agent.js` is the helper for synchronous file calls past the
+page's cap ([`../fs/README.md`](../fs/README.md), "Large files on the page"). The helper needs a turn of the event loop to
+start, which a program's first lines do not give, so the plugin holds an entry of a page until it answers: it follows the entry's
+imports and reads which names the program's own files and packages use (`sync-agent.ts`, `SYNC_NAMES`). A synchronous child or database holds every load; a call
+on large files holds only where the site is known to hold one. An ES module entry waits with a top-level `await`, a
+classic script runs from a callback, and either still hears `DOMContentLoaded` and `load`. A program that names none is
+built as without this. A program that both calls `Atomics.wait` and imports `worker_threads`, in the same files or
+across them, is held the same way until a spare thread is up, since a page that waits cannot start one
+([`../worker/README.md`](../worker/README.md)); `inject` puts the page's own `Atomics.wait` where a bundle names it.
+The plugin writes the helper's file beside the bundle and warns where the app's manifest does not
+list it. A file that names
+`loadEnvFile` is given `fs` and `util` (`named-features.ts`).
+
+A file that names a member Node has on a global and a page lacks is given it ([`../node-globals/`](../node-globals/)):
+`named-features.ts` imports the file that adds it, and `global-bindings.ts`, in a file that names `brotli`, binds
+`CompressionStream` and `DecompressionStream` to classes that take it.
+
 
 A bundle split into chunks needs the file beside the chunk that holds the engine; a single-file
 bundle needs it beside that file. `loadSqliteEngine({ wasmBinary })` in a ready module of the app's
@@ -108,16 +126,36 @@ it is the `Database` function itself, as the package's `module.exports = Databas
 - An unmapped builtin's error reads exactly `'<name>' is a Node builtin the Orivon shim has no
   module for (imported from <file>); see src/shim/module-map.ts`; a port parses it, so the wording
   is stable.
-- It registers one `onLoad`, for this package's own `.ts` files and no other. It compiles each (see "A file of the
+- It registers an `onLoad` for this package's own `.ts` files. It compiles each (see "A file of the
   package is compiled one way" below) and adds the MIT notice to it (see "The MIT notice travels with every bundle"
-  below). The port's own files, in a folder named `src` or not, are never touched:
-  a port adds its own `onLoad` for them. For one of the package's own files a port's `onLoad` wins only when its plugin
-  is listed before `orivonShimPlugin()`: esbuild runs the `onLoad` callbacks in plugin order and the first to return
-  contents takes the file, and with it the notice.
+  below).
+- It registers one `onLoad` over the app's files and its installed packages (`source-pass.ts`), which answers only for
+  a file it changes: one with a non-literal `import()`, a `register('<literal>')` of `module`, or a word of "What a
+  file's words add to its bundle" below. Every other file is left to the build.
+
+esbuild runs the `onLoad` callbacks in plugin order and the first to return contents takes the file. A port that has
+its own `onLoad` lists its plugin **before** `orivonShimPlugin()`: listed after, it never sees a file the shim's plugin
+changes. Its callback then has the file, and what the shim would have changed in it is not changed. For one of the
+package's own files the notice goes with the file.
+
+## A Node program gets the Node build of a package
+
+A package with a Node build and a browser build (`axios`, `node-fetch` 2, `agentkeepalive`, `ws`, `debug`, `uuid`)
+ignores the program's `agent`, or cannot serve, in its browser build, so under `platform: 'browser'` a proxy the
+program configured would be passed by without a word. A build made with `platform: 'node'` takes the Node builds, and
+is how a Node program is built. A `platform: 'browser'` build (esbuild's default) is moved to `'node'`, its format
+kept, when it is a Node program's ([`program-platform.ts`](program-platform.ts)): `program: 'node'` or `role: 'main'`
+or `'process'` says so, and with neither option the files the entry points reach by a path, outside `node_modules`,
+say so, by importing `child_process`, `cluster`, `dgram` or an agent package, by naming an agent or a server beside an
+import of `http`, `https`, `net`, `tls` or `ws`, or by a `node` hashbang. Any other build is a page's and keeps its
+browser builds, as `program: 'page'` and `role: 'page'` or `'preload'` do. A program that shows none of those signs,
+such as one that gives `axios` its own `proxy` option and no agent, is built with `platform: 'node'` or
+`program: 'node'`. In every build `unicorn-magic` gives its Node export, whose browser export lacks the `toPath` that
+`execa` imports.
 
 ## Options
 
-`orivonShimPlugin()` with no argument does what the list above says and nothing more: it registers no other hook and
+`orivonShimPlugin()` with no argument does what the list above says and nothing more, and
 writes the bytes it wrote before it took options (`tests/plugin-options.test.ts`). Each option adds one thing for a
 build that turns an Electron app into a page, where the app's main process, its preload and its page's own scripts are
 bundles of one page, started by a boot script ([`src/shim-electron/`](../../shim-electron/README.md)):
@@ -209,10 +247,8 @@ given, evaluated when the module starts: the bundle holds no app path.
 
 Which names a module reads is esbuild's own answer (a `transform` of the file with a `define` for each name, which
 replaces a name only where nothing binds it): a module that declares `__dirname` itself keeps its own, and a
-parameter of that name is left alone. This is the plugin's one `onLoad` for files outside the package, registered only
-with this option. It takes a file only when the file reads one of the two names, hands it on with the loader the
-build gives its extension, and leaves every other file to the build, so a port's own `onLoad` listed after the plugin
-still gets those.
+parameter of that name is left alone. It is a step of the one pass over the app's sources
+([`source-pass.ts`](source-pass.ts)), which takes a file for this only when the file reads one of the two names.
 
 **`standIns`: a package's missing module throws when required, and is listed.** An unmapped builtin, or a `.node`
 file, that a file below a `node_modules` folder imports resolves to a module that throws by name:
@@ -226,6 +262,39 @@ found). The array is emptied when a build starts and sorted by file and line whe
 stand-ins of the build that ran last. In the port's own files nothing changes: an unmapped builtin is the error
 above, in the same words, and a `.node` file is esbuild's own error. An addon a package finds by a computed path
 (`bindings`, `node-gyp-build`) is never seen by a build, and is not listed.
+
+### The program knows its own name
+
+With every option, and with none, a bundle gives a program the names Node gives it
+([`program-identity.ts`](program-identity.ts); a `role: 'preload'` bundle is left out). A module's file is its place
+below `appRoot` (the build's working folder where left out) under `/orivon/app`, or the values of `dirname` where that
+is set:
+
+- The entry point sets `process.argv[1]` to its file before the first module runs, and `argv[0]` to `execPath`
+  (`/usr/local/bin/node` where that is empty). The first bundle of a realm names the program. It also remembers where
+  its script is served, so `fork(process.argv[1])`, `new Worker(__filename)` and `cluster.fork()` load that script.
+- `import.meta.filename`, `dirname` and `main`, and `require.main`, answer for the module, `require.main === module`
+  being true in the entry point only.
+- `import.meta.url` reads as the module's `file:` URL where `fileURLToPath` or `createRequire` is given it, where it
+  stands beside `pathToFileURL` or `process.argv` in a comparison, and in `fileURLToPath(new URL('.', import.meta.url))`.
+  Everywhere else it is left, so `new URL('./asset', import.meta.url)` names the served asset. At run time,
+  `fileURLToPath` and `createRequire` read an address of the page's own origin as the file at its path below
+  `/orivon/app`.
+- A classic script (`iife`, `cjs`) has no `import.meta`, so there every other read of it answers an object of the
+  shim's: `url` the address the script is served at (a page's script element, else the path a forked child was started
+  with, else the Worker's own address), `filename`, `dirname`, `main` and `resolve`. A member the build's `define` sets
+  is left to the build.
+- `createRequire(import.meta.url)` called with one string, directly or through the constant that holds it, is a
+  bundled `require`. A request the build cannot resolve stays a call at run time, and so does one made where a
+  parameter of the same name takes over.
+- In a CommonJS file with no `module` of its own, `module.parent` is `null` in the entry point and the program's
+  `module` record elsewhere, and `require.main.require` of one string is a bundled `require` from the program's folder.
+- A file that reads `console.Console` loads the `console` module, which puts the class on the global console.
+
+The step reads the text with comments and strings blanked ([`source-mask.ts`](source-mask.ts)), and moves no line. It
+takes a file only when it changes it, so a port's own `onLoad` listed after the plugin does not get a file the step
+changed. A build with one entry point names it through esbuild's `inject` and leaves the entry file alone; with
+several, each entry file is one the step changes.
 
 ### The shared runtime
 
@@ -289,6 +358,13 @@ reach:
 `tests/license-notice.test.ts` builds both layouts and holds the notice's copyright line equal to `LICENSE`'s;
 `scripts/pack-smoke.mjs` asserts it in the bundle of the packed package.
 
+**The notices of the third-party code do not travel with a bundle: [`NOTICE`](../../../NOTICE) holds them.** The modules
+ported from Node.js carry Node's notice as a `//` comment, which `legalComments` does not keep (it keeps `/*!`, `//!`
+and `@license` comments, and of a `//!` run only its first line), so a bundle holds Node's notice nowhere; the Brotli and
+Zstandard engines carry theirs as `/*!` comments, which it keeps. A bundle of this package's code carries the MIT notice
+above; an app that ships one ships `NOTICE` beside it, as a collector of notices reads it from the package's root.
+`scripts/tests/notice.test.ts` holds `NOTICE` to the third-party notices in the sources.
+
 **A site built with another bundler ships the compiled modules, and the notice travels with them.** `dist/` is built
 with this plugin, so each of its files that holds the package's code ends with the same legal comment
 (`scripts/tests/build-dist.test.ts` holds that). Whether a site's own bundle keeps it is that bundler's rule: esbuild
@@ -336,3 +412,42 @@ files here that are not build tooling: they run in the page. The first composes 
 [`runtime.ts`](../../shim-electron/runtime.ts) over the real parts ([`factories.ts`](../../shim-electron/factories.ts)),
 and reaches every builtin by a `require()` that the plugin resolves; no test imports it, it is only ever bundled. The
 second gives a hidden window's frame Node's globals with [`../globals.ts`](../globals.ts) and the `buffer` package.
+
+## Words that bring a module in
+
+A file of an app or of an installed package that names one of these words loads the module that serves it, before the
+rest of the file (`named-features.ts`), so a bundle holds the module exactly when its code asks. The file gets an `import`
+where esbuild reads it as an ES module and a `require` otherwise, on the line its code starts on. Under
+`modules: 'shared'` the runtime script holds them already, but for the recorder of listeners, which has to run as the
+app's code does.
+
+| Word | What the bundle holds |
+|---|---|
+| `getBuiltinModule` | every built-in, each evaluated when asked for (`polyfills/cjs-builtins-all.ts`); `node:sqlite` where the file names it too |
+| `dlopen` | the addon loader, which sets `process.dlopen` |
+| `loadEnvFile` | `fs` and `util` |
+| `process.binding` | the bindings that are data or plain calls (`polyfills/process-bindings.ts`) |
+| `getEventListeners` | a recorder of the listeners added to a platform `EventTarget` |
+
+A word built while the program runs is not seen. The module is loaded before the file's first statement that names the
+word, so after what the file requires and runs ahead of it, which may be what installs `process`; the recorder of
+listeners is loaded before all of the file. A file with a `require` of its own has its body put inside a function (an ES
+module gets an `import` at its end), so that the added call still reaches the build's `require`.
+
+## `import()` of a name made at run time
+
+[`runtime-imports.ts`](runtime-imports.ts), a step of the source pass that every build runs. An `import()` whose
+argument is not a string literal, in the app's own files and in the packages it installed, calls the loader of
+[`polyfills/module-import.ts`](../polyfills/module-import.ts): a `file:` URL, a `data:` URL, a builtin, and a path or
+package the app holds as files load as in Node. A relative specifier and an `https:` URL stay the engine's own
+`import()`, and so do a path or a package that names none of the app's files and a URL of a scheme the loader does not
+serve (`ipfs:`, `web3:`). A `register('<literal>')` of `module` gets
+the hook module it names bundled. A literal `import()`, a choice between two literals and a `./` or `../` pattern are
+esbuild's, as without the plugin. A bundle that holds such a call holds the `module` module. A file is read by parsing
+it, TypeScript and JSX as the JavaScript esbuild makes of them with the file's `tsconfig.json`; a change that would
+leave a file that no longer parses is not made.
+
+An `import()` in a string written as a literal and given to `Function` or `eval`, which a CommonJS package does to keep
+a compiler from turning it into `require`, is handed an `import()` of the file that holds the string, so a relative
+specifier resolves from that file. A specifier written in the string, or passed as a literal where the file calls what
+the string makes, is bundled; any other goes to the loader. A string built while the program runs is left as written.

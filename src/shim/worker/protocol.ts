@@ -3,6 +3,8 @@
 // MessagePort that carries the Worker's orivon.* calls to the page
 // (orivon-server.ts, orivon-client.ts).
 
+import type { PageMail } from './page-wait.js'
+import type { PortMail } from './node-port.js'
 import type { ThreadIdBlock } from './thread-hub.js'
 
 /** What a Worker is handed to run: a compiled preview1 module, or where a component's jco output is. */
@@ -18,6 +20,8 @@ export interface SpawnStart {
   readonly args: readonly string[]
   readonly env: Readonly<Record<string, string>>
   readonly preopens: Readonly<Record<string, string>>
+  /** The shared-memory pipe descriptor 0 reads (stdin-pipe.ts), in a cross-origin isolated app; without one, input comes as messages. */
+  readonly stdinPipe?: SharedArrayBuffer
   readonly orivon: MessagePort
 }
 
@@ -30,6 +34,11 @@ export interface ForkStart {
   readonly env: Readonly<Record<string, string>>
   readonly cwd: string
   readonly serialization: 'json' | 'advanced'
+  /** The child's own pid and its parent's, as `child.pid` names it there. Without them the Worker keeps its own. */
+  readonly pid?: number
+  readonly ppid?: number
+  /** The shared-memory pipe descriptor 0 reads (stdin-pipe.ts), in a cross-origin isolated app; without one, input comes as messages. */
+  readonly stdinPipe?: SharedArrayBuffer
   readonly orivon: MessagePort
 }
 
@@ -50,7 +59,14 @@ export interface ThreadStart {
   readonly env: Readonly<Record<string, string>>
   readonly cwd: string
   readonly threadId: number
+  /** A thread is its parent's process: the same pid and ppid. */
+  readonly pid?: number
+  readonly ppid?: number
+  /** The shared-memory pipe descriptor 0 reads (stdin-pipe.ts), in a cross-origin isolated app; without one, input comes as messages. */
+  readonly stdinPipe?: SharedArrayBuffer
   readonly orivon: MessagePort
+  /** Memory beside `orivon` for a thread of a page that may wait on it (page-wait.ts). */
+  readonly orivonMail?: PageMail
   /** Whether the matching `Worker` option was set: false routes that stream to the parent's own instead of piping it. */
   readonly stdin: boolean
   readonly stdout: boolean
@@ -59,6 +75,8 @@ export interface ThreadStart {
   readonly evalSource?: string
   /** The thread's end of its control channel to the process's thread hub (`./thread-hub.ts`). */
   readonly control?: MessagePort
+  /** The root makes the threads this thread starts, so one it blocks on after starting does run (hosted-workers.ts). */
+  readonly hostsThreads?: boolean
   /** The ids this thread may give the threads it starts, where the site is not cross-origin isolated. */
   readonly idBlock?: ThreadIdBlock
   /** The counter every thread of the process takes ids from, where the site is cross-origin isolated. */
@@ -73,6 +91,8 @@ export interface ThreadStart {
   readonly environmentData: ReadonlyMap<unknown, unknown>
   /** The thread's end of a `MessageChannel` whose other end is the `Worker` instance. */
   readonly parentPort: MessagePort
+  /** The shared memory beside `parentPort` (port-mailbox.ts), where the site can make it: what a blocked thread reads. */
+  readonly parentMail?: PortMail
 }
 
 export type StreamName = 'stdout' | 'stderr'

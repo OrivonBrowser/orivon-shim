@@ -25,13 +25,12 @@
 // USE OR OTHER DEALINGS IN THE SOFTWARE.
 //
 // What differs from Node, and why:
-//  - Code runs in the page's realm through `vm`. Where `vm.createContext` refuses (it does until the page can make a
-//    realm), `useGlobal` is true whatever was asked, so the context is the page's global object and `_`, `_error`, `module`,
-//    `require` and the builtin modules are properties of it, as Node leaves them with `useGlobal`. A declaration made with
-//    `let`, `const` or `class` lasts only as long as `vm.runInThisContext` makes it last.
+//  - Code runs in the page's realm through `vm`: a context is a scope in front of that realm (vm-context.ts).
+//  - What a line throws later is heard from the page's events, and is the REPL's when its stack names the line
+//    (page-errors.ts); a thrown or rejected value with no stack is left to the page, but for a throw whose event names it.
 //  - The inspector is absent: the preview of an input and the global lexical names of a completion are left out, as Node
 //    leaves them out without one. `breakEvalOnSigint` is accepted and does nothing, since a page cannot interrupt a script.
-//  - The stack of an error shows the frames of the evaluated code, which a page names by eval and not by `REPL<n>`.
+//  - A frame of the evaluated code is named `REPL<n>` as Node's is, behind the function name the engine gives it.
 //  - A syntax error is found by the engine's own parser (a function body is parsed) before `vm.Script` is asked, so a
 //    `vm` that parses only when it runs still answers `Recoverable` for an unfinished input.
 //  - `import` of a file, and `import()` of a specifier, are the page's own: the module graph of the page, not of a CLI.
@@ -51,6 +50,7 @@ import { getColorDepth } from '../polyfills/util-style.js'
 import { invalidArgType, nodeError } from '../polyfills/events-validate.js'
 import { processTopLevelAwait } from './await.js'
 import { _turnOffEditorMode, defineDefaultCommands } from './commands.js'
+import { evaluates } from './page-errors.js'
 import {
   REPL_MODE_SLOPPY, REPL_MODE_STRICT, Recoverable, complete, completeOnEditorMode, completionHost, getREPLResourceName, globalBuiltins,
   isObjectLiteral, isRecoverableError, isValidSyntax, kBufferedCommandSymbol, kContextId, kLoadingSymbol, kStandaloneREPL, libs, setupPreview, setupReverseSearch
@@ -60,20 +60,6 @@ type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
 
 /** The object `require('repl')` is: `repl.ts` fills it in, and `REPLServer` reads `writer` and `repl` from it as Node reads its own `module.exports`. */
 export const replExports: Record<string, Any> = {}
-
-/** Whether the page can make a context of its own: what `vm.createContext` does where it refuses is what `useGlobal` is for. */
-let contextsAvailable: boolean | undefined
-function canMakeContexts (): boolean {
-  if (contextsAvailable === undefined) {
-    try {
-      vm.createContext()
-      contextsAvailable = true
-    } catch {
-      contextsAvailable = false
-    }
-  }
-  return contextsAvailable
-}
 
 const parentModule = { paths: [] as string[] }
 let moduleFilename: string
@@ -152,13 +138,20 @@ function replInputError (message: string): TypeError & { code: string } {
   return nodeError(TypeError, 'ERR_INVALID_REPL_INPUT', message)
 }
 
-/** Keeps the frames of the code that was evaluated and drops the ones of the REPL's own, which Node cuts at the first frame with no function name. */
+/**
+ * The frame of a line's own top level, as a page's engine writes it: `eval` of the context, or a line and column with no
+ * function name. Node cuts a stack there, so what is below it (the shim's evaluator and the REPL's own calls) is left out.
+ */
+const TOP_FRAME = /^\s+at (?:(?:Proxy\.)?eval \(|REPL\d+:|.*\beval at )/
+
+/** Keeps the frames of the code that was evaluated, down to its top level. */
 function trimStack (e: Any): void {
   try {
     if (typeof e.stack !== 'string') return
     const lines = e.stack.split('\n')
-    const kept = lines.filter((line: string) => !/^\s+at\s/.test(line) || /\beval at\b|<anonymous>:\d+:\d+\)?$/.test(line))
-    e.stack = kept.join('\n')
+    const top = lines.findIndex((line: string) => TOP_FRAME.test(line))
+    if (top === -1) return
+    e.stack = lines.filter((line: string, index: number) => index < top || !/^\s+at\s/.test(line)).join('\n')
   } catch {
     // A frozen error keeps the stack it has.
   }
@@ -227,8 +220,7 @@ function REPLServer (this: Any, prompt: Any, stream?: Any, eval_?: Any, useGloba
   this.allowBlockingCompletions = !!options.allowBlockingCompletions
   this.useColors = !!options.useColors
   this._domain = options.domain || domain.create()
-  // A page that cannot make a context runs every line in its own.
-  this.useGlobal = !!useGlobal || !canMakeContexts()
+  this.useGlobal = !!useGlobal
   this.ignoreUndefined = !!ignoreUndefined
   this.replMode = replMode || replExports.REPL_MODE_SLOPPY
   this.underscoreAssigned = false
@@ -677,7 +669,9 @@ function REPLServer (this: Any, prompt: Any, stream?: Any, eval_?: Any, useGloba
 
     const evalCmd = self[kBufferedCommandSymbol] + cmd + '\n'
 
-    self.eval(evalCmd, self.context, getREPLResourceName(), finish)
+    const name = getREPLResourceName()
+    evaluates(self, name)
+    self.eval(evalCmd, self.context, name, finish)
 
     function finish (this: unknown, e: Any, ret?: unknown): void {
       Reflect.apply(_memory, self, [cmd])
@@ -1089,12 +1083,10 @@ export function ensureLibs (): void {
   libs.scheme = libs.builtin.map((lib) => `node:${lib}`)
   for (const lib of ['sea', 'sqlite', 'test', 'test/reporters']) libs.scheme.push(`node:${lib}`)
   setCompletionHost()
-  if (canMakeContexts()) {
-    try {
-      for (const name of (vm as Any).runInNewContext('Object.getOwnPropertyNames(globalThis)') as string[]) globalBuiltins.add(name)
-    } catch {
-      // A context that cannot run code has no builtins to list.
-    }
+  try {
+    for (const name of (vm as Any).runInNewContext('Object.getOwnPropertyNames(globalThis)') as string[]) globalBuiltins.add(name)
+  } catch {
+    // A context that cannot run code has no builtins to list.
   }
 }
 
