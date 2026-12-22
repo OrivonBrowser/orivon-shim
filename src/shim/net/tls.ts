@@ -481,6 +481,15 @@ function environmentDefaults (options: TlsConnectOptions): TlsConnectOptions {
   return { ...options, rejectUnauthorized: false } as TlsConnectOptions
 }
 
+let warnedIpName = false
+
+/** Node's DEP0123, once: a `servername` that is an address is never sent. */
+function warnIpServername (servername: unknown): void {
+  if (warnedIpName || typeof servername !== 'string' || isIP(servername) === 0) return
+  warnedIpName = true
+  process.emitWarning?.('Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.', 'DeprecationWarning', 'DEP0123')
+}
+
 /** A local socket or pipe name is dialled as `net` dials it, and the shim's own TLS runs over that connection. */
 function overLocalSocket (options: TlsConnectOptions): TlsConnectOptions {
   const { path, socket, [kDial]: dial } = options as TlsConnectOptions & { path?: unknown, socket?: unknown }
@@ -490,6 +499,7 @@ function overLocalSocket (options: TlsConnectOptions): TlsConnectOptions {
 
 /** tls.connect with already-normalised options; https.request dials through this too. The callback listens for 'secureConnect', as in Node. */
 export function connectTls (given: TlsConnectOptions, callback?: () => void): TLSSocket {
+  warnIpServername(given.servername)
   const options = overLocalSocket(environmentDefaults(given))
   const socket = new TLSSocket(undefined, { ...options, [kStart]: true } as TlsConnectOptions)
   if (callback !== undefined) socket.once('secureConnect', callback)

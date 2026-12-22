@@ -217,7 +217,8 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
 
   /** Node's answer to a listener's rejected promise under `events.captureRejections`: a 'connection' one ends its socket. */
   [kRejection] (error: Error, event: string, ...args: readonly unknown[]): void {
-    if (event === 'connection') (args[0] as Socket).destroy(error)
+    // 'secureConnection' is a tls.Server's, which Node answers the same way.
+    if (event === 'connection' || event === 'secureConnection') (args[0] as Socket).destroy(error)
     else this.emit('error', error)
   }
 

@@ -248,3 +248,32 @@ describe('a server on the engine beside Node\'s', () => {
     expect(ours).toEqual(node)
   })
 })
+
+describe('what a server does with what its app answers wrongly', () => {
+  it('reports an SNICallback\'s non-context in Node\'s words', async () => {
+    const [node, ours] = await both(async (tls) => {
+      const server = tls.createServer({ ...PAIR, SNICallback: (_name, done) => { done(null, {} as nodeTls.SecureContext) } })
+      const reported = new Promise<string>((resolve) => { server.on('tlsClientError', (error: Error) => { resolve(`${error.name}: ${error.message}`) }) })
+      await client(await listen(server))
+      return await reported
+    })
+    expect(ours).toBe(node)
+  })
+
+  it('destroys the connection with what an async secureConnection listener rejects with', async () => {
+    const [node, ours] = await both(async (tls) => {
+      const thrown = new Error('kaboom')
+      const server = tls.createServer(PAIR)
+      const seen = new Promise<boolean>((resolve) => {
+        server.on('secureConnection', (socket) => {
+          socket.on('error', (error) => { resolve(error === thrown) })
+          const handler = (server as unknown as Record<symbol, (...args: unknown[]) => void>)[Symbol.for('nodejs.rejection')]!
+          handler.call(server, thrown, 'secureConnection', socket)
+        })
+      })
+      await client(await listen(server))
+      return await seen
+    })
+    expect([node, ours]).toEqual([true, true])
+  })
+})

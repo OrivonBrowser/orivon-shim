@@ -176,7 +176,7 @@ function clientHelloHook (conn: TlsConnection, request: EngineDialRequest, serve
         const context = await new Promise<unknown>((resolve, reject) => {
           sni.call(request.socket, hello.servername!, (error, found) => {
             if (error !== null && error !== undefined) reject(error as Error)
-            else if (found !== undefined && found !== null && (typeof found !== 'object' || !('context' in found))) reject(codedError(TypeError, 'ERR_TLS_INVALID_CONTEXT', 'context must be a SecureContext'))
+            else if (found !== undefined && found !== null && (typeof found !== 'object' || !('context' in found))) reject(new TypeError('Invalid SNI context'))
             else resolve(found)
           })
         })
