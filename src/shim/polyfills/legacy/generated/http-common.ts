@@ -7,7 +7,7 @@
 // ORIVON_WRITE_SHIM_REFUSALS=1 npx vitest run src/shim/tests/generated-refusals.test.ts
 
 import { refusingExport } from '../../../generated-refusal.js'
-import { otherHttpCommonMember } from '../http-common.js'
+import { otherHttpCommonMember } from '../refusals.js'
 
 const classify = otherHttpCommonMember
 

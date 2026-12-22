@@ -64,6 +64,10 @@ import { shimAssets } from '@orivon/shim'
 
 for (const { name, path } of shimAssets()) copyFileSync(path, join(outDir, name))
 ```
+The site's manifest lists each in `assets`. `orivon-shim-sync-agent.js` is the helper for synchronous file calls past the
+page's cap ([`../fs/README.md`](../fs/README.md), "Large files on the page"). A file of the program that names
+`loadEnvFile` is given `fs` and `util` (`load-env.ts`).
+
 
 A bundle split into chunks needs the file beside the chunk that holds the engine; a single-file
 bundle needs it beside that file. `loadSqliteEngine({ wasmBinary })` in a ready module of the app's

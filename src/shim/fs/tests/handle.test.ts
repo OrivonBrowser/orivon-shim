@@ -335,7 +335,7 @@ describe('the *Sync fd family (openSync/readSync/writeSync/fstatSync/closeSync)'
     } as unknown as Orivon)
   }
 
-  it('openSync/readSync/writeSync/fstatSync/closeSync round-trip over the synchronous twin, on their own table', async () => {
+  it('openSync/readSync/writeSync/fstatSync/closeSync round-trip over the synchronous twin, on the one table', async () => {
     installBothFamilies(new Uint8Array([1, 2, 3]))
     const fs = await import('../handle.js')
     const fd = fs.openSync('x', 'r+')
@@ -361,7 +361,7 @@ describe('the *Sync fd family (openSync/readSync/writeSync/fstatSync/closeSync)'
     expect(new TextDecoder().decode(readBack)).toBe('hello')
   })
 
-  // closeSync is the one call that takes a descriptor of either table (close-sync.test.ts holds the rest of what it does).
+  // A descriptor of either family is one of the same table (descriptor-pairs.test.ts holds the pairs beside Node).
   it('an fd opened by fs.open is closed by fs.closeSync, and is then EBADF for every call', async () => {
     installBothFamilies(new Uint8Array(0))
     const fs = await import('../handle.js')
@@ -376,34 +376,15 @@ describe('the *Sync fd family (openSync/readSync/writeSync/fstatSync/closeSync)'
     expect(() => fs.closeSync(fd)).toThrow(expect.objectContaining({ code: 'EBADF', syscall: 'close' }))
   })
 
-  it('an fd opened by fs.openSync fails EBADF over the callback fs.close, naming fs.openSync as the family that actually holds it', async () => {
-    installBothFamilies(new Uint8Array(0))
-    const fs = await import('../handle.js')
-    const fd = fs.openSync('x', 'r+')
-    const error = await new Promise<Error & { code?: string }>((resolve) => {
-      fs.close(fd, (err) => resolve(err as Error & { code?: string }))
-    })
-    expect(error.code).toBe('EBADF')
-    expect(error.message).toMatch(/fs\.openSync/)
-  })
-
-  it('an fd opened by fs.openSync fails EBADF over fs.read/fs.write/fs.fstat too, naming fs.openSync', async () => {
-    installBothFamilies(new Uint8Array(1))
+  it('an fd opened by fs.openSync is read, stated and closed by the callback family', async () => {
+    installBothFamilies(new Uint8Array([7]))
     const fs = await import('../handle.js')
     const fd = fs.openSync('x', 'r+')
     const buffer = new Uint8Array(1)
-    const readError = await new Promise<Error & { code?: string }>((resolve) => {
-      fs.read(fd, buffer, 0, 1, 0, (err) => resolve(err as Error & { code?: string }))
-    })
-    const writeError = await new Promise<Error & { code?: string }>((resolve) => {
-      fs.write(fd, buffer, (err) => resolve(err as Error & { code?: string }))
-    })
-    const statError = await new Promise<Error & { code?: string }>((resolve) => {
-      fs.fstat(fd, (err) => resolve(err as Error & { code?: string }))
-    })
-    for (const error of [readError, writeError, statError]) {
-      expect(error.code).toBe('EBADF')
-      expect(error.message).toMatch(/fs\.openSync/)
-    }
+    const read = await new Promise<number>((resolve, reject) => { fs.read(fd, buffer, 0, 1, 0, (err, count) => (err !== null ? reject(err) : resolve(count))) })
+    expect([read, buffer[0]]).toEqual([1, 7])
+    await new Promise<void>((resolve, reject) => { fs.fstat(fd, (err) => (err !== null ? reject(err) : resolve())) })
+    await new Promise<void>((resolve, reject) => { fs.close(fd, (err) => (err !== null ? reject(err) : resolve())) })
+    expect(() => fs.readSync(fd, buffer, 0, 1, 0)).toThrow(expect.objectContaining({ code: 'EBADF' }))
   })
 })

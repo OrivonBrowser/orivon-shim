@@ -15,7 +15,10 @@
 import { SYNCHRONOUS } from '../worker/sync-channel.js'
 import { getOrivon } from '../orivon-global.js'
 import { OrivonFsUnsupportedError } from './unsupported.js'
+import { PAGE_CAP, readLarge, removeLarge, spin, startSyncAgent, writeLarge } from './sync-agent.js'
 import { toFsError, type FsCall } from './errors.js'
+import { attachPageFile, openPageFile, type PageFileWire } from './page-files.js'
+import { pageHooks } from './page-hooks.js'
 
 /** What orivon.fs.open's synchronous twin returns: a handle whose own methods block too (orivon-client.ts's `decodeSync`). */
 export interface SyncFileHandleWire {
@@ -40,9 +43,116 @@ export interface SyncOrivonFs {
   open?(path: string, flags: string): SyncFileHandleWire
 }
 
+// Started as this module loads, in a page with a child host: the helper can answer only after a turn of the event loop.
+startSyncAgent()
+
+/** A refusal of the origin's call budget, which a wait ends; every other `limit` (a size, the quota) stays one. */
+function isBusy (error: unknown): boolean {
+  return isLimit(error) && /too frequently/.test(String((error as { message?: unknown }).message))
+}
+
+/** A file over the cap on one synchronous read, fetched whole by the page's helper; `refusal` is thrown where there is none. */
+function largeFile (twin: SyncOrivonFs, path: string, refusal: unknown): Uint8Array {
+  const { size } = retriedSync(() => twin.stat(path))
+  const bytes = size > PAGE_CAP ? readLarge(twin, path, size) : undefined
+  if (bytes === undefined) throw refusal
+  return bytes
+}
+
+/** The page's twin with what its cap refuses handed to the helper (sync-agent.ts). */
+function withLargeFiles (twin: SyncOrivonFs): SyncOrivonFs {
+  return {
+    stat: (path) => { pageHooks.settle(path); return twin.stat(path) },
+    readdir: (path) => twin.readdir(path),
+    mkdir: (path, opts) => { twin.mkdir(path, opts) },
+    rename: (from, to) => {
+      pageHooks.settle(from)
+      pageHooks.removing(to)
+      twin.rename(from, to)
+      pageHooks.moved(from, to)
+    },
+    readFile: (path) => {
+      pageHooks.settle(path)
+      try {
+        return twin.readFile(path)
+      } catch (error) {
+        if (!isLimit(error) || isBusy(error)) throw error
+        return largeFile(twin, path, error)
+      }
+    },
+    writeFile: (path, data) => {
+      pageHooks.settle(path)
+      if (data.length <= PAGE_CAP) twin.writeFile(path, data)
+      else writeLarge(twin, path, data)
+      pageHooks.written(path)
+    },
+    rm: (path, opts) => {
+      pageHooks.removing(path)
+      try {
+        twin.rm(path, opts)
+      } catch (error) {
+        if (!isLimit(error) || isBusy(error) || opts?.recursive !== true || !removeLarge(twin, path)) throw error
+      }
+      pageHooks.removed(path)
+    }
+  }
+}
+
+/** The page's own calls, each waiting out the call budget: what the open files of page-files.ts work over. */
+function waiting (twin: SyncOrivonFs): SyncOrivonFs {
+  return {
+    stat: (path) => retriedSync(() => twin.stat(path)),
+    readdir: (path) => retriedSync(() => twin.readdir(path)),
+    mkdir: (path, opts) => { retriedSync(() => { twin.mkdir(path, opts) }) },
+    rename: (from, to) => { retriedSync(() => { twin.rename(from, to) }) },
+    readFile: (path) => retriedSync(() => twin.readFile(path)),
+    writeFile: (path, data) => { retriedSync(() => { twin.writeFile(path, data) }) },
+    rm: (path, opts) => { retriedSync(() => { twin.rm(path, opts) }) }
+  }
+}
+
+/** The page's twin as the channel gives it, or `undefined` in a Worker and where there is none. */
+function pageChannel (): SyncOrivonFs | undefined {
+  const twin = (getOrivon() as unknown as Record<symbol, { fs: SyncOrivonFs } | undefined>)[SYNCHRONOUS]?.fs
+  return twin === undefined || twin.open !== undefined ? undefined : waiting(twin)
+}
+
+/** The blocking side of a file the callback family opened on a page (page-files.ts), or `undefined` off a page. */
+export function pageOpener (): ((path: string, flags: string) => PageFileWire) | undefined {
+  const twin = pageChannel()
+  return twin === undefined ? undefined : (path, flags) => attachPageFile(twin, path, flags)
+}
+
+/** `syncFs` for the descriptor calls of `fs`: a Worker's twin holds a file open itself, a page's through page-files.ts. */
+export function syncFsForFiles (api: string): SyncOrivonFs & { open: NonNullable<SyncOrivonFs['open']> } {
+  const fs = syncFs(api)
+  const page = pageChannel()
+  if (fs.open !== undefined || page === undefined) return fs as SyncOrivonFs & { open: NonNullable<SyncOrivonFs['open']> }
+  return { ...fs, open: (path, flags) => openPageFile(page, path, flags) }
+}
+
+const pageTwins = new WeakMap<SyncOrivonFs, SyncOrivonFs>()
+
 /** `undefined` outside a Worker with shared memory -- never throws, for existsSync's own fallback to the page's whole-file-read route. */
 export function trySyncFs (): SyncOrivonFs | undefined {
-  return (getOrivon() as unknown as Record<symbol, { fs: SyncOrivonFs } | undefined>)[SYNCHRONOUS]?.fs
+  const twin = (getOrivon() as unknown as Record<symbol, { fs: SyncOrivonFs } | undefined>)[SYNCHRONOUS]?.fs
+  // A Worker's twin has `open`, and no cap to get past.
+  if (twin === undefined || twin.open !== undefined) return twin
+  let page = pageTwins.get(twin)
+  if (page === undefined) pageTwins.set(twin, page = withLargeFiles(twin))
+  return page
+}
+
+/** `orivon.fs.readFileSync`, or over its cap the helper's read. */
+export function readWholeSync (path: string): Uint8Array {
+  pageHooks.settle(path)
+  try {
+    return getOrivon().fs.readFileSync(path)
+  } catch (error) {
+    const twin = trySyncFs()
+    if (twin === undefined || !isLimit(error) || isBusy(error)) throw error
+    return largeFile(twin, path, error)
+  }
 }
 
 /** Every *Sync export calls this first: the one place that decides whether it can run here at all. */
@@ -58,6 +168,9 @@ export function syncFs (api: string): SyncOrivonFs {
   }
   return fs
 }
+
+/** Whether a thread here has a blocking channel that can hold a file open. */
+export function syncFsHasOpen (): boolean { return trySyncFs()?.open !== undefined }
 
 /** `syncFs` for the handle-based calls (openSync and what rides it): a Worker's twin has `open`, the page's does not. */
 export function syncFsWithOpen (api: string): SyncOrivonFs & { open: NonNullable<SyncOrivonFs['open']> } {
@@ -80,12 +193,14 @@ export function syncFsWithOpen (api: string): SyncOrivonFs & { open: NonNullable
  */
 const LIMIT_RETRIES = 40
 const LIMIT_BACKOFF_MS = 25
+/** How long a thread that may not block spins for the budget to admit a call: past a program's start. */
+const PAGE_WAIT_MS = 60_000
 
 function isLimit (error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'limit'
 }
 
-/** Blocks for `ms`, or returns false where a thread may not block (a page's main thread): there the refusal is the answer. */
+/** Blocks for `ms`, or returns false where a thread may not block (a page's main thread): there the caller spins. */
 function sleepSync (ms: number): boolean {
   try {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
@@ -97,12 +212,22 @@ function sleepSync (ms: number): boolean {
 
 /** Runs `run`, asking again while the limiter refuses it; any other error, or the last refusal, is thrown as it came. */
 function retryLimited<T> (run: () => T, sleep: (ms: number) => boolean | void): T {
+  let spun: number | undefined
   for (let attempt = 0; ; attempt += 1) {
     try {
       return run()
     } catch (error) {
-      if (attempt >= LIMIT_RETRIES || !isLimit(error)) throw error
-      if (sleep(LIMIT_BACKOFF_MS * Math.min(attempt + 1, 8)) === false) throw error
+      if (!isLimit(error)) throw error
+      if (spun === undefined) {
+        if (attempt >= LIMIT_RETRIES) throw error
+        if (sleep(LIMIT_BACKOFF_MS * Math.min(attempt + 1, 8)) !== false) continue
+        spun = 0
+      }
+      // A size or quota refusal would be spun on for nothing.
+      if (!isBusy(error) || spun >= PAGE_WAIT_MS) throw error
+      const pause = Math.min(100, 10 * (attempt + 1))
+      spin(pause)
+      spun += pause
     }
   }
 }

@@ -961,26 +961,49 @@ describe('domain follows what async_hooks reports, and a page reports less than 
 })
 
 describe('repl runs in the page\'s realm, and says so', () => {
-  const session = async ({ repl, input, output, send, log }: ReplContext): Promise<void> => {
-    const server = repl.start({ input, output, terminal: false, prompt: '> ' })
-    for (const line of ['var kept = 1', 'let gone = 2', 'kept', 'typeof gone']) await send(line + '\n')
-    log(typeof (server as unknown as { context: object }).context)
+  const lines = (input: string[], options: Record<string, unknown> = {}) => async ({ repl, input: stream, output, send }: ReplContext): Promise<void> => {
+    repl.start({ input: stream, output, terminal: false, prompt: '> ', ...options })
+    for (const line of input) await send(line + '\n')
   }
 
-  it('a var outlives its line in Node and in the page, and a let outlives it in Node only', async () => {
-    const node = await replInNode(session)
-    const page = await replInShim(session)
-    expect(node.out).toContain("> 1\n> 'number'\n")
-    expect(page.out).toContain('> 1\n> \'undefined\'\n')
+  it('a var and a let outlive their lines, as in Node', async () => {
+    const session = lines(['var keptVar = 1', 'let keptLet = 2', 'keptVar', 'keptLet'])
+    expect((await replInShim(session)).out).toBe((await replInNode(session)).out)
   })
 
-  it('the strict mode of a page keeps no var either', async () => {
-    const strict = async ({ repl, input, output, send }: ReplContext): Promise<void> => {
-      repl.start({ input, output, terminal: false, prompt: '> ', replMode: repl.REPL_MODE_STRICT })
-      for (const line of ['var strictKept = 1', 'typeof strictKept']) await send(line + '\n')
+  it('with useGlobal, a second let of a name is refused by Node only', async () => {
+    const session = lines(['let twice = 1', 'let twice = 3', 'twice'], { useGlobal: true })
+    expect((await replInNode(session)).out).toContain('already been declared')
+    expect((await replInShim(session)).out).toBe('> undefined\n> undefined\n> 1\n> ')
+  })
+
+  it('a strict var prints its value in the page only', async () => {
+    const session = async (context: ReplContext): Promise<void> => { await lines(['var strictKept = 7'], { replMode: context.repl.REPL_MODE_STRICT })(context) }
+    expect((await replInNode(session)).out).toBe('> undefined\n> ')
+    expect((await replInShim(session)).out).toBe('> 7\n> ')
+  })
+
+  it('global is not the globalThis of the code in the page', async () => {
+    const session = lines(['global === globalThis'])
+    expect((await replInNode(session)).out).toBe('> true\n> ')
+    expect((await replInShim(session)).out).toBe('> false\n> ')
+  })
+
+  it('an error a timer throws is printed by Node only', async () => {
+    const page: unknown[] = []
+    const take = (error: unknown): void => { page.push(error) }
+    const session = lines(['setTimeout(() => { throw new Error("from a timer") }, 0), 1', '2'])
+    expect((await replInNode(session)).out).toContain('Uncaught Error: from a timer')
+    const others = process.listeners('uncaughtException')
+    process.removeAllListeners('uncaughtException')
+    process.on('uncaughtException', take)
+    try {
+      expect((await replInShim(session)).out).toBe('> 1\n> 2\n> ')
+    } finally {
+      process.removeListener('uncaughtException', take)
+      for (const listener of others) process.on('uncaughtException', listener)
     }
-    expect((await replInNode(strict)).out).toContain("'number'")
-    expect((await replInShim(strict)).out).toContain("'undefined'")
+    expect(page).toHaveLength(1)
   })
 })
 

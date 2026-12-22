@@ -10,6 +10,7 @@ import { builtinModules, createRequire } from 'node:module'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OnResolveArgs, OnResolveResult, Plugin, PluginBuild, TransformFailure } from 'esbuild'
+import { registerLoadEnv } from './load-env.ts'
 import { registerOptions } from './plugin-options.ts'
 
 interface AliasTable {
@@ -122,7 +123,8 @@ function requireWrapper (file: string): OnResolveResult {
 
 /** Specifiers a port imports by a name of the shim's own choosing. */
 const SHIM_SUBPATHS: Readonly<Record<string, string>> = {
-  'orivon-node-shim/sqlite-ready': join(SHIM_DIR, 'sqlite', 'ready.ts')
+  'orivon-node-shim/sqlite-ready': join(SHIM_DIR, 'sqlite', 'ready.ts'),
+  'orivon-node-shim/sync-ready': join(SHIM_DIR, 'fs', 'sync-ready.ts')
 }
 
 /** npm packages whose API the shim provides in a module of its own, so code written for the package runs unchanged. */
@@ -130,9 +132,16 @@ const PACKAGE_REPLACEMENTS: Readonly<Record<string, string>> = {
   'better-sqlite3': join(SHIM_DIR, 'sqlite', 'better-sqlite3.ts')
 }
 
-/** Files a port copies next to its bundle: the engine fetches `sqlite3.wasm` relative to the module that holds its code. */
+/**
+ * Files a port copies next to its bundle and lists in its manifest's `assets`: the SQLite engine fetches `sqlite3.wasm`
+ * relative to the module that holds its code, and `orivon-shim-sync-agent.js` is the page's helper for synchronous calls
+ * past its cap (fs/sync-agent.ts).
+ */
 export function shimAssets (): readonly { readonly name: string, readonly path: string }[] {
-  return [{ name: 'sqlite3.wasm', path: join(shimPackageDir('@sqlite.org/sqlite-wasm'), 'dist', 'sqlite3.wasm') }]
+  return [
+    { name: 'sqlite3.wasm', path: join(shimPackageDir('@sqlite.org/sqlite-wasm'), 'dist', 'sqlite3.wasm') },
+    { name: 'orivon-shim-sync-agent.js', path: join(SHIM_DIR, 'fs', 'sync-agent-worker.js') }
+  ]
 }
 
 /**
@@ -403,7 +412,8 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))
       const optional = registerOptions(build, options, PACKAGE_SOURCES)
       const packageRows: Record<string, Promise<Awaited<ReturnType<PluginBuild['resolve']>>>> = {}
-      build.onResolve({ filter: /^(orivon-node-shim\/sqlite-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
+      registerLoadEnv(build)
+      build.onResolve({ filter: /^(orivon-node-shim\/(?:sqlite|sync)-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
         const shimPath = SHIM_SUBPATHS[args.path]
         return { path: shimPath ?? sqliteEngine() }
       })
