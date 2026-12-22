@@ -283,7 +283,8 @@ own, and the lock folder says when it is out of date:
 4. A log of 32 frames or more that other realms have open is copied and emptied between two statements, where nobody
    reads it: each of them reads the whole log after a commit that is not its own.
 5. The last connection removes the log only when no other realm has a mark in the folder. One that sleeps has one, however
-   old, and comes back to the log it knew.
+   old, and comes back to the log it knew. So has one that was killed, until its mark is cleared: the last close then leaves
+   the `-wal` file, as a crash does. The next opener reads it, and a copy of the database file alone lacks what is in it.
 
 **The journal is durable before the database is touched.** The journal is a real file beside the database, so a crash
 leaves a hot journal that the next open plays back; the tests replay a crash at every file call of a large commit and
