@@ -222,13 +222,14 @@ export function registerChildModules (build: PluginBuild, options: ShimPluginOpt
       child.onLoad({ filter: /.*/, namespace: DATA }, () => {
         const others = [...children.values()].filter((one) => one.path !== own && !one.guessed)
           .concat([...children.values()].filter((one) => one.path !== own && one.guessed && !/[\\/]node_modules[\\/]/.test(one.path)))
-        const lines = others.map((one) => `held.set(${served(one.path)}, () => require(${JSON.stringify(one.file)}))`)
+        const lines = others.map((one) => `hold(${served(one.path)}, () => require(${JSON.stringify(one.file)}))`)
         const contents = lines.length === 0 ? '' : [
-          "import { createRequire } from 'node:module'",
+          // `require()` of the path answers it (polyfills/bundle-require.ts), and `import()` of it reads the map.
+          "import { bundleRequire } from 'orivon-node-shim/bundle-require'",
           'const held = (globalThis[Symbol.for("orivon.module.bundled")] ??= new Map())',
-          ...lines,
-          // A `require()` of a path made as the program runs reaches the global, which a thread of Node's has not: it answers only here.
-          `globalThis.require ??= (id) => held.get(String(id).replace(/^file:\\/\\//, ''))?.() ?? createRequire(${JSON.stringify(`${virtualRoot}/index.js`)})(id)`
+          `const { known } = bundleRequire(${JSON.stringify(`${virtualRoot}/index.js`)})`,
+          'const hold = (path, take) => { held.set(path, take); known(path, take) }',
+          ...lines
         ].join('\n')
         return { contents, loader: 'js', resolveDir: root }
       })
