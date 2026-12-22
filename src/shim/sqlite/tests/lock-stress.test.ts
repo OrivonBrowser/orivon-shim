@@ -72,11 +72,11 @@ function whole (path: string): unknown[] {
 
 const SOUND = [expect.objectContaining({ integrity_check: 'ok' }), expect.objectContaining({ lost: 0 })]
 
-describe(`four readers and a writer, killed at random, for ${String(DURATION)} ms`, () => {
+describe.each(['delete', 'wal'])(`four readers and a writer, killed at random, for ${String(DURATION)} ms, with journal_mode = %s`, (mode) => {
   it('Node\'s own sqlite: no torn read, a whole file', async () => {
-    const path = join(scratch, DB)
+    const path = join(scratch, `${mode}-${DB}`)
     const seed = new NodeDatabaseSync(path)
-    seed.exec(SCHEMA)
+    seed.exec(`pragma journal_mode = ${mode}; ${SCHEMA}`)
     seed.close()
     const result = await run(async (role, ms, tally) => {
       const worker = new Worker(join(scratch, 'node.mjs'), { workerData: { path, role, ms }, execArgv: ['--disable-warning=ExperimentalWarning'] })
@@ -85,7 +85,7 @@ describe(`four readers and a writer, killed at random, for ${String(DURATION)} m
       })
       return { over, kill: async () => { await worker.terminate() } }
     })
-    process.stderr.write(`node ${JSON.stringify(summary(result))}\n`)
+    process.stderr.write(`node ${mode} ${JSON.stringify(summary(result))}\n`)
     expect([result.read.torn, result.read.errors, result.write.errors]).toEqual([0, [], []])
     expect(whole(path)).toEqual(SOUND)
   }, DURATION + 60_000)
@@ -93,7 +93,7 @@ describe(`four readers and a writer, killed at random, for ${String(DURATION)} m
   it('this module: no torn read, a whole file', async () => {
     const disk = await createRealDiskFs()
     const seed = new NodeDatabaseSync(join(disk.root, DB))
-    seed.exec(SCHEMA)
+    seed.exec(`pragma journal_mode = ${mode}; ${SCHEMA}`)
     seed.close()
     const wasmPath = require.resolve('@sqlite.org/sqlite-wasm/sqlite3.wasm')
     const result = await run(async (role, ms, tally) => {
@@ -117,7 +117,7 @@ describe(`four readers and a writer, killed at random, for ${String(DURATION)} m
       worker.postMessage({ id: 2, op: 'stress', args: [role, ms] })
       return { over: ended, kill: async () => { await worker.terminate(); await server.dispose() } }
     })
-    process.stderr.write(`shim ${JSON.stringify(summary(result))}\n`)
+    process.stderr.write(`shim ${mode} ${JSON.stringify(summary(result))}\n`)
     expect([result.read.torn, result.read.errors, result.write.errors]).toEqual([0, [], []])
     expect(result.read.done).toBeGreaterThan(0)
     expect(result.write.done).toBeGreaterThan(0)

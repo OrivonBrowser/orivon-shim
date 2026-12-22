@@ -47,7 +47,7 @@ export async function loop (db: Database, role: 'read' | 'write', ms: number, re
       tally.done = 1
     } catch (error) {
       const { errcode, message } = error as { errcode?: number, message: string }
-      if (errcode === 5) tally.busy = 1
+      if (((errcode ?? 0) & 0xff) === 5) tally.busy = 1
       else tally.errors.push(`${role}: ${message} (${String(errcode)})`)
     }
     report(tally)

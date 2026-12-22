@@ -31,6 +31,14 @@ function tooLarge (path: string): Error {
     "import 'orivon-node-shim/sqlite-ready', or await syncAgentReady(), before opening it")
 }
 
+/** Why a page that holds a database whole cannot use one that another program keeps in write-ahead log mode. */
+export function logOutOfReach (path: string): Error {
+  return refuseShim('sqlite.DatabaseSync', 'not-built',
+    `'${path}' is in write-ahead log mode and the page's synchronous helper is not running, without which its log cannot be ` +
+    "read. The helper starts once the page returns to its event loop: import 'orivon-node-shim/sqlite-ready', or await " +
+    'syncAgentReady(), before opening it')
+}
+
 function writeInto (held: Held, position: number, data: Uint8Array): void {
   const end = position + data.length
   if (end > held.data.length) {

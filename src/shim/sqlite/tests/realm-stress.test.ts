@@ -1,7 +1,9 @@
 // A page, two threads and two forked children that write and read one database
 // at once, any of them killed at random and replaced. Every commit that
 // returned is in the file at the end, no snapshot is torn, and nothing fails
-// but with "database is locked". STRESS_MS sets how long it runs.
+// but with "database is locked". In write-ahead mode each program sets the mode
+// at every opening, as programs do, and asks for a checkpoint now and then.
+// STRESS_MS sets how long it runs.
 
 import { fork } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -42,7 +44,8 @@ afterAll(() => { rmSync(scratch, { recursive: true, force: true }) })
 
 interface Running { readonly over: Promise<void>, kill: () => Promise<void> }
 
-describe.each(['page', 'page with its helper'] as const)('a %s, two threads and two children', (page) => {
+// A page without its helper keeps no write-ahead log.
+describe.each([['page', 'a journal'], ['page with its helper', 'a journal'], ['page with its helper', 'a write-ahead log']] as const)('a %s, two threads and two children, with %s', (page, mode) => {
   it(`write at once for ${String(DURATION)} ms, killed at random, and lose nothing`, async () => {
     const disk = await createRealDiskFs()
     const seed = new NodeDatabaseSync(join(disk.root, DB))
@@ -59,6 +62,7 @@ describe.each(['page', 'page with its helper'] as const)('a %s, two threads and 
         kind, name: `${kind[0] ?? ''}${String(++count)}`, root: disk.root, path: DB, staleMs: STALE_MS,
         // Without the helper a page holds a database of 2 MiB at most, which a minute of the longer rows passes.
         row: page === 'page' ? 40 : 220,
+        log: mode === 'a write-ahead log',
         wasmPath: require.resolve('@sqlite.org/sqlite-wasm/sqlite3.wasm'), ms: Math.max(until - Date.now(), 0)
       }
       let end = (): void => {}
@@ -103,7 +107,7 @@ describe.each(['page', 'page with its helper'] as const)('a %s, two threads and 
     const { integrity_check: integrity } = db.prepare('pragma integrity_check').get() as { integrity_check: string }
     const uneven = db.prepare('select (select count(*) from a) - (select count(*) from b) as n').get()?.['n']
     db.close()
-    process.stderr.write(`realms ${JSON.stringify({ page, committed: committed.size, by, inFile: a.size, lost: lost.length, ...tally, torn: tally.torn.length, errors: tally.errors.length, first: tally.errors.slice(0, 3) })}\n`)
+    process.stderr.write(`realms ${JSON.stringify({ page, mode, committed: committed.size, by, inFile: a.size, lost: lost.length, ...tally, torn: tally.torn.length, errors: tally.errors.length, first: tally.errors.slice(0, 3) })}\n`)
     expect({ lost, torn: tally.torn, errors: tally.errors, integrity, uneven }).toEqual({ lost: [], torn: [], errors: [], integrity: 'ok', uneven: 0 })
     for (const kind of new Set(kinds)) expect(by[kind] ?? 0).toBeGreaterThan(0)
     await disk.cleanup()
