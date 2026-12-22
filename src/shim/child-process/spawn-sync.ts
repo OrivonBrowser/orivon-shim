@@ -27,6 +27,8 @@ export interface SpawnSyncRequest {
   readonly maxBuffer: number
   readonly input?: Uint8Array
   readonly stdio?: 'pipe' | 'ignore' | 'inherit'
+  /** Where the asking realm's files are served (polyfills/page-file-url.ts): the helper runs none of the app's bundle, which is what records them. */
+  readonly served?: ReadonlyArray<readonly [string, string]>
   /** execSync/execFileSync's own default (unlike spawnSync's): the child's stderr also reaches the parent's stderr as it arrives, not just the wire result -- only meaningful with `stdio` left at its 'pipe' default. */
   readonly forwardStderr?: boolean
 }

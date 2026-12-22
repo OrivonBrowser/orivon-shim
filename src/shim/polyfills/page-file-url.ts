@@ -14,6 +14,17 @@ export function servedAddress (path: string): string | undefined {
   return (globalThis as unknown as Scope)[SERVED]?.get(path)
 }
 
+/** Every file path this realm knows the address of, to hand to a realm that does not run the app's bundle. */
+export function servedAddresses (): Array<[string, string]> {
+  return [...(globalThis as unknown as Scope)[SERVED] ?? []]
+}
+
+/** Takes the paths another realm knows the address of. */
+export function addServedAddresses (entries: ReadonlyArray<readonly [string, string]>): void {
+  const scope = globalThis as unknown as Scope
+  for (const [path, address] of entries) (scope[SERVED] ??= new Map()).set(path, address)
+}
+
 /** True for an `http:` or `https:` address of the page's own origin. */
 export function isOwnAddress (url: { readonly protocol: string, readonly href: string }): boolean {
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return false

@@ -5,6 +5,7 @@
 import { Buffer } from 'buffer'
 import { pageRunner, startSyncAgent } from '../fs/sync-agent.js'
 import { trySyncFs } from '../fs/sync-orivon.js'
+import { servedAddresses } from '../polyfills/page-file-url.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { decodeReply } from '../worker/sync-channel.js'
 import type { SpawnSyncRequest, SpawnSyncWireResult } from './spawn-sync.js'
@@ -33,7 +34,7 @@ export function spawnSyncOnPage (): ((request: SpawnSyncRequest) => SpawnSyncWir
   }
   return (request) => {
     const mode = request.stdio ?? 'pipe'
-    const answer = run(trySyncFs()!, { ...request, cwd: folderOf(request.cwd), stdio: 'pipe', forwardStderr: false }, request.timeout)
+    const answer = run(trySyncFs()!, { ...request, cwd: folderOf(request.cwd), served: servedAddresses(), stdio: 'pipe', forwardStderr: false }, request.timeout)
     if (answer === 'timeout') {
       const command = request.command
       return {
