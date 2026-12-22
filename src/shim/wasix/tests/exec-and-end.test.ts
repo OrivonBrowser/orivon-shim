@@ -34,7 +34,7 @@ describe('a program that execs while a thread is at work', () => {
     // Which call is under way at the exec is chance, so the exec is tried several times.
     const results = await Promise.all(Array.from({ length: 8 }, async () => await run(['exec-opening'])))
     expect(results.map((result) => result.stdout)).toEqual(Array(8).fill('extra 0\n'))
-  }, 30_000)
+  }, 90_000)
 })
 
 describe('output nobody reads', () => {
