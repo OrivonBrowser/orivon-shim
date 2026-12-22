@@ -14,6 +14,7 @@
 import { createRemoteWorker, hasChildHost } from '../child-process/host-client.js'
 import { getOrivon } from '../orivon-global.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
+import { callDeadline } from '../worker/call-deadline.js'
 import type { FromWorker, ToWorker, WorkerLike } from '../worker/protocol.js'
 import type { SyncOrivonFs } from './sync-orivon.js'
 
@@ -133,13 +134,19 @@ export function readyAgent (): object | undefined { return usable() }
 export function askAgent (twin: SyncOrivonFs, request: object, bytes: number): Uint8Array {
   const current = usable()
   if (current === undefined) throw orivonError('internal', 'the synchronous helper is not running', 'EIO')
-  return ask(twin, current, request as Op, bytes)
+  return ask(twin, current, timed(request) as Op, bytes)
+}
+
+/** `message` with the time after which the helper refuses it, where its caller set one. */
+function timed (message: object): object {
+  const before = callDeadline()
+  return before === undefined ? message : { ...message, before }
 }
 
 /** A message the page does not wait for. */
 export function postAgent (message: object): void {
   const current = usable()
-  if (current !== undefined) send(current, message)
+  if (current !== undefined) send(current, timed(message))
 }
 
 export function stopSyncAgent (): void {

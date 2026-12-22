@@ -9,6 +9,7 @@
 // (TcpServer.connections) is pumped instead, one handle per chunk. A call
 // marked `sync` is answered through sync-channel.ts instead of a message.
 
+import { refuseLate } from './call-deadline.js'
 import { type WireError, toWireError } from './protocol.js'
 import { ReplyWriter, encodeReply } from './sync-channel.js'
 
@@ -30,7 +31,8 @@ export type CallBody =
   | { readonly spawnSync: unknown }
 
 /** `abandonable`: the Worker's call carried an AbortSignal, which cannot cross the port; a later `{ abandon: id }` stands for its abort (ADR-0071). */
-export type CallRequest = CallBody & { readonly id: number, readonly sync?: true, readonly abandonable?: true }
+/** `before`: the call is refused when its turn comes after this time (call-deadline.ts). */
+export type CallRequest = CallBody & { readonly id: number, readonly sync?: true, readonly abandonable?: true, readonly before?: number }
 
 /** Everything call() dispatches through target() -- CallRequest minus the spawnSync variant, which call() answers through runSpawnSync instead. */
 type OrivonCallRequest = Exclude<CallRequest, { readonly spawnSync: unknown }>
@@ -261,6 +263,9 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
       } else {
         const { fn, self } = target(request)
         if (typeof fn !== 'function') throw new TypeError(`orivon has no method ${'path' in request ? request.path.join('.') : request.method}`)
+        // Its Worker is gone, and another realm may already have what it held.
+        if (disposed) throw new Error('the Worker that asked has gone')
+        refuseLate(request.before)
         const args = [...request.args]
         if (request.abandonable === true && 'path' in request && request.path[0] === 'net' && (request.path[1] === 'connect' || request.path[1] === 'connectSecure') &&
           typeof args[0] === 'object' && args[0] !== null) {

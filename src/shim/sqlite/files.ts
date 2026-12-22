@@ -26,9 +26,15 @@ export interface SqliteFile {
   readonly most?: number | undefined
   /** Drops what is kept of the file's bytes: another thread may have written it. */
   forget? (): void
+  /** Whether the next `sync` or `commit` puts another file in this one's place: the lock's holder says so first. */
+  replacing? (): boolean
+  /** Set where the file is not on the disk yet and this makes it: for the holder of the writers' mutex, since one made by a thread in the meantime must not be emptied. */
+  make? (): void
 }
 
 export interface SqliteFiles {
+  /** Set where a file held open is not one handle but calls by path (a page): what the lock folder's marks are made with. */
+  readonly byPath?: true
   open (path: string, mode: SqliteOpenMode): SqliteFile
   exists (path: string): boolean
   /** Throws an error whose `code` is `ENOENT` when there is no such file. */

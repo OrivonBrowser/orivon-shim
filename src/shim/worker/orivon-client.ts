@@ -7,6 +7,7 @@
 
 import type { CallBody, HandleDescriptor, Request, ServerMessage } from './orivon-server.js'
 import type { WireError } from './protocol.js'
+import { callDeadline } from './call-deadline.js'
 import { SPAWN_SYNC, SYNCHRONOUS, awaitReply, createChannelBuffer, decodeReply, hasSharedMemory } from './sync-channel.js'
 
 interface Pending { resolve: (value: unknown) => void, reject: (error: unknown) => void }
@@ -110,6 +111,7 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
   }
 
   let channel: SharedArrayBuffer | undefined
+  const late = (): { before?: number } => { const before = callDeadline(); return before === undefined ? {} : { before } }
   const callSync = (body: CallBody): unknown => {
     if (channel === undefined) {
       const created = createChannelBuffer()
@@ -117,7 +119,7 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
       channel = created
     }
     const buffer = channel
-    const reply = decodeReply(awaitReply(buffer, () => { send({ ...body, id: nextId++, sync: true }) }, () => { send({ syncMore: true }) })) as ServerMessage
+    const reply = decodeReply(awaitReply(buffer, () => { send({ ...body, id: nextId++, sync: true, ...late() }) }, () => { send({ syncMore: true }) })) as ServerMessage
     if (!('id' in reply)) throw new TypeError('a synchronous call was answered with something other than its reply')
     if (!reply.ok) throw toError(reply.error)
     return decodeSync(reply.value)

@@ -7,6 +7,7 @@
 
 import type { FileHandle } from '../../contracts/handles.js'
 import { onPageHiding, PAGE_CAP, askAgent, noteLarge, postAgent, readyAgent, startSyncAgent } from './sync-agent.js'
+import { callDeadline, refuseLate } from '../worker/call-deadline.js'
 import type { SyncFileHandleWire, SyncOrivonFs } from './sync-orivon.js'
 import { pageHooks } from './page-hooks.js'
 import { OrivonFsUnsupportedError } from './unsupported.js'
@@ -49,7 +50,7 @@ interface OpenPageFile {
   /** The helper that holds this descriptor's handle. */
   holder: object | undefined
   /** The writes posted and not acknowledged, kept so they can be written by path if the helper dies. */
-  journal: Array<{ position: number, data: Uint8Array }>
+  journal: Array<{ position: number, data: Uint8Array, before: number | undefined }>
   error: unknown
   closed: boolean
   readEnd: number
@@ -222,6 +223,7 @@ function recover (): void {
     if (writes.length === 0) continue
     try {
       if (shared.gone || channel.stat(shared.path).size > PAGE_CAP) throw lost()
+      for (const { before } of writes) refuseLate(before)
       const whole: Bytes = { data: channel.readFile(shared.path).slice(), length: 0 }
       whole.length = whole.data.length
       for (const { file, position, data } of writes) {
@@ -431,7 +433,7 @@ function writeAt (file: OpenPageFile, position: number, data: Uint8Array): numbe
   const at = appends ? shared.size : position
   hold(file)
   postAgent({ op: 'pwrite', id: file.id, position: at, data: own })
-  file.journal.push({ position: at, data: own })
+  file.journal.push({ position: at, data: own, before: callDeadline() })
   unacked.add(file)
   unackedBytes += own.length
   unackedWrites += 1
