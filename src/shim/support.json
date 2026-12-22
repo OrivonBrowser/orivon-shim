@@ -10,9 +10,7 @@
       "rows": [
         {
           "level": "full",
-          "members": [
-            "close", "fsync", "ftruncate", "rename", "unlink", "read", "write", "read", "write"
-          ],
+          "members": ["close", "fsync", "ftruncate", "rename", "unlink", "read", "write"],
           "note": "",
           "report": "",
           "absent": false
@@ -78,7 +76,7 @@
         },
         {
           "level": "different",
-          "members": ["writev", "writev"],
+          "members": ["writev"],
           "note": "The buffers are joined into one write, so they are held in memory a second time.",
           "report": "the buffers are joined into one write",
           "absent": false
