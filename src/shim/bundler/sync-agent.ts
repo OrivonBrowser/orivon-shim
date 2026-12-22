@@ -18,7 +18,7 @@ export const SYNC_NAMES: Readonly<Record<SyncNeed, readonly string[]>> = {
   always: ['spawnSync', 'execSync', 'execFileSync', 'DatabaseSync'],
   large: [
     'readFileSync', 'copyFileSync', 'cpSync', 'truncateSync', 'rmSync',
-    'openSync', 'readSync', 'writeSync', 'readvSync', 'writevSync', 'appendFileSync', 'ftruncateSync', 'fsyncSync', 'fdatasyncSync'
+    'openSync', 'readSync', 'writeSync', 'readvSync', 'writevSync', 'appendFileSync', 'ftruncateSync', 'fsyncSync', 'fdatasyncSync', 'Utf8Stream'
   ]
 }
 /** A package whose use is a synchronous database, by the name a program imports it with. */

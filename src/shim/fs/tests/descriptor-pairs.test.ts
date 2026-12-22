@@ -185,16 +185,18 @@ describe('a program that reads with one family and then the other', () => {
   })
 })
 
-describe('a descriptor from fs.open on a page, which has no blocking side', () => {
-  it('refuses a synchronous call by name, and closeSync closes it', async () => {
+describe('a descriptor from fs.open on a page', () => {
+  it('takes the synchronous calls, over the page\'s own blocking side', async () => {
     const { fs } = await loadShim('page')
     await fs.promises.writeFile('page.txt', 'x')
     const handle = await fs.promises.open('page.txt', 'r+')
-    for (const name of ['readSync', 'writeSync'] as const) {
-      expect(() => { (fs[name] as (...args: unknown[]) => unknown)(handle.fd, Buffer.alloc(1)) }).toThrow(expect.objectContaining({ code: 'ERR_ORIVON_FS_SYNC_UNSUPPORTED' }))
-    }
-    expect(() => { fs.fstatSync(handle.fd) }).toThrow(expect.objectContaining({ code: 'ERR_ORIVON_FS_SYNC_UNSUPPORTED' }))
+    const buffer = Buffer.alloc(1)
+    expect(fs.readSync(handle.fd, buffer)).toBe(1)
+    expect(buffer.toString()).toBe('x')
+    expect(fs.writeSync(handle.fd, 'y')).toBe(1)
+    expect(fs.fstatSync(handle.fd).size).toBe(2)
     fs.fchmodSync(handle.fd, 0o600)
     fs.closeSync(handle.fd)
+    expect(await fs.promises.readFile('page.txt', 'utf8')).toBe('xy')
   })
 })
