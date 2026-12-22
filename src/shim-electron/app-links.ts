@@ -5,13 +5,15 @@
 // emitted on; this file decides when the page listens and what the three scheme members answer.
 
 import type { Orivon } from '../contracts/capability-api.js'
+import type { RealmGlobal } from './seams.js'
 
 export interface ElectronAppLinks {
   /**
    * Electron answers whether the system accepted the registration, at once. Here the person decides, later, so this
    * answers `true` only when the app already is the default and otherwise `false` while it asks them; once they
    * agree, `isDefaultProtocolClient` reads `true`. It asks only after `ready`, only for a scheme the manifest lists
-   * in `protocols`, and only while the page has a click or key press behind it. Before `ready` it asks nothing.
+   * in `protocols`, and only while the page has a click or key press behind it: a call before `ready`, or with none
+   * behind it, is asked at the next click or key press, once for each scheme.
    */
   setAsDefaultProtocolClient(protocol: string, path?: string, args?: readonly string[]): boolean
   /** Always `false`: an app cannot take itself back out. The person does that in Settings, under Apps. */
@@ -27,6 +29,8 @@ export interface LinkDeps {
   /** The schemes this app is the default for: what `load()` read, to which the links add each one the person agrees to. */
   readonly defaults: Set<string>
   readonly isReady: () => boolean
+  /** The page's realm, where a click or key press is heard. */
+  readonly global: RealmGlobal
 }
 
 /** Read by `load()`: the schemes this app already is the default for. */
@@ -42,13 +46,41 @@ export async function currentDefaults (orivon: Pick<Orivon, 'app'>, schemes: rea
   return held
 }
 
-export function createAppLinks (deps: LinkDeps): ElectronAppLinks {
+export function createAppLinks (deps: LinkDeps): ElectronAppLinks & { ready (): void } {
+  /** Schemes asked for when the browser could not ask the person. */
+  const kept = new Set<string>()
+  const view = deps.global as unknown as { addEventListener?: (type: string, listener: () => void, capture: boolean) => void, removeEventListener?: (type: string, listener: () => void, capture: boolean) => void }
+  const clicked = (): boolean => deps.global.navigator?.userActivation?.isActive !== false
+  const ask = (scheme: string): void => {
+    void deps.orivon.app.requestSchemeHandler(scheme).then((agreed) => { if (agreed) deps.defaults.add(scheme) }).catch(() => {})
+  }
+  let listening = false
+  const gesture = (): void => {
+    view.removeEventListener?.('pointerup', gesture, true)
+    view.removeEventListener?.('keydown', gesture, true)
+    listening = false
+    for (const scheme of kept) if (!deps.defaults.has(scheme) && deps.declared().includes(scheme)) ask(scheme)
+    kept.clear()
+  }
+  const keep = (scheme: string): void => {
+    kept.add(scheme)
+    if (listening || view.addEventListener === undefined) return
+    listening = true
+    view.addEventListener('pointerup', gesture, true)
+    view.addEventListener('keydown', gesture, true)
+  }
   return {
+    ready: () => { for (const scheme of kept) if (deps.declared().includes(scheme)) keep(scheme) },
     setAsDefaultProtocolClient: (protocol) => {
       const scheme = String(protocol).toLowerCase()
       if (deps.defaults.has(scheme)) return true
-      if (!deps.isReady() || !deps.declared().includes(scheme)) return false
-      void deps.orivon.app.requestSchemeHandler(scheme).then((agreed) => { if (agreed) deps.defaults.add(scheme) }).catch(() => {})
+      if (!deps.isReady()) {
+        kept.add(scheme)
+        return false
+      }
+      if (!deps.declared().includes(scheme)) return false
+      if (clicked()) ask(scheme)
+      else keep(scheme)
       return false
     },
     removeAsDefaultProtocolClient: () => false,

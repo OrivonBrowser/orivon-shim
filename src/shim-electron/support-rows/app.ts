@@ -13,12 +13,14 @@ export const ABOUT = 'The site\'s own details, its folders and the links it open
 /** The rows of its members. */
 export const MEMBERS: readonly SupportRow[] = [
   ...of('app')('works', 'whenReady isReady setName', '', ''),
-  ...of('app')('partial', LISTEN,
-    '`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created` and `open-url` fire. A listener for any other event is ' +
-    'kept and never called: a tab has no dock and no second instance, and it closes without telling the page, so `window-all-closed`, ' +
-    '`before-quit`, `will-quit` and `quit` never fire.',
-    'only ready, open-url and the created events fire', { events: ['will-finish-launching', 'ready', 'web-contents-created', 'browser-window-created',
-    'open-url'] }),
+  ...of('app')('different', LISTEN,
+    '`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `open-url`, `second-instance`, `browser-window-focus` and ' +
+    '`browser-window-blur` fire. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its ' +
+    'window, and as the page is reloaded or left. A tab, window or browser that the person closes runs no script of the page, so none of them ' +
+    'fires then: save what must be kept as it changes. `activate`, `open-file` and the other events of macOS never fire, and nor do the ones ' +
+    'only a dock or a file association gives.',
+    'closing the tab or browser fires no quit event', { events: ['will-finish-launching', 'ready', 'web-contents-created', 'browser-window-created',
+    'open-url', 'second-instance', 'browser-window-focus', 'browser-window-blur', 'before-quit', 'will-quit', 'quit', 'window-all-closed'] }),
   ...of('app')('works', EMITTER, '', ''),
   ...of('app')('different', 'getVersion', NAME_AND_VERSION, 'answers from the manifest'),
   ...of('app')('different', 'getName', NAME_AND_VERSION, 'answers from package.json, else from the manifest'),
@@ -39,11 +41,14 @@ export const MEMBERS: readonly SupportRow[] = [
     'Answer from the browser\'s languages (`navigator.language`, `navigator.languages`).',
     'answers from the browser\'s languages'),
   ...of('app')('different', 'requestSingleInstanceLock hasSingleInstanceLock releaseSingleInstanceLock',
-    '`requestSingleInstanceLock` answers `true`: a tab is the one instance as far as the app can tell, and `second-instance` never fires.',
-    'always the one instance'),
+    'One tab of the site is the instance. `requestSingleInstanceLock` answers `true` for it, and `false` for a later tab, which the first hears as ' +
+    '`second-instance` with the later tab\'s `argv`, `cwd` and `additionalData`. A later tab that calls `app.quit()` shows that the app is open in ' +
+    'another tab, with a button that quits there and takes over.',
+    'one tab of the site is the instance'),
   ...of('app')('different', 'setAsDefaultProtocolClient isDefaultProtocolClient removeAsDefaultProtocolClient',
     'The person chooses which site opens a link. `setAsDefaultProtocolClient` asks them, after `ready`, after a click and for a scheme the manifest ' +
-    'lists under `protocols`; it answers `true` only when the site already is the default, and before `ready` it answers `false` and asks nobody. ' +
+    'lists under `protocols`; it answers `true` only when the site already is the default, and else `false`. A call before `ready`, or with no click ' +
+    'behind it, asks at the next click or key press. ' +
     '`removeAsDefaultProtocolClient` answers `false`.',
     'the person chooses which site opens {0} links', { permission: 'protocols' }),
   ...of('app')('different', 'commandLine.appendSwitch commandLine.appendArgument commandLine.hasSwitch commandLine.getSwitchValue ' +
@@ -55,9 +60,10 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('app')('different', 'getGPUFeatureStatus getAppMetrics', '`getGPUFeatureStatus` answers every feature as `enabled`, and `getAppMetrics` one ' +
     'process, the tab\'s, with no usage measured.', 'answers fixed values'),
   ...of('app')('different', 'quit exit relaunch',
-    'A tab cannot close or restart itself: nothing quits, no quit event fires, and the app goes on running. Called before the first window has ' +
-    'loaded, the page shows an error that names the call.',
-    'does nothing: a tab cannot close or restart itself'),
+    'Run as Electron\'s: `quit` asks `before-quit` and each window\'s `close`, which can stop it, then `closed`, `will-quit` and `quit`; `exit` ' +
+    'asks nothing. A tab cannot close itself, so it reloads into a screen that says the app has quit, where nothing of the app runs, with a ' +
+    'button to open it again; after `relaunch`, it reloads into the app.',
+    'the tab shows that the app has quit'),
   ...of('app')('inert', 'setAppUserModelId setLoginItemSettings focus hide show addRecentDocument ' +
     'clearRecentDocuments setDesktopName disableDomainBlockingFor3DAPIs',
     'Do nothing: each sets up the desktop app, and a tab has none of it.', 'does nothing'),

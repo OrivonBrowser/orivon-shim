@@ -211,7 +211,8 @@ export const fakeAppCore: CreateAppCore = (env) => {
       resolveReady()
       app.emit('ready', {}, {})
     },
-    windowCreated: (window) => { app.emit('browser-window-created', {}, window) }
+    windowCreated: (window) => { app.emit('browser-window-created', {}, window) },
+    windowClosed: () => {}
   }
   return core
 }

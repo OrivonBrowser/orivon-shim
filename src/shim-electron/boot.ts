@@ -42,6 +42,7 @@ import { tabOf } from './hidden-frame.js'
 import { identityStep } from './identity.js'
 import { installFiles } from './install-files.js'
 import { createPageHost, loadBundle } from './page-hold.js'
+import { drawQuit, takeQuit } from './quit-screen.js'
 import { installPageRequire } from './require.js'
 import { openSafeStorage } from './safe-storage.js'
 import {
@@ -243,6 +244,13 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
       await steps.identity?.(env)
       if (callsRequire(config, global, true)) installPageRequire(global, runtime)
       joined()
+      return
+    }
+
+    // The reload after a quit: the page stays held and nothing of the app starts, as nothing does once Electron has ended.
+    const quit = takeQuit(view)
+    if (quit !== undefined && global.document !== undefined) {
+      drawQuit(global.document, { title: quit, button: 'Reopen', press: () => { view.location.reload() } })
       return
     }
 
