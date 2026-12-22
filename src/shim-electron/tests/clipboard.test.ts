@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { Buffer } from 'node:buffer'
 import { ClipboardItem } from '../clipboard-item.js'
 import { createClipboard, type ClipboardDeps } from '../clipboard.js'
-import { ElectronShimError } from '../errors.js'
 import { createNativeImage } from '../native-image.js'
 
 const images = createNativeImage({ readFile: () => undefined })
@@ -185,9 +184,7 @@ describe('the clipboard before Electron 44', () => {
     expect(warn).toHaveBeenCalledTimes(1)
   })
 
-  it('refuses by name what Electron has that this does not', () => {
-    const clipboard = page().of(43)
-    expect(() => clipboard.writeBookmark).not.toThrow()
-    expect(() => clipboard.writeBookmark('a', 'b')).toThrow(ElectronShimError)
+  it('has no `writeBookmark`, as Electron 44 has none', () => {
+    expect(page().of(43).writeBookmark).toBeUndefined()
   })
 })
