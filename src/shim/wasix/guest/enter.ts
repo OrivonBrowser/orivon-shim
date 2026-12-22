@@ -48,7 +48,7 @@ async function runToEnd (guest: Guest): Promise<void> {
 
 export async function runGuest (run: RunMessage, post: (message: FromGuest) => void, wasm: typeof WebAssembly): Promise<void> {
   let trap: { message: string, stack: string } | undefined
-  const guest = createGuest(run, () => { post({ type: 'call' }) }, wasm)
+  const guest = createGuest(run, run.ringByMessage === true ? () => { post({ type: 'call' }) } : () => {}, wasm)
   try {
     await runToEnd(guest)
   } catch (error) {

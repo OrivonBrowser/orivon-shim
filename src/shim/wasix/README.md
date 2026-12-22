@@ -25,8 +25,8 @@ other way) or a `node:` module outside `tests/`.
 ## How it works
 
 - **A thread is a Worker.** The program's memory is shared between its threads and the kernel. A call writes
-  its number and arguments in the thread's channel, rings the kernel with a message, and blocks in
-  `Atomics.wait`. The kernel reads the arguments, works, writes the program's memory, and stores the errno.
+  its number and arguments in the thread's channel, adds to a word there that the kernel waits on with
+  `Atomics.waitAsync` (where there is none, it posts a message too), and blocks in `Atomics.wait`. The kernel reads the arguments, works, writes the program's memory, and stores the errno.
   It never blocks, so many calls are open at once.
 - **Answered in the guest**: clocks, randomness, futexes. A function nobody answers fails with ENOSYS and one
   console line; one a module imports that is not WASIX's ends the program, naming it, only when called.
@@ -34,5 +34,6 @@ other way) or a `node:` module outside `tests/`.
   any wait with INTR, and the end of the process ends every wait.
 - **Ending** a thread is a wasm trap, never a JavaScript exception: a program's `catch_all` catches the latter.
   A thread that only computes is terminated; one that waits in a futex is woken until it has left.
-- **Limits** are in `kernel/limits.ts`.
+- **Limits** are in `kernel/limits.ts`. A browser holds only so many shared memories at once, so a program
+  that cannot be given one is refused with ENOMEM, and the family goes on.
 - **Run it in plain Node**: `node scripts/wasix-run.mjs program.wasm` (`ORIVON_WASIX_TRACE=1` prints each call).

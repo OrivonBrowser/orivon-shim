@@ -51,7 +51,8 @@ describe('a program on the WASIX host', () => {
   })
 
   it('copies descriptors, with close-on-exec of the copy alone', async () => {
-    expect((await run(['dup'])).stdout).toBe('copy 3 high 20 flags 0 1\nthrough high\nclosed 1\nthrough seven\n')
+    // The lowest free number follows the folders the program starts with.
+    expect((await run(['dup'])).stdout).toMatch(/^copy [3-9] high 20 flags 0 1\nthrough high\nclosed 1\nthrough seven\n$/)
   })
 
   it('ends every thread with the program, whatever each is doing', async () => {
