@@ -378,7 +378,7 @@ describe('open', () => {
     const { shim } = await sides()
     shim.fs.writeFileSync!('data.txt', 'x')
     const { O_RDONLY, O_DIRECT } = shim.fs.constants
-    expect(() => shim.fs.openSync!('data.txt', O_RDONLY! | O_DIRECT!)).toThrow(expect.objectContaining({ message: expect.stringContaining('O_DIRECT') }))
+    expect(() => shim.fs.openSync!('data.txt', O_RDONLY! | O_DIRECT!)).toThrow(expect.objectContaining({ code: 'EINVAL', syscall: 'open', path: 'data.txt' }))
     for (const name of ['O_NONBLOCK', 'O_NOFOLLOW', 'O_NOCTTY', 'O_NOATIME']) {
       const fd = shim.fs.openSync!('data.txt', O_RDONLY! | shim.fs.constants[name]!) as number
       shim.fs.closeSync!(fd)

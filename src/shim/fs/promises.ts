@@ -19,11 +19,12 @@ import { mkdtempDisposable } from './disposable.js'
 import { watchPromise } from './watch.js'
 import {
   doAccess, doAppendFile, doMkdir, doReaddir, doReadFile, doReadlink, doRealpath, doRename, doRm, doRmdir, doStat,
-  doSymlink, doUnlink, doUtimes, doWriteFile,
+  doSymlink, doUnlink, doUtimes,
   type MkdirOptions, type ReaddirOptions, type ReadFileOptions, type RmdirOptions, type RmOptions, type WriteFileOptions
 } from './core.js'
 import { statsFor, wantsBigInt, type NodeBigIntStats, type NodeDirent, type NodeStats, type StatOptions } from './stats.js'
 import { FS_CONSTANTS } from './constants.js'
+import { prepareWriteFile, writeFilePrepared } from './write-file.js'
 import { encodingOf } from '../encoding.js'
 import { pathText, type PathLike } from './paths.js'
 import { checkedTimes } from './timestamp.js'
@@ -39,8 +40,8 @@ async function readFile (path: PathLike | NodeFileHandle, options?: ReadFileOpti
   return await doReadFile(path, given.encoding, { flag: given.flag === '' ? 'r' : given.flag, signal: given.signal })
 }
 
-async function writeFile (path: PathLike, data: unknown, options?: WriteFileOptions | string): Promise<void> {
-  await doWriteFile(path, data, options)
+async function writeFile (path: PathLike | NodeFileHandle, data: unknown, options?: WriteFileOptions | string): Promise<void> {
+  await writeFilePrepared(path, data, prepareWriteFile(path, data, options, true))
 }
 
 async function appendFile (path: PathLike | NodeFileHandle, data: unknown, options?: WriteFileOptions | string | null): Promise<void> {

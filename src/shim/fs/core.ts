@@ -93,7 +93,7 @@ function throwIfAborted (signal: AbortSignal | undefined): void {
 }
 
 /** The open handle a descriptor or a `FileHandle` stands for. A closed `FileHandle` has the descriptor -1, which Node's check of one reports. */
-function openedHandle (target: number | NodeFileHandle, syscall: string): NodeFileHandle {
+export function openedHandle (target: number | NodeFileHandle, syscall: string): NodeFileHandle {
   const handle = asyncHandleOf(typeof target === 'number' ? target : target.fd, syscall)
   if (!(handle instanceof Error)) return handle
   if (typeof target !== 'number') throw outOfRangeError('fd', '>= 0 && <= 2147483647', -1)
@@ -115,7 +115,7 @@ export async function doReadFile (path: PathLike | number | NodeFileHandle, enco
   }
   if (signal?.aborted === true) throw abortError(signal)
   const request = openRequest(extras.flag as string | number | null | undefined)
-  const plain = request.flags === 'r' && !request.synchronous && !request.directory
+  const plain = request.flags === 'r' && !request.synchronous && !request.directory && request.direct !== true
   if (!plain) {
     const handle = await openHandle(path, extras.flag as string | number | null | undefined)
     try {
@@ -148,8 +148,17 @@ export async function doWriteFile (path: PathLike, data: unknown, options: Write
   const confined = await confine(path, 'open')
   if (isRootPath(confined)) rootIsDirectoryError('open')
   const existed = await existedBefore(confined)
+  await assertParentFolder(confined, path)
   await guarded(async () => { await getOrivon().fs.writeFile(confined, bytes) }, { syscall: 'open', path })
   announceWrite(confined, existed)
+}
+
+/** The host's whole-file write makes the folders above a file, where Node fails `ENOENT`: a nested path's folder is asked for first. */
+async function assertParentFolder (confined: string, path: PathLike): Promise<void> {
+  const folder = dirname(confined)
+  if (folder === '.' || folder === '/' || isRootPath(folder)) return
+  const stat = await guarded(async () => await getOrivon().fs.stat(folder), { syscall: 'open', path })
+  if (!stat.isDirectory) throw fsError('ENOTDIR', 'not a directory', 'open', pathText(path))
 }
 
 /** Whether `confined` exists, asked only while something watches (notices.ts): a creating write announces 'rename' first. Unknown reads as existing. */

@@ -307,12 +307,7 @@ describe('the callback open/read/write/close family', () => {
   })
 })
 
-// openByFd (fs.open/fs.promises.open) and openByFdSync (fs.openSync) are
-// two separate tables (this file's own `openByFdSync` doc comment says why
-// they were not unified even though the broker itself could address the
-// same handle either way) -- an fd real in one family must still fail
-// EBADF, not silently succeed or hang, when handed to the other family, and
-// the message must name which family actually holds it.
+// The *Sync calls over a fake twin, and a descriptor they opened read by the callback family.
 describe('the *Sync fd family (openSync/readSync/writeSync/fstatSync/closeSync)', () => {
   const SYNCHRONOUS = Symbol.for('orivon.synchronous')
 
