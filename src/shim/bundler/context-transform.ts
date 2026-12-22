@@ -272,6 +272,7 @@ export function transform (code: string, parse: Parse, notes?: Notes): Carried |
     if (pattern.type === 'AssignmentPattern') {
       if (!takesName(pattern.right)) resuming(pattern.right)
       else if (pattern.right.type === 'ClassExpression') {
+        // It runs its heritage, then its computed keys, then its static parts.
         const { superClass, body } = pattern.right
         if (superClass !== null) resuming(superClass)
         for (const member of body.body) if (member.computed === true) resuming(member.key)

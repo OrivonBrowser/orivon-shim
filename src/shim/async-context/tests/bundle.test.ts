@@ -131,12 +131,12 @@ als.run('S', () => clash()).then((v) => console.log(JSON.stringify(v)))
     expect(run(join(dir, 'out.mjs'))).toBe('function')
   }, 60_000)
 
-  it('maps a rewritten line back to the original columns', async () => {
-    const source = `${STORE}export async function first (probe) {\n  const one = await probe(1); const two = await probe(await probe(one))\n  return two\n}\n`
-    const dir = app({ 'entry.mjs': source })
-    await bundle(dir, 'entry.mjs', { sourcemap: 'external', format: 'esm' })
+  it.each([['entry.mjs', ''], ['entry.ts', ': any']])('maps a rewritten line back to the original columns, %s', async (entry, type) => {
+    const source = `${STORE}export async function first (probe${type}) {\n  const one = await probe(1); const two = await probe(await probe(one))\n  return two\n}\n`
+    const dir = app({ [entry]: source })
+    await bundle(dir, entry, { sourcemap: 'external', format: 'esm' })
     const map = JSON.parse(readFileSync(join(dir, 'out.mjs.map'), 'utf8')) as { sources: string[], sourcesContent: string[] }
-    expect(map.sourcesContent[map.sources.findIndex((name) => name.endsWith('entry.mjs'))]).toBe(source)
+    expect(map.sourcesContent[map.sources.findIndex((name) => name.endsWith(entry))]).toBe(source)
     const lines = output(dir).split('\n')
     const line = lines.findIndex((text) => text.includes('const two')) + 1
     const column = lines[line - 1]!.indexOf('const two')
