@@ -1,8 +1,7 @@
 // `tls.getCACertificates`: the four lists Node 24 answers, as far as a page can know them. `bundled` is the list
 // Node ships (`tls.rootCertificates`, ./root-certificates.ts); `default` is the list an app set, or the
-// bundled one while it has set none; `system` and `extra` are empty, because the browser's store and the environment's
-// extra certificates are not something a page can read, and Node answers `extra` with an empty list when the
-// environment names none. The browser verifies a connection against its own store whichever list `default` shows
+// bundled one with the extra roots while it has set none; `extra` is what `NODE_EXTRA_CA_CERTS` names
+// (./tls-extra-ca.ts); `system` is empty, because a page cannot read the browser's store. The browser verifies a connection against its own store whichever list `default` shows
 // (./tls-default-ca.ts says what a connection sends). `default` is the list as it stands now; a `secureContext` holds the
 // one that stood when the context was made (./tls-context.ts), as Node's does.
 
@@ -10,6 +9,7 @@ import { invalidArgType } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
 import { configuredCACertificates } from './tls-default-ca.js'
 import { bundledRootCertificates } from './root-certificates.js'
+import { extraCACertificates } from './tls-extra-ca.js'
 
 /** Node's `util.inspect` of a string, cut at 128 characters as ERR_INVALID_ARG_VALUE cuts it. */
 function inspectedString (value: string): string {
@@ -26,11 +26,10 @@ function inspectedString (value: string): string {
 
 let defaultCopy: readonly string[] | undefined
 const system: readonly string[] = Object.freeze([])
-const extra: readonly string[] = Object.freeze([])
 
 /** The bundled list, as its own frozen copy: Node answers `default` with an array of its own while an app has set none. */
 function bundledDefault (): readonly string[] {
-  defaultCopy ??= Object.freeze([...bundledRootCertificates()])
+  defaultCopy ??= Object.freeze([...bundledRootCertificates(), ...extraCACertificates()])
   return defaultCopy
 }
 
@@ -41,7 +40,7 @@ export function getCACertificates (type: unknown = 'default'): readonly string[]
     case 'default': return configuredCACertificates() ?? bundledDefault()
     case 'bundled': return bundledRootCertificates()
     case 'system': return system
-    case 'extra': return extra
+    case 'extra': return extraCACertificates()
     default: throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'type' is invalid. Received ${inspectedString(type)}`)
   }
 }
