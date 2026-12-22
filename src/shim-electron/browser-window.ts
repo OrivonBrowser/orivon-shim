@@ -25,11 +25,13 @@
 
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
+import { createFullScreen, type FullScreen } from './full-screen.js'
 import { openHiddenFrame } from './hidden-frame.js'
+import { createReplaceableSeat } from './page-seat.js'
 import type { BrowserWindowLike, CreateWindowModel, FrameJoin, FrameSeat, PageHost, RealmGlobal, WindowModel } from './seams.js'
 import { WebContents, chooseSession, sideOf, type WindowEnv } from './web-contents.js'
 import { createViews, type ViewLike, type Views } from './web-contents-view.js'
-import { electronEvent, matchPage, type PageSeat, type PageWindow } from './window-load.js'
+import { electronEvent, failedLoad, matchPage, type PageSeat, type PageWindow } from './window-load.js'
 
 /** The options a window reads. Every other one is accepted and has no effect: there is no window to shape. */
 interface WindowOptions {
@@ -77,6 +79,12 @@ interface State {
   /** The options the window was constructed with, for what reads one of its own (`windowOptions`). */
   readonly options: object
   shown: boolean
+  /** What was asked of `setFullScreen`, `setSimpleFullScreen` and `setKiosk`, and what carries them out: the tab's window only. */
+  readonly screen: FullScreen | undefined
+  simple: boolean
+  kiosk: boolean
+  /** The bounds last read while the window was neither maximised nor full screen. */
+  normal: Rectangle | undefined
 }
 
 // Under a symbol, for the reason `web-contents.ts` gives.
@@ -108,14 +116,15 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
   let contentsMade = 1
 
   const tabHost = Promise.resolve(env.page)
-  const tabSeat: PageSeat = {
+  // The first window's page, which `replace` can move to another seat.
+  const tabSeat = createReplaceableSeat({
     foreign: false,
     realm: () => env.global,
     host: () => env.page,
     whenHost: () => tabHost,
     window: () => windows[0],
     accept: () => {}
-  }
+  })
   const tab = new WebContents(env, 1, tabSeat)
 
   /**
@@ -142,7 +151,8 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
         }
         const element = openHiddenFrame(env.global, { id: window.id, path: page.path, width: size.width, height: size.height })
         waiting.push({ owner: window, contents: window.webContents, webSecurity: window[STATE].webSecurity, path: page.path, element, join })
-        watchFrame(element, `window ${String(window.id)}`, page.path, () => frame !== undefined)
+        watchFrame(element, `window ${String(window.id)}`, page.path, () => frame !== undefined,
+          () => { failedLoad(window.webContents, address, window.webContents.mainFrame, env.report) })
       }
     }
   }
@@ -153,7 +163,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
    * document that has loaded unjoined never joins, and its window or view goes on waiting. The empty document a frame
    * begins with is not its page yet.
    */
-  const watchFrame = (element: HTMLIFrameElement, who: string, path: string, joined: () => boolean): void => {
+  const watchFrame = (element: HTMLIFrameElement, who: string, path: string, joined: () => boolean, failed: () => void): void => {
     let told = false
     element.addEventListener('load', () => {
       if (told || joined()) return
@@ -163,6 +173,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
         // A document of another origin stands where the page should be: it is not the app's, and cannot join.
       }
       told = true
+      failed()
       env.report(refuse('BrowserWindow.loadURL', 'desktop-shell',
         `${who} loaded '${path}' in its frame, and the page did not join the app, so it never finishes loading. ` +
         'The page of a later window is a file of the Web3site that a build listed and fitted, as is a view\'s: it starts with the boot, which joins the app from the frame.'))
@@ -198,7 +209,17 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       this.id = ordinal
       this.webContents = ordinal === 1 ? tab : new WebContents(env, ++contentsMade, seat)
       chooseSession(this.webContents, given.webPreferences)
-      this[STATE] = { seat, preload: typeof preload === 'string' ? preload : undefined, webSecurity, options: given, shown: given.show !== false }
+      this[STATE] = {
+        seat,
+        preload: typeof preload === 'string' ? preload : undefined,
+        webSecurity,
+        options: given,
+        shown: given.show !== false,
+        screen: ordinal === 1 ? createFullScreen(() => seat.realm()) : undefined,
+        simple: false,
+        kiosk: false,
+        normal: undefined
+      }
       windows.push(this)
       if (!webSecurity && ordinal === 1) beside.openToOtherOrigins?.(env.global, this.webContents)
       if (typeof given.backgroundColor === 'string') this.setBackgroundColor(given.backgroundColor)
@@ -208,7 +229,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     /** `false` for a window created with `show: false` until `show()`, for a later window (it runs hidden), and while the tab is in the background. */
     isVisible (): boolean {
       const { seat, shown } = this[STATE]
-      return shown && !seat.foreign && seat.realm()?.document?.visibilityState !== 'hidden'
+      return shown && this.id === 1 && seat.realm()?.document?.visibilityState !== 'hidden'
     }
 
     /** Whether the document has the focus. */
@@ -222,7 +243,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     isMaximized (): boolean {
       const { seat } = this[STATE]
       const page = seat.realm() as PageWindow | undefined
-      if (seat.foreign || page?.screen === undefined || typeof page.outerWidth !== 'number' || typeof page.outerHeight !== 'number') return false
+      if (this.id !== 1 || page?.screen === undefined || typeof page.outerWidth !== 'number' || typeof page.outerHeight !== 'number') return false
       return page.outerWidth >= page.screen.availWidth && page.outerHeight >= page.screen.availHeight
     }
 
@@ -234,9 +255,33 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
 
     /** The page's inner size, at the browser window's place on the screen. A tab has no frame, so the content bounds are the same. */
     getBounds (): Rectangle {
-      const page = this[STATE].seat.realm() as PageWindow | undefined
-      return { x: whole(page?.screenX), y: whole(page?.screenY), width: whole(page?.innerWidth), height: whole(page?.innerHeight) }
+      const state = this[STATE]
+      const page = state.seat.realm() as PageWindow | undefined
+      const bounds = { x: whole(page?.screenX), y: whole(page?.screenY), width: whole(page?.innerWidth), height: whole(page?.innerHeight) }
+      if (!this.isMaximized() && !this.isFullScreen()) state.normal = { ...bounds }
+      return bounds
     }
+
+    /** The bounds the window had before it filled the screen, as last read; the current ones where it never was smaller. */
+    getNormalBounds (): Rectangle {
+      const bounds = this.getBounds()
+      return { ...this[STATE].normal ?? bounds }
+    }
+
+    /** The tab's window shows its page full screen, at once after a click or a key and else at the next one. A later window does nothing. */
+    setFullScreen (flag: boolean): void { this[STATE].screen?.set(Boolean(flag)) }
+    setSimpleFullScreen (flag: boolean): void {
+      this[STATE].simple = Boolean(flag)
+      this.setFullScreen(flag)
+    }
+
+    isSimpleFullScreen (): boolean { return this[STATE].simple }
+    setKiosk (flag: boolean): void {
+      this[STATE].kiosk = Boolean(flag)
+      this.setFullScreen(flag)
+    }
+
+    isKiosk (): boolean { return this[STATE].kiosk }
 
     getContentBounds (): Rectangle { return this.getBounds() }
 
@@ -264,7 +309,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     /** Nothing appears: the tab is already on screen. A window created with `show: false` turns visible and emits `show`; a later window stays hidden. */
     show (): void {
       const state = this[STATE]
-      if (state.shown || state.seat.foreign) return
+      if (state.shown || this.id !== 1) return
       state.shown = true
       this.emit('show', electronEvent())
     }
@@ -304,7 +349,8 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     },
     join: async ({ element, path, contents, owner, webSecurity }) => await new Promise<FrameJoin>((resolve) => {
       waiting.push({ owner, contents, webSecurity, path, element, join: resolve })
-      watchFrame(element, `the view of webContents ${String(contents.id)}`, path, () => !waiting.some((entry) => entry.element === element))
+      watchFrame(element, `the view of webContents ${String(contents.id)}`, path, () => !waiting.some((entry) => entry.element === element),
+        () => { failedLoad(contents, contents.getURL(), contents.mainFrame, env.report) })
     }),
     openPage: beside.openToOtherOrigins === undefined ? undefined : (realm, contents, page) => { beside.openToOtherOrigins?.(realm, contents, page) },
     first: () => windows[0],

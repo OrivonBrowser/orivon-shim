@@ -61,20 +61,23 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('BrowserWindow')('inert',
     'hide showInactive blur center maximize unmaximize minimize restore moveTop moveAbove flashFrame setSize setContentSize setBounds setContentBounds ' +
     'setPosition setMinimumSize setMaximumSize setResizable setMovable setMinimizable setMaximizable setFullScreenable setClosable setFocusable setEnabled ' +
-    'setAlwaysOnTop setFullScreen setSimpleFullScreen setKiosk setSkipTaskbar setIcon setOverlayIcon setProgressBar ' +
+    'setAlwaysOnTop setSkipTaskbar setIcon setOverlayIcon setProgressBar ' +
     'setAspectRatio setOpacity setHasShadow setIgnoreMouseEvents setContentProtection setVisibleOnAllWorkspaces setSheetOffset ' +
     'setRepresentedFilename setDocumentEdited setParentWindow setVibrancy setBackgroundMaterial setTitleBarOverlay setWindowButtonVisibility setTouchBar ' +
     'setAppDetails setThumbnailClip setThumbnailToolTip setAutoHideCursor',
     `Do nothing: ${NO_WINDOW}, so a page cannot size, move, stack, hide or decorate it.`, 'does nothing: the browser owns the window'),
-  ...each('BrowserWindow')('inert', 'isDestroyed isMinimized isAlwaysOnTop isKiosk isSimpleFullScreen isModal ' +
+  ...each('BrowserWindow')('inert', 'isDestroyed isMinimized isAlwaysOnTop isModal ' +
     'isDocumentEdited isVisibleOnAllWorkspaces isContentProtected isTabletMode hasShadow setThumbarButtons',
     'Answer `false`, as a plain tab would. A page cannot tell a minimized window from a hidden tab: `isVisible()` says that.', 'always false', { returns: false }),
   ...each('BrowserWindow')('inert', 'isResizable isMovable isMinimizable isMaximizable isFullScreenable isClosable isFocusable isEnabled', 'Answer ' +
     '`true`: the person can do each to the browser window.', 'always true', { returns: true }),
   ...each('BrowserWindow')('inert', 'getMinimumSize getMaximumSize', 'Answer `[0, 0]`: no limit is set.', 'always [0, 0]', { returns: [0, 0] }),
-  ...each('BrowserWindow')('inert', 'getNormalBounds',
-    'Answers an empty rectangle: a page does not know the window\'s size when it is not maximized.', 'always an empty rectangle', { returns: { x: 0,
-    y: 0, width: 0, height: 0 } }),
+  ...each('BrowserWindow')('different', 'getNormalBounds', 'Answers the current bounds, or, while the window is maximized or full screen, the ' +
+    'ones last read before it was.', 'the bounds last read before filling the screen'),
+  ...each('BrowserWindow')('different', 'setFullScreen setSimpleFullScreen setKiosk isSimpleFullScreen isKiosk', 'The tab\'s window shows its page ' +
+    'full screen, or leaves it: at once just after a click or a key, and else at the next one, because the browser allows it only then. ' +
+    '`isKiosk` and `isSimpleFullScreen` answer what was set. The person can leave full screen at any time, and a kiosk does not hold them. A ' +
+    'hidden window does nothing.', 'full screen of the page, after a click or a key'),
   ...each('BrowserWindow')('inert', 'getOpacity', 'Answers `1`.', 'always 1', { returns: 1 }),
   ...each('BrowserWindow')('inert', 'getParentWindow getBrowserView', 'Answer `null`.', 'always null', { returns: null }),
   ...each('BrowserWindow')('inert', 'getChildWindows getBrowserViews', 'Answer an empty list.', 'always empty', { returns: [] })
