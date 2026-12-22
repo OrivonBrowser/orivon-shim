@@ -31,7 +31,8 @@ function shimModuleAliases (): Alias[] {
       replacement: '$&',
       async customResolver (_source, importer, options) {
         if (!isShimImporter(importer)) return null
-        return await this.resolve(target, importer, { ...options, skipSelf: true })
+        const { importerAttributes, ...rest } = options
+        return await this.resolve(target, importer, { ...rest, ...(importerAttributes === undefined ? {} : { importerAttributes }), skipSelf: true })
       }
     }
   })

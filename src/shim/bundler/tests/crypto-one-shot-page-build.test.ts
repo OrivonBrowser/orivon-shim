@@ -11,12 +11,12 @@ import { fileURLToPath } from 'node:url'
 import esbuild from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { orivonShimPlugin } from '../esbuild-plugin.js'
+import { ABSENT_HERE } from '../../polyfills/tests/support/absent-ciphers.js'
 
 const PROGRAM = String.raw`
 import { Buffer as PageBuffer } from 'buffer'
 import shim from 'crypto'
 import * as named from 'crypto'
-import { ABSENT_HERE } from '../../polyfills/tests/support/absent-ciphers.js'
 globalThis.Buffer = PageBuffer
 const real = process.getBuiltinModule('node:crypto')
 const out = {}
