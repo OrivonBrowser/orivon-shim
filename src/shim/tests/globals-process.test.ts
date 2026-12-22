@@ -29,7 +29,7 @@ describe('process fields', () => {
     expect(process.versions['node']).toBe(NODE_BUILTIN_EXPORTS.nodeVersion)
     expect(process.argv).toEqual([])
     expect(process.execArgv).toEqual([])
-    expect(process.execPath).toBe('')
+    expect(process.execPath).toBe('/usr/local/bin/node')
     expect(process.pid).toBeGreaterThan(0)
     expect(process.title).toBe('node')
     expect(process.arch).toBe('x64')

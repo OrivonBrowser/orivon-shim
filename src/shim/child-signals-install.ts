@@ -6,5 +6,7 @@
 // there is no `process.send`, and it does nothing.
 
 import { installSignals } from './child-signals.js'
+import { FORK_LIVENESS_SYMBOL } from './worker/symbols.js'
 
-installSignals((globalThis as { process?: unknown }).process)
+// A Node process that imports this package has a `process.send` of its own; only a forked child's realm carries the mark.
+if ((globalThis as Record<symbol, unknown>)[FORK_LIVENESS_SYMBOL] !== undefined) installSignals((globalThis as { process?: unknown }).process)
