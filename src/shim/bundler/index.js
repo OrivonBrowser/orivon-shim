@@ -1698,7 +1698,8 @@ var NODE_CALL = /(?<![\w$]|function\s)(?:spawn|spawnSync|execFile|execFileSync)\
 var LITERAL = String.raw`(?:'[^'\\\n]*'|"[^"\\\n]*"|` + "`[^`\\\\$\\n]*`)";
 var RELATIVE_LITERAL = String.raw`(?:'\.\.?\/[^'\\\n]*'|"\.\.?\/[^"\\\n]*")`;
 var JOIN = String.raw`(?:\(\s*0\s*,\s*[\w$]+\s*\.\s*(?:join|resolve)\s*\)|(?<![\w$.])(?:[\w$]+\s*\.\s*)?(?:join|resolve))`;
-var DIR = String.raw`(?:__dirname|import\.meta\.dirname|(?:path\s*\.\s*)?dirname\s*\(\s*fileURLToPath\s*\(\s*import\.meta\.url\s*\)\s*\))`;
+var META_URL2 = String.raw`(?:(?:import\s*\.\s*meta|__orivonImportMeta)\s*\.\s*url|\(\s*"file:\/\/\/[^"\n]*"\s*\)|"file:\/\/\/[^"\n]*")`;
+var DIR = String.raw`(?:__dirname|import\.meta\.dirname|(?:path\s*\.\s*)?dirname\s*\(\s*fileURLToPath\s*\(\s*(?:import\.meta|__orivonImportMeta)\.url\s*\)\s*\))`;
 var ANYWHERE = [
   // join(__dirname, 'a', 'b.js'), path.resolve(import.meta.dirname, '../b.js')
   { pattern: `${JOIN}\\s*\\(\\s*${DIR}\\s*,\\s*(${LITERAL}(?:\\s*,\\s*${LITERAL})*)\\s*,?\\s*\\)`, at: (parts, { folder }) => join5(folder, ...parts) },
@@ -1707,9 +1708,9 @@ var ANYWHERE = [
   { pattern: `\`\\$\\{${DIR}\\}([^\`$]*)\``, at: ([name], { folder }) => join5(folder, name) },
   // require.resolve('./b'), new URL('./b.js', import.meta.url), and fileURLToPath of it
   { pattern: `require\\s*\\.\\s*resolve\\s*\\(\\s*(${RELATIVE_LITERAL})\\s*\\)`, at: ([name], { folder }) => resolve4(folder, name), replaced: "path" },
-  { pattern: `new\\s+URL\\s*\\(\\s*(${LITERAL})\\s*,\\s*import\\.meta\\.url\\s*\\)`, at: ([name], { folder }) => resolve4(folder, name), replaced: "url" },
+  { pattern: `new\\s+URL\\s*\\(\\s*(${LITERAL})\\s*,\\s*${META_URL2}\\s*\\)`, at: ([name], { folder }) => resolve4(folder, name), replaced: "url" },
   // fileURLToPath(import.meta.url + '/../b.js')
-  { pattern: `fileURLToPath\\s*\\(\\s*import\\.meta\\.url\\s*\\+\\s*(${LITERAL})\\s*\\)`, at: ([name], { file }) => join5(file, name), replaced: "path" }
+  { pattern: `fileURLToPath\\s*\\(\\s*${META_URL2}\\s*\\+\\s*(${LITERAL})\\s*\\)`, at: ([name], { file }) => join5(file, name), replaced: "path" }
 ];
 var AS_ARGUMENT = [
   ...ANYWHERE.slice(0, 3),
@@ -1718,7 +1719,7 @@ var AS_ARGUMENT = [
   { pattern: `(?:path\\s*\\.\\s*)?resolve\\s*\\(\\s*(${LITERAL})\\s*\\)`, at: ([name], { root }) => resolve4(root, name), replaced: "path" },
   { pattern: "__filename", at: (_parts, { file }) => file },
   { pattern: `require\\s*\\.\\s*resolve\\s*\\(\\s*(${LITERAL})\\s*\\)`, at: ([name], { folder }) => resolve4(folder, name), replaced: "path" },
-  { pattern: `(?:fileURLToPath\\s*\\(\\s*)?new\\s+URL\\s*\\(\\s*(${LITERAL})\\s*,\\s*import\\.meta\\.url\\s*\\)\\s*\\)?`, at: ([name], { folder }) => resolve4(folder, name), replaced: "path" }
+  { pattern: `(?:fileURLToPath\\s*\\(\\s*)?new\\s+URL\\s*\\(\\s*(${LITERAL})\\s*,\\s*${META_URL2}\\s*\\)\\s*\\)?`, at: ([name], { folder }) => resolve4(folder, name), replaced: "path" }
 ];
 var THREADED = /worker|thread|child_process|piscina|tinypool|synckit/i;
 var TARGET = /\btarget\s*:\s*(['"])((?:@[\w.-]+\/)?[\w.-]+(?:\/[\w./-]+)?)\1/g;

@@ -26,7 +26,9 @@ const NODE_CALL = /(?<![\w$]|function\s)(?:spawn|spawnSync|execFile|execFileSync
 const LITERAL = String.raw`(?:'[^'\\\n]*'|"[^"\\\n]*"|` + '`[^`\\\\$\\n]*`' + ')'
 const RELATIVE_LITERAL = String.raw`(?:'\.\.?\/[^'\\\n]*'|"\.\.?\/[^"\\\n]*")`
 const JOIN = String.raw`(?:\(\s*0\s*,\s*[\w$]+\s*\.\s*(?:join|resolve)\s*\)|(?<![\w$.])(?:[\w$]+\s*\.\s*)?(?:join|resolve))`
-const DIR = String.raw`(?:__dirname|import\.meta\.dirname|(?:path\s*\.\s*)?dirname\s*\(\s*fileURLToPath\s*\(\s*import\.meta\.url\s*\)\s*\))`
+/** `import.meta.url` as written, or as the step before this one leaves it (program-identity.ts). */
+const META_URL = String.raw`(?:(?:import\s*\.\s*meta|__orivonImportMeta)\s*\.\s*url|\(\s*"file:\/\/\/[^"\n]*"\s*\)|"file:\/\/\/[^"\n]*")`
+const DIR = String.raw`(?:__dirname|import\.meta\.dirname|(?:path\s*\.\s*)?dirname\s*\(\s*fileURLToPath\s*\(\s*(?:import\.meta|__orivonImportMeta)\.url\s*\)\s*\))`
 
 interface Place { readonly folder: string, readonly root: string, readonly file: string }
 interface Form {
@@ -45,9 +47,9 @@ const ANYWHERE: readonly Form[] = [
   { pattern: `\`\\$\\{${DIR}\\}([^\`$]*)\``, at: ([name], { folder }) => join(folder, name as string) },
   // require.resolve('./b'), new URL('./b.js', import.meta.url), and fileURLToPath of it
   { pattern: `require\\s*\\.\\s*resolve\\s*\\(\\s*(${RELATIVE_LITERAL})\\s*\\)`, at: ([name], { folder }) => resolve(folder, name as string), replaced: 'path' },
-  { pattern: `new\\s+URL\\s*\\(\\s*(${LITERAL})\\s*,\\s*import\\.meta\\.url\\s*\\)`, at: ([name], { folder }) => resolve(folder, name as string), replaced: 'url' },
+  { pattern: `new\\s+URL\\s*\\(\\s*(${LITERAL})\\s*,\\s*${META_URL}\\s*\\)`, at: ([name], { folder }) => resolve(folder, name as string), replaced: 'url' },
   // fileURLToPath(import.meta.url + '/../b.js')
-  { pattern: `fileURLToPath\\s*\\(\\s*import\\.meta\\.url\\s*\\+\\s*(${LITERAL})\\s*\\)`, at: ([name], { file }) => join(file, name as string), replaced: 'path' }
+  { pattern: `fileURLToPath\\s*\\(\\s*${META_URL}\\s*\\+\\s*(${LITERAL})\\s*\\)`, at: ([name], { file }) => join(file, name as string), replaced: 'path' }
 ]
 
 /** The forms that name a file only as the script of a `fork`, a `Worker` or a `node` command. */
@@ -58,7 +60,7 @@ const AS_ARGUMENT: readonly Form[] = [
   { pattern: `(?:path\\s*\\.\\s*)?resolve\\s*\\(\\s*(${LITERAL})\\s*\\)`, at: ([name], { root }) => resolve(root, name as string), replaced: 'path' },
   { pattern: '__filename', at: (_parts, { file }) => file },
   { pattern: `require\\s*\\.\\s*resolve\\s*\\(\\s*(${LITERAL})\\s*\\)`, at: ([name], { folder }) => resolve(folder, name as string), replaced: 'path' },
-  { pattern: `(?:fileURLToPath\\s*\\(\\s*)?new\\s+URL\\s*\\(\\s*(${LITERAL})\\s*,\\s*import\\.meta\\.url\\s*\\)\\s*\\)?`, at: ([name], { folder }) => resolve(folder, name as string), replaced: 'path' }
+  { pattern: `(?:fileURLToPath\\s*\\(\\s*)?new\\s+URL\\s*\\(\\s*(${LITERAL})\\s*,\\s*${META_URL}\\s*\\)\\s*\\)?`, at: ([name], { folder }) => resolve(folder, name as string), replaced: 'path' }
 ]
 
 /** A file that may start a thread or a child, or name the script of one for a package that does. */
