@@ -30,10 +30,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["rm", "rmdir"],
-          "note": "`maxRetries` and `retryDelay` are checked and used by nothing: nothing is retried.",
-          "report": "maxRetries and retryDelay are not used",
+          "note": "`maxRetries` and `retryDelay` work as in Node. A tree is removed by one broker call, so the retries are of the whole removal, where Node counts them for each entry.",
+          "report": "a recursive removal is retried as a whole",
           "absent": false
         },
         {
@@ -189,10 +189,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["createReadStream", "createWriteStream"],
-          "note": "Answer an `fs.ReadStream` or `fs.WriteStream`. The `fs` and `signal` options are ignored, and a `FileHandle` given as `fd` is read and written itself and kept open until the stream ends, as in Node.",
-          "report": "the fs and signal options are ignored",
+          "note": "Answer an `fs.ReadStream` or `fs.WriteStream`, with Node's `fs`, `signal` and `FileHandle` options. Without the `fs` option the file is opened and read directly, so a replaced `fs.open` or `fs.read` is not called, and `mode` is not kept, as no file here has a mode.",
+          "report": "a replaced fs.open is not used without the fs option",
           "absent": false
         },
         {
@@ -310,8 +310,8 @@
         {
           "level": "different",
           "members": ["ReadStream", "WriteStream", "FileReadStream", "FileWriteStream"],
-          "note": "`FileReadStream` and `FileWriteStream` are the same classes, as in Node. They are constructors that a library can call with `apply(this, arguments)` and subclass with its own `open()`, as graceful-fs and fs-extra do, and a `class` can extend them. They derive from the page's `stream`, which has no `_construct`, so a class opens its file itself (or waits for the `open()` that replaced its own) and destroys itself at the end, at `finish` and on an error. The `fs` and `signal` options are ignored, and a `FileHandle` given as `fd` is read and written itself and kept open until the stream ends, as in Node.",
-          "report": "built on the page's stream, which has no _construct",
+          "note": "`FileReadStream` and `FileWriteStream` are the same classes, as in Node. They are constructors that a library can call with `apply(this, arguments)` and subclass with its own `open()`, as graceful-fs and fs-extra do, and a `class` can extend them. The `fs`, `signal` and `FileHandle` options are Node's. Without the `fs` option the file is opened and read directly, so a replaced `fs.open` or `fs.read` is not called, `mode` is not kept, and calling `open()` warns of no deprecation.",
+          "report": "a replaced fs.open is not used without the fs option",
           "absent": false
         },
         {
@@ -371,10 +371,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["rm", "rmdir"],
-          "note": "`maxRetries` and `retryDelay` are checked and used by nothing: nothing is retried.",
-          "report": "maxRetries and retryDelay are not used",
+          "note": "`maxRetries` and `retryDelay` work as in Node. A tree is removed by one broker call, so the retries are of the whole removal, where Node counts them for each entry.",
+          "report": "a recursive removal is retried as a whole",
           "absent": false
         },
         {
