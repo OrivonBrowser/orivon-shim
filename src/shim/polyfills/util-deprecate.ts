@@ -70,6 +70,8 @@ export function deprecate<T extends (...args: never[]) => unknown> (fn: T, messa
     if (new.target !== undefined) return ReflectConstruct(fn, args, new.target)
     return ReflectApply(fn, this, args)
   }
+  // Node's name, which a bundle would otherwise change.
+  Object.defineProperty(deprecated, 'name', { value: 'deprecated', configurable: true })
 
   if (modifyPrototype) {
     // The wrapper keeps the prototype chain of `fn`: a function that inherits from another is still that function's kind.
