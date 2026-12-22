@@ -1268,10 +1268,10 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["getCiphers"],
-          "note": "The 58 of Node's 134 names that `createCipheriv` takes: AES in CBC, CCM, CFB, CTR, ECB, GCM, OCB, OFB and key wrap, triple DES in CBC and ECB, ChaCha20 and ChaCha20-Poly1305. ARIA, Camellia, SM4, XTS, the AES-CBC-HMAC pairs, triple DES in CFB and OFB and its key wrap are not listed and not taken.",
-          "report": "lists only the ciphers that work here",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -1305,8 +1305,8 @@
         {
           "level": "security",
           "members": ["Cipheriv", "Decipheriv", "createCipheriv", "createDecipheriv"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. The ciphers `getCiphers` lists, and `des-cbc` and `des-ecb`, which Node refuses. ChaCha20, ChaCha20-Poly1305, AES-CCM, AES-OCB and key wrap give Node's bytes, chunking and errors, except that `setAAD` on ChaCha20-Poly1305 after data is refused. AES and triple DES in the other modes throw errors without Node's codes, and AES-GCM ignores `authTagLength`: its tag is 16 bytes, and a shorter one does not verify.",
-          "report": "not constant-time: {0} runs as JavaScript",
+          "note": "OpenSSL 3.5.4's own ciphers, compiled to WebAssembly in the page: do not assume constant-time behaviour with a secret key. Every cipher `getCiphers` lists, with Node's bytes, chunking and errors. The AES-CBC-HMAC ciphers take whole blocks and no padding, as without TLS records they do in Node.",
+          "report": "not constant-time: {0} runs as WebAssembly",
           "absent": false
         },
         {
@@ -1446,10 +1446,10 @@
           "absent": false
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["getCipherInfo"],
-          "note": "Node's answer, by name or number and with the `keyLength` and `ivLength` options, for every cipher `createCipheriv` takes. Any other cipher gives `undefined`, where Node answers for about 130.",
-          "report": "undefined for ciphers createCipheriv does not take",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
