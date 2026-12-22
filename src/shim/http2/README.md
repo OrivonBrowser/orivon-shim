@@ -14,7 +14,8 @@ A session reads and writes its socket (`net.Socket`, `tls.TLSSocket`, or any `Du
 reaches the network is what those sockets may reach. Nothing here imports the browser or its broker.
 
 A page cannot run its microtasks between two callbacks of one call, so `binding.ts` queues them (`turns.ts`): the socket is
-not read, and nothing is written, until the queue is delivered. A session records Node's `http2` performance entries
+not read, and nothing is written, until the queue is delivered. A stream's callbacks run in the context it was made in.
+A session records Node's `http2` performance entries
 (`../polyfills/perf-entries.ts`).
 
 The three `.js` files are not type-checked. A change to them follows Node's source: what differs from it is said at the top of

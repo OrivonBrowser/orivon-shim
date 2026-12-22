@@ -9,7 +9,7 @@
 
 import { Buffer } from 'buffer'
 import { observed, record } from '../polyfills/perf-entries.js'
-import { fromEventLoop } from '../uncaught.js'
+import { frameHere, fromEventLoop } from '../uncaught.js'
 import { Turns } from './turns.js'
 import constantsFile from '../polyfills/http2-constants.generated.json' with { type: 'json' }
 import { loadedHttp2Engine, setNghttp2Host, type Nghttp2Engine } from './engine.js'
@@ -120,6 +120,8 @@ export class StreamHandle {
   /** Set by a file piped into the stream: more data is wanted. */
   onwantswrite: (() => void) | undefined
   readonly asyncId = nextAsyncId++
+  /** The context the stream was made in: its callbacks run there, as those of Node's handle do. */
+  readonly frame = frameHere()
   category: number
   destroyed = false
   writable = true
@@ -397,6 +399,7 @@ export class SessionHandle {
   ondone: (() => void) | null | undefined
   ongracefulclosecomplete: (() => void) | undefined
   chunksSentSinceLastWrite = 0
+  private readonly frame = frameHere()
   readonly fields: Uint8Array
   readonly maxHeaderPairs: number
   readonly streams = new Map<number, StreamHandle>()
@@ -555,9 +558,10 @@ export class SessionHandle {
   }
 
   /** A callback of the ported JavaScript, in its turn when a read or an earlier callback is ahead of it. */
-  private emit (event: () => void): void {
-    if (this.receiving || this.turns.pending) this.turns.deliver(event)
-    else event()
+  private emit (event: () => void, frame: object | undefined = this.frame): void {
+    const inFrame = (): void => { fromEventLoop(event, frame) }
+    if (this.receiving || this.turns.pending) this.turns.deliver(inFrame)
+    else inFrame()
   }
 
   /** One queued callback, held back from writing as Node's is inside a receive. */
@@ -934,7 +938,7 @@ export class SessionHandle {
     const stream = this.streams.get(id)
     this.framesReceived++
     if (type === FRAME_DATA) {
-      if (stream !== undefined && !stream.destroyed && (flags & FLAG_END_STREAM) !== 0) this.emit(() => { stream.emitRead(UV_EOF) })
+      if (stream !== undefined && !stream.destroyed && (flags & FLAG_END_STREAM) !== 0) this.emit(() => { stream.emitRead(UV_EOF) }, stream.frame)
       else if (length === 0 && this.tooManyInvalid()) return 1
       return 0
     }
@@ -943,7 +947,7 @@ export class SessionHandle {
       const { category } = stream
       this.emit(() => {
         if (!stream.destroyed) run(() => callbacks.headers!.call(this, stream, id, category, flags, headers, sensitive), undefined)
-      })
+      }, stream.frame)
     }
     return 0
   }
@@ -1035,7 +1039,7 @@ export class SessionHandle {
     this.closesWaiting++
     this.turns.deliver(() => {
       this.closesWaiting--
-      close()
+      fromEventLoop(close, stream.frame)
     })
   }
 
@@ -1048,7 +1052,7 @@ export class SessionHandle {
       if (stream.destroyed) return
       stream.emitRead(data.length, data)
       stream.received(id, data.length)
-    })
+    }, stream.frame)
   }
 
   onError (code: number): void {
