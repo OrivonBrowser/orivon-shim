@@ -3,16 +3,44 @@
 // library built on it relies on (replacing Module._load, Module._resolveFilename or an entry of Module._extensions, the
 // order the cache and the parent's children are kept in, how a cycle and a throw are handled) is each a scenario here.
 
+import esbuild from 'esbuild'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import { OrivonShimError } from '../../errors.js'
-import { moduleSides, nodeClass, patched, scrub, shimClass, thrown, type Mod } from '../../tests/support/module-sides.js'
+import { itBesideNode, moduleSides, nodeClass, patched, scrub, shimClass, thrown, type Mod } from '../../tests/support/module-sides.js'
+import { shimEsbuildPlugin } from '../../tests/support/shim-esbuild-plugin.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
 import { loadObservers, loadWithHooks, resolveWithHooks } from '../module-hooks.js'
 
 const { both, compare } = moduleSides()
 
+const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
+
+/** What `script` leaves on `globalThis.__PROBE` when esbuild bundles it through the package's own plugin and it runs as a `<script>` tag runs it. */
+async function bundledProbe (script: string, minify: boolean): Promise<unknown> {
+  const built = await esbuild.build({
+    stdin: { contents: script, resolveDir: REPO_ROOT, sourcefile: 'module-probe.cjs', loader: 'js' },
+    bundle: true,
+    platform: 'browser',
+    format: 'iife',
+    minify,
+    write: false,
+    plugins: [shimEsbuildPlugin()],
+    logLevel: 'silent'
+  })
+  const [output] = built.outputFiles
+  if (output === undefined) throw new Error('esbuild produced no output for the probe')
+  const record = globalThis as unknown as { __PROBE?: unknown }
+  delete record.__PROBE
+  // eslint-disable-next-line no-new-func -- runs esbuild's own IIFE output, the same way a <script> tag would.
+  new Function(output.text)()
+  const probe = record.__PROBE
+  delete record.__PROBE
+  return probe
+}
+
 describe('Module._load and Module._resolveFilename, the functions every require goes through', () => {
-  it('asks _load for every request and _resolveFilename only when the file is not already known to the requirer', () => {
+  itBesideNode('asks _load for every request and _resolveFilename only when the file is not already known to the requirer', () => {
     const calls = compare({ 'c.js': 'module.exports = { c: 1 }' }, (side) => {
       const seen: unknown[] = []
       const { Module } = side
@@ -75,7 +103,7 @@ describe('Module._load and Module._resolveFilename, the functions every require 
 })
 
 describe('the cache, Module._cache', () => {
-  it('is keyed by the resolved file name and shared by every require', () => {
+  itBesideNode('is keyed by the resolved file name and shared by every require', () => {
     compare({ 'a.js': 'module.exports = { n: Math.random() }' }, (side) => {
       const r = side.require
       const first = r('./a.js')
@@ -84,7 +112,7 @@ describe('the cache, Module._cache', () => {
     })
   })
 
-  it('loads a file again once its entry is deleted, and gives the same answer after that', () => {
+  itBesideNode('loads a file again once its entry is deleted, and gives the same answer after that', () => {
     compare({ 'a.js': 'module.exports = { n: Math.random() }' }, (side) => {
       const r = side.require
       const first = r('./a.js')
@@ -104,7 +132,7 @@ describe('the cache, Module._cache', () => {
     })
   })
 
-  it('keeps the first requirer as parent and adds the module to the children of every requirer, once', () => {
+  itBesideNode('keeps the first requirer as parent and adds the module to the children of every requirer, once', () => {
     compare({
       'shared.js': 'module.exports = {}',
       'x.js': "require('./shared'); require('./shared')",
@@ -142,7 +170,7 @@ describe('the cache, Module._cache', () => {
 })
 
 describe('Module._extensions, the handler of each file type', () => {
-  it('has Node\'s three handlers and calls the one registered for a file\'s extension with the module and the file name, on the table', () => {
+  itBesideNode('has Node\'s three handlers and calls the one registered for a file\'s extension with the module and the file name, on the table', () => {
     compare({ 'z.fx': 'text of z', 'data.json': '{"k": 1}' }, (side) => {
       const calls: unknown[] = []
       const { Module } = side
@@ -158,7 +186,7 @@ describe('Module._extensions, the handler of each file type', () => {
     })
   })
 
-  it('uses the longest registered extension, so a handler can own .test.js', () => {
+  itBesideNode('uses the longest registered extension, so a handler can own .test.js', () => {
     compare({ 'q.test.js': 'module.exports = "plain"' }, (side) => {
       const seen: string[] = []
       const handlers = side.Module._extensions
@@ -230,7 +258,7 @@ describe('Module.prototype.load and require', () => {
     })
   })
 
-  it('compiles the file with exports, require, module, __filename and __dirname, and `this` as exports', () => {
+  itBesideNode('compiles the file with exports, require, module, __filename and __dirname, and `this` as exports', () => {
     compare({ 'k.js': 'exports.args = [typeof exports, typeof require, typeof module, __filename, __dirname]; exports.self = this === exports; exports.sameModule = module.exports === exports' }, (side) => side.require('./k'))
   })
 })
@@ -265,7 +293,7 @@ describe('Module._compile and the load observers', () => {
 describe('require.resolve, require.resolve.paths and the arguments of a require', () => {
   const tree = { 'c.js': 'module.exports = 1', 'sub/c.js': 'module.exports = 2' }
 
-  it('resolves from the paths asked for, and from the requirer\'s directory otherwise', () => {
+  itBesideNode('resolves from the paths asked for, and from the requirer\'s directory otherwise', () => {
     compare(tree, (side) => [side.require.resolve('./c'), side.require.resolve('./c', { paths: [`${side.root}/sub`] }), side.require.resolve('./c.js', { paths: [side.root] }), side.require.resolve('fs'), side.require.resolve('node:fs')])
   })
 
@@ -284,7 +312,7 @@ describe('require.resolve, require.resolve.paths and the arguments of a require'
     compare(tree, (side) => [side.require.resolve.paths('./x'), side.require.resolve.paths('fs'), side.require.resolve.paths('node:fs')])
   })
 
-  it('answers resolve.paths for a package name with the node_modules folders above the requirer, up to the root', () => {
+  itBesideNode('answers resolve.paths for a package name with the node_modules folders above the requirer, up to the root', () => {
     for (const side of both(tree)) {
       const paths = side.require.resolve.paths('some-package') as string[]
       expect(paths[0]).toBe(`${side.root}/node_modules`)
@@ -299,7 +327,7 @@ describe('Module._preloadModules', () => {
     expect([shim.Module._preloadModules('x'), shim.Module._preloadModules(undefined), shim.Module._preloadModules.length]).toEqual([node.Module._preloadModules('x'), node.Module._preloadModules(undefined), node.Module._preloadModules.length])
   })
 
-  it('requires each request from the working directory, while isPreloading is true on every module, and not after', () => {
+  itBesideNode('requires each request from the working directory, while isPreloading is true on every module, and not after', () => {
     const [shim, node] = both({ 'pre.js': 'exports.during = module.isPreloading; exports.parentPaths = module.parent.paths.length > 0; exports.parentId = module.parent.id; exports.parentFilename = module.parent.filename' })
     const results: unknown[] = []
     for (const side of [shim, node]) {
@@ -332,6 +360,12 @@ describe('Module._debug', () => {
       expect(side.Module._debug('a message')).toBeUndefined()
     }
   })
+
+  it('is named deprecated in a bundle too, where esbuild renames a function that shares its name with another module\'s', async () => {
+    for (const minify of [false, true]) {
+      expect(await bundledProbe("globalThis.__PROBE = require('module')._debug.name", minify), `minify ${String(minify)}`).toBe(nodeClass._debug.name)
+    }
+  }, 60_000)
 })
 
 describe('Module.runMain', () => {

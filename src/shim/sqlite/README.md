@@ -11,13 +11,17 @@ additions says why this package). Durable: WebAssembly and the synchronous file 
 |---|---|
 | `engine.ts`, `ready.ts` | Loading the engine once; the module a bundle imports first |
 | `engine-types.ts` | The part of the package's API used, typed by hand |
+| `stack.ts` | The engine's C stack: what is left of it, checked where a call enters the engine |
 | `vfs.ts`, `files.ts`, `buffered-file.ts` | The SQLite VFS over the app's files, and the calls it makes |
 | `page-database-files.ts` | The files of a page's main thread (section On the page) |
 | `held.ts`, `held-esm.ts` | The engine's load, put before a program by the plugin |
 | `database-file.ts`, `lock-folder.ts`, `lock-timing.ts` | One database's shared handle and lock states, the lock folder between threads, and its times |
 | `database.ts`, `statement.ts` | `DatabaseSync`, `StatementSync` |
 | `errors.ts`, `constants.ts`, `index.ts` | Node's error shapes, `sqlite.constants`, the module |
-| `functions.ts`, `tag-store.ts` | Scalar and aggregate SQL functions written in JavaScript (how values cross, how an exception fails the call); `createTagStore` |
+| `functions.ts` | Scalar SQL functions written in JavaScript: how values cross, and how an exception fails the call |
+| `aggregate.ts`, `tagstore.ts`, `authorizer.ts`, `shape.ts` | `aggregate` (aggregate and window functions), `createTagStore` and its `SQLTagStore`, `setAuthorizer`, and what makes the classes list and fail as Node's do |
+| `session.ts` | `Session`, `createSession` and `applyChangeset`: the session extension of the engine, called through its WebAssembly exports |
+| `backup.ts`, `backup-copy.ts` | The module's `backup`, and the copy it shares with `better-sqlite3`'s `backup` |
 | `better-sqlite3.ts`, `better-sqlite3-statement.ts`, `better-sqlite3-binding.ts`, `better-sqlite3-errors.ts`, `better-sqlite3-backup.ts` | The `better-sqlite3` API over `DatabaseSync`: `Database`, `Statement`, how arguments bind, `SqliteError`, `backup` |
 
 **What it depends on.** [`../errors.ts`](../errors.ts), [`../node-errors.ts`](../node-errors.ts),
@@ -98,30 +102,79 @@ amendment); anywhere else `new DatabaseSync('<path>')` throws a named `OrivonShi
 one of the app's files, relative or under `/orivon/app`. As in Node, the directory must exist.
 
 **Built:** `DatabaseSync` (`open`, `close`, `exec`, `prepare`, `isOpen`, `isTransaction`, `location`,
-`enableDefensive`, `Symbol.dispose`; options `open`, `readOnly`, `enableForeignKeyConstraints`,
+`function`, `aggregate`, `createTagStore`, `createSession`, `applyChangeset`, `setAuthorizer`, `enableLoadExtension`,
+`loadExtension`, `enableDefensive`, `Symbol.dispose`; options `open`, `readOnly`, `enableForeignKeyConstraints`,
 `enableDoubleQuotedStringLiterals`, `timeout`, `readBigInts`, `returnArrays`, `allowBareNamedParameters`,
-`allowUnknownNamedParameters`, `defensive`), `aggregate`, `createTagStore`, `StatementSync` (`run`, `get`, `all`, `iterate`, `columns`,
-`sourceSQL`, `expandedSQL`, and the four setters), `constants`. Values, errors, named and anonymous
+`allowUnknownNamedParameters`, `defensive`), `StatementSync` (`run`, `get`, `all`, `iterate`, `columns`,
+`sourceSQL`, `expandedSQL`, and the four setters), `SQLTagStore`, `Session`, `backup`, `constants`. Values, errors, named and anonymous
 parameters, and integer range checks are Node's, compared against Node's own `node:sqlite` in
-[`tests/statements.test.ts`](tests/statements.test.ts).
+[`tests/statements.test.ts`](tests/statements.test.ts) and [`tests/surface.test.ts`](tests/surface.test.ts), which also
+holds the shape of both classes: Node's method names, enumerable on the prototype, `isOpen`, `isTransaction`,
+`sourceSQL` and `expandedSQL` as own accessors, the `Symbol.for('sqlite-type')` marker, `TypeError: Illegal invocation`
+for a call on anything else, and an iterator that ends with `null`. Only a statement's first argument may be an object of
+named parameters; one anywhere else is a value that cannot be bound.
 
 `function(name, [options], fn)` takes Node's options `useBigIntArguments`, `varargs`, `deterministic` and
 `directOnly`, and Node's values and errors, compared against Node's own `node:sqlite` in
 [`tests/functions.test.ts`](tests/functions.test.ts).
 
-`aggregate(name, options)` takes `start`, `step`, `inverse` (which lets it run over a window), `result` and the
-options of `function`, and `createTagStore(capacity)` keeps its prepared statements as Node's does
-([`tests/aggregate.test.ts`](tests/aggregate.test.ts)).
+`aggregate(name, options)` registers an aggregate function, and a window function when `options.inverse` is given:
+`start` (a value or a function), `step`, `inverse`, `result`, `varargs`, `directOnly` and `useBigIntArguments`, with
+Node's checks, in Node's order, and its messages. The function takes as many arguments as the longer of `step` and
+`inverse` has after the accumulator; `deterministic` is not read and a `result` that is not a function is ignored, as
+Node does. An exception in any callback fails the statement and is thrown by the call that ran it. The callbacks are
+called in the order Node calls them, window frames included
+([`tests/aggregate.test.ts`](tests/aggregate.test.ts) compares each call).
 
-**Refused by name, `'not-built'`:** `createSession`, `applyChangeset`, the module's `backup`, `Session`.
+`createTagStore([maxSize])` returns an `SQLTagStore` (`all`, `get`, `iterate`, `run`, `clear`, `size()`, `capacity`,
+`db`): a cache of prepared statements by the text of a tagged template, 1000 by default, least recently used out first,
+unbounded for a negative size and none kept for zero ([`tests/tagstore.test.ts`](tests/tagstore.test.ts)). Its values
+bind as anonymous parameters only. `setAuthorizer(callback | null)` installs a callback that SQLite asks, while it
+prepares a statement, whether each step is allowed: it answers `constants.SQLITE_OK`, `SQLITE_DENY` or `SQLITE_IGNORE`,
+and a throw or a bad answer fails the call that prepared the statement with that error
+([`tests/authorizer.test.ts`](tests/authorizer.test.ts)).
 
 `allowExtension` is accepted, and `loadExtension` and `enableLoadExtension` check as Node's do. WebAssembly loads no
 native library, so `loadExtension` then throws Node's `ERR_LOAD_SQLITE_EXTENSION` for a file that cannot be opened.
 
-**Different from Node:** no WAL (`pragma journal_mode = wal` stays `delete`); the locks between threads are
-stricter than Node's (section Locks); `location()` returns the path as given, not resolved against a
+**Different from Node:** the locks between threads are stricter than Node's (section Locks), and the write-ahead
+log's index is memory in the engine's heap: no `-shm` file is made, SQLite pads each commit in the log to a sector
+with a copy of its last frame, as it does where a file system does not promise powersafe overwrite, and a database in
+that mode is held by one thread for as long as it has it open. `location()` returns the path as given, not resolved against a
 directory; a name is never a `file:` URI; the engine's defaults are its own (8 KiB pages, a 16 MiB page cache, and
-temporary tables and sorts in memory unless `pragma temp_store = file`).
+temporary tables and sorts in memory unless `pragma temp_store = file`); the three constructors are bound
+functions shaped as Node's are (own keys `length`, `name`, `arguments`, `caller`, `prototype`, `length` 0, Node's error
+for a call or a construction, a subclass through `new.target`), but `String(DatabaseSync)` prints
+`function () { [native code] }` where Node prints `function DatabaseSync() { [native code] }` (no function written in
+JavaScript prints a name with `[native code]`), and `instanceof` reads the `prototype` the constructor had when the
+module loaded (a bound function takes it from its target), so assigning `DatabaseSync.prototype` is not seen by it; a database has `enableDefensive` and the `defensive` option, which Node 24.11.1 lacks and
+later Nodes have; `setAuthorizer` and `enableLoadExtension(false)` on a closed database are `ERR_INVALID_STATE`, where
+Node 24.11.1 crashes.
+
+## Sessions and changesets
+
+`db.createSession([options])` returns a `Session` that records the changes made to the connection's tables from then on,
+as SQLite does: the option `table` names one table (every table when it is left out or empty) and `db` names an attached
+database (`'main'`). `session.changeset()` and `session.patchset()` answer a `Uint8Array` in SQLite's changeset and
+patchset formats, byte for byte what Node answers for the same statements; a table with no primary key records nothing,
+and a change that is undone leaves no trace. `session.close()` and `Symbol.dispose` end the session; closing the database
+ends its sessions, and a session nobody references is deleted when it is collected. A session is not constructible: `new
+Session()` throws `ERR_ILLEGAL_CONSTRUCTOR`.
+
+`db.applyChangeset(changeset, [options])` applies a changeset or a patchset, given as a `Uint8Array` (a `Buffer` or a
+view into a larger buffer is one), and answers `true` when it applied and `false` when a conflict aborted it, with nothing
+applied. `options.filter(table)` is called once for each table the changeset holds and says whether to apply it
+(any truthy answer does). `options.onConflict(kind)` is called with one of `constants.SQLITE_CHANGESET_DATA`, `NOTFOUND`,
+`CONFLICT`, `CONSTRAINT` and `FOREIGN_KEY`, and answers `SQLITE_CHANGESET_OMIT`, `REPLACE` or `ABORT`; with no handler a
+conflict aborts, and an answer that is not one of the three is SQLite's misuse error, as in Node. Both callbacks are
+called with no receiver and one argument. An exception thrown in either ends the apply, nothing runs again, and the call
+throws that exception. Bytes that are not a changeset throw `ERR_SQLITE_ERROR` with the result code and no `errstr`, as Node's.
+
+The checks and their order are Node's, including its odd ones: `createSession(undefined)` throws where
+`createSession()` does not, and `table`, `db` and `filter` are checked when the object has one of its own, even when it is
+`undefined`, and ignored when it only inherits one. The engine is SQLite 3.53.4 and Node's is 3.50.4, so a changeset cut
+short, which makes Node's apply never return, is `SQLITE_CORRUPT` here. The connection cannot be closed from inside a
+callback (`ERR_INVALID_STATE`, "database is busy"), where Node's closes it under the apply and fails with misuse.
 
 ## Design notes
 
@@ -132,6 +185,16 @@ post-initialisation all sit behind `await`, so even an `instantiateWasm` hook th
 ([`tests/engine-surface.test.ts`](tests/engine-surface.test.ts) measures this and fails if a release
 changes it, at which point `ready.ts` can go). A top-level `await` in a module the bundle imports first
 finishes the start-up before app code runs. An explicit preload step in the fork runtime was not needed.
+
+**A callback that enters the engine again is bounded by the engine's C stack, which nothing else guards.** SQLite calls
+JavaScript (an authorizer, a function, an aggregate, a changeset callback) and the JavaScript can call the engine: an
+authorizer that prepares a statement runs itself again, about 2 KiB of C stack a level. The stack is the first thing in
+linear memory after SQLite's static data, so WebAssembly does not trap at its end: a recursion past it overwrites the
+engine's own state, and every later statement of the realm fails. `prepare`, `step`, `exec`, `createSession` and
+`applyChangeset` therefore read the stack pointer first ([`stack.ts`](stack.ts)) and throw `RangeError: Maximum call stack
+size exceeded`, as Node does for the same recursion, with 64 KiB left. The stack's size is the pinned build's, measured
+([`tests/engine-surface.test.ts`](tests/engine-surface.test.ts) fails when an upgrade moves it, and
+[`tests/c-stack.test.ts`](tests/c-stack.test.ts) holds the recursions).
 
 ### Locks
 
@@ -156,9 +219,17 @@ and exclusive states among themselves ([`database-file.ts`](database-file.ts)), 
   lock taken. It writes nothing after that: its statements fail with a disk I/O error.
 - The folder is visible beside the database while it is held.
 
-**The journal is durable before the database is touched.** The journal is a real file
-beside the database, so a crash leaves a hot journal that the next open plays back; the tests replay a crash at
-every file call of a large commit and check the result is the old state or the new one. Whatever `synchronous` says,
+**The write-ahead log** is a real file (`-wal`), and its index is regions of the engine's heap that the connections
+to one database share, with SQLite's slot locks between them ([`wal-index.ts`](wal-index.ts)). A commit frame (a frame
+header that gives the database's size) ends the commit, so the write that follows it flushes every open file, and a
+lock released on the index flushes them again, at the end of a checkpoint: a commit is in the files when it returns
+whatever `synchronous` says, and a crash at any file call leaves the commits before it
+([`tests/wal.test.ts`](tests/wal.test.ts) cuts the log at every point of many commits and of a checkpoint). A database
+a page holds whole has no write-ahead log: `journal_mode = wal` answers the mode it was in.
+
+**The journal is durable before the database is touched.** The journal is a real file beside the database, so a crash
+leaves a hot journal that the next open plays back; the tests replay a crash at every file call of a large commit and
+check the result is the old state or the new one. Whatever `synchronous` says,
 a journal's pending bytes are written before any byte of its database, and the database's before the journal stops
 protecting them ([`tests/lock-threads.test.ts`](tests/lock-threads.test.ts) stops a thread in mid-commit). A file SQLite may create is opened `wx+` and
 falls back to `r+`; a temporary file (a `VACUUM` copy or a sort that spills, under `pragma temp_store = file`) is a file in `os.tmpdir()`, removed on
@@ -227,16 +298,36 @@ store (a SQL error, a `TypeError`) and in how an INTEGER argument arrives, so th
 their own rule for each. An empty buffer is an empty BLOB in both: Node stores NULL or an empty BLOB for it, depending on
 where the engine put the buffer.
 
-**`backup` writes a copy beside the destination and renames it over, because the engine has no online backup API.**
+**`backup` writes a copy beside the destination and renames it over, because the engine has no online backup API.** The
+same copy serves `better-sqlite3`'s `Database#backup` and the module's `backup(sourceDb, path, options)`
+([`backup-copy.ts`](backup-copy.ts) holds it; each entry point keeps its own checks and errors). The module's `backup`
+checks its arguments at the call, in Node's order, and answers a Promise of the pages written: the page count of the copy,
+which is compacted, so it can be smaller than the source's and than Node's (the engine's pages are 8 KiB where Node's are
+4 KiB, so counts past a few pages differ anyway). Nothing runs inside the call. The copy is made when the code that
+called `backup` has run to its end, so a write made right after the call is in it, as in Node (a connection closed first
+makes its copy as it closes); `progress` runs in a later task, and the copy replaces the destination in a task after that,
+so the Promise settles after the call has returned. `progress` is called only when the source has more pages than `rate`
+(100 when none is given; a `rate` below 1 copies all at once), and then once, with the counts of Node's first call,
+`{ totalPages, remainingPages: totalPages - rate }`, where Node calls it after every step of `rate` pages; a callback
+that throws leaves the destination as it was. A destination of `:memory:`, the empty name or the `temp` schema is a database that vanishes, so nothing is
+written and the source's page count is answered. A destination that is a file is opened as a database through the VFS
+before anything is written, so SQLite plays back a hot journal it left, replays and checkpoints a log it left, and refuses
+bytes that are not a database with `file is not a database` (error 26) as Node does, leaving the file as it was; the copy
+then replaces it whole, with no journal or log left beside it to play onto the copy. `rate` is checked and read only for
+`progress` (Node never finishes with a `rate` of 0; this module does). The copy of a file database needs the
+synchronous file calls: on the page, `backup` to a file rejects with the refusal `new DatabaseSync('<path>')` gives.
 The package's build exports none of `sqlite3_backup_init`, `_step` and `_finish`. For a database in a file the copy is
 `VACUUM INTO`, which gives the guarantee a database the app holds open needs: a consistent snapshot of what was
 committed when it ran, written through the VFS of the open database, so a destination outside the app's files is
 refused as any other path is. A database in memory, which that VFS does not serve, is written from the engine's export
 of it. The copy goes to a file beside `destination` and is renamed over it, so a failure leaves `destination` as it
 was and a reader never sees half a file. It differs from SQLite's backup in three ways: it does not start inside a
-transaction, it runs to the end in one step with no chance for other work between pages, and a file's copy is compacted
+transaction, it runs to the end in one step with no chance for other work between pages (a write made while Node's copy
+runs is carried into it, and one made here after the copy step is not), and a file's copy is compacted
 (free pages are not carried over) while keeping the page size, `user_version` and `application_id`. It refuses a
-destination that is any database the connection has open (the main one and every attached one), or the journal of one.
+destination that is a database any connection of the app has open (the main one and every attached one) or its journal,
+and the `-wal` or `-shm` of one with `file is not a database`, as Node does for a log that exists (Node writes the copy
+there when no such file exists: a stray log that SQLite then reads as the database's).
 
 **A database from bytes is `sqlite3_deserialize` into the `main` schema of an in-memory connection, and `serialize` is
 the export that `backup` already used for a database in memory.** The bytes are copied into memory the engine allocates

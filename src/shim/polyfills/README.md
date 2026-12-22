@@ -268,7 +268,8 @@ one channel per name held by a `WeakRef`, `bindStore`/`runStores` over `AsyncLoc
 **The run-time `require` resolves as Node 24 does, in the app's own folder**
 ([`cjs-loader.ts`](cjs-loader.ts), behind `createRequire` and a forked child's global
 `require`). A file is read with the shim's `readFileSync` (so it works on a page as well as in a Worker)
-and evaluated by `vm.compileFunction` with `(exports, require, module, __filename, __dirname)`.
+and evaluated as a function expression in `Module.wrapper`'s text, with `(exports, require, module, __filename, __dirname)`,
+the head on the file's first line so that a stack frame names the file's own line.
 That evaluation needs the served CSP's `'unsafe-eval'`, which a page's document and the child
 host's document both carry, and a Worker started from a `blob:` URL inherits; where a CSP refuses
 it the call fails with a named error, never silently. A bare name is answered from
@@ -673,8 +674,9 @@ runs every case on `node:readline/promises` and on this module and requires equa
 parser, `findEntry`, `findOrigin`, index maps with `sections` and the base64 VLQ decoder are Node's own, so each answer
 and each error of a bad payload is Node's; the V8 and Blink notices of that file stay at its top.
 `setSourceMapsSupport` and `getSourceMapsSupport` ([`module-source-maps.ts`](module-source-maps.ts)) keep Node's one
-flag as a frozen object with no prototype, checked as Node checks it, in a file of its own so that
-`process.sourceMapsEnabled` and `process.setSourceMapsEnabled` can read and write the same flag. `findSourceMap`
+flag as a frozen object with no prototype, checked as Node checks it, in the registered slot
+`Symbol.for('orivon.process.sourceMaps')` that `process.sourceMapsEnabled` and `process.setSourceMapsEnabled` read and write
+too (`setSourceMapsEnabled(v)` is `setSourceMapsSupport(v, { nodeModules: v, generatedCode: v })`). `findSourceMap`
 ([`module-find-source-map.ts`](module-find-source-map.ts)) sees only a file the shim's loader evaluated while the flag
 was on: the loader hands each file to `observeSourceMap`, which reads its last `//# sourceMappingURL=` (a data URL, or a
 file beside it in the app's own fs; a file under `node_modules` only with `nodeModules`) and its `//# sourceURL=`.
@@ -707,6 +709,29 @@ it; the page's `error` event, which `install` listens for, ends the domains such
 `_errorHandler` does for every uncaught error. [`tests/domain.test.ts`](tests/domain.test.ts) runs each scenario in a page and in a Node beside it,
 [`tests/domain-page-error.test.ts`](tests/domain-page-error.test.ts) holds the page's `error` event to ending a domain, and
 [`tests/domain-inert.test.ts`](tests/domain-inert.test.ts) holds the evaluation to changing nothing.
+
+**A stream's chunks and the callbacks of its writes are Node 24.11.1's** ([`stream-chunks.ts`](stream-chunks.ts)):
+readable-stream 4 keeps Node 18's rules, so `Writable#write`, `end`, `Readable#push` and `unshift` are wrapped on the package's own
+classes (`Duplex` holds copies of `write` and `end`, which are wrapped too). A stream that is not in object mode takes a
+string, a Buffer, or any view of an ArrayBuffer (a TypedArray or a DataView, written as the Buffer over the same memory) and
+refuses the rest with Node's `ERR_INVALID_ARG_TYPE` and its words, thrown by a write and reported through the stream's error path by
+a push. The callback of a write, and the one of `end`, is called with `null` where the package calls it with nothing. The
+package's other errors stay its own class (`error.constructor.name` is `NodeError`), which the `stream` row of
+[`../support.json`](../support.json) states. `tests/stream-chunk-checks.test.ts` runs Node's streams beside the page's, and
+`tests/stream-chunk-bundle.test.ts` does it from a page bundle, plain and minified.
+
+**`setTimeout` and `setImmediate` carry `util.promisify`'s form, as Node's do.** Under `Symbol.for('nodejs.util.promisify.custom')`
+each has an enumerable getter that answers the `timers/promises` function of the same name, so `promisify(setTimeout)(20, 'v')`
+resolves with `'v'` and is `timers/promises`' own `setTimeout`. The page's own functions ([`../globals.ts`](../globals.ts)) read it
+from a slot that `timers/promises` fills as it loads ([`process-slots.ts`](process-slots.ts)), which `util` imports for that reason; the
+forwarders of `require('timers')` ([`timers.ts`](timers.ts)) carry the getter directly. A realm that loaded neither module answers
+`undefined`, and `promisify` then wraps the function as it wraps any other. `tests/timers-promisify.test.ts` holds both to Node's descriptor and
+answers.
+
+**A console context is an object shaped as V8's.** [`console.ts`](console.ts) answers the page console's own `context(name)`
+when it has one, which in Chromium is Node's 22 members in Node's order (`dirXml` spelled as Node spells it). A console with none gets an
+object of the same members whose prototype is an empty object of its own, each a method of length 1 with no `prototype`, calling the
+global console (`tests/console-global.test.ts`).
 
 **`worker_threads.moveMessagePortToContext` is a port of a context over the channel of another.**
 [`vm-port.ts`](vm-port.ts) takes the channel of the port with `detach()` ([`../worker/node-port.ts`](../worker/node-port.ts)) and

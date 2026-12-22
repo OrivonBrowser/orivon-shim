@@ -92,7 +92,9 @@ const scenarios: Record<string, Scenario> = {
   'lets steal take the name at once and reject the holder with an AbortError, before any request that was waiting': async (locks, n) => {
     const order: string[] = []
     let lost: unknown
-    const holder = locks.request(n('st'), async () => { await tick(30); order.push('holder done') }).catch((error: unknown) => { lost = described(error); order.push('holder rejected') })
+    // The holder's callback outlives the theft by far more than a timer's granularity (about 16 ms on Windows), so
+    // 'holder done' always comes after the thief and the waiting request have run, as it does in Node.
+    const holder = locks.request(n('st'), async () => { await tick(300); order.push('holder done') }).catch((error: unknown) => { lost = described(error); order.push('holder rejected') })
     const waiting = locks.request(n('st'), async () => { order.push('waiting') })
     await tick(5)
     const thief = locks.request(n('st'), { steal: true }, async () => { order.push('steal'); await tick(10); order.push('steal end'); return 'stolen' })

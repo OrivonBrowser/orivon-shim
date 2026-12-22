@@ -7,7 +7,9 @@
 // semantics (the package's `inherits` replaces the prototype, dropping methods already on it), the TextEncoder and
 // TextDecoder Node re-exports, toUSVString, and the `types` checks of a kind with an internal slot (brand-checks.ts: the
 // package answers from a tag or a prototype, which an impostor carries). README.md's Design notes has why the package
-// is used despite its dependency tree.
+// is used despite its dependency tree. `timers/promises` is imported for what it registers as it loads: the page's `setTimeout`
+// and `setImmediate` hand its two functions to `promisify` under the custom symbol (globals.ts), as Node's do, and a realm that
+// loads `util` without `timers` must find them there.
 
 import utilPackage from 'util/util.js'
 import { invalidArgType, invalidProperty } from '../arg-errors.js'
@@ -16,6 +18,7 @@ import * as brandChecks from './brand-checks.js'
 import { isDeepStrictEqual } from './deep-equal.js'
 import { parseEnv } from './dotenv.js'
 import { nodeModule } from './module-proxy.js'
+import './timers-promises.js'
 import { aborted, transferableAbortController, transferableAbortSignal } from './util-abort.js'
 import { getCallSites, setTraceSigInt } from './util-call-sites.js'
 import { callbackify } from './util-callbackify.js'

@@ -921,8 +921,9 @@ export function installGlobals (
     debugPort = port
   }
 
-  // process.sourceMapsEnabled and process.setSourceMapsEnabled. Nothing here maps a stack: the flag is kept where the
-  // module's setSourceMapsSupport keeps it, the registered slot, as the object Node's getSourceMapsSupport answers.
+  // process.sourceMapsEnabled and process.setSourceMapsEnabled. Nothing here maps a stack: the flag is the one module.ts keeps
+  // (polyfills/module-source-maps.ts), the registered slot, written as the frozen object with no prototype that Node's
+  // getSourceMapsSupport answers. process.setSourceMapsEnabled(v) is setSourceMapsSupport(v, { nodeModules: v, generatedCode: v }).
   const SOURCE_MAPS = Symbol.for('orivon.process.sourceMaps')
   function sourceMapsEnabled (): boolean {
     const state = (globalThis as unknown as Record<symbol, { enabled?: unknown } | undefined>)[SOURCE_MAPS]
@@ -931,7 +932,7 @@ export function installGlobals (
 
   function setSourceMapsEnabled (enabled: unknown): void {
     validateBoolean(enabled, 'enabled')
-    ;(globalThis as unknown as Record<symbol, unknown>)[SOURCE_MAPS] = { enabled, nodeModules: enabled, generatedCode: enabled }
+    ;(globalThis as unknown as Record<symbol, unknown>)[SOURCE_MAPS] = Object.freeze({ __proto__: null, enabled, nodeModules: enabled, generatedCode: enabled })
   }
 
   // The pieces below are ported from Node.js, lib/internal/process/per_thread.js (process.allowedNodeEnvironmentFlags) and
@@ -2088,6 +2089,17 @@ export function installGlobals (
     _stopProfilerIdleNotifier: () => undefined,
     _tickCallback
   }
+
+  // Node's `setTimeout` and `setImmediate` carry the form `util.promisify` hands back under its registry symbol: an enumerable
+  // getter that answers the `timers/promises` function of the same name. That module registers its functions under this slot as
+  // it loads (and `util` loads it), so a realm that has neither answers `undefined` and `promisify` wraps as for any function.
+  const TIMERS_PROMISES_SLOT = Symbol.for('orivon.timers.promises')
+  function promisedTimer (name: 'setTimeout' | 'setImmediate'): unknown {
+    const promises = ((target as unknown as Record<symbol, unknown>)[TIMERS_PROMISES_SLOT] ?? (ambient as unknown as Record<symbol, unknown>)[TIMERS_PROMISES_SLOT]) as Record<string, unknown> | undefined
+    return promises?.[name]
+  }
+  Object.defineProperty(shimSetTimeout, Symbol.for('nodejs.util.promisify.custom'), { get: () => promisedTimer('setTimeout'), enumerable: true, configurable: false })
+  Object.defineProperty(shimSetImmediate, Symbol.for('nodejs.util.promisify.custom'), { get: () => promisedTimer('setImmediate'), enumerable: true, configurable: false })
 
   // Plain assignments, never a locked defineProperty: ADR-0021, an app may
   // shadow or replace any of these (README.md's Design notes).

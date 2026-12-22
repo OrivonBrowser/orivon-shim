@@ -41,6 +41,7 @@ export function bufferedFile (file: SqliteFile, limit = WRITE_BUFFER_LIMIT): Buf
   }
 
   return {
+    get most () { return file.most },
     flush,
     forget () {
       chunks = []

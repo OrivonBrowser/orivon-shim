@@ -34,7 +34,7 @@ const decoder = new TextDecoder()
 
 type Sqlite3 = DatabaseState['sqlite3']
 
-function readArgument (sqlite3: Sqlite3, value: number, integers: IntegerArguments): FunctionValue {
+export function readArgument (sqlite3: Sqlite3, value: number, integers: IntegerArguments): FunctionValue {
   const { wasm } = sqlite3
   const { exports } = wasm
   switch (exports.sqlite3_value_type(value)) {
@@ -81,7 +81,7 @@ function resultError (sqlite3: Sqlite3, context: number, message: string): void 
   wasm.dealloc(copy)
 }
 
-function writeResult (sqlite3: Sqlite3, context: number, value: unknown, rules: ScalarFunction['rules']): void {
+export function writeResult (sqlite3: Sqlite3, context: number, value: unknown, rules: ScalarFunction['rules']): void {
   const { exports } = sqlite3.wasm
   if (value === null || value === undefined) exports.sqlite3_result_null(context)
   else if (typeof value === 'number') exports.sqlite3_result_double(context, value)
@@ -90,89 +90,6 @@ function writeResult (sqlite3: Sqlite3, context: number, value: unknown, rules: 
   else if (ArrayBuffer.isView(value)) resultBytes(sqlite3, context, new Uint8Array(value.buffer, value.byteOffset, value.byteLength), false)
   else if (rules === 'better-sqlite3') throw new TypeError('User-defined functions can only return numbers, strings, bigints, buffers, and null')
   else resultError(sqlite3, context, typeof value === 'bigint' ? 'BigInt value is too large for SQLite' : 'Returned JavaScript value cannot be converted to a SQLite value')
-}
-
-export interface AggregateFunction extends Omit<ScalarFunction, 'fn' | 'rules'> {
-  /** The state a group begins with, or a function that makes it. */
-  readonly start: unknown
-  readonly step: (state: unknown, ...args: FunctionValue[]) => unknown
-  /** Takes a row out again: what makes the aggregate usable over a window. */
-  readonly inverse: ((state: unknown, ...args: FunctionValue[]) => unknown) | undefined
-  readonly result: ((state: unknown) => unknown) | undefined
-}
-
-/**
- * Registers an aggregate, over windows too when it has `inverse`. A group's state is kept by the address of the memory
- * SQLite gives the group (`sqlite3_aggregate_context`), and forgotten when the group ends. An exception fails the
- * statement as a scalar function's does.
- */
-export function defineAggregateFunction (database: DatabaseState, definition: AggregateFunction): void {
-  const { sqlite3 } = database
-  const { capi, wasm } = sqlite3
-  const states = new Map<number, { value: unknown }>()
-  const fail = (context: number, error: unknown): void => {
-    database.thrown ??= { error }
-    wasm.exports.sqlite3_result_error_code(context, capi.SQLITE_ERROR)
-  }
-  const run = <T>(call: () => T): T => {
-    database.running++
-    try {
-      return call()
-    } finally {
-      database.running--
-    }
-  }
-  const begin = (): { value: unknown } => ({ value: typeof definition.start === 'function' ? run(() => (definition.start as () => unknown)()) : definition.start })
-  const take = (change: AggregateFunction['step']) => (context: number, argc: number, argv: number): void => {
-    // A group that already failed is not called again.
-    if (database.thrown !== undefined) return
-    try {
-      const key = wasm.exports.sqlite3_aggregate_context(context, POINTER_BYTES)
-      let state = states.get(key)
-      if (state === undefined) states.set(key, state = begin())
-      const args: FunctionValue[] = []
-      for (let i = 0; i < argc; i++) args.push(readArgument(sqlite3, wasm.peekPtr(argv + i * POINTER_BYTES), definition.integers()))
-      const held = state
-      held.value = run(() => change(held.value, ...args))
-    } catch (error) {
-      fail(context, error)
-    }
-  }
-  /** The result of the group as it stands; `ends` when it is the last one asked of it. */
-  const give = (ends: boolean) => (context: number): void => {
-    const key = wasm.exports.sqlite3_aggregate_context(context, 0)
-    try {
-      if (database.thrown !== undefined) return
-      const { value } = states.get(key) ?? begin()
-      const { result } = definition
-      writeResult(sqlite3, context, result === undefined ? value : run(() => result(value)), 'node')
-    } catch (error) {
-      fail(context, error)
-    } finally {
-      if (ends) states.delete(key)
-    }
-  }
-  const installed: number[] = []
-  const install = (signature: string, fn: (...args: never[]) => void): number => {
-    const pointer = wasm.installFunction(signature, fn as (...args: number[]) => void)
-    installed.push(pointer)
-    return pointer
-  }
-  const step = install('v(pip)', take(definition.step))
-  const final = install('v(p)', give(true))
-  const value = definition.inverse === undefined ? 0 : install('v(p)', give(false))
-  const inverse = definition.inverse === undefined ? 0 : install('v(pip)', take(definition.inverse))
-  const destroy = install('v(p)', () => { for (const pointer of installed) wasm.uninstallFunction(pointer) })
-  const flags = capi.SQLITE_UTF8 | (definition.deterministic ? capi.SQLITE_DETERMINISTIC : 0) | (definition.directOnly ? capi.SQLITE_DIRECTONLY : 0)
-  const scope = wasm.scopedAllocPush()
-  try {
-    const [name] = wasm.scopedAllocCString(definition.name, true)
-    if (wasm.exports.sqlite3_create_window_function(database.pointer, name, definition.argc, flags, 0, step, final, value, inverse, destroy) !== 0) {
-      throw sqliteError(sqlite3, database.pointer)
-    }
-  } finally {
-    wasm.scopedAllocPop(scope)
-  }
 }
 
 /**

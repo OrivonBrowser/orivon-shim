@@ -3,12 +3,14 @@
 // reads them through a fake `orivon.fs`, and `observeSourceMap` stands in for the loader that is about to evaluate each.
 
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Script } from 'node:vm'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
+import { itBesideNode } from '../../tests/support/module-sides.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
@@ -66,7 +68,8 @@ const QUERIES: string[] = [
   'node:fs', 'fs', '', 'file://%', 'foo://bar', '{base}/missing-file.js', '{base}/node_modules/dep/index.js'
 ]
 
-const directory = mkdtempSync(join(tmpdir(), 'shim-find-source-map-'))
+// The folder's real path: Node names a file it loaded by its real path (a macOS temporary folder is a link, /var to /private/var).
+const directory = realpathSync(mkdtempSync(join(tmpdir(), 'shim-find-source-map-')))
 afterAll(() => { rmSync(directory, { recursive: true, force: true }) })
 for (const [name, text] of Object.entries(FIXTURES)) {
   mkdirSync(dirname(join(directory, name)), { recursive: true })
@@ -80,26 +83,11 @@ interface Run {
   readonly found: Record<string, unknown>
 }
 
-/** Node's answers: a child that sets the flag as the mode says, requires every file, and asks every query. */
+const NODE_SIDE = fileURLToPath(new URL('./module-find-source-map-node.cjs', import.meta.url))
+
+/** Node's answers: a child (module-find-source-map-node.cjs) that sets the flag as the mode says, requires every file, and asks every query. */
 function nodeRun (mode: Mode): Run {
-  const child = `
-    const m = require('module'); const path = require('path'); const { pathToFileURL } = require('url')
-    const { dir, mode, files, queries } = JSON.parse(process.argv[1])
-    const flag = (on, options) => m.setSourceMapsSupport(on, options)
-    const threw = {}; const found = {}
-    if (mode === 'on' || mode === 'off after') flag(true)
-    if (mode === 'nodeModules') flag(true, { nodeModules: true })
-    for (const file of files) { try { require(path.join(dir, file)); threw[file] = false } catch { threw[file] = true } }
-    if (mode === 'late') flag(true)
-    if (mode === 'off after') flag(false)
-    for (const query of queries) {
-      const asked = query.replace('{base}', dir).replace('{url}', pathToFileURL(dir).href)
-      const map = m.findSourceMap(asked)
-      found[query] = map === undefined ? null : { payload: map.payload, lineLengths: map.lineLengths, instance: map instanceof m.SourceMap }
-    }
-    console.log(JSON.stringify({ threw, found }))
-  `
-  const out = execFileSync(process.execPath, ['-e', child, JSON.stringify({ dir: directory, mode, files: FILES, queries: QUERIES })], { cwd: directory, encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '', NODE_V8_COVERAGE: '' } })
+  const out = execFileSync(process.execPath, [NODE_SIDE, JSON.stringify({ dir: directory, mode, files: FILES, queries: QUERIES })], { cwd: directory, encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '', NODE_V8_COVERAGE: '' } })
   return JSON.parse(out.replaceAll(`file://${directory}`, 'file://BASE').replaceAll(`file://${dirname(directory)}`, 'file://PARENT')) as Run
 }
 
@@ -119,10 +107,13 @@ beforeEach(() => {
   } as unknown as Orivon
   vi.spyOn(process, 'cwd').mockReturnValue(VIRTUAL_ROOT)
   vi.resetModules()
+  // The flag is the registered slot on the global, which a reset of the modules does not clear: each run starts with it off.
+  Reflect.deleteProperty(globalThis, Symbol.for('orivon.process.sourceMaps'))
 })
 
 afterEach(() => {
   delete (globalThis as GlobalWithOrivon).orivon
+  Reflect.deleteProperty(globalThis, Symbol.for('orivon.process.sourceMaps'))
   vi.restoreAllMocks()
 })
 
@@ -154,7 +145,8 @@ async function shimRun (mode: Mode): Promise<Run> {
 }
 
 describe('findSourceMap answers as Node does for the files the loader ran', () => {
-  it.each(['on', 'nodeModules', 'late', 'off after'] as Mode[])('support %s: every file, every way of asking', async (mode) => {
+  // Not on Windows: Node's own answer names the sources as `file:///C:/` URLs with the `~` of a short name escaped (module-sides.ts, `itBesideNode`).
+  itBesideNode.each(['on', 'nodeModules', 'late', 'off after'] as Mode[])('support %s: every file, every way of asking', async (mode) => {
     const node = nodeRun(mode)
     const shim = await shimRun(mode)
     expect(shim.threw).toStrictEqual(node.threw)

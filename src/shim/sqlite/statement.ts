@@ -6,6 +6,8 @@
 import { codedError } from '../node-errors.js'
 import type { Sqlite3 } from './engine.js'
 import { invalidArgType, invalidArgValue, invalidState, outOfRange, sqliteError } from './errors.js'
+import { exposeMethods, illegalConstructor, illegalInvocation, nativeConstructor } from './shape.js'
+import { checkCStack } from './stack.js'
 
 export type SQLInputValue = null | number | bigint | string | ArrayBufferView
 /** An anonymous parameter, or an object naming parameters. */
@@ -25,6 +27,8 @@ export interface DatabaseState {
   thrown?: { readonly error: unknown } | undefined
   /** How many user-defined functions are running now, on this connection: it cannot be closed under them. */
   running: number
+  /** The address of the installed authorizer callback, until it is replaced or the connection closes. */
+  authorizer?: number | undefined
 }
 
 /** What a failed call throws: the exception a user-defined function threw, when one did, and otherwise the engine's error. */
@@ -71,7 +75,7 @@ const databases = new WeakMap<object, object>()
 
 function stateOf (statement: StatementSync): StatementState {
   const state = states.get(statement)
-  if (state === undefined) throw invalidState('Illegal invocation')
+  if (state === undefined) throw illegalInvocation()
   return state
 }
 
@@ -89,22 +93,34 @@ export function statementTraits (statement: StatementSync): { readonly readOnly:
   return { readOnly: capi.sqlite3_stmt_readonly(state.pointer) !== 0, parameterNames }
 }
 
-function flag (value: unknown, name: string): boolean {
+/** A setter's argument, once the statement is known to be live: Node checks the statement first and names the argument as its own source does. */
+function flag (statement: StatementSync, value: unknown, name: string): boolean {
+  live(stateOf(statement))
   if (typeof value !== 'boolean') throw invalidArgType(`The "${name}" argument must be a boolean.`)
   return value
 }
 
-/** Prepares `sql`, tracked on `database` (the state of `owner`, which the statement keeps alive). An empty statement is refused, as Node's is. */
-export function prepareStatement (owner: object, database: DatabaseState, sql: string): StatementSync {
+/**
+ * Prepares `sql`, tracked on `database` (the state of `owner`, which the statement keeps alive). An empty statement is
+ * refused, as Node's is. For a tag store the two failures read as Node's tag store reports them: a statement SQLite
+ * rejects, or a callback of the connection's refuses with an exception, is "Failed to prepare statement" with no
+ * detail, and an empty one is the engine's empty error.
+ */
+export function prepareStatement (owner: object, database: DatabaseState, sql: string, forTagStore = false): StatementSync {
   const { sqlite3 } = database
   const { capi, wasm } = sqlite3
+  checkCStack(sqlite3)
   const out = wasm.allocPtr()
   let pointer: number
+  database.thrown = undefined
   try {
     const rc = capi.sqlite3_prepare_v2(database.pointer, sql, -1, out, 0)
-    if (rc !== 0) throw sqliteError(sqlite3, database.pointer)
+    if (rc !== 0) {
+      const error = failureOf(database)
+      throw forTagStore ? codedError(Error, 'ERR_SQLITE_ERROR', 'Failed to prepare statement') : error
+    }
     pointer = wasm.peekPtr(out)
-    if (pointer === 0) throw invalidArgValue('The SQL query contains no statements.')
+    if (pointer === 0) throw forTagStore ? sqliteError(sqlite3, database.pointer) : invalidArgValue('The SQL query contains no statements.')
   } finally {
     wasm.dealloc(out)
   }
@@ -117,7 +133,7 @@ export function prepareStatement (owner: object, database: DatabaseState, sql: s
     allowUnknownNamedParameters: database.allowUnknownNamedParameters
   }
   database.statements.add(state)
-  const statement = new StatementSync(CONSTRUCT)
+  const statement = new StatementSyncClass(CONSTRUCT)
   states.set(statement, state)
   databases.set(statement, owner)
   collected.register(statement, state)
@@ -165,15 +181,16 @@ function isNamedArgument (value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !ArrayBuffer.isView(value)
 }
 
-/** Clears the last run's bindings, then binds `args`: an object binds named parameters, anything else the next `?` in order. */
-function bindAll (state: StatementState, args: readonly unknown[]): void {
+/** Clears the last run's bindings, then binds `args`: a first object binds named parameters (unless `named` is off, as for a tag store's values), anything else the next `?` in order. */
+function bindAll (state: StatementState, args: readonly unknown[], named: boolean): void {
   if (state.stepping === true) throw invalidState('statement is busy: it is running a user-defined function that is using it')
   const { capi, wasm } = state.database.sqlite3
   wasm.exports.sqlite3_reset(state.pointer)
   wasm.exports.sqlite3_clear_bindings(state.pointer)
   let anonymous = 1
-  for (const arg of args) {
-    if (isNamedArgument(arg)) {
+  // Only the first argument may name parameters; an object anywhere else is a value that cannot be bound.
+  for (const [position, arg] of args.entries()) {
+    if (named && position === 0 && isNamedArgument(arg)) {
       for (const key of Object.keys(arg)) {
         let index = capi.sqlite3_bind_parameter_index(state.pointer, key)
         if (index === 0 && state.allowBareNamedParameters) index = bareIndex(state, key)
@@ -231,6 +248,7 @@ function columnNames (state: StatementState): string[] {
 /** Steps once; anything but a row or completion is the statement's error, thrown after the statement is reset. */
 function step (state: StatementState): number {
   const { sqlite3 } = state.database
+  checkCStack(sqlite3)
   state.database.thrown = undefined
   state.stepping = true
   let rc: number
@@ -246,75 +264,45 @@ function step (state: StatementState): number {
 }
 
 class StatementSyncClass {
+  /** The SQL as it was given to `prepare`. */
+  declare readonly sourceSQL: string
+  /** The SQL with the bound values written in. */
+  declare readonly expandedSQL: string
+
   constructor (token?: symbol) {
-    if (token !== CONSTRUCT) throw codedError(Error, 'ERR_ILLEGAL_CONSTRUCTOR', 'Illegal constructor')
-  }
-
-  get sourceSQL (): string {
-    const state = live(stateOf(this))
-    return state.database.sqlite3.capi.sqlite3_sql(state.pointer)
-  }
-
-  get expandedSQL (): string {
-    const state = live(stateOf(this))
-    return state.database.sqlite3.capi.sqlite3_expanded_sql(state.pointer)
+    if (token !== CONSTRUCT) throw illegalConstructor()
+    // Own accessors, as the native class has them, so a statement lists and serializes with its two texts.
+    Object.defineProperty(this, 'sourceSQL', { get: () => {
+      const state = live(stateOf(this))
+      return state.database.sqlite3.capi.sqlite3_sql(state.pointer)
+    }, enumerable: true })
+    Object.defineProperty(this, 'expandedSQL', { get: () => {
+      const state = live(stateOf(this))
+      return state.database.sqlite3.capi.sqlite3_expanded_sql(state.pointer)
+    }, enumerable: true })
   }
 
   run (...args: SQLParameter[]): { changes: number | bigint, lastInsertRowid: number | bigint } {
-    const state = live(stateOf(this))
-    bindAll(state, args)
-    step(state)
-    const { capi, wasm } = state.database.sqlite3
-    wasm.exports.sqlite3_reset(state.pointer)
-    const changes = capi.sqlite3_changes64(state.database.pointer)
-    const lastInsertRowid = capi.sqlite3_last_insert_rowid(state.database.pointer)
-    return state.readBigInts
-      ? { changes: BigInt(changes), lastInsertRowid: BigInt(lastInsertRowid) }
-      : { changes: Number(changes), lastInsertRowid: Number(lastInsertRowid) }
+    return runStatement(this, args, true)
   }
 
   get (...args: SQLParameter[]): Record<string, SQLOutputValue> | SQLOutputValue[] | undefined {
-    const state = live(stateOf(this))
-    bindAll(state, args)
-    try {
-      return step(state) === SQLITE_ROW ? readRow(state, columnNames(state)) : undefined
-    } finally {
-      state.database.sqlite3.wasm.exports.sqlite3_reset(state.pointer)
-    }
+    return getRow(this, args, true)
   }
 
   all (...args: SQLParameter[]): Array<Record<string, SQLOutputValue> | SQLOutputValue[]> {
-    const state = live(stateOf(this))
-    bindAll(state, args)
-    const rows: Array<Record<string, SQLOutputValue> | SQLOutputValue[]> = []
-    try {
-      const names = columnNames(state)
-      while (step(state) === SQLITE_ROW) rows.push(readRow(state, names))
-      return rows
-    } finally {
-      state.database.sqlite3.wasm.exports.sqlite3_reset(state.pointer)
-    }
+    return allRows(this, args, true)
   }
 
   iterate (...args: SQLParameter[]): IterableIterator<Record<string, SQLOutputValue> | SQLOutputValue[]> {
-    const state = live(stateOf(this))
-    bindAll(state, args)
-    const names = columnNames(state)
-    // The generator reads its state through the statement, so a running iterator keeps the statement (and its database) alive.
-    const statement: StatementSyncClass = this
-    return (function * () {
-      try {
-        while (live(stateOf(statement)) && step(state) === SQLITE_ROW) yield readRow(state, names)
-      } finally {
-        if (state.pointer !== 0) state.database.sqlite3.wasm.exports.sqlite3_reset(state.pointer)
-      }
-    })()
+    return iterateRows(this, args, true)
   }
 
-  setReadBigInts (enabled: boolean): void { stateOf(this).readBigInts = flag(enabled, 'readBigInts') }
-  setReturnArrays (enabled: boolean): void { stateOf(this).returnArrays = flag(enabled, 'returnArrays') }
-  setAllowBareNamedParameters (enabled: boolean): void { stateOf(this).allowBareNamedParameters = flag(enabled, 'allowBareNamedParameters') }
-  setAllowUnknownNamedParameters (enabled: boolean): void { stateOf(this).allowUnknownNamedParameters = flag(enabled, 'allowUnknownNamedParameters') }
+  setReadBigInts (enabled: boolean): void { stateOf(this).readBigInts = flag(this, enabled, 'readBigInts') }
+  setReturnArrays (enabled: boolean): void { stateOf(this).returnArrays = flag(this, enabled, 'returnArrays') }
+  setAllowBareNamedParameters (enabled: boolean): void { stateOf(this).allowBareNamedParameters = flag(this, enabled, 'allowBareNamedParameters') }
+  // The argument is named `enabled` by the native class, unlike its siblings.
+  setAllowUnknownNamedParameters (enabled: boolean): void { stateOf(this).allowUnknownNamedParameters = flag(this, enabled, 'enabled') }
 
   columns (): Array<Record<string, string | null>> {
     const state = live(stateOf(this))
@@ -332,13 +320,94 @@ class StatementSyncClass {
   }
 }
 
+exposeMethods(StatementSyncClass.prototype, ['run', 'get', 'all', 'iterate', 'setReadBigInts', 'setReturnArrays', 'setAllowBareNamedParameters', 'setAllowUnknownNamedParameters', 'columns'])
+
 export type StatementSync = StatementSyncClass
 
-/** A function, as Node's is: called with or without `new`, it is an illegal constructor. */
-export const StatementSync = function (token?: symbol) {
-  if (new.target === undefined) throw codedError(Error, 'ERR_ILLEGAL_CONSTRUCTOR', 'Illegal constructor')
-  return Reflect.construct(StatementSyncClass, [token], new.target) as StatementSyncClass
-} as unknown as { new (token?: symbol): StatementSyncClass, prototype: StatementSyncClass }
-Object.defineProperty(StatementSync, 'name', { value: 'StatementSync', configurable: true })
-StatementSync.prototype = StatementSyncClass.prototype
-Object.defineProperty(StatementSyncClass.prototype, 'constructor', { value: StatementSync, writable: true, configurable: true })
+export interface StatementSyncConstructor {
+  new (): StatementSync
+  readonly prototype: StatementSync
+}
+
+/** `StatementSync` as Node's constructor is: a statement is made by `prepare` alone, so a call or a construction of this is `ERR_ILLEGAL_CONSTRUCTOR`. */
+export const StatementSync = nativeConstructor<StatementSyncConstructor>('StatementSync', StatementSyncClass.prototype, () => { throw illegalConstructor() })
+
+/**
+ * What a statement's four ways of running do, with `named` saying whether a first object names parameters: a tag
+ * store's values are always positional, so an object among them is a value that cannot be bound.
+ */
+export function runStatement (statement: StatementSync, args: readonly unknown[], named: boolean): { changes: number | bigint, lastInsertRowid: number | bigint } {
+  const state = live(stateOf(statement))
+  bindAll(state, args, named)
+  step(state)
+  const { capi, wasm } = state.database.sqlite3
+  wasm.exports.sqlite3_reset(state.pointer)
+  const changes = capi.sqlite3_changes64(state.database.pointer)
+  const lastInsertRowid = capi.sqlite3_last_insert_rowid(state.database.pointer)
+  return state.readBigInts
+    ? { changes: BigInt(changes), lastInsertRowid: BigInt(lastInsertRowid) }
+    : { changes: Number(changes), lastInsertRowid: Number(lastInsertRowid) }
+}
+
+export function getRow (statement: StatementSync, args: readonly unknown[], named: boolean): Record<string, SQLOutputValue> | SQLOutputValue[] | undefined {
+  const state = live(stateOf(statement))
+  bindAll(state, args, named)
+  try {
+    return step(state) === SQLITE_ROW ? readRow(state, columnNames(state)) : undefined
+  } finally {
+    state.database.sqlite3.wasm.exports.sqlite3_reset(state.pointer)
+  }
+}
+
+export function allRows (statement: StatementSync, args: readonly unknown[], named: boolean): Array<Record<string, SQLOutputValue> | SQLOutputValue[]> {
+  const state = live(stateOf(statement))
+  bindAll(state, args, named)
+  const rows: Array<Record<string, SQLOutputValue> | SQLOutputValue[]> = []
+  try {
+    const names = columnNames(state)
+    while (step(state) === SQLITE_ROW) rows.push(readRow(state, names))
+    return rows
+  } finally {
+    state.database.sqlite3.wasm.exports.sqlite3_reset(state.pointer)
+  }
+}
+
+export function iterateRows (statement: StatementSync, args: readonly unknown[], named: boolean): IterableIterator<Record<string, SQLOutputValue> | SQLOutputValue[]> {
+  const state = live(stateOf(statement))
+  bindAll(state, args, named)
+  const iterator = Object.create(statementIteratorPrototype) as IterableIterator<Record<string, SQLOutputValue> | SQLOutputValue[]>
+  // The iterator holds the statement, so a running iterator keeps the statement (and its database) alive.
+  iterations.set(iterator, { statement, names: columnNames(state), finished: false })
+  return iterator
+}
+
+interface Iteration {
+  readonly statement: StatementSync
+  readonly names: readonly string[]
+  /** Set by `return()`: the iterator never yields again. A statement that ran out of rows is not finished, since the next `next()` starts it again, as the native iterator does. */
+  finished: boolean
+}
+
+const iterations = new WeakMap<object, Iteration>()
+const iteratorPrototype = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())) as object
+
+/** A statement's row iterator, an iterator in the language's sense (it has the iterator helpers where the engine has them) that finishes with `null`, as the native one does. */
+const statementIteratorPrototype: object = Object.assign(Object.create(iteratorPrototype) as object, {
+  next (this: object): { done: boolean, value: unknown } {
+    const iteration = iterations.get(this)
+    if (iteration === undefined) throw illegalInvocation()
+    if (iteration.finished) return { done: true, value: null }
+    const state = live(stateOf(iteration.statement))
+    if (step(state) === SQLITE_ROW) return { done: false, value: readRow(state, iteration.names) }
+    state.database.sqlite3.wasm.exports.sqlite3_reset(state.pointer)
+    return { done: true, value: null }
+  },
+  return (this: object): { done: boolean, value: unknown } {
+    const iteration = iterations.get(this)
+    if (iteration === undefined) throw illegalInvocation()
+    iteration.finished = true
+    const state = stateOf(iteration.statement)
+    if (state.pointer !== 0) state.database.sqlite3.wasm.exports.sqlite3_reset(state.pointer)
+    return { done: true, value: null }
+  }
+})

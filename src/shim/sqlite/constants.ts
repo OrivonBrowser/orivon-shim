@@ -1,7 +1,7 @@
 // `sqlite.constants`: SQLite's own values for the change-set and
-// authorizer codes, as Node exports them. Nothing here is reachable through
-// this module's own API (change sets and authorizers are refused by name);
-// the object is data a caller may read.
+// authorizer codes, as Node exports them. The `SQLITE_CHANGESET_*` codes are
+// what `applyChangeset`'s `onConflict` is called with and may answer
+// (session.ts); the object is data a caller may read.
 
 export const constants: Readonly<Record<string, number>> = Object.freeze({
   SQLITE_CHANGESET_OMIT: 0,

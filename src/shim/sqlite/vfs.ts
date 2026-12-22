@@ -1,15 +1,17 @@
 // A SQLite VFS over the app's files (files.ts), registered through the
 // package's JavaScript VFS interface. The connections to one database share
-// its handle and its locks (database-file.ts); every other file (a journal, a
-// temporary file) is one opening's own. The rollback journal is a real file
-// beside the database, so a commit is durable and only the pages a transaction
-// changed are written.
+// its handle, its locks and its write-ahead log's index (database-file.ts);
+// every other file (a journal, a log, a temporary file) is one opening's own.
+// The rollback journal, or the write-ahead log, is a real file beside the
+// database, so a commit is durable and only the pages a transaction changed
+// are written. The index is shared memory in the engine's heap, not a file.
 
 import { bufferedFile, type BufferedFile } from './buffered-file.js'
 import { DatabaseFile, LOCK_SHARED, type Connection } from './database-file.js'
 import { orivonSqliteFiles, type SqliteOpenMode } from './files.js'
 import { busyHandler, pause } from './lock-timing.js'
 import type { Sqlite3 } from './engine.js'
+import { WalIndex } from './wal-index.js'
 
 export const ORIVON_VFS_NAME = 'orivon-fs'
 
@@ -22,6 +24,10 @@ const SQLITE_FULL = 13
 const SQLITE_IOERR_LOCK = 10 | (15 << 8)
 const SQLITE_IOERR_UNLOCK = 10 | (8 << 8)
 const FCNTL_COMMIT_PHASETWO = 22
+const SHM_UNLOCK = 1
+const SHM_EXCLUSIVE = 8
+const WAL_HEADER_BYTES = 32
+const WAL_FRAME_HEADER_BYTES = 24
 /** The journal header's fields: the bytes SQLite rewrites at offset 0 to mark records valid or, in exclusive mode, the journal finished. */
 const JOURNAL_HEADER_FIELDS = 28
 
@@ -123,130 +129,203 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
     }
   }
 
-  const ioMethods = new capi.sqlite3_io_methods()
-  ioMethods.$iVersion = 1
-  sqlite3.vfs.installVfs({
-    io: {
-      struct: ioMethods,
-      methods: {
-        xClose (pFile: number) {
-          const entry = open.get(pFile)
-          if (entry === undefined) return 0
-          open.delete(pFile)
-          try {
-            const { database } = entry
-            if (database === undefined) entry.file.close()
-            else {
-              try {
-                entry.file.flush()
-              } finally {
-                database.unlock(entry.connection, 0)
-                if (--database.connections === 0) {
-                  if (databases.get(database.path) === database) databases.delete(database.path)
-                  database.close()
-                }
-              }
-            }
-            if (entry.deleteOnClose) {
-              orivonSqliteFiles().remove(entry.path)
-              accessed.set(entry.path, false)
-            }
-            return 0
-          } catch (error) {
-            return fail(error, capi.SQLITE_IOERR_CLOSE)
-          }
-        },
-        xRead (pFile: number, pDest: number, amount: number, offset: number | bigint) {
-          const pending = flushed(pFile)
-          if (pending !== 0) return pending
-          try {
-            const bytes = open.get(pFile)!.file.read(Number(offset), amount)
-            const heap = wasm.heap8u()
-            heap.set(bytes.subarray(0, amount), Number(pDest))
-            if (bytes.length >= amount) return 0
-            heap.fill(0, Number(pDest) + bytes.length, Number(pDest) + amount)
-            return capi.SQLITE_IOERR_SHORT_READ
-          } catch (error) {
-            return fail(error, capi.SQLITE_IOERR_READ)
-          }
-        },
-        xWrite (pFile: number, pSrc: number, amount: number, offset: number | bigint) {
-          try {
-            const entry = open.get(pFile)!
-            const header = Number(offset) === 0 && amount <= JOURNAL_HEADER_FIELDS && entry.path.endsWith('-journal')
-            const bytes = wasm.heap8u().slice(Number(pSrc), Number(pSrc) + amount)
-            // A header of zeros marks the journal finished: the commit of a connection that keeps the file.
-            if (header) commitPoint(entry.path, bytes.every((byte) => byte === 0))
-            entry.file.write(Number(offset), bytes)
-            // A connection that keeps its lock ends a transaction by zeroing the journal header, after every signal a commit gives.
-            if (header) entry.file.flush()
-            return 0
-          } catch (error) {
-            return fail(error, capi.SQLITE_IOERR_WRITE)
-          }
-        },
-        xTruncate (pFile: number, size: number | bigint) {
-          const pending = flushed(pFile)
-          if (pending !== 0) return pending
-          try {
-            commitPoint(open.get(pFile)!.path, true)
-            open.get(pFile)!.file.truncate(Number(size))
-            return 0
-          } catch (error) {
-            return fail(error, capi.SQLITE_IOERR_TRUNCATE)
-          }
-        },
-        xSync (pFile: number) {
-          const pending = flushed(pFile)
-          if (pending !== 0) return pending
-          try {
-            open.get(pFile)!.file.sync()
-            return 0
-          } catch (error) {
-            return fail(error, capi.SQLITE_IOERR_FSYNC)
-          }
-        },
-        xFileSize (pFile: number, pSize: number) {
-          const pending = flushed(pFile)
-          if (pending !== 0) return pending
-          try {
-            wasm.poke64(pSize, BigInt(open.get(pFile)!.file.size()))
-            return 0
-          } catch (error) {
-            return fail(error, capi.SQLITE_IOERR_FSTAT)
-          }
-        },
-        xLock (pFile: number, level: number) {
-          const entry = open.get(pFile)
-          if (entry?.database === undefined) return 0
-          try {
-            return entry.database.lock(entry.connection, level) ? 0 : SQLITE_BUSY
-          } catch (error) {
-            return fail(error, SQLITE_IOERR_LOCK)
-          }
-        },
-        // SQLite unlocks when a transaction ends: the moment what it wrote must be in the file.
-        xUnlock (pFile: number, level: number) {
-          const written = level <= LOCK_SHARED ? flushed(pFile) : 0
-          const entry = open.get(pFile)
-          try {
-            entry?.database?.unlock(entry.connection, level)
-          } catch (error) {
-            return fail(error, SQLITE_IOERR_UNLOCK)
-          }
-          return written
-        },
-        xCheckReservedLock (pFile: number, pOut: number) {
-          wasm.poke32(pOut, open.get(pFile)?.database?.reserved === true ? 1 : 0)
-          return 0
-        },
-        // The end of a commit is also announced here, which is the only signal when the connection keeps its lock (exclusive mode).
-        xFileControl: (pFile: number, op: number) => op === FCNTL_COMMIT_PHASETWO ? committed(pFile) : capi.SQLITE_NOTFOUND,
-        xSectorSize: () => SECTOR_SIZE,
-        xDeviceCharacteristics: () => 0
-      }
+  // The write-ahead log's index is memory every connection to one database shares: the engine's own, since only this
+  // realm's connections can have the file open (the lock folder keeps another thread out for as long as one does).
+  const indexes = new Map<DatabaseFile, WalIndex>()
+  const indexOf = (database: DatabaseFile): WalIndex => {
+    let index = indexes.get(database)
+    if (index === undefined) indexes.set(database, index = new WalIndex())
+    return index
+  }
+  const dropIndex = (database: DatabaseFile): void => {
+    for (const region of indexes.get(database)?.regions ?? []) if (region !== undefined) wasm.dealloc(region)
+    indexes.delete(database)
+  }
+
+  /** The log files whose latest frame header marked a commit: the next write to each is that frame's page. */
+  const commitFramePending = new Set<number>()
+  /** Writes out every open file, the database's first: a commit or a checkpoint is done when what it wrote is in the files, however the connection locks. */
+  const everyFileFlushed = (): number => {
+    for (const pFile of open.keys()) {
+      const pending = flushed(pFile)
+      if (pending !== 0) return pending
     }
-  })
+    return 0
+  }
+
+  const ioMethods = new capi.sqlite3_io_methods()
+  ioMethods.$iVersion = 2
+  const methods = {
+    xClose (pFile: number) {
+      commitFramePending.delete(pFile)
+      const entry = open.get(pFile)
+      if (entry === undefined) return 0
+      open.delete(pFile)
+      try {
+        const { database } = entry
+        if (database === undefined) entry.file.close()
+        else {
+          try {
+            entry.file.flush()
+          } finally {
+            indexes.get(database)?.release(pFile)
+            database.unlock(entry.connection, 0)
+            if (--database.connections === 0) {
+              dropIndex(database)
+              if (databases.get(database.path) === database) databases.delete(database.path)
+              database.close()
+            }
+          }
+        }
+        if (entry.deleteOnClose) {
+          orivonSqliteFiles().remove(entry.path)
+          accessed.set(entry.path, false)
+        }
+        return 0
+      } catch (error) {
+        return fail(error, capi.SQLITE_IOERR_CLOSE)
+      }
+    },
+    xRead (pFile: number, pDest: number, amount: number, offset: number | bigint) {
+      const pending = flushed(pFile)
+      if (pending !== 0) return pending
+      try {
+        const bytes = open.get(pFile)!.file.read(Number(offset), amount)
+        const heap = wasm.heap8u()
+        heap.set(bytes.subarray(0, amount), Number(pDest))
+        if (bytes.length >= amount) return 0
+        heap.fill(0, Number(pDest) + bytes.length, Number(pDest) + amount)
+        return capi.SQLITE_IOERR_SHORT_READ
+      } catch (error) {
+        return fail(error, capi.SQLITE_IOERR_READ)
+      }
+    },
+    xWrite (pFile: number, pSrc: number, amount: number, offset: number | bigint) {
+      try {
+        const entry = open.get(pFile)!
+        const header = Number(offset) === 0 && amount <= JOURNAL_HEADER_FIELDS && entry.path.endsWith('-journal')
+        const heap = wasm.heap8u()
+        const bytes = heap.slice(Number(pSrc), Number(pSrc) + amount)
+        // A header of zeros marks the journal finished: the commit of a connection that keeps the file.
+        if (header) commitPoint(entry.path, bytes.every((byte) => byte === 0))
+        entry.file.write(Number(offset), bytes)
+        // A connection that keeps its lock ends a transaction by zeroing the journal header, after every signal a commit gives.
+        if (header) entry.file.flush()
+        if (entry.path.endsWith('-wal')) {
+          // A frame is its header and then its page; a commit frame says the database's size in pages after it, and its page is the end of the commit.
+          if (commitFramePending.delete(pFile)) return everyFileFlushed()
+          if (amount === WAL_FRAME_HEADER_BYTES && Number(offset) >= WAL_HEADER_BYTES && new DataView(bytes.buffer, 4).getUint32(0) !== 0) commitFramePending.add(pFile)
+        }
+        return 0
+      } catch (error) {
+        return fail(error, capi.SQLITE_IOERR_WRITE)
+      }
+    },
+    xTruncate (pFile: number, size: number | bigint) {
+      const pending = flushed(pFile)
+      if (pending !== 0) return pending
+      try {
+        commitPoint(open.get(pFile)!.path, true)
+        open.get(pFile)!.file.truncate(Number(size))
+        return 0
+      } catch (error) {
+        return fail(error, capi.SQLITE_IOERR_TRUNCATE)
+      }
+    },
+    xSync (pFile: number) {
+      const pending = flushed(pFile)
+      if (pending !== 0) return pending
+      try {
+        open.get(pFile)!.file.sync()
+        return 0
+      } catch (error) {
+        return fail(error, capi.SQLITE_IOERR_FSYNC)
+      }
+    },
+    xFileSize (pFile: number, pSize: number) {
+      const pending = flushed(pFile)
+      if (pending !== 0) return pending
+      try {
+        const entry = open.get(pFile)!
+        // Another connection appends to the log, so its size is asked each time.
+        if (entry.path.endsWith('-wal')) entry.file.forget()
+        wasm.poke64(pSize, BigInt(entry.file.size()))
+        return 0
+      } catch (error) {
+        return fail(error, capi.SQLITE_IOERR_FSTAT)
+      }
+    },
+    xLock (pFile: number, level: number) {
+      const entry = open.get(pFile)
+      if (entry?.database === undefined) return 0
+      try {
+        return entry.database.lock(entry.connection, level) ? 0 : SQLITE_BUSY
+      } catch (error) {
+        return fail(error, SQLITE_IOERR_LOCK)
+      }
+    },
+    // SQLite unlocks when a transaction ends: the moment what it wrote must be in the file.
+    xUnlock (pFile: number, level: number) {
+      const written = level <= LOCK_SHARED ? flushed(pFile) : 0
+      const entry = open.get(pFile)
+      try {
+        entry?.database?.unlock(entry.connection, level)
+      } catch (error) {
+        return fail(error, SQLITE_IOERR_UNLOCK)
+      }
+      return written
+    },
+    xCheckReservedLock (pFile: number, pOut: number) {
+      wasm.poke32(pOut, open.get(pFile)?.database?.reserved === true ? 1 : 0)
+      return 0
+    },
+    // The end of a commit is also announced here, which is the only signal when the connection keeps its lock (exclusive mode).
+    xFileControl: (pFile: number, op: number) => op === FCNTL_COMMIT_PHASETWO ? committed(pFile) : capi.SQLITE_NOTFOUND,
+    xSectorSize: () => SECTOR_SIZE,
+    xDeviceCharacteristics: () => 0
+  }
+  const sharedMemory = {
+    xShmMap (pFile: number, region: number, bytes: number, extend: number, pOut: number) {
+      const database = open.get(pFile)?.database
+      if (database === undefined) return capi.SQLITE_IOERR
+      const { regions } = indexOf(database)
+      if (regions[region] === undefined) {
+        if (extend === 0) {
+          wasm.poke32(pOut, 0)
+          return 0
+        }
+        const memory = wasm.alloc(bytes)
+        wasm.heap8u().fill(0, memory, memory + bytes)
+        regions[region] = memory
+      }
+      wasm.poke32(pOut, regions[region])
+      return 0
+    },
+    // A write-ahead log's transaction ends when the writer lets go of its lock, which is also when a checkpoint ends: the moment
+    // what was written, to the log and to the database, must be in the files.
+    xShmLock (pFile: number, offset: number, count: number, flags: number) {
+      const database = open.get(pFile)?.database
+      if (database === undefined) return capi.SQLITE_IOERR
+      const index = indexOf(database)
+      if ((flags & SHM_UNLOCK) === 0) return index.lock(pFile, offset, count, (flags & SHM_EXCLUSIVE) !== 0) ? 0 : SQLITE_BUSY
+      const written = everyFileFlushed()
+      index.release(pFile, offset, count)
+      return written
+    },
+    xShmBarrier: () => 0,
+    // The index is kept until the file's last connection closes.
+    xShmUnmap (pFile: number) {
+      const database = open.get(pFile)?.database
+      if (database !== undefined) indexes.get(database)?.release(pFile)
+      return 0
+    }
+  }
+  sqlite3.vfs.installVfs({ io: { struct: ioMethods, methods: { ...methods, ...sharedMemory } } })
+  // A database a page holds whole has no write-ahead log: a commit reaches its file only as the whole database, so
+  // `journal_mode=wal` answers the mode it was in, as on any VFS without shared memory.
+  const rollbackOnly = new capi.sqlite3_io_methods()
+  rollbackOnly.$iVersion = 1
+  sqlite3.vfs.installVfs({ io: { struct: rollbackOnly, methods } })
 
   const vfs = new capi.sqlite3_vfs()
   const defaultVfsPointer = capi.sqlite3_vfs_find(null as never)
@@ -279,7 +358,8 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
             accessed.set(path, true)
             open.set(pFile, { file, path, deleteOnClose, database, connection: { level: 0 } })
             const sqliteFile = new capi.sqlite3_file(pFile)
-            sqliteFile.$pMethods = ioMethods.pointer
+            // A database held whole (database-file.ts) reports its limit.
+            sqliteFile.$pMethods = database !== undefined && database.file.most !== undefined ? rollbackOnly.pointer : ioMethods.pointer
             sqliteFile.dispose()
             wasm.poke32(pOutFlags, flags)
             return 0

@@ -67,12 +67,18 @@ const CONTEXT_MEMBERS: ReadonlyArray<readonly [member: string, method: string]> 
   ['assert', 'assert'], ['time', 'time'], ['timeLog', 'timeLog'], ['timeEnd', 'timeEnd'], ['timeStamp', 'timeStamp']
 ]
 
+/**
+ * What a console context is, as V8 makes one: an object whose prototype is an empty object of its own (not `Object.prototype`
+ * itself), holding the 22 members above, each a method with a `length` of 1 and no `prototype`. A page console that has no
+ * `context` gets this one, its members calling the global console.
+ */
 export const context = forwardOr('context', () => {
-  const made: Record<string, ConsoleMethod> = {}
+  const made: Record<string, ConsoleMethod> = Object.create(Object.create(Object.prototype) as object) as Record<string, ConsoleMethod>
   for (const [member, method] of CONTEXT_MEMBERS) {
-    made[member] = { [member]: (...args: unknown[]): unknown => {
+    // A method (no `prototype`) that declares one parameter (`length` 1) and forwards every argument it was given.
+    made[member] = { [member] (_first?: unknown): unknown {
       const own = (globalThis.console as unknown as Record<string, ConsoleMethod | undefined>)[method]
-      return typeof own === 'function' ? Reflect.apply(own, globalThis.console, args) : undefined
+      return typeof own === 'function' ? Reflect.apply(own, globalThis.console, Array.prototype.slice.call(arguments)) : undefined
     } }[member] as ConsoleMethod
   }
   return made

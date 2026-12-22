@@ -1595,7 +1595,7 @@
         {
           "level": "different",
           "members": ["Readable", "Writable", "Duplex", "Transform", "PassThrough"],
-          "note": "Node 18's streams from readable-stream 4, with Node 24's `Readable.from`, `fromWeb`, `toWeb`, `Symbol.asyncDispose` and 64 KiB default buffer added, and one object for every caller. A few refusals are worded as Node 18 worded them: a callback that is no function (`map('x')`) and a chunk of the wrong type. `setEncoding` and the `encoding` option decode through the shim's string_decoder, so its differences show: a byte order mark at the start of UTF-8 or UTF-16LE text is dropped, `readableEncoding` keeps `ucs2`, `utf-16le` and `binary` as given where Node says `utf16le` and `latin1`, and an odd last byte of UTF-16LE text becomes U+FFFD where Node drops it. A lone high surrogate at the end of UTF-16LE text becomes U+FFFD too, where Node keeps the surrogate, and a surrogate pair split across three chunks can arrive as one character where Node delivers its two halves as two strings. `_writev` hears `'utf8'` as the encoding of an object-mode chunk where Node's hears `undefined`.",
+          "note": "Node 18's streams from readable-stream 4, with Node 24's `Readable.from`, `fromWeb`, `toWeb`, `Symbol.asyncDispose` and 64 KiB default buffer added, and one object for every caller. A few refusals are worded as Node 18 worded them: a callback that is no function (`map('x')`). A chunk is taken and refused as Node 24 does (any view of an ArrayBuffer is written as a Buffer, and a callback of `write` or `end` is called with `null`), but the package's own errors are of its `NodeError` class, so `error.constructor.name` reads `NodeError` where Node's reads `TypeError` or `Error`, with `name`, `code` and `message` Node's. `setEncoding` and the `encoding` option decode through the shim's string_decoder, so its differences show: a byte order mark at the start of UTF-8 or UTF-16LE text is dropped, `readableEncoding` keeps `ucs2`, `utf-16le` and `binary` as given where Node says `utf16le` and `latin1`, and an odd last byte of UTF-16LE text becomes U+FFFD where Node drops it. A lone high surrogate at the end of UTF-16LE text becomes U+FFFD too, where Node keeps the surrogate, and a surrogate pair split across three chunks can arrive as one character where Node delivers its two halves as two strings. `_writev` hears `'utf8'` as the encoding of an object-mode chunk where Node's hears `undefined`.",
           "report": "refusals worded as Node 18 did; string_decoder gaps",
           "absent": false
         },
@@ -2396,7 +2396,7 @@
             "count", "countReset", "group", "groupCollapsed", "groupEnd", "time", "timeEnd", "timeLog",
             "profile", "profileEnd", "timeStamp", "context"
           ],
-          "note": "Output goes to the page's DevTools console, never a terminal. `profile`, `profileEnd` and `timeStamp` do nothing when the page's console has none, as Node's do without an inspector. `context` answers with the page console's own context object, which in Chromium has Node's 22 members in Node's order; a page console with none gets a plain object of those 22 members that call the global console.",
+          "note": "Output goes to the page's DevTools console, never a terminal. `profile`, `profileEnd` and `timeStamp` do nothing when the page's console has none, as Node's do without an inspector. `context` answers with the page console's own context object, which in Chromium has Node's 22 members in Node's order, `dirXml` among them; a page console with none gets an object of those 22 members shaped as V8's (an empty prototype of its own, methods of length 1) that call the global console.",
           "report": "",
           "absent": false
         },
@@ -3181,10 +3181,17 @@
           "absent": false
         },
         {
-          "level": "full",
-          "members": ["_debug", "_preloadModules"],
-          "note": "",
-          "report": "",
+          "level": "different",
+          "members": ["_debug"],
+          "note": "Prints nothing unless `NODE_DEBUG` names `module`, and then `MODULE <pid>: <message>`, written through `process.stderr.write` and formatted as Node formats a message, as Node does. Node's also warns DEP0077 under `--pending-deprecation`, which a page never has.",
+          "report": "never warns DEP0077",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["_preloadModules"],
+          "note": "Requires each request from the working directory as Node does, with the same `isPreloading` and dummy `internal/preload` parent, through `_load`, so it has `_load`'s differences. `inspector`, `node:test` and `node:sea` load in Node and fail here: this package does not map them, so `inspector` is `MODULE_NOT_FOUND` and the other two throw a named refusal. A `node:` name Node does not have throws a named refusal, not `ERR_UNKNOWN_BUILTIN_MODULE`. A package of `\"type\": \"module\"` throws a `SyntaxError`, where Node requires the ES module.",
+          "report": "has _load's differences: unmapped builtins, ES modules",
           "absent": false
         },
         {
@@ -3197,7 +3204,7 @@
         {
           "level": "different",
           "members": ["Module"],
-          "note": "Node's class: `new Module(id, parent)`, `load`, `require`, `_compile`, `parent`, `wrap` and `wrapper`, and `require('module') === Module`. It loads the site's own files only, evaluates them with `vm.compileFunction`, which needs the page's `'unsafe-eval'`, and cannot `require` an ES module.",
+          "note": "Node's class: `new Module(id, parent)`, `load`, `require`, `_compile`, `parent`, `wrap` and `wrapper`, and `require('module') === Module`. It loads the site's own files only, evaluates each as a function expression in `Module.wrapper`'s text, which needs the page's `'unsafe-eval'`, and cannot `require` an ES module. A stack frame of a loaded file has the line and column Node gives, except on the file's first line, whose columns also count the 62 characters of the wrapper's head. It names the file by its `file:` URL (a space or any character a URL escapes is written as a URL writes it) where Node names its path, and the function `eval` where Node's is `<anonymous>`.",
           "report": "loads the site's own files, not ES modules",
           "absent": false
         },
@@ -3246,7 +3253,7 @@
         {
           "level": "different",
           "members": ["findSourceMap"],
-          "note": "Answers a `SourceMap` only for a file the shim's loader ran while source maps were on, and `undefined` for the page's own bundle and for every ES module.",
+          "note": "Answers a `SourceMap` only for a file the shim's loader ran while source maps were on, and `undefined` for the page's own bundle and for every ES module. It takes the file's path or the `file:` URL a frame names it by, and `findOrigin(line, column)` on a frame of such a file answers the origin Node answers, except on the file's first line, where a frame's column also counts the 62 characters of the loader's wrapper head, so the origin is that many columns late.",
           "report": "sees only files the shim's loader ran",
           "absent": false
         },
@@ -3314,10 +3321,17 @@
       "about": "SQLite's WebAssembly build",
       "rows": [
         {
+          "level": "partial",
+          "members": ["DatabaseSync"],
+          "note": "Open a database file only in a forked child or an isolated Worker, and only one connection at a time: a second `DatabaseSync`, `ATTACH` or `VACUUM INTO` on a file this thread has open throws `database is locked`, where Node allows several, and a connection to the file in another Worker is not detected and corrupts it. `allowExtension: true` throws, since a native extension cannot be loaded into WebAssembly. The three constructors are bound functions: `String(DatabaseSync)` prints `function () { [native code] }` where Node prints `function DatabaseSync() { [native code] }`, and `instanceof` reads the `prototype` the constructor had when the module loaded, so a later assignment to `DatabaseSync.prototype` is not seen by it.",
+          "report": "a file database needs a forked child or Worker",
+          "absent": false
+        },
+        {
           "level": "different",
-          "members": ["DatabaseSync", "StatementSync"],
-          "note": "A database file works on the page, in a forked child and in a Worker. No WAL, and one thread at a time reads or writes a file. A page needs `sqlite3.wasm` and `orivon-shim-sync-agent.js` listed in the manifest's assets; without the helper it holds a database of 2 MiB or less. On a page each transaction of its own costs about ten calls of the budget of 100 a second, so batch writes. `createSession` and `applyChangeset` throw.",
-          "report": "no WAL, and sessions throw",
+          "members": ["StatementSync"],
+          "note": "The constructor is a bound function: `String(StatementSync)` prints `function () { [native code] }` where Node prints `function StatementSync() { [native code] }`, and `instanceof` reads the `prototype` the constructor had when the module loaded, so a later assignment to `StatementSync.prototype` is not seen by it.",
+          "report": "the constructor prints without its name",
           "absent": false
         },
         {
@@ -3328,10 +3342,17 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["backup", "Session"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "level": "different",
+          "members": ["Session"],
+          "note": "The constructor is a bound function: `String(Session)` prints `function () { [native code] }` where Node prints `function Session() { [native code] }`, and `instanceof` reads the `prototype` the constructor had when the module loaded, so a later assignment to `Session.prototype` is not seen by it.",
+          "report": "the constructor prints without its name",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["backup"],
+          "note": "The copy is one compacted step of 8 KiB pages, made when the code that called `backup` has run to its end, so the pages written can be fewer than Node's and a write made while Node's copy runs is not carried into it. `progress` runs at most once, from a later task, with Node's first-step counts and only when the source has more pages than `rate`; a `rate` of 0 finishes, where Node never does. A source inside a transaction, or a destination that is a database the source or any other connection of the app has open, or the journal of one, is refused with a message that begins `cannot back up`, where Node says `not an error` (and copies over another connection's file); the `-wal` or `-shm` of an open database is `file is not a database` as Node's, even when no such file exists, where Node writes the copy there. A file destination needs a forked child or an isolated Worker.",
+          "report": "the copy is one compacted step; progress runs at most once",
           "absent": false
         }
       ]
