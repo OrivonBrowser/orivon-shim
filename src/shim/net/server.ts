@@ -62,6 +62,8 @@ function kindOf (listen: NetListenFn): string {
  * delivers (tls.ts supplies it: a `TLSSocket` carrying the handshake). Its
  * presence marks the listener as secure.
  */
+/** The method EventEmitter hands a rejected listener promise to (`events.captureRejectionSymbol`). */
+export const kRejection: unique symbol = Symbol.for('nodejs.rejection') as never
 export const kSecureAccept: unique symbol = Symbol('orivon-node-shim.secure-accept')
 
 /**
@@ -213,6 +215,12 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
 
   get listening (): boolean { return this.listener !== null }
 
+  /** Node's answer to a listener's rejected promise under `events.captureRejections`: a 'connection' one ends its socket. */
+  [kRejection] (error: Error, event: string, ...args: readonly unknown[]): void {
+    if (event === 'connection') (args[0] as Socket).destroy(error)
+    else this.emit('error', error)
+  }
+
   /**
    * Asks the broker for the port, once every release of it this realm has
    * under way is answered, or takes over the listener a closed server left
@@ -318,7 +326,8 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
   accept (handle: TcpSocket): void {
     const listener = this.listener
     const secure = this.socketOptions[kSecureAccept]
-    const options = { ...this.socketOptions, allowHalfOpen: this.allowHalfOpen }
+    // Paused before it is attached, so nothing is read from a socket the program has not resumed, as in Node.
+    const options = { ...this.socketOptions, allowHalfOpen: this.allowHalfOpen, pauseOnCreate: this.pauseOnConnect }
     const socket = secure !== undefined ? secure.accept(handle, options) : Socket.fromAccepted(handle, options)
     if (this.maxConnections !== undefined && this.connections.size >= this.maxConnections) {
       socket.destroy()
