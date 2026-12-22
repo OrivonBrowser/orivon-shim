@@ -1,0 +1,25 @@
+// The entry point of the Worker a WASIX program's kernel runs in when the page's child host starts it, bundled into
+// runtime-wasix.generated.json. It holds the kernel and no Node module: runtime.ts carries the whole shim for a forked
+// child or a thread, and every Worker parses all of its script before it runs a line.
+
+import './early-globals.js'
+import type { ParentChannel } from './parent.js'
+import type { ToWorker } from './protocol.js'
+import { runThreaded } from './runtime-spawn-wasix.js'
+
+const scope = globalThis as unknown as {
+  close: () => void
+  postMessage: (message: unknown, transfer: Transferable[]) => void
+  onmessage: ((event: MessageEvent<ToWorker>) => void) | null
+}
+const handlers: Array<(message: ToWorker) => void> = []
+const parent: ParentChannel = {
+  post: (message, transfer = []) => { scope.postMessage(message, transfer) },
+  onMessage: (handler) => { handlers.push(handler) }
+}
+
+scope.onmessage = (event) => {
+  const message = event.data
+  if (message.type === 'spawn' && message.program.kind === 'threaded') void runThreaded(message, message.program, parent, WebAssembly).finally(() => { scope.close() })
+  else for (const handler of handlers) handler(message)
+}

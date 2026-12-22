@@ -502,9 +502,10 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
         app.emit('web-contents-created', newEvent(), window.webContents)
       }
       windows.push(window)
+      quitting.windowOpened()
       if (window.id === 1) watchTabWindow(env.global, app, window as TabWindow, env.report)
       app.emit('browser-window-created', newEvent(), window)
     },
-    windowClosed: (window) => { quitting.windowClosed(window) }
+    windowClosed: () => { quitting.windowClosed() }
   }
 }

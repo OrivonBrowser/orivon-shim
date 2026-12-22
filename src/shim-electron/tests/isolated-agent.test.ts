@@ -144,6 +144,13 @@ describe('a form of an isolated page', () => {
 })
 
 describe('an isolated page of a view', () => {
+  it('leaves a vbscript: link to the browser, as it does data:', async () => {
+    const { log, page } = await show('<a href="vbscript:x">v</a><a href="data:,x">d</a>', 'view')
+    for (const link of Array.from(page().document.querySelectorAll('a'))) link.click()
+    await later()
+    expect(log.filter((line) => /^will-navigate (vbscript|data):,?x/.test(line))).toEqual([])
+  })
+
   it('a link says will-navigate, and leads where the view may go: a page it cannot show fails the load and leaves main able to load another', async () => {
     const { log, contents, page } = await show('<a href="http://made.test/next">x</a>', 'view')
     let stopped = 0

@@ -72,7 +72,8 @@ function toFileStat (real: { size: number, mtimeMs: number, isFile: () => boolea
   return { size: real.size, isFile: real.isFile(), isDirectory: real.isDirectory(), mtimeMs: real.mtimeMs }
 }
 
-function wrapHandle (real: Awaited<ReturnType<typeof open>>): FileHandle {
+// A file opened to append is written at its end, as Linux writes it: macOS would write at the position given.
+function wrapHandle (real: Awaited<ReturnType<typeof open>>, appends: boolean): FileHandle {
   return {
     id: `real-disk-fs-handle-${real.fd}`,
     closed: new Promise(() => {}),
@@ -83,7 +84,7 @@ function wrapHandle (real: Awaited<ReturnType<typeof open>>): FileHandle {
       return new Uint8Array(buffer.subarray(0, bytesRead))
     },
     write: async ({ position, data }) => {
-      const { bytesWritten } = await real.write(data, 0, data.length, position)
+      const { bytesWritten } = await real.write(data, 0, data.length, appends ? null : position)
       return bytesWritten
     },
     readable: () => { throw new Error('not used by nedb-storage.test.ts -- fs.createReadStream uses fs/handle.ts\'s own open/read, not this') },
@@ -106,12 +107,12 @@ export type SyncDiskFs = SyncWasiFs & {
 /** The same disk, answered synchronously: what a Worker's bridge gives the WASI host's synchronous driver. */
 function syncFsOver (resolve: (path: string) => string): SyncDiskFs {
   const guard = <T>(run: () => T): T => { try { return run() } catch (error) { mapError(error) } }
-  const handleOf = (fd: number): SyncFileHandle => ({
+  const handleOf = (fd: number, appends: boolean): SyncFileHandle => ({
     read: ({ position, length }) => guard(() => {
       const buffer = Buffer.alloc(length)
       return new Uint8Array(buffer.subarray(0, readSync(fd, buffer, 0, length, position)))
     }),
-    write: ({ position, data }) => guard(() => writeSync(fd, data, 0, data.length, position)),
+    write: ({ position, data }) => guard(() => writeSync(fd, data, 0, data.length, appends ? null : position)),
     stat: () => guard(() => toFileStat(fstatSync(fd))),
     truncate: (length) => { guard(() => { ftruncateSync(fd, length) }) },
     sync: () => { guard(() => { fsyncSync(fd) }) },
@@ -120,7 +121,7 @@ function syncFsOver (resolve: (path: string) => string): SyncDiskFs {
   return {
     readFile: (path) => { denyIfRoot(path); return guard(() => new Uint8Array(readFileSync(resolve(path)))) },
     writeFile: (path, data) => { denyIfRoot(path); guard(() => { writeFileSync(resolve(path), data) }) },
-    open: (path, flags) => { denyIfRoot(path); return handleOf(guard(() => openSync(resolve(path), flags))) },
+    open: (path, flags) => { denyIfRoot(path); return handleOf(guard(() => openSync(resolve(path), flags)), String(flags).startsWith('a')) },
     stat: (path) => { denyIfRoot(path); return guard(() => toFileStat(statSync(resolve(path)))) },
     readdir: (path) => { denyIfRoot(path); return guard(() => readdirSync(resolve(path))) },
     mkdir: (path, opts) => { denyIfRoot(path); guard(() => mkdirSync(resolve(path), { recursive: opts?.recursive })) },
@@ -151,7 +152,7 @@ export async function createRealDiskFs (existing?: string): Promise<RealDiskFs> 
     readFile: async (path) => { denyIfRoot(path); try { return new Uint8Array(await readFile(resolve(path))) } catch (error) { mapError(error) } },
     writeFile: async (path, data) => { denyIfRoot(path); try { await writeFile(resolve(path), data) } catch (error) { mapError(error) } },
     readFileSync: (path) => { denyIfRoot(path); return guard(() => new Uint8Array(readFileSync(resolve(path)))) },
-    open: async (path, flags) => { denyIfRoot(path); try { return wrapHandle(await open(resolve(path), flags)) } catch (error) { mapError(error) } },
+    open: async (path, flags) => { denyIfRoot(path); try { return wrapHandle(await open(resolve(path), flags), String(flags).startsWith('a')) } catch (error) { mapError(error) } },
     mkdir: async (path, opts) => { denyIfRoot(path); try { await mkdir(resolve(path), { recursive: opts?.recursive }) } catch (error) { mapError(error) } },
     readdir: async (path) => { denyIfRoot(path); try { return await readdir(resolve(path)) } catch (error) { mapError(error) } },
     stat: async (path) => { denyIfRoot(path); try { return toFileStat(await stat(resolve(path))) } catch (error) { mapError(error) } },

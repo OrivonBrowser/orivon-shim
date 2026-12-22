@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { importSides } from '../../tests/support/import-sides.js'
-import { transformModule } from '../module-esm-transform.js'
+import { EXPORT_DEFAULT, PARAMETERS, transformModule } from '../module-esm-transform.js'
 
 const { compare } = importSides()
 
@@ -96,5 +96,14 @@ describe('an anonymous default function behind a comment that holds a parenthesi
   ])('%s', (source) => {
     const { code } = transformModule(source)
     expect(() => new Function(`return ${code}`)).not.toThrow()
+  })
+})
+
+describe('a long run of comments before what does not follow', () => {
+  it.each([['export default', EXPORT_DEFAULT, 'export'], ['the parameters of a function', PARAMETERS, 'function']] as const)('is read once: %s', (_what, pattern, head) => {
+    const started = Date.now()
+    pattern.lastIndex = 0
+    expect(pattern.exec(`${head}${'/**/'.repeat(12_500)}x`)).toBeNull()
+    expect(Date.now() - started).toBeLessThan(1000)
   })
 })

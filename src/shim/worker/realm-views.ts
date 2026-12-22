@@ -46,5 +46,5 @@ export function realmsForStart (): { readonly realms?: RealmsKnown } {
 
 /** A name of this realm's own, which its synchronous helper carries too. */
 export function realmToken (): string {
-  return (holder[TOKEN] ??= [...crypto.getRandomValues(new Uint8Array(12))].map((byte) => (byte % 36).toString(36)).join('')) as string
+  return (holder[TOKEN] ??= [...crypto.getRandomValues(new Uint8Array(12))].map((byte) => byte.toString(16).padStart(2, '0')).join('')) as string
 }

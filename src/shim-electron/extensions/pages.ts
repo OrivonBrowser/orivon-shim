@@ -60,14 +60,21 @@ export function readPage (env: Pick<ExtensionEnv, 'files'>, loaded: Loaded, path
   const file = (address: string): string | undefined => extensionPath(address, loaded) ??
     (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(address) ? undefined : joined(address.startsWith('/') ? loaded.extension.path : folder, address.replace(/[?#].*$/s, '')))
   const scripts: Array<{ code: string, name: string, module: boolean }> = []
-  const html = text
-    .replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (_whole, tag: string) => {
+  // An end tag may carry space or attributes, and a script left open runs to the end of the page, as a parser reads them.
+  // Taking one out can join the text around it into another, so this repeats until none is left.
+  let markup = text
+  let before: string
+  do {
+    before = markup
+    markup = markup.replace(/<script\b([^>]*)>([\s\S]*?)(?:<\/script(?=[\s/>])[^>]*>|$)/gi, (_whole, tag: string) => {
       const source = attribute(tag, 'src')
       const found = source === undefined ? undefined : file(source)
       // An inline script of an extension page is refused by Chrome's own policy for extensions, so it is dropped.
       if (found !== undefined) scripts.push({ code: env.files.read(found) ?? '', name: found, module: /\stype\s*=\s*["']module["']/i.test(tag) })
       return ''
     })
+  } while (markup !== before)
+  const html = markup
     .replace(/<link\b[^>]*>/gi, (tag) => {
       const found = /\srel\s*=\s*["']stylesheet["']/i.test(tag) ? file(attribute(tag, 'href') ?? '') : undefined
       const css = found === undefined ? undefined : env.files.read(found)

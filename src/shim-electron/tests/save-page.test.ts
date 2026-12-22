@@ -111,3 +111,17 @@ describe('names and addresses', () => {
       .toEqual({ urls: [`${BASE}css/c.png`], imports: [`${BASE}css/b.css`] })
   })
 })
+
+describe('savePage addresses that hold their own content', () => {
+  it.each(['HTMLComplete', 'MHTML'] as const)('%s leaves a data: and a vbscript: link as written', async (type) => {
+    const files = new Map<string, string>()
+    const document = page()
+    document.body.innerHTML = '<a href="data:,\u00e9">d</a><a href="vbscript:\u00e9">v</a>'
+    await savePage({ document, read, fs: { writeFile: async (path, data) => { files.set(path, typeof data === 'string' ? data : new TextDecoder().decode(data)) } } }, '/out/page.html', type)
+    // MHTML is quoted-printable, which breaks long lines with `=` and writes a byte outside ASCII as `=XX`.
+    const out = (files.get('/out/page.html') as string).replace(/=\r\n/g, '')
+    for (const address of ['data:,', 'vbscript:']) {
+      expect(out).toContain(type === 'MHTML' ? `href=3D"${address}=C3=A9"` : `href="${address}\u00e9"`)
+    }
+  })
+})

@@ -59,9 +59,16 @@ export const shimTsconfigRaw = {
  */
 const NOTICE = '/*! @orivon/shim, MIT License. Copyright (c) 2026 Davide Martinico. The full licence text: https://github.com/OrivonBrowser/orivon-shim/blob/main/LICENSE */'
 
-/** A file's contents followed by the notice, on a line of its own so no line of the file moves. */
+/** A comment esbuild keeps as a legal one: `/*!` or `//!` at a line's start, or one naming a licence. */
+const OWN_LEGAL_COMMENT = /^\s*(?:\/\*!|\/\/!)|@license\b|@preserve\b/m
+
+/**
+ * A file's contents followed by the notice, on a line of its own so no line of the file moves. esbuild prints a file's
+ * legal comments as one set, so the notice beside a module's own licence text would repeat once per distinct text; such
+ * a module (a compiled third-party engine) is reached only through modules of this package that carry the notice.
+ */
 function withNotice (contents: string): string {
-  return `${contents}\n${NOTICE}\n`
+  return OWN_LEGAL_COMMENT.test(contents) ? contents : `${contents}\n${NOTICE}\n`
 }
 
 const NODE_BUILTINS = new Set(builtinModules)

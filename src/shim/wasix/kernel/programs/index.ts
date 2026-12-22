@@ -9,6 +9,7 @@ import { resolve } from 'path/posix'
 import { PathError } from '../../../wasi/fds.js'
 import type { Call, Kernel, Program } from '../types.js'
 import { Compiler } from './compile.js'
+import type { Prepared } from './prepare.js'
 import { E } from '../errno.js'
 import { LIMITS } from '../limits.js'
 import { live } from '../call.js'
@@ -93,9 +94,11 @@ export interface LoadOptions {
   readonly call?: Call | undefined
 }
 
-/** A program from bytes already in hand. */
-export async function programOf (kernel: Kernel, path: string, bytes: Uint8Array): Promise<Program> {
-  const { module, info } = await finderOf(kernel).compiler.compile(bytes)
+/** A program from bytes already in hand, `prepared` where whoever has them compiled them before. */
+export async function programOf (kernel: Kernel, path: string, bytes: Uint8Array, prepared?: Prepared): Promise<Program> {
+  const { compiler } = finderOf(kernel)
+  if (prepared !== undefined) compiler.adopt(bytes, prepared)
+  const { module, info } = await compiler.compile(bytes)
   return { path, module, info, bytes }
 }
 

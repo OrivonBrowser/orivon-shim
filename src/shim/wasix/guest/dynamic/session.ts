@@ -140,6 +140,10 @@ export class Session {
     return this.#locked(() => this.#entry('$dl_closure', slot, backing, environment, argumentsAt, argumentCount, resultsAt, resultCount))
   }
 
+  publishClosureFree (slot: number): number {
+    return this.#locked(() => this.#entry('$dl_closure_free', slot))
+  }
+
   /** Runs `work` while no other thread changes the record, with this thread level with it. */
   #locked<T> (work: () => T): T {
     this.#guest.call('$dl_lock')
@@ -196,7 +200,7 @@ export class Session {
             parameters: entry.parameters.map((code) => VALUE_TYPES[code] as ScalarKind),
             results: entry.results.map((code) => VALUE_TYPES[code] as ScalarKind)
           })
-        }
+        } else if (entry.op === 'free') this.#guest.onClosureFree?.(entry.slot)
         this.#applied++
       }
     }

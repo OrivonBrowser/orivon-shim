@@ -43,7 +43,7 @@ async function listen (server: nodeNet.Server): Promise<number> {
 /** A TLS client from Node that sends `request` and gathers what the server answers until the connection ends. */
 function talk (port: number, request: string): { seen: () => string, ended: Promise<string>, socket: nodeTls.TLSSocket } {
   let seen = ''
-  const socket = nodeTls.connect({ port, host: '127.0.0.1', rejectUnauthorized: false }, () => { socket.write(request) })
+  const socket = nodeTls.connect({ port, host: '127.0.0.1', ca: certs.CA }, () => { socket.write(request) })
   socket.on('data', (chunk) => { seen += String(chunk) })
   socket.on('error', () => {})
   closers.push(() => { socket.destroy() })

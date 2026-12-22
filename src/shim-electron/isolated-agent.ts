@@ -125,7 +125,7 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
       try { (view.eval as (code: string) => unknown)(renameLocation(decodeURIComponent(url.href.slice('javascript:'.length)))) } catch (error) { view.reportError(error) }
       return
     }
-    if (/^(javascript|data|blob|about):$/.test(url.protocol)) return
+    if (/^(javascript|vbscript|data|blob|about):$/.test(url.protocol)) return
     event.preventDefault()
     lead(url.href, target)
   }

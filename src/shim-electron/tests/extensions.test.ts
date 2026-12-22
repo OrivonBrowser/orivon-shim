@@ -285,6 +285,20 @@ describe('an extension page', () => {
     expect(page.scripts.map((each) => [each.code, each.module])).toEqual([['A', false], ['B', true]])
     expect(page.html).toBe(`<style>p { color: red }</style><img src="data:image/svg+xml;base64,${btoa('<svg/>')}">`)
   })
+
+  it.each([
+    ['space in the end tag', '<p></p><script src="a.js"></script ><script>inline()</script\n>'],
+    ['attributes in the end tag', '<p></p><script src="a.js"></SCRIPT type="x"><script>inline()</script/>'],
+    ['a script left open', '<p></p><script src="a.js"></script><script>inline()'],
+    ['a tag joined by taking another out', '<p></p><script src="a.js"></script><scr<script></script>ipt>inline()</script>']
+  ])('takes out every script: %s', async (_shape, markup) => {
+    const at = host()
+    const root = folder({ 'manifest.json': manifest(), 'p.html': markup, 'a.js': 'A' })
+    const loaded = await at.model.of(at.session).loadExtension(root)
+    const page = readPage({ files: extensionFiles(() => fs, () => nodeCrypto) }, { extension: loaded } as never, `${root}/p.html`)
+    expect(page.scripts.map((each) => each.code)).toEqual(['A'])
+    expect(page.html).toBe('<p></p>')
+  })
 })
 
 describe('chrome.storage.local', () => {

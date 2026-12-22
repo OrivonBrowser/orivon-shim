@@ -54,6 +54,8 @@ export interface BaseDeps {
   readonly setParentOf: (window: BaseWindow, parent: BaseWindow | null) => void
   /** The title of a window that has none of its own: the option's, else the app's name. */
   readonly defaultTitle: (options: object) => string
+  /** The first window is going: called before its page does, it answers what runs once the window is out of the list. */
+  readonly closingTab: (window: BaseWindow) => () => void
   /** Takes the window out of the app's list, with what waits for it. */
   readonly forget: (window: BaseWindow) => void
   /** The window was destroyed and has said so. */
@@ -353,7 +355,13 @@ export function createBaseWindow (deps: BaseDeps) {
       if (this[STATE].destroyed) return
       const event = electronEvent()
       this.emit('close', event)
-      if (!event.defaultPrevented) this.destroy()
+      if (!event.defaultPrevented) this.closed()
+    }
+
+    /** What a `close` that nothing refused does. The first window's children go with it here, and stay at `destroy`, as in Electron. */
+    protected closed (): void {
+      if (this.id === 1) for (const child of this.getChildWindows()) child.destroy()
+      this.destroy()
     }
 
     /** As `close`, with no `close` event to prevent it. A later window's children go with it, first. */
@@ -362,7 +370,9 @@ export function createBaseWindow (deps: BaseDeps) {
       if (this.id !== 1) for (const child of this.getChildWindows()) child.destroy()
       this[STATE].destroyed = true
       this[STATE].painted?.destroy()
+      const closed = this.id === 1 ? deps.closingTab(this) : undefined
       deps.forget(this)
+      closed?.()
       refuseDestroyed(this)
       this.emit('closed')
       deps.closed(this)

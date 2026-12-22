@@ -135,6 +135,14 @@ menus may be larger than the window; `popup` counts its point from the window it
 a modal of that window's own document, which holds that page and no other. The first window loses the focus to a painted one
 (`tabFocusMoved`).
 
+**The first window closing leaves the tab to the others (`first-window.ts`).** A tab cannot close, and main runs in its
+document, so the first window's page is hidden and made inert under its own background colour, its scripts still
+running; what that page then sends main is dropped, as its process is gone in Electron. The other windows stay, the
+highest taking the focus, and the first window's children go at `close()` and stay at `destroy()`, as Electron does on
+Linux. A window the app gave no size or place fills the tab, as a maximised one, where the person has not seen it yet or
+the closed one was a splash screen with no frame, and so does a window opened while there is no other. With none left,
+the tab says the app closed its window until another is opened.
+
 **The first window's page is the tab's, or a frame over it (`tab-page.ts`, `shown-page.ts`, `window-load.ts`).** With one
 page, main and the page share the tab's document. Where the build lists more than one page that is not hidden, sets
 `pageFrames`, or the first load asks for another page, main keeps the tab's realm with no page and each page of the
@@ -275,7 +283,7 @@ layer".
 
 - Windows and views: `browser-view.ts`, `window-members.ts`, `window-properties.ts`, `full-screen.ts`, `page-seat.ts`, `contents-picture-options.ts`.
 - `webContents` and frames: `contents-members.ts`, `contents-properties.ts`, `web-contents-events.ts`, `navigation-history.ts`, `edit-commands.ts`, `find-in-page.ts`, `input-events.ts`, `insert-css.ts`, `page-audio.ts`, `page-frames.ts`, `frame-ids.ts`, `web-frame.ts`, `web-frame-main.ts`, `js-call-stack.ts`, `net-emulation.ts`, `held-script.ts`, `isolated-agent.ts`, `isolated-channel.ts`, `document-starting.ts`, `error-overlay.ts`.
-- `app`, `session` and the system: `app-session-members.ts`, `session-preloads.ts`, `protocol-source.ts`, `resolve-host.ts`, `downloads-watch.ts`, `spell-words.ts`, `gpu-info.ts`, `resource-usage.ts`, `native-theme.ts`, `platform-exports.ts`, `beep.ts`, `clipboard-item.ts`, `desktop-capturer.ts`, `context-bridge.ts`, `web-utils.ts`.
+- `app`, `session` and the system: `app-session-members.ts`, `session-preloads.ts`, `preload-file.ts`, `protocol-source.ts`, `resolve-host.ts`, `downloads-watch.ts`, `spell-words.ts`, `gpu-info.ts`, `resource-usage.ts`, `native-theme.ts`, `platform-exports.ts`, `beep.ts`, `clipboard-item.ts`, `desktop-capturer.ts`, `context-bridge.ts`, `web-utils.ts`.
 - `cdp/` answers `webContents.debugger`'s protocol calls, `extensions/` runs `session.loadExtension`, `support-rows/`
   holds the `electron` rows of `support.json`, and `generated/` the export names and refusal stand-ins.
 
@@ -289,6 +297,13 @@ the real ones would go. `tests/seams.test.ts` composes the fakes and runs one ap
 the real parts, in a realm the test builds; a test of what `electron` answers as a whole goes through it.
 
 ## Design notes
+
+**Preloads read at run time (`preload-file.ts`).** A path the build listed no bundle for is a file of the app's own,
+read from its files each time a page is let go, as Electron reads a preload at each load, so one written after it was
+registered is found. Its text is evaluated by the page's own `eval`: the page's policy holds, and one without
+`'unsafe-eval'` is named in the console. `require` answers `electron` from the shared runtime, another file of the
+app's through `module`'s loader, and Node's modules where `webPreferences` leave the sandbox. Which pages run preloads
+is the same as for a bundled one.
 
 **Page layer (`page-layer.ts`).** A dialog, a menu or a painted window is drawn by the shim in a host element with a
 closed shadow root, so the app's styles and queries do not reach it, and put in the browser's top layer, which no
