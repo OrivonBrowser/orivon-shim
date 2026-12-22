@@ -50,7 +50,7 @@ the app's own code holds them at, so a program given a path in either form finds
 (`spawn.ts`'s `preopensFor`).
 
 **What it depends on.** [`../../contracts/`](../../contracts/) (types), [`../worker/`](../worker/),
-[`../wasi/`](../wasi/), [`../wasi-p2/`](../wasi-p2/) (`run.ts`, to check a component's jco output), `../fs/paths.ts`, `../node-errors.ts`, `../errors.ts`,
+[`../wasi/`](../wasi/), [`../wasi-p2/`](../wasi-p2/) (`run.ts`, to check a component's jco output), `../fs/paths.ts`, [`../shell/`](../shell/), `../node-errors.ts`, `../errors.ts`,
 `../orivon-global.ts`, `../warn-once.ts`, `../untransferable.ts`, `../uncaught.ts`, `../polyfills/module-proxy.ts`, and the `buffer`,
 `events` and `stream` polyfills.
 
@@ -127,8 +127,10 @@ computed path ships the WebAssembly build at that path, or its bridge rewrites t
   amendment), served by the side that started the Worker.
 - **Anywhere else** they refuse by name: that thread cannot wait.
 
-**Refused by name:** `shell`, `'ipc'` in `spawn` of anything but `node`, a stdio entry past stderr, a command `exec` could run
-only through a shell, and a `fork` `execPath` that does not name Node. Of these, what Node would run is no throw at the call:
+**A shell** ([`../shell/`](../shell/)) runs `exec`'s and `execSync`'s line, a `spawn` or `execFile` with `shell`, `sh -c`, and
+a utility spawned by name where the app ships no program of that name (`shell.ts` decides which).
+
+**Refused by name:** `'ipc'` in `spawn` of anything but `node`, a stdio entry past stderr, and a `fork` `execPath` that does not name Node. Of these, what Node would run is no throw at the call:
 `spawn`, `execFile` and `exec` return a child that fails with the refusal, as Node's does when its program or shell cannot
 start (`'error'`, then `'close'`, and the callback first). A `uid` or `gid` other than the program's own throws Node's `EPERM`
 at the call.
