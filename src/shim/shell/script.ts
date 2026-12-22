@@ -70,17 +70,33 @@ function takesOutput (redirections: ShellNode[]): boolean {
   return redirections.map(redirect).some(({ fd, operator }) => operator === '&>' || operator === '&>>' || (fd === 1 && operator.includes('>')))
 }
 
+/** An `awk` program of `BEGIN` blocks alone reads no input. */
+function onlyBegins (program: string | undefined): boolean {
+  if (program === undefined || /\bgetline\b/.test(program)) return false
+  let rest = program.replace(/"(\\.|[^"\\])*"/g, '""')
+  for (let at = rest.search(/\bBEGIN\s*\{/); at !== -1; at = rest.search(/\bBEGIN\s*\{/)) {
+    let depth = 0
+    let end = rest.indexOf('{', at)
+    do { depth += rest[end] === '{' ? 1 : rest[end] === '}' ? -1 : 0; end++ } while (depth > 0 && end < rest.length)
+    rest = rest.slice(0, at) + rest.slice(end)
+  }
+  return /^[\s;]*$/.test(rest)
+}
+
 /** Whether `command`, with nothing piped or redirected into it, reads the script's standard input. */
-function reads (command: ShellNode): boolean {
+export function reads (command: ShellNode): boolean {
   const name = literal(command.name as ShellNode | null)
   if (name === undefined) return false
   const args = command.args as ShellNode[]
   if (name === 'bash' || name === 'sh') return args.length === 0
+  if (name === 'awk' && onlyBegins(args.map(literal).find((arg) => arg === undefined || !arg.startsWith('-')))) return false
   const free = Object.hasOwn(INPUT_READERS, name) ? INPUT_READERS[name] : undefined
   if (free === undefined) return false
   // `xargs -a file` takes its items from the file, and leaves the input alone.
   if (name === 'xargs' && args.some((arg) => /^(-a|--arg-file)/.test(literal(arg) ?? ''))) return false
-  const operands = args.map(literal).filter((arg) => arg === undefined || arg === '-' || !arg.startsWith('-'))
+  // `head` and `tail` take their count as a word of its own.
+  const counted = name === 'head' || name === 'tail'
+  const operands = args.map(literal).filter((arg, at) => !(counted && /^-[nc]$/.test(literal(args[at - 1]) ?? ''))).filter((arg) => arg === undefined || arg === '-' || !arg.startsWith('-'))
   return operands.includes('-') || operands.length <= free
 }
 
@@ -91,26 +107,35 @@ export function hasSyntaxError (ast: ShellNode): boolean {
   return found
 }
 
-export function needsInput (ast: ShellNode): boolean {
-  let needs = false
-  const visit = (value: unknown, fed: boolean): void => {
-    if (Array.isArray(value)) { for (const item of value) visit(item, fed); return }
+/** The commands that would read the caller's input; `call` of a function that does is one. */
+export function inputReaders (ast: ShellNode): ShellNode[] {
+  const reading = new Set<string>()
+  const found: ShellNode[] = []
+  const visit = (value: unknown, fed: boolean, into: ShellNode[]): void => {
+    if (Array.isArray(value)) { for (const item of value) visit(item, fed, into); return }
     if (value === null || typeof value !== 'object') return
     const node = value as ShellNode
-    const redirected = fed || ((node.redirections ?? []) as ShellNode[]).some((entry) => redirect(entry).fd === 0)
-    if (node.type === 'Pipeline') {
-      (node.commands as ShellNode[]).forEach((command, index) => { visit(command, fed || index > 0) })
+    if (node.type === 'FunctionDef') {
+      const own: ShellNode[] = []
+      visit(node.body, fed, own)
+      if (own.length > 0) reading.add(node.name as string)
       return
     }
-    if (node.type === 'SimpleCommand' && !redirected && reads(node)) needs = true
-    for (const item of Object.values(node)) visit(item, redirected)
+    const redirected = fed || ((node.redirections ?? []) as ShellNode[]).some((entry) => redirect(entry).fd === 0)
+    if (node.type === 'Pipeline') {
+      (node.commands as ShellNode[]).forEach((command, index) => { visit(command, fed || index > 0, into) })
+      return
+    }
+    if (node.type === 'SimpleCommand' && !redirected && (reads(node) || reading.has(literal(node.name as ShellNode | null) ?? ''))) into.push(node)
+    for (const item of Object.values(node)) visit(item, redirected, into)
   }
-  visit(ast, false)
+  visit(ast, false, found)
   // After `exec < file` what follows reads the file, not the caller.
+  let moved = false
   eachNode(ast, (node) => {
-    if (node.type === 'SimpleCommand' && literal(node.name as ShellNode | null) === 'exec' && (node.args as ShellNode[]).length === 0 && (node.redirections as ShellNode[]).some((entry) => redirect(entry).fd === 0)) needs = false
+    if (node.type === 'SimpleCommand' && literal(node.name as ShellNode | null) === 'exec' && (node.args as ShellNode[]).length === 0 && (node.redirections as ShellNode[]).some((entry) => redirect(entry).fd === 0)) moved = true
   })
-  return needs
+  return moved ? [] : found
 }
 
 /** Rewrites the commands whose output is the shell's own, or nothing where one of them cannot be rewritten. */
@@ -129,6 +154,8 @@ function rewriteDirect (ast: ShellNode): void {
       if (node.type !== 'SimpleCommand' || !(node.redirections as ShellNode[]).map(redirect).every((r) => r.operator === '>&' && r.target === '2' && r.fd === 1)) return
     }
     if (node.type !== 'SimpleCommand') {
+      // A group whose standard error is moved is left whole, for what is written in it to move with it.
+      if (((node.redirections ?? []) as ShellNode[]).some((entry) => redirect(entry).fd === 2)) return
       for (const clause of (node.clauses ?? []) as ShellNode[]) { statements(clause.condition as ShellNode[]); statements(clause.body as ShellNode[]) }
       for (const item of (node.items ?? []) as ShellNode[]) statements(item.body as ShellNode[])
       statements(node.condition as ShellNode[] | undefined)
@@ -164,7 +191,7 @@ function rewriteDirect (ast: ShellNode): void {
  * A turn for the page in each turn of a loop: a loop of builtins alone never leaves the microtask queue, so no timer,
  * `kill()` or `timeout` would be reached while it runs.
  */
-function paceLoops (ast: ShellNode): void {
+export function paceLoops (ast: ShellNode): void {
   eachNode(ast, (node) => {
     if (node.type !== 'While' && node.type !== 'Until' && node.type !== 'For' && node.type !== 'CStyleFor') return
     const command = { type: 'SimpleCommand', name: word(BREATHE), args: [], assignments: [], redirections: [], line: 1 }

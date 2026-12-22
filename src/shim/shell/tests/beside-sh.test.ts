@@ -106,6 +106,29 @@ const LINES: readonly string[] = [
   'set -e; exec > o; echo before; false; echo never', 'exec > o; exit 3', 'if true; then exec > o; echo in; fi',
   'exec > o',
   'mkdir d; rmdir d; ls', 'mkdir d; touch d/a; rmdir d 2>/dev/null; echo $?; ls d', 'mkdir d; rm d 2>/dev/null; echo $?', 'mkdir -p a/b; rmdir -p a/b; ls',
+  // Loops in text run later take turns too, readers share one input, output lands as written, and the utilities print as GNU's.
+  'timeout 1 sh -c \'eval "while :; do :; done"\'; echo $?', 'timeout 1 sh -c \'c="while :; do :; done"; eval "$c"\'; echo $?',
+  'echo \'while :; do :; done\' > s.sh; timeout 1 sh -c \'. ./s.sh\'; echo $?', 'echo \'for x in a b; do echo $x $1; done; return 3\' > s.sh; . ./s.sh; echo $?',
+  'x=1; eval \'x=2\'; echo $x; false; eval \'echo $?\'', 'c=\'for i in 1 2; do echo $i; done\'; eval "$c"; eval \'for x in "a b"; do echo "$x"; done\'',
+  'exec > o; for i in 1 2; do echo $i; cat o >&2; done', 'exec > o; echo one; if true; then echo two; fi; { echo three; }',
+  'exec > o; echo a; exec > p; echo b', 'grep -% a 2>/dev/null; echo $?',
+  'awk \'BEGIN { print "x" }\'', 'env A=1 sh -c \'echo $A\'; export B=2; env -i A=1 env; env -i A=1 sh -c \'echo "$A $B"\'',
+  'printf \'a\\nb\\n\' > f; { cat; cat; } < f', 'printf \'a\\nb\\n\' > f; { head -1; cat; } < f',
+  'printf \'a\\nb\\n\' > f; { head -n 1; echo -; head -n 1; } < f', 'printf \'a\\nb\\n\' > f; { read x; cat; echo "$x"; cat; } < f',
+  'printf \'a\\nb\\n\' > f; { wc -l; wc -l; } < f', 'printf \'a\\nb\\nc\\n\' > f; { head -c 2; cat; } < f',
+  'printf \'a\\nb\\n\' > f; { grep a; cat; } < f', 'printf \'a\\nb\\n\' > f; { cat f; cat; } < f',
+  'printf \'a\\nb\\n\' > f; { echo hi; cat; cat; } < f', 'printf \'a\\nb\\n\' > f; f() { head -1; }; { f; f; f; } < f',
+  'printf \'a\\nb\\n\' > f; exec < f; head -1; cat; cat', 'printf \'a\\nb\\n\' | { cat; cat; }',
+  'printf \'a\\nb\\n\' > f; while read l; do echo $l; cat; done < f', 'printf \'a\\nb\\n\' > f; cat < f; cat < f',
+  'mkdir d; ln d h; echo $?', 'echo x > /nodir/f; echo $?',
+  'mkdir d; echo x > d; echo $?', 'printf \'x\\n\' > f; grep -r x .',
+  'mkdir d; echo x > d/f; grep -rn x .', 'mkdir d; echo x > d/f; grep -rl x ./d',
+  'printf \'a\\n\' > f; od -A x -t x1 f', 'printf \'a\\n\' > f; od -Ax -c f',
+  'printf \'a\\n\' > f; od -A n -t x1 f', 'touch -d \'2020-01-02 03:04:05\' f; date -r f +%Y-%m-%d',
+  'date -u -d @0 +%Y', 'printf \'b 2\\na 1\\na 1\\n\' > f; md5sum -b f',
+  'printf \'b 2\\na 1\\na 1\\n\' > f; gzip -v -c f >/dev/null', 'env -i A=1 sh -c \'echo "$A"; env\' | grep -c .',
+  '{ ls nothing; echo k; } 2>&1 | wc -l', 'exec 2>&1; echo a >&2; echo done',
+  'mkdir d; ln d h 2>&1; echo $?',
   'cd nowhere; echo $?', 'cd nowhere', 'set -e; cd nowhere; echo never', 'cat < nothing; echo $?', 'echo a |', 'echo a &&', 'echo a a | tr " " "\n" | uniq -c'
 ]
 
@@ -203,6 +226,16 @@ describe('exec beside /bin/sh', () => {
     symlinkSync('target', join(folder, 'link'))
     writeFileSync(join(disk.root, 'w', 't.tar'), spawnSync('tar', ['-cf', '-', '-C', folder, 'link']).stdout)
     expect(await shim('tar -xf t.tar && readlink link')).toEqual({ stdout: 'target\n', stderr: '', code: 0 })
+  })
+
+  it('says in fs\'s own words that the folder holds no hard link', { timeout: 60_000 }, async () => {
+    writeFileSync(join(disk.root, 'w', 'f'), 'a')
+    expect(await shim('ln f h')).toEqual({ stdout: '', stderr: "ln: failed to create hard link 'h' => 'f': Operation not permitted\n", code: 1 })
+  })
+
+  it('answers a command that fails on its options without waiting for input', { timeout: 60_000 }, async () => {
+    const ran = await Promise.all(['grep -% a', 'sort --bogus', 'head -Z'].map(async (line) => (await shim(line)).code))
+    expect(ran).toEqual([2, 2, 1])
   })
 
   it.each(LINES)('%j', { timeout: 60_000 }, async (line) => {

@@ -4,7 +4,8 @@
 
 import type { ShellNode } from './engine.generated.mjs'
 import type { Engine } from './engine.js'
-import { eachNode, literal, redirect, word } from './script.js'
+import { parse } from './paced.js'
+import { eachNode, literal, reads, redirect, word } from './script.js'
 
 export const BACKGROUND = '__orivon_background'
 export const PIPELINE = '__orivon_pipeline'
@@ -13,6 +14,7 @@ export const SNAPSHOT = '__orivon_snapshot'
 export const CANNOT_OPEN = '__orivon_readable'
 export const REPLACED = '__orivon_replaced'
 export const RUN = '__orivon_run'
+export const WRITABLE = '__orivon_writable'
 /** The variable `$!` is read from: the engine keeps its own `$!` out of a command's reach. */
 export const LAST_JOB = '__orivon_last'
 
@@ -123,6 +125,7 @@ export function rewriteShell (ast: ShellNode, engine: Engine, shell: 'sh' | 'bas
     replaceAll(ast, false)
     redirectRest(ast)
   }
+  shareInput(ast, engine)
   // Outermost first: what a job or a stage holds is rewritten by the shell that runs it.
   // `captured` is set where the output is not the shell's own (`$( )`, a redirected group, the left of a pipe): a job
   // there runs in turn, since the reader waits for all of it either way.
@@ -151,7 +154,7 @@ export function rewriteShell (ast: ShellNode, engine: Engine, shell: 'sh' | 'bas
       }
       // The inner commands first: what a guard adds is never visited.
       commands.forEach((command, index) => { visit(command, captured || index < commands.length - 1) })
-      node.commands = commands.map((command) => guarded(command, shell, atEnd))
+      node.commands = commands.map((command, index) => guarded(command, shell, atEnd, index > 0))
       return
     }
     if (node.type === 'ParameterExpansion' && node.parameter === '!') node.parameter = LAST_JOB
@@ -195,25 +198,107 @@ function ownRedirections (node: ShellNode): ShellNode[] | undefined {
   return redirections.length === 0 ? undefined : redirections
 }
 
-/** `exec > log` and what follows it in the same list, as a group of that with the redirections. */
+/** `statement` with `redirections` on each command of it, so that each one's output lands as it ends. */
+function redirected (node: ShellNode, redirections: ShellNode[]): ShellNode {
+  const [pipeline, ...more] = node.pipelines as ShellNode[]
+  const commands = pipeline?.commands as ShellNode[] | undefined
+  const only = more.length === 0 && commands?.length === 1 ? commands[0] : undefined
+  if (only?.type === 'FunctionDef') return node
+  if (only !== undefined && only.type !== 'SimpleCommand' && only.type !== 'Subshell' && ((only.redirections ?? []) as ShellNode[]).length === 0) {
+    const each = (list: unknown): void => { if (Array.isArray(list)) list.forEach((item, at) => { list[at] = redirected(item as ShellNode, redirections) }) }
+    for (const part of [...(only.clauses ?? []) as ShellNode[], ...(only.items ?? []) as ShellNode[], only]) { each(part.condition); each(part.body) }
+    each(only.elseBody)
+    return node
+  }
+  // A copy of one stream to another is put on the command itself, which keeps what it writes going out at once.
+  const duplicates = redirections.every((entry) => (entry.operator as string) === '>&')
+  if (duplicates) {
+    for (const pipe of node.pipelines as ShellNode[]) {
+      const last = (pipe.commands as ShellNode[]).at(-1) as ShellNode
+      if (last.type !== 'SimpleCommand') continue
+      const own = last.redirections as ShellNode[]
+      // With standard error already on standard output, `>&2` sends there what goes there anyway.
+      const to = (entry: ShellNode, fd: number, target: string): boolean => entry.operator === '>&' && redirect(entry).fd === fd && redirect(entry).target === target
+      const back = redirections.some((entry) => to(entry, 2, '1')) && own.some((entry) => to(entry, 1, '2'))
+      last.redirections = back ? own.filter((entry) => !to(entry, 1, '2')) : [...redirections, ...own]
+    }
+    return node
+  }
+  return statement([pipelineOf({ type: 'Group', redirections, body: [node] })])
+}
+
+/** `exec > log` and what follows it in the same list: each command of the rest writes there. */
 function redirectRest (value: unknown): void {
   if (value === null || typeof value !== 'object') return
   if (Array.isArray(value)) {
     for (let at = 0; at < value.length; at++) {
       const redirections = ownRedirections(value[at] as ShellNode)
       if (redirections === undefined) continue
-      const rest = value.splice(at + 1)
-      const body = rest.length === 0 ? [statement([pipelineOf(simple(':'))])] : rest
-      value[at] = statement([pipelineOf({ type: 'Group', redirections, body })])
-      redirectRest(body)
+      const rest = value.splice(at + 1) as ShellNode[]
+      redirectRest(rest)
+      // Input, or a target the script makes, is opened once, around all that follows.
+      const once = redirections.some((entry) => redirect(entry).fd === 0 || (entry.operator !== '>&' && redirect(entry).target === undefined))
+      if (once) {
+        const body = rest.length === 0 ? [statement([pipelineOf(simple(':'))])] : rest
+        value[at] = statement([pipelineOf({ type: 'Group', redirections, body })])
+        return
+      }
+      const append = redirections.map((entry) => ({ ...entry, operator: entry.operator === '>' || entry.operator === '>|' ? '>>' : entry.operator === '&>' ? '&>>' : entry.operator }))
+      // The first opens the files, empty where `>` asks; the rest add to them.
+      const open = statement([pipelineOf({ type: 'Group', redirections, body: [statement([pipelineOf(simple(':'))])] })])
+      value.splice(at, 1, ...(redirections.every((entry) => entry.operator === '>&') ? [] : [open]), ...rest.map((item) => redirected(item, append)))
       return
     }
   }
   for (const item of Object.values(value)) redirectRest(item)
 }
 
+/** How a command that reads the shell's input leaves it: the lines or bytes `head` takes, or all of it. */
+function taken (command: ShellNode): string {
+  const args = (command.args as ShellNode[]).map(literal)
+  if (literal(command.name as ShellNode) === 'head') {
+    const found = /^(?:|-n ?(\d+)|-(\d+)|-c ?(\d+)|--lines=(\d+))$/.exec(args.join(' '))
+    if (found?.[3] !== undefined) return `read -r -N ${found[3]} __orivon_void || :`
+    const count = found === null ? undefined : Number(found[1] ?? found[2] ?? found[4] ?? 10)
+    if (count !== undefined && count <= 100) return Array.from({ length: count }, () => 'read -r __orivon_void || :').join('\n') || ':'
+  }
+  return "read -r -d '' __orivon_void || :"
+}
+
+/**
+ * The commands of a shell read one input, each what the others left. The engine hands every one the whole of it, so
+ * where a script has more than one reader, each takes what it read out of the input after it ends.
+ */
+function shareInput (ast: ShellNode, engine: Engine): void {
+  const readers: ShellNode[] = []
+  let count = 0
+  let repeats = false
+  const visit = (value: unknown, fed: boolean, again: boolean): void => {
+    if (Array.isArray(value)) { for (const item of value) visit(item, fed, again); return }
+    if (value === null || typeof value !== 'object') return
+    const node = value as ShellNode
+    if (node.type === 'Pipeline') { (node.commands as ShellNode[]).forEach((command, index) => { visit(command, fed || (index > 0 && command.type === 'SimpleCommand'), again) }); return }
+    if (node.type === 'SimpleCommand' && !fed && !((node.redirections ?? []) as ShellNode[]).some((entry) => redirect(entry).fd === 0)) {
+      // `read` takes its line out itself.
+      const builtin = literal(node.name as ShellNode | null) === 'read'
+      const own = !builtin && reads(node)
+      if (own || builtin) { count++; repeats ||= again }
+      if (own) readers.push(node)
+    }
+    const loop = again || node.type === 'While' || node.type === 'Until' || node.type === 'For' || node.type === 'CStyleFor' || node.type === 'FunctionDef'
+    for (const item of Object.values(node)) visit(item, fed, loop)
+  }
+  visit(ast, false, false)
+  if (count < 2 && !repeats) return
+  for (const node of readers) {
+    const after = parse(engine, `__orivon_keep=$?\n${taken(node)}\n${STATUS} "$__orivon_keep"`)?.statements as ShellNode[]
+    const command = { ...node }
+    Object.assign(node, { type: 'Group', redirections: [], body: [statement([pipelineOf(command)]), ...after] })
+  }
+}
+
 /** The command, with what `sh` would refuse tried first. */
-function guarded (command: ShellNode, shell: 'sh' | 'bash', atEnd: boolean): ShellNode {
+function guarded (command: ShellNode, shell: 'sh' | 'bash', atEnd: boolean, piped: boolean): ShellNode {
   if (command.type !== 'SimpleCommand') return command
   const name = literal(command.name as ShellNode | null)
   const group = (first: ShellNode, operator: string, second: ShellNode): ShellNode =>
@@ -221,6 +306,16 @@ function guarded (command: ShellNode, shell: 'sh' | 'bash', atEnd: boolean): She
   // `exit` leaves no variables behind for the command `trap` keeps for the end, so they are taken first.
   if (name === 'exit' && atEnd) return { type: 'Group', body: [statement([pipelineOf(simple(SNAPSHOT))]), statement([pipelineOf(command)])], redirections: [] }
   if (shell !== 'sh') return command
+  // A file that cannot be written ends the command with `sh`'s status; `$?` in its words would read the check's.
+  const written = (command.redirections as ShellNode[]).find((entry) => (entry.operator === '>' || entry.operator === '>>') && entry.target.type === 'Word')
+  const target = written === undefined ? undefined : literal(written.target as ShellNode)
+  let status = false
+  eachNode(command.args, (node) => { status ||= node.type === 'ParameterExpansion' && node.parameter === '?' })
+  // The engine hands a pipe's output to no compound command, so a command reading one is left alone.
+  if (!piped && target !== undefined && target !== '/dev/null' && !status && name !== 'exec') {
+    const clause = { condition: [statement([pipelineOf(simple(WRITABLE, [target]))])], body: [statement([pipelineOf(command)])] }
+    return { type: 'If', clauses: [clause], elseBody: [statement([pipelineOf(simple(STATUS, ['2']))])], redirections: [] }
+  }
   if (name === 'cd') return group(command, '||', simple(STATUS, ['2']))
   const input = (command.redirections as ShellNode[]).find((entry) => entry.operator === '<' && entry.target.type === 'Word')
   const path = input === undefined ? undefined : literal(input.target as ShellNode)

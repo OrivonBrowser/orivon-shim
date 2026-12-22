@@ -19,6 +19,7 @@ const SYNTAX: ReadonlyArray<readonly [RegExp, Words]> = [
 /** `-x`'s trace as the line was written: without the shell's own commands around it. */
 function ownCommandsLeftOut (stderr: string): string {
   return stderr
+    .replace(/^\++ .*__orivon_(?:keep|void|sourcing|writable|paced)\b.*\n/gm, '')
     .replace(/^\++ __orivon_(?:breathe|reached|replaced|status|snapshot|readable|background|pipeline)\b.*\n/gm, '')
     .replace(/^(\++ )__orivon_(?:direct [emk-]+ |program |run )/gm, '$1')
     .replace(/^(\++ )__orivon_(trap|kill|jobs|wait)\b/gm, '$1$2')
