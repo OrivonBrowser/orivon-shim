@@ -114,6 +114,7 @@ class Contexts {
         // A stack that asyncify unwound (setjmp, longjmp) returns here to be called again.
         const unwound = this.guest.onUnwound
         if (unwound === undefined) break
+        this.guest.onUnwound = undefined
         if (unwound() === 'left') return
       }
     } catch (error) {
