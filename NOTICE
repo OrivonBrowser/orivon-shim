@@ -9,7 +9,8 @@ section covers what they hold of those files as well.
 
 Sections 1 to 8 are Node.js's code, which this package's modules port, and the
 code of other projects that Node.js carries in the places those modules port.
-Sections 9 and 10 are libraries compiled to WebAssembly inside the package.
+Sections 9 to 11 are libraries compiled to WebAssembly inside the package.
+Sections 12 and 13 are the projects Node.js adapts its argument converters from.
 
 The packages this package depends on are not reproduced here: npm installs each
 of them beside this package, with its own licence. dist/ and
@@ -22,8 +23,10 @@ Covers:
   src/shim/fs/glob.ts
   src/shim/fs/utf8-stream.ts
   src/shim/globals.ts
+  src/shim/polyfills/crypto-hash-stream.ts
   src/shim/polyfills/deep-equal.ts
   src/shim/polyfills/util-parse-args.ts
+  src/shim/polyfills/webcrypto/
 
 Source: the Node.js section of the LICENSE of Node.js v24.11.1 (https://github.com/nodejs/node/blob/v24.11.1/LICENSE).
 
@@ -53,6 +56,7 @@ IN THE SOFTWARE.
 Covers:
   src/shim/globals.ts
   src/shim/polyfills/ (every file of it, and of its folders, that opens with this copyright line)
+  src/shim/zlib/handle.ts
 
 Source: the same LICENSE, the section for parts of Node.js that originate from https://github.com/joyent/node.
 
@@ -341,3 +345,62 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+------------------------------------------------------------------------------
+12. webidl-conversions, as Node.js adapts it in lib/internal/crypto/webidl.js
+
+Covers:
+  src/shim/polyfills/webcrypto/webidl.ts
+
+Source: https://github.com/jsdom/webidl-conversions/blob/master/LICENSE.md.
+
+Copyright (c) 2014, Domenic Denicola All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+this list of conditions and the following disclaimer in the documentation
+and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+------------------------------------------------------------------------------
+13. Deno, as Node.js adapts it in lib/internal/crypto/webidl.js
+
+Covers:
+  src/shim/polyfills/webcrypto/webidl.ts
+
+Source: https://github.com/denoland/deno/blob/v2.0.0/LICENSE.md.
+
+Copyright 2018-2024 the Deno authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
