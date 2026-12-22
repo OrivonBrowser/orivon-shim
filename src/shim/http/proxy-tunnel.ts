@@ -20,6 +20,7 @@ interface ProxySocket {
   removeListener (event: string, listener: (value: any) => void): unknown
   write (chunk: string): unknown
   destroy (): unknown
+  setTimeout (msecs: number, listener?: () => void): unknown
 }
 
 function tunnelError (message: string, statusCode?: number): Error {
@@ -58,6 +59,7 @@ export function openTunnel (config: ProxyConfig, options: ConnectionOptions, tls
       return
     }
     settled = true
+    if (timeout !== 0) { proxy.setTimeout(0); proxy.removeListener('timeout', onTimeout) }
     proxy.removeListener('data', onData)
     proxy.removeListener('end', onEnd)
     try {
@@ -70,6 +72,12 @@ export function openTunnel (config: ProxyConfig, options: ConnectionOptions, tls
   proxy.on('error', fail)
   proxy.on('end', onEnd)
   proxy.on('data', onData)
+  // The request's own `timeout` ends a proxy that never answers.
+  const timeout = Number((options as { timeout?: unknown }).timeout) || 0
+  const onTimeout = (): void => {
+    fail(Object.assign(tunnelError(`Connection to establish proxy tunnel timed out after ${String(timeout)}ms`), { proxyTunnelTimeout: timeout }))
+  }
+  if (timeout !== 0) proxy.setTimeout(timeout, onTimeout)
 
   const lines = [`CONNECT ${target} HTTP/1.1`]
   if (config.auth !== undefined) lines.push(`proxy-authorization: ${config.auth}`)

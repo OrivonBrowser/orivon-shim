@@ -23,6 +23,7 @@ import { listenSpec } from './server-handle.js'
 import { holdHandle } from './handle-ref.js'
 import { refusedOpen } from './refused.js'
 import { refuseShim } from '../errors.js'
+import { invalidArgType, invalidOption } from '../arg-errors.js'
 import { openAtScope, scopeForHost } from '../bind-scope.js'
 import { portReleased, releasingPort } from '../port-releases.js'
 import { inspectValue } from './inspect-value.js'
@@ -85,6 +86,14 @@ interface ParsedListen {
   readonly exclusive: boolean
   readonly callback: (() => void) | undefined
   readonly fd?: number
+  /** Aborted, it closes the server. */
+  readonly signal?: AbortSignal | undefined
+}
+
+function listenSignal (signal: unknown): AbortSignal | undefined {
+  if (signal === undefined) return undefined
+  if (signal === null || typeof signal !== 'object' || !('aborted' in signal)) throw invalidOption('signal', 'an instance of AbortSignal', signal)
+  return signal as AbortSignal
 }
 
 /** `.listen([port][, host][, backlog][, cb])`, `.listen(options[, cb])`, `.listen(path[, cb])` -- Node's overloads. A backlog is an OS accept-queue hint, accepted and ignored. */
@@ -98,26 +107,24 @@ function parseListenArgs (args: readonly unknown[]): ParsedListen {
   if (typeof first === 'object' && first !== null) {
     const handle = listenSpec(first)
     if (handle !== undefined) return { ...handle, exclusive: false, callback }
-    const opts = first as { port?: unknown, host?: unknown, path?: unknown, fd?: unknown, exclusive?: unknown }
+    const opts = first as { port?: unknown, host?: unknown, path?: unknown, fd?: unknown, exclusive?: unknown, signal?: unknown }
+    const signal = listenSignal(opts.signal)
     const exclusive = opts.exclusive === true
     // A descriptor the process was handed (socket activation): there is none here, which Node says as EINVAL.
-    if (typeof opts.fd === 'number' && opts.fd >= 0) return { port: 0, host: undefined, path: undefined, exclusive, callback, fd: opts.fd }
-    // Node takes a port before a path, and refuses a `path` that names none.
-    if (opts.port === undefined && 'path' in opts) {
-      if (typeof opts.path !== 'string' || !isPipeName(opts.path) || opts.path === '') {
-        throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'options' is invalid. Received ${inspectValue(first)}`)
-      }
-      return { port: 0, host: undefined, path: opts.path, exclusive, callback }
+    if (typeof opts.fd === 'number' && opts.fd >= 0) return { port: 0, host: undefined, path: undefined, exclusive, callback, fd: opts.fd, signal }
+    // Node takes a port before a path, and refuses options that name neither.
+    const port = opts.port === null || (opts.port === undefined && 'port' in opts) ? 0 : opts.port
+    if (typeof port === 'number' || typeof port === 'string') return { port: validatePort(port), host: named(opts.host), path: undefined, exclusive, callback, signal }
+    if (typeof opts.path === 'string' && opts.path !== '' && isPipeName(opts.path)) return { port: 0, host: undefined, path: opts.path, exclusive, callback, signal }
+    if (port === undefined && !('path' in opts)) {
+      throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'options' must have the property "port" or "path". Received ${inspectValue(first)}`)
     }
-    return {
-      port: opts.port === undefined || opts.port === null ? 0 : validatePort(opts.port),
-      host: named(opts.host),
-      path: undefined,
-      exclusive,
-      callback
-    }
+    throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'options' is invalid. Received ${inspectValue(first)}`)
   }
   if (isPipeName(first)) return { port: 0, host: undefined, path: first, exclusive: false, callback }
+  if (typeof first === 'boolean' || typeof first === 'symbol' || typeof first === 'bigint') {
+    throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'options' is invalid. Received ${inspectValue({ port: first })}`)
+  }
   return {
     port: first === undefined || first === null ? 0 : validatePort(first),
     host: named(second),
@@ -212,7 +219,7 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
    * open on it. After close() this may be called again at once, as in Node.
    */
   listen (...args: readonly unknown[]): this {
-    const { port, host, path, exclusive, callback, fd } = parseListenArgs(args)
+    const { port, host, path, exclusive, callback, fd, signal } = parseListenArgs(args)
     if (path !== undefined && this.socketOptions[kSecureAccept] !== undefined) {
       throw refuseShim('tls.Server#listen(path)', 'not-applicable',
         `TLS over a local socket at '${path}' is not available: the browser makes TLS connections over TCP only.`)
@@ -246,6 +253,7 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
     const attempt: ListenAttempt = { port, asked: false, early, named: host !== undefined, answer: Promise.resolve(null), abandoned: false }
     attempt.answer = path !== undefined ? this.openLocal(path, attempt) : this.openPort(port, host, wanted as BindScope, shared, attempt)
     this.pending = attempt
+    if (signal !== undefined) this.closeOnAbort(signal)
     attempt.answer.then((listener) => {
       // Closed meanwhile: close() releases what came back.
       if (attempt.abandoned || listener === null) return
@@ -261,6 +269,14 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
       fromEventLoop(() => { this.emit('error', path === undefined ? listenError(error, host, attempt.port) : error) })
     })
     return this
+  }
+
+  /** Node's `listen({ signal })`: aborting closes the server, at once when the signal already is. */
+  private closeOnAbort (signal: AbortSignal): void {
+    if (signal.aborted) { process.nextTick(() => { this.close() }); return }
+    const abort = (): void => { this.close() }
+    signal.addEventListener('abort', abort, { once: true })
+    this.once('close', () => { signal.removeEventListener('abort', abort) })
   }
 
   private async openLocal (path: string, attempt: ListenAttempt): Promise<Listener | null> {
@@ -320,6 +336,8 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
       socket.destroy()
       return
     }
+    // Node names the server on each socket it accepts.
+    Object.assign(socket, { server: this, _server: this })
     this.connections.add(socket)
     listener?.track(socket)
     socket.once('close', () => {
@@ -382,7 +400,7 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
     const { listener, pending } = this
     // Node binds a listen with no host in the listen call, and looks a named host up first: closed before then, it was not running.
     const running = listener !== null || (pending !== null && !pending.named)
-    if (callback !== undefined) {
+    if (typeof callback === 'function') {
       this.once('close', () => {
         if (running) callback()
         else callback(codedError(Error, 'ERR_SERVER_NOT_RUNNING', 'Server is not running.'))
@@ -412,14 +430,18 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
   }
 }
 
+/** `([options][, connectionListener])`, Node's two arguments of a server. */
+export function serverArguments (args: readonly unknown[]): [ServerOptions, ((socket: Socket) => void) | undefined] {
+  const [first, second] = args
+  if (typeof first === 'function') return [{}, first as (socket: Socket) => void]
+  if (first !== undefined && first !== null && typeof first !== 'object') throw invalidArgType('options', 'of type object', first)
+  return [(first as ServerOptions | null | undefined) ?? {}, typeof second === 'function' ? second as (socket: Socket) => void : undefined]
+}
+
 /** net.createServer([options][, connectionListener]) -- real Node's own overload: the options object is optional. */
 export function createServerFactory (listenFn: NetListenFn): (...args: readonly unknown[]) => Server {
   const made = function createServer (...args: readonly unknown[]): Server {
-    const [first, second] = args
-    if (typeof first === 'function') return new Server(listenFn, {}, first as (socket: Socket) => void)
-    const opts = (first as ServerOptions | undefined) ?? {}
-    const listener = typeof second === 'function' ? second as (socket: Socket) => void : undefined
-    return new Server(listenFn, opts, listener)
+    return new Server(listenFn, ...serverArguments(args))
   }
   // Node's names, whatever a bundler calls them beside another module's.
   return Object.defineProperty(made, 'name', { value: 'createServer' })

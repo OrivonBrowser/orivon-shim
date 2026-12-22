@@ -42,7 +42,8 @@
 import type { TcpSocket } from '../../contracts/handles.js'
 import { invalidOption } from '../arg-errors.js'
 import { codedError, systemError } from '../node-errors.js'
-import { ADDRCONFIG } from './dns-constants.js'
+import { ADDRCONFIG, ALL, V4MAPPED } from './dns-constants.js'
+import { invalidArgValue } from './validators.js'
 import { lookup as shimLookup } from './dns-lookup.js'
 import { isIP } from './isip.js'
 import { addressesMatch, parseIPv4, parseIPv6, type Address } from './ip-address.js'
@@ -145,6 +146,9 @@ export function planConnect (options: ConnectTarget, host: string, blockList?: A
   const custom = options.lookup !== undefined && options.lookup !== null && options.lookup !== shimLookup
   if (custom && typeof options.lookup !== 'function') throw invalidOption('lookup', 'of type function', options.lookup)
   const family = dnsFamily(options.family)
+  const wantedHints: unknown = options.hints
+  // Node's own `dns.lookup` is what refuses these; an app's lookup is given them as they are.
+  if (!custom && typeof wantedHints === 'number' && (wantedHints & ~(ADDRCONFIG | V4MAPPED | ALL)) !== 0) throw invalidArgValue('hints', wantedHints)
   if (!custom) {
     if (family !== undefined && family !== null && family !== 0 && family !== 4 && family !== 6) {
       throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The property 'options.family' must be one of: 0, 4, 6. Received ${showValue(family)}`)

@@ -93,6 +93,15 @@ describe('https.Agent proxyEnv', () => {
   })
 })
 
+describe('a proxy that never answers the CONNECT', () => {
+  it('is ended by the request\'s timeout, with Node\'s error', async () => {
+    const silent = await listening(createRawServer((client) => { client.on('error', () => {}) }))
+    const answer = await get(await proxied(silent, { host: 'example.test', timeout: 200 }))
+    expect([answer.error?.code, answer.error?.message, (answer.error as { proxyTunnelTimeout?: number } | undefined)?.proxyTunnelTimeout])
+      .toEqual(['ERR_PROXY_TUNNEL', 'Connection to establish proxy tunnel timed out after 200ms', 200])
+  })
+})
+
 describe('the SNI of an https request on the engine', () => {
   it('is the host\'s name when nothing else names one', async () => {
     const names: Array<string | undefined> = []

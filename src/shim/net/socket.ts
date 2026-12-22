@@ -34,7 +34,8 @@ import { frameHere, fromEventLoop } from '../uncaught.js'
 import { connectLocal } from './local/endpoints.js'
 import { adoptable, callable } from '../callable-class.js'
 import { born, callIn, gone, inFrame, inThisFrame, rootFrame } from './frames.js'
-import { holdHandle } from './handle-ref.js'
+import { holdHandle, ownLiveness, trackHandle } from './handle-ref.js'
+import { OnRead, onReadOption } from './onread.js'
 
 export type NetDialFn = (opts: ConnectOptions) => Promise<TcpSocket>
 
@@ -52,6 +53,8 @@ export interface SocketOptions {
   keepAliveInitialDelay?: number
   /** A `net.BlockList` the socket checks addresses against, before it dials them and once connected (`net.connect`, `new net.Socket`, the http client); a TLS socket takes none. */
   blockList?: unknown
+  /** Node's `onread`: what is read goes to a callback and buffer of the program's (onread.ts). */
+  onread?: unknown
   [kDial]?: NetDialFn
 }
 
@@ -105,8 +108,11 @@ class NetSocket extends adoptable(Duplex) {
   /** Connected by a local path: no address at either end, and no reset. */
   private isLocal = false
   private refed = true
+  /** `ref`/`unref` of a connect by path still on its way: what holds a thread until it answers. */
+  private holdPending: ((held: boolean) => void) | undefined
   private pendingNoDelay: boolean | undefined
   private pendingKeepAlive: { enable: boolean, initialDelay: number } | undefined
+  private readonly onRead: OnRead | undefined
 
   constructor (options: SocketOptions & { fd?: unknown } = {}) {
     // `writable: false` and `readable: false` are stream.Duplex's own: a side ended from the start.
@@ -124,6 +130,8 @@ class NetSocket extends adoptable(Duplex) {
       if (signal.aborted) process.nextTick(() => this.destroy(abortError(signal.reason)))
       else signal.addEventListener('abort', () => this.destroy(abortError(signal.reason)), { once: true })
     }
+    const onread = onReadOption(options.onread)
+    if (onread !== undefined) this.onRead = new OnRead(onread)
     const blockList = blockListOption(options)
     if (blockList !== undefined) this.blockList = blockList
   }
@@ -131,7 +139,7 @@ class NetSocket extends adoptable(Duplex) {
   /** `connect(options[, cb])`, `connect(path[, cb])`, `connect(port[, host][, cb])` -- Node's own overloads and argument errors. */
   connect (...args: readonly unknown[]): this {
     const { options, callback } = normalizeConnectArgs(args)
-    if (this.destroyed) throw socketClosedError()
+    if (this.destroyed) this.reopen()
     // Node takes any truthy `path` as a local endpoint.
     if (options.path !== undefined && options.path !== null && options.path !== '') {
       if (typeof options.path !== 'string') throw codedError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "options.path" property must be of type string. Received type ${typeof options.path} (${String(options.path)})`)
@@ -164,6 +172,32 @@ class NetSocket extends adoptable(Duplex) {
       : dialResolved(this.connectContext(host, port, options.port, abandon.signal, screen), plan)
     this.settle(promise, host, port, attempt, resolving)
     return this
+  }
+
+  /** A destroyed socket that is connected again starts over, as Node's does: a reconnect on the same object. */
+  private reopen (): void {
+    const sawEnd = (this as unknown as { _readableState?: { endEmitted?: boolean } })._readableState?.endEmitted === true
+    this.handle = null
+    this.reader = null
+    this.writer = null
+    this.connectPromise = null
+    this.dialAbort = undefined
+    this.holdPending = undefined
+    this.destroyedIn = undefined
+    this.hadError = false
+    this.resetOnDestroy = false
+    this.isLocal = false
+    this.wantsRead = false
+    this.pumping = false
+    this.writing = 0
+    this.written = 0
+    this.bytesRead = 0
+    this.connecting = false
+    this.remoteAddress = this.localAddress = undefined
+    this.remotePort = this.localPort = undefined
+    ;(this as unknown as { _undestroy: () => void })._undestroy()
+    // The stream ends its own side on the peer's end once; the next connection needs that again.
+    if (sawEnd && !this.allowHalfOpen) this.once('end', () => { if (!this.writableEnded) this.end() })
   }
 
   /** Dials by `start` alone, for a socket whose connection is not a `host` and `port` to dial. */
@@ -293,7 +327,12 @@ class NetSocket extends adoptable(Duplex) {
     this.refreshIdleTimer()
     const abandon = new AbortController()
     this.dialAbort = abandon
-    const promise = connectLocal(path, abandon.signal)
+    const pending = trackHandle(ownLiveness())
+    pending.set(this.refed)
+    this.holdPending = pending.set
+    // A socket destroyed while it connects holds nothing.
+    abandon.signal.addEventListener('abort', pending.release, { once: true })
+    const promise = connectLocal(path, abandon.signal, pending)
     this.connectPromise = promise
     promise.then((handle) => {
       this.dialAbort = undefined
@@ -375,10 +414,13 @@ class NetSocket extends adoptable(Duplex) {
   }
 
   private maybePump (): void {
-    if (this.reader === null || !this.wantsRead || this.pumping) return
+    const reader = this.reader
+    if (reader === null || !this.wantsRead || this.pumping || this.onRead?.stopped === true) return
     this.wantsRead = false
     this.pumping = true
-    this.reader.read().then(({ done, value }) => {
+    reader.read().then(({ done, value }) => {
+      // The connection this read was of has been replaced by a reconnect.
+      if (this.reader !== reader) return
       this.pumping = false
       // As Node, the end is read at once when nothing is buffered, so it is seen by a socket nothing consumes.
       if (done) { callIn(this.made, () => { this.push(null); if (this.readableLength === 0) this.read(0) }); return }
@@ -388,15 +430,34 @@ class NetSocket extends adoptable(Duplex) {
       // false: wait for _read(), which fires once a consumer drains.
       // A 'data' listener that threw had the chunk: Node goes on reading, and so does this.
       let more = true
-      callIn(this.made, () => { more = this.push(value) })
+      const onRead = this.onRead
+      callIn(this.made, () => { more = onRead === undefined ? this.push(value) : onRead.deliver(this, value) })
+      // A callback that threw had its piece: the reading goes on unless it answered `false`.
       if (more) {
         this.wantsRead = true
         this.maybePump()
       }
     }, (error: unknown) => {
+      if (this.reader !== reader) return
       this.pumping = false
       callIn(this.made, () => { this.destroy(toNodeError(error, { syscall: 'read' })) })
     })
+  }
+
+  override pause (): this {
+    if (this.onRead !== undefined) this.onRead.stopped = true
+    return super.pause()
+  }
+
+  override resume (): this {
+    const onRead = this.onRead
+    if (onRead?.stopped === true) {
+      onRead.stopped = false
+      if (onRead.waiting) fromEventLoop(() => { onRead.deliver(this) }, this.made)
+      this.wantsRead = true
+      this.maybePump()
+    }
+    return super.resume()
   }
 
   override _write (chunk: unknown, _encoding: BufferEncoding, callback: (error?: Error | null) => void): void {
@@ -417,11 +478,17 @@ class NetSocket extends adoptable(Duplex) {
       gone(request)
     }
     this.writing++
+    const early = this.handle === null
     promise.then(async (handle) => { await (this.writer ?? handle.writable.getWriter()).write(bytes) }).finally(() => { this.writing-- }).then(() => {
       this.written += bytes.length
       this.refreshIdleTimer()
       answer()
-    }, (error: unknown) => { answer(toNodeError(error, { syscall: 'write' })) })
+    }, (error: unknown) => {
+      // Written while connecting, and the connection never came: Node says that, and the socket's 'error' says why.
+      answer(early && this.handle === null
+        ? codedError(Error, 'ERR_SOCKET_CLOSED_BEFORE_CONNECTION', 'Socket closed before the connection was established')
+        : toNodeError(error, { syscall: 'write' }))
+    })
   }
 
   override _final (callback: (error?: Error | null) => void): void {
@@ -442,6 +509,15 @@ class NetSocket extends adoptable(Duplex) {
   override write (chunk: unknown, callback?: (error?: Error | null) => void): boolean
   override write (chunk: unknown, encoding?: BufferEncoding, callback?: (error?: Error | null) => void): boolean
   override write (chunk: unknown, encoding?: unknown, callback?: unknown): boolean {
+    // Node's `writeAfterFIN`: once the peer has ended a socket that keeps no half open, and its own side ended with it.
+    const state = (this as unknown as { _readableState?: { endEmitted?: boolean } })._readableState
+    if (state?.endEmitted === true && !this.allowHalfOpen && this.writableEnded) {
+      const error = codedError(Error, 'EPIPE', 'This socket has been ended by the other party')
+      const done = typeof encoding === 'function' ? encoding : callback
+      if (typeof done === 'function') process.nextTick(inThisFrame(done) as (error: Error) => void, error)
+      this.destroy(error)
+      return false
+    }
     return Reflect.apply(Duplex.prototype.write, this, [chunk, inThisFrame(encoding), inThisFrame(callback)]) as boolean
   }
 
@@ -552,6 +628,7 @@ class NetSocket extends adoptable(Duplex) {
   private holds (held: boolean): this {
     this.refed = held
     if (this.handle !== null) holdHandle(this.handle, held)
+    else this.holdPending?.(held)
     return this
   }
 
@@ -589,7 +666,7 @@ class NetSocket extends adoptable(Duplex) {
   get localFamily (): 'IPv4' | 'IPv6' | undefined { return familyOf(this.localAddress) }
   /** As Node's: what was sent and what still waits. */
   get bytesWritten (): number { return this.written + this.writableLength }
-  get pending (): boolean { return this.handle === null || this.connecting }
+  get pending (): boolean { return this.handle === null || this.connecting || this.destroyed }
 
   get readyState (): 'opening' | 'open' | 'readOnly' | 'writeOnly' | 'closed' {
     if (this.connecting) return 'opening'
@@ -614,6 +691,7 @@ export function socketOptionsFrom (options: ConnectTarget, dial: NetDialFn): Soc
   if (options.noDelay === true) picked.noDelay = true
   if (options.keepAlive === true) picked.keepAlive = true
   if (typeof options.keepAliveInitialDelay === 'number') picked.keepAliveInitialDelay = options.keepAliveInitialDelay
+  if (options.onread !== undefined) picked.onread = options.onread
   return picked
 }
 

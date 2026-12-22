@@ -8,9 +8,8 @@
 import { retryLimited, retryLimitedListen } from '../limit-retry.js'
 import { getOrivon } from '../orivon-global.js'
 import { Socket, createConnectFactory } from './socket.js'
-import { Server as ListenerServer, createServerFactory, kListenKind } from './server.js'
+import { Server as ListenerServer, createServerFactory, serverArguments, kListenKind } from './server.js'
 import { callable } from '../callable-class.js'
-import { invalidArgType } from '../arg-errors.js'
 import { isIP, isIPv4, isIPv6 } from './isip.js'
 import { BlockList } from './block-list.js'
 import { SocketAddress } from './socket-address.js'
@@ -23,7 +22,6 @@ import { refusingProxy } from '../unimplemented.js'
 import { otherNetMember } from './module-refusals.js'
 import { _createServerHandle } from './server-handle.js'
 
-export { Socket } from './socket.js'
 export { _createServerHandle } from './server-handle.js'
 export { isIP, isIPv4, isIPv6 } from './isip.js'
 export { BlockList } from './block-list.js'
@@ -34,22 +32,17 @@ export {
   getDefaultAutoSelectFamily, getDefaultAutoSelectFamilyAttemptTimeout,
   setDefaultAutoSelectFamily, setDefaultAutoSelectFamilyAttemptTimeout
 } from './auto-select-family.js'
-// Node's net.Stream is a legacy alias for net.Socket, not a separate class.
-export { Socket as Stream } from './socket.js'
-
 const connect = createConnectFactory(async (opts) => await retryLimited(async () => await getOrivon().net.connect(opts)))
 const listen = Object.assign(async (opts: { port: number, scope: 'local' | 'network' }) => await retryLimitedListen(async () => await getOrivon().net.listen(opts)), { [kListenKind]: 'tcp' })
 const createServer = createServerFactory(listen)
-
 /** Node's `new net.Server([options][, connectionListener])`: the class takes how to listen before them. */
-export const Server = callable(ListenerServer, 'Server', 2, ([options, listener]) => {
-  if (typeof options === 'function') return [listen, {}, options]
-  if (options !== undefined && options !== null && typeof options !== 'object') throw invalidArgType('options', 'of type object', options)
-  return [listen, options ?? {}, listener]
-})
+export const Server = callable(ListenerServer, 'Server', 2, (args) => [listen, ...serverArguments(args)])
 export type Server = ListenerServer
 
 export { connect, createServer }
+export { Socket } from './socket.js'
+// Node's net.Stream is a legacy alias for net.Socket, not a separate class.
+export { Socket as Stream } from './socket.js'
 export const createConnection = connect
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs

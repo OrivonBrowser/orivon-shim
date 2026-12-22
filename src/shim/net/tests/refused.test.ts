@@ -132,7 +132,7 @@ describe('a listen the browser refuses', () => {
     const net = await import('../net.js')
     const server = net.createServer()
     const refused = failure(server)
-    server.listen({ host: 'localhost' })
+    server.listen({ port: 0, host: 'localhost' })
     const error = await refused
 
     expect(shape(error)).toEqual({ code: 'EACCES', errno: -13, syscall: 'listen', address: 'localhost', port: undefined, orivonCode: 'denied' })
