@@ -186,6 +186,7 @@ StringDecoder.prototype.text = function text (this: StringDecoder, chunk: Uint8A
   return this.write(chunk.subarray(offset))
 }
 
+// orivon:locked-global -- accessors on the prototype of the shim's own `StringDecoder`, never a page global
 Object.defineProperties(StringDecoder.prototype, {
   lastChar: { configurable: true, enumerable: true, get (this: object): Buffer { return stateOf(this).held } },
   lastNeed: { configurable: true, enumerable: true, get (this: object): number { return stateOf(this).missing } },

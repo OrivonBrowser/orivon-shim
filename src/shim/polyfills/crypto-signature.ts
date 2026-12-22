@@ -28,6 +28,7 @@ function init (instance: Instance, algorithm: unknown, options: unknown, api: st
   validateString(algorithm, 'algorithm')
   const digest = digestOf(algorithm as string, api)
   const running = RunningDigest.hash(hashNamed(digest.name)!, undefined)
+  // orivon:locked-global -- the hidden state of a `Sign` or `Verify` of the shim's `crypto`, never a page global
   Object.defineProperty(instance, STATE, { value: { digest, running }, configurable: true, writable: true })
   ;(Writable as unknown as (this: unknown, options: unknown) => void).call(instance, options)
 }

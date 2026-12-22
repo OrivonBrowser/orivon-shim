@@ -88,6 +88,7 @@ function withBrotli<T extends Engine> (Base: T, name: string, brotli: () => unkn
       super(wanted ? 'gzip' : format)
       if (!wanted) return
       const pair = newReadableWritablePairFromDuplex(brotli() as never) as Pair
+      // orivon:locked-global -- the two ends of one brotli stream instance of the shim's classes, never a page global
       Object.defineProperties(this, {
         readable: { value: pair.readable, enumerable: true, configurable: true, writable: false },
         writable: { value: takingViews(pair.writable), enumerable: true, configurable: true, writable: false }

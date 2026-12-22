@@ -72,7 +72,7 @@ function watchLate (): () => () => void {
       }
       return () => {
         if (own === undefined) delete (target as Partial<Listening>).addEventListener
-        else Object.defineProperty(target, 'addEventListener', own)
+        else target.addEventListener = add
       }
     })
     return () => {

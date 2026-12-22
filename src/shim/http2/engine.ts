@@ -5,7 +5,7 @@
 //
 // The module's callbacks are imports: `host` holds the functions of the sessions' side (binding.ts) they call.
 
-import browserifyZlib from 'browserify-zlib'
+import { inflateRaw } from 'pako'
 import { NGHTTP2_ENGINE_DEFLATED_BASE64 } from './engine-wasm.generated.js'
 
 /** What the module exports (glue.c). */
@@ -139,8 +139,10 @@ function importsFor (memoryOf: () => WebAssembly.Memory): WebAssembly.Imports {
 }
 
 function engineBytes (): Uint8Array {
-  const sample = browserifyZlib.deflateSync('') as unknown as { constructor: { from: (text: string, encoding: string) => Uint8Array } }
-  return browserifyZlib.inflateRawSync(sample.constructor.from(NGHTTP2_ENGINE_DEFLATED_BASE64, 'base64') as unknown as Buffer)
+  const text = atob(NGHTTP2_ENGINE_DEFLATED_BASE64)
+  const deflated = new Uint8Array(text.length)
+  for (let at = 0; at < text.length; at++) deflated[at] = text.charCodeAt(at)
+  return inflateRaw(deflated)
 }
 
 let engine: Nghttp2Engine | undefined
