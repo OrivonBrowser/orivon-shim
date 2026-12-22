@@ -12,7 +12,7 @@ import { shellFiles } from './files.js'
 import { notFound, shellWords } from './messages.js'
 import { Jobs, SIGNALS, trap } from './jobs.js'
 import { pipeline, type Io } from './pipe.js'
-import { BACKGROUND, CANNOT_OPEN, LAST_JOB, PIPELINE, SNAPSHOT, STATUS, endsOpen, rewriteShell, type Job, type Stage, type Tables } from './rewrite.js'
+import { BACKGROUND, CANNOT_OPEN, LAST_JOB, PIPELINE, REPLACED, RUN, SNAPSHOT, STATUS, endsOpen, rewriteShell, type Job, type Stage, type Tables } from './rewrite.js'
 import { BREATHE, DIRECT, PROGRAM, hasSyntaxError, needsInput, prepareScript, rewritePaths, word } from './script.js'
 import { tar, uname } from './tools.js'
 import { xargs } from './xargs.js'
@@ -105,6 +105,7 @@ class Session {
     for (const name of ['sh', 'bash']) add(name, async (args, context) => await this.nested(name, args, context))
     add(PROGRAM, async ([name = '', ...args], context) => await this.program(name, args, context))
     add(DIRECT, async (args, context) => await this.direct(args, context))
+    add(RUN, async ([name = 'true', ...args], context) => await bash.commands.get(name)!.execute(args, context))
     add(BACKGROUND, async ([id = ''], context) => this.background(this.tables.jobs[Number(id)] as Job, context))
     add(PIPELINE, async ([id = ''], context) => await this.pipeline(this.tables.pipes[Number(id)] as Stage[], context))
     add(STATUS, async ([status = '0']) => ({ stdout: '', stderr: '', exitCode: Number(status) }))
@@ -116,6 +117,7 @@ class Session {
       this.atExit = Object.fromEntries(context.env)
       return { stdout: '', stderr: '', exitCode: Number(context.env.get('?') ?? 0) }
     })
+    add(REPLACED, async () => { this.traps.delete('EXIT'); return { stdout: '', stderr: '', exitCode: 0 } })
     add('__orivon_trap', async (args) => trap(this.traps, args, request.spelled, request.line))
     add('__orivon_reached', async () => { this.reached?.(); return { stdout: '', stderr: '', exitCode: 0 } })
     add('__orivon_jobs', async () => this.jobs.list())
@@ -147,6 +149,7 @@ class Session {
     const out = flags.includes('e') ? 'stderr' : 'stdout'
     const errors = flags.includes('k') ? undefined : flags.includes('m') || flags.includes('e') ? out : 'stderr'
     const to = { out, errors } as const
+    if (name === RUN) [name = 'true', ...args] = args
     if (name === PIPELINE) return await this.pipeline(this.tables.pipes[Number(args[0])] as Stage[], context, to)
     if (name === 'sh' || name === 'bash') return await this.nested(name, args, context, to)
     if (name === PROGRAM) return await this.program(args[0] ?? '', args.slice(1), context, to)
@@ -393,7 +396,7 @@ async function interpret (line: Line, io: Io, run: Script): Promise<number> {
   // why, and nothing has written ahead of the message.
   if (found !== undefined) {
     const known = new Set(engine.getCommandNames())
-    for (const name of [...SHELL_WORDS, DIRECT, BREATHE]) known.add(name)
+    for (const name of [...SHELL_WORDS, DIRECT, BREATHE, REPLACED, RUN]) known.add(name)
     // The engine parses again for each command a utility runs (`find -exec`, `xargs`, `timeout`), and what that command
     // writes goes where the utility's own output goes: only the line itself is rewritten to write at once.
     let ofLine = true

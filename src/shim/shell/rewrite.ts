@@ -11,6 +11,8 @@ export const PIPELINE = '__orivon_pipeline'
 export const STATUS = '__orivon_status'
 export const SNAPSHOT = '__orivon_snapshot'
 export const CANNOT_OPEN = '__orivon_readable'
+export const REPLACED = '__orivon_replaced'
+export const RUN = '__orivon_run'
 /** The variable `$!` is read from: the engine keeps its own `$!` out of a command's reach. */
 export const LAST_JOB = '__orivon_last'
 
@@ -112,6 +114,12 @@ export function rewriteShell (ast: ShellNode, engine: Engine, shell: 'sh' | 'bas
     if (node.type === 'SimpleCommand' && literal(node.name as ShellNode | null) === 'trap') atEnd = true
   })
   const names = new Set([...known, ...functions])
+  // Before a job or a stage is written out as text.
+  eachNode(ast, (node) => {
+    // `for x; do` walks the arguments as they are, and the engine walks `$@` split at blanks.
+    if (node.type === 'For' && node.words === null) node.words = [{ type: 'Word', parts: [{ type: 'DoubleQuoted', parts: [{ type: 'ParameterExpansion', parameter: '@', operation: null }] }] }]
+  })
+  if (!functions.has('exec')) replaceAll(ast, false)
   // Outermost first: what a job or a stage holds is rewritten by the shell that runs it.
   // `captured` is set where the output is not the shell's own (`$( )`, a redirected group, the left of a pipe): a job
   // there runs in turn, since the reader waits for all of it either way.
@@ -154,6 +162,25 @@ export function rewriteShell (ast: ShellNode, engine: Engine, shell: 'sh' | 'bas
   }
   visit(ast, false)
   return tables
+}
+
+/**
+ * `exec cmd` as `cmd` and then the end of the shell, with its status. `exec` with redirections alone stays. `inner` is
+ * set in a subshell, whose end is its own: the line's `trap` is not dropped there.
+ */
+function replaceAll (value: unknown, inner: boolean): void {
+  if (Array.isArray(value)) { for (const item of value) replaceAll(item, inner); return }
+  if (value === null || typeof value !== 'object') return
+  const node = value as ShellNode
+  const own = inner || node.type === 'Subshell' || node.type === 'CommandSubstitution' || (node.type === 'Pipeline' && (node.commands as ShellNode[]).length > 1)
+  for (const item of Object.values(node)) replaceAll(item, own)
+  if (node.type !== 'SimpleCommand' || literal(node.name as ShellNode | null) !== 'exec') return
+  const [first, ...args] = node.args as ShellNode[]
+  if (first === undefined || literal(first)?.startsWith('-') === true) return
+  // A name the script makes (`exec "$@"`) is split into words first, and then run.
+  const command = literal(first) === undefined ? { ...node, name: word(RUN), args: [first, ...args] } : { ...node, name: first, args }
+  const before = inner ? [] : [statement([pipelineOf(simple(REPLACED))])]
+  Object.assign(node, { type: 'Group', redirections: [], body: [...before, statement([pipelineOf(command)]), statement([pipelineOf(simple('exit'))])] })
 }
 
 /** The command, with what `sh` would refuse tried first. */

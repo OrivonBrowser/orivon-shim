@@ -80,6 +80,13 @@ const LINES: readonly string[] = [
   'echo \'echo $-\' | sh -e | grep -c e', 'bash -o errexit -c \'false; echo no\'; echo $?', 'sh -c -e \'false; echo no\'; echo $?',
   'sh -ec \'echo "$0 $1"\' name one', 'env A=1 sh -c \'echo $A\'; echo next', 'sh -x -c \'echo a\'',
   'bash --norc -eu -o pipefail -c \'false|true; echo no\'; echo $?',
+  // `for x; do` keeps each argument whole, and `exec` ends the shell with the command's status.
+  'set -- "a b" c; for x; do echo "<$x>"; done', 'f() { for x; do echo "<$x>"; done; }; f "d e" f ""', 'set --; for x; do echo never; done; echo end',
+  'for x in; do echo never; done; echo end', 'exec echo a; echo b', 'if true; then exec echo A; fi; exec echo B',
+  'exec sh -c \'exit 3\'; echo never', '(exec echo sub); echo after', 'x=$(exec echo in; echo no); echo "[$x]"',
+  'f() { exec echo in-f; echo no; }; f; echo no', 'set -- echo hi there; exec "$@"; echo never', 'A=1 exec sh -c \'echo $A\'; echo never',
+  'exec echo out > o; echo never', 'trap \'echo bye\' EXIT; exec echo gone', 'trap \'echo bye\' EXIT; (exec true); echo still',
+  'false || exec false; echo never', 'set -- sh -c \'echo z\'; exec "$@"', 'set -- printf "%s|" a b; exec "$@"',
   'cd nowhere; echo $?', 'cd nowhere', 'set -e; cd nowhere; echo never', 'cat < nothing; echo $?', 'echo a |', 'echo a &&', 'echo a a | tr " " "\n" | uniq -c'
 ]
 
