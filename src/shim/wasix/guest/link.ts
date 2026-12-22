@@ -4,6 +4,7 @@
 import { NO_RESULT, PREVIEW1, SIGNATURES, THREADS, WASIX, type CallName } from '../abi.js'
 import { E } from '../errno.js'
 import { localFunctions } from './local/index.js'
+import { unstable, UNSTABLE } from './local/unstable.js'
 import { reentrant } from './reentry.js'
 import type { Guest, ImportFunction } from './types.js'
 
@@ -40,13 +41,15 @@ export function createLink (guest: Guest): Link {
     throw new Error(`the program called ${module}.${name}, which this host does not have`)
   }
 
-  return (module, name) => {
+  const link: Link = (module, name) => {
+    if (module === UNSTABLE) return unstable(guest, name, link(PREVIEW1, name) as ImportFunction)
     if (!MODULES.has(module)) return unknown(module, name)
     const own = local.get(name)
     // Through reentrant: a stack rewound through a signal handler calls the handler again, not the import's work.
     if (own !== undefined) return typeof own === 'function' ? reentrant(guest, checked(own)) : own
     return Object.hasOwn(SIGNATURES, name) ? reentrant(guest, kernelCall(name as CallName)) : unknown(module, name)
   }
+  return link
 }
 
 export function importObject (guest: Guest, link: Link): WebAssembly.Imports {
