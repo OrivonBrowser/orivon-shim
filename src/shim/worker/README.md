@@ -62,6 +62,11 @@ from that text through a `blob:` URL, which works whatever bundler a port uses a
 CSP's `worker-src 'self' blob:`. `tests/runtime-bundle.test.ts` fails when it is stale: after
 changing anything the runtime imports, run it with `ORIVON_WRITE_WORKER_RUNTIME=1`.
 
+**A WASIX program's Worker starts from a smaller script**, `runtime-wasix.ts` bundled into
+`runtime-wasix.generated.json`: the kernel and no Node module. A Worker parses its whole script before it runs a line,
+and the whole runtime is some twenty times larger. Only the child host picks it; a WASIX program started from inside
+a forked child or a thread runs in the whole runtime, which holds the same kernel.
+
 **A forked child or thread gets a global `require`** (`runtime-fork.ts`'s `setupChildProcess`),
 the loader behind `createRequire` ([`../polyfills/cjs-loader.ts`](../polyfills/cjs-loader.ts)):
 esbuild's `__require` helper reads a global `require` when a bundle's dynamic `require` runs. The

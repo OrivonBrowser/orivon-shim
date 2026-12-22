@@ -1,17 +1,13 @@
 // A program's bytes compiled, once for each content: a build tool starts the same compiler hundreds of times.
 
 import { PathError } from '../../../wasi/fds.js'
-import { followMemoryGrowth } from '../../memory-bounds.js'
-import { MalformedModule, type ModuleInfo, readModuleInfo } from '../../module-info.js'
+import { MalformedModule } from '../../module-info.js'
 import { E } from '../errno.js'
 import { LIMITS } from '../limits.js'
 import { Recent } from './lru.js'
-import { importOwnMemory } from './own-memory.js'
+import { type Compiled, compileRunnable, digestOf, type Prepared } from './prepare.js'
 
-export interface Compiled {
-  readonly module: WebAssembly.Module
-  readonly info: ModuleInfo
-}
+export type { Compiled }
 
 /** NOEXEC, saying why no engine here runs these bytes: what the site is told. */
 export function notAProgram (reason: string): PathError {
@@ -37,8 +33,7 @@ export class Compiler {
   async compile (bytes: Uint8Array): Promise<Compiled> {
     let key = this.#known.get(bytes)
     if (key === undefined) {
-      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>))
-      key = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')
+      key = await digestOf(bytes)
       this.#known.set(bytes, key)
     }
     let compiled = this.#kept.get(key)
@@ -50,11 +45,15 @@ export class Compiler {
     return await compiled
   }
 
+  /** Takes what was prepared for `bytes`, so that asking for them compiles nothing. */
+  adopt (bytes: Uint8Array, { key, module, info }: Prepared): void {
+    this.#known.set(bytes, key)
+    this.#kept.set(key, Promise.resolve({ module, info }), bytes.length)
+  }
+
   async #compileNew (bytes: Uint8Array): Promise<Compiled> {
     try {
-      const runnable = followMemoryGrowth(importOwnMemory(bytes))
-      const info = readModuleInfo(runnable)
-      return { info, module: await this.#wasm.compile(runnable as Uint8Array<ArrayBuffer>) }
+      return await compileRunnable(bytes, this.#wasm)
     } catch (error) {
       if (error instanceof MalformedModule || error instanceof this.#wasm.CompileError) throw notAProgram(error.message)
       throw error
