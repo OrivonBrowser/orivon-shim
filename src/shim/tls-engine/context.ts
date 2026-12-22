@@ -5,6 +5,7 @@
 import { Buffer } from 'buffer'
 import { codedError } from '../node-errors.js'
 import { bundledRootCertificates } from '../net/root-certificates.js'
+import { extraCACertificates } from '../net/tls-extra-ca.js'
 import { contextState, invalidContext, type ContextState, type HeldPem } from '../net/tls-context.js'
 import type { TlsEngine } from './engine.js'
 
@@ -26,7 +27,7 @@ function failure (engine: TlsEngine, fallback: string): Error {
 
 function loadRoots (engine: TlsEngine): void {
   if (rootsLoaded.has(engine)) return
-  engine.withBytes(encoder.encode(bundledRootCertificates().join('\n')), (pointer, length) => engine.call('roots_add', pointer, length))
+  engine.withBytes(encoder.encode([...bundledRootCertificates(), ...extraCACertificates()].join('\n')), (pointer, length) => engine.call('roots_add', pointer, length))
   rootsLoaded.add(engine)
 }
 

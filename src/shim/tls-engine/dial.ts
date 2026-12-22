@@ -116,7 +116,7 @@ function configureClient (conn: TlsConnection, request: EngineDialRequest): void
   }
   const alpn = toWire(options.ALPNProtocols)
   if (alpn !== undefined) conn.give('conn_set_alpn', alpn)
-  const session = request.state.pending.session ?? (options.session === undefined || options.session === null ? undefined : bufferOf(options.session, 'options.session'))
+  const session = request.state.pending.session ?? (options.session ? bufferOf(options.session, 'options.session') : undefined)
   if (session !== undefined) conn.give('conn_set_session', session)
   if (options.requestOCSP === true) conn.call('conn_request_ocsp')
   const psk = options.pskCallback
@@ -169,6 +169,8 @@ function clientHelloHook (conn: TlsConnection, request: EngineDialRequest, serve
       conn.call('conn_set_context', handle)
       conn.call('conn_set_verify', serverVerifyMode(options))
     }
+    // As Node, the server's socket has the name before the callback answers, and keeps it when the handshake fails.
+    ;(request.socket as { servername?: string }).servername = hello.servername ?? (false as unknown as string)
     if (hello.servername !== undefined) {
       if (sni !== undefined) {
         const context = await new Promise<unknown>((resolve, reject) => {

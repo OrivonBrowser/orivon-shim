@@ -3,6 +3,12 @@
 
 import type { TcpSocket } from '../../contracts/handles.js'
 import { toBytes } from '../stream-bytes.js'
+import { isOrivonError, toNodeError } from '../node-errors.js'
+
+/** A handle's own failure as the error Node's socket would raise for it. */
+function nodeFailure (error: unknown, syscall: 'read' | 'write'): Error {
+  return isOrivonError(error) ? toNodeError(error, { syscall }) : error as Error
+}
 
 export interface TransportSink {
   data: (bytes: Uint8Array) => void
@@ -43,7 +49,7 @@ export function handleTransport (handle: TcpSocket): Transport {
             sink.data(value)
           }
         } catch (error) {
-          sink.error(error as Error)
+          sink.error(nodeFailure(error, 'read'))
         }
       })()
     },
@@ -53,7 +59,7 @@ export function handleTransport (handle: TcpSocket): Transport {
       wake?.()
       wake = undefined
     },
-    async write (bytes) { await writer.write(bytes) },
+    async write (bytes) { await writer.write(bytes).catch((error: unknown) => { throw nodeFailure(error, 'write') }) },
     async end () { await writer.close() },
     async destroy (error) {
       // Not awaited: an abort waits for the write in flight, which a peer that stopped reading never lets finish.
