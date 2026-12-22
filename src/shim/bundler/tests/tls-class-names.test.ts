@@ -17,9 +17,10 @@ const realTls = process.getBuiltinModule('node:tls')
 const realHttps = process.getBuiltinModule('node:https')
 
 function names (api, real) {
-  return Object.fromEntries(Object.keys(real).filter((key) => typeof real[key] === 'function' && typeof api[key] === 'function' && real[key].name !== '').sort().map((key) => [key, api[key].name]))
+  return Object.fromEntries(Object.keys(real).filter((key) => typeof real[key] === 'function' && typeof api[key] === 'function' && key !== 'getCiphers').sort().map((key) => [key, api[key].name]))
 }
 export const shim = () => ({ tls: names(tls, realTls), https: names(https, realHttps) })
+// Node's getCiphers has no name of its own, and is left out.
 export const node = () => ({ tls: names(realTls, tls), https: names(realHttps, https) })
 `
 
