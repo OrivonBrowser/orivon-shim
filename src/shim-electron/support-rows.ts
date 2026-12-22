@@ -105,6 +105,7 @@ export const SUPPORT_ROWS: readonly SupportRow[] = [
   ...BaseWindow.OWN,
   ...globalShortcut.MEMBERS,
   ...remote.OWN,
+  ...clipboard.OWN,
   ...app.MEMBERS,
   ...BrowserWindow.MEMBERS,
   ...webContents.MEMBERS,

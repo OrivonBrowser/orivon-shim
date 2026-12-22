@@ -73,6 +73,7 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('app')('inert', 'getRecentDocuments', 'Answers an empty list.', 'always empty', { returns: [] }),
   ...of('app')('inert', 'getLoginItemSettings', 'Answers that nothing opens the app at login.', 'never opens at login',
     { returns: { openAtLogin: false, wasOpenedAtLogin: false, status: 'not-registered', executableWillLaunchAtLogin: false, launchItems: [] } }),
-  ...of('app')('rejects', 'getFileIcon getGPUInfo', 'Reject with an error that names the function: a page cannot read a file\'s icon or the graphics ' +
-    'hardware.', 'rejects by name')
+  ...of('app')('different', 'getFileIcon', 'Answers a drawn sheet with the file\'s extension on it, at 16, 32 or 48 pixels, not the desktop\'s ' +
+    'icon.', 'a drawn icon'),
+  ...of('app')('rejects', 'getGPUInfo', 'Rejects with an error that names it: a page cannot read the graphics hardware.', 'rejects by name')
 ]

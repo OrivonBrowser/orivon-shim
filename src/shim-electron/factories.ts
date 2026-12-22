@@ -10,19 +10,22 @@
 
 import { createAppCore } from './app.js'
 import { createWindowModel, viewsOf, windowOptions } from './browser-window.js'
-import { createClipboard } from './clipboard.js'
+import { ClipboardItem } from './clipboard-item.js'
+import { createClipboard, ASYNC_FROM } from './clipboard.js'
 import { createCookieStorage, type CookieFs } from './cookie-storage.js'
 import { contextBridgeModule } from './context-bridge.js'
 import { createDesktopCapturer, type LegacyNavigator } from './desktop-capturer.js'
 import { createDialog, dialogDeps } from './dialog.js'
 import type { DialogWindow } from './message-box.js'
 import type { LayerTheme } from './page-layer.js'
+import { createGetFileIcon } from './file-icon.js'
 import { installFileUrlRewrite, type FileUrlScope } from './file-urls.js'
 import { browserUserAgent } from './identity.js'
 import { withRows } from './inert.js'
 import { createIpcBus, ipcModule } from './ipc.js'
 import type { NodeLayer } from './main-fetch.js'
 import { createMenuHost } from './menu-host.js'
+import { createNativeImage, type NativeImageModule } from './native-image.js'
 import { createNativeTheme, type ThemeRealm } from './native-theme.js'
 import { createNet, createSessionFetch, type MainNetwork, type NetRealm } from './net.js'
 import { openToOtherOrigins } from './other-origins.js'
@@ -69,9 +72,44 @@ const dialogModule: ModuleFactory = ({ orivon, global, electron }) => {
 
 const safeStorageModule: ModuleFactory = ({ orivon }) => ({ safeStorage: createSafeStorage(orivon) })
 
-/** A realm with no document (a worker) has no paste to hear, so `readText` answers `''` there. */
-const clipboardModule: ModuleFactory = ({ global }) => ({
-  clipboard: createClipboard({ document: global.document ?? new EventTarget(), navigator: global.navigator ?? {}, warn })
+/** `nativeImage` of the realm: `createFromPath` reads the app's own files through the `fs` of its Node layer. */
+function imagesOf (global: RealmGlobal): NativeImageModule {
+  return createNativeImage({
+    readFile: (path) => {
+      try {
+        return (runtimeOf(global)?.require('fs') as { readFileSync?: (path: string) => Uint8Array } | undefined)?.readFileSync?.(path)
+      } catch {
+        return undefined
+      }
+    }
+  })
+}
+
+/** `nativeImage`, and `app.getFileIcon`, which answers one. */
+const nativeImageModule: ModuleFactory = ({ global, app }) => {
+  const images = imagesOf(global)
+  Object.assign(app.app, { getFileIcon: createGetFileIcon(images) })
+  return { nativeImage: refusingProxy(images, (member) => notConsidered(`nativeImage.${member}`)) }
+}
+
+/** The version of the Electron the app was built for, which the boot or the identity script states; the newest where neither did. */
+function electronVersion (global: RealmGlobal, built: string | undefined): number {
+  const stated = built ?? (global as { process?: { versions?: { electron?: string } } }).process?.versions?.electron
+  const major = Number.parseInt(stated ?? '', 10)
+  return Number.isNaN(major) ? ASYNC_FROM : major
+}
+
+/** A realm with no document (a worker) has no copy or paste to hear, so the clipboard is what the app wrote there. */
+const clipboardModule: ModuleFactory = ({ global, config }) => ({
+  clipboard: createClipboard({
+    document: global.document ?? new EventTarget(),
+    navigator: global.navigator ?? {},
+    BrowserItem: (global as { ClipboardItem?: new (items: Record<string, Blob>) => unknown }).ClipboardItem,
+    images: imagesOf(global),
+    electron: electronVersion(global, config?.identity.electron),
+    warn
+  }),
+  ClipboardItem
 })
 
 /**
@@ -109,6 +147,8 @@ const desktopCapturerModule: ModuleFactory = ({ global }) => ({
     mediaDevices: global.navigator?.mediaDevices,
     navigator: global.navigator as LegacyNavigator | undefined,
     document: { createElement: ((tag: string) => (global.document as Document).createElement(tag)) as Document['createElement'] },
+    images: imagesOf(global),
+    onGesture: (run) => { for (const type of ['pointerdown', 'keydown']) global.document?.addEventListener(type, run, true) },
     random: () => crypto.randomUUID()
   }), (member) => notConsidered(`desktopCapturer.${member}`))
 })
@@ -296,7 +336,7 @@ const viewsModule: ModuleFactory = ({ windows }) => {
 /** Every file's share of `electron`, in the order composed: a later one replaces an earlier one's export of the same name. */
 const MODULES: readonly ModuleFactory[] = [
   ipcModule, contextBridgeModule, fileUrlsModule, dialogModule, safeStorageModule, clipboardModule, shellModule,
-  powerSaveBlockerModule, desktopCapturerModule, webContentsModule, webFrameMainModule, viewsModule, remoteModule,
+  powerSaveBlockerModule, nativeImageModule, desktopCapturerModule, webContentsModule, webFrameMainModule, viewsModule, remoteModule,
   menuModule, trayModule, sessionModule, protocolModule, nativeThemeModule, webFrameModule, netModule, screenModule, utilityProcessModule,
   ownAddressModule
 ]

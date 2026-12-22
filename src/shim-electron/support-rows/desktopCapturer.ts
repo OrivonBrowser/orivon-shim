@@ -8,6 +8,6 @@ export const ABOUT = 'Sharing a screen, a window or a tab'
 /** The rows of its members. */
 export const MEMBERS: readonly SupportRow[] = [
   ...of('desktopCapturer')('different', 'getSources',
-    'Needs the `media` permission with `screen`. Opens Orivon\'s picker and answers with the one source the person chose, never a list. Video only.',
+    'Needs the `media` permission with `screen`. Opens Orivon\'s picker and answers with the one source the person chose, never a list; asked again before the app takes it, it answers that source with a fresh thumbnail. Video only.',
     'opens Orivon\'s picker; answers one source', { permission: 'media.screen' })
 ]
