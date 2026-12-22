@@ -40,7 +40,7 @@ async function onNode (): Promise<unknown[]> {
   const folder = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), 'local-connect-'))
   const path = nodePath.join(folder, 's')
   const log: unknown[] = []
-  const server = nodeNet.createServer((socket: Socket) => { log.push('accepted'); setTimeout(() => { socket.end('hello') }, 100) })
+  const server = nodeNet.createServer((socket) => { log.push('accepted'); setTimeout(() => { socket.end('hello') }, 100) })
   await new Promise<void>((resolve) => { server.listen(path, resolve) })
   const worker = new nodeWorkerThreads.Worker(
     "const { workerData, parentPort } = require('node:worker_threads'); const s = require('node:net').connect({ path: workerData }); " +
