@@ -17,7 +17,7 @@ function orivonError (code: 'notFound' | 'exists', platformCode: string): Error 
 export interface MemorySyncFs {
   readonly files: Map<string, MemoryFile>
   /** The calls themselves, for a test that plays another holder of the files. */
-  readonly orivonFs: { stat (path: string): unknown, mkdir (path: string): void, rm (path: string, opts?: { recursive?: boolean }): void }
+  readonly orivonFs: { stat (path: string): unknown, mkdir (path: string): void, writeFile (path: string, data: Uint8Array): void, rm (path: string, opts?: { recursive?: boolean }): void }
   /** One entry per call: `open:<path>:<flags>`, `read`, `write`, `truncate`, `sync`, `stat`, `close`, `rm:<path>`. */
   readonly calls: string[]
   /** Bytes handed to `write`, in total. */
@@ -113,10 +113,22 @@ export function createMemorySyncFs (): MemorySyncFs {
     },
     rename: (from: string, to: string) => {
       record(`rename:${from}:${to}`)
-      const file = files.get(canonical(from))
-      if (file === undefined) throw orivonError('notFound', 'ENOENT')
-      files.delete(canonical(from))
-      files.set(canonical(to), file)
+      const source = canonical(from)
+      const target = canonical(to)
+      const file = files.get(source)
+      if (file !== undefined) {
+        files.delete(source)
+        files.set(target, file)
+        return
+      }
+      if (!directories.has(source)) throw orivonError('notFound', 'ENOENT')
+      for (const map of [directories, files] as Array<Map<string, unknown>>) {
+        for (const [key, value] of [...map]) {
+          if (key !== source && !key.startsWith(`${source}/`)) continue
+          map.delete(key)
+          map.set(target + key.slice(source.length), value)
+        }
+      }
     },
     rm: (given: string, opts?: { recursive?: boolean }) => {
       record(`rm:${given}`)
@@ -153,7 +165,8 @@ export function createMemorySyncFs (): MemorySyncFs {
     install () { (globalThis as { orivon?: unknown }).orivon = { [SYNCHRONOUS]: { fs } } as unknown as Orivon },
     uninstall () { delete (globalThis as { orivon?: unknown }).orivon },
     contents: (path) => { const file = files.get(path); return file === undefined ? undefined : file.bytes.slice(0, file.length) },
-    snapshot: () => clone(files),
+    // What a crash leaves, once the dead thread's lock has been cleared (lock-threads.test.ts): no lock folder.
+    snapshot: () => clone(new Map([...files].filter(([path]) => !path.includes('.lock/')))),
     restore (snapshot) { files.clear(); for (const [path, file] of clone(snapshot)) files.set(path, file) }
   }
 }

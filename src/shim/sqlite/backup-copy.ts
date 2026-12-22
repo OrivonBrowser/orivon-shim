@@ -109,8 +109,16 @@ export function writeBeside (files: SqliteFiles, destination: string, make: (cop
   }
   return {
     replace: () => {
-      files.rename(copy, destination)
-      forgetDatabaseFile(destination)
+      // Under the destination's exclusive lock: a reader in another thread is waited for by the caller, and every
+      // thread that has the file open sees that it changed and opens the new one.
+      const guard = files.exists(destination) ? new DatabaseSync(destination) : undefined
+      try {
+        guard?.exec('BEGIN EXCLUSIVE')
+        files.rename(copy, destination)
+        forgetDatabaseFile(destination)
+      } finally {
+        guard?.close()
+      }
     },
     discard
   }

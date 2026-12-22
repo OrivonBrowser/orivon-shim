@@ -141,6 +141,8 @@ native library, so `loadExtension` then throws Node's `ERR_LOAD_SQLITE_EXTENSION
 log's index is memory in the engine's heap: no `-shm` file is made, SQLite pads each commit in the log to a sector
 with a copy of its last frame, as it does where a file system does not promise powersafe overwrite, and a database in
 that mode is held by one thread for as long as it has it open. `location()` returns the path as given, not resolved against a
+**Different from Node:** no WAL (`pragma journal_mode = wal` stays `delete`); a killed thread's lock is
+cleared late (section Locks); `location()` returns the path as given, not resolved against a
 directory; a name is never a `file:` URI; the engine's defaults are its own (8 KiB pages, a 16 MiB page cache, and
 temporary tables and sorts in memory unless `pragma temp_store = file`); the three constructors are bound
 functions shaped as Node's are (own keys `length`, `name`, `arguments`, `caller`, `prototype`, `length` 0, Node's error
@@ -203,21 +205,32 @@ and exclusive states among themselves ([`database-file.ts`](database-file.ts)), 
 `VACUUM INTO` behave as in Node, `SQLITE_BUSY` and `timeout` included
 ([`tests/connections.test.ts`](tests/connections.test.ts)).
 
-**Between threads and forked children**, the thread that holds any of those states holds the folder
-`<database>.lock`, made by `mkdir` without `recursive`, which only one caller wins: SQLite's own `unix-dotfile` scheme
-([`lock-folder.ts`](lock-folder.ts)). What differs from Node:
+**Between threads and forked children** the same states live in the folder `<database>.lock`
+([`lock-folder.ts`](lock-folder.ts)): one byte per thread that has the database open (1 while it holds SHARED), a
+`state` file for RESERVED, PENDING and a change sequence, and the folder `w`, made by `mkdir` without `recursive`, as
+the writers' mutex. So many threads read at once, a thread reads beside another's `BEGIN IMMEDIATE`, a commit waits for
+the readers to finish while PENDING keeps new ones out, and nothing is held after a statement ends
+([`tests/lock-threads.test.ts`](tests/lock-threads.test.ts)). A reader writes its byte and then reads `state`, a writer
+writes PENDING and then reads the bytes; this needs the file calls to be served in order, which they are, and no shared
+memory. A thread drops its cached pages when the sequence moved.
+[`tests/lock-stress.test.ts`](tests/lock-stress.test.ts) runs four reading threads and a writing one, killing them at
+random, on this module and on Node's (`STRESS_MS` sets the length).
 
-- **One thread at a time reads or writes.** Readers in two threads, and a reader beside another thread's
-  `BEGIN IMMEDIATE`, get `SQLITE_BUSY` where Node lets them read. Set `timeout`.
-- **A thread keeps the folder for 100 ms after its last statement**, so a run of statements takes it once. A thread
-  running statements without pause gives it up when another asks. A refusal therefore takes up to 250 ms longer to
-  arrive. A thread that blocks for long right after a statement, without returning to its event loop, keeps it.
-- **A holder that dies** (a terminated Worker) leaves its folder only when it held a lock. Another thread clears it on
-  the attempt after its Web Lock is seen to have come free, where both threads share a lock manager and the other had
-  seen it held; otherwise once its beat is 20 s old. The dead thread's journal is then played back.
+What differs from Node:
+
+- **A thread killed while it holds a lock** keeps the others out until it is cleared. That happens on a turn of another
+  thread's event loop after the dead one's Web Lock is seen to have come free, where both share a lock manager and the
+  dead one had been met before; otherwise once its mark is 20 s old. A thread waiting in `timeout` gets no turn, so it
+  waits for the 20 s. The dead thread's journal is then played back.
 - **A holder silent for more than 20 s** in the middle of a transaction (a long synchronous computation) may have its
   lock taken. It writes nothing after that: its statements fail with a disk I/O error.
-- The folder is visible beside the database while it is held.
+- The folder is visible beside the database while a thread has it open.
+
+**WAL** needs memory shared between connections, which threads do not share here. `pragma journal_mode = wal` answers
+`delete` and the database stays in rollback-journal mode, so reading goes on beside a writer except while it commits,
+where `timeout` waits. With `pragma locking_mode = exclusive` first, SQLite answers `wal` and keeps its index in its own
+memory; such a file then opens only for a connection in exclusive mode, as does a WAL database made elsewhere
+(`unable to open database file`).
 
 **The write-ahead log** is a real file (`-wal`), and its index is regions of the engine's heap that the connections
 to one database share, with SQLite's slot locks between them ([`wal-index.ts`](wal-index.ts)). A commit frame (a frame
@@ -247,15 +260,16 @@ read transaction) while some file is open, forgetting it when the last one close
 **Cost, in synchronous file calls** (each is a round trip to the page; [`tests/cost.test.ts`](tests/cost.test.ts)
 holds the numbers):
 
-| Statement | Calls |
-|---|---|
-| One committed `INSERT` (autocommit, default settings) | 13: 2 reads, open journal, 5 writes, 3 syncs, close, remove |
-| The same, `pragma locking_mode = exclusive` (steady state) | 10: 1 read, 5 writes, 4 syncs |
-| A `SELECT` on a warm cache | 1 read (SQLite's check that the file did not change) |
-| Opening an existing database | 4 |
+| Statement | Calls on open handles | Calls that name a path |
+|---|---|---|
+| A `SELECT` on a warm cache | 4: the thread's byte (twice), `state`, the change counter | 0 |
+| A `SELECT` on a cold cache | 7 | 0 |
+| One committed `INSERT` (autocommit, default settings) | 20 | 5: `mkdir` and `rm` of `w`, `readdir`, open and `rm` of the journal |
 
-The first statement after 100 ms of idleness also pays the lock folder: two `mkdir`, one `rm` and a `stat` of the
-journal. A transaction of many statements pays the journal once, so batch inserts in `BEGIN` ... `COMMIT`.
+Calls that name a path draw on a much smaller budget of the host's (100 a second after a burst of 200), so a thread
+committing one row at a time without pause settles near 20 commits a second. A transaction of many statements pays all
+of this once, so batch inserts in `BEGIN` ... `COMMIT`. Opening a database also makes the lock folder, and closing its
+last connection removes it.
 `locking_mode = exclusive` skips the change check and keeps other connections out until this one closes, as in Node.
 
 **`better-sqlite3` is reached by a bundler's alias, and not by a row of [`module-map.ts`](../module-map.ts).**

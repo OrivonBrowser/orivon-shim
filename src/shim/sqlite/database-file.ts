@@ -5,7 +5,6 @@
 import { bufferedFile, type BufferedFile } from './buffered-file.js'
 import type { SqliteFile, SqliteFiles, SqliteOpenMode } from './files.js'
 import { FolderLock } from './lock-folder.js'
-import { busyHandler, lockTiming } from './lock-timing.js'
 
 export const LOCK_NONE = 0
 export const LOCK_SHARED = 1
@@ -17,8 +16,8 @@ export const LOCK_EXCLUSIVE = 4
 export interface Connection { level: number }
 
 export interface DatabaseFileEvents {
-  /** The folder was just taken: another realm may have written since the file was last looked at. */
-  readonly acquired: (path: string) => void
+  /** A realm that writes has held the lock since this one last did: what is remembered of the files is stale. */
+  readonly changed: (path: string) => void
   /** Bytes are about to reach the file: what must be on disk first (its journal) is written out. */
   readonly beforeWrite: (path: string) => void
 }
@@ -36,7 +35,7 @@ export class DatabaseFile {
   #pending: Connection | undefined
   #exclusive: Connection | undefined
   #lost = false
-  #parked: ReturnType<typeof setTimeout> | undefined
+  #sharedBefore = false
   readonly #events: DatabaseFileEvents
 
   constructor (path: string, files: SqliteFiles, mode: SqliteOpenMode, events: DatabaseFileEvents) {
@@ -77,23 +76,28 @@ export class DatabaseFile {
     if (this.#lost) throw new Error('the database lock was taken over: this thread was silent for too long while holding it')
   }
 
+  /** Whether any connection, here or in another realm, holds RESERVED or more. */
   get reserved (): boolean {
-    return this.#reserved !== undefined || this.#pending !== undefined || this.#exclusive !== undefined
+    return this.#writer() !== undefined || this.#folder.reservedElsewhere()
+  }
+
+  #writer (): Connection | undefined {
+    return this.#exclusive ?? this.#pending ?? this.#reserved
   }
 
   /** Raises `connection` to `level`; false is SQLITE_BUSY. A refused EXCLUSIVE keeps PENDING, as SQLite's own VFS does. */
   lock (connection: Connection, level: number): boolean {
-    const retry = busyHandler.slept
-    busyHandler.slept = false
     if (connection.level >= level) return true
     if (connection.level === LOCK_NONE) {
-      if ((this.#pending ?? this.#exclusive) !== undefined || !this.#hold(retry)) return false
+      if ((this.#pending ?? this.#exclusive) !== undefined || !this.#share()) return false
       this.#shared.add(connection)
       connection.level = LOCK_SHARED
     }
     if (level === LOCK_SHARED) return true
-    const other = (holder: Connection | undefined): boolean => holder !== undefined && holder !== connection
-    if (other(this.#reserved) || other(this.#pending) || other(this.#exclusive)) return false
+    const writer = this.#writer()
+    if (writer !== undefined && writer !== connection) return false
+    // The first step above SHARED takes the writers' mutex for the realm.
+    if (writer === undefined && !this.#folder.reserve(level === LOCK_RESERVED)) return false
     if (level === LOCK_RESERVED) {
       this.#reserved = connection
       connection.level = LOCK_RESERVED
@@ -101,7 +105,8 @@ export class DatabaseFile {
     }
     this.#pending = connection
     connection.level = LOCK_PENDING
-    if (this.#shared.size > 1) return false
+    const alone = this.#folder.exclude()
+    if (!alone || this.#shared.size > 1) return false
     this.#exclusive = connection
     connection.level = LOCK_EXCLUSIVE
     return true
@@ -109,26 +114,29 @@ export class DatabaseFile {
 
   unlock (connection: Connection, level: number): void {
     if (connection.level <= level) return
+    const wrote = this.#writer() === connection
     if (this.#reserved === connection) this.#reserved = undefined
     if (this.#pending === connection) this.#pending = undefined
     if (this.#exclusive === connection) this.#exclusive = undefined
     connection.level = level
-    if (level === LOCK_NONE && this.#shared.delete(connection) && this.#shared.size === 0) this.#park()
+    if (wrote) this.#folder.unreserve()
+    if (level === LOCK_NONE && this.#shared.delete(connection) && this.#shared.size === 0) this.#folder.unshare()
   }
 
-  /** The realm holds the folder, taking it or taking it back from a park. */
-  #hold (retry: boolean): boolean {
+  /** The realm's shared lock, taken for its first connection. */
+  #share (): boolean {
     if (this.#shared.size > 0) return !this.#lost
-    clearTimeout(this.#parked)
     this.#lost = false
-    if (this.#folder.held) {
-      if (this.#folder.wanted()) this.#folder.yield()
-      else if (this.#folder.verify()) return true
+    const shared = this.#folder.share()
+    if (shared === false) return false
+    if (shared.changed) {
+      // A handle held since before another realm wrote may be of a file since replaced, and a database held whole is read
+      // again. At the first lock the handle is new, except for one read whole, which was read before the lock.
+      if (this.#sharedBefore || this.file.most !== undefined) this.#reopen()
+      this.file.forget()
+      this.#events.changed(this.path)
     }
-    if (!this.#folder.acquire(retry)) return false
-    this.#reopen()
-    this.file.forget()
-    this.#events.acquired(this.path)
+    this.#sharedBefore = true
     return true
   }
 
@@ -145,23 +153,11 @@ export class DatabaseFile {
     this.#raw = raw
   }
 
-  /** Keeps the folder a moment, so the next statement costs no file call, and lets go when the thread is idle. */
-  #park (): void {
-    if (!this.#folder.held) return
-    if (this.#lost) { this.release(); return }
-    this.#parked = setTimeout(() => { this.release() }, lockTiming.parkMs)
-  }
-
-  release (): void {
-    clearTimeout(this.#parked)
-    try { this.#folder.release() } catch { /* the file calls are gone with the thread's bridge */ }
-  }
-
   close (): void {
     try {
       this.file.close()
     } finally {
-      this.release()
+      try { this.#folder.leave() } catch { /* the file calls are gone with the thread's bridge */ }
     }
   }
 }

@@ -183,34 +183,33 @@ describe('better-sqlite3 on two connections', () => {
 })
 
 describe('the lock folder', () => {
-  const lockFolder = (path: string): boolean => { try { fs.orivonFs.stat(path); return true } catch { return false } }
+  const there = (path: string): boolean => { try { fs.orivonFs.stat(path); return true } catch { return false } }
+  const marks = (): string[] => [...fs.files.keys()].filter((path) => path.startsWith('t.sqlite3.lock/s-'))
 
-  it('is beside the database while a lock is held, and gone when the last connection closes', () => {
-    const db = new DatabaseSync('t.sqlite3')
-    db.exec('create table t (x)')
-    db.exec('begin')
-    db.exec('insert into t values (1)')
-    expect(lockFolder('t.sqlite3.lock')).toBe(true)
-    db.exec('commit')
-    db.close()
-    expect(lockFolder('t.sqlite3.lock')).toBe(false)
+  it('is beside the database while it is open, and gone when the last connection closes', () => {
+    const a = new DatabaseSync('t.sqlite3')
+    a.exec('create table t (x)')
+    const b = new DatabaseSync('t.sqlite3')
+    b.exec('insert into t values (1)')
+    expect([there('t.sqlite3.lock'), marks().length]).toEqual([true, 1])
+    a.close()
+    expect(there('t.sqlite3.lock')).toBe(true)
+    b.close()
+    expect(there('t.sqlite3.lock')).toBe(false)
+    expect([...fs.files.keys()]).toEqual(['t.sqlite3'])
   })
 
-  it('goes on its own once the thread is idle', async () => {
-    const db = new DatabaseSync('t.sqlite3')
-    db.exec('create table t (x)')
-    expect(lockFolder('t.sqlite3.lock')).toBe(true)
-    await new Promise((resolve) => setTimeout(resolve, lockTiming.parkMs + 50))
-    expect(lockFolder('t.sqlite3.lock')).toBe(false)
-    db.close()
-  })
-
-  it('of another holder is SQLITE_BUSY, and is cleared once the holder has stopped beating', () => {
-    const db = new DatabaseSync('t.sqlite3')
-    db.exec('create table t (x)')
-    db.close()
+  /** Another thread's files, as a thread that died reading left them. */
+  function deadReader (): void {
     fs.orivonFs.mkdir('t.sqlite3.lock')
-    fs.orivonFs.mkdir('t.sqlite3.lock/someone')
+    fs.orivonFs.writeFile('t.sqlite3.lock/s-dead.1', new Uint8Array([1]))
+  }
+
+  it('a mark that reads keeps a writer out until it has not been written for staleMs', () => {
+    const db = new DatabaseSync('t.sqlite3')
+    db.exec('create table t (x)')
+    db.close()
+    deadReader()
     const other = new DatabaseSync('t.sqlite3')
     expect(() => other.exec('insert into t values (1)')).toThrow(expect.objectContaining({ errcode: 5 }))
     const staleMs = lockTiming.staleMs
@@ -225,7 +224,7 @@ describe('the lock folder', () => {
     }
   })
 
-  it('taken from a silent holder, lets that holder write nothing', () => {
+  it('taken from a silent writer, lets that writer write nothing', () => {
     const staleMs = lockTiming.staleMs
     const db = new DatabaseSync('t.sqlite3')
     db.exec('create table t (x)')
@@ -236,11 +235,13 @@ describe('the lock folder', () => {
       holder.exec('begin immediate')
       holder.exec('insert into t values (1)')
       const before = fs.contents('t.sqlite3')
-      fs.orivonFs.rm('t.sqlite3.lock', { recursive: true })
+      // Another thread clears it: its mark goes and the state names nobody.
+      for (const path of [...fs.files.keys()]) if (path.startsWith('t.sqlite3.lock/s-')) fs.files.delete(path)
+      fs.files.get('t.sqlite3.lock/state')?.bytes.fill(0)
       pause(30)
       expect(() => holder.exec('commit')).toThrow(expect.objectContaining({ code: 'ERR_SQLITE_ERROR' }))
       expect(fs.contents('t.sqlite3')).toEqual(before)
-      holder.close()
+      try { holder.close() } catch { /* the rollback fails as the commit did */ }
     } finally {
       lockTiming.staleMs = staleMs
     }
