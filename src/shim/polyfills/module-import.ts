@@ -743,7 +743,20 @@ async function held<T> (load: () => Promise<T>): Promise<T> {
 }
 
 /** `import(specifier, options)` as the module at `parentURL` writes it. */
+/** What the build holds, unrun, for the script at `specifier` (bundler/child-modules.ts), in the shape `import()` of a CommonJS file gives. */
+function bundledModule (specifier: unknown): { readonly value: unknown } | undefined {
+  const held = (globalThis as unknown as Record<symbol, Map<string, () => unknown> | undefined>)[Symbol.for('orivon.module.bundled')]
+  if (held === undefined) return undefined
+  const text = String(specifier)
+  const load = held.get(text.startsWith('file://') ? decodeURIComponent(text.slice(7)) : text)
+  if (load === undefined) return undefined
+  const found = load()
+  return { value: { ...(typeof found === 'object' && found !== null ? found : {}), default: (found as { __esModule?: unknown, default?: unknown } | null)?.__esModule === true ? (found as { default?: unknown }).default : found } }
+}
+
 async function importModule (loader: Loader, specifier: unknown, parentURL: string, options: unknown): Promise<unknown> {
+  const bundled = bundledModule(specifier)
+  if (bundled !== undefined) return bundled.value
   return await held(async () => await importAs(loader, specifier, parentURL, options))
 }
 

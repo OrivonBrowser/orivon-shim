@@ -94,3 +94,29 @@ describe('a script a program runs with node', () => {
     expect(main).toContain('"/orivon/app/node_modules/checker"')
   })
 })
+
+describe('the script of a pool package', () => {
+  beforeAll(() => {
+    file('node_modules/pool/package.json', '{ "name": "pool", "main": "index.js" }\n')
+    file('node_modules/pool/index.js', [
+      "const path_1 = require('path')",
+      "const { Worker } = require('worker_threads')",
+      "exports.start = (options) => new Worker((0, path_1.resolve)(__dirname, 'entry.js'), options)",
+      "exports.url = () => require.resolve('./other')"
+    ].join('\n'))
+    file('node_modules/pool/entry.js', "exports.load = (name) => require(name)\n")
+    file('node_modules/pool/other.js', "module.exports = 'other'\n")
+    file('src/task.js', 'module.exports = (n) => n + 1\n')
+    file('src/uses-pool.js', "const pool = require('pool')\npool.start({ workerData: require.resolve('./task.js') })\n")
+  })
+
+  it('is bundled beside the output, holding the scripts the program names', async () => {
+    const children: Array<{ name: string, path: string }> = []
+    const result = await esbuild.build({ entryPoints: ['src/uses-pool.js'], absWorkingDir: root, outdir: 'out', bundle: true, format: 'esm', write: false, logLevel: 'silent', plugins: [orivonShimPlugin({ children })] })
+    expect(children.map((child) => child.name).sort()).toEqual(['node_modules/pool/entry', 'node_modules/pool/other', 'src/task'].map((name) => `orivon-child/${name}.mjs`))
+    const entry = result.outputFiles.find((output) => output.path.endsWith('entry.mjs'))?.text ?? ''
+    expect(entry).toMatch(/held\d*\.set\("\/orivon\/app\/src\/task\.js"/)
+    // The package's file stays CommonJS: an ES module would have no `exports`.
+    expect(result.outputFiles.find((output) => output.path.endsWith('uses-pool.js'))?.text).toContain('exports.start =')
+  })
+})

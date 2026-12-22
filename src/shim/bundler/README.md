@@ -153,6 +153,8 @@ output ([`child-modules.ts`](child-modules.ts)); list each in the manifest's `as
 them). `forks` names the files a program forks by a path it makes as it runs, and `forks: false` leaves every child to
 a build tool that bundles them itself. A build with `dirname` (an Electron app's) makes none.
 
+The same holds for the script of a thread: `new Worker` in a file that imports `worker_threads` or `threads`, and, in a file that runs threads or children, a `__dirname` join, `require.resolve('./x')`, `new URL('./x', import.meta.url)` or `fileURLToPath(import.meta.url + '/../x')` naming a script, in the app or in a package (a pool's own worker). A pino transport's literal `target` is bundled too. Each child holds the other scripts found, unrun, so a pool's worker loads the program's handler with `require` or `import()` by its path. A script read this way that does not bundle is a warning, not a failed build.
+
 ## Which build of a package a bundle takes
 
 The plugin's `builds` option is `'browser'` by default, so a `platform: 'browser'` build takes a package's browser build, and `builds: 'node'` (what a page with Node integration, or a Node program built for the browser, needs, and what `role: 'main'` and `'process'` mean) takes its Node build, as `platform: 'node'` does. In a browser build `axios`, `node-fetch` 2 and `agentkeepalive` ignore the program's `agent`, `ws` cannot serve and `pino` has no `pino.destination`; `unicorn-magic` gives its Node export in every build, since its browser export lacks the `toPath` that `execa` imports.

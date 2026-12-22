@@ -104,6 +104,15 @@ export interface ShimPluginOptions {
      * itself; a list names, against the app's folder, the files a program forks by a path it makes only as it runs.
      */
     readonly forks?: false | readonly string[];
+    /** Set by the plugin on the build of a child, never by its caller. */
+    readonly shared?: {
+        readonly found: Map<string, {
+            readonly path: string;
+            readonly file: string;
+            guessed: boolean;
+        }>;
+        readonly from: string;
+    };
     /** Given a list, the plugin fills it with each child bundle it wrote: its name below the output, and its path. */
     readonly children?: Array<{
         readonly name: string;
