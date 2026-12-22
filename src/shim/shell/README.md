@@ -8,7 +8,7 @@ command, over the app's own files (`files.ts`, on `fs/promises`); no operating-s
 
 `run.ts`, the entry, is `shellWorker(request, startProgram)`: the worker of a `ChildProcess`, so `kill()`, `timeout`, `signal`,
 `maxBuffer` and the `stdio` modes are the child's own. `../child-process/shell.ts` decides which `spawn` goes there.
-`session.ts` runs one line, `script.ts` and `rewrite.ts` read it first, `jobs.ts` and `pipe.ts` run what goes beside it, `tools.ts` adds `uname` and `tar`, `messages.ts` words the shell's errors.
+`session.ts` runs one line, `script.ts` and `rewrite.ts` read it first, `jobs.ts` and `pipe.ts` run what goes beside it, `tools.ts` adds `uname` and `tar`, `env.ts`, `xargs.ts` and `builtins.ts` (dash's `echo`, `nohup`, `nice`) stand in for what the engine does otherwise, `options.ts` refuses the options a utility does not have, `messages.ts` words the shell's errors.
 
 **Depends on** `../fs/`, `../polyfills/` (`os`, `zlib`) and types of `../child-process/` and `../worker/`. **Never imports** `electron`.
 
@@ -22,6 +22,12 @@ wins over the utility of the same name.
 line has ended, so each command whose output is the shell's own is rewritten to write at once. A line with a function
 definition, `eval`, `source`, a printing builtin (`export -p`, `type`, `command -v`, `set`) or a command named by a variable keeps
 all of its output to the end, so nothing is ever out of order.
+
+**Only the line itself is rewritten to write as it goes.** A command a utility runs (`find -exec`, `xargs`, `env`,
+`timeout`) is parsed again by the engine, and its output goes where the utility's does.
+
+**A loop takes turns** (`script.ts`): each turn of a `for` or `while` may yield to the page, since a loop of builtins never
+leaves the microtask queue, and `kill()` and `timeout` would not reach it. A loop inside `eval` or `source` does not.
 
 **What the engine does not run is rewritten** (`rewrite.ts`) into commands of the shell's own, and each shell that runs
 beside another is an engine of its own over the same files, given the variables and functions as text:

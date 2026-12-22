@@ -16,7 +16,16 @@ const SYNTAX: ReadonlyArray<readonly [RegExp, Words]> = [
   [/syntax error.*/i, () => 'Syntax error']
 ]
 
-export function shellWords (shell: 'sh' | 'bash', spelled: string, stderr: string): string {
+/** `-x`'s trace as the line was written: without the shell's own commands around it. */
+function ownCommandsLeftOut (stderr: string): string {
+  return stderr
+    .replace(/^\++ __orivon_(?:breathe|reached|replaced|status|snapshot|readable|background|pipeline)\b.*\n/gm, '')
+    .replace(/^(\++ )__orivon_(?:direct [emk-]+ |program |run )/gm, '$1')
+    .replace(/^(\++ )__orivon_(trap|kill|jobs|wait)\b/gm, '$1$2')
+}
+
+export function shellWords (shell: 'sh' | 'bash', spelled: string, printed: string): string {
+  const stderr = printed.includes('__orivon_') ? ownCommandsLeftOut(printed) : printed
   if (!stderr.includes('bash: ')) return stderr
   if (shell === 'bash') return spelled === 'bash' ? stderr : stderr.replace(/^bash: /gm, `${spelled}: `)
   return stderr.replace(/^bash: (?:line (\d+): )?(.*)$/gm, (_all, line: string | undefined, rest: string) => {

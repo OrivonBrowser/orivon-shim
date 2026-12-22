@@ -70,6 +70,11 @@ export function shellFiles (): object {
         .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
     },
     async rm (path: string, options?: { recursive?: boolean, force?: boolean }): Promise<void> {
+      // The engine's `rmdir` removes an empty folder through this, which `fs.rm` refuses without `recursive`.
+      if (options?.recursive !== true && await fsp.lstat(path).then((stats) => (stats as unknown as Stats).isDirectory(), () => false)) {
+        await fsp.rmdir(path)
+        return
+      }
       await fsp.rm(path, { recursive: options?.recursive === true, force: options?.force === true })
     },
     async cp (from: string, to: string, options?: { recursive?: boolean }): Promise<void> {
