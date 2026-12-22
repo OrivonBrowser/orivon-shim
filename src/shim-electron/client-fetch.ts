@@ -20,6 +20,7 @@
 
 import type { Connections } from './connections.js'
 import type { CookieAccess } from './session-cookies.js'
+import type { SchemeTable } from './protocol.js'
 import { internalRedirect, netError, type AnswerHead, type Asker, type HookTrip, type Outgoing, type RequestHooks } from './web-request.js'
 
 /** The slice of Node's `http` and `https` a request needs. */
@@ -79,6 +80,12 @@ export interface ClientOptions {
   readonly page: boolean
   /** The app's `session.webRequest` hooks, and who asks: each step of the request is shown to them. */
   readonly hooks?: { readonly hooks: RequestHooks, readonly asker: Asker } | undefined
+  /** The schemes the app serves, which a `webRequest` redirect may lead to. */
+  readonly schemes?: SchemeTable | undefined
+  /** Told of each redirect before it is followed; answering `false` stops the request, which rejects as aborted. */
+  readonly redirected?: ((status: number, method: string, url: string, raw: readonly string[]) => boolean | Promise<boolean>) | undefined
+  /** Told the status and headers of the answer the request ends at, `Set-Cookie` among them. */
+  readonly answered?: ((head: AnswerHead) => void) | undefined
   /** The session's open connections: each request's is noted there until it is closed, so the session can close it. */
   readonly connections?: Connections | undefined
 }
@@ -253,6 +260,10 @@ export async function clientFetch (options: ClientOptions, first: URL, request: 
       if (instead === 'cancel') throw fail(blocked())
       if (instead !== undefined) {
         // The app sends the request elsewhere: a redirect that never left, which keeps the method and the body.
+        if (options.schemes?.handles(instead) === true) {
+          trip.beforeRedirect(outgoing(), internalRedirect(instead.href), instead.href)
+          return await options.schemes.serve(new Request(instead.href, { method, ...(body === undefined ? {} : { body: body as BodyInit }), signal }))
+        }
         if (instead.protocol !== 'http:' && instead.protocol !== 'https:') throw fail(refused('a redirect to an address that is not http or https', 'net::ERR_UNSAFE_REDIRECT'))
         if (hops >= MAX_REDIRECTS) throw fail(refused(`more than ${MAX_REDIRECTS} redirects`, 'net::ERR_TOO_MANY_REDIRECTS'))
         trip.beforeRedirect(outgoing(), internalRedirect(instead.href), instead.href)
@@ -296,6 +307,7 @@ export async function clientFetch (options: ClientOptions, first: URL, request: 
     const redirect = REDIRECTS.includes(answer.status) && location !== -1
     if (!redirect || request.redirect === 'manual') {
       trip?.responseStarted(sent, answer)
+      options.answered?.(answer)
       if (!redirect || !page) return respond(options, answer, method, url.href, hops > 0, signal, finish)
       answer.body.destroy()
       finish()
@@ -307,6 +319,8 @@ export async function clientFetch (options: ClientOptions, first: URL, request: 
     const next = parse(new URL(answer.raw[location + 1] ?? '', url).href)
     if (next === undefined || (next.protocol !== 'http:' && next.protocol !== 'https:')) throw fail(refused('a redirect to an address that is not http or https', 'net::ERR_UNSAFE_REDIRECT'))
     trip?.beforeRedirect(sent, answer, next.href)
+    const keeps = answer.status === 303 ? method === 'HEAD' : !((answer.status === 301 || answer.status === 302) && method === 'POST')
+    if (await options.redirected?.(answer.status, keeps ? method : 'GET', next.href, answer.raw) === false) throw fail(Object.assign(new Error('Redirect was cancelled'), { netError: 'net::ERR_ABORTED' }))
     if (answer.status === 303 ? method !== 'HEAD' : (answer.status === 301 || answer.status === 302) && method === 'POST') {
       method = 'GET'
       body = undefined

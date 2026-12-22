@@ -37,6 +37,8 @@ export interface WebRequestDeps {
   /** The bytes of `uploadData` as Electron gives them, a `Buffer` of the realm's Node layer where it has one. */
   readonly bytes?: ((data: Uint8Array) => unknown) | undefined
   readonly now?: () => number
+  /** Told each time a listener is set, so the pages' own requests can be taken. */
+  readonly listening?: (() => void) | undefined
 }
 
 /** Who asks for a request: the details every hook of it is given. */
@@ -81,6 +83,8 @@ export interface HookTrip {
 export interface RequestHooks {
   /** The hooks of a new request; `undefined` while no listener is set, so the request goes as it would without them. */
   trip: (asker: Asker, signal: AbortSignal) => HookTrip | undefined
+  /** Whether a listener's filter takes a request of `type` for `url`. */
+  matches: (url: URL, type: ResourceType) => boolean
 }
 
 /** The answer an `onBeforeRequest` redirect is: a 307 that never left. */
@@ -148,6 +152,7 @@ export function createWebRequest (deps: WebRequestDeps): ElectronWebRequest {
     if (listener === null) { listeners.delete(event); return }
     if (typeof listener !== 'function') throw new TypeError('Must pass null or a Function')
     listeners.set(event, { filter, listener: listener as (...args: unknown[]) => unknown })
+    deps.listening?.()
   }
 
   const trip = (asker: Asker, signal: AbortSignal): HookTrip | undefined => {
@@ -249,5 +254,6 @@ export function createWebRequest (deps: WebRequestDeps): ElectronWebRequest {
   }
 
   const webRequest = Object.fromEntries(EVENTS.map((event) => [event, setter(event)])) as ElectronWebRequest
-  return Object.assign(webRequest, { [HOOKS]: { trip } satisfies RequestHooks })
+  const matches = (url: URL, type: ResourceType): boolean => [...listeners.values()].some((hook) => hook.filter.matches(url, type))
+  return Object.assign(webRequest, { [HOOKS]: { trip, matches } satisfies RequestHooks })
 }

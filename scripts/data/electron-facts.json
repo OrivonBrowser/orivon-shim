@@ -1557,6 +1557,323 @@
       "gpuBad": {
         "rejected": "Invalid info type. Use 'basic' or 'complete'"
       }
+    },
+    "requests": {
+      "schemes": {
+        "privilegedAfterReady": {
+          "threw": "protocol.registerSchemesAsPrivileged should be called before app is ready"
+        },
+        "handle": {
+          "returned": null
+        },
+        "handleTwice": {
+          "threw": "Failed to register protocol: app"
+        },
+        "registerTaken": {
+          "returned": false
+        },
+        "registerFresh": {
+          "returned": true
+        },
+        "registerAgain": {
+          "returned": false
+        },
+        "handled": [
+          true,
+          true,
+          false
+        ],
+        "registered": [
+          true,
+          true
+        ],
+        "intercept": {
+          "returned": true
+        },
+        "intercepted": [
+          true,
+          true
+        ],
+        "unintercept": {
+          "returned": true
+        },
+        "uninterceptAgain": {
+          "returned": false
+        },
+        "unhandleUnknown": {
+          "threw": "Failed to unhandle protocol: none"
+        },
+        "unregisterUnknown": {
+          "returned": false
+        },
+        "fetched": {
+          "app": {
+            "status": 200,
+            "type": "text/html",
+            "text": "<p>one"
+          },
+          "str": {
+            "status": 200,
+            "type": "text/plain",
+            "text": "hello"
+          },
+          "err": {
+            "rejected": "net::ERR_FILE_NOT_FOUND"
+          },
+          "status": {
+            "status": 404,
+            "type": null,
+            "text": "no"
+          }
+        },
+        "handlerRequest": {
+          "url": "seen://Host/a?b=1#c",
+          "method": "GET",
+          "referrer": "",
+          "headers": []
+        }
+      },
+      "net": {
+        "plain": {
+          "events": [
+            "finish",
+            "close",
+            "response",
+            "end"
+          ],
+          "status": 200,
+          "headers": {
+            "age": "1",
+            "connection": "keep-alive",
+            "content-type": "text/plain",
+            "date": "date",
+            "keep-alive": "timeout=5",
+            "transfer-encoding": "chunked",
+            "x-a": "1, 2",
+            "set-cookie": [
+              "a=1",
+              "b=2"
+            ]
+          },
+          "data": {
+            "headers": {
+              "host": "127.0.0.1:34857",
+              "connection": "keep-alive",
+              "sec-fetch-site": "same-origin",
+              "sec-fetch-mode": "no-cors",
+              "sec-fetch-dest": "empty",
+              "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.167 Electron/44.9.3 Safari/537.36",
+              "accept-encoding": "gzip, deflate, br, zstd",
+              "accept-language": "en-GB"
+            },
+            "body": "",
+            "method": "GET"
+          }
+        },
+        "post": {
+          "events": [
+            "finish",
+            "close",
+            "response",
+            "end"
+          ],
+          "status": 200,
+          "headers": {
+            "age": "1",
+            "connection": "keep-alive",
+            "content-type": "text/plain",
+            "date": "date",
+            "keep-alive": "timeout=5",
+            "transfer-encoding": "chunked",
+            "x-a": "1, 2",
+            "set-cookie": [
+              "a=1",
+              "b=2"
+            ]
+          },
+          "data": {
+            "headers": {
+              "host": "127.0.0.1:34857",
+              "connection": "keep-alive",
+              "content-length": "6",
+              "x-b": "b",
+              "sec-fetch-site": "none",
+              "sec-fetch-mode": "no-cors",
+              "sec-fetch-dest": "empty",
+              "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.167 Electron/44.9.3 Safari/537.36",
+              "accept-encoding": "gzip, deflate, br, zstd",
+              "accept-language": "en-GB"
+            },
+            "body": "onetwo",
+            "method": "POST"
+          }
+        },
+        "chunked": {
+          "events": [
+            "finish",
+            "close",
+            "response",
+            "end"
+          ],
+          "status": 200,
+          "headers": {
+            "age": "1",
+            "connection": "keep-alive",
+            "content-type": "text/plain",
+            "date": "date",
+            "keep-alive": "timeout=5",
+            "transfer-encoding": "chunked",
+            "x-a": "1, 2",
+            "set-cookie": [
+              "a=1",
+              "b=2"
+            ]
+          },
+          "data": {
+            "headers": {
+              "host": "127.0.0.1:34857",
+              "connection": "keep-alive",
+              "transfer-encoding": "chunked",
+              "sec-fetch-site": "none",
+              "sec-fetch-mode": "no-cors",
+              "sec-fetch-dest": "empty",
+              "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.167 Electron/44.9.3 Safari/537.36",
+              "accept-encoding": "gzip, deflate, br, zstd",
+              "accept-language": "en-GB"
+            },
+            "body": "onetwo",
+            "method": "POST"
+          }
+        },
+        "follow": {
+          "events": [
+            "finish",
+            "close",
+            "redirect 302 GET",
+            "response",
+            "end"
+          ],
+          "status": 200,
+          "headers": {
+            "age": "1",
+            "connection": "keep-alive",
+            "content-type": "text/plain",
+            "date": "date",
+            "keep-alive": "timeout=5",
+            "transfer-encoding": "chunked",
+            "x-a": "1, 2",
+            "set-cookie": [
+              "a=1",
+              "b=2"
+            ]
+          },
+          "data": {
+            "headers": {
+              "host": "127.0.0.1:34857",
+              "connection": "keep-alive",
+              "sec-fetch-site": "same-origin",
+              "sec-fetch-mode": "no-cors",
+              "sec-fetch-dest": "empty",
+              "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.167 Electron/44.9.3 Safari/537.36",
+              "accept-encoding": "gzip, deflate, br, zstd",
+              "accept-language": "en-GB"
+            },
+            "body": "",
+            "method": "GET"
+          }
+        },
+        "error": {
+          "events": [
+            "finish",
+            "close",
+            "error Attempted to redirect, but redirect policy was 'error'"
+          ],
+          "data": ""
+        },
+        "manualNotFollowed": {
+          "events": [
+            "finish",
+            "close",
+            "redirect 302 GET",
+            "error Redirect was cancelled"
+          ],
+          "data": ""
+        },
+        "refused": {
+          "events": [
+            "finish",
+            "close",
+            "error net::ERR_UNSAFE_PORT"
+          ],
+          "data": ""
+        },
+        "aborted": {
+          "events": [
+            "finish",
+            "abort",
+            "close"
+          ],
+          "data": ""
+        },
+        "resolveHost": {
+          "localhost": {
+            "endpoints": [
+              {
+                "address": "::1",
+                "family": "ipv6"
+              },
+              {
+                "address": "127.0.0.1",
+                "family": "ipv4"
+              }
+            ]
+          },
+          "literal": {
+            "endpoints": [
+              {
+                "address": "127.0.0.1",
+                "family": "ipv4"
+              }
+            ]
+          },
+          "missing": {
+            "rejected": "net::ERR_NAME_NOT_RESOLVED"
+          }
+        },
+        "badRequest": {
+          "noUrl": {
+            "returned": {
+              "_events": {},
+              "_writableState": {
+                "highWaterMark": 65536,
+                "length": 0,
+                "corked": 0,
+                "writelen": 0,
+                "bufferedIndex": 0,
+                "pendingcb": 0
+              },
+              "_started": false,
+              "_firstWrite": false,
+              "_aborted": false,
+              "_urlLoaderOptions": {
+                "method": "GET",
+                "url": "http://localhost/",
+                "headers": {},
+                "body": null,
+                "allowNonHttpProtocols": false
+              },
+              "_redirectPolicy": "follow"
+            }
+          },
+          "badProtocol": {
+            "threw": "ClientRequest only supports http: and https: protocols"
+          }
+        }
+      },
+      "elements": {
+        "notFoundImage": "error",
+        "errorImage": "error"
+      }
     }
   }
 }
