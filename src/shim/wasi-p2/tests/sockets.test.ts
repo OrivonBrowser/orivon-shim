@@ -281,7 +281,7 @@ describe('what a dropped or failing socket leaves behind', () => {
 })
 
 describe('resolved names', () => {
-  it('connects by the literal address when several resolved names share it', async () => {
+  it('connects by the name resolved last when several share the address', async () => {
     const net = fakeNet({ lookup: vi.fn(async () => [{ address: '93.184.216.34', family: 'IPv4' as const }]) })
     const interfaces = socketInterfaces(net)
     await resolve(interfaces, 'api.example.test')
@@ -290,7 +290,7 @@ describe('resolved names', () => {
     socket.startConnect({}, v4(93, 184, 216, 34, 443))
     await socket.subscribe().block()
     socket.finishConnect()
-    expect(net.connect).toHaveBeenCalledWith({ host: '93.184.216.34', port: 443, signal: expect.any(AbortSignal) })
+    expect(net.connect).toHaveBeenCalledWith({ host: 'cdn.other.test', port: 443, signal: expect.any(AbortSignal) })
   })
 
   it('names a resolver that found nothing as name-unresolvable, and one that failed for now as temporary', async () => {

@@ -85,10 +85,9 @@ export const closuresFunctions: LocalFamily = (guest) => {
     if (typeof results === 'number') return results
     const description: ClosureDescription = { backing: backing >>> 0, environment: environment | 0, parameters, results }
     const errno = applyClosure(guest, slot >>> 0, description)
-    if (errno === Errno.SUCCESS) {
-      guest.publishClosure?.(slot >>> 0, description.backing, description.environment, argumentsAt, argumentCount, resultsAt, resultCount)
-    }
-    return errno
+    if (errno !== Errno.SUCCESS) return errno
+    // A record that is full refuses it: other threads would not have the closure.
+    return guest.publishClosure?.(slot >>> 0, description.backing, description.environment, argumentsAt, argumentCount, resultsAt, resultCount) ?? errno
   }
 
   return { closure_allocate: allocate, closure_free: free, closure_prepare: prepare, ...dynamicCallFunctions(guest) }

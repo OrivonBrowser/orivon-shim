@@ -46,7 +46,11 @@ export const futexFunctions: LocalFamily = (guest) => ({
     const view = new DataView(buffer)
     const limit = view.getUint8(timeout) === SOME ? Number(view.getBigUint64(timeout + TIMEOUT_VALUE, true)) / 1e6 : Infinity
     const word = new Int32Array(buffer, at, 1)
-    if (Atomics.load(word, 0) !== (expected | 0)) return writeFlag(memory, flagAt, true)
+    if (Atomics.load(word, 0) !== (expected | 0)) {
+      // A thread that only retries a futex makes no other call: what is flagged is taken here too.
+      guest.attend()
+      return writeFlag(memory, flagAt, true)
+    }
 
     // What was flagged while the program computed is attended to first. A flag raised from here on finds the address
     // and wakes the wait; one raised before the address is written is seen by the check.

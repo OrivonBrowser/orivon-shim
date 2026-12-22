@@ -106,25 +106,22 @@ export function scopeOf (address: IpAddress): 'local' | 'network' {
 /** Addresses remembered at once; past this, the least recently resolved is forgotten and reached by address. */
 const REMEMBERED_ADDRESSES = 1024
 /** An address two or more resolved names share: reached by address, so only that fact is kept. */
-const SHARED = Symbol('shared')
 
 /** The names a program resolved, by the address each resolved to, the most recent first to be kept. */
 export class ResolvedNames {
-  readonly #names = new Map<string, string | typeof SHARED>()
+  readonly #names = new Map<string, string>()
 
   remember (name: string, address: IpAddress): void {
     const text = formatAddress(address)
-    const known = this.#names.get(text)
     this.#names.delete(text)
-    this.#names.set(text, known === undefined || known === name ? name : SHARED)
+    this.#names.set(text, name)
     if (this.#names.size > REMEMBERED_ADDRESSES) this.#names.delete(this.#names.keys().next().value as string)
   }
 
-  /** What orivon.net is asked to reach for `address`: the one name the program resolved it from, else the address. */
+  /** What orivon.net is asked to reach for `address`: the name the program last resolved to it, else the address. */
   hostFor (address: IpAddress): string {
     const text = formatAddress(address)
-    const name = this.#names.get(text)
-    return typeof name === 'string' ? name : text
+    return this.#names.get(text) ?? text
   }
 }
 

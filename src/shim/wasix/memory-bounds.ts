@@ -138,6 +138,22 @@ function instruction (reader: Reader): Omit<Shape, 'bytes'> | undefined {
   }
 }
 
+/**
+ * False where a function holds no instruction to rewrite: nowhere a prefix byte followed by such an opcode. Most hold
+ * none, and looking for the pair costs a tenth of reading each instruction.
+ */
+function mayReach (bytes: Uint8Array, start: number, end: number): boolean {
+  for (let at = start; at < end - 1; at++) {
+    const op = bytes[at] as number
+    if (op !== PREFIX.ATOMIC && op !== PREFIX.MISC) continue
+    const next = bytes[at + 1] as number
+    // An opcode written longer than it needs is left to the reader.
+    if (next >= 0x80) return true
+    if (op === PREFIX.ATOMIC ? next !== ATOMIC_FENCE && next <= 0x4e : next === MEMORY_INIT || next === MEMORY_COPY || next === MEMORY_FILL) return true
+  }
+  return false
+}
+
 function joined (parts: ReadonlyArray<Uint8Array | readonly number[]>): Uint8Array {
   const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0))
   let at = 0
@@ -240,9 +256,15 @@ function rewrite (bytes: Uint8Array): Uint8Array {
   const numbers = new Map<string, number>()
   const bodies: Uint8Array[] = []
   for (let index = 0; index < count; index++) {
+    const sizeAt = reader.at
     const size = reader.unsigned()
     const start = reader.at
     const end = start + size
+    if (!mayReach(bytes, start, end)) {
+      reader.at = end
+      bodies.push(bytes.subarray(sizeAt, end))
+      continue
+    }
     const body = new Reader(bytes, start, end)
     const locals = body.unsigned()
     for (let local = 0; local < locals; local++) { body.unsigned(); blockType(body) }
@@ -264,7 +286,7 @@ function rewrite (bytes: Uint8Array): Uint8Array {
     }
     reader.at = end
     if (parts.length === 0) {
-      bodies.push(joined([leb(size), bytes.subarray(start, end)]))
+      bodies.push(bytes.subarray(sizeAt, end))
       continue
     }
     const changed = joined([...parts, bytes.subarray(copied, end)])

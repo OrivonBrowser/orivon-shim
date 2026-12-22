@@ -4,6 +4,7 @@
 // and is answered where clocks are read: guest/local/clocks.ts.)
 
 import { E } from '../errno.js'
+import { pathText } from '../programs/arguments.js'
 import type { Call, CallFamily } from '../types.js'
 
 /** The bits of `stream_security`: unencrypted, any, classic and double encryption. */
@@ -26,8 +27,8 @@ const unsupported = (valid: boolean): number => valid ? E.NOTSUP : E.INVAL
 
 export const systemCalls: CallFamily = {
   port_bridge: (call, network: number, networkLength: number, token: number, tokenLength: number, security: number) => {
-    call.memory.string(network, networkLength)
-    call.memory.string(token, tokenLength)
+    pathText(call.memory, network, networkLength)
+    pathText(call.memory, token, tokenLength)
     return unsupported(SECURITY.has(security))
   },
   port_unbridge: () => E.NOTSUP,

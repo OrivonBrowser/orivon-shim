@@ -56,6 +56,12 @@ export interface OpenFile extends Waitable {
   read (call: Call, max: number): Promise<Uint8Array>
   /** How many bytes were taken. */
   write (call: Call, data: Uint8Array): Promise<number>
+  /** A write that reads the program's memory a piece at a time, so that the kernel never holds all of a long one. */
+  writeFrom? (call: Call, length: number, slice: (from: number, to: number) => Uint8Array): Promise<number>
+  /** What the kernel says itself on the file, for whoever reads it: it needs no thread to wait for it. */
+  post? (data: Uint8Array): Promise<void>
+  /** Hands over what was posted and not yet sent, without waiting: the family is over. */
+  flush? (): void
   stat (call: Call): Promise<Filestat>
   release (): void | Promise<void>
 }
@@ -92,6 +98,7 @@ export interface DescriptorTable {
   move (from: number, to: number): Promise<void>
   /** The table of a child: the same open files, each with one more descriptor. */
   copy (): DescriptorTable
+  /** Closes every descriptor for good: what is added afterwards is released and fails with `Gone`. */
   closeAll (): Promise<void>
   closeForExec (): Promise<void>
   entries (): Iterable<readonly [number, Descriptor]>
@@ -135,7 +142,7 @@ export interface Process extends Waitable {
   joining?: number
   /** Set when it has ended; it stays in the parent's `children` until the parent collects it. */
   status: ExitStatus | undefined
-  /** Runs when the process ends or is replaced, before its files are closed: a lane's own state goes here. */
+  /** Runs when the process ends or is replaced, before its files are closed: state a part of the kernel keeps for the process goes here. */
   readonly cleanups: Set<() => void>
 }
 
@@ -155,6 +162,8 @@ export interface Thread extends Waitable {
   ended: boolean
   /** Set while a child that has no thread of its own runs on this one (vfork): the calls it makes are that child's. */
   borrowed?: Process | undefined
+  /** It waits in a call or on a futex, so it takes a signal at once; a thread that computes takes one at its next call. */
+  readonly waiting: boolean
   /** Ends the call the thread waits in, if it waits in one, with INTR; true when there was one. */
   interrupt (): boolean
 }
@@ -173,6 +182,11 @@ export interface Call {
   readonly kernel: Kernel
   readonly process: Process
   readonly thread: Thread
+  /**
+   * The descriptors of the program that made the call, as its memory is: a call still under way when the process execs
+   * or ends finds them closed, and adds nothing to the program that came after.
+   */
+  readonly fds: DescriptorTable
   /** The program's memory. Never hold a view of it across an await: another thread may grow it. */
   readonly memory: GuestMemory
   /**

@@ -2,7 +2,7 @@
 // bytes are rewritten: the memory becomes the import `env.memory`, shared, of the size it asked for. A memory import
 // takes no index from functions, tables or globals, so the code stays as it is, and the memory keeps its export.
 
-import { type Limits, MalformedModule, Reader } from '../../module-info.js'
+import { type Limits, MalformedModule, MOST_ITEMS, Reader } from '../../module-info.js'
 
 const SECTION = { CUSTOM: 0, TYPE: 1, IMPORT: 2, MEMORY: 5 } as const
 const MEMORY_KIND = 2
@@ -24,6 +24,7 @@ function sections (bytes: Uint8Array): Section[] {
   const found: Section[] = []
   const file = new Reader(bytes, HEADER_BYTES, bytes.length)
   while (file.at < file.end) {
+    if (found.length >= MOST_ITEMS) throw new MalformedModule('the module has more sections than an engine takes')
     const start = file.at
     const id = file.byte()
     const size = file.unsigned()
@@ -85,6 +86,7 @@ function readImports (bytes: Uint8Array, found: Section | undefined): Imports {
   if (found === undefined) return { entries, memories, changed }
   const reader = new Reader(bytes, found.body, found.end)
   const count = reader.unsigned()
+  if (count > MOST_ITEMS) throw new MalformedModule('the module has more imports than an engine takes')
   for (let index = 0; index < count; index++) {
     const start = reader.at
     reader.name()

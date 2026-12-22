@@ -3,16 +3,21 @@
 // the same places. One thread at a time adds to the record, and waits until every thread that runs has caught up.
 
 import { dirname } from 'path/posix'
-import { Flag } from '../../channel.js'
+import { PathError } from '../../../wasi/fds.js'
+import { DATA_BYTES, Flag } from '../../channel.js'
 import { RTLD_NOLOAD, type LinkEntry, type LoadPlan, type Placed } from '../../guest/dynamic/log.js'
 import { E, fail } from '../errno.js'
-import { Gone } from '../call.js'
+import { Gone, live } from '../call.js'
+import { LIMITS } from '../limits.js'
 import { NEVER, type Call, type CallFamily, type Process, type Program, type Thread } from '../types.js'
 import { LibraryFailure, plan, type Found, type Known } from './libraries-search.js'
+import { pathText, text } from '../programs/arguments.js'
 
 /** A wait for other threads looks again this often: a thread that parks on a futex tells nobody. */
 const LOOK_MS = 2
-const DATA = 1 << 16
+const DATA = DATA_BYTES
+/** What a library's place adds to its entry in the record. */
+const PLACE_BYTES = 80
 const MOST_VALUES = 1000
 const MOST_CLOSURES = 1 << 16
 const encoder = new TextEncoder()
@@ -80,7 +85,8 @@ async function record (call: Call, state: State, entry: LinkEntry): Promise<void
 
 /** Answers with bytes, which only the thread's channel can carry. */
 function answer (call: Call, data: Uint8Array, errno = E.SUCCESS): typeof NEVER {
-  if (!call.thread.ended) call.thread.channel.answer(errno, data.length > DATA ? data.subarray(0, DATA) : data)
+  // A failure's words may be cut; what the guest parses is refused before it is this long (`fits`).
+  if (!call.thread.ended) call.thread.channel.answer(errno, errno !== E.SUCCESS && data.length > DATA ? data.subarray(0, DATA) : data)
   return NEVER
 }
 
@@ -88,6 +94,11 @@ const json = (value: unknown): Uint8Array => encoder.encode(JSON.stringify(value
 
 function planned (root: number, found: readonly Found[]): LoadPlan {
   return { root, libraries: found.map(({ handle, program }) => ({ handle, path: program.path })) }
+}
+
+/** Whether the plan, and the record it becomes, fit in one answer: a cut one is not read by the guest. */
+function fits (plan: LoadPlan): boolean {
+  return json(plan).length + plan.libraries.length * PLACE_BYTES <= DATA
 }
 
 /** The handles of a plan that was not committed are given up, so that the next attempt reads the files again. */
@@ -111,12 +122,14 @@ async function needed (call: Call): Promise<typeof NEVER> {
   const { program } = call.process
   const dynamic = program.info.dynamic as NonNullable<Program['info']['dynamic']>
   const found: Found[] = []
-  const request = { cwd: call.process.cwd, libraryPath: libraryPathOf(call.process.env), runtimePath: dynamic.runtimePath, origin: dirname(program.path) }
+  const request = { cwd: call.process.cwd, libraryPath: libraryPathOf(call.process.env), runtimePath: dynamic.runtimePath, origin: dirname(program.path), call }
   try {
     for (const name of dynamic.needed) await plan(call.kernel, name, request, state.known, found)
+    if (!fits(planned(0, found))) throw new LibraryFailure('too many libraries for one program')
   } catch (error) {
     if (!(error instanceof LibraryFailure)) throw error
     await complain(call, `error: Linker error: ${error.message}\n`)
+    live(call)
     call.kernel.endProcess(call.process, { code: 1 })
     return NEVER
   }
@@ -125,14 +138,14 @@ async function needed (call: Call): Promise<typeof NEVER> {
 }
 
 function libraryPathOf (env: readonly string[]): string[] {
-  return env.find((line) => line.startsWith('LD_LIBRARY_PATH='))?.slice('LD_LIBRARY_PATH='.length).split(':') ?? []
+  return env.find((line) => line.startsWith('LD_LIBRARY_PATH='))?.slice('LD_LIBRARY_PATH='.length).split(':', LIMITS.searchFolders) ?? []
 }
 
 async function complain (call: Call, message: string): Promise<void> {
-  const file = call.process.fds.get(2)?.file
-  const text = encoder.encode(message)
-  if (file !== undefined) await file.write(call, text).catch(() => {})
-  else await Promise.resolve(call.kernel.options.errors(text)).catch(() => {})
+  const file = call.fds.get(2)?.file
+  const bytes = encoder.encode(message)
+  if (file !== undefined) await file.write(call, bytes).catch(() => {})
+  else await Promise.resolve(call.kernel.options.errors(bytes)).catch(() => {})
 }
 
 export const librariesCalls: CallFamily = {
@@ -157,13 +170,21 @@ export const librariesCalls: CallFamily = {
   $dl_needed: needed,
   $dl_open: async (call, pathPtr: number, pathLength: number, libraryPathPtr: number, libraryPathLength: number, flags: number): Promise<number | typeof NEVER> => {
     const state = stateOf(call.process)
-    const name = call.memory.string(pathPtr, pathLength)
-    const libraryPath = libraryPathLength === 0 ? libraryPathOf(call.process.env) : call.memory.string(libraryPathPtr, libraryPathLength).split(':')
+    let name: string
+    let libraryPath: string[]
+    try {
+      name = pathText(call.memory, pathPtr, pathLength)
+      libraryPath = libraryPathLength === 0 ? libraryPathOf(call.process.env) : text(call.memory, libraryPathPtr, libraryPathLength).split(':', LIMITS.searchFolders)
+    } catch (error) {
+      if (!(error instanceof PathError)) throw error
+      return answer(call, encoder.encode('failed to load module: a name or a library path is too long'), error.errno)
+    }
     const found: Found[] = []
     let root: number
     try {
       // A library opened while the program runs brings no runtime path of the program's: the reference gives none.
-      root = await plan(call.kernel, name, { cwd: call.process.cwd, libraryPath, runtimePath: [], origin: '/' }, state.known, found)
+      root = await plan(call.kernel, name, { cwd: call.process.cwd, libraryPath, runtimePath: [], origin: '/', call }, state.known, found)
+      if (!fits(planned(root, found))) throw new LibraryFailure(`too many libraries for one call at ${name}`)
     } catch (error) {
       if (!(error instanceof LibraryFailure)) throw error
       return answer(call, encoder.encode(`failed to load module: ${error.message}`), E.NOEXEC)
@@ -200,6 +221,8 @@ export const librariesCalls: CallFamily = {
     return E.SUCCESS
   },
   $dl_symbol: async (call, handle: number, namePtr: number, nameLength: number) => {
+    // A name longer than one answer carries could not be sent to the other threads.
+    if (nameLength >>> 0 > DATA / 4) throw fail(E.NAMETOOLONG)
     await record(call, stateOf(call.process), { op: 'symbol', handle: handle >>> 0, name: call.memory.string(namePtr, nameLength) })
     return E.SUCCESS
   },
@@ -241,7 +264,8 @@ export const librariesCalls: CallFamily = {
     return E.SUCCESS
   },
   $dl_fail: async (call, ptr: number, length: number, code: number): Promise<number | typeof NEVER> => {
-    await complain(call, decoder.decode(call.memory.bytes(ptr, length).slice()))
+    await complain(call, decoder.decode(call.memory.bytes(ptr, Math.min(length >>> 0, DATA)).slice()))
+    live(call)
     call.kernel.endProcess(call.process, { code })
     return NEVER
   }

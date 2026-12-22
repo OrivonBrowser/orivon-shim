@@ -6,6 +6,7 @@
 // go to the folder, and closing the file puts the folder back, so no new file is ever given the number.
 
 import type { Descriptor, DescriptorTable, OpenFile, Preopen } from './types.js'
+import { Gone } from './call.js'
 import { E, fail } from './errno.js'
 import { LIMITS } from './limits.js'
 
@@ -23,7 +24,15 @@ function drop (file: OpenFile): void | Promise<void> {
   return file.release()
 }
 
+/** Gives back a file that got no descriptor, unless another descriptor holds it (`/dev/stdin` and its kind). */
+function discard (file: OpenFile): void {
+  if (counts.has(file)) return
+  const released = file.release()
+  if (released !== undefined) released.catch((error) => { console.error('orivon WASIX host: a file was not released', error) })
+}
+
 export class Descriptors implements DescriptorTable {
+  #closed = false
   readonly #entries = new Map<number, Descriptor>()
   readonly #preopens = new Map<number, Preopen>()
 
@@ -44,7 +53,10 @@ export class Descriptors implements DescriptorTable {
   add (file: OpenFile, options: { readonly closeOnExec?: boolean, readonly minimum?: number, readonly preopenName?: string } = {}): number {
     let fd = Math.max(0, options.minimum ?? 0)
     while (this.#entries.has(fd)) fd++
-    if (fd >= LIMITS.descriptors) throw fail(E.MFILE)
+    if (this.#closed || fd >= LIMITS.descriptors) {
+      discard(file)
+      throw this.#closed ? new Gone() : fail(E.MFILE)
+    }
     if (options.preopenName !== undefined) {
       retain(file)
       this.#preopens.set(fd, { name: options.preopenName, file })
@@ -55,6 +67,10 @@ export class Descriptors implements DescriptorTable {
 
   async set (fd: number, file: OpenFile, options: { readonly closeOnExec?: boolean } = {}): Promise<void> {
     if (fd < 0 || fd >= LIMITS.descriptors) throw fail(E.BADF)
+    if (this.#closed) {
+      discard(file)
+      throw new Gone()
+    }
     const old = this.#entries.get(fd)
     this.#put(fd, file, options.closeOnExec ?? false)
     if (old !== undefined) await drop(old.file)
@@ -105,6 +121,7 @@ export class Descriptors implements DescriptorTable {
   }
 
   async closeAll (): Promise<void> {
+    this.#closed = true
     // Forgotten first, so that closing does not put a folder back.
     const folders = [...this.#preopens.values()]
     this.#preopens.clear()

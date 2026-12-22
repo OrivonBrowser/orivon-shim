@@ -17,7 +17,7 @@ function importing (namespace: string): Uint8Array<ArrayBuffer> {
 
 const kindOf = (namespace: string): string | undefined => {
   const bytes = importing(namespace)
-  return threadedProgram('https://app.test/p.wasm', new WebAssembly.Module(bytes), bytes)?.kind
+  return threadedProgram('https://app.test/p.wasm', bytes)?.kind
 }
 
 it('runs a program that imports the WASIX calls or wasi_unstable on the kernel, though it shares no memory', () => {

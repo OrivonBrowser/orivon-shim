@@ -11,6 +11,7 @@ const FUNCREF = 0x70
 export const Op = {
   UNREACHABLE: 0x00, IF: 0x04, ELSE: 0x05, END: 0x0b, RETURN: 0x0f, CALL: 0x10, CALL_INDIRECT: 0x11,
   LOCAL_GET: 0x20, LOCAL_SET: 0x21, LOCAL_TEE: 0x22, GLOBAL_GET: 0x23, GLOBAL_SET: 0x24, TABLE_GET: 0x25,
+  REF_IS_NULL: 0xd1,
   I32_CONST: 0x41, I32_EQ: 0x46, I32_ADD: 0x6a, I32_SUB: 0x6b,
   /** The empty block type. */
   VOID: 0x40,

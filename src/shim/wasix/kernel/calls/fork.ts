@@ -5,23 +5,25 @@
 import { Errno } from '../../../wasi/errno.js'
 import { PathError } from '../../../wasi/fds.js'
 import type { Entry } from '../../messages.js'
+import { E } from '../errno.js'
 import { NEVER, type Call, type CallFamily, type ExitStatus, type Process, type Program } from '../types.js'
 
 const PAGE = 65_536
-const NOMEM = 48
 
 /** A new shared memory with the pages of `memory` and the limit the program imports it with. */
 function copyMemory (call: Call, program: Program, memory: WebAssembly.Memory): WebAssembly.Memory {
   const imported = program.info.imports.find((entry) => entry.kind === 'memory')
   const maximum = imported?.kind === 'memory' ? imported.limits.maximum : undefined
-  const pages = memory.buffer.byteLength / PAGE
+  // Read once: another thread may grow the memory meanwhile, and a second read is longer than the copy.
+  const from = memory.buffer
+  const pages = from.byteLength / PAGE
   let copy: WebAssembly.Memory
   try {
     copy = new call.kernel.options.wasm.Memory({ initial: pages, maximum: maximum ?? pages, shared: true })
   } catch {
-    throw new PathError(NOMEM)
+    throw new PathError(E.NOMEM)
   }
-  copyWritten(memory.buffer, copy.buffer)
+  copyWritten(from, copy.buffer)
   return copy
 }
 
@@ -47,13 +49,13 @@ function copyWritten (from: ArrayBufferLike, to: ArrayBufferLike): void {
 function childEntry (entry: Entry, saved: Uint8Array): Entry {
   let started = entry
   while (started.kind === 'rewind') started = started.entry
-  return { kind: 'rewind', entry: started, stack: { memory: undefined, frames: saved, globals: {} }, value: Errno.SUCCESS }
+  return { kind: 'rewind', entry: started, stack: { frames: saved }, value: Errno.SUCCESS }
 }
 
 /** A child with copies of the descriptors, folder, environment and ignored signals of the process that makes it. */
 function startChild (call: Call, start: { memory: WebAssembly.Memory, entry?: Entry, threadless?: boolean }): Process {
   const { process, kernel } = call
-  const fds = process.fds.copy()
+  const fds = call.fds.copy()
   try {
     return kernel.startProcess({
       program: process.program,

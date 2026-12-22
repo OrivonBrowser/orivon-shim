@@ -3,6 +3,8 @@
 // socket calls going to the page's orivon and its stdio to the page's
 // ChildProcess streams.
 
+import type { OrivonFs } from '../../contracts/capability-api.js'
+import { useLinkFs } from '../fs/link-store.js'
 import { createWasiHost, type WasiFs } from '../wasi/host.js'
 import { runCommand, suspendingImports } from '../wasi/instantiate.js'
 import type { StdinSource } from '../wasi/stdio.js'
@@ -63,6 +65,8 @@ export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: 
     await acked
   }
   const orivon = createOrivonClient(start.orivon)
+  // A Worker of a spawn has no `orivon` of its own for the site's links to be read through.
+  useLinkFs(orivon.fs as OrivonFs)
   const io = { stdin, stdout: sink('stdout'), stderr: sink('stderr') }
   let run: () => Promise<number>
   try {
@@ -101,7 +105,9 @@ async function prepareProgram (start: SpawnStart, program: Extract<SpawnProgram,
 }
 
 async function prepareComponent (start: SpawnStart, program: Extract<SpawnProgram, { kind: 'component' }>, orivon: Record<string, unknown>, io: ChildIo, wasm: typeof WebAssembly, loadComponent: LoadComponent): Promise<() => Promise<number>> {
+  let drain: (() => Promise<void>) | undefined
   const imports = componentImports({
+    onDrain: (run) => { drain = run },
     fs: orivon.fs as WasiFs,
     net: orivon.net as SocketNet,
     preopens: start.preopens,
@@ -117,7 +123,15 @@ async function prepareComponent (start: SpawnStart, program: Extract<SpawnProgra
     return await wasm.compile(await response.arrayBuffer())
   }
   try {
-    return await instantiateComponent(await loadComponent(program.glue), getCoreModule, imports)
+    const run = await instantiateComponent(await loadComponent(program.glue), getCoreModule, imports)
+    // The page closes the program's sockets when it hears of the exit, so what they still hold goes first.
+    return async () => {
+      try {
+        return await run()
+      } finally {
+        await drain?.()
+      }
+    }
   } catch (error) {
     throw new Error(`the component cannot be instantiated as a WASI 0.2 command: ${String((error as Error)?.message ?? error)}`)
   }

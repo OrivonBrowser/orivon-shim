@@ -1,7 +1,8 @@
 // The calls on an open file that have a position, a size, times or names to list. Reading and writing at the position,
 // and the descriptors themselves, are io.ts.
 
-import { encodeDirent, unsigned } from '../../../wasi/memory.js'
+import { inodeFor } from '../../../wasi/fds.js'
+import { Filetype, encodeDirent, unsigned } from '../../../wasi/memory.js'
 import type { Call, CallFamily } from '../types.js'
 import { DirectoryFile, type ListingEntry } from '../vfs/directory.js'
 import { fail, isErrno } from '../vfs/errno.js'
@@ -50,7 +51,9 @@ async function describe (vfs: Vfs, call: Call, entry: ListingEntry): Promise<{ i
     return { ino, filetype: entry.filetype ?? filetype }
   } catch (error) {
     if (isErrno(error, 'ENOENT')) return undefined
-    throw error
+    // What the broker will not describe (a link of the host system that leads out) is listed without its kind.
+    if (!isErrno(error, 'EACCES') && !isErrno(error, 'EPERM') && !isErrno(error, 'ELOOP')) throw error
+    return { ino: inodeFor(entry.path), filetype: entry.filetype ?? Filetype.UNKNOWN }
   }
 }
 
@@ -91,7 +94,7 @@ async function readDirectory (call: Call, fd: number, bufPtr: number, bufLen: nu
 
 /** What `fd_fdstat_set_rights` took from this descriptor is refused, as Wasmer refuses it. */
 function refuseDropped (call: Call, fd: number, right: bigint): void {
-  const { rights } = call.process.fds.need(fd)
+  const { rights } = call.fds.need(fd)
   if (rights !== undefined && (rights.base & right) === 0n) fail('EACCES')
 }
 

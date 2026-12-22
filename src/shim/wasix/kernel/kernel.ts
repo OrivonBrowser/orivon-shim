@@ -10,12 +10,14 @@ import { Gone, waitFor } from './call.js'
 import { callTable } from './calls/index.js'
 import { Descriptors } from './descriptors.js'
 import { E, fail } from './errno.js'
-import { fallbackCalls } from './fallbacks.js'
 import { LEAVE_MS, LIMITS, REWAKE_MS } from './limits.js'
 import { createMemory, KernelProcess, KernelThread } from './process.js'
 import { findProgram } from './programs/index.js'
+import { familyNet } from './sockets/family.js'
 import { providers } from './providers.js'
-import { answered, freshnessOf } from './vfs/fresh.js'
+import { Reclaimer } from './reclaim.js'
+import { answered } from './vfs/fresh.js'
+import { vfsFor } from './vfs/index.js'
 import { deliver, SIGABRT, SIGCHLD, SIGKILL } from './signals.js'
 import { InputStream, OutputStream } from './stream.js'
 import { WorkerPool } from './workers.js'
@@ -23,7 +25,7 @@ import { NEVER, type Call, type CallFunction, type ExitStatus, type Kernel, type
 
 /** A kernel as whoever started it holds it. */
 export interface RunningKernel extends Kernel {
-  /** Resolves once the first program has ended and what every program wrote has been taken. */
+  /** Resolves once the first program has ended: what it wrote is with the site by then, taken or not. */
   readonly ended: Promise<ExitStatus>
   /** Starts the first program, with the site's input and output as its descriptors 0 to 2 and the folders after them. */
   run (program: Program, args: readonly string[], env: readonly string[], cwd: string): Process
@@ -46,9 +48,13 @@ class FamilyKernel implements RunningKernel {
   readonly ended: Promise<ExitStatus>
   readonly #calls: ReadonlyMap<string, CallFunction> = callTable()
   readonly #pool: WorkerPool
+  readonly #reclaimer = new Reclaimer()
+  /** Stands for the memory of an ended process that still has to be waited for. */
+  #empty: WebAssembly.Memory | undefined
   readonly #warnOnce = createWarnOnce('orivon WASIX host')
   readonly #leaving = new Map<KernelThread, Leaving>()
-  readonly #closing: Array<Promise<void>> = []
+  /** The files of ended processes, still being closed. */
+  readonly #closing = new Set<Promise<void>>()
   readonly #outputs: OpenFile[] = []
   #settle: (status: ExitStatus) => void = () => {}
   /** True where each thread's bell is waited on; a message is what rings elsewhere. */
@@ -81,7 +87,7 @@ class FamilyKernel implements RunningKernel {
   }
 
   startProcess (start: NewProcess): Process {
-    if (this.#over) throw new Gone()
+    if (this.#over || start.parent?.status !== undefined) throw new Gone()
     let memory: WebAssembly.Memory
     try {
       if (this.processes.size >= LIMITS.processes || this.#threadCount >= LIMITS.threads) throw fail(E.AGAIN)
@@ -129,6 +135,7 @@ class FamilyKernel implements RunningKernel {
     thread = new KernelThread(tid, process, new KernelChannel(buffer), worker, entry)
     process.threads.set(tid, thread)
     this.#threadCount++
+    this.#reclaimer.ran(thread.raw, worker)
     worker.postMessage({
       type: 'run',
       module: process.program.module,
@@ -196,7 +203,9 @@ class FamilyKernel implements RunningKernel {
     if (process.status !== undefined) return
     const error = process.fds.get(2)?.file
     const text = new TextEncoder().encode(`${stack === '' ? message : stack}\n`)
-    if (error !== undefined) error.write(this.#callOf(thread), text).catch(() => {})
+    // The program ends here, so no thread of it waits for the site to take this.
+    if (error?.post !== undefined) void error.post(text)
+    else if (error !== undefined) error.write(this.#callOf(thread), text).catch(() => {})
     else void Promise.resolve(this.options.errors(text)).catch(() => {})
     this.endProcess(process, { signal: SIGABRT })
   }
@@ -206,6 +215,7 @@ class FamilyKernel implements RunningKernel {
       kernel: this,
       // A thread borrowed by a child that has not yet left it (vfork) answers as that child, in the memory they share.
       process: thread.borrowed ?? thread.process,
+      fds: (thread.borrowed ?? thread.process).fds,
       thread,
       memory: thread.process.memory,
       wait: async (sources, check, options) => await waitFor(thread, sources, check, options)
@@ -216,12 +226,12 @@ class FamilyKernel implements RunningKernel {
     const pending = thread.channel.read()
     if (pending === undefined) return
     if (thread.ended) { thread.channel.answer(E.INTR); return }
-    const answerer = this.#calls.get(pending.name) ?? fallbackCalls[pending.name]
+    const answerer = this.#calls.get(pending.name)
     const settle = (result: number | typeof NEVER): void => {
       this.options.trace?.(describe(thread, pending, result))
       // A thread that ended meanwhile has been answered by its end.
       if (result !== NEVER && !thread.ended) {
-        answered(this.#callOf(thread), pending.name, pending.args, result)
+        answered(vfsFor(this).fresh, this.#callOf(thread), pending.name, pending.args, result)
         thread.channel.answer(result)
       }
     }
@@ -263,7 +273,6 @@ class FamilyKernel implements RunningKernel {
   #stop (thread: KernelThread): void {
     thread.ended = true
     thread.process.threads.delete(thread.tid)
-    this.#threadCount--
     thread.channel.raiseFlag(Flag.END)
     thread.channel.stopListening()
     for (const abort of [...thread.waits]) abort(new Gone())
@@ -289,6 +298,20 @@ class FamilyKernel implements RunningKernel {
     clearTimeout(leaving.timer)
     clearInterval(leaving.rewake)
     this.#leaving.delete(thread)
+    // Counted until its Worker is given back or ended, so that a program cannot pile up Workers that are still leaving.
+    this.#threadCount--
+    this.#release(thread.raw)
+  }
+
+  /** Gives a memory back once no thread is on it and no program that goes on has it. */
+  #release (memory: WebAssembly.Memory): void {
+    for (const thread of this.#leaving.keys()) if (thread.raw === memory) return
+    for (const process of this.processes.values()) if (process.status === undefined && process.rawMemory === memory) return
+    // One that has ended and not been waited for would hold it.
+    for (const process of this.processes.values()) {
+      if (process.rawMemory === memory) process.rawMemory = this.#empty ??= new this.options.wasm.Memory({ initial: 0, maximum: 0, shared: true })
+    }
+    this.#reclaimer.ended(memory)
   }
 
   endProcess (process: Process, status: ExitStatus): void {
@@ -298,7 +321,9 @@ class FamilyKernel implements RunningKernel {
     const threads = [...own.threads.values()] as KernelThread[]
     for (const thread of threads) this.#stop(thread)
     this.#runCleanups(own)
-    this.#closing.push(own.fds.closeAll())
+    const closing = own.fds.closeAll()
+    this.#closing.add(closing)
+    void closing.finally(() => { this.#closing.delete(closing) })
     for (const child of own.children) {
       child.parent = undefined
       if (child.status !== undefined) this.processes.delete(child.pid)
@@ -334,7 +359,9 @@ class FamilyKernel implements RunningKernel {
     this.#over = true
     for (const process of [...this.processes.values()]) this.endProcess(process, { signal: SIGKILL })
     await Promise.allSettled(this.#closing)
-    await Promise.allSettled(this.#outputs.map(async (file) => { await (file as Partial<{ flushed: () => Promise<void> }>).flushed?.() }))
+    // The end is told only once the sockets' bytes are out: whoever hears it closes their handles.
+    await familyNet(this).flushed()
+    for (const file of this.#outputs) file.flush?.()
     for (const [thread, leaving] of this.#leaving) this.#stopWaking(thread, leaving)
     this.#pool.close()
     this.#turn?.port1.close()
@@ -353,28 +380,41 @@ class FamilyKernel implements RunningKernel {
     const own = process as KernelProcess
     if (own.status !== undefined) throw new Gone()
     const memory = createMemory(program, this.options.wasm)
-    for (const thread of [...own.threads.values()] as KernelThread[]) this.#stop(thread)
+    // A signal stays pending across exec, and one that comes now meets the default action, which is what the new
+    // program starts with: so what no thread took is sent again to it.
+    const pending = new Set<number>()
+    for (const thread of [...own.threads.values()] as KernelThread[]) {
+      for (const signal of thread.channel.untakenSignals()) pending.add(signal)
+      this.#stop(thread)
+    }
+    own.signals.handled = false
     this.#runCleanups(own)
+    // The new program gets a table of its own: a call of the old one still under way holds the old, which closes for good.
+    const before = own.fds
+    own.fds = before.copy()
+    void before.closeAll()
     await own.fds.closeForExec()
     if (own.status !== undefined) return
+    const old = own.rawMemory
     own.program = program
     own.args = args
     own.env = env
     own.libraries = []
     own.rawMemory = memory
     own.startedAt = Date.now()
-    own.signals.handled = false
+    this.#release(old)
     try {
       this.#addThread(own, { kind: 'main' }, own.pid)
     } catch {
       // The old program is gone and the new one has no thread: the process cannot go on.
       this.endProcess(own, { signal: SIGKILL })
     }
+    for (const signal of pending) this.sendSignal(own, signal)
   }
 
   sendSignal (process: Process, signal: number, thread?: Thread): void {
     // A signal is news a program may act on without asking for anything.
-    freshnessOf(this).heard()
+    vfsFor(this).fresh.heard()
     deliver(this, process, signal, thread)
   }
 

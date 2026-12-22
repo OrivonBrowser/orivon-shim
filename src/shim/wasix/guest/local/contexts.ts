@@ -5,7 +5,8 @@
 import { direct } from '../direct.js'
 import { reentrant, stackState, unwinding } from '../reentry.js'
 import type { Guest, ImportFunction, LocalFamily } from '../types.js'
-import { guardedImport, makeTrap } from '../trampoline.js'
+import { guardedImport } from '../trampoline.js'
+import { trapValue } from '../trap.js'
 import { Errno } from './errnos.js'
 import { signaturesOf, stackPointerOf } from './functions.js'
 
@@ -75,7 +76,7 @@ class Contexts {
     target.destroyed = true
     this.all.delete(target.id)
     // A suspended call is failed with a trap, so it unwinds and its stack is freed without running code again.
-    target.wake?.fail(makeTrap(this.guest.wasm)())
+    target.wake?.fail(trapValue(this.guest.wasm))
     this.#release(target)
   }
 
@@ -117,7 +118,7 @@ class Contexts {
         const unwound = this.guest.onUnwound
         if (unwound === undefined) break
         this.guest.onUnwound = undefined
-        if (unwound() === 'left') return
+        unwound()
       }
     } catch (error) {
       failure = { error }

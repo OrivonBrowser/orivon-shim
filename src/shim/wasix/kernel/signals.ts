@@ -2,10 +2,11 @@
 // its own handlers, masks and default actions (a program that uses it has told the kernel so, with `callback_signal`), so
 // the kernel only marks the signal pending in the thread's channel, ends the call the thread waits in with INTR, and wakes
 // it from a futex again and again until it has taken it. A program that never told the kernel gets the default action here.
-// A thread that only computes hears a signal at its next call.
+// A thread that only computes hears a signal at its next call; one that makes none for a few seconds while a signal
+// whose default action ends a program waits for it is ended by that signal, so that `kill` always ends.
 
 import { Flag } from '../channel.js'
-import { REWAKE_MS } from './limits.js'
+import { REWAKE_MS, SIGNAL_GRACE_MS } from './limits.js'
 import type { Kernel, Process, Thread } from './types.js'
 
 export const SIGINT = 2
@@ -47,6 +48,26 @@ function rewake (thread: Thread): void {
   setTimeout(again, pause)
 }
 
+const overdue = new WeakMap<Thread, Map<number, () => void>>()
+
+/**
+ * Ends the program by `signal` when no thread has taken it after the grace time: a thread that only computes hears
+ * nothing, and whoever sent the signal expects the program gone.
+ */
+function endUnlessTaken (kernel: Kernel, thread: Thread, signal: number): void {
+  const { process } = thread
+  let waiting = overdue.get(thread)
+  if (waiting === undefined) overdue.set(thread, waiting = new Map())
+  waiting.get(signal)?.()
+  const cancel = (): void => { clearTimeout(timer); process.cleanups.delete(cancel) }
+  const timer = setTimeout(() => {
+    cancel()
+    if (!thread.ended && thread.channel.isPending(signal)) kernel.endProcess(process, { signal })
+  }, SIGNAL_GRACE_MS)
+  waiting.set(signal, cancel)
+  process.cleanups.add(cancel)
+}
+
 /** Puts `signal` on a thread: it takes it when its call returns, and a call that waits fails with INTR. */
 export function postSignal (thread: Thread, signal: number): void {
   if (thread.ended) return
@@ -55,11 +76,21 @@ export function postSignal (thread: Thread, signal: number): void {
   rewake(thread)
 }
 
+/** The thread that takes a signal sent to the whole process soonest. */
+function takerOf (process: Process): Thread | undefined {
+  const threads = [...process.threads.values()]
+  const first = threads[0]
+  // One inside a call takes it as the call returns; only one that computes is passed over.
+  if (first === undefined || first.waiting || first.channel.read() !== undefined) return first
+  return threads.find((thread) => thread.waiting) ?? first
+}
+
 /**
  * Sends a signal to a process, or to one thread of it. A signal to the process goes to its first thread, the one whose
- * C library registered the handlers; a thread that blocks it keeps it pending until it unblocks it.
+ * C library registered the handlers, or, while that one computes, to a thread that waits; a thread that blocks it keeps
+ * it pending until it unblocks it.
  */
-export function deliver (kernel: Kernel, process: Process, signal: number, thread?: Thread): void {
+export function deliver (kernel: Kernel, process: Process, signal: number, thread?: Thread, endsUnheard = true): void {
   if (signal <= 0 || signal > SIGNAL_MOST || process.status !== undefined) return
   if (signal === SIGKILL) { kernel.endProcess(process, { signal }); return }
   if (!process.signals.handled) {
@@ -67,8 +98,12 @@ export function deliver (kernel: Kernel, process: Process, signal: number, threa
     kernel.endProcess(process, { signal })
     return
   }
-  const target = thread ?? process.threads.values().next().value
-  if (target !== undefined) postSignal(target, signal)
+  const target = thread ?? takerOf(process)
+  if (target === undefined) return
+  // One already pending has its time running.
+  const fresh = !target.channel.isPending(signal)
+  postSignal(target, signal)
+  if (fresh && endsUnheard && !IGNORED_BY_DEFAULT.has(signal)) endUnlessTaken(kernel, target, signal)
 }
 
 /**
@@ -129,7 +164,8 @@ export function setSignalTimer (kernel: Kernel, process: Process, signal: number
         do due += interval; while (due <= performance.now())
         arm()
       }
-      deliver(kernel, process, signal)
+      // The program asked for this one itself: nobody waits for it to be gone.
+      deliver(kernel, process, signal, undefined, false)
     }, Math.min(Math.max(0, Math.ceil(left)), LONGEST_TIMER_MS)))
   }
   arm()

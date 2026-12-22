@@ -34,6 +34,8 @@ export const clocksFunctions: LocalFamily = (guest) => {
 
   return {
     clock_time_get: (id: number, _precision: bigint, resultPtr: number) => {
+      // A loop that reads the clock may make no other call: its signals and new libraries are taken here.
+      guest.attend()
       guest.memory.bytes(resultPtr, 8)
       const time = read(id)
       if (time === undefined) return E.INVAL

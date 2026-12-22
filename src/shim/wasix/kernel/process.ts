@@ -18,7 +18,8 @@ export class KernelProcess extends Changes implements Process {
   env: readonly string[]
   cwd: string
   fds: DescriptorTable
-  readonly memory = new GuestMemory()
+  /** A new one for each program the process runs: a call keeps the one it began with. */
+  memory!: GuestMemory
   #raw!: WebAssembly.Memory
   readonly threads = new Map<number, Thread>()
   libraries: PlacedLibrary[] = []
@@ -46,6 +47,7 @@ export class KernelProcess extends Changes implements Process {
   get rawMemory (): WebAssembly.Memory { return this.#raw }
   set rawMemory (memory: WebAssembly.Memory) {
     this.#raw = memory
+    this.memory = new GuestMemory()
     this.memory.bind(memory)
   }
 }
@@ -56,6 +58,8 @@ export class KernelThread extends Changes implements Thread, Waiter {
   readonly channel: KernelChannel
   readonly worker: GuestWorker
   readonly entry: Entry
+  /** The memory this thread was started over, which `exec` may since have replaced in its process. */
+  readonly raw: WebAssembly.Memory
   ended = false
   borrowed: Process | undefined = undefined
   readonly waits = new Set<(reason: Error) => void>()
@@ -67,6 +71,11 @@ export class KernelThread extends Changes implements Thread, Waiter {
     this.channel = channel
     this.worker = worker
     this.entry = entry
+    this.raw = process.rawMemory
+  }
+
+  get waiting (): boolean {
+    return this.waits.size > 0 || this.channel.futex !== undefined
   }
 
   interrupt (): boolean {

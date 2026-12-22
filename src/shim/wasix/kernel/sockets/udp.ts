@@ -21,6 +21,8 @@ const MOST_QUEUED = 1024
 const SEND_WINDOW = 16
 /** Destinations the broker refused that are remembered, so a later send says so. */
 const MOST_REFUSED = 64
+/** How long the last datagram sent is given to leave before the handle is closed (../../../wasi-p2/release.ts). */
+const FENCE_MS = 250
 
 interface Queued { readonly data: Uint8Array, readonly from: Endpoint }
 
@@ -45,6 +47,8 @@ export class UdpSocket extends Socket {
   #releaseHold: (() => void) | undefined
   #withdraw: (() => void) | undefined
   #binding: Promise<void> | undefined
+  /** The last datagram handed to orivon.net. */
+  #sending: Promise<void> | undefined
   #readShut = false
 
   constructor (net: FamilyNet, family: 4 | 6 | 'unix', options?: SocketOptions) {
@@ -64,7 +68,9 @@ export class UdpSocket extends Socket {
   }
 
   status (): number {
-    return this.released ? STATUS.CLOSED : STATUS.OPENED
+    if (this.released) return STATUS.CLOSED
+    // As Wasmer: a socket with no port yet, neither bound nor connected, is still opening.
+    return this.#local === undefined ? STATUS.OPENING : STATUS.OPENED
   }
 
   async bind (_call: Call, at: Endpoint): Promise<void> {
@@ -174,6 +180,8 @@ export class UdpSocket extends Socket {
   #arrived (data: Uint8Array, from: Endpoint): void {
     if (this.#peer !== undefined && !(sameAddress(from.address, this.#peer.address) && from.port === this.#peer.port)) return
     if (this.#queue.length >= MOST_QUEUED || this.#queuedBytes + data.length > this.options.buffer(Option.RECV_BUF_SIZE)) return
+    if (data.length > this.net.budget.room) return
+    this.net.budget.take(data.length)
     this.#queue.push({ data: data.slice(), from })
     this.#queuedBytes += data.length
     this.newInput()
@@ -187,23 +195,31 @@ export class UdpSocket extends Socket {
     // Datagrams from anyone else are no longer this socket's.
     const peer = this.#peer
     this.#queue = this.#queue.filter(({ from }) => sameAddress(from.address, peer.address) && from.port === peer.port)
-    this.#queuedBytes = this.#queue.reduce((sum, { data }) => sum + data.length, 0)
+    const kept = this.#queue.reduce((sum, { data }) => sum + data.length, 0)
+    this.net.budget.give(this.#queuedBytes - kept)
+    this.#queuedBytes = kept
     this.newRoom()
   }
 
   async recv (call: Call, max: number, flags: ReceiveFlags): Promise<Received> {
     this.errorIfReleased()
     if (this.#binding !== undefined) await this.#binding
-    await this.waitFor(call, () => this.#queue.length > 0 || this.pending !== 0 || this.#readShut ? true : undefined, { dontWait: flags.dontWait, timeoutMs: this.options.milliseconds(Option.RECV_TIMEOUT) })
+    // Taken inside the check, so that of two that wait for one datagram the second goes on waiting.
+    return await this.waitFor(call, () => this.#receive(max, flags.peek === true), { dontWait: flags.dontWait, timeoutMs: this.options.milliseconds(Option.RECV_TIMEOUT) })
+  }
+
+  #receive (max: number, peek: boolean): Received | undefined {
     const next = this.#queue[0]
-    if (next === undefined && this.#readShut) return { data: new Uint8Array(0), from: this.#peer }
-    if (next === undefined) return failWith(this.takeError())
-    if (flags.peek !== true) {
+    if (next === undefined) {
+      if (this.pending !== 0) return failWith(this.takeError())
+      return this.#readShut ? { data: new Uint8Array(0), from: this.#peer } : undefined
+    }
+    if (!peek) {
       this.#queue.shift()
       this.#queuedBytes -= next.data.length
+      this.net.budget.give(next.data.length)
     }
-    const data = next.data.subarray(0, max)
-    return { data, from: next.from, truncated: next.data.length > max, length: next.data.length }
+    return { data: next.data.subarray(0, max), from: next.from, truncated: next.data.length > max, length: next.data.length }
   }
 
   async send (call: Call, data: Uint8Array, flags: SendFlags): Promise<number> {
@@ -229,7 +245,7 @@ export class UdpSocket extends Socket {
       await this.waitFor(call, () => this.#inFlight < SEND_WINDOW ? true : undefined, { dontWait: flags.dontWait, timeoutMs: this.options.milliseconds(Option.SEND_TIMEOUT) })
     }
     this.#inFlight++
-    this.#writer.write({ data: data.slice(), address: host, port: to.port, family: to.address.tag === 'ipv4' ? 'IPv4' : 'IPv6' })
+    this.#sending = this.#writer.write({ data: data.slice(), address: host, port: to.port, family: to.address.tag === 'ipv4' ? 'IPv4' : 'IPv6' })
       .catch((error: unknown) => { this.#fault(socketErrno(error)) })
       .finally(() => {
         this.#inFlight--
@@ -258,14 +274,28 @@ export class UdpSocket extends Socket {
     }
   }
 
+  async #closeBehindSends (handle: NetUdp): Promise<void> {
+    if (this.#sending !== undefined) {
+      await this.#sending
+      await new Promise<void>((resolve) => setTimeout(resolve, FENCE_MS))
+    }
+    await handle.close().catch(() => {})
+  }
+
   release (): void {
     if (this.released) return
     this.released = true
     this.#withdraw?.()
     this.#releaseHold?.()
     this.#queue = []
+    this.net.budget.give(this.#queuedBytes)
+    this.#queuedBytes = 0
     const handle = this.#handle
-    if (handle !== undefined) releasingPort('udp', handle.localPort, handle.close().catch(() => {}))
+    if (handle !== undefined) {
+      const closed = this.#closeBehindSends(handle)
+      releasingPort('udp', handle.localPort, closed)
+      if (this.#sending !== undefined) this.net.linger(closed)
+    }
     this.notify()
   }
 

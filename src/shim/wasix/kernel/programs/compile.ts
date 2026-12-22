@@ -4,6 +4,7 @@ import { PathError } from '../../../wasi/fds.js'
 import { followMemoryGrowth } from '../../memory-bounds.js'
 import { MalformedModule, type ModuleInfo, readModuleInfo } from '../../module-info.js'
 import { E } from '../errno.js'
+import { LIMITS } from '../limits.js'
 import { Recent } from './lru.js'
 import { importOwnMemory } from './own-memory.js'
 
@@ -23,7 +24,7 @@ export function notAProgram (reason: string): PathError {
 const MOST_KEPT = 32
 
 export class Compiler {
-  readonly #kept = new Recent<Promise<Compiled>>(MOST_KEPT)
+  readonly #kept = new Recent<Promise<Compiled>>(MOST_KEPT, LIMITS.keptModuleBytes)
   /** A served program is the same bytes every time, so it is not hashed again: ten megabytes of it take milliseconds. */
   readonly #known = new WeakMap<Uint8Array, string>()
   readonly #wasm: typeof WebAssembly
@@ -43,7 +44,7 @@ export class Compiler {
     let compiled = this.#kept.get(key)
     if (compiled === undefined) {
       compiled = this.#compileNew(bytes)
-      this.#kept.set(key, compiled)
+      this.#kept.set(key, compiled, bytes.length)
       compiled.catch(() => { this.#kept.delete(key) })
     }
     return await compiled

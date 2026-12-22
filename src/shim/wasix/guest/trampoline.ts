@@ -134,16 +134,6 @@ export function instantiateClosure (link: Link, module: WebAssembly.Module, stac
   return new link.wasm.Instance(module, { env: env as unknown as WebAssembly.ModuleImports }).exports.call as Function
 }
 
-/** A WebAssembly trap as a value: throwing it into a program unwinds past its `catch_all`, which a JavaScript error would not. */
-export function makeTrap (wasm: typeof WebAssembly): () => unknown {
-  const bytes = writeModule({ types: [functionType([], [])], imports: [], body: { type: 0, locals: [], code: [Op.UNREACHABLE] }, exportName: 'trap' })
-  const trap = new wasm.Instance(new wasm.Module(bytes as unknown as ArrayBuffer)).exports.trap as () => void
-  return () => {
-    try { trap() } catch (error) { return error }
-    return new wasm.RuntimeError('unreachable')
-  }
-}
-
 
 /**
  * An import that suspends only when it must. A `Suspending` import traps whenever a JavaScript frame is on the stack, such
@@ -166,5 +156,23 @@ export function guardedImport (wasm: typeof WebAssembly, parameters: readonly Sc
     importedFunctions: 2
   })
   const env = { ask, wait } as unknown as WebAssembly.ModuleImports
+  return new wasm.Instance(new wasm.Module(bytes as unknown as ArrayBuffer), { env }).exports.call as Function
+}
+
+/**
+ * A function of `type` that calls what `cell`, a table of one, holds, and calls `late` to fill it while it is empty. Once
+ * filled, no JavaScript frame stands in the call, so what it calls may switch contexts.
+ */
+export function lateBound (wasm: typeof WebAssembly, type: Signature, cell: WebAssembly.Table, late: () => void): Function {
+  const code = [Op.I32_CONST, 0, Op.TABLE_GET, 0, Op.REF_IS_NULL, Op.IF, Op.VOID, Op.CALL, 0, Op.END,
+    ...type.parameters.flatMap((_, index) => [Op.LOCAL_GET, ...unsignedLeb(index)]), Op.I32_CONST, 0, Op.CALL_INDIRECT, 0, 0]
+  const bytes = writeModule({
+    types: [type, { parameters: [], results: [] }].map((each: Signature) => functionType(each.parameters, each.results)),
+    imports: [imports.table('env', 'cell'), imports.function('env', 'late', 1)],
+    body: { type: 0, locals: [], code },
+    exportName: 'call',
+    importedFunctions: 1
+  })
+  const env = { cell, late } as unknown as WebAssembly.ModuleImports
   return new wasm.Instance(new wasm.Module(bytes as unknown as ArrayBuffer), { env }).exports.call as Function
 }

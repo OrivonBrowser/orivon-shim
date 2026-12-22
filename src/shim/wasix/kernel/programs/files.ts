@@ -3,6 +3,8 @@
 
 import { PathError } from '../../../wasi/fds.js'
 import { E } from '../errno.js'
+import { LIMITS } from '../limits.js'
+import { isScript, isWasm } from './format.js'
 import type { Call, Kernel, OpenFile } from '../types.js'
 import { isErrno } from '../vfs/errno.js'
 import { Filetypes } from '../vfs/filestat.js'
@@ -11,8 +13,8 @@ import { openPath } from '../vfs/open.js'
 import { Right } from '../vfs/positioned.js'
 
 const APP_ROOT = '/orivon/app'
-/** A file larger than this is no program: WebAssembly engines refuse modules past 1 GiB. */
-const MAX_PROGRAM_BYTES = 1 << 30
+/** As much of a file as Linux reads to tell what runs it. */
+const HEAD_BYTES = 256
 
 export interface ProgramStat {
   readonly kind: 'file' | 'directory' | 'other'
@@ -51,6 +53,41 @@ export function programFiles (kernel: Kernel): ProgramFiles {
       throw error
     }
   }
+
+  /** The whole file, refused from its first bytes when it is neither a module nor a script. */
+  async function readNow (path: string, call: Call | undefined): Promise<Uint8Array> {
+    const file = await openPath(vfs, call, { base: '/', path, follow: true, oflags: 0, rights: Right.FD_READ, fdflags: 0 })
+    // `/dev/fd/N` is the descriptor's own file, which stays open.
+    const held = call !== undefined && [...call.fds.entries()].some(([, descriptor]) => descriptor.file === file)
+    try {
+      if (file.kind !== 'file') throw new PathError(E.ACCES)
+      const readable = file as Readable
+      const size = await readable.size()
+      if (size > LIMITS.programBytes) throw new PathError(E.NOEXEC)
+      const head = await readable.readAt(0, Math.min(size, HEAD_BYTES))
+      if (!isWasm(head) && !isScript(head)) throw new PathError(E.NOEXEC)
+      let bytes: Uint8Array
+      try {
+        bytes = new Uint8Array(size)
+      } catch {
+        throw new PathError(E.NOMEM)
+      }
+      let filled = 0
+      while (filled < size) {
+        const part = await readable.readAt(filled, size - filled)
+        if (part.length === 0) break
+        bytes.set(part, filled)
+        filled += part.length
+      }
+      return bytes.subarray(0, filled)
+    } finally {
+      if (!held) await file.release()
+    }
+  }
+
+  /** The reads under way, so that many asking for one program hold it once. */
+  const reading = new Map<string, Promise<Uint8Array>>()
+
   return {
     async stat (path, call) {
       const found = await look(path, call)
@@ -65,26 +102,14 @@ export function programFiles (kernel: Kernel): ProgramFiles {
       return undefined
     },
     async read (path, call) {
-      const file = await openPath(vfs, call, { base: '/', path, follow: true, oflags: 0, rights: Right.FD_READ, fdflags: 0 })
-      // `/dev/fd/N` is the descriptor's own file, which stays open.
-      const held = call !== undefined && [...call.process.fds.entries()].some(([, descriptor]) => descriptor.file === file)
-      try {
-        if (file.kind !== 'file') throw new PathError(E.ACCES)
-        const readable = file as Readable
-        const size = await readable.size()
-        if (size > MAX_PROGRAM_BYTES) throw new PathError(E.NOEXEC)
-        const bytes = new Uint8Array(size)
-        let filled = 0
-        while (filled < size) {
-          const part = await readable.readAt(filled, size - filled)
-          if (part.length === 0) break
-          bytes.set(part, filled)
-          filled += part.length
-        }
-        return bytes.subarray(0, filled)
-      } finally {
-        if (!held) await file.release()
+      // Under /dev and /proc a path names what the asker holds, so only the asker reads it.
+      if (path.startsWith('/dev/') || path.startsWith('/proc/')) return await readNow(path, call)
+      let found = reading.get(path)
+      if (found === undefined) {
+        found = readNow(path, call).finally(() => { reading.delete(path) })
+        reading.set(path, found)
       }
+      return await found
     }
   }
 }

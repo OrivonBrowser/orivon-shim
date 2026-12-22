@@ -401,8 +401,8 @@
         {
           "level": "different",
           "members": ["open"],
-          "note": "The `FileHandle` has every member Node's has. `read`, `write`, `writeFile`, `appendFile` and `readFile` take the forms, options and checks Node's take, `writeFile` writing an iterable too, and only the size of the pieces between two looks at a `signal` differs, so an abort lands at another byte. Its `writev` joins the buffers into one write. `readLines` gives the lines of the handle's stream to `on('line')`, `on('close')`, `close()` and `for await` as a `readline.Interface` does, but is not one: no prompt, history or `question`. `chmod` and `chown` check their arguments and set nothing, `utimes` keeps the times in the shim and not in the file, `datasync` is `sync`, and `getAsyncId` counts handles, with no async hooks behind it. `createReadStream` and `createWriteStream` ignore an `fs` option, which Node refuses with `ERR_METHOD_NOT_IMPLEMENTED`. The descriptor leaves the table when `close()` is called, so `fs.fstat(fh.fd)` made while a call is still running is `EBADF`, where Node answers.",
-          "report": "writev joins the buffers; readLines is not an Interface",
+          "note": "The `FileHandle` has every member Node's has. `read`, `write`, `writeFile`, `appendFile` and `readFile` take the forms, options and checks Node's take, `writeFile` writing an iterable too, and only the size of the pieces between two looks at a `signal` differs, so an abort lands at another byte. Its `writev` joins the buffers into one write. `chmod` and `chown` check their arguments and set nothing, `utimes` keeps the times in the shim and not in the file, `datasync` is `sync`, and `getAsyncId` counts handles, with no async hooks behind it. `createReadStream` and `createWriteStream` ignore an `fs` option, which Node refuses with `ERR_METHOD_NOT_IMPLEMENTED`. The descriptor leaves the table when `close()` is called, so `fs.fstat(fh.fd)` made while a call is still running is `EBADF`, where Node answers.",
+          "report": "writev joins the buffers",
           "absent": false
         },
         {
@@ -1379,7 +1379,7 @@
         {
           "level": "different",
           "members": ["Readable", "Writable", "Duplex", "Transform", "PassThrough"],
-          "note": "Node 18's streams from readable-stream 4, with Node 24's `Readable.from`, `fromWeb`, `toWeb`, `Symbol.asyncDispose` and 64 KiB default buffer added, and one object for every caller. A few refusals are worded as Node 18 worded them: a callback that is no function (`map('x')`) and a chunk of the wrong type. `setEncoding` and the `encoding` option decode through the shim's string_decoder, so its differences show: a byte order mark at the start of UTF-8 or UTF-16LE text is dropped, `readableEncoding` keeps `ucs2`, `utf-16le` and `binary` as given where Node says `utf16le` and `latin1`, and an odd last byte of UTF-16LE text becomes U+FFFD where Node drops it. A lone high surrogate at the end of UTF-16LE text becomes U+FFFD too, where Node keeps the surrogate, and a surrogate pair split across three chunks can arrive as one character where Node delivers its two halves as two strings. `_writev` hears `'utf8'` as the encoding of an object-mode chunk where Node's hears `undefined`.",
+          "note": "Node 18's streams from readable-stream 4, with Node 24's `Readable.from`, `fromWeb`, `toWeb`, `Symbol.asyncDispose` and 64 KiB default buffer added, and one object for every caller. A few refusals are worded as Node 18 worded them: a callback that is no function (`map('x')`). A chunk is taken and refused as Node 24 does (any view of an ArrayBuffer is written as a Buffer, and a callback of `write` or `end` is called with `null`), but the package's own errors are of its `NodeError` class, so `error.constructor.name` reads `NodeError` where Node's reads `TypeError` or `Error`, with `name`, `code` and `message` Node's. `setEncoding` and the `encoding` option decode through the shim's string_decoder, so its differences show: a byte order mark at the start of UTF-8 or UTF-16LE text is dropped, `readableEncoding` keeps `ucs2`, `utf-16le` and `binary` as given where Node says `utf16le` and `latin1`, and an odd last byte of UTF-16LE text becomes U+FFFD where Node drops it. A lone high surrogate at the end of UTF-16LE text becomes U+FFFD too, where Node keeps the surrogate, and a surrogate pair split across three chunks can arrive as one character where Node delivers its two halves as two strings. `_writev` hears `'utf8'` as the encoding of an object-mode chunk where Node's hears `undefined`.",
           "report": "refusals worded as Node 18 did; string_decoder gaps",
           "absent": false
         },
@@ -1841,7 +1841,7 @@
             "count", "countReset", "group", "groupCollapsed", "groupEnd", "time", "timeEnd", "timeLog",
             "profile", "profileEnd", "timeStamp", "context"
           ],
-          "note": "Output goes to the page's DevTools console, never a terminal. `profile`, `profileEnd` and `timeStamp` do nothing when the page's console has none, as Node's do without an inspector. `context` answers with the page console's own context object, which in Chromium has Node's 22 members in Node's order; a page console with none gets a plain object of those 22 members that call the global console.",
+          "note": "Output goes to the page's DevTools console, never a terminal. `profile`, `profileEnd` and `timeStamp` do nothing when the page's console has none, as Node's do without an inspector. `context` answers with the page console's own context object, which in Chromium has Node's 22 members in Node's order, `dirXml` among them; a page console with none gets an object of those 22 members shaped as V8's (an empty prototype of its own, methods of length 1) that call the global console.",
           "report": "",
           "absent": false
         },
@@ -2484,38 +2484,150 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["createRequire"],
-          "note": "Loads the site's own CommonJS files, Node's modules and `.node` addons, as their WebAssembly builds. A bare package name throws `MODULE_NOT_FOUND`.",
-          "report": "bare package names are not found",
+          "note": "Takes a file URL, a file URL string, an absolute path or a folder, and refuses anything else with Node's error. It also takes an `https:` or `http:` address, by its path, which is where a bundle's `import.meta.url` points and which Node refuses. The `require` it returns loads the site's own CommonJS files, Node's modules and `.node` addons as their WebAssembly builds, and finds a package by `_resolveFilename`.",
+          "report": "also takes an https: address",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["runMain"],
+          "note": "Loads the file, or `process.argv[1]`, as the main module (`require.main`, `process.mainModule`, id `.`), and a file that does not exist throws `MODULE_NOT_FOUND`. An ES module, a `.mjs` file or a `.js` file of a package whose `package.json` says `\"type\": \"module\"`, is refused by name: nothing here evaluates one.",
+          "report": "an ES module entry is refused",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["_debug"],
+          "note": "Prints nothing unless `NODE_DEBUG` names `module`, and then `MODULE <pid>: <message>`, written through `process.stderr.write` and formatted as Node formats a message, as Node does. Node's also warns DEP0077 under `--pending-deprecation`, which a page never has.",
+          "report": "never warns DEP0077",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["_preloadModules"],
+          "note": "Requires each request from the working directory as Node does, with the same `isPreloading` and dummy `internal/preload` parent, through `_load`, so it has `_load`'s differences. `inspector`, `node:test` and `node:sea` load in Node and fail here: this package does not map them, so `inspector` is `MODULE_NOT_FOUND` and the other two throw a named refusal. A `node:` name Node does not have throws a named refusal, not `ERR_UNKNOWN_BUILTIN_MODULE`. A package of `\"type\": \"module\"` throws a `SyntaxError`, where Node requires the ES module.",
+          "report": "has _load's differences: unmapped builtins, ES modules",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["_extensions"],
+          "note": "Handlers for `.js`, `.json` and `.node`, called with the module and the file's name, and a handler added for another extension is called for a file of that name. `.js` reads the file as CommonJS and refuses an `.mjs` file; it does not read a `package.json` to find an ES module or a TypeScript file. `.node` loads the addon's WebAssembly build.",
+          "report": "no ES module or TypeScript handling",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["Module"],
+          "note": "Node's class: `new Module(id, parent)`, `load`, `require`, `_compile`, `parent`, `wrap` and `wrapper`, and `require('module') === Module`. It loads the site's own files only, evaluates each as a function expression in `Module.wrapper`'s text, which needs the page's `'unsafe-eval'`, and cannot `require` an ES module. A stack frame of a loaded file has the line and column Node gives, except on the file's first line, whose columns also count the 62 characters of the wrapper's head. It names the file by its `file:` URL (a space or any character a URL escapes is written as a URL writes it) where Node names its path, and the function `eval` where Node's is `<anonymous>`.",
+          "report": "loads the site's own files, not ES modules",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["_load"],
+          "note": "Node's order: the cache, a `node:` name or a builtin, then a new `Module` that is cached and loaded, and dropped again when it throws. A function assigned over it is called by every later `require`. A builtin is one of the modules this package maps, and a `node:` name it does not map throws a named refusal, not `ERR_UNKNOWN_BUILTIN_MODULE`.",
+          "report": "loads the site's own files and mapped builtins",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["_cache"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["findPackageJSON"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["_findPath", "_initPaths", "_resolveFilename", "_resolveLookupPaths"],
+          "note": "Node 24's resolution, with its errors and `requireStack`: files, folders, `.json`, `main`, `exports`, `imports`, a package's own name, `options.paths` and a replaced `_findPath` or `_resolveLookupPaths` that every later `require` goes through. Only the app's own folder is searched: a package is found in a `node_modules` folder there once something has written it at run time, and no install prefix, home folder or `NODE_PATH` entry outside it is. A request for a `.node` file is answered as written, never looked for. The conditions are `require`, `node`, `node-addons` and `module-sync`; `--conditions` has no effect.",
+          "report": "searches only the app's own folder",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["_nodeModulePaths"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["_pathCache", "globalPaths"],
+          "note": "Node's objects: `_pathCache` is kept as Node keeps it, and `globalPaths` holds the `NODE_PATH` entries and the app's own `.node_modules` and `.node_libraries` folders, with no install prefix and no home folder.",
+          "report": "no install prefix or home folder in the paths",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["findSourceMap"],
+          "note": "Answers a `SourceMap` only for a file the shim's loader ran while source maps were on, and `undefined` for the page's own bundle and for every ES module. It takes the file's path or the `file:` URL a frame names it by, and `findOrigin(line, column)` on a frame of such a file answers the origin Node answers, except on the file's first line, where a frame's column also counts the 62 characters of the loader's wrapper head, so the origin is that many columns late.",
+          "report": "sees only files the shim's loader ran",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["constants"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getSourceMapsSupport", "setSourceMapsSupport"],
+          "note": "Keep Node's `{ enabled, nodeModules, generatedCode }` flag and check their arguments as Node does, but the flag only switches `findSourceMap` on: `error.stack` is never rewritten, and `generatedCode` has no effect.",
+          "report": "the flag does not rewrite error.stack",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["enableCompileCache", "flushCompileCache", "getCompileCacheDir"],
+          "note": "A page keeps no compile cache: `enableCompileCache()` answers `{ status: DISABLED, message }`, `getCompileCacheDir()` answers `undefined` and `flushCompileCache()` writes nothing. Arguments are checked as Node checks them.",
+          "report": "no compile cache is ever enabled",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["SourceMap"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
           "level": "unsupported",
-          "members": [
-            "Module", "runMain", "register", "registerHooks", "findPackageJSON", "findSourceMap", "SourceMap",
-            "getSourceMapsSupport", "setSourceMapsSupport", "enableCompileCache", "flushCompileCache",
-            "getCompileCacheDir", "stripTypeScriptTypes", "syncBuiltinESMExports"
-          ],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "members": ["register"],
+          "note": "Refuses by name when called: asynchronous hooks customise the engine's ES module loader, which a page cannot hook. The error names `registerHooks`.",
+          "report": "a call throws, and names registerHooks",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "_debug", "_findPath", "_initPaths", "_load", "_nodeModulePaths", "_preloadModules",
-            "_resolveFilename", "_resolveLookupPaths"
-          ],
-          "note": "Node internals: assigning over one succeeds and nothing ever calls it.",
-          "report": "a patched hook is never called",
+          "level": "different",
+          "members": ["registerHooks"],
+          "note": "Node's own chain, with its context objects, checks and error codes: hooks run last registered first, and a request keeps the chain it began with. Only a `require` that this package's loader serves meets a hook; a native `import()` and an ES module graph never do. A load hook is not called for a builtin, and a hook's own `conditions` do not change which file is found.",
+          "report": "hooks see only requires this package's loader serves",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["_cache", "_extensions", "_pathCache", "constants", "globalPaths"],
-          "note": "Objects and arrays in Node, but each reads as a function that refuses when called.",
-          "report": "reads a function, not the value",
+          "level": "different",
+          "members": ["syncBuiltinESMExports"],
+          "note": "Does nothing and returns `undefined`: the named exports of a module here are fixed bindings of its own source, so a function patched onto the default object is not what a later named import names, where Node updates it.",
+          "report": "does nothing: a named import does not follow a patch",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["stripTypeScriptTypes"],
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
@@ -2527,9 +2639,16 @@
       "rows": [
         {
           "level": "partial",
-          "members": ["DatabaseSync", "StatementSync"],
-          "note": "Open a database file only in a forked child or an isolated Worker, without WAL. `aggregate` throws.",
+          "members": ["DatabaseSync"],
+          "note": "Open a database file only in a forked child or an isolated Worker, and only one connection at a time: a second `DatabaseSync`, `ATTACH` or `VACUUM INTO` on a file this thread has open throws `database is locked`, where Node allows several, and a connection to the file in another Worker is not detected and corrupts it. `allowExtension: true` throws, since a native extension cannot be loaded into WebAssembly. The three constructors are bound functions: `String(DatabaseSync)` prints `function () { [native code] }` where Node prints `function DatabaseSync() { [native code] }`, and `instanceof` reads the `prototype` the constructor had when the module loaded, so a later assignment to `DatabaseSync.prototype` is not seen by it.",
           "report": "a file database needs a forked child or Worker",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["StatementSync"],
+          "note": "The constructor is a bound function: `String(StatementSync)` prints `function () { [native code] }` where Node prints `function StatementSync() { [native code] }`, and `instanceof` reads the `prototype` the constructor had when the module loaded, so a later assignment to `StatementSync.prototype` is not seen by it.",
+          "report": "the constructor prints without its name",
           "absent": false
         },
         {
@@ -2540,10 +2659,17 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["backup", "Session"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "level": "different",
+          "members": ["Session"],
+          "note": "The constructor is a bound function: `String(Session)` prints `function () { [native code] }` where Node prints `function Session() { [native code] }`, and `instanceof` reads the `prototype` the constructor had when the module loaded, so a later assignment to `Session.prototype` is not seen by it.",
+          "report": "the constructor prints without its name",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["backup"],
+          "note": "The copy is one compacted step of 8 KiB pages, made when the code that called `backup` has run to its end, so the pages written can be fewer than Node's and a write made while Node's copy runs is not carried into it. `progress` runs at most once, from a later task, with Node's first-step counts and only when the source has more pages than `rate`; a `rate` of 0 finishes, where Node never does. A source inside a transaction, or a destination that is a database the source or any other connection of the app has open, or the journal of one, is refused with a message that begins `cannot back up`, where Node says `not an error` (and copies over another connection's file); the `-wal` or `-shm` of an open database is `file is not a database` as Node's, even when no such file exists, where Node writes the copy there. A file destination needs a forked child or an isolated Worker.",
+          "report": "the copy is one compacted step; progress runs at most once",
           "absent": false
         }
       ]
@@ -2576,25 +2702,30 @@
         },
         {
           "level": "different",
-          "members": [
-            "AsyncLocalStorage", "executionAsyncId", "executionAsyncResource", "triggerAsyncId"
-          ],
-          "note": "The stored value is lost, silently, after an `await` or in a timer that was not bound.",
-          "report": "the stored value is lost after an await",
+          "members": ["AsyncLocalStorage"],
+          "note": "The store follows `run`, `enterWith`, a bound callback and, once a storage holds a store, the callbacks of `setTimeout`, `setInterval`, `setImmediate`, `process.nextTick` and `queueMicrotask`. It is lost, silently, after an `await` or in a `.then`, and in an event, fetch, stream or worker-message callback: the engine carries no context across them.",
+          "report": "the store is lost after an await or a promise reaction",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["executionAsyncId", "executionAsyncResource", "triggerAsyncId"],
+          "note": "Answer the running resource's ids and object inside an `AsyncResource` scope and, once a hook is enabled or a storage holds a store, inside the callback of a timer, an immediate, a tick or a microtask. Inside a promise reaction, an event or an I/O callback they answer the entry code's: 1, 0 and an empty object.",
+          "report": "ids stay the entry code's in a promise or an event",
           "absent": false
         },
         {
           "level": "different",
           "members": ["createHook"],
-          "note": "Returns a hook that never fires.",
-          "report": "the hook never fires",
+          "note": "Tells `init`, `before`, `after` and `destroy` for an `AsyncResource` and, while a hook holds a callback, for the page's timers, immediates, ticks and microtasks (their global functions are wrapped, so one an app took earlier is not seen). A native promise, an `await` and every I/O resource are never reported and `promiseResolve` never fires. `destroy` arrives from a microtask. A hook that throws is reported as an uncaught error and the operation goes on, where Node ends the process.",
+          "report": "never reports a promise or an I/O resource",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["asyncWrapProviders"],
-          "note": "Data in Node, but it reads as a function that refuses when called.",
-          "report": "reads a function, not the value",
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
@@ -2630,27 +2761,45 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["performance"],
-          "note": "The page's own `performance`: Node-only members such as `timerify`, `eventLoopUtilization` and `nodeTiming` read `undefined`.",
-          "report": "the page's own performance object",
+          "note": "The page's own `performance`, whose class carries Node's four extra members: `timerify` records into a histogram but no `PerformanceObserver` receives its entries, `eventLoopUtilization` and `nodeTiming` are estimates read off the page's timers, and `markResourceTiming` checks its cache mode, then adds no entry to the timeline and answers `undefined`, where Node answers the entry. `performance.toJSON()` and `JSON.stringify(performance)` answer Chromium's `timeOrigin`, `timing` and `navigation`, where Node answers `nodeTiming`, `timeOrigin` and `eventLoopUtilization`. `nodeTiming.idleTime` reads 0 until `eventLoopUtilization` is first called, and `nodeStart` and `v8Start` read 0.",
+          "report": "the page's performance, with estimated timings",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": [
-            "monitorEventLoopDelay", "createHistogram", "Performance", "PerformanceObserverEntryList",
-            "PerformanceResourceTiming"
-          ],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "level": "different",
+          "members": ["monitorEventLoopDelay"],
+          "note": "Records the time between ticks of a repeating timer, which the engine clamps to four milliseconds once timers nest and to a second in a hidden tab, so it measures the page's timers and not libuv's loop; one sent to a Worker arrives as a plain object without its methods, where Node's arrives as the class.",
+          "report": "measures the page's timer, not the loop",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["constants"],
-          "note": "Data in Node, but it reads as a function that refuses when called.",
-          "report": "reads a function, not the value",
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["createHistogram"],
+          "note": "Node's histogram over the same bucket arithmetic, equal to Node's on every corpus tried; one sent to a Worker or MessagePort is refused by the page's structured clone, where Node's arrives as a histogram, and a layout the arithmetic cannot hold throws a RangeError where Node ends its process.",
+          "report": "cannot be posted to a Worker",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["Performance"],
+          "note": "The page's own `Performance` class, which carries Node's four extra members: `timerify` records into a histogram but no `PerformanceObserver` receives its entries, `eventLoopUtilization` and `nodeTiming` are estimates read off the page's timers, and `markResourceTiming` checks its cache mode, then adds no entry to the timeline and answers `undefined`, where Node answers the entry. `performance.toJSON()` and `JSON.stringify(performance)` answer Chromium's `timeOrigin`, `timing` and `navigation`, where Node answers `nodeTiming`, `timeOrigin` and `eventLoopUtilization`. `nodeTiming.idleTime` reads 0 until `eventLoopUtilization` is first called, and `nodeStart` and `v8Start` read 0.",
+          "report": "the page's class, with estimated timings",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["PerformanceObserverEntryList", "PerformanceResourceTiming"],
+          "note": "The page's own classes, so Chromium's answers show through (measured in headless Chromium 151 on Linux; Electron's own Chromium was not run). Every member Node's has is present, and Chromium's resource entry has 13 more. Misuse throws a `TypeError` with no `code` and Chromium's message (\"Illegal constructor\" for `new`, \"Illegal invocation\" for a wrong `this`, \"1 argument required\" for a missing argument), where Node's carry `ERR_ILLEGAL_CONSTRUCTOR`, `ERR_INVALID_THIS` and `ERR_MISSING_ARGS`; `list.getEntriesByName(name, null)` answers no entry, where Node ignores a null type and answers the match; a resource entry's `toJSON` has Chromium's 34 keys in its order, Node's 23 and `navigationId`, `renderBlockingStatus`, `contentType`, `contentEncoding`, `workerRouterEvaluationStart`, `workerCacheLookupStart`, `workerMatchedSourceType`, `workerFinalSourceType`, `firstInterimResponseStart`, `finalResponseHeadersStart` and `serverTiming`; and neither class prints as Node's does in `util.inspect`.",
+          "report": "the page's own classes, with Chromium's errors and keys",
           "absent": false
         }
       ]
@@ -2682,20 +2831,45 @@
       "about": "Reading lines",
       "rows": [
         {
-          "level": "unsupported",
-          "members": [
-            "createInterface", "Interface", "clearLine", "clearScreenDown", "cursorTo", "moveCursor",
-            "emitKeypressEvents"
-          ],
-          "note": "The module itself loads.",
-          "report": "an app has no terminal to read lines from",
+          "level": "different",
+          "members": ["Interface", "createInterface"],
+          "note": "Ctrl+Z in a terminal interface with no `SIGTSTP` listener leaves the line, raw mode and the listeners on `process` as they are, as Node does on Windows; Node on Linux and macOS leaves raw mode and stops the process until `SIGCONT`, and a page cannot stop itself.",
+          "report": "ctrl-z with no SIGTSTP listener changes nothing",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
+          "members": ["clearLine", "clearScreenDown", "cursorTo", "moveCursor", "emitKeypressEvents"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
           "members": ["promises"],
-          "note": "Data in Node, but it reads as a function that refuses when called.",
-          "report": "reads a function, not the value",
+          "note": "",
+          "report": "",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "readline/promises",
+      "about": "Reading lines, with promises",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["Readline"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["Interface", "createInterface"],
+          "note": "Ctrl+Z in a terminal interface with no `SIGTSTP` listener leaves the line, raw mode and the listeners on `process` as they are, as Node does on Windows; Node on Linux and macOS leaves raw mode and stops the process until `SIGCONT`, and a page cannot stop itself.",
+          "report": "ctrl-z with no SIGTSTP listener changes nothing",
           "absent": false
         }
       ]
@@ -8959,11 +9133,36 @@
   ],
   "missing": {
     "node": [
-      "_http_agent", "_http_client", "_http_common", "_http_incoming", "_http_outgoing", "_http_server",
-      "_stream_duplex", "_stream_passthrough", "_stream_readable", "_stream_transform", "_stream_wrap",
-      "_stream_writable", "_tls_common", "_tls_wrap", "assert/strict", "cluster", "domain", "inspector",
-      "inspector/promises", "node:sea", "node:test", "node:test/reporters", "path/win32", "punycode",
-      "readline/promises", "repl", "stream/consumers", "stream/web", "sys", "trace_events", "v8"
+      "_http_agent",
+      "_http_client",
+      "_http_common",
+      "_http_incoming",
+      "_http_outgoing",
+      "_http_server",
+      "_stream_duplex",
+      "_stream_passthrough",
+      "_stream_readable",
+      "_stream_transform",
+      "_stream_wrap",
+      "_stream_writable",
+      "_tls_common",
+      "_tls_wrap",
+      "assert/strict",
+      "cluster",
+      "domain",
+      "inspector",
+      "inspector/promises",
+      "node:sea",
+      "node:test",
+      "node:test/reporters",
+      "path/win32",
+      "punycode",
+      "repl",
+      "stream/consumers",
+      "stream/web",
+      "sys",
+      "trace_events",
+      "v8"
     ],
     "electron": [
       "BrowserView", "ClipboardItem", "contentTracing", "ImageView", "inAppPurchase", "IpcMainServiceWorker",

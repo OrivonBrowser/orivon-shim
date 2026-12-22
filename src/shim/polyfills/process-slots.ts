@@ -1,13 +1,14 @@
-// What a module of the page tells `process`. globals.ts builds the page's `process` in a function that may import nothing, so a
-// member that needs a module (the stdio streams need `stream`, `process._rawDebug` needs `util.format`) reads a registered
-// slot on the global object, and the module fills it as it loads. A realm that never loads the module leaves the slot empty
-// and the member answers with what it has without it.
+// What a module of the page tells the globals. globals.ts builds the page's `process` and timer functions in a function that may
+// import nothing, so a member that needs a module (the stdio streams need `stream`, `process._rawDebug` needs `util.format`, the
+// timer functions' `util.promisify.custom` needs `timers/promises`) reads a registered slot on the global object, and the module
+// fills it as it loads. A realm that never loads the module leaves the slot empty and the member answers with what it has without it.
 
 const STREAM_SLOT = Symbol.for('orivon.process.stream')
 const STREAM_UPGRADE_SLOT = Symbol.for('orivon.process.stream.upgrade')
 const UTIL_SLOT = Symbol.for('orivon.process.util')
 const PARSE_ENV_SLOT = Symbol.for('orivon.process.parseEnv')
 const PARTS_SLOT = Symbol.for('orivon.process.parts')
+const TIMERS_PROMISES_SLOT = Symbol.for('orivon.timers.promises')
 
 type Slots = Record<symbol, unknown>
 
@@ -30,6 +31,14 @@ export function registerFormat (format: unknown): void {
 /** The parser of `util.parseEnv`, which `process.loadEnvFile` parses the file it has read with. */
 export function registerParseEnv (parse: unknown): void {
   ;(globalThis as unknown as Slots)[PARSE_ENV_SLOT] = parse
+}
+
+/**
+ * The `setTimeout` and `setImmediate` of `timers/promises`, which the page's `setTimeout` and `setImmediate` hand to
+ * `util.promisify` under its custom symbol, as Node's do (globals.ts reads them back from this slot).
+ */
+export function registerTimersPromises (promises: { readonly setTimeout: unknown, readonly setImmediate: unknown }): void {
+  ;(globalThis as unknown as Slots)[TIMERS_PROMISES_SLOT] = promises
 }
 
 /**

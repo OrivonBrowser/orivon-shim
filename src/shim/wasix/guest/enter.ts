@@ -41,19 +41,21 @@ async function runToEnd (guest: Guest): Promise<void> {
     const unwound = guest.onUnwound
     if (unwound === undefined) break
     guest.onUnwound = undefined
-    if (unwound() === 'left') return
+    unwound()
   }
   guest.call('$ended', 0, 0)
 }
 
 export async function runGuest (run: RunMessage, post: (message: FromGuest) => void, wasm: typeof WebAssembly): Promise<void> {
   let trap: { message: string, stack: string } | undefined
-  const guest = createGuest(run, run.ringByMessage === true ? () => { post({ type: 'call' }) } : () => {}, wasm)
+  let guest: Guest | undefined
   try {
+    // Inside: a guest that cannot be made (no memory) still has to say so, or its thread never ends.
+    guest = createGuest(run, run.ringByMessage === true ? () => { post({ type: 'call' }) } : () => {}, wasm)
     await runToEnd(guest)
   } catch (error) {
-    if (!guest.left) {
-      const failure = error as Partial<Error>
+    if (guest?.left !== true) {
+      const failure = (guest?.failure ?? error) as Partial<Error>
       trap = { message: String(failure?.message ?? error), stack: String(failure?.stack ?? '') }
     }
   }

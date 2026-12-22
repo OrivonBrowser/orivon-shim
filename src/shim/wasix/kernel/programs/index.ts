@@ -10,6 +10,8 @@ import { PathError } from '../../../wasi/fds.js'
 import type { Call, Kernel, Program } from '../types.js'
 import { Compiler } from './compile.js'
 import { E } from '../errno.js'
+import { LIMITS } from '../limits.js'
+import { live } from '../call.js'
 import { type ProgramFiles, programFiles } from './files.js'
 import { isScript, isWasm, parseShebang } from './format.js'
 import { DEFAULT_PATH, folders, type Served } from './served.js'
@@ -19,7 +21,6 @@ export { DEFAULT_PATH, searchPathOf } from './served.js'
 /** Linux runs a chain of five scripts and answers ELOOP at the sixth. */
 const MAX_SCRIPTS = 5
 const MAX_NAME = 255
-const MAX_PATH = 4096
 
 interface Finder {
   readonly files: ProgramFiles
@@ -45,7 +46,7 @@ interface Found {
 }
 
 function refuseLongNames (path: string): void {
-  if (path.length > MAX_PATH || path.split('/').some((name) => new TextEncoder().encode(name).length > MAX_NAME)) {
+  if (path.length > LIMITS.pathBytes || path.split('/').some((name) => new TextEncoder().encode(name).length > MAX_NAME)) {
     throw new PathError(E.NAMETOOLONG)
   }
 }
@@ -58,6 +59,8 @@ async function find (finder: Finder, name: string, cwd: string, searchPath: stri
   const candidates = searching ? folders(searchPath, cwd).map((folder) => resolve(folder, name)) : [resolve(cwd, name)]
   let denied = false
   for (const path of candidates) {
+    // A search for a program nobody waits for any more stops here.
+    if (call !== undefined) live(call)
     let found
     try {
       found = await finder.files.stat(path, call)

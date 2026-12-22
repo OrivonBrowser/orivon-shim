@@ -78,11 +78,11 @@ describe('orivonShimPlugin', () => {
 
   it('fails on an unmapped builtin, naming the specifier and the importer', async () => {
     const entry = join(dir, 'unmapped.js')
-    writeFileSync(entry, "import 'cluster'\nimport 'node:sea'\n")
+    writeFileSync(entry, "import 'node:no-such-builtin-a'\nimport 'node:no-such-builtin-b'\n")
     const error = await esbuild.build({ entryPoints: [entry], bundle: true, platform: 'node', write: false, logLevel: 'silent', plugins: [orivonShimPlugin()] }).then(() => undefined, (e: esbuild.BuildFailure) => e)
     const texts = error?.errors.map((e) => e.text) ?? []
-    expect(texts.some((t) => t.includes("'cluster'") && t.includes(entry))).toBe(true)
-    expect(texts.some((t) => t.includes("'node:sea'"))).toBe(true)
+    expect(texts.some((t) => t.includes("'node:no-such-builtin-a'") && t.includes(entry))).toBe(true)
+    expect(texts.some((t) => t.includes("'node:no-such-builtin-b'"))).toBe(true)
   })
 
   it('registers no onLoad for a file outside the package, so a port can add its own', async () => {
@@ -112,10 +112,10 @@ describe('orivonShimPlugin', () => {
 
   it('words an unmapped builtin exactly as a port parses it', async () => {
     const entry = join(dir, 'exact-wording.js')
-    writeFileSync(entry, "import 'cluster'\n")
+    writeFileSync(entry, "import 'node:no-such-builtin-a'\n")
     const error = await esbuild.build({ entryPoints: [entry], bundle: true, platform: 'node', write: false, logLevel: 'silent', plugins: [orivonShimPlugin()] }).then(() => undefined, (e: esbuild.BuildFailure) => e)
     // esbuild names the importer by its real path: a temp dir that is a link (macOS: /var is /private/var) is not the spelling the test wrote.
-    expect(error?.errors[0]?.text).toBe(`'cluster' is a Node builtin the Orivon shim has no module for (imported from ${realpathSync(entry)}); see src/shim/module-map.ts`)
+    expect(error?.errors[0]?.text).toBe(`'node:no-such-builtin-a' is a Node builtin the Orivon shim has no module for (imported from ${realpathSync(entry)}); see src/shim/module-map.ts`)
   })
 
   it('maps node:sqlite and never the bare npm package of that name', async () => {

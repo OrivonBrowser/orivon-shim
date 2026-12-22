@@ -54,14 +54,18 @@ export interface Guest {
   /** Puts a closure another thread prepared into this one's table. */
   onClosure?: (slot: number, closure: ClosureDescription) => void
   /** Records a closure this thread prepared, for every other thread; the types are read from the program's memory. */
-  publishClosure?: (slot: number, backing: number, environment: number, argumentsAt: number, argumentCount: number, resultsAt: number, resultCount: number) => void
+  publishClosure?: (slot: number, backing: number, environment: number, argumentsAt: number, argumentCount: number, resultsAt: number, resultCount: number) => number
   /**
    * Set by a function that unwound the program's stack (`fork`, `setjmp`, `longjmp`): what to do once the entry function has
-   * returned with its frames saved. It answers how to go on: `again` calls the entry once more to rewind, `left` ends here.
+   * returned with its frames saved. The entry is called once more after it, to rewind.
    */
-  onUnwound: (() => 'again' | 'left') | undefined
+  onUnwound: (() => void) | undefined
   /** Set by the part that unwinds stacks: puts a saved stack back before the entry of a copied program is called. */
   onRewind: ((entry: Extract<Entry, { readonly kind: 'rewind' }>) => void) | undefined
+  /** Ends the program for something the host threw, which a program's `catch_all` would otherwise take. */
+  abort (error: unknown): never
+  /** What `abort` was given. */
+  readonly failure: unknown
   /** True once `end` has been called, so what it threw is expected. */
   readonly left: boolean
 }

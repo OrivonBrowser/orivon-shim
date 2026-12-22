@@ -3,13 +3,14 @@
 // holds the deflated module in base64 and the hash of the source it was built from, so the tests need no toolchain.
 // The first line of a source says which builds it needs: `// builds: exceptions asyncify` (the default is exceptions).
 // The asyncify build is the one with `fork`; wasixcc is found on PATH, or named by WASIXCC. `dynamic` is a program that
-// loads libraries, and `shared:<name>` a library of it, compiled from the same source with -DLIB_<name>.
+// loads libraries, `shared:<name>` a library of it, compiled from the same source with -DLIB_<name>, and `needs:<name>` a
+// program linked with that library as `<name>.so`, compiled with -DNEEDS_<name> (name the library's build before it).
 //
 //   node scripts/wasix-fixtures.mjs <name> [<name>...]
 
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -32,12 +33,14 @@ try {
     const modules = {}
     for (const build of builds) {
       const library = /^shared:(\w+)$/.exec(build)?.[1]
-      if (build !== 'exceptions' && build !== 'asyncify' && build !== 'dynamic' && library === undefined) throw new Error(`${name}.c asks for the unknown build ${build}`)
+      const needed = /^needs:(\w+)$/.exec(build)?.[1]
+      if (build !== 'exceptions' && build !== 'asyncify' && build !== 'dynamic' && library === undefined && needed === undefined) throw new Error(`${name}.c asks for the unknown build ${build}`)
       const out = join(scratch, `${name}-${library ?? build}.wasm`)
-      const extra = library !== undefined ? ['-shared', `-DLIB_${library}`] : build === 'dynamic' ? ['-Wl,-pie'] : []
+      if (needed !== undefined) copyFileSync(join(scratch, `${name}-${needed}.wasm`), join(scratch, `${needed}.so`))
+      const extra = library !== undefined ? ['-shared', `-DLIB_${library}`] : build === 'dynamic' ? ['-Wl,-pie'] : needed !== undefined ? ['-Wl,-pie', `-DNEEDS_${needed}`, join(scratch, `${needed}.so`)] : []
       execFileSync(compiler, ['-Oz', '-s', ...extra, join(folder, `${name}.c`), '-o', out], {
         stdio: ['ignore', 'inherit', 'inherit'],
-        env: { ...process.env, ...(build === 'asyncify' ? { WASIXCC_WASM_EXCEPTIONS: 'no' } : {}), ...(build === 'dynamic' || library !== undefined ? { WASIXCC_PIC: '1' } : {}) }
+        env: { ...process.env, ...(build === 'asyncify' ? { WASIXCC_WASM_EXCEPTIONS: 'no' } : {}), ...(build === 'dynamic' || library !== undefined || needed !== undefined ? { WASIXCC_PIC: '1' } : {}) }
       })
       modules[build] = deflateRawSync(readFileSync(out), { level: 9 }).toString('base64')
     }

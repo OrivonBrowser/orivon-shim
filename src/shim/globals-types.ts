@@ -201,7 +201,7 @@ export interface ProcessIdentityMembers {
   readonly allowedNodeEnvironmentFlags: ReadonlySet<string>
   /** `9229`, or what an app set: validated as Node validates it, and nothing listens. */
   debugPort: number
-  /** Whether a source-map support flag was set: nothing maps a stack. The flag is the registered slot `Symbol.for('orivon.process.sourceMaps')`. */
+  /** Whether a source-map support flag was set: nothing maps a stack. The flag is the registered slot `Symbol.for('orivon.process.sourceMaps')`, the one `module.getSourceMapsSupport` answers. */
   readonly sourceMapsEnabled: boolean
   readonly setSourceMapsEnabled: (enabled: boolean) => void
   readonly finalization: ProcessFinalization

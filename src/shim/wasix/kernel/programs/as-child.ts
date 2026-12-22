@@ -35,7 +35,7 @@ export function scratch (call: Call, fds: DescriptorTable, cwd: string): Scratch
   }
   const process = Object.assign(Object.create(call.process) as Process, { fds, cwd })
   return {
-    call: { kernel: call.kernel, process, thread: call.thread, memory, wait: async (sources, check, options) => await call.wait(sources, check, options) },
+    call: { kernel: call.kernel, process, fds, thread: call.thread, memory, wait: async (sources, check, options) => await call.wait(sources, check, options) },
     text (value) {
       const bytes = encodeUtf8(value)
       const at = place(bytes.length + 1)

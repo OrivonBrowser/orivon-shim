@@ -60,7 +60,8 @@ export function bindingArguments (parameterNames: readonly (string | null)[], ar
       byName[name] = storable(named[bare])
     }
   }
-  const result = values.slice(0, anonymous).map(storable)
-  if (Object.keys(byName).length > 0) result.push(byName)
+  // `StatementSync` takes named parameters from its first argument only, the values after it.
+  const result: unknown[] = Object.keys(byName).length > 0 ? [byName] : []
+  result.push(...values.slice(0, anonymous).map(storable))
   return result
 }

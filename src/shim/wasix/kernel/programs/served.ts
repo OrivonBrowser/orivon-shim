@@ -7,6 +7,7 @@ import type { Process } from '../types.js'
 import { isNative, isScript, isWasm } from './format.js'
 import { confined } from './files.js'
 import { Recent } from './lru.js'
+import { LIMITS } from '../limits.js'
 
 const MOST_REMEMBERED = 512
 
@@ -20,7 +21,7 @@ export function searchPathOf (process: Process): string {
 
 /** The folders of a `PATH`, each absolute: an empty one is the current folder. */
 export function folders (searchPath: string, cwd: string): string[] {
-  return searchPath.split(':').map((folder) => resolve(cwd, folder))
+  return searchPath.split(':', LIMITS.searchFolders).map((folder) => resolve(cwd, folder))
 }
 
 /**

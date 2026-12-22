@@ -1,6 +1,7 @@
 // The page a utility process is forked from, for a test: the Electron runtime composed over the real parts and
 // modules, as the shared runtime script composes it, with `app` ready, which is when main may fork.
 
+import { vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import type { BootConfig } from '../../../shim-electron/boot-contract.js'
 import { REAL_FACTORIES } from '../../../shim-electron/factories.js'
@@ -9,6 +10,9 @@ import type { ProcessLike, RuntimeApi, RuntimeSeed } from '../../../shim-electro
 import { pageOrivon } from '../../../shim-electron/tests/support/real-page.js'
 import { fakePageHost } from '../../../shim-electron/tests/support/seam-fakes.js'
 import type { UtilityProcess } from '../../../shim-electron/utility-process.js'
+import { installGlobals, type GlobalsTarget } from '../../globals.js'
+import { NODE_IDENTITY } from '../../node-identity.js'
+import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../../virtual-root.js'
 
 export interface UtilityPage {
   readonly runtime: RuntimeApi
@@ -20,6 +24,17 @@ export interface UtilityPage {
   readonly main: ProcessLike
   /** What the runtime handed its error report. */
   readonly reported: unknown[]
+}
+
+/**
+ * Makes the test's global `process` the page's own: the shim's, whose `cwd` is the app's folder, which is where a fork
+ * that names no `cwd` starts (../utility.ts). The test's own `process` is the host's, and its working directory is a path
+ * of the host (`D:\a\...` on Windows), which no page has and which `createRequire` refuses as Node does.
+ */
+export function stubPageProcess (): void {
+  const target: GlobalsTarget = {}
+  installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, target)
+  vi.stubGlobal('process', target.process)
 }
 
 /** Starts the runtime of a page built with `config`, at the address `href`, over `orivon`'s files. A task is Node's `setImmediate`. */

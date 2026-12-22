@@ -5,8 +5,9 @@ import { dirname } from 'path/posix'
 import { errnoOf, errnoIn, fail, isErrno } from './errno.js'
 import { ask, statIfPresent } from './host.js'
 import type { MemoryFs } from './memory.js'
-import { createLink, linkAt, removeLinks, renameLinks, targetOf } from './links.js'
+import { createLink, linkAt, removeLinks, renameLinks } from './links.js'
 import { expectedFolderAbove } from './places.js'
+import { MAX_PATH } from './walk.js'
 import type { Found, Vfs } from './vfs.js'
 
 /** A file made inside an expected folder the site does not have yet makes that folder first. */
@@ -37,8 +38,17 @@ function inMemory (vfs: Vfs, source: Found, target: Found): { memory: MemoryFs, 
   return { memory: vfs.memory(source.place), from: source.place.key, to: target.place.key }
 }
 
+const dotted = (found: Found): boolean => found.lastPart === '.' || found.lastPart === '..'
+
+/** Nothing is made at a `.` or `..`: there already, or nothing to be in. */
+async function refuseDotted (vfs: Vfs, base: string, path: string): Promise<never> {
+  await vfs.stat(base, path, true)
+  fail('EEXIST')
+}
+
 export async function makeDirectory (vfs: Vfs, base: string, path: string): Promise<void> {
   await vfs.at(base, path.replace(/(.)\/+$/, '$1'), false, async (found) => {
+    if (dotted(found)) return await refuseDotted(vfs, base, path)
     if (found.place.kind === 'memory') return vfs.memory(found.place).mkdir(found.place.key)
     const key = changeable(found, 'EEXIST')
     // `/tmp` is there whether or not the site has made it.
@@ -61,12 +71,44 @@ export async function removeDirectory (vfs: Vfs, base: string, path: string): Pr
     const stat = await statIfPresent(vfs.fs, key) ?? fail('ENOENT')
     if (!stat.isDirectory) fail('ENOTDIR')
     if ((await ask(async () => await vfs.fs.readdir(key))).length > 0) fail('ENOTEMPTY')
-    // orivon.fs.rm is Node's `rm`, which refuses a folder without `recursive`; it was found empty above.
-    await ask(async () => { await vfs.fs.rm(key, { recursive: true }) })
+    await removeEmpty(vfs, key)
     forget(vfs, key, found.path)
     await removeLinks(key)
     await vfs.rootNames.gone(key)
   })
+}
+
+/**
+ * orivon.fs.rm is Node's `rm`, which removes a folder only with all that is in it. So the folder is moved aside, where no
+ * one can add to it by its name, looked at again and put back if a file arrived in the meantime.
+ */
+async function removeEmpty (vfs: Vfs, key: string): Promise<void> {
+  const aside = `${key}.rmdir-${crypto.randomUUID()}`
+  try {
+    await ask(async () => { await vfs.fs.rename(key, aside) })
+  } catch (error) {
+    // Where the system will not move it (a watched folder on Windows), it is removed where it stands.
+    if (isErrno(error, 'ENOENT')) throw error
+    await ask(async () => { await vfs.fs.rm(key, { recursive: true }) })
+    return
+  }
+  const arrived = await ask(async () => await vfs.fs.readdir(aside))
+  if (arrived.length === 0) {
+    await ask(async () => { await vfs.fs.rm(aside, { recursive: true }) })
+    return
+  }
+  await putBack(vfs, aside, key, arrived)
+  fail('ENOTEMPTY')
+}
+
+async function putBack (vfs: Vfs, aside: string, key: string, names: readonly string[]): Promise<void> {
+  try {
+    await ask(async () => { await vfs.fs.rename(aside, key) })
+  } catch {
+    // A new folder of the name has files of its own by now: what was here goes in beside them.
+    for (const name of names) await ask(async () => { await vfs.fs.rename(`${aside}/${name}`, `${key}/${name}`) }).catch(() => {})
+    if ((await ask(async () => await vfs.fs.readdir(aside))).length === 0) await ask(async () => { await vfs.fs.rm(aside, { recursive: true }) })
+  }
 }
 
 export async function unlinkFile (vfs: Vfs, base: string, path: string): Promise<void> {
@@ -81,6 +123,7 @@ export async function unlinkFile (vfs: Vfs, base: string, path: string): Promise
       const stat = await statIfPresent(vfs.fs, key) ?? fail('ENOENT')
       fail(stat.isDirectory ? 'EISDIR' : 'ENOTDIR')
     }
+    await vfs.handles.pin(key)
     try {
       await ask(async () => { await vfs.fs.rm(key) })
     } catch (error) {
@@ -107,7 +150,7 @@ export async function renamePath (vfs: Vfs, fromBase: string, from: string, toBa
       const held = inMemory(vfs, source, target)
       if (held !== undefined) {
         if ((source.trailingSlash || target.trailingSlash) && held.memory.need(held.from).kind !== 'directory') fail('ENOTDIR')
-        if (held.memory.rename(held.from, held.to)) vfs.movedDirectories(source.path, target.path)
+        if (held.memory.rename(held.from, held.to)) vfs.movedFolder(source.path, target.path)
         return
       }
       const fromKey = changeable(source, 'EBUSY')
@@ -121,13 +164,14 @@ export async function renamePath (vfs: Vfs, fromBase: string, from: string, toBa
         return
       }
       if (toKey.startsWith(`${fromKey}/`)) fail('EINVAL')
+      await vfs.handles.pin(toKey)
       try {
         await intoExpected(vfs, target.path, async () => { await ask(async () => { await vfs.fs.rename(fromKey, toKey) }) })
       } catch (error) {
         throw await renameError(vfs, fromKey, toKey, error)
       }
       vfs.nodes.move(fromKey, toKey)
-      vfs.movedDirectories(source.path, target.path)
+      vfs.movedFolder(source.path, target.path)
       await renameLinks(fromKey, toKey)
       await vfs.rootNames.gone(fromKey)
       await vfs.rootNames.made(toKey)
@@ -147,7 +191,9 @@ async function renameError (vfs: Vfs, from: string, to: string, error: unknown):
 
 export async function makeSymlink (vfs: Vfs, target: string, base: string, path: string): Promise<void> {
   if (target === '') fail('ENOENT')
+  if (new TextEncoder().encode(target).length > MAX_PATH) fail('ENAMETOOLONG')
   await vfs.at(base, path.replace(/(.)\/+$/, '$1'), false, async (found) => {
+    if (dotted(found)) return await refuseDotted(vfs, base, path)
     if (found.place.kind === 'memory') return vfs.memory(found.place).symlink(target, found.place.key)
     const key = changeable(found, 'EEXIST')
     if (await statIfPresent(vfs.fs, key) !== undefined) fail('EEXIST')
@@ -173,7 +219,7 @@ export async function makeHardLink (vfs: Vfs, fromBase: string, from: string, fo
     }
     const key = changeable(source, 'EBUSY')
     const stat = await statIfPresent(vfs.fs, key) ?? fail('ENOENT')
-    if (follow && await targetOf(key, stat) !== undefined) return await makeHardLink(vfs, fromBase, from, follow, toBase, to)
+    if (follow && await vfs.links.targetOf(key, stat) !== undefined) return await makeHardLink(vfs, fromBase, from, follow, toBase, to)
     if (stat.isDirectory) fail('EPERM')
     return await vfs.at(toBase, to, false, async (target) => {
       if (target.place.kind === 'memory') fail('EXDEV')

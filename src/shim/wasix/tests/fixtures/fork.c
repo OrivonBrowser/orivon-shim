@@ -124,6 +124,18 @@ static void fork_signal(void) {
 
 // ---- fork ------------------------------------------------------------------
 
+static volatile int heard;
+static void hear(int number) { (void)number; heard++; write(1, "handler\n", 8); }
+// The child runs the handlers its parent registered; both signals would end it if they were lost.
+static void fork_handlers(void) {
+  signal(SIGUSR1, hear); signal(SIGTERM, hear);
+  pid_t pid = fork();
+  if (pid == 0) { for (int i = 0; i < 100 && heard < 2; i++) usleep(50000); printf("child heard %d\n", heard); fflush(stdout); _exit(heard); }
+  usleep(300000); kill(pid, SIGUSR1); usleep(200000); kill(pid, SIGTERM);
+  int status = 0; while (waitpid(pid, &status, 0) < 0) {}
+  printf("exited %d code %d\n", WIFEXITED(status), WEXITSTATUS(status));
+}
+
 static int wait_code(pid_t pid) {
   int status = 0;
   if (waitpid(pid, &status, 0) != pid) return -1;
@@ -341,6 +353,7 @@ int main(int argc, char **argv) {
   else if (!strcmp(mode, "set-signal")) set_signal();
   else if (!strcmp(mode, "fork-signal")) fork_signal();
   else if (!strcmp(mode, "fork")) fork_basic();
+  else if (!strcmp(mode, "fork-handlers")) fork_handlers();
   else if (!strcmp(mode, "fork-twice")) fork_twice();
   else if (!strcmp(mode, "grandchild")) fork_grandchild();
   else if (!strcmp(mode, "fork-many")) fork_many();

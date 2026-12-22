@@ -10,7 +10,7 @@ const PIXELS = { WIDTH: 800, HEIGHT: 600 } as const
 const NO_TERMINAL = { columns: 80, rows: 25 } as const
 
 function isTerminal (call: Call, fd: number): boolean {
-  return call.process.fds.get(fd)?.file.kind === 'terminal'
+  return call.fds.get(fd)?.file.kind === 'terminal'
 }
 
 export const terminalCalls: CallFamily = {
