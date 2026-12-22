@@ -299,7 +299,9 @@ Any other address is a frame that first loads an empty `blob:` document, which t
 origin, the address's path and a navigation history, so `navigation`'s `navigate` catches its links and reloads (the
 initial `about:blank` has none). The handler's HTML is written with its scripts held, the frame boots the runtime as a
 listed page's frame does, and the page host runs each script: from the site where its bytes are the site's file at that
-path, else by `eval`, since the site's policy runs no inline or `blob:` script.
+path, else by `eval`, since the site's policy runs no inline or `blob:` script. `eval` takes no module, so a module the
+handler makes, and an inline one, is linked from its source by `esm-link.ts` with the rewrite of the shim's
+`node:module`, which the extensions' modules use too.
 
 **`net.request` is `net-request.ts`,** Electron's `ClientRequest` and `IncomingMessage` over the realm's `Writable` and
 `Readable` and the shim's client, in the request's session. The body is read whole before it leaves.

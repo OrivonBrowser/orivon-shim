@@ -8,6 +8,7 @@ import type { ExtensionEnv, Loaded } from './host.js'
 import { fire, newContext, type Context } from './hub.js'
 import { joined } from './manifest.js'
 import { dataAddress, fetchWith } from './resources.js'
+import { extensionLinker, urlOf, withImports } from './modules.js'
 import { writePage } from '../view-frame.js'
 import type { PageWindow } from '../window-load.js'
 
@@ -80,15 +81,42 @@ export function readPage (env: Pick<ExtensionEnv, 'files'>, loaded: Loaded, path
   return { html, scripts }
 }
 
+/** Runs a classic script of the file at `url` in `frame`, its `import()` resolved against that address. */
+function classicRunner (env: ExtensionEnv, loaded: Loaded, frame: Frame, refuse?: () => unknown): (code: string, url: string) => void {
+  let linker: ReturnType<typeof extensionLinker>
+  let made = 0
+  return (code, url) => {
+    const name = `__ovImport${++made}`
+    const script = withImports(env, code, name)
+    if (script.imports) {
+      frame[name] = async (specifier: unknown, options?: unknown) => {
+        if (refuse !== undefined) throw refuse()
+        linker ??= extensionLinker(env, loaded, (text) => frame.eval(text))
+        return await linker?.import(specifier, url, options)
+      }
+    }
+    frame.eval(script.code)
+  }
+}
+
 /** Writes the extension page at `path` into `frame` and runs its scripts. */
 export async function writeExtensionPage (env: ExtensionEnv, loaded: Loaded, frame: PageWindow, path: string): Promise<void> {
   const { html, scripts } = readPage(env, loaded, path)
   writePage(frame, html, undefined)
   const document = frame.document as Document | undefined
   const parsed = document?.readyState !== 'loading'
+  const run = classicRunner(env, loaded, frame as unknown as Frame)
   for (const script of scripts) {
-    if (script.module) { env.report(new Error(`a module script cannot run in an extension page here: '${script.name}'`)); continue }
-    try { (frame as unknown as Frame).eval(script.code) } catch (error) { env.report(error) }
+    if (script.module) continue
+    try { run(script.code, urlOf(loaded, script.name)) } catch (error) { env.report(error) }
+  }
+  // Module scripts run after the classic ones, in the page's order, as deferred scripts do.
+  const linker = extensionLinker(env, loaded, (code) => (frame as unknown as Frame).eval(code))
+  for (const script of scripts) {
+    if (!script.module) continue
+    if (linker === undefined) { env.report(new Error(`this runtime runs no module script: '${script.name}'`)); continue }
+    const url = urlOf(loaded, script.name)
+    await linker.import(url, url).catch(env.report)
   }
   if (document === undefined || !parsed) return
   // The events of the written page fired before its scripts could listen: they hear them now.
@@ -136,17 +164,32 @@ export function startBackground (env: ExtensionEnv, loaded: Loaded, installed: {
     return text
   }
   const run = async (): Promise<void> => {
-    if (background.service_worker !== undefined) {
-      frame['importScripts'] = (...names: unknown[]) => { for (const name of names) frame.eval(read(String(name).replace(loaded.extension.url, ''))) }
+    const worker = background.service_worker
+    // Chrome allows no `import()` in a service worker.
+    const refuse = worker === undefined
+      ? undefined
+      : () => new (frame['TypeError'] as TypeErrorConstructor ?? TypeError)('import() is disallowed on ServiceWorkerGlobalScope by the HTML specification. See https://github.com/w3c/ServiceWorker/issues/1356.')
+    const classic = classicRunner(env, loaded, frame, refuse)
+    const script = (name: string): void => { classic(read(name), urlOf(loaded, joined(base, name))) }
+    if (worker !== undefined) {
+      frame['importScripts'] = (...names: unknown[]) => {
+        if (background.type === 'module') throw new TypeError('Module scripts don\'t support importScripts().')
+        for (const name of names) script(String(name).replace(loaded.extension.url, ''))
+      }
       frame['skipWaiting'] = async () => {}
-      if (background.type === 'module') throw new Error('a module service worker cannot run here: the site\'s policy blocks a script loaded by address, and `eval` takes no module')
-      frame.eval(read(background.service_worker))
+      if (background.type === 'module') {
+        const linker = extensionLinker(env, loaded, (code) => frame.eval(code), refuse)
+        if (linker === undefined) throw new Error('this runtime runs no module service worker')
+        await linker.run(read(worker), urlOf(loaded, joined(base, worker)))
+      } else {
+        script(worker)
+      }
       await lifecycle(env, frame, 'install')
       await lifecycle(env, frame, 'activate')
     } else if (background.page !== undefined) {
       await writeExtensionPage(env, loaded, frame, joined(base, background.page))
     } else {
-      for (const name of background.scripts ?? []) frame.eval(read(name))
+      for (const name of background.scripts ?? []) script(name)
     }
   }
   void run().catch(env.report).then(() => {
