@@ -10,10 +10,11 @@ type Method = (...args: any[]) => any
 
 const released = new WeakSet<object>()
 
-function wrap (target: any, name: PropertyKey, make: (original: Method) => Method): void {
-  const original = target[name] as Method | undefined
+function wrap (object: any, name: PropertyKey, make: (original: Method) => Method): void {
+  const original = object[name] as Method | undefined
   if (typeof original !== 'function') return
-  Object.defineProperty(target, name, { value: make(original.bind(target)), writable: true, configurable: true })
+  // orivon:locked-global -- a method of one stream, reader or iterator, or of a stream class's prototype; writable and configurable
+  Object.defineProperty(object, name, { value: make(original.bind(object)), writable: true, configurable: true })
 }
 
 /** A reader or a writer: its `closed` is the stream's end, unless it is let go first. */
@@ -77,8 +78,10 @@ function define (type: { prototype: object } | undefined, watch: (stream: any, d
   // Node's assign it in the constructor, so one instance is asked, not the prototype.
   if (type === undefined || IS_CLOSED in new (type as unknown as new () => object)()) return
   const seen = new WeakMap<object, Deferred>()
+  // orivon:locked-global -- a mark on a stream class's prototype, under the shim's own symbol; configurable
   Object.defineProperty(type.prototype, IS_CLOSED, {
     configurable: true,
+    // orivon:locked-global -- a mark on one stream, under the shim's own symbol; writable and configurable
     set (this: object, value: unknown) { Object.defineProperty(this, IS_CLOSED, { value, writable: true, configurable: true }) },
     get (this: object): Deferred {
       let done = seen.get(this)

@@ -91,6 +91,7 @@ function showFiles (event: { readonly dataTransfer: Transfer | null }): void {
   const list = Object.assign([...files], { item: (at: number) => files[at] ?? null })
   const items = files.map((file) => ({ kind: 'file', type: file.type, getAsFile: () => file }))
   for (const [name, value] of [['files', list], ['items', items], ['types', ['Files']]] as const) {
+    // orivon:locked-global -- `transfer` is a drag's `DataTransfer`, never a page global; configurable
     Object.defineProperty(transfer, name, { configurable: true, get: () => value })
   }
 }

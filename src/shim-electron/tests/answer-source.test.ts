@@ -7,8 +7,10 @@ import { inertType, markFetched, markOtherSite, markServed, otherSiteOf, sourceO
 const at = (address: string): string => address
 /** An answer whose address is `url`, and its clones', as the browser's are. */
 const answered = (url = ''): Response => {
+  // orivon:locked-global -- a test's own `Response`
   const made = Object.defineProperty(new Response('<p>x</p>'), 'url', { value: url })
   const clone = made.clone.bind(made)
+  // orivon:locked-global -- a test's own `Response`
   return Object.defineProperty(made, 'clone', { configurable: true, value: () => Object.defineProperty(clone(), 'url', { value: url }) })
 }
 
