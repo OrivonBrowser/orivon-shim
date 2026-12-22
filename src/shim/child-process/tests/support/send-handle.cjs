@@ -66,11 +66,21 @@ const next = (emitter, want) => new Promise((resolve) => {
   }
   emitter.on('message', listener)
 })
-/** Sends a request, and resets the connection once it is answered. */
-const askAndReset = (client, port) => {
+/** Sends a request and hands `answered` the connection once the child has answered it. */
+const ask = (client, port, answered) => {
   const socket = client.connect(port, '127.0.0.1', () => socket.write('ask'))
   socket.on('error', () => {})
-  socket.once('data', () => socket.resetAndDestroy())
+  socket.once('data', () => answered(socket))
+}
+/** A server only the child accepts on: shared with it, then closed here, so the system hands this process no connection. */
+const childOnly = async (forked, net) => {
+  const server = net.createServer()
+  const port = await listening(server)
+  const got = next(forked, (m) => m.got === 'server')
+  forked.send('watch-server', server)
+  await got
+  const closed = new Promise((resolve) => server.close(resolve))
+  return { port, closed }
 }
 const listening = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)))
 const read = (client, port, first) => new Promise((resolve) => {
@@ -191,48 +201,41 @@ const scenarios = {
     const server = net.createServer({ pauseOnConnect: true }, (socket) => forked.send('watch', socket))
     const port = await listening(server)
     const told = next(forked, (m) => m.events !== undefined)
-    askAndReset(client, port)
+    ask(client, port, (socket) => socket.resetAndDestroy())
     const childSide = (await told).message
     await new Promise((resolve) => server.close(resolve))
     return childSide
   },
 
   async resetShared (forked, { net }, client) {
-    const server = net.createServer()
-    const port = await listening(server)
-    const got = next(forked, (m) => m.got === 'server')
-    forked.send('watch-server', server)
-    await got
+    const { port, closed } = await childOnly(forked, net)
     const told = next(forked, (m) => m.events !== undefined)
-    askAndReset(client, port)
+    ask(client, port, (socket) => socket.resetAndDestroy())
     const childSide = (await told).message
-    await new Promise((resolve) => server.close(resolve))
+    await closed
     return childSide
   },
 
   async killedServing (forked, { net }, client) {
-    const server = net.createServer()
-    const port = await listening(server)
-    const got = next(forked, (m) => m.got === 'server')
-    forked.send('watch-server', server)
-    await got
+    const { port, closed } = await childOnly(forked, net)
     const result = await new Promise((resolve) => {
-      const socket = client.connect(port, '127.0.0.1', () => socket.write('ask'))
-      socket.once('data', () => forked.kill())
-      socket.on('error', () => {})
-      socket.on('close', () => resolve('closed'))
+      ask(client, port, (socket) => {
+        socket.on('close', () => resolve('closed'))
+        forked.kill()
+      })
     })
-    await new Promise((resolve) => server.close(resolve))
+    await closed
     return { result }
   },
 
   async portFreed (forked, { net }, client) {
-    const server = net.createServer()
+    const server = net.createServer((socket) => socket.end('parent'))
     const port = await listening(server)
     const got = next(forked, (m) => m.got === 'server')
     forked.send('server', server)
     await got
-    const replies = [await read(client, port), await read(client, port), await read(client, port)]
+    let answered = true
+    for (let at = 0; at < 8; at++) answered &&= ['parent', 'child'].includes(await read(client, port))
     const closed = next(forked, (m) => m === 'server-closed')
     forked.send('close-server')
     await closed
@@ -243,7 +246,7 @@ const scenarios = {
       socket.on('error', (error) => resolve(error.code))
       socket.on('connect', () => { socket.destroy(); resolve('still listening') })
     })
-    return { replies, after }
+    return { answered, after }
   },
 
   async endThenSent (forked, { net }, client) {
