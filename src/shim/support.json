@@ -2549,7 +2549,7 @@
         {
           "level": "different",
           "members": ["exit"],
-          "note": "Ends a forked child or a thread, with the exit code Node gives. On a page it emits `'exit'` once and then throws: an app tab cannot end its own process.",
+          "note": "Ends a forked child or a thread, with the exit code Node gives. On a page it emits `'exit'` once and then throws, an app tab having no process of its own to end; in an Electron app's main it ends the app, as `app.exit` does.",
           "report": "throws after emitting exit",
           "absent": false
         },

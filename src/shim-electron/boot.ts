@@ -51,6 +51,7 @@ import {
 } from './seams.js'
 import { matchPage } from './window-load.js'
 import type { Orivon } from '../contracts/capability-api.js'
+import { exitWithApp, ProcessExited } from './process-exit.js'
 
 /** The steps other files give the boot. One that is absent is skipped. */
 export interface BootSteps {
@@ -225,7 +226,8 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
       await loadBundle(global, config.main)
     } catch (error) {
       threw = true
-      page.showError(error)
+      // Main called `process.exit`, and the app is ending.
+      if (!(error instanceof ProcessExited)) page.showError(error)
     }
     view.removeEventListener('error', note)
     return !threw
@@ -274,6 +276,7 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
     if (config.files !== null) await steps.install?.(env)
     await runtime.parts.app.load()
     await steps.secrets?.(env)
+    exitWithApp(global, (code) => { (runtime.parts.app.app as unknown as { exit: (code: number) => void }).exit(code) })
     if (!await main()) return
     try { runtime.parts.app.ready() } catch (error) { env.report(error) }
 
