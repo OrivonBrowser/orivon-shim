@@ -7,7 +7,7 @@
 // the program may switch contexts from inside one.
 
 import type { FunctionType, ValueKind } from '../module-info.js'
-import { functionType, imports, load, Op, type ScalarKind, signedLeb, store, unsignedLeb, writeModule } from './wasm-writer.js'
+import { functionType, imports, load, Op, type ScalarKind, signedLeb, store, TYPE_CODE, unsignedLeb, writeModule } from './wasm-writer.js'
 
 export interface Signature {
   readonly parameters: readonly ScalarKind[]
@@ -144,3 +144,27 @@ export function makeTrap (wasm: typeof WebAssembly): () => unknown {
   }
 }
 
+
+/**
+ * An import that suspends only when it must. A `Suspending` import traps whenever a JavaScript frame is on the stack, such
+ * as a signal handler's, even to answer at once; so `ask` is an ordinary import, and `wait`, which is a `Suspending`
+ * object, is called only when `ask` answers -1. An exported WebAssembly function adds no JavaScript frame of its own.
+ */
+export function guardedImport (wasm: typeof WebAssembly, parameters: readonly ScalarKind[], ask: Function, wait: object): Function {
+  const type: Signature = { parameters, results: ['i32'] }
+  const passed = parameters.flatMap((_, index) => [Op.LOCAL_GET, ...unsignedLeb(index)])
+  const own = parameters.length
+  const code = [
+    ...passed, Op.CALL, 0, Op.LOCAL_TEE, own, Op.I32_CONST, ...signedLeb(-1), Op.I32_EQ,
+    Op.IF, TYPE_CODE.i32, ...passed, Op.CALL, 1, Op.ELSE, Op.LOCAL_GET, own, Op.END
+  ]
+  const bytes = writeModule({
+    types: [functionType(type.parameters, type.results)],
+    imports: [imports.function('env', 'ask', 0), imports.function('env', 'wait', 0)],
+    body: { type: 0, locals: ['i32'], code },
+    exportName: 'call',
+    importedFunctions: 2
+  })
+  const env = { ask, wait } as unknown as WebAssembly.ModuleImports
+  return new wasm.Instance(new wasm.Module(bytes as unknown as ArrayBuffer), { env }).exports.call as Function
+}

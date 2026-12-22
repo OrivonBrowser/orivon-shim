@@ -2,9 +2,10 @@
 // a switch is a WebAssembly.Suspending import that wakes the other and waits to be woken. Every context but the first
 // has its own part of the program's memory for its stack, so one may not write over what another left.
 
-import type { Guest, LocalFamily } from '../types.js'
-import { stackState } from '../reentry.js'
-import { makeTrap } from '../trampoline.js'
+import { direct } from '../direct.js'
+import { reentrant, stackState, unwinding } from '../reentry.js'
+import type { Guest, ImportFunction, LocalFamily } from '../types.js'
+import { guardedImport, makeTrap } from '../trampoline.js'
 import { Errno } from './errnos.js'
 import { signaturesOf, stackPointerOf } from './functions.js'
 
@@ -15,6 +16,8 @@ const LARGE_STACK = 1 << 20
 const SMALL_STACK = 128 * 1024
 const LARGE_STACKS = 32
 const MOST_CONTEXTS = 1 << 16
+/** The guard's answer for a switch that must suspend (trampoline.ts). */
+const SWITCH = -1
 /** What Wasmer exits with when a context's function returns. */
 const RETURNED_STATUS = 129
 
@@ -45,10 +48,7 @@ class Contexts {
   readonly guest: Guest
   readonly all = new Map<bigint, Context>()
   current = MAIN
-  /** Above zero while a signal handler runs: it was entered from JavaScript, and a stack with a JavaScript frame cannot suspend. */
-  held = 0
   #next = MAIN + 1n
-  #hooked = false
   readonly #free: Stack[] = []
   #allocated = 0
 
@@ -66,7 +66,6 @@ class Contexts {
 
   create (entry: () => void): bigint | undefined {
     if (this.all.size > MOST_CONTEXTS) return undefined
-    this.#holdDuringSignals()
     const id = this.#next++
     this.all.set(id, context(id, entry))
     return id
@@ -146,16 +145,6 @@ class Contexts {
     }
   }
 
-  #holdDuringSignals (): void {
-    if (this.#hooked) return
-    this.#hooked = true
-    const handle = this.guest.onSignals
-    this.guest.onSignals = (signals) => {
-      this.held++
-      try { handle?.(signals) } finally { this.held-- }
-    }
-  }
-
   /** Pages of the program's own memory, grown here: its allocator asks for pages the same way and takes what it is given. */
   #allocate (): Stack | undefined {
     const reused = this.#free.pop()
@@ -195,10 +184,9 @@ export function contextStack (guest: Guest): { readonly low: number, readonly hi
   return contexts?.all.get(contexts.current)?.stack
 }
 
-/** True where a function that may switch contexts must be able to suspend: there is more than one context. */
-export function mustSuspend (guest: Guest): boolean {
-  const contexts = all.get(guest)
-  return contexts !== undefined && contexts.all.size > 1 && contexts.held === 0
+/** True while the running stack has a JavaScript frame on it, which no switch can suspend past. */
+export function cannotSuspend (guest: Guest): boolean {
+  return stackState(guest).inHandlers > 0
 }
 
 export const contextsFunctions: LocalFamily = (guest) => {
@@ -227,22 +215,29 @@ export const contextsFunctions: LocalFamily = (guest) => {
     return Errno.SUCCESS
   }
 
-  const change = (id: bigint): number | Promise<number> => {
+  /** Answers what needs no switch, or -1: the guard then calls `wait`. */
+  const ask = (id: bigint): number => {
     guest.attend()
+    // A handler that unwound the stack left no switch to make; the rewind asks again.
+    if (unwinding(guest)) return Errno.SUCCESS
     const contexts = contextsOf(guest)
     if (!contexts.supported) return Errno.NOTSUP
     const wanted = BigInt.asUintN(64, id)
     if (wanted === contexts.current) return Errno.SUCCESS
-    const target = contexts.all.get(wanted)
-    if (target === undefined) return Errno.INVAL
-    if (contexts.held > 0) return Errno.NOTSUP
-    return contexts.switchTo(target)
+    if (!contexts.all.has(wanted)) return Errno.INVAL
+    return cannotSuspend(guest) ? Errno.NOTSUP : SWITCH
+  }
+
+  const wait = (id: bigint): number | Promise<number> => {
+    const contexts = contextsOf(guest)
+    return contexts.switchTo(contexts.all.get(BigInt.asUintN(64, id)) as Context)
   }
 
   const { Suspending } = guest.wasm as unknown as { Suspending?: new (fn: (...args: never[]) => unknown) => object }
-  return {
-    context_create: create,
-    context_destroy: destroy,
-    context_switch: Suspending === undefined ? change : new Suspending(change)
+  let change: Function = () => Errno.NOTSUP
+  if (Suspending !== undefined) {
+    change = guardedImport(guest.wasm, ['i64'], reentrant(guest, ask as ImportFunction), new Suspending(wait))
+    direct.add(change)
   }
+  return { context_create: create, context_destroy: destroy, context_switch: change as ImportFunction }
 }

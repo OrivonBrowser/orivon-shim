@@ -8,6 +8,7 @@ import { fail, isErrno } from '../vfs/errno.js'
 import { RegularFile } from '../vfs/file.js'
 import { writeFilestat } from '../vfs/filestat.js'
 import { vfsFor } from '../vfs/index.js'
+import { MemoryFile } from '../vfs/memory.js'
 import { timesOf } from '../vfs/nodes.js'
 import { Positioned } from '../vfs/positioned.js'
 import { timesAsked, type Vfs } from '../vfs/vfs.js'
@@ -107,6 +108,8 @@ export const fileDescriptorCalls: CallFamily = {
     if (file instanceof RegularFile) {
       const stat = await file.current()
       file.node.set = { ...timesAsked(timesOf(file.node, stat), set), size: stat.size, hostMtimeMs: stat.mtimeMs }
+    } else if (file instanceof MemoryFile) {
+      file.node.times = timesAsked(file.node.times, set)
     } else if (file instanceof DirectoryFile) {
       await vfsFor(call.kernel).setTimes('/', file.base(), true, set)
     } else if (file.kind !== 'device' && file.kind !== 'terminal') {

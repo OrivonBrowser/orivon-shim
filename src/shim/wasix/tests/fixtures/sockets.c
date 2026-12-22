@@ -49,7 +49,7 @@ static int listener(void) {
 static int wait_for(int fd, short events) {
   struct pollfd p = {fd, events, 0};
   int n = poll(&p, 1, 3000);
-  return n <= 0 ? -1 : p.revents;
+  return n <= 0 ? 0 : p.revents;
 }
 
 /* A server and a client in one program over loopback, the client non-blocking. */
@@ -313,6 +313,39 @@ static void file(const char *path) {
   printf("got %d %.*s\n", (int)n, (int)n, buf);
 }
 
+/* A peer that has closed: the next write is taken and lost, the one after fails. Then two sockets on one UDP port, the
+   address no stream reaches, and a receive that waits for all it asked. */
+static void edges(void) {
+  int server = listener();
+  struct sockaddr_in a = loopback(port_of(server));
+  int client = socket(AF_INET, SOCK_STREAM, 0);
+  connect(client, (struct sockaddr *)&a, sizeof a);
+  int conn = accept(server, 0, 0);
+  send(client, "abc", 3, 0);
+  send(client, "def", 3, 0);
+  char buf[16];
+  say("waitall", (int)recv(conn, buf, 6, MSG_WAITALL));
+  close(conn);
+  usleep(100000);
+  say("first write after close", (int)send(client, "x", 1, 0));
+  usleep(100000);
+  int n = (int)send(client, "y", 1, 0);
+  printf("second write fails: %d\n", n < 0);
+
+  int one = socket(AF_INET, SOCK_DGRAM, 0), two = socket(AF_INET, SOCK_DGRAM, 0), on = 1;
+  setsockopt(one, SOL_SOCKET, SO_REUSEPORT, &on, sizeof on);
+  setsockopt(two, SOL_SOCKET, SO_REUSEPORT, &on, sizeof on);
+  struct sockaddr_in any = loopback(0);
+  say("bind one", bind(one, (struct sockaddr *)&any, sizeof any));
+  any = loopback(port_of(one));
+  say("bind two", bind(two, (struct sockaddr *)&any, sizeof any));
+
+  struct sockaddr_in all = loopback(9);
+  all.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+  int b = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+  say("broadcast connect", connect(b, (struct sockaddr *)&all, sizeof all));
+}
+
 /* A server meant for others: it listens on every address. */
 static void anyserver(void) {
   int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -365,6 +398,7 @@ int main(int argc, char **argv) {
   else if (!strcmp(which, "errors")) errors();
   else if (!strcmp(which, "raw")) raw();
   else if (!strcmp(which, "v6")) v6();
+  else if (!strcmp(which, "edges")) edges();
   else if (!strcmp(which, "anyserver")) anyserver();
   else if (!strcmp(which, "client")) client(atoi(argv[2]));
   else if (!strcmp(which, "server")) server();

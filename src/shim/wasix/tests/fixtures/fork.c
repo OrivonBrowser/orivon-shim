@@ -13,6 +13,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <wasi/api_wasix.h>
 
 // The exceptions build has no fork; the cases that need one are not run in it.
 #ifdef __wasm_exception_handling__
@@ -351,6 +352,7 @@ int main(int argc, char **argv) {
   else if (!strcmp(mode, "vfork-fds")) vfork_fds(argv[0]);
   else if (!strcmp(mode, "spawn")) spawn_say(argv[0]);
   else if (!strcmp(mode, "say")) printf("said\n");
+  else if (!strcmp(mode, "raw-fork")) { __wasi_pid_t pid; __wasi_proc_fork(1, &pid); printf("forked\n"); }
   else if (!strcmp(mode, "exited")) exit(atoi(argv[2]));
   else return 64;
   return 0;

@@ -5,6 +5,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <semaphore.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -562,13 +563,64 @@ static void dev_cases(void) {
   R(stat("/etc", &s));
 }
 
+static void count(const char *path) {
+  struct stat st;
+  if (lstat(path, &st) != 0) printf("%s %s\n", path, strerrorname_np(errno));
+  else printf("%s nlink %d size %d %s\n", path, (int)st.st_nlink, (int)st.st_size, S_ISDIR(st.st_mode) ? "dir" : S_ISLNK(st.st_mode) ? "link" : "file");
+}
+
+/* What the C library does in /dev/shm to make a named semaphore, and the rest a shared memory object is used for. */
+static void shm_cases(void) {
+  unlink("/dev/shm/a"); unlink("/dev/shm/b"); unlink("/dev/shm/c");
+  put("/dev/shm/a", "hello");
+  R(open("/dev/shm/a", O_CREAT | O_EXCL, 0600));
+  R(link("/dev/shm/a", "/dev/shm/b"));
+  count("/dev/shm/b");
+  R(link("/dev/shm/a", "/dev/shm/b"));
+  struct stat a, b;
+  stat("/dev/shm/a", &a);
+  stat("/dev/shm/b", &b);
+  printf("same inode %d\n", a.st_ino == b.st_ino);
+  int fd = open("/dev/shm/b", O_RDWR);
+  R(unlink("/dev/shm/a"));
+  R(unlink("/dev/shm/b"));
+  count("/dev/shm/b");
+  char buf[16] = {0};
+  R(pwrite(fd, "J", 1, 0));
+  R(pread(fd, buf, sizeof buf - 1, 0));
+  printf("unlinked holds %s\n", buf);
+  R(ftruncate(fd, 2));
+  R(close(fd));
+  put("/dev/shm/c", "one");
+  R(mkdir("/dev/shm/d", 0700));
+  R(rename("/dev/shm/c", "/dev/shm/d/c"));
+  count("/dev/shm/d/c");
+  R(rmdir("/dev/shm/d"));
+  R(unlink("/dev/shm/d/c"));
+  R(rmdir("/dev/shm/d"));
+  sem_unlink("/named");
+  sem_t *first = sem_open("/named", O_CREAT | O_EXCL, 0600, 2);
+  printf("sem %s\n", first == SEM_FAILED ? strerrorname_np(errno) : "ok");
+  sem_t *again = sem_open("/named", 0);
+  printf("sem again %d\n", first == again);
+  printf("sem exclusive %s\n", sem_open("/named", O_CREAT | O_EXCL, 0600, 1) == SEM_FAILED ? strerrorname_np(errno) : "ok");
+  int value = -1;
+  R(sem_wait(first));
+  R(sem_getvalue(first, &value));
+  printf("value %d\n", value);
+  R(sem_close(first));
+  R(sem_close(again));
+  R(sem_unlink("/named"));
+  R(sem_unlink("/named"));
+}
+
 int main(int argc, char **argv) {
   const char *which = argc > 1 ? argv[1] : "";
   setvbuf(stdout, NULL, _IONBF, 0);
   struct { const char *name; void (*run)(void); } cases[] = {
     {"open", open_cases}, {"position", position_cases}, {"append", append_cases}, {"gone", gone_cases},
     {"names", name_cases}, {"listing", listing_cases}, {"links", link_cases}, {"times", time_cases},
-    {"cwd", cwd_cases}, {"made", made_cases}, {"root", root_case}, {"hostile", hostile_cases}, {"preopens", preopen_cases}, {"dirfd", dirfd_cases}, {"devices", dev_cases},
+    {"cwd", cwd_cases}, {"made", made_cases}, {"root", root_case}, {"hostile", hostile_cases}, {"preopens", preopen_cases}, {"dirfd", dirfd_cases}, {"devices", dev_cases}, {"shm", shm_cases},
   };
   for (unsigned i = 0; i < sizeof cases / sizeof *cases; i++) {
     if (!strcmp(which, cases[i].name)) { cases[i].run(); return 0; }

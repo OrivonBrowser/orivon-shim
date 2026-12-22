@@ -8,9 +8,15 @@ import { PathError } from '../../../wasi/fds.js'
 /** The most a program may queue, whatever it asks for. */
 const MOST_BACKLOG = 1024
 
+interface Waiting {
+  readonly handle: TcpSocket
+  readonly queued: () => void
+  readonly refused: (error: Error) => void
+}
+
 export class AcceptQueue {
   readonly #queue: TcpSocket[] = []
-  readonly #waiting: Array<{ readonly handle: TcpSocket, readonly queued: () => void, readonly refused: (error: Error) => void }> = []
+  readonly #waiting: Waiting[] = []
   #backlog = 1
   #closed = false
   #drained: (() => void) | undefined
@@ -30,10 +36,20 @@ export class AcceptQueue {
   get #full (): boolean { return this.#queue.length > this.#backlog }
 
   /** A connection from a program of the family; settles once it is queued, and fails once the listener is gone. */
-  async offer (handle: TcpSocket): Promise<void> {
-    if (this.#closed) throw new PathError(E.CONNREFUSED)
+  async offer (handle: TcpSocket, signal: AbortSignal): Promise<void> {
+    if (this.#closed || signal.aborted) throw new PathError(E.CONNREFUSED as number)
     if (!this.#full) { this.#push(handle); return }
-    await new Promise<void>((resolve, reject) => { this.#waiting.push({ handle, queued: resolve, refused: reject }) })
+    // A connect given up leaves the line at once, so a program cannot grow it by connecting and closing.
+    await new Promise<void>((resolve, reject) => {
+      const entry = { handle, queued: resolve, refused: reject }
+      this.#waiting.push(entry)
+      signal.addEventListener('abort', () => {
+        const at = this.#waiting.indexOf(entry)
+        if (at === -1) return
+        this.#waiting.splice(at, 1)
+        reject(new PathError(E.CONNREFUSED as number))
+      }, { once: true })
+    })
   }
 
   #push (handle: TcpSocket): void {
@@ -86,7 +102,7 @@ export class AcceptQueue {
       handle.writable.abort(Object.assign(new Error('reset'), { code: 'reset' })).catch(() => {})
       handle.close().catch(() => {})
     }
-    for (const { refused } of this.#waiting.splice(0)) refused(new PathError(E.CONNREFUSED))
+    for (const { refused } of this.#waiting.splice(0)) refused(new PathError(E.CONNREFUSED as number))
     this.#reader?.cancel().catch(() => {})
     this.#drained?.()
   }

@@ -184,6 +184,9 @@ static void case_poll(void) {
   revents("no-reader", fd[1], POLLOUT);
   close(fd[1]);
   revents("negative", -1, POLLIN);
+  int f = open("poll-file", O_CREAT | O_RDWR, 0644);
+  revents("file", f, POLLIN | POLLOUT);
+  close(f);
   SHOW("poll-nothing", poll(0, 0, 0));
 }
 
@@ -325,6 +328,8 @@ static void case_epoll_posix(void) {
   SHOW("self", add(ep, EPOLL_CTL_ADD, ep, EPOLLIN, 3));
   close(copy);
   epoll_events("last-closed", ep, 0);
+  int f = open("epoll-file", O_CREAT | O_RDWR, 0644);
+  SHOW("add-file", add(ep, EPOLL_CTL_ADD, f, EPOLLIN, 6));
 }
 
 static void case_epoll_fair(void) {

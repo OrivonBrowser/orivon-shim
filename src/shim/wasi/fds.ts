@@ -3,14 +3,20 @@
 
 import { normalize } from 'path/posix'
 import type { FileHandle } from '../../contracts/handles.js'
-import type { SyncFileHandle } from './effects.js'
+import type { Op, SyncFileHandle } from './effects.js'
 import { Errno } from './errno.js'
 
-export interface StdioEntry {
+/** What fd_fdstat_set_rights narrowed. Undefined until it did, when nothing is refused (preview1/rights.ts). */
+export interface Rights {
+  rights?: bigint
+  inheriting?: bigint
+}
+
+export interface StdioEntry extends Rights {
   readonly kind: 'stdin' | 'stdout' | 'stderr'
 }
 
-export interface DirectoryEntry {
+export interface DirectoryEntry extends Rights {
   readonly kind: 'directory'
   /** Confined path: `.` is the app's files root. */
   readonly path: string
@@ -20,7 +26,7 @@ export interface DirectoryEntry {
   listing?: readonly ListingEntry[]
 }
 
-export interface FileEntry {
+export interface FileEntry extends Rights {
   readonly kind: 'file'
   readonly path: string
   /** A SyncFileHandle when the host runs a synchronous module over a SyncWasiFs. */
@@ -84,6 +90,10 @@ export interface ResolvedPath {
   readonly path: string
   /** `dir/` names a directory; a regular file there is ENOTDIR. */
   readonly trailingSlash: boolean
+  /** A link at the end is the thing named, not what it leads to (O_NOFOLLOW, lstat). */
+  readonly nofollow?: boolean
+  /** Resolves the path again, for a link another realm made that this one has just learned of. */
+  readonly again?: () => Op<ResolvedPath>
 }
 
 /**
@@ -92,7 +102,7 @@ export interface ResolvedPath {
  * capability for what is under it, not for its parent. The broker still
  * confines every path (T1); this check only chooses the errno.
  */
-export function resolveGuestPath (dir: DirectoryEntry, guestPath: string): ResolvedPath {
+export function resolveGuestPath (dir: Pick<DirectoryEntry, 'path'> & { readonly kind?: 'directory' }, guestPath: string): ResolvedPath {
   if (guestPath.length === 0) throw new PathError(Errno.NOENT)
   if (guestPath.includes('\0')) throw new PathError(Errno.INVAL)
   if (guestPath.startsWith('/')) throw new PathError(Errno.NOTCAPABLE)

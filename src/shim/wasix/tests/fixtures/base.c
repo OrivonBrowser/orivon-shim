@@ -36,9 +36,11 @@ static void *futex_sleeper(void *ignored) {
   return 0;
 }
 
+static long times = 100000;
+
 static void *calls(void *out) {
   long answered = 0;
-  for (int i = 0; i < 100000; i++) {
+  for (long i = 0; i < times; i++) {
     __wasi_pid_t pid = 0;
     if (__wasi_proc_id(&pid) == 0 && pid == (__wasi_pid_t)getpid()) answered++;
   }
@@ -87,6 +89,7 @@ int main(int argc, char **argv) {
     pthread_t t[8];
     long answered[8];
     long sum = 0;
+    if (argc > 2) times = atol(argv[2]);
     for (int i = 0; i < 8; i++) pthread_create(&t[i], 0, calls, &answered[i]);
     for (int i = 0; i < 8; i++) {
       pthread_join(t[i], 0);

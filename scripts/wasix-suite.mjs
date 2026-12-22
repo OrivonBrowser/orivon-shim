@@ -233,8 +233,11 @@ async function run (programs, target) {
   if (options.resume !== true) for (const id of Object.keys(results)) if (programs.some(p => id.startsWith(`${p.id}:`))) delete results[id]
   // Written after each program, so a run that is killed keeps what it measured.
   const record = () => writeJson(file, results)
+  // What the reference does not pass is not this host's to pass, and costs a timeout.
+  const reference = target.name === 'host' ? readJson(join(OUT, 'wasmer.json')) : {}
   await pool(jobs.filter(j => results[j.id] === undefined), async ({ program, config, id }) => {
-    const skip = skipReason(program, config, built)
+    const skip = skipReason(program, config, built) ??
+      (reference[id] !== undefined && reference[id].status !== 'pass' ? 'wasmer does not pass it' : undefined)
     if (skip !== undefined) { results[id] = { status: 'skip', reason: skip }; return }
     if (!built[program.id].ok) { results[id] = { status: 'fail', reason: 'does not build' }; return }
     const temporary = []

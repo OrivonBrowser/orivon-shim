@@ -76,6 +76,23 @@ async function openFound (vfs: Vfs, call: Call, request: OpenRequest, found: Fou
       return new BytesFile(call.process.program.bytes, inodeFor(path), fdflags, rights)
     }
     case 'none': return fail('ENOENT')
+    case 'memory': {
+      const memory = vfs.memory(place)
+      let node = memory.find(place.key)
+      if (node === undefined) {
+        if (!creat) memory.need(place.key)
+        if (wantsDirectory) fail(creat ? 'EISDIR' : 'ENOENT')
+        node = memory.create(place.key)
+      } else if (node.kind === 'directory') {
+        return directory()
+      } else {
+        notDirectory()
+        // The last link is followed by the walk, so one found here is one that may not be.
+        if (node.kind === 'link') fail('ELOOP')
+        if (trunc) memory.resize(node, 0)
+      }
+      return memory.open(node, fdflags, rights)
+    }
   }
 
   const { key } = place

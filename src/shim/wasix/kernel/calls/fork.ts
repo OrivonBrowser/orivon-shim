@@ -35,16 +35,23 @@ function childEntry (entry: Entry, saved: Uint8Array): Entry {
 /** A child with copies of the descriptors, folder, environment and ignored signals of the process that makes it. */
 function startChild (call: Call, start: { memory: WebAssembly.Memory, entry?: Entry, threadless?: boolean }): Process {
   const { process, kernel } = call
-  return kernel.startProcess({
-    program: process.program,
-    args: process.args,
-    env: process.env,
-    cwd: process.cwd,
-    fds: process.fds.copy(),
-    parent: process,
-    ignoredSignals: process.signals.ignored,
-    ...start
-  })
+  const fds = process.fds.copy()
+  try {
+    return kernel.startProcess({
+      program: process.program,
+      args: process.args,
+      env: process.env,
+      cwd: process.cwd,
+      fds,
+      parent: process,
+      ignoredSignals: process.signals.ignored,
+      ...start
+    })
+  } catch (error) {
+    // A family that is full: the copies must not keep a pipe open.
+    void fds.closeAll()
+    throw error
+  }
 }
 
 /** vfork: the child shares the parent's memory, and the caller's thread answers as it until it leaves. */

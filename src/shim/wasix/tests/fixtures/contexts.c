@@ -1,3 +1,4 @@
+// builds: exceptions asyncify
 // Edge cases of contexts and of calling through the function table: `contexts <case>`.
 #include <errno.h>
 #include <setjmp.h>
@@ -43,6 +44,14 @@ static void returns_fn(void) { say("returning "); printf("in the context\n"); ff
 static void traps_fn(void) { __builtin_trap(); }
 static void exits_fn(void) { printf("bye from the context\n"); exit(7); }
 static void many_fn(void) { for (;;) wasix_context_switch(wasix_context_main); }
+
+static void forks_fn(void) {
+#ifndef __wasm_exception_handling__
+  pid_t pid = fork();
+  printf("fork in a context: %d %d\n", pid, errno == ENOTSUP);
+#endif
+  wasix_context_switch(wasix_context_main);
+}
 
 static jmp_buf jump;
 static void jumps_fn(void) {
@@ -101,6 +110,9 @@ int main(int argc, char **argv) {
     char *memory = malloc(1 << 20);
     memset(memory, 1, 1 << 20);
     say("switched 4000 times");
+  } else if (!strcmp(which, "forks")) {
+    create(&a, forks_fn);
+    wasix_context_switch(a);
   } else if (!strcmp(which, "longjmp")) {
     create(&a, jumps_fn);
     wasix_context_switch(a);

@@ -39,6 +39,10 @@ other way) or a `node:` module outside `tests/`.
   any wait with INTR, and the end of the process ends every wait.
 - **Ending** a thread is a wasm trap, never a JavaScript exception: a program's `catch_all` catches the latter.
   A thread that only computes is terminated; one that waits in a futex is woken until it has left.
+- **Stacks** (the build without exceptions: `fork`, `vfork`, `setjmp`): asyncify's frames go in the free part of
+  the thread's stack. `fork` copies the memory with the saved stack in it; a `jmp_buf` holds only the number of
+  a snapshot the thread keeps while that number is anywhere in memory; a signal handler's frames are rebuilt by
+  calling it again. A `vfork` child has no thread: its parent's answers for it until it execs or calls `_exit`.
 - **Limits** are in `kernel/limits.ts`. A browser holds only so many shared memories at once, so a program
   that cannot be given one is refused with ENOMEM, and the family goes on.
 - **Signals**: the C library keeps the handlers and masks; the kernel marks a signal pending, ends the wait with
@@ -46,5 +50,4 @@ other way) or a `node:` module outside `tests/`.
   (`guest/local/signals.ts`). The site sends one with `child.kill`.
 - **The terminal** a site asks for (`spawn(..., { terminal })`) edits lines and echoes as a Unix one does
   (`kernel/terminal.ts`).
-- **Limits** are in `kernel/limits.ts`.
 - **Run it in plain Node**: `node scripts/wasix-run.mjs program.wasm` (`ORIVON_WASIX_TRACE=1` prints each call).

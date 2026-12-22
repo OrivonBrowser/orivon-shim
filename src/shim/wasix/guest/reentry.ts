@@ -29,6 +29,8 @@ export interface StackState {
   /** Signals that came while the stack was off the machine, run once it is back. */
   deferred: number[]
   busy: boolean
+  /** Above zero while signal handlers run: they were entered from JavaScript, so their stack cannot suspend. */
+  inHandlers: number
   /** What the import that the rewind lands on answers. */
   answer: bigint
   snapshots: Snapshots
@@ -40,7 +42,7 @@ const states = new WeakMap<Guest, StackState>()
 export function stackState (guest: Guest): StackState {
   let state = states.get(guest)
   if (state === undefined) {
-    state = { handlers: [], deferred: [], busy: false, answer: 0n, snapshots: new Snapshots(), borrowed: undefined }
+    state = { handlers: [], deferred: [], busy: false, inHandlers: 0, answer: 0n, snapshots: new Snapshots(), borrowed: undefined }
     states.set(guest, state)
   }
   return state
@@ -72,7 +74,12 @@ export function deliverSignals (guest: Guest, signals: readonly number[]): void 
     return
   }
   for (let index = 0; index < signals.length; index++) {
-    guest.onSignals([signals[index] as number])
+    state.inHandlers++
+    try {
+      guest.onSignals([signals[index] as number])
+    } finally {
+      state.inHandlers--
+    }
     if (unwinding(guest)) {
       state.handlers.push({ signals: signals.slice(index), result: undefined })
       break

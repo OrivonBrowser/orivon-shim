@@ -6,7 +6,9 @@ import { type Iovec, unsigned } from '../../../wasi/memory.js'
 import { isUnspecified, parseAddress } from '../../../wasi-p2/addresses.js'
 import { E } from '../errno.js'
 import { LIMITS } from '../limits.js'
+import { isLocalSocket } from '../waiting/local-socket.js'
 import type { Call, CallFamily, OpenFile } from '../types.js'
+import { Positioned } from '../vfs/positioned.js'
 import { addressFromBytes, bytesOfAddress, readEndpoint, Tag, writeAddress, writeEndpoint, ADDRESS_SIZE, type Family } from '../sockets/address.js'
 import { fail, failWith } from '../sockets/errnos.js'
 import { familyNet } from '../sockets/family.js'
@@ -15,17 +17,6 @@ import { resolveName } from '../sockets/resolve.js'
 import { NONBLOCK, type ReceiveFlags, type SendFlags, Socket, SOCKET_STREAM } from '../sockets/socket.js'
 import { TcpSocket } from '../sockets/tcp.js'
 import { UdpSocket } from '../sockets/udp.js'
-
-/** A socket that lives in the kernel, as a socket pair's ends are: it says so with `local`. */
-interface LocalSocket extends OpenFile {
-  receive (call: Call, max: number, options: ReceiveFlags): Promise<{ readonly data: Uint8Array }>
-  send (call: Call, data: Uint8Array, options: SendFlags): Promise<number>
-  shutdown (read: boolean, write: boolean): void
-}
-
-function isLocalSocket (file: OpenFile): file is LocalSocket {
-  return (file as { readonly local?: unknown }).local === true
-}
 
 /** `__wasi_socktype`. */
 const STREAM = 1
@@ -155,27 +146,29 @@ async function transmit (call: Call, fd: number, iovsPtr: number, count: number,
   return E.SUCCESS as number
 }
 
-/** What a file's own reading position is, where it has one. */
-interface Positioned { position: bigint }
-
 async function sendFile (call: Call, fd: number, inFd: number, offset: bigint, count: bigint, sentPtr: number): Promise<number> {
   const socket = socketOf(call, fd)
   const source = call.process.fds.need(inFd).file
   call.memory.bytes(sentPtr, 8)
   if (source.kind === 'directory') failWith(E.ISDIR as number)
-  const file = source as OpenFile & Partial<Positioned>
-  // Wasmer reads from the offset and leaves the file's position after the last byte sent.
-  if (typeof file.position === 'bigint') file.position = BigInt.asUintN(64, offset)
+  // A file with positions is read from `offset`; a stream from where it is.
+  const file = source instanceof Positioned ? source : undefined
+  let at = BigInt.asUintN(64, offset)
+  if (file !== undefined && at > BigInt(Number.MAX_SAFE_INTEGER)) fail('INVAL')
   let left = BigInt.asUintN(64, count)
   let sent = 0n
   while (left > 0n) {
-    const data = await source.read(call, Number(left < 65_536n ? left : 65_536n))
+    const most = Number(left < 65_536n ? left : 65_536n)
+    const data = file === undefined ? await source.read(call, most) : await file.readAt(Number(at), most)
     if (data.length === 0) break
-    let at = 0
-    while (at < data.length) at += await socket.send(call, data.subarray(at), {})
+    let written = 0
+    while (written < data.length) written += await socket.send(call, data.subarray(written), {})
+    at += BigInt(data.length)
     sent += BigInt(data.length)
     left -= BigInt(data.length)
   }
+  // Wasmer leaves the file's own position after the last byte sent.
+  if (file !== undefined) await file.seek(at, 0)
   call.memory.u64(sentPtr, sent)
   return E.SUCCESS as number
 }
