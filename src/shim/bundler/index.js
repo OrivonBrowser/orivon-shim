@@ -417,7 +417,16 @@ function carried(code, file, maps) {
   if (done === void 0) return void 0;
   return maps ? withMap(code, done.code, done.insertions, file) : done.code;
 }
+var handedOver = /* @__PURE__ */ new Set();
+var realPath = (file) => {
+  try {
+    return realpathSync2(file);
+  } catch {
+    return file;
+  }
+};
 function carryContext(source, file) {
+  handedOver.add(realPath(file));
   if (!mayCarry(source)) return source;
   let read = source;
   if (/\.[cm]?ts$/.test(file)) read = loadAmaro().transformSync(source, { mode: "strip-only" }).code;
@@ -458,7 +467,7 @@ function registerContext(build, asked, packageSources, shimNames, isShimPlugin) 
         continue;
       }
       if (real.startsWith(packageSources) || !/\bawait\b/.test(source) || source.includes("$os$")) continue;
-      if (!seen.has(real) || unread.has(real)) missed.push(input);
+      if (!seen.has(real) && !handedOver.has(real) || unread.has(real)) missed.push(input);
     }
     if (missed.length === 0) return void 0;
     return { warnings: [{ text: `AsyncLocalStorage does not follow an await in these files, which another plugin loaded or the shim could not parse (hand them to carryContext from @orivon/shim/plugin): ${missed.sort().join(", ")}` }] };

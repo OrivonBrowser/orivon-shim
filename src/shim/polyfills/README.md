@@ -209,12 +209,13 @@ that is not root, with the virtual root as its home). `getPriority()` and `setPr
 Node does and keep no priority. `os.constants` and `os.devNull` are Node 24's Linux x64 values, written out as data in
 [`os-constants.ts`](os-constants.ts) and built with Node's own attributes, never read from the host.
 
-**`async_hooks` reports what a page can see, and cannot follow an `await`.**
+**`async_hooks` follows an `await` in the code a build rewrote.**
 [`async-hooks.ts`](async-hooks.ts) holds `AsyncLocalStorage` and the ids of the running code,
 [`async-resource.ts`](async-resource.ts) `AsyncResource`, [`async-hooks-registry.ts`](async-hooks-registry.ts) the
 enabled hooks, the id counter, the context a callback runs in and the functions that tell the hooks, and
-[`async-hooks-timers.ts`](async-hooks-timers.ts) the wrappers of the page's timer functions. A page has no
-per-continuation context, so there is one table of current stores. `AsyncLocalStorage#run` and `enterWith` follow
+[`async-hooks-timers.ts`](async-hooks-timers.ts) the wrappers of the page's timer functions. No engine carries a
+context across an `await`; the running frame is one variable ([`../async-context/`](../async-context/README.md)).
+`AsyncLocalStorage#run` and `enterWith` follow
 Node 24's rules over it (`disable` empties the table of the scope it is called in, for every callback scheduled
 there); `AsyncResource` captures the table when it is made and restores it in `runInAsyncScope` and `bind`, which answers
 Node's function: with a `thisArg` a bound `runInAsyncScope`, and an `asyncResource` accessor that warns DEP0172 once. Neither
@@ -230,13 +231,12 @@ global still holds the wrapper: what another party installed since stays, and th
 through. A function an app took before (`const { setTimeout } = globalThis`) is never seen, nor is a timer scheduled
 before the wrappers went on, nor are the shim's own calls on the originals it holds (`globals.ts`), and a `Timeout`
 ended by `close()` reports no `destroy`. A native
-promise, an `await` and every I/O resource are never reported, `promiseResolve` never fires, and a store does not
-follow an `await`, a `.then` or the callback of an event, a fetch, a stream or a worker message. `destroy` reaches the
+promise made by `new Promise` and every I/O resource are never reported, `promiseResolve` never fires, and a store
+does not follow an `await` no build rewrote, or an event of the page's own (a `message`, a DOM event). `destroy` reaches the
 hooks from a microtask after the call that ended the resource, where Node's comes from a later turn of its loop, and for a
 collected `AsyncResource` through a `FinalizationRegistry`. A hook that throws is reported as an uncaught
 error ([`../uncaught.ts`](../uncaught.ts)) in a later tick and the operation goes on, where Node ends the process.
-`express`'s `on-finished` wraps every response in an `AsyncResource` and needs no more. Provisional: what would
-settle the `await` limit is the platform's `AsyncContext`, which no engine ships.
+`express`'s `on-finished` wraps every response in an `AsyncResource` and needs no more.
 
 **`perf_hooks` is the page's own `performance`, plus what Node adds to it.** The entry classes and `performance` are the platform's;
 `Performance`, `PerformanceObserverEntryList` and `PerformanceResourceTiming` are the platform's classes too. The unit suite runs
