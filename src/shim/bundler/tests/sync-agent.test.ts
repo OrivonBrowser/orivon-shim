@@ -67,7 +67,7 @@ describe('a program that names one', () => {
 
   const run = async (source: string): Promise<{ now: unknown, later: unknown }> => {
     const { text } = await build({ 'app.js': source }, 'iife')
-    const context = createContext({ TextDecoder, TextEncoder, URL, console, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, performance, crypto: globalThis.crypto, MessageChannel, AbortController, AbortSignal, EventTarget, Event, document: new EventTarget(), orivon: {}, process })
+    const context = createContext({ Blob, TextDecoder, TextEncoder, URL, console, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, performance, crypto: globalThis.crypto, MessageChannel, AbortController, AbortSignal, EventTarget, Event, document: new EventTarget(), orivon: {}, process })
     runInContext('globalThis.window = globalThis; globalThis.self = globalThis; window.addEventListener = () => {}; window.removeEventListener = () => {}', context)
     runInContext(text, context)
     const now = (context as { out?: unknown }).out
