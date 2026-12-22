@@ -462,7 +462,9 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       registerSyncHold(build, {
         shared: options.modules === 'shared',
         skip: options.role === 'preload' || options.role === 'process',
-        isShimTree
+        isShimTree,
+        // The module the helper loads to run a synchronous child is built with the same plugin.
+        plugin: () => orivonShimPlugin()
       })
       // Every change to an app's own files is a step of this one pass, in the order given.
       // An Electron app's processes are listed in its manifest and built by their own builds (`dirname`).

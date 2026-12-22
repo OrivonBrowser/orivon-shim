@@ -477,10 +477,13 @@ page cannot wait. Three routes get past it, all while the page does not return t
   request over the child's message channel and polls the helper's reply file, whose first four bytes, written last, say
   which request it answers. A reply is at most 2 MiB, so a longer file is asked in parts. The helper's file is plain
   JavaScript with no import, because it runs on the browser's own version of the shim, not the site's: it uses only the
-  `orivon` and `process` a forked child has. A new request is a new `op` there and in `sync-agent.ts`.
+  `orivon` and `process` a forked child has. A new request is a new `op` there and in `sync-agent.ts`. A synchronous
+  child (`op` `run`) is the one that needs more than that: the helper loads it from `orivon-shim-sync-run.js` beside
+  itself ([`../child-process/`](../child-process/)), and counts in the reply file while it runs.
 - **A posted write**, before the helper is up: `orivon.fs.writeFile` of a temporary name, seen by `stat`, then renamed.
 
-The helper is forked at the first call that could need it and ends on `pagehide`, so a page that never needs it forks
+The helper is forked at the first call that could need it and ends on `pagehide`; one that has ended is replaced at the
+next call that needs one, and what waits for one that cannot start goes on without it, after 15 s at the latest. A page that never needs it forks
 nothing. Starting it takes a turn of the event loop, so the plugin holds a page's entry until it answers where a first
 call would need it ([`sync-hold.ts`](sync-hold.ts), [`../bundler/README.md`](../bundler/README.md)): always for a
 synchronous child or database, and for large-file calls where the empty file `.orivon-shim-sync/large` says the site

@@ -2881,7 +2881,7 @@
           "level": "different",
           "members": ["spawn", "execFile"],
           "note": "Run `node` and WebAssembly programs the site ships; a program that is not installed is `ENOENT` and a native one `ENOEXEC`. `node` (`process.execPath`, `node.exe`, `/usr/bin/env node`) runs a script the site serves as `fork` does, and `-e`, `-p`, `-` and a file the program wrote in the site's folder in the site's `orivon-node.js` (one of `shimAssets()`, listed in the manifest's assets; `-e`, `-p` and stdin need `'unsafe-eval'`), where a file's further `require`s need a cross-origin isolated site. `stdio` takes modes, descriptors and streams, nothing past stderr; `shell`, `sh -c` and a utility such as `ls` that the site ships no program for run in the shell `exec` uses; A script started by its path, or found on `PATH` in the site's folder, runs by its `#!` line (`node`, `sh`, `bash` or a utility; an interpreter that is not installed is `ENOENT`), and needs no executable bit. `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` reaches a child that listens for it, on the terms of `fork`. In a cross-origin isolated site the child reads its stdin synchronously and `stdin.write` answers false while it is behind; a child run by the site's child host does the first from the browser release that carries this shim, and never the second. Without shared memory input comes as messages.",
-          "report": "runs node and WebAssembly, not installed programs",
+          "report": "runs node, WebAssembly and a shell, not installed programs",
           "absent": false
         },
         {
@@ -2892,10 +2892,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["spawnSync", "execSync", "execFileSync"],
-          "note": "Works only in a Worker of a site whose manifest sets `crossOriginIsolated`.",
-          "report": "works only in a cross-origin isolated Worker",
+          "note": "The child is one `spawn` can run: the shell and its utilities, `node`, or a program of the site. The page waits for it, so a long command freezes the page, which the browser may offer to close; `exec` does not. Its output arrives when it ends, and it cannot hear from the page that waits for it. The manifest's assets list `orivon-shim-sync-agent.js` and `orivon-shim-sync-run.js`; in a Worker the manifest sets `crossOriginIsolated` instead.",
+          "report": "the page waits while the child runs",
           "absent": false
         },
         {

@@ -77,7 +77,9 @@ across them, is held the same way until a spare thread is up, since a page that 
 ([`../worker/README.md`](../worker/README.md)); `inject` puts the page's own `Atomics.wait` where a bundle names it.
 The plugin writes the helper's file beside the bundle and warns where the app's manifest does not
 list it. A file that names
-`loadEnvFile` is given `fs` and `util` (`named-features.ts`).
+`loadEnvFile` is given `fs` and `util` (`named-features.ts`). A program that names a synchronous child also gets
+`orivon-shim-sync-run.js` written beside its bundle, the module the helper loads to run `spawnSync`, `execSync` and
+`execFileSync`; the manifest lists it too.
 
 A file that names a member Node has on a global and a page lacks is given it ([`../node-globals/`](../node-globals/)):
 `named-features.ts` imports the file that adds it, and `global-bindings.ts`, in a file that names `brotli`, binds

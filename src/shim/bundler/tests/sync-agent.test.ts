@@ -49,6 +49,7 @@ describe('a program that names one', () => {
     const built = await build({ 'app.js': source }, 'esm')
     expect(built.text).toContain(`begin("${need}", false)`)
     expect(built.text).toContain('await held')
+    expect(built.text).toContain('Symbol.for("orivon.shim.sync-script")] = import.meta.url')
     expect(built.emitted).toBe(true)
     expect(built.warnings.join()).toContain('"orivon-shim-sync-agent.js"')
   }, 60_000)
@@ -59,14 +60,14 @@ describe('a program that names one', () => {
   }, 60_000)
 
   it('says nothing where the manifest lists the helper', async () => {
-    const built = await build({ 'app.js': "import { execSync } from 'child_process'\nglobalThis.out = typeof execSync\n" }, 'iife', ['app.js', 'orivon-shim-sync-agent.js'])
+    const built = await build({ 'app.js': "import { execSync } from 'child_process'\nglobalThis.out = typeof execSync\n" }, 'iife', ['app.js', 'orivon-shim-sync-agent.js', 'orivon-shim-sync-run.js'])
     expect(built.warnings).toEqual([])
     expect(built.emitted).toBe(true)
   }, 60_000)
 
   const run = async (source: string): Promise<{ now: unknown, later: unknown }> => {
     const { text } = await build({ 'app.js': source }, 'iife')
-    const context = createContext({ TextDecoder, TextEncoder, URL, console, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, performance, crypto: globalThis.crypto, MessageChannel, AbortController, AbortSignal, EventTarget, Event, document: new EventTarget(), orivon: {}, process })
+    const context = createContext({ Blob, TextDecoder, TextEncoder, URL, console, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, performance, crypto: globalThis.crypto, MessageChannel, AbortController, AbortSignal, EventTarget, Event, document: new EventTarget(), orivon: {}, process })
     runInContext('globalThis.window = globalThis; globalThis.self = globalThis; window.addEventListener = () => {}; window.removeEventListener = () => {}', context)
     runInContext(text, context)
     const now = (context as { out?: unknown }).out
