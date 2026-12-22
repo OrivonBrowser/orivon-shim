@@ -89,3 +89,48 @@ export function fileHandleFromWeb (web: WebFileHandle): FileHandle {
     sync: async () => { await inOrder(commit) }
   }
 }
+
+const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((byte, index) => byte === b[index])
+
+/**
+ * A file held in memory whose every finished write (a `sync`, or a `close`) is handed to `download`, once for each
+ * content: what a save dialog that answers at once writes to, where no file of the person's can be chosen.
+ */
+export function downloadedFileHandle (name: string, download: (name: string, bytes: Uint8Array) => void): FileHandle {
+  let content = new Uint8Array(0)
+  let written = false
+  let handed: Uint8Array | undefined
+  let mtimeMs = Date.now()
+  let finish: () => void = () => {}
+  const closed = new Promise<void>((resolve) => { finish = resolve })
+  const changed = (): void => { written = true; mtimeMs = Date.now() }
+  const commit = (): void => {
+    if (!written || (handed !== undefined && sameBytes(handed, content))) return
+    handed = content.slice()
+    download(name, handed)
+  }
+  const resize = (length: number): void => {
+    const next = new Uint8Array(length)
+    next.set(content.subarray(0, length))
+    content = next
+  }
+
+  return {
+    id: `download-${String(++serial)}`,
+    name,
+    closed,
+    close: async () => { commit(); finish() },
+    read: async ({ position, length }) => content.slice(position, position + length),
+    write: async ({ position, data }) => {
+      if (position + data.length > content.length) resize(position + data.length)
+      content.set(data, position)
+      changed()
+      return data.length
+    },
+    readable: () => { throw refuse('FileHandle.readable', 'unimplemented', 'a saved file has no stream form here; read it by position') },
+    writable: () => { throw refuse('FileHandle.writable', 'unimplemented', 'a saved file has no stream form here; write it by position') },
+    stat: async (): Promise<FileStat> => ({ size: content.length, isFile: true, isDirectory: false, mtimeMs }),
+    truncate: async (length) => { resize(length); changed() },
+    sync: async () => { commit() }
+  }
+}
