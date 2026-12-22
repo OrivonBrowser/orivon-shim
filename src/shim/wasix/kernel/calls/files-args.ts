@@ -35,11 +35,18 @@ export function fileOf (call: Call, fd: number): OpenFile {
   return call.process.fds.need(fd).file
 }
 
-/** The absolute path of the folder `fd` is, which a relative path of the call starts from. */
+/**
+ * The absolute path of the folder `fd` is, which a relative path of the call starts from. A number the program started
+ * a folder on also names that folder when the program has put something that is none there: the C library resolves its
+ * paths against the number.
+ */
 export function baseOf (call: Call, fd: number): string {
-  const file = fileOf(call, fd)
-  if (!(file instanceof DirectoryFile)) fail('ENOTDIR')
-  return file.base()
+  const file = call.process.fds.get(fd)?.file
+  if (file instanceof DirectoryFile) return file.base()
+  const folder = call.process.fds.preopens.get(fd)?.file
+  if (folder instanceof DirectoryFile) return folder.base()
+  if (file === undefined) fail('EBADF')
+  fail('ENOTDIR')
 }
 
 export function iovecsOf (memory: GuestMemory, ptr: number, count: number): Iovec[] {

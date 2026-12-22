@@ -90,13 +90,21 @@ process.stdout.on('error', () => process.exit(141))
 const { module, guestSource } = await bundledHarness()
 // In a terminal the program's own line editing and Ctrl-C are what run, so this one passes each key as it is typed.
 if (options.terminal !== undefined && process.stdin.isTTY) process.stdin.setRawMode(true)
-const result = await module.runProgram(new Uint8Array(readFileSync(file)), {
-  ...options,
-  guestSource,
-  stdin: standardInput(module.InputQueue),
-  stdout: write(process.stdout),
-  stderr: write(process.stderr),
-  ...(process.env.ORIVON_WASIX_TRACE === '1' ? { trace: (line) => process.stderr.write(`${line}\n`) } : {})
-})
+let result
+try {
+  result = await module.runProgram(new Uint8Array(readFileSync(file)), {
+    ...options,
+    guestSource,
+    stdin: standardInput(module.InputQueue),
+    stdout: write(process.stdout),
+    stderr: write(process.stderr),
+    ...(process.env.ORIVON_WASIX_TRACE === '1' ? { trace: (line) => process.stderr.write(`${line}\n`) } : {})
+  })
+} catch (error) {
+  // The number is NOEXEC: bytes that no engine here runs, as a shell reports them.
+  if (error?.errno !== 45) throw error
+  process.stderr.write(`wasix-run: ${file}: cannot execute: ${error.message}\n`)
+  process.exitCode = 126
+}
 process.stdin.destroy()
-process.exitCode = result.signal === null ? result.code : 128 + result.signal
+if (result !== undefined) process.exitCode = result.signal === null ? result.code : 128 + result.signal

@@ -6,6 +6,7 @@ import type { Entry, GuestWorker, PlacedLibrary } from '../messages.js'
 import { Changes } from './changes.js'
 import type { Waiter } from './call.js'
 import { E, fail } from './errno.js'
+import { notAProgram } from './programs/compile.js'
 import type { DescriptorTable, ExitStatus, NewProcess, Process, ProcessSignals, Program, Thread } from './types.js'
 
 export class KernelProcess extends Changes implements Process {
@@ -75,10 +76,10 @@ export class KernelThread extends Changes implements Thread, Waiter {
   }
 }
 
-/** The memory a program imports, made to its limits. A program that does not import a shared memory is not for this host. */
+/** The memory a program imports (compile.ts makes one it defines into an import), made to its limits. */
 export function createMemory (program: Program, wasm: typeof WebAssembly): WebAssembly.Memory {
   const imported = program.info.imports.find((entry) => entry.kind === 'memory')
-  if (imported === undefined || imported.kind !== 'memory' || !imported.limits.shared) throw fail(E.NOEXEC)
+  if (imported === undefined || imported.kind !== 'memory' || !imported.limits.shared) throw notAProgram('the program has no memory for its calls to read')
   const { minimum, maximum } = imported.limits
   try {
     return new wasm.Memory({ initial: minimum, maximum: maximum ?? 65536, shared: true })
