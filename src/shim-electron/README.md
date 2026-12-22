@@ -127,15 +127,40 @@ icon, hash and focus to the tab, `frame-box.ts` lays the element out and zooms i
 `<webview>` under `web.embed`, with no preload and no Node (`shown-page.ts`). What only a browser shows (navigation of
 the element, layout, focus, history) is not in the unit tests.
 
+**Which address goes which way (`answer-source.ts`).** A document has the Web3site's origin, and with it the app, its
+`orivon`, its storage and the preload's bridge, only where its bytes are the app's own and the app serves them under a
+scheme of its own. One whose bytes came from another site, one a handler of `http` or `https` makes, and one of a `data:`
+address never has. The shim's client marks each answer it gets from another site and the stream of its body, so a handler
+that gives one back is known; one that reads the text and answers a text of its own has made the app's document, as in Electron.
+
+| Address | In a window | In an `<iframe>` of a page |
+|---|---|---|
+| a page the build lists, or another file of the site | the app's document | the browser's own frame |
+| a scheme of the app, the handler's own answer | the app's document, with the preload (`served-page.ts`) | a `blob:` of the app's origin |
+| a scheme of the app, answered with another site's bytes or a redirect to it | that site's page in a `<webview>`, under the `web.embed` grant | a sandboxed frame |
+| `http` or `https` with no handler, a `webRequest` listener or none | that site's page in a `<webview>`, under the grant | the browser's own frame; a listener may cancel or redirect it and hears no more |
+| `http` or `https` with a handler that makes the page | an isolated frame | a sandboxed frame |
+| `http` or `https` with a handler that gives back the site's answer | that site's page in a `<webview>`, under the grant | the browser's own frame |
+| `data:` | an isolated frame | the browser's own frame, whose origin is `null` |
+| `about:blank` | an empty document of the app's | the browser's own frame |
+| one the page gives `window.open` | the app's `setWindowOpenHandler`, else a tab of the browser | |
+
+A sandboxed frame is the page's own `<iframe>` with a `sandbox` that never holds `allow-same-origin`, whatever the page
+writes there (`scheme-elements.ts`). An isolated frame (`isolated-page.ts`) is such a frame that the window's `webContents`
+drives: the first script of its document is the runtime script, whose first module (`isolated-start.ts`) starts an agent
+and evaluates nothing else. The agent runs the page's scripts and main's `executeJavaScript`, and tells the tab the title,
+the loads, the windows and links the page asks for, and its requests, all over one `MessagePort`. An `<embed>` cannot be
+sandboxed, so another site's document in one fails; a picture, a video or a PDF is given as it is.
+
 **A view's page runs in a frame of the tab too (`web-contents-view.ts`, `view-frame.ts`).** `View` and
 `WebContentsView` are the window model's: a view's `webContents` is a `webContents` as a window's is, numbered after
 the windows' and in the session its `webPreferences` name, and a window's `contentView` is a `WebContentsView` over the
 window's own `webContents`. A view's first load opens its frame. A page the build lists loads there with its boot and
 joins through `adopt`, as a later window's does, with a runtime of its own; `about:blank` is the frame's empty document;
-a `data:` address of HTML is written into that empty document, with `baseURLForDataURL` as its `<base>`, so main
-scripts it as Electron's main scripts any view. Any other address is refused by name: the site's policy frames only
+a `data:` address of HTML is a frame with an origin of its own (below), with `baseURLForDataURL` as its `<base>`, which main
+scripts as Electron's main scripts any view. Any other address is refused by name: the site's policy frames only
 its own pages, and the tab could not script a page of another site if it did. A page with no boot has no Node, as a
-sandboxed view has none; before it is written the window model hands it to `openToOtherOrigins` with the origin the page
+sandboxed view has none; before any of it runs the window model hands it to `openToOtherOrigins` with the origin the page
 has in Electron (`null`, or the origin of `baseURLForDataURL`), so its `fetch` and `XMLHttpRequest` reach other
 origins through the shim's client in the view's session, with its cookies and hooks, and read another origin's answer
 only where CORS allows that origin, unless the view was made with `webSecurity: false`. A view added, through its
@@ -273,7 +298,8 @@ answer's, in Electron's order and with Electron's details: a cancelled one fails
 request the shim's client sends passes them: `net.fetch`, `session.fetch`, `net.request`, the page of a window without
 web security, and, once a first listener is set, the other-origin requests of every page that a filter takes
 (`page-requests.ts`): `fetch` and `XMLHttpRequest` under the browser's CORS rule, judged after `onHeadersReceived`, and
-the elements that load an address. A request to the site's own origin, a navigation, a stylesheet's `url()` and a
+the elements that load an address. Of an element the browser's parser made, and of a frame of another site, only
+`onBeforeRequest` hears: the browser has asked for it, or loads it itself. A request to the site's own origin, a navigation, a stylesheet's `url()` and a
 WebSocket pass no hook. The client speaks HTTP/1.1, so `requestHeaders` names are written as HTTP/1.1 writes them,
 `responseHeaders` names in lower case as Chromium shows an HTTP/2 answer, and what a hook gives back is read without
 regard to case.

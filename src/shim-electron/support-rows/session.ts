@@ -5,8 +5,12 @@ import { LISTEN, each, of, type SupportRow } from '../support-row.ts'
 /** What every `session.webRequest` row says first: which requests a listener hears. */
 const HOOKED = 'Once a listener is set, a request for another origin than the site\'s that a filter takes is shown to it: the pages\' `fetch` ' +
   'and `XMLHttpRequest` (under the browser\'s CORS rule, judged after `onHeadersReceived`), the elements that load an address (images, media, ' +
-  'frames, scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. Those requests go through ' +
+  'scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. So are those of a view in it: its `about:blank` or `data:` page\'s. Those requests go through ' +
   'the shim\'s client, so they need the site\'s network permission for the host; an element whose host has none loads as the browser loads it. ' +
+  'An element is asked for once and a cancelled one never, where a script sets its address or writes or copies its markup, and where it is a ' +
+  'script of the page\'s own file that the build holds. An image, stylesheet or medium in the page\'s own file is asked for by the browser as it ' +
+  'reads the file: only `onBeforeRequest` hears it, and a cancelled one is taken off the page, already fetched. A frame of another site is ' +
+  'loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. ' +
   'Never shown: one to the site\'s own origin, a navigation, a stylesheet\'s `url()` and a WebSocket. The filter\'s `urls`, `excludeUrls` and ' +
   '`types` apply; the details are Electron\'s, without `frame` and `ip`.'
 
