@@ -315,7 +315,7 @@ export class TcpSocket extends Socket {
       return {
         ...edges, error, readable, available: connection.available,
         writable: connection.room > 0 || connection.writeShut || error !== 0,
-        hangup: error !== 0 || (connection.ended && connection.writeShut)
+        hangup: error !== 0 || (connection.ended && connection.writeShut), readClosed: connection.ended
       }
     }
     if (this.#state === 'listening') {
