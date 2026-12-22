@@ -12,6 +12,7 @@ export const FEATURE_MODULES = {
   'orivon-node-shim/builtins-all': 'polyfills/cjs-builtins-all.ts',
   'orivon-node-shim/builtins-sqlite': 'polyfills/cjs-builtins-sqlite.ts',
   'orivon-node-shim/addon': 'addon/index.ts',
+  'orivon-node-shim/bundle-require': 'polyfills/bundle-require.ts',
   'orivon-node-shim/fs': 'fs/fs.ts',
   'orivon-node-shim/util': 'polyfills/util.ts',
   'orivon-node-shim/process-bindings': 'polyfills/process-bindings.ts',
