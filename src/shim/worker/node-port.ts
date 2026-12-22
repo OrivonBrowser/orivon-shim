@@ -41,6 +41,7 @@ import { codedError } from '../node-errors.js'
 import { mapDeep } from './deep-map.js'
 import { Fifo } from './fifo.js'
 import { FORK_LIVENESS_SYMBOL } from './symbols.js'
+import { carrySignals, receivedSignal } from './signal-transfer.js'
 
 const INTERNAL = Symbol('orivon.node-message-port')
 /** The method a transfer calls on the wrapper it took the port from: a symbol every copy of this module shares, as the wrapper may be another copy's. */
@@ -161,7 +162,7 @@ function forward (port: MessagePort, data: unknown): void {
 }
 
 function wrapReceived (item: unknown): unknown {
-  return item instanceof MessagePort ? wrapPort(item) : item
+  return item instanceof MessagePort ? wrapPort(item) : receivedSignal(item)
 }
 
 let linkPair: (first: NodeMessagePort, second: NodeMessagePort) => void
@@ -358,7 +359,9 @@ export class NodeMessagePort extends EventEmitter {
     refuseUntransferable(list)
     // Before the one-level unwrapping below, which copies a plain object and with it forgets its mark.
     refuseUncloneable(value)
-    this.#send(mapDeep(value, toRaw), list.map(toRaw) as Transferable[])
+    const signals = carrySignals(value, list)
+    this.#send(mapDeep(signals.value, toRaw), signals.list.map(toRaw) as Transferable[])
+    signals.commit()
     transferredAway(list)
   }
 
