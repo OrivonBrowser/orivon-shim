@@ -180,9 +180,9 @@ export function doMkdirSync (path: PathLike, opts: MkdirOptions | undefined, cal
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) { assertAncestorMkdirAllowed(ancestor, opts); return undefined }
   const recursive = opts?.recursive === true
-  if (!recursive && isKeptLinkSync(path, 'mkdir', 'fs.mkdirSync')) throw fsError('EEXIST', 'file already exists', call.syscall, pathText(path))
   const confined = confineSync(path, 'mkdir', 'fs.mkdirSync')
   if (isRootPath(confined)) { assertRootMkdirAllowed(opts); return undefined }
+  if (!recursive && isKeptLinkSync(path, 'mkdir', 'fs.mkdirSync')) throw fsError('EEXIST', 'file already exists', call.syscall, pathText(path))
   const first = recursive ? firstFolderMadeSync(pathText(path), folderOrFileExistsSync) : undefined
   guardedSync(() => { syncFs('fs.mkdirSync').mkdir(confined, recursive ? { recursive: true } : undefined) }, call)
   if (!recursive || first !== undefined) {

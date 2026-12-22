@@ -37,7 +37,7 @@ export interface OpenRequest {
   /** O_DIRECTORY: the open fails ENOTDIR unless the path is a folder. */
   readonly directory: boolean
   /** O_NOFOLLOW: the open fails ELOOP on a symbolic link. */
-  readonly noFollow?: boolean
+  readonly noFollow?: boolean | undefined
 }
 
 export function openRequest (flags: string | number | null | undefined): OpenRequest {

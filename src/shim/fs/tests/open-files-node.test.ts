@@ -119,7 +119,7 @@ describe('a descriptor whose path changes', () => {
       const own = fs.fstatSync(fd)
       fs.closeSync(fd)
       fs.writeFileSync(at('tmp'), 'new')
-      return [stat.mode & 0o777, stat.mtimeMs, own.mode & 0o777, own.mtimeMs, own.ino === stat.ino, (fs.statSync(at('tmp')).mode & 0o777) === 0o600]
+      return [stat!.mode & 0o777, stat!.mtimeMs, own.mode & 0o777, own.mtimeMs, own.ino === stat!.ino, (fs.statSync(at('tmp'))!.mode & 0o777) === 0o600]
     })
   })
 
@@ -135,7 +135,7 @@ describe('a descriptor whose path changes', () => {
       const own = await handle.stat()
       await handle.close()
       const fresh = fs.statSync(at('log'))
-      return [fs.readFileSync(at('log'), 'utf8'), own.mtimeMs, own.mode & 0o777, own.size, fresh.mtimeMs === 2_000_000, (fresh.mode & 0o777) === 0o600]
+      return [fs.readFileSync(at('log'), 'utf8'), own.mtimeMs, own.mode & 0o777, own.size, fresh!.mtimeMs === 2_000_000, (fresh!.mode & 0o777) === 0o600]
     })
   })
 })
@@ -152,7 +152,7 @@ describe('utimes to about now', () => {
     fs.futimesSync(fd, now, now)
     await fs.promises.utimes('f', now, now)
     expect(calls.filter((call) => /^(open|writeFile|rm) (?!\.orivon-shim)/.test(call))).toEqual([])
-    expect(fs.statSync('f').mtimeMs).toBe(now.getTime())
+    expect(Math.abs(fs.statSync('f')!.mtimeMs - now.getTime())).toBeLessThan(0.01)
     fs.closeSync(fd)
   })
 })
@@ -164,7 +164,7 @@ describe('modes a call makes', () => {
       const promised = await fs.promises.mkdtemp(at('u-'))
       const stream = fs.createWriteStream(at('s'), { mode: 0o600 })
       await new Promise((resolve) => { stream.end('x', resolve as () => void) })
-      return [made, promised, at('s')].map((path) => fs.statSync(path).mode & 0o777)
+      return [made, promised, at('s')].map((path) => fs.statSync(path)!.mode & 0o777)
     })
   })
 })

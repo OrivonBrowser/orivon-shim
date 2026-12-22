@@ -128,7 +128,7 @@
           "members": [
             "appendFileSync", "openSync", "readSync", "writeSync", "writevSync", "fstatSync", "fchmodSync"
           ],
-          "note": "On the page a descriptor's bytes are cached and each write is posted to a helper, a child the shim forks (`orivon-shim-sync-agent.js`, listed in `assets`), without waiting: `fsyncSync`, `closeSync` and `ftruncateSync` wait for it, and a write that fails is thrown by the next of those or by the next write after it, not by the `writeSync` that made it. Bytes another realm writes are seen from the next task of the event loop. Before the helper is up, and in a page outside an app tab, a file of 2 MiB or less is held whole and written back at the end of each microtask, and a larger one is refused. A Worker needs `crossOriginIsolated`. Descriptors 0, 1 and 2 are `process.stdin`, `process.stdout` and `process.stderr`. A call the origin's call budget refuses is waited for. `writevSync` joins the buffers into one write. No mode is kept.",
+          "note": "On the page a descriptor's bytes are cached and each write is posted to a helper, a child the shim forks (`orivon-shim-sync-agent.js`, listed in `assets`), without waiting: `fsyncSync`, `closeSync` and `ftruncateSync` wait for it, and a write that fails is thrown by the next of those or by the next write after it, not by the `writeSync` that made it. Bytes another realm writes are seen from the next task of the event loop. Before the helper is up, and in a page outside an app tab, a file of 2 MiB or less is held whole and written back at the end of each microtask, and a larger one is refused. A Worker needs `crossOriginIsolated`. Descriptors 0, 1 and 2 are `process.stdin`, `process.stdout` and `process.stderr`. A call the origin's call budget refuses is waited for. `writevSync` joins the buffers into one write. The `mode` of a file `openSync` makes and that of `fchmodSync` are kept and not enforced.",
           "report": "a failed write is thrown at the next fsync or close",
           "absent": false
         },
@@ -184,7 +184,7 @@
         {
           "level": "different",
           "members": ["watch"],
-          "note": "Sees only the writes your own site made. In a folder or file the person picked, where other programs write too, it looks every two seconds instead, at most 200 entries a look, and tells what changed.",
+          "note": "Sees only the writes your own site made. In a folder or file the person picked, where other programs write too, it looks every two seconds instead, at most 200 calls a look, so a large tree is covered over several looks and a change in it is told later, and tells what changed. A folder listed like one it is in, as a link back to it is, is not walked.",
           "report": "writes made outside this site are missed",
           "absent": false
         },
@@ -192,7 +192,7 @@
           "level": "different",
           "members": ["chmod", "fchmod", "lchmod", "chmodSync", "lchmodSync"],
           "note": "The mode is kept and `stat` answers it from then on; nothing enforces it, so a file without read bits is still read. The shim keeps it in `.orivon-shim-links/` at the site's root, so it outlives a reload and every page, Worker and tab of the site sees it, and the disk, a child process and other programs do not. `lchmod` exists here, though Node on Linux has none.",
-          "report": "the mode is checked, never set",
+          "report": "the mode is kept and not enforced",
           "absent": false
         },
         {
@@ -212,7 +212,7 @@
         {
           "level": "different",
           "members": ["createReadStream", "createWriteStream"],
-          "note": "Answer an `fs.ReadStream` or `fs.WriteStream`, with Node's `fs`, `signal` and `FileHandle` options. Without the `fs` option the file is opened and read directly, so a replaced `fs.open` or `fs.read` is not called, and `mode` is not kept, as no file here has a mode.",
+          "note": "Answer an `fs.ReadStream` or `fs.WriteStream`, with Node's `fs`, `signal` and `FileHandle` options. Without the `fs` option the file is opened and read directly, so a replaced `fs.open` or `fs.read` is not called. The `mode` of a file the stream makes is kept and not enforced.",
           "report": "a replaced fs.open is not used without the fs option",
           "absent": false
         },
@@ -241,13 +241,13 @@
           "level": "different",
           "members": ["link", "linkSync"],
           "note": "Two names for one file, kept by the shim: the bytes move to a hidden file and each name leads to it, so a write through one is seen through the other and `nlink` and `ino` agree. While a file has two or more names, a reader that does not go through these links (a program under `node:wasi`, a child routed to an older browser, the browser's file list, a backup) sees each name as an empty file; when one name is left it is an ordinary file again. A folder is `EPERM`, a taken name `EEXIST`, and a picked file or folder `EXDEV`. `linkSync` works on the page, and in a Worker it needs `crossOriginIsolated`.",
-          "report": "hard links cannot be made",
+          "report": "hard links are two names the shim keeps",
           "absent": false
         },
         {
           "level": "different",
           "members": ["utimes", "futimes", "lutimes", "utimesSync", "lutimesSync"],
-          "note": "The times are kept by the shim, and `stat` answers them until the file is written, removed or replaced; `rename` moves them. The shim keeps it in `.orivon-shim-links/` at the site's root, so it outlives a reload and every page, Worker and tab of the site sees it, and the disk, a child process and other programs do not. A time within 2 s of now also writes the file's first byte again (in a folder, makes and removes a file), so the disk's own time moves. `futimes` takes a descriptor from `open`, `lutimes` sets the times of a link the shim keeps, and a time of `NaN` is left as it is. `utimesSync` and `lutimesSync` work on the page, where they move the disk's time of a folder or an empty file only, and in a Worker they need `crossOriginIsolated`.",
+          "note": "The times are kept by the shim, and `stat` answers them until the file is written, removed or replaced; `rename` moves them. The shim keeps it in `.orivon-shim-links/` at the site's root, so it outlives a reload and every page, Worker and tab of the site sees it, and the disk, a child process and other programs do not. A time within 2 s of now also makes and removes a file in a folder, so a folder's time moves on the disk; a file's stays, as moving it would write the file's bytes. `futimes` takes a descriptor from `open`, `lutimes` sets the times of a link the shim keeps, and a time of `NaN` is left as it is. `utimesSync` and `lutimesSync` work on the page, and in a Worker they need `crossOriginIsolated`.",
           "report": "times are kept by the shim, not on the disk",
           "absent": false
         },
@@ -422,7 +422,7 @@
         {
           "level": "different",
           "members": ["open"],
-          "note": "The `FileHandle` has every member Node's has. `read`, `write`, `writeFile`, `appendFile` and `readFile` take the forms, options and checks Node's take, `writeFile` writing an iterable too, and only the size of the pieces between two looks at a `signal` differs, so an abort lands at another byte. Its `writev` joins the buffers into one write. `chmod` and `chown` check their arguments and set nothing, `utimes` keeps the times in the shim and not in the file, `datasync` is `sync`, and `getAsyncId` counts handles, with no async hooks behind it. `createReadStream` and `createWriteStream` ignore an `fs` option, which Node refuses with `ERR_METHOD_NOT_IMPLEMENTED`. The descriptor leaves the table when `close()` is called, so `fs.fstat(fh.fd)` made while a call is still running is `EBADF`, where Node answers.",
+          "note": "The `FileHandle` has every member Node's has. `read`, `write`, `writeFile`, `appendFile` and `readFile` take the forms, options and checks Node's take, `writeFile` writing an iterable too, and only the size of the pieces between two looks at a `signal` differs, so an abort lands at another byte. Its `writev` joins the buffers into one write. `chmod` keeps the mode in the shim and `chown` checks its arguments and sets nothing, `utimes` keeps the times in the shim and not in the file, both for the file the handle opened, followed through a rename made by the same realm, `datasync` is `sync`, and `getAsyncId` counts handles, with no async hooks behind it. `createReadStream` and `createWriteStream` ignore an `fs` option, which Node refuses with `ERR_METHOD_NOT_IMPLEMENTED`. The descriptor leaves the table when `close()` is called, so `fs.fstat(fh.fd)` made while a call is still running is `EBADF`, where Node answers.",
           "report": "writev joins the buffers",
           "absent": false
         },
@@ -464,7 +464,7 @@
         {
           "level": "different",
           "members": ["watch"],
-          "note": "Sees only the writes your own site made. In a folder or file the person picked, where other programs write too, it looks every two seconds instead, at most 200 entries a look, and tells what changed.",
+          "note": "Sees only the writes your own site made. In a folder or file the person picked, where other programs write too, it looks every two seconds instead, at most 200 calls a look, so a large tree is covered over several looks and a change in it is told later, and tells what changed. A folder listed like one it is in, as a link back to it is, is not walked.",
           "report": "writes made outside this site are missed",
           "absent": false
         },
@@ -472,7 +472,7 @@
           "level": "different",
           "members": ["chmod", "lchmod"],
           "note": "The mode is kept and `stat` answers it from then on; nothing enforces it, so a file without read bits is still read. The shim keeps it in `.orivon-shim-links/` at the site's root, so it outlives a reload and every page, Worker and tab of the site sees it, and the disk, a child process and other programs do not.",
-          "report": "the mode is checked, never set",
+          "report": "the mode is kept and not enforced",
           "absent": false
         },
         {
@@ -514,7 +514,7 @@
           "level": "different",
           "members": ["link"],
           "note": "Two names for one file, kept by the shim: the bytes move to a hidden file and each name leads to it, so a write through one is seen through the other and `nlink` and `ino` agree. While a file has two or more names, a reader that does not go through these links (a program under `node:wasi`, a child routed to an older browser, the browser's file list, a backup) sees each name as an empty file; when one name is left it is an ordinary file again. A folder is `EPERM`, a taken name `EEXIST`, and a picked file or folder `EXDEV`.",
-          "report": "hard links cannot be made",
+          "report": "hard links are two names the shim keeps",
           "absent": false
         },
         {
