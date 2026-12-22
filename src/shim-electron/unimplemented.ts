@@ -15,6 +15,13 @@ import { refuse } from './errors.js'
 import type { ElectronShimError } from './errors.js'
 
 /**
+ * What a program or a library looks up on any object without meaning a member of it: `JSON.stringify` asks `toJSON`,
+ * `await` asks `then`, a compiled default import asks `__esModule`, React, test matchers and DOM checks ask theirs.
+ * A stand-in would be called, or taken for the thing asked about. Symbols pass through to the object already.
+ */
+const PROBED_NAMES: ReadonlySet<string> = new Set(['__esModule', 'then', 'toJSON', 'inspect', 'constructor', '$$typeof', 'asymmetricMatch', 'nodeType'])
+
+/**
  * Wraps `known` so every property already on it works exactly as it does
  * today. Any OTHER property no longer throws on the read itself (A169) --
  * it returns a function (named after the prop, for a legible stack) whose
@@ -33,9 +40,8 @@ export function refusingProxy<T extends object> (known: T, classify: (prop: stri
       if (typeof prop === 'symbol' || Reflect.has(target, prop)) {
         return Reflect.get(target, prop, receiver)
       }
-      // A Node module has neither: a stand-in for `__esModule` makes a compiled default import (TypeScript's
-      // `__importDefault`) take a stand-in as the module, and one for `then` makes `await` call it.
-      if (prop === '__esModule' || prop === 'then') return undefined
+      // A Node module has none of these, and code asks any object for them (PROBED_NAMES).
+      if (PROBED_NAMES.has(prop)) return undefined
       let standIn = standIns.get(prop)
       if (standIn === undefined) {
         standIn = refusingFunction(prop, classify)

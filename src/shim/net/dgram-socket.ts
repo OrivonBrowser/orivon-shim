@@ -30,6 +30,7 @@ import { toBytes, toBytesJoined } from '../stream-bytes.js'
 import { isIP } from './isip.js'
 import { validatePort } from './args.js'
 import { lookup } from './dns-lookup.js'
+import { installConnect } from './dgram-connect.js'
 import * as options from './dgram-options.js'
 import { notRunning, type SocketState } from './dgram-options.js'
 import { refusedOpen } from './refused.js'
@@ -139,6 +140,13 @@ export function refusalsOf (socket: Socket): ReadableStream<SendRefusal> | undef
 
 const setReceiveSize = options.setBufferSize('uv_recv_buffer_size')
 const setSendSize = options.setBufferSize('uv_send_buffer_size')
+
+export interface Socket {
+  connect (port: number, address?: string, callback?: (error?: Error) => void): void
+  connect (port: number, callback?: (error?: Error) => void): void
+  disconnect (): void
+  remoteAddress (): { address: string, family: string, port: number }
+}
 
 export class Socket extends EventEmitter {
   private readonly bindFn: UdpBindFn
@@ -333,3 +341,5 @@ export class Socket extends EventEmitter {
     options.dropSourceSpecificMembership(this.optionState(), sourceAddress, groupAddress)
   }
 }
+
+installConnect(Socket)
