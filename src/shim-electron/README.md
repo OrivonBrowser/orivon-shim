@@ -308,7 +308,9 @@ registered is found. Its text is evaluated by the page's own `eval`: the page's 
 app's through `module`'s loader, and Node's modules where `webPreferences` leave the sandbox. Which pages run preloads
 is the same as for a bundled one.
 A script main writes from one of its own functions by `toString()`, as `electron-log` does, names `process` and
-`Buffer` as main's bundle does (`process2`), so those names are bound too.
+`Buffer` as main's bundle does (`process2`), so those names are bound too, and `webContents.executeJavaScript` binds them
+for such a function. In a file the preload requires, `electron` answers as it does in the preload: the shared runtime
+registers it with `module`'s loader.
 
 **Page layer (`page-layer.ts`).** A dialog, a menu or a painted window is drawn by the shim in a host element with a
 closed shadow root, so the app's styles and queries do not reach it, and put in the browser's top layer, which no

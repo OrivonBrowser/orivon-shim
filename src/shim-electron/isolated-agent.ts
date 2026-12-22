@@ -17,6 +17,7 @@ import { addStyle } from './insert-css.js'
 import { runAttributes } from './isolated-handlers.js'
 import { createInputSender, type InputRealm } from './input-events.js'
 import { createIsolatedNode } from './isolated-ipc.js'
+import { bindBundledNames } from './preload-file.js'
 import { placeLocation, renameLocation } from './isolated-location.js'
 import { otherOriginXhr } from './other-origins-xhr.js'
 import { createMirror } from './clipboard-mirror.js'
@@ -72,7 +73,12 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
 
   port.onmessage = ({ data, ports }: MessageEvent<FromTab>): void => {
     if (data.say === 'message') node?.heard(data.channel, data.args, ports)
-    else if (data.say === 'run') void reply(data.id, () => (view.eval as (code: string) => unknown)(renameLocation(data.code)))
+    else if (data.say === 'run') {
+      void reply(data.id, () => {
+        bindBundledNames(view, data.code)
+        return (view.eval as (code: string) => unknown)(renameLocation(data.code))
+      })
+    }
     else if (data.say === 'copy') {
       void reply(data.id, async () => {
         const { svg, base } = data.paper === undefined ? await copyOfPage(readable()) : await paperCopy(readable(), data.paper)
