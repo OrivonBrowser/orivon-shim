@@ -10,19 +10,9 @@
       "rows": [
         {
           "level": "full",
-          "members": [
-            "close", "fsync", "ftruncate", "rename", "unlink", "copyFile", "mkdtemp", "read", "write",
-            "constants", "_toUnixTimestamp", "Dirent", "Stats", "truncate", "fdatasync", "exists"
-          ],
+          "members": ["close", "fsync", "ftruncate", "rename", "unlink", "read", "write"],
           "note": "",
           "report": "",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["readFile", "appendFile"],
-          "note": "`mode` is checked and not kept, as no file here has a mode.",
-          "report": "mode is checked and not kept",
           "absent": false
         },
         {
@@ -47,47 +37,55 @@
           "absent": false
         },
         {
-          "level": "different",
-          "members": ["open"],
-          "note": "`mode` is checked and not kept, as no file here has a mode. `O_DIRECT` is accepted and dropped: writes go through the browser's own cache. A descriptor serves the callback, promise and `*Sync` calls with one position; descriptors 0, 1 and 2 are `process.stdin`, `process.stdout` and `process.stderr`. In a Worker of a site whose manifest sets `crossOriginIsolated`, `open` also opens the file for the `*Sync` calls, so it holds two handles of the browser; on the page that second one is opened only when a `*Sync` call uses the descriptor.",
-          "report": "mode is checked and not kept",
+          "level": "full",
+          "members": ["copyFile"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["mkdtemp"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "partial",
+          "members": ["readdirSync"],
+          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. `recursive` is ignored, the root of the site's folder cannot be listed, and `withFileTypes` takes a `stat` per entry.",
+          "report": "recursive is ignored",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["writev"],
-          "note": "The buffers are joined into one write, so they are held in memory a second time.",
-          "report": "the buffers are joined into one write",
+          "members": [
+            "accessSync", "existsSync", "mkdirSync", "mkdtempSync", "readlinkSync", "realpathSync",
+            "renameSync", "rmdirSync", "unlinkSync"
+          ],
+          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. The limits of the callback form apply too.",
+          "report": "waits for the call budget, holding the page",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["readFileSync", "copyFileSync"],
+          "members": ["rmSync"],
+          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. On the page a tree of more than 4096 entries is removed by a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`; without it such a tree is refused. The limits of the callback form apply too.",
+          "report": "waits for the call budget, holding the page",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["copyFileSync"],
           "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper is forked at the first call that needs it and answers once the page has returned to its event loop. The plugin holds the entry of a program that names such a call until it answers, where the site is known to hold a file over 2 MiB (any realm's read or write of one records it); the first such read of a file the site has never read or written through this package is refused for its size (`limit`), and the next load has it. A page outside an app tab has no helper and is refused such a read. The limits of the callback form apply too.",
           "report": "large files need the helper listed in assets",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["writeFileSync"],
-          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. On the page a write over 2 MiB goes through the helper (`orivon-shim-sync-agent.js`, listed in `assets`), and before it is up is posted to a temporary name and renamed once whole. A `flag` other than `w` writes through a descriptor, as `openSync`'s row says. The limits of the callback form apply too.",
-          "report": "large files and flags go through a helper",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": [
-            "appendFileSync", "openSync", "readSync", "writeSync", "writevSync", "fstatSync", "fchmodSync"
-          ],
-          "note": "On the page a descriptor's bytes are cached and each write is posted to a helper, a child the shim forks (`orivon-shim-sync-agent.js`, listed in `assets`), without waiting: `fsyncSync`, `closeSync` and `ftruncateSync` wait for it, and a write that fails is thrown by the next of those or by the next write after it, not by the `writeSync` that made it. Bytes another realm writes are seen from the next task of the event loop. Before the helper is up, and in a page outside an app tab, a file of 2 MiB or less is held whole and written back at the end of each microtask, and a larger one is refused. A Worker needs `crossOriginIsolated`. Descriptors 0, 1 and 2 are `process.stdin`, `process.stdout` and `process.stderr`. A call the origin's call budget refuses is waited for. `writevSync` joins the buffers into one write. No mode is kept.",
-          "report": "a failed write is thrown at the next fsync or close",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["closeSync"],
-          "note": "The descriptor is gone at once. A descriptor from `openSync` waits for what was written to reach the disk, and throws what failed; one from `open` alone closes behind the calls already started on it, and a failed close there is raised later as an uncaught error. A Worker's `openSync` descriptor needs `crossOriginIsolated`.",
-          "report": "a failed close can be raised later, not thrown",
+          "members": ["readFileSync"],
+          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper is forked at the first call that needs it and answers once the page has returned to its event loop. The plugin holds the entry of a program that names such a call until it answers, where the site is known to hold a file over 2 MiB (any realm's read or write of one records it); the first such read of a file the site has never read or written through this package is refused for its size (`limit`), and the next load has it. A page outside an app tab has no helper and is refused such a read. The limits of the callback form apply too.",
+          "report": "large files need the helper listed in assets",
           "absent": false
         },
         {
@@ -116,13 +114,6 @@
           "members": ["access", "realpath"],
           "note": "`access` only checks that the path exists, whatever the mode. `realpath` follows the links the shim keeps and answers the confined path.",
           "report": "only checks that the path exists",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["writeFile"],
-          "note": "Writes what Node writes, a path, a descriptor or a `FileHandle`, with `flag`, `signal` and `flush`, and fails `ENOENT` for a folder that is not there. `mode` is checked and not kept, as no file here has a mode.",
-          "report": "mode is checked and not kept",
           "absent": false
         },
         {
@@ -168,17 +159,17 @@
           "absent": false
         },
         {
+          "level": "full",
+          "members": ["constants"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
           "level": "partial",
           "members": ["promises"],
           "note": "The same object as `fs/promises`. Members it lacks refuse by name.",
           "report": "fs.promises lacks some members",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["chown", "fchown", "lchown", "chownSync", "fchownSync", "lchownSync"],
-          "note": "Check their arguments and that the path or descriptor exists, then do nothing: no owner is stored, so a call that asks for another user succeeds where Node fails `EPERM`. `lchown` follows a link the shim keeps. `chownSync` and `lchownSync` work on the page, and `fchownSync` takes any open descriptor.",
-          "report": "the owner is checked, never set",
           "absent": false
         },
         {
@@ -189,17 +180,24 @@
           "absent": false
         },
         {
-          "level": "different",
-          "members": ["utimes", "futimes", "lutimes", "utimesSync", "lutimesSync"],
-          "note": "The times are kept in a table of this page or Worker, not on the disk. A `stat` of the file answers them, with the change time set to the call, until the file is written, removed or replaced: the table then finds another size or modification time and drops them. `rename` moves them. Another realm of the site, a WASI program, a child process and the disk never see them, and a reload loses them. The table holds 100000 files. `lutimes` sets the times of a link the shim keeps, `futimes` takes any open descriptor, and a time of `NaN` is left as it is. `utimesSync` and `lutimesSync` work on the page, and in a Worker they need `crossOriginIsolated`.",
-          "report": "times live in a table of this page or Worker",
+          "level": "full",
+          "members": ["_toUnixTimestamp"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "different",
-          "members": ["futimesSync"],
-          "note": "As `futimes`, over a descriptor from `openSync` or `open`, on the page and in a Worker, which needs `crossOriginIsolated`.",
-          "report": "times are kept by the shim, not on the disk",
+          "level": "full",
+          "members": ["Dirent", "Stats"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["truncate", "fdatasync", "exists"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -207,13 +205,6 @@
           "members": ["truncateSync"],
           "note": "On the page the file is read, cut or padded with zeros and written back, and a length of 0 writes an empty file. On the page a file over 2 MiB goes through a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`. The helper is forked at the first call that needs it and answers once the page has returned to its event loop. The plugin holds the entry of a program that names such a call until it answers, where the site is known to hold a file over 2 MiB (any realm's read or write of one records it); the first such read of a file the site has never read or written through this package is refused for its size (`limit`), and the next load has it. A page outside an app tab has no helper and is refused such a read. In a Worker, which needs `crossOriginIsolated`, it truncates the opened file in place. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page.",
           "report": "large files need the helper listed in assets",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["ftruncateSync", "fsyncSync", "fdatasyncSync"],
-          "note": "Work on a descriptor on the page and in a Worker, which needs `crossOriginIsolated`. On the page they wait for the helper's answer, after every write posted before them; before the helper is up, `fsyncSync` writes the file by path, which is as far as the page can push it.",
-          "report": "the page waits for its helper",
           "absent": false
         },
         {
@@ -235,20 +226,6 @@
           "members": ["glob", "globSync"],
           "note": "Walk as Node 24 does, through `lstat` and `readdir`, matched by `minimatch` with the options Node gives it, for `cwd`, `exclude` (a function or patterns), `withFileTypes` and a list of patterns. A pattern that has to list the site's root folder fails `EACCES`, as `readdir` of it does, where Node would list it. `globSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does; it fails `ENOSYS` in a picked folder, which `glob` walks.",
           "report": "a pattern that lists the site's root fails EACCES",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["readv"],
-          "note": "The views are read as one `read` into a buffer as long as all of them, which is split across the views, so that buffer is held in memory a second time.",
-          "report": "the views are read as one read, then split",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["readvSync"],
-          "note": "On a descriptor from `openSync` or `open`, on the page and in a Worker, which needs `crossOriginIsolated`; the page's limits are `openSync`'s. The views are read as one `readSync`, then split.",
-          "report": "the page limits of openSync apply",
           "absent": false
         },
         {
@@ -281,33 +258,102 @@
         },
         {
           "level": "different",
-          "members": ["Utf8Stream"],
-          "note": "Node 24.11.1's class over this shim's `open`, `write`, `fsync`, `close` and `mkdir`, and over `options.fs` as in Node. Descriptors 1 and 2 are `process.stdout` and `process.stderr`. `sync: true` writes with the `*Sync` calls, with the limits of `openSync`'s row, and its pause between retries holds a page. `contentMode: 'buffer'` fails as it does in Node 24.11.1.",
-          "report": "sync writes on the page reach disk through a helper",
+          "members": ["readFile", "appendFile"],
+          "note": "`mode` is checked and not kept, as no file here has a mode.",
+          "report": "mode is checked and not kept",
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["readdirSync"],
-          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. `recursive` is ignored, the root of the site's folder cannot be listed, and `withFileTypes` takes a `stat` per entry.",
-          "report": "recursive is ignored",
+          "level": "different",
+          "members": ["open"],
+          "note": "`mode` is checked and not kept, as no file here has a mode. `O_DIRECT` is accepted and dropped: writes go through the browser's own cache. A descriptor serves the callback, promise and `*Sync` calls with one position; descriptors 0, 1 and 2 are `process.stdin`, `process.stdout` and `process.stderr`. In a Worker of a site whose manifest sets `crossOriginIsolated`, `open` also opens the file for the `*Sync` calls, so it holds two handles of the browser; on the page that second one is opened only when a `*Sync` call uses the descriptor.",
+          "report": "mode is checked and not kept",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["writev"],
+          "note": "The buffers are joined into one write, so they are held in memory a second time.",
+          "report": "the buffers are joined into one write",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["writeFileSync"],
+          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. On the page a write over 2 MiB goes through the helper (`orivon-shim-sync-agent.js`, listed in `assets`), and before it is up is posted to a temporary name and renamed once whole. A `flag` other than `w` writes through a descriptor, as `openSync`'s row says. The limits of the callback form apply too.",
+          "report": "large files and flags go through a helper",
           "absent": false
         },
         {
           "level": "different",
           "members": [
-            "accessSync", "existsSync", "mkdirSync", "mkdtempSync", "readlinkSync", "realpathSync",
-            "renameSync", "rmdirSync", "unlinkSync"
+            "appendFileSync", "openSync", "readSync", "writeSync", "writevSync", "fstatSync", "fchmodSync"
           ],
-          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. The limits of the callback form apply too.",
-          "report": "waits for the call budget, holding the page",
+          "note": "On the page a descriptor's bytes are cached and each write is posted to a helper, a child the shim forks (`orivon-shim-sync-agent.js`, listed in `assets`), without waiting: `fsyncSync`, `closeSync` and `ftruncateSync` wait for it, and a write that fails is thrown by the next of those or by the next write after it, not by the `writeSync` that made it. Bytes another realm writes are seen from the next task of the event loop. Before the helper is up, and in a page outside an app tab, a file of 2 MiB or less is held whole and written back at the end of each microtask, and a larger one is refused. A Worker needs `crossOriginIsolated`. Descriptors 0, 1 and 2 are `process.stdin`, `process.stdout` and `process.stderr`. A call the origin's call budget refuses is waited for. `writevSync` joins the buffers into one write. No mode is kept.",
+          "report": "a failed write is thrown at the next fsync or close",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["rmSync"],
-          "note": "Works on the page, and in a Worker, which needs `crossOriginIsolated`. A call the origin's call budget refuses (200 at once, then 100 a second) is waited for: a Worker sleeps, and the page's main thread, which may not, spins, so a long run of calls holds the page. A path in a picked folder fails `ENOSYS`. On the page a tree of more than 4096 entries is removed by a helper, a child the shim forks: the site lists `orivon-shim-sync-agent.js` (`shimAssets()`) in `assets`; without it such a tree is refused. The limits of the callback form apply too.",
-          "report": "waits for the call budget, holding the page",
+          "members": ["closeSync"],
+          "note": "The descriptor is gone at once. A descriptor from `openSync` waits for what was written to reach the disk, and throws what failed; one from `open` alone closes behind the calls already started on it, and a failed close there is raised later as an uncaught error. A Worker's `openSync` descriptor needs `crossOriginIsolated`.",
+          "report": "a failed close can be raised later, not thrown",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["writeFile"],
+          "note": "Writes what Node writes, a path, a descriptor or a `FileHandle`, with `flag`, `signal` and `flush`, and fails `ENOENT` for a folder that is not there. `mode` is checked and not kept, as no file here has a mode.",
+          "report": "mode is checked and not kept",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["chown", "fchown", "lchown", "chownSync", "fchownSync", "lchownSync"],
+          "note": "Check their arguments and that the path or descriptor exists, then do nothing: no owner is stored, so a call that asks for another user succeeds where Node fails `EPERM`. `lchown` follows a link the shim keeps. `chownSync` and `lchownSync` work on the page, and `fchownSync` takes any open descriptor.",
+          "report": "the owner is checked, never set",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["utimes", "futimes", "lutimes", "utimesSync", "lutimesSync"],
+          "note": "The times are kept in a table of this page or Worker, not on the disk. A `stat` of the file answers them, with the change time set to the call, until the file is written, removed or replaced: the table then finds another size or modification time and drops them. `rename` moves them. Another realm of the site, a WASI program, a child process and the disk never see them, and a reload loses them. The table holds 100000 files. `lutimes` sets the times of a link the shim keeps, `futimes` takes any open descriptor, and a time of `NaN` is left as it is. `utimesSync` and `lutimesSync` work on the page, and in a Worker they need `crossOriginIsolated`.",
+          "report": "times live in a table of this page or Worker",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["futimesSync"],
+          "note": "As `futimes`, over a descriptor from `openSync` or `open`, on the page and in a Worker, which needs `crossOriginIsolated`.",
+          "report": "times are kept by the shim, not on the disk",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["ftruncateSync", "fsyncSync", "fdatasyncSync"],
+          "note": "Work on a descriptor on the page and in a Worker, which needs `crossOriginIsolated`. On the page they wait for the helper's answer, after every write posted before them; before the helper is up, `fsyncSync` writes the file by path, which is as far as the page can push it.",
+          "report": "the page waits for its helper",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["readv"],
+          "note": "The views are read as one `read` into a buffer as long as all of them, which is split across the views, so that buffer is held in memory a second time.",
+          "report": "the views are read as one read, then split",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["readvSync"],
+          "note": "On a descriptor from `openSync` or `open`, on the page and in a Worker, which needs `crossOriginIsolated`; the page's limits are `openSync`'s. The views are read as one `readSync`, then split.",
+          "report": "the page limits of openSync apply",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["Utf8Stream"],
+          "note": "Node 24.11.1's class over this shim's `open`, `write`, `fsync`, `close` and `mkdir`, and over `options.fs` as in Node. Descriptors 1 and 2 are `process.stdout` and `process.stderr`. `sync: true` writes with the `*Sync` calls, with the limits of `openSync`'s row, and its pause between retries holds a page. `contentMode: 'buffer'` fails as it does in Node 24.11.1.",
+          "report": "sync writes on the page reach disk through a helper",
           "absent": false
         }
       ]
@@ -319,16 +365,9 @@
       "rows": [
         {
           "level": "full",
-          "members": ["rename", "unlink", "copyFile", "mkdtemp", "constants", "truncate"],
+          "members": ["rename", "unlink"],
           "note": "",
           "report": "",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["readFile", "appendFile"],
-          "note": "`mode` is checked and not kept, as no file here has a mode.",
-          "report": "mode is checked and not kept",
           "absent": false
         },
         {
@@ -350,6 +389,20 @@
           "members": ["cp"],
           "note": "Answers as Node does, with its errors and its words, but a time that `preserveTimestamps` keeps lives in the page and only the shim's `stat` shows it, permission bits are not copied, and entries are copied in the order the folder lists them, so a copy that fails part way may stop with other files done. A link is copied as a link the shim keeps, its target resolved against the app's folder unless `verbatimSymlinks` is set.",
           "report": "kept times live in the page, no permission bits are copied",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["copyFile"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["mkdtemp"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -378,13 +431,6 @@
           "members": ["access", "realpath"],
           "note": "`access` only checks that the path exists, whatever the mode. `realpath` follows the links the shim keeps and answers the confined path.",
           "report": "only checks that the path exists",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["writeFile"],
-          "note": "Writes what Node writes, a path, a descriptor or a `FileHandle`, with `flag`, `signal` and `flush`, and fails `ENOENT` for a folder that is not there. `mode` is checked and not kept, as no file here has a mode. The data may be an iterable, as in Node.",
-          "report": "mode is checked and not kept",
           "absent": false
         },
         {
@@ -423,6 +469,13 @@
           "absent": false
         },
         {
+          "level": "full",
+          "members": ["constants"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
           "level": "different",
           "members": ["utimes", "lutimes"],
           "note": "As `fs.utimes` and `fs.lutimes`: the times are kept in a table of this page or Worker, not on the disk, and only a `stat` of the file in this realm answers them.",
@@ -441,6 +494,13 @@
           "members": ["link"],
           "note": "Fails with `EPERM`, naming both paths, once the arguments are checked, the source exists and the destination is free, as on a volume with no hard links: no second name is made.",
           "report": "hard links cannot be made",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["truncate"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -463,6 +523,20 @@
           "note": "An async generator over the walk of `fs.glob`, with its options. A pattern that has to list the site's root folder rejects `EACCES`, where Node would list it.",
           "report": "a pattern that lists the site's root fails EACCES",
           "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["readFile", "appendFile"],
+          "note": "`mode` is checked and not kept, as no file here has a mode.",
+          "report": "mode is checked and not kept",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["writeFile"],
+          "note": "Writes what Node writes, a path, a descriptor or a `FileHandle`, with `flag`, `signal` and `flush`, and fails `ENOENT` for a folder that is not there. `mode` is checked and not kept, as no file here has a mode. The data may be an iterable, as in Node.",
+          "report": "mode is checked and not kept",
+          "absent": false
         }
       ]
     },
@@ -475,9 +549,29 @@
           "level": "full",
           "members": [
             "basename", "dirname", "extname", "isAbsolute", "join", "normalize", "parse", "relative",
-            "resolve", "toNamespacedPath", "delimiter", "sep", "posix", "format", "matchesGlob", "_makeLong",
-            "win32"
+            "resolve", "toNamespacedPath", "delimiter", "sep", "posix"
           ],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["format"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["matchesGlob", "_makeLong"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["win32"],
           "note": "",
           "report": "",
           "absent": false
@@ -493,9 +587,29 @@
           "level": "full",
           "members": [
             "basename", "dirname", "extname", "isAbsolute", "join", "normalize", "parse", "relative",
-            "resolve", "toNamespacedPath", "delimiter", "sep", "posix", "format", "matchesGlob", "_makeLong",
-            "win32"
+            "resolve", "toNamespacedPath", "delimiter", "sep", "posix"
           ],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["format"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["matchesGlob", "_makeLong"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["win32"],
           "note": "",
           "report": "",
           "absent": false
@@ -572,7 +686,7 @@
       "rows": [
         {
           "level": "full",
-          "members": ["isIPv4", "isIPv6", "isIP", "_normalizeArgs"],
+          "members": ["isIPv4", "isIPv6"],
           "note": "",
           "report": "",
           "absent": false
@@ -602,10 +716,24 @@
           "absent": false
         },
         {
+          "level": "full",
+          "members": ["isIP"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
           "level": "different",
           "members": ["BlockList", "SocketAddress"],
           "note": "Pure values with Node's methods, errors and rule texts. One sent through `postMessage`, `structuredClone` or `workerData` arrives as a plain object without its methods, where Node's arrives as the class. An IPv6 flow label above 20 bits throws a RangeError, where Node ends the process.",
           "report": "one posted to a worker arrives as a plain object",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["_normalizeArgs"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -652,12 +780,7 @@
         },
         {
           "level": "full",
-          "members": [
-            "promises", "ADDRCONFIG", "ADDRGETNETWORKPARAMS", "ALL", "BADFAMILY", "BADFLAGS", "BADHINTS",
-            "BADNAME", "BADQUERY", "BADRESP", "BADSTR", "CANCELLED", "CONNREFUSED", "DESTRUCTION", "EOF",
-            "FILE", "FORMERR", "LOADIPHLPAPI", "NODATA", "NOMEM", "NONAME", "NOTFOUND", "NOTIMP",
-            "NOTINITIALIZED", "REFUSED", "SERVFAIL", "TIMEOUT", "V4MAPPED"
-          ],
+          "members": ["promises"],
           "note": "",
           "report": "",
           "absent": false
@@ -698,6 +821,18 @@
           "members": ["lookupService"],
           "note": "The host name is the first `PTR` answer of the servers the app set (none set: `ENOTFOUND`, as `reverse`), and the service name comes from a fixed table of the common TCP port names written into the package, not the system's services file; a port the table lacks is named by its number.",
           "report": "service names come from a fixed table",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": [
+            "ADDRCONFIG", "ADDRGETNETWORKPARAMS", "ALL", "BADFAMILY", "BADFLAGS", "BADHINTS", "BADNAME",
+            "BADQUERY", "BADRESP", "BADSTR", "CANCELLED", "CONNREFUSED", "DESTRUCTION", "EOF", "FILE",
+            "FORMERR", "LOADIPHLPAPI", "NODATA", "NOMEM", "NONAME", "NOTFOUND", "NOTIMP", "NOTINITIALIZED",
+            "REFUSED", "SERVFAIL", "TIMEOUT", "V4MAPPED"
+          ],
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
@@ -775,7 +910,7 @@
           "level": "full",
           "members": [
             "IncomingMessage", "OutgoingMessage", "ServerResponse", "validateHeaderName",
-            "validateHeaderValue", "METHODS", "STATUS_CODES", "maxHeaderSize", "CloseEvent", "MessageEvent"
+            "validateHeaderValue", "METHODS", "STATUS_CODES", "maxHeaderSize"
           ],
           "note": "",
           "report": "",
@@ -807,6 +942,13 @@
           "members": ["WebSocket"],
           "note": "Connects through `orivon.net`, as `request` does, so it needs the site's net grant, and the browser checks the certificate of a `wss:` address (see `tls.connect`). What differs from Node: no extension is offered, so `extensions` stays empty and nothing is compressed, where Node offers permessage-deflate; the `dispatcher` option is ignored; a frame, or a message in parts, past 128 MiB fails the connection with 1009, to bound the page's memory, where Node delivers a message of 129 MiB; the handshake is given up after 300 s from the socket's connect, as Node's is, but making the connection has no timeout here where Node's gives up after 10 s, and neither has a closing handshake one; the app's header names go out in lower case, not as written; a `Sec-WebSocket-Protocol` set through `headers` with no `protocols` fails the connection, where Node opens it; a function is the only handler an `on*` attribute keeps, where Node reads an object back; the `error` event's `TypeError` has a message and a `cause`, where Node's message is empty; the accept key is hashed with `crypto.subtle`, which only a secure context has.",
           "report": "needs the net grant; no permessage-deflate; 128 MiB cap",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["CloseEvent", "MessageEvent"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -981,7 +1123,7 @@
       "rows": [
         {
           "level": "full",
-          "members": ["checkServerIdentity", "convertALPNProtocols"],
+          "members": ["checkServerIdentity"],
           "note": "",
           "report": "",
           "absent": false
@@ -1005,6 +1147,13 @@
           "members": ["createSecureContext", "SecureContext"],
           "note": "Holds the options of a context, checked as Node checks them, and hands `ca`, `cert`, `key`, `pfx` and `passphrase` to `tls.connect` and `https` requests as `secureContext`. `minVersion`, `maxVersion`, `ciphers`, `ecdhCurve`, `sigalgs`, `crl` and the other options are kept and not applied, so a version pin or a revocation list is not enforced. A certificate, key or bundle is not parsed until a connection uses it, and an OpenSSL engine refuses. `cert: [a, b], key: [k1, k2]`, Node's RSA plus ECDSA pair, is accepted when the context is built and refused when a connection uses it, because the browser takes one certificate and one key. `context` has the methods that configure it, not `getCertificate` or `getIssuer`.",
           "report": "version, cipher and crl options are kept, not enforced",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["convertALPNProtocols"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -1339,9 +1488,23 @@
         },
         {
           "level": "full",
+          "members": ["constants"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["crc32"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
           "members": [
-            "constants", "crc32", "BrotliCompress", "BrotliDecompress", "createBrotliCompress",
-            "createBrotliDecompress", "brotliCompress", "brotliDecompress"
+            "BrotliCompress", "BrotliDecompress", "createBrotliCompress", "createBrotliDecompress",
+            "brotliCompress", "brotliDecompress"
           ],
           "note": "",
           "report": "",
@@ -1374,8 +1537,7 @@
         {
           "level": "full",
           "members": [
-            "Blob", "File", "SlowBuffer", "atob", "btoa", "isAscii", "isUtf8", "INSPECT_MAX_BYTES",
-            "kMaxLength", "transcode", "constants", "kStringMaxLength"
+            "Blob", "File", "SlowBuffer", "atob", "btoa", "isAscii", "isUtf8", "INSPECT_MAX_BYTES"
           ],
           "note": "",
           "report": "",
@@ -1389,10 +1551,31 @@
           "absent": false
         },
         {
+          "level": "full",
+          "members": ["kMaxLength"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["transcode"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
           "level": "different",
           "members": ["resolveObjectURL"],
           "note": "Answers a new `Blob` of the bytes and the type behind a `blob:` URL the page's own `URL.createObjectURL` made, as Node does for its own `blob:nodedata:` URLs, but reads it through a synchronous `XMLHttpRequest`, since a page has no table of its URLs to look in: the thread waits while the bytes are copied. It answers `undefined`, as Node does for a URL it does not know, for a revoked URL, a `blob:nodedata:` URL (the page never makes one), a URL another origin made, a page whose Content-Security-Policy does not let `connect-src` reach `blob:`, and a context with no `XMLHttpRequest`, such as a service worker.",
           "report": "reads the page's own blob: URLs by a synchronous request",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["constants", "kStringMaxLength"],
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
@@ -1559,10 +1742,7 @@
       "rows": [
         {
           "level": "full",
-          "members": [
-            "init", "defaultMaxListeners", "listenerCount", "errorMonitor", "captureRejections",
-            "captureRejectionSymbol", "usingDomains"
-          ],
+          "members": ["init", "defaultMaxListeners"],
           "note": "",
           "report": "",
           "absent": false
@@ -1575,6 +1755,20 @@
           "absent": false
         },
         {
+          "level": "full",
+          "members": ["listenerCount"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["errorMonitor", "captureRejections", "captureRejectionSymbol", "usingDomains"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
           "level": "partial",
           "members": ["on", "addAbortListener"],
           "note": "The listener that ends `on` (its `signal`) or runs for `addAbortListener` is an ordinary `abort` listener, so an earlier listener that calls `stopImmediatePropagation()` on the event keeps it from running; Node's cannot be stopped.",
@@ -1582,17 +1776,17 @@
           "absent": false
         },
         {
-          "level": "different",
-          "members": ["getEventListeners"],
-          "note": "A platform `EventTarget` keeps its listeners where a page cannot read them, so a bundle whose code names `getEventListeners` records them from the moment that file loads: one added before then, by a module evaluated earlier or by the engine itself, is not listed. What is listed, and when a listener leaves the list, is Node's.",
-          "report": "listeners added before it is recording are not listed",
-          "absent": false
-        },
-        {
           "level": "partial",
           "members": ["getMaxListeners", "setMaxListeners"],
           "note": "A platform `EventTarget` never warns of a leak: `setMaxListeners` keeps the number on the target and `getMaxListeners` reads it back (0 for an `AbortSignal`, else the default of every emitter), but nothing counts against it. An emitter is answered exactly.",
           "report": "an EventTarget is never warned of a listener leak",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getEventListeners"],
+          "note": "A platform `EventTarget` keeps its listeners where a page cannot read them, so a bundle whose code names `getEventListeners` records them from the moment that file loads: one added before then, by a module evaluated earlier or by the engine itself, is not listed. What is listed, and when a listener leaves the list, is Node's.",
+          "report": "listeners added before it is recording are not listed",
           "absent": false
         },
         {
@@ -1674,7 +1868,7 @@
         },
         {
           "level": "full",
-          "members": ["MIMEType", "MIMEParams", "diff", "parseEnv", "parseArgs"],
+          "members": ["MIMEType", "MIMEParams", "diff", "parseEnv"],
           "note": "",
           "report": "",
           "absent": false
@@ -1691,6 +1885,13 @@
           "members": ["setTraceSigInt"],
           "note": "`setTraceSigInt` checks where it is called (a thread refuses, as in Node) and keeps nothing: no SIGINT reaches a page.",
           "report": "does nothing: no SIGINT reaches a page",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["parseArgs"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -1845,7 +2046,7 @@
         },
         {
           "level": "different",
-          "members": ["MIMEType", "MIMEParams", "diff", "parseEnv", "parseArgs"],
+          "members": ["MIMEType", "MIMEParams", "diff", "parseEnv"],
           "note": "Node prints DEP0025 as the module loads and `process.on('warning')` hears it; this module prints nothing, because it is evaluated as an app loads and cannot tell who required it.",
           "report": "no deprecation warning is printed",
           "absent": false
@@ -1862,6 +2063,13 @@
           "members": ["setTraceSigInt"],
           "note": "`setTraceSigInt` checks where it is called (a thread refuses, as in Node) and keeps nothing: no SIGINT reaches a page.",
           "report": "does nothing: no SIGINT reaches a page",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["parseArgs"],
+          "note": "Node prints DEP0025 as the module loads and `process.on('warning')` hears it; this module prints nothing, because it is evaluated as an app loads and cannot tell who required it.",
+          "report": "no deprecation warning is printed",
           "absent": false
         },
         {
@@ -1953,9 +2161,14 @@
       "rows": [
         {
           "level": "full",
-          "members": [
-            "decode", "encode", "escape", "parse", "stringify", "unescape", "unescapeBuffer"
-          ],
+          "members": ["decode", "encode", "escape", "parse", "stringify", "unescape"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["unescapeBuffer"],
           "note": "",
           "report": "",
           "absent": false
@@ -1999,8 +2212,7 @@
           "level": "different",
           "members": [
             "AssertionError", "equal", "notEqual", "strictEqual", "notStrictEqual", "deepEqual",
-            "notDeepEqual", "notDeepStrictEqual", "fail", "match", "deepStrictEqual", "throws",
-            "doesNotMatch", "ifError", "partialDeepStrictEqual"
+            "notDeepEqual", "notDeepStrictEqual", "fail"
           ],
           "note": "A message prints each value as `util.inspect` prints it here, so a value `inspect` cannot read as Node does prints differently: a Promise is always `<pending>`, a live Proxy is read through its traps, a Map or Set iterator prints `<items unknown>`, and an object a class made whose prototype was removed is named `Object`. The layout, the diff, the fields and the first line of the stack are Node's.",
           "report": "a message that prints a Promise or Proxy differs",
@@ -2022,6 +2234,20 @@
         },
         {
           "level": "different",
+          "members": ["match", "deepStrictEqual"],
+          "note": "A message prints each value as `util.inspect` prints it here, so a value `inspect` cannot read as Node does prints differently: a Promise is always `<pending>`, a live Proxy is read through its traps, a Map or Set iterator prints `<items unknown>`, and an object a class made whose prototype was removed is named `Object`. The layout, the diff, the fields and the first line of the stack are Node's.",
+          "report": "a message that prints a Promise or Proxy differs",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["throws"],
+          "note": "A message prints each value as `util.inspect` prints it here, so a value `inspect` cannot read as Node does prints differently: a Promise is always `<pending>`, a live Proxy is read through its traps, a Map or Set iterator prints `<items unknown>`, and an object a class made whose prototype was removed is named `Object`. The layout, the diff, the fields and the first line of the stack are Node's.",
+          "report": "a message that prints a Promise or Proxy differs",
+          "absent": false
+        },
+        {
+          "level": "different",
           "members": ["Assert"],
           "note": "An error that names a value prints it as `util.inspect` prints it here, so a Promise is always `<pending>`: `new assert.Assert({ diff: Promise.resolve(1) })` says `Received Promise { <pending> }`, where Node says `Received Promise { 1 }`. The rest of the class is Node's.",
           "report": "an argument error that prints a Promise differs",
@@ -2029,9 +2255,23 @@
         },
         {
           "level": "different",
+          "members": ["doesNotMatch", "ifError"],
+          "note": "A message prints each value as `util.inspect` prints it here, so a value `inspect` cannot read as Node does prints differently: a Promise is always `<pending>`, a live Proxy is read through its traps, a Map or Set iterator prints `<items unknown>`, and an object a class made whose prototype was removed is named `Object`. The layout, the diff, the fields and the first line of the stack are Node's.",
+          "report": "a message that prints a Promise or Proxy differs",
+          "absent": false
+        },
+        {
+          "level": "different",
           "members": ["CallTracker"],
           "note": "`calls` called from a `process.on('exit')` handler works, where Node refuses it with `ERR_UNAVAILABLE_DURING_EXIT`: it reads `process._exiting`, which the shim's `process` does not set. An argument error prints the value it names as `util.inspect` prints it here, so a Promise is always `<pending>`: `new assert.CallTracker().getCalls(Promise.resolve(1))` says `Received Promise { <pending> }`, where Node says `Received Promise { 1 }`.",
           "report": "calls works in an exit handler where Node refuses",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["partialDeepStrictEqual"],
+          "note": "A message prints each value as `util.inspect` prints it here, so a value `inspect` cannot read as Node does prints differently: a Promise is always `<pending>`, a live Proxy is read through its traps, a Map or Set iterator prints `<items unknown>`, and an object a class made whose prototype was removed is named `Object`. The layout, the diff, the fields and the first line of the stack are Node's.",
+          "report": "a message that prints a Promise or Proxy differs",
           "absent": false
         },
         {
@@ -2059,8 +2299,7 @@
           "level": "different",
           "members": [
             "AssertionError", "equal", "notEqual", "strictEqual", "notStrictEqual", "deepEqual",
-            "notDeepEqual", "notDeepStrictEqual", "fail", "match", "deepStrictEqual", "throws",
-            "doesNotMatch", "ifError", "partialDeepStrictEqual"
+            "notDeepEqual", "notDeepStrictEqual", "fail"
           ],
           "note": "A message prints each value as `util.inspect` prints it here, so a value `inspect` cannot read as Node does prints differently: a Promise is always `<pending>`, a live Proxy is read through its traps, a Map or Set iterator prints `<items unknown>`, and an object a class made whose prototype was removed is named `Object`. The layout, the diff, the fields and the first line of the stack are Node's.",
           "report": "a message that prints a Promise or Proxy differs",
@@ -2082,6 +2321,20 @@
         },
         {
           "level": "different",
+          "members": ["match", "deepStrictEqual"],
+          "note": "A message prints each value as `util.inspect` prints it here, so a value `inspect` cannot read as Node does prints differently: a Promise is always `<pending>`, a live Proxy is read through its traps, a Map or Set iterator prints `<items unknown>`, and an object a class made whose prototype was removed is named `Object`. The layout, the diff, the fields and the first line of the stack are Node's.",
+          "report": "a message that prints a Promise or Proxy differs",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["throws"],
+          "note": "A message prints each value as `util.inspect` prints it here, so a value `inspect` cannot read as Node does prints differently: a Promise is always `<pending>`, a live Proxy is read through its traps, a Map or Set iterator prints `<items unknown>`, and an object a class made whose prototype was removed is named `Object`. The layout, the diff, the fields and the first line of the stack are Node's.",
+          "report": "a message that prints a Promise or Proxy differs",
+          "absent": false
+        },
+        {
+          "level": "different",
           "members": ["Assert"],
           "note": "An error that names a value prints it as `util.inspect` prints it here, so a Promise is always `<pending>`: `new assert.Assert({ diff: Promise.resolve(1) })` says `Received Promise { <pending> }`, where Node says `Received Promise { 1 }`. The rest of the class is Node's.",
           "report": "an argument error that prints a Promise differs",
@@ -2089,9 +2342,23 @@
         },
         {
           "level": "different",
+          "members": ["doesNotMatch", "ifError"],
+          "note": "A message prints each value as `util.inspect` prints it here, so a value `inspect` cannot read as Node does prints differently: a Promise is always `<pending>`, a live Proxy is read through its traps, a Map or Set iterator prints `<items unknown>`, and an object a class made whose prototype was removed is named `Object`. The layout, the diff, the fields and the first line of the stack are Node's.",
+          "report": "a message that prints a Promise or Proxy differs",
+          "absent": false
+        },
+        {
+          "level": "different",
           "members": ["CallTracker"],
           "note": "`calls` called from a `process.on('exit')` handler works, where Node refuses it with `ERR_UNAVAILABLE_DURING_EXIT`: it reads `process._exiting`, which the shim's `process` does not set. An argument error prints the value it names as `util.inspect` prints it here, so a Promise is always `<pending>`: `new assert.CallTracker().getCalls(Promise.resolve(1))` says `Received Promise { <pending> }`, where Node says `Received Promise { 1 }`.",
           "report": "calls works in an exit handler where Node refuses",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["partialDeepStrictEqual"],
+          "note": "A message prints each value as `util.inspect` prints it here, so a value `inspect` cannot read as Node does prints differently: a Promise is always `<pending>`, a live Proxy is read through its traps, a Map or Set iterator prints `<items unknown>`, and an object a class made whose prototype was removed is named `Object`. The layout, the diff, the fields and the first line of the stack are Node's.",
+          "report": "a message that prints a Promise or Proxy differs",
           "absent": false
         },
         {
@@ -2351,10 +2618,7 @@
         },
         {
           "level": "full",
-          "members": [
-            "exitCode", "ref", "unref", "_linkedBinding", "_startProfilerIdleNotifier",
-            "_stopProfilerIdleNotifier", "_maxListeners"
-          ],
+          "members": ["exitCode"],
           "note": "",
           "report": "",
           "absent": false
@@ -2399,6 +2663,13 @@
           "members": ["abort", "reallyExit"],
           "note": "A forked child ends: with the signal `SIGABRT` and no exit code (`abort`), or with the code and no `'exit'` event (`reallyExit`, which `exit` calls last). A thread refuses `abort()` with `ERR_WORKER_UNSUPPORTED_OPERATION`, as a Node worker does, and `reallyExit` ends it with the code and no `'exit'` event. On a page both throw, as `exit` does. There is no core dump.",
           "report": "throws on a page, ends a forked child",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["ref", "unref"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -2489,8 +2760,22 @@
         },
         {
           "level": "full",
+          "members": ["_linkedBinding", "_startProfilerIdleNotifier", "_stopProfilerIdleNotifier"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
           "members": ["_events", "_eventsCount", "_exiting"],
           "note": "The emitter keeps Node's layout, with the `newListener`, `removeListener` and `warning` listeners Node registers. `prependListener`, `prependOnceListener`, `eventNames`, `rawListeners` and `setMaxListeners` are Node's, over it.",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["_maxListeners"],
+          "note": "",
           "report": "",
           "absent": false
         },
@@ -2642,10 +2927,7 @@
         },
         {
           "level": "full",
-          "members": [
-            "getEnvironmentData", "setEnvironmentData", "isMainThread", "parentPort", "isInternalThread",
-            "threadName", "postMessageToThread"
-          ],
+          "members": ["getEnvironmentData", "setEnvironmentData"],
           "note": "",
           "report": "",
           "absent": false
@@ -2672,6 +2954,13 @@
           "absent": false
         },
         {
+          "level": "full",
+          "members": ["isMainThread", "parentPort", "isInternalThread", "threadName"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
           "level": "partial",
           "members": ["workerData"],
           "note": "`null` on the page and in a forked child; in a thread what the parent sent, `undefined` when it sent none, with a port in it in Node's shape at any depth. A `SharedArrayBuffer` or a shared `WebAssembly.Memory` in it is posted as the platform allows, which on the web is only from a cross-origin isolated site.",
@@ -2690,6 +2979,13 @@
           "members": ["SHARE_ENV"],
           "note": "Gives the thread a copy of the environment.",
           "report": "the environment is copied, not shared",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["postMessageToThread"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -2743,7 +3039,7 @@
         },
         {
           "level": "full",
-          "members": ["isContext", "constants"],
+          "members": ["isContext"],
           "note": "",
           "report": "",
           "absent": false
@@ -2760,6 +3056,13 @@
           "members": ["measureMemory"],
           "note": "Answers with Node's shape from `performance.measureUserAgentSpecificMemory()` on a cross-origin isolated page (the estimate is both ends of the range), else from Chromium's `performance.memory`, and rejects with an error naming `vm.measureMemory` on a page with neither. The numbers are the page's, not a context's: `other` is empty, `WebAssembly` is zero and `execution` changes nothing.",
           "report": "the page's memory, not a context's",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["constants"],
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
@@ -2872,10 +3175,7 @@
         },
         {
           "level": "full",
-          "members": [
-            "_debug", "_preloadModules", "_cache", "findPackageJSON", "_nodeModulePaths", "constants",
-            "SourceMap", "stripTypeScriptTypes"
-          ],
+          "members": ["_debug", "_preloadModules"],
           "note": "",
           "report": "",
           "absent": false
@@ -2902,10 +3202,31 @@
           "absent": false
         },
         {
+          "level": "full",
+          "members": ["_cache"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["findPackageJSON"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
           "level": "different",
           "members": ["_findPath", "_initPaths", "_resolveFilename", "_resolveLookupPaths"],
           "note": "Node 24's resolution, with its errors and `requireStack`: files, folders, `.json`, `main`, `exports`, `imports`, a package's own name, `options.paths` and a replaced `_findPath` or `_resolveLookupPaths` that every later `require` goes through. Only the app's own folder is searched: a package is found in a `node_modules` folder there once something has written it at run time, and no install prefix, home folder or `NODE_PATH` entry outside it is. A request for a `.node` file is answered as written, never looked for. The conditions are `require`, `node`, `node-addons` and `module-sync`; `--conditions` has no effect.",
           "report": "searches only the app's own folder",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["_nodeModulePaths"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -2923,6 +3244,13 @@
           "absent": false
         },
         {
+          "level": "full",
+          "members": ["constants"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
           "level": "different",
           "members": ["getSourceMapsSupport", "setSourceMapsSupport"],
           "note": "Keep Node's `{ enabled, nodeModules, generatedCode }` flag and check their arguments as Node does, but the flag only switches `findSourceMap` on: `error.stack` is never rewritten, and `generatedCode` has no effect.",
@@ -2934,6 +3262,13 @@
           "members": ["enableCompileCache", "flushCompileCache", "getCompileCacheDir"],
           "note": "A page keeps no compile cache: `enableCompileCache()` answers `{ status: DISABLED, message }`, `getCompileCacheDir()` answers `undefined` and `flushCompileCache()` writes nothing. Arguments are checked as Node checks them.",
           "report": "no compile cache is ever enabled",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["SourceMap"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -2955,6 +3290,13 @@
           "members": ["syncBuiltinESMExports"],
           "note": "Does nothing and returns `undefined`: the named exports of a module here are fixed bindings of its own source, so a function patched onto the default object is not what a later named import names, where Node updates it.",
           "report": "does nothing: a named import does not follow a patch",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["stripTypeScriptTypes"],
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
@@ -3088,7 +3430,7 @@
       "rows": [
         {
           "level": "full",
-          "members": ["AsyncResource", "asyncWrapProviders"],
+          "members": ["AsyncResource"],
           "note": "",
           "report": "",
           "absent": false
@@ -3112,6 +3454,13 @@
           "members": ["createHook"],
           "note": "Tells `init`, `before`, `after` and `destroy` for an `AsyncResource` and, while a hook holds a callback, for the page's timers, immediates, ticks and microtasks (their global functions are wrapped, so one an app took earlier is not seen). A native promise, an `await` and every I/O resource are never reported and `promiseResolve` never fires. `destroy` arrives from a microtask. A hook that throws is reported as an uncaught error and the operation goes on, where Node ends the process.",
           "report": "never reports a promise or an I/O resource",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["asyncWrapProviders"],
+          "note": "",
+          "report": "",
           "absent": false
         }
       ]
@@ -3210,7 +3559,7 @@
         {
           "level": "full",
           "members": [
-            "PerformanceEntry", "PerformanceMark", "PerformanceMeasure", "PerformanceObserver", "constants"
+            "PerformanceEntry", "PerformanceMark", "PerformanceMeasure", "PerformanceObserver"
           ],
           "note": "",
           "report": "",
@@ -3228,6 +3577,13 @@
           "members": ["monitorEventLoopDelay"],
           "note": "Records the time between ticks of a repeating timer, which the engine clamps to four milliseconds once timers nest and to a second in a hidden tab, so it measures the page's timers and not libuv's loop; one sent to a Worker arrives as a plain object without its methods, where Node's arrives as the class.",
           "report": "measures the page's timer, not the loop",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["constants"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -3295,10 +3651,21 @@
       "rows": [
         {
           "level": "full",
-          "members": [
-            "Interface", "createInterface", "clearLine", "clearScreenDown", "cursorTo", "moveCursor",
-            "emitKeypressEvents", "promises"
-          ],
+          "members": ["Interface", "createInterface"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["clearLine", "clearScreenDown", "cursorTo", "moveCursor", "emitKeypressEvents"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["promises"],
           "note": "",
           "report": "",
           "absent": false
@@ -3319,16 +3686,16 @@
         },
         {
           "level": "different",
-          "members": ["start", "REPLServer"],
-          "note": "Node's lib/repl.js over the page's readline.Interface, so the prompt, the multi-line buffer and what makes an input unfinished, _ and _error, the dot commands (.break, .clear, .exit, .help, .save, .load, .editor), the editor mode, tab completion of commands, globals, properties, require and import paths, the history file, defineCommand, a custom eval and writer and top-level await are measured equal in a scripted session beside Node. What differs: code runs in the page's own realm through vm, so a context is a scope in front of that realm and global inside it is not the globalThis of the code; with useGlobal a second let, const or class of a name is not refused and the first value stays; in strict mode a var declaration prints the value it was given; an error thrown by a timer and an unhandled rejection reach the page and are not printed by the REPL; a syntax error is printed without the line and caret Node puts above it; a stack frame reads Proxy.eval (REPL1:1:1) where Node's reads REPL1:1:1; the inspector is absent, so there is no preview of an input and no names of the global lexical scope in a completion; breakEvalOnSigint is accepted and cannot interrupt a script; util.types.isProxy cannot tell a proxy, so completion can run a getter behind one; a REPL takes the streams it is given and never process.stdin. The text a value prints as is the page's util.inspect's, so a Promise prints `<pending>` and a Proxy as the object it stands for.",
-          "report": "runs in the page's realm; a timer's error is not printed",
+          "members": ["writer"],
+          "note": "Prints with the page's `util.inspect`, with `showProxy` as Node's does, so it prints as Node's does except where `inspect` cannot read what the engine reads: a Promise prints `<pending>` where Node prints its value, and a Proxy prints as the object it stands for, since `util.types.isProxy` cannot tell one.",
+          "report": "a Promise or a Proxy prints differently",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["writer"],
-          "note": "Prints with the page's `util.inspect`, with `showProxy` as Node's does, so it prints as Node's does except where `inspect` cannot read what the engine reads: a Promise prints `<pending>` where Node prints its value, and a Proxy prints as the object it stands for, since `util.types.isProxy` cannot tell one.",
-          "report": "a Promise or a Proxy prints differently",
+          "members": ["start", "REPLServer"],
+          "note": "Node's lib/repl.js over the page's readline.Interface, so the prompt, the multi-line buffer and what makes an input unfinished, _ and _error, the dot commands (.break, .clear, .exit, .help, .save, .load, .editor), the editor mode, tab completion of commands, globals, properties, require and import paths, the history file, defineCommand, a custom eval and writer and top-level await are measured equal in a scripted session beside Node. What differs: code runs in the page's own realm through vm, so a context is a scope in front of that realm and global inside it is not the globalThis of the code; with useGlobal a second let, const or class of a name is not refused and the first value stays; in strict mode a var declaration prints the value it was given; an error thrown by a timer and an unhandled rejection reach the page and are not printed by the REPL; a syntax error is printed without the line and caret Node puts above it; a stack frame reads Proxy.eval (REPL1:1:1) where Node's reads REPL1:1:1; the inspector is absent, so there is no preview of an input and no names of the global lexical scope in a completion; breakEvalOnSigint is accepted and cannot interrupt a script; util.types.isProxy cannot tell a proxy, so completion can run a getter behind one; a REPL takes the streams it is given and never process.stdin. The text a value prints as is the page's util.inspect's, so a Promise prints `<pending>` and a Proxy as the object it stands for.",
+          "report": "runs in the page's realm; a timer's error is not printed",
           "absent": false
         }
       ]
