@@ -6,6 +6,7 @@ import { jspiWebAssembly } from '../../wasi/tests/support/jspi.js'
 import { GuestMemory } from '../../wasi/memory.js'
 import { closuresFunctions } from '../guest/local/closures.js'
 import { contextsFunctions } from '../guest/local/contexts.js'
+import { deliverSignals } from '../guest/reentry.js'
 import type { Guest } from '../guest/types.js'
 import { functionType, imports, load, Op, store, writeModule } from '../guest/wasm-writer.js'
 import type { FunctionType } from '../module-info.js'
@@ -31,6 +32,7 @@ function fakeGuest (dynamic: boolean) {
     run: { memory, libraries: [], info: { types: [], imports: [], dynamic: dynamic ? {} : undefined } },
     instance: { exports: {} },
     attend: () => {},
+    channel: {},
     onSignals: () => {}
   } as unknown as Guest
   const put = (slot: number, parameters: Parameters<typeof functionType>[0], results: Parameters<typeof functionType>[1], code: number[]): void => {
@@ -119,16 +121,12 @@ describe('a switch asked for while a signal handler runs', () => {
     const { guest, put, memory, declare } = fakeGuest(false)
     put(1, [], [], [])
     declare({ parameters: [], results: [] })
-    let asked: number | undefined
-    let switching: Fn
-    guest.onSignals = () => { asked = switching(1n) }
-    const contexts = { ...contextsFunctions(guest) } as unknown as { context_create: Fn }
-    // The plain function, not the Suspending object, is what a JavaScript caller can reach.
-    const plain = contextsFunctions({ ...guest, wasm: { ...wasm, Suspending: undefined } } as unknown as Guest) as unknown as { context_switch: Fn }
-    switching = plain.context_switch
-    expect(contexts.context_create(100, 1)).toBe(0)
+    const { context_create: create, context_switch: change } = contextsFunctions(guest) as unknown as { context_create: Fn, context_switch: Fn }
+    expect(create(100, 1)).toBe(0)
     expect(new DataView(memory.buffer).getBigUint64(100, true)).toBe(1n)
-    guest.onSignals([2])
+    let asked: number | undefined
+    guest.onSignals = () => { asked = change(1n) }
+    deliverSignals(guest, [2])
     expect(asked).toBe(NOTSUP)
   })
 })
