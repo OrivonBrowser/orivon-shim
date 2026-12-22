@@ -6616,12 +6616,12 @@
           "side": "main"
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["capturePage"],
-          "note": "Rejects with an error that names it: a page cannot take a picture of itself.",
-          "report": "rejects: no screenshot",
+          "note": "Does what `webContents.capturePage` of the window's page does: the page, without the views and windows drawn over it.",
+          "report": "the page drawn again from its document",
           "absent": false,
-          "behaviour": "rejects",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
@@ -6975,8 +6975,8 @@
         {
           "level": "different",
           "members": ["on"],
-          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
-          "report": "devtools, paint and dialog events never fire",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
+          "report": "devtools and dialog events never fire",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -6989,15 +6989,15 @@
             "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
             "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
             "render-process-gone", "will-attach-webview", "will-prevent-unload", "ipc-message",
-            "ipc-message-sync", "destroyed"
+            "ipc-message-sync", "destroyed", "paint"
           ],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["once"],
-          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
-          "report": "devtools, paint and dialog events never fire",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
+          "report": "devtools and dialog events never fire",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -7010,15 +7010,15 @@
             "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
             "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
             "render-process-gone", "will-attach-webview", "will-prevent-unload", "ipc-message",
-            "ipc-message-sync", "destroyed"
+            "ipc-message-sync", "destroyed", "paint"
           ],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["addListener"],
-          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
-          "report": "devtools, paint and dialog events never fire",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
+          "report": "devtools and dialog events never fire",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -7031,15 +7031,15 @@
             "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
             "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
             "render-process-gone", "will-attach-webview", "will-prevent-unload", "ipc-message",
-            "ipc-message-sync", "destroyed"
+            "ipc-message-sync", "destroyed", "paint"
           ],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["removeListener"],
-          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
-          "report": "devtools, paint and dialog events never fire",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
+          "report": "devtools and dialog events never fire",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -7052,15 +7052,15 @@
             "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
             "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
             "render-process-gone", "will-attach-webview", "will-prevent-unload", "ipc-message",
-            "ipc-message-sync", "destroyed"
+            "ipc-message-sync", "destroyed", "paint"
           ],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["off"],
-          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
-          "report": "devtools, paint and dialog events never fire",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
+          "report": "devtools and dialog events never fire",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -7073,15 +7073,15 @@
             "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
             "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
             "render-process-gone", "will-attach-webview", "will-prevent-unload", "ipc-message",
-            "ipc-message-sync", "destroyed"
+            "ipc-message-sync", "destroyed", "paint"
           ],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["removeAllListeners"],
-          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
-          "report": "devtools, paint and dialog events never fire",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
+          "report": "devtools and dialog events never fire",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -7094,7 +7094,7 @@
             "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
             "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
             "render-process-gone", "will-attach-webview", "will-prevent-unload", "ipc-message",
-            "ipc-message-sync", "destroyed"
+            "ipc-message-sync", "destroyed", "paint"
           ],
           "side": "main"
         },
@@ -7293,17 +7293,6 @@
         },
         {
           "level": "different",
-          "members": ["isOffscreen"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["setAudioMuted"],
           "note": "Mute the page's own sound and answer what was set. A muted page's `audio` and `video` elements are silent, the ones it has and the ones it plays later, and the page goes on reading the `muted` it set. Web Audio is muted for connections to the speakers made after the first mute: a context connected before it goes on sounding. An `OfflineAudioContext` renders as ever. `isCurrentlyAudible` answers whether an element of the page is playing and not muted; sound made with Web Audio alone reads `false`.",
           "report": "mutes the page's media, not the tab",
@@ -7405,16 +7394,6 @@
         {
           "level": "different",
           "members": ["setBackgroundThrottling"],
-          "note": "Do nothing: a page cannot throttle, stop or close its tab.",
-          "report": "does nothing",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["setFrameRate"],
           "note": "Do nothing: a page cannot throttle, stop or close its tab.",
           "report": "does nothing",
           "absent": false,
@@ -7834,18 +7813,108 @@
           "side": "main"
         },
         {
-          "level": "unsupported",
-          "members": ["printToPDF"],
-          "note": "Reject with an error that names the function: a page cannot make a PDF or a picture of itself, or a heap snapshot.",
-          "report": "rejects: the browser does not give a page this",
+          "level": "different",
+          "members": ["capturePage"],
+          "note": "Answers a `NativeImage` of what the page shows, or of `rect` of it, at the display's scale. The browser gives a page no picture of itself, so the document is laid out again with its styles, fonts, pictures, typed values, scroll positions, focus and `:hover`, and drawn on a canvas: beside Chromium's own screenshot of 15 pages, under 0.4% of the pixels differ by more than 16 of 255 on 14 and 1.2% on one (on a display of scale 2, up to 8%, all of it at the edges of letters). Not in the picture: a frame of another site and a closed shadow tree, which are blank; a font a script made from bytes; the highlight of selected text and the caret; the browser's own controls over a video; a WebGL canvas that is not being redrawn. A picture or a style sheet of another site is read through CORS or the site's network permission, and is blank without. It rejects where the page's policy lets no image come from `data:`, and for a page of another site. `stayHidden` and `stayAwake` are not read.",
+          "report": "the page drawn again from its document",
           "absent": false,
-          "behaviour": "rejects",
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["beginFrameSubscription"],
+          "note": "Hands the callback the page as `capturePage` draws it, and the part that differs from the frame before, at once and then as the page changes, up to 30 times a second. Drawing a frame takes the page's own time, so at least as long as it took is left between two: about 20 frames a second for an ordinary page.",
+          "report": "fewer frames, each drawn from the document",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["endFrameSubscription"],
+          "note": "Hands the callback the page as `capturePage` draws it, and the part that differs from the frame before, at once and then as the page changes, up to 30 times a second. Drawing a frame takes the page's own time, so at least as long as it took is left between two: about 20 frames a second for an ordinary page.",
+          "report": "fewer frames, each drawn from the document",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["startPainting"],
+          "note": "A window made with `webPreferences.offscreen` fires `paint` with its frames, drawn as `beginFrameSubscription` draws them, up to the frame rate set (60 at first). `event.texture` is never there: `useSharedTexture` is not read. A window that is shown is drawn in the tab too. For any other window they answer and do what Electron's do, which is nothing.",
+          "report": "fewer frames, each drawn from the document",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["stopPainting"],
+          "note": "A window made with `webPreferences.offscreen` fires `paint` with its frames, drawn as `beginFrameSubscription` draws them, up to the frame rate set (60 at first). `event.texture` is never there: `useSharedTexture` is not read. A window that is shown is drawn in the tab too. For any other window they answer and do what Electron's do, which is nothing.",
+          "report": "fewer frames, each drawn from the document",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isPainting"],
+          "note": "A window made with `webPreferences.offscreen` fires `paint` with its frames, drawn as `beginFrameSubscription` draws them, up to the frame rate set (60 at first). `event.texture` is never there: `useSharedTexture` is not read. A window that is shown is drawn in the tab too. For any other window they answer and do what Electron's do, which is nothing.",
+          "report": "fewer frames, each drawn from the document",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isOffscreen"],
+          "note": "A window made with `webPreferences.offscreen` fires `paint` with its frames, drawn as `beginFrameSubscription` draws them, up to the frame rate set (60 at first). `event.texture` is never there: `useSharedTexture` is not read. A window that is shown is drawn in the tab too. For any other window they answer and do what Electron's do, which is nothing.",
+          "report": "fewer frames, each drawn from the document",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setFrameRate"],
+          "note": "A window made with `webPreferences.offscreen` fires `paint` with its frames, drawn as `beginFrameSubscription` draws them, up to the frame rate set (60 at first). `event.texture` is never there: `useSharedTexture` is not read. A window that is shown is drawn in the tab too. For any other window they answer and do what Electron's do, which is nothing.",
+          "report": "fewer frames, each drawn from the document",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getFrameRate"],
+          "note": "A window made with `webPreferences.offscreen` fires `paint` with its frames, drawn as `beginFrameSubscription` draws them, up to the frame rate set (60 at first). `event.texture` is never there: `useSharedTexture` is not read. A window that is shown is drawn in the tab too. For any other window they answer and do what Electron's do, which is nothing.",
+          "report": "fewer frames, each drawn from the document",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["invalidate"],
+          "note": "A window made with `webPreferences.offscreen` fires `paint` with its frames, drawn as `beginFrameSubscription` draws them, up to the frame rate set (60 at first). `event.texture` is never there: `useSharedTexture` is not read. A window that is shown is drawn in the tab too. For any other window they answer and do what Electron's do, which is nothing.",
+          "report": "fewer frames, each drawn from the document",
+          "absent": false,
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "unsupported",
-          "members": ["capturePage"],
+          "members": ["printToPDF"],
           "note": "Reject with an error that names the function: a page cannot make a PDF or a picture of itself, or a heap snapshot.",
           "report": "rejects: the browser does not give a page this",
           "absent": false,
@@ -8065,27 +8134,7 @@
         },
         {
           "level": "full",
-          "members": ["isPainting"],
-          "note": "",
-          "report": "",
-          "absent": false,
-          "behaviour": "works",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "full",
           "members": ["getBackgroundThrottling"],
-          "note": "",
-          "report": "",
-          "absent": false,
-          "behaviour": "works",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "full",
-          "members": ["getFrameRate"],
           "note": "",
           "report": "",
           "absent": false,
@@ -8246,7 +8295,7 @@
         {
           "level": "different",
           "members": ["addWorkSpace"],
-          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting to stop.",
+          "note": "Do nothing: the DevTools are the browser's.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
@@ -8256,7 +8305,7 @@
         {
           "level": "different",
           "members": ["removeWorkSpace"],
-          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting to stop.",
+          "note": "Do nothing: the DevTools are the browser's.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
@@ -8266,7 +8315,7 @@
         {
           "level": "different",
           "members": ["inspectElement"],
-          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting to stop.",
+          "note": "Do nothing: the DevTools are the browser's.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
@@ -8276,7 +8325,7 @@
         {
           "level": "different",
           "members": ["inspectServiceWorker"],
-          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting to stop.",
+          "note": "Do nothing: the DevTools are the browser's.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
@@ -8286,7 +8335,7 @@
         {
           "level": "different",
           "members": ["inspectSharedWorker"],
-          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting to stop.",
+          "note": "Do nothing: the DevTools are the browser's.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
@@ -8296,17 +8345,7 @@
         {
           "level": "different",
           "members": ["inspectSharedWorkerById"],
-          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting to stop.",
-          "report": "does nothing",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["invalidate"],
-          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting to stop.",
+          "note": "Do nothing: the DevTools are the browser's.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
@@ -8316,7 +8355,7 @@
         {
           "level": "different",
           "members": ["setDevToolsWebContents"],
-          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting to stop.",
+          "note": "Do nothing: the DevTools are the browser's.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
@@ -8326,37 +8365,7 @@
         {
           "level": "different",
           "members": ["showDefinitionForSelection"],
-          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting to stop.",
-          "report": "does nothing",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["startPainting"],
-          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting to stop.",
-          "report": "does nothing",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["stopPainting"],
-          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting to stop.",
-          "report": "does nothing",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["endFrameSubscription"],
-          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting to stop.",
+          "note": "Do nothing: the DevTools are the browser's.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
@@ -8366,20 +8375,10 @@
         {
           "level": "different",
           "members": ["setWebRTCUDPPortRange"],
-          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting to stop.",
+          "note": "Do nothing: the DevTools are the browser's.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "unsupported",
-          "members": ["beginFrameSubscription"],
-          "note": "Throws an error that names the function: a page cannot read its own frames.",
-          "report": "throws: the browser does not give a page this",
-          "absent": false,
-          "behaviour": "throws",
           "kind": "instance",
           "side": "main"
         },
@@ -8415,6 +8414,16 @@
         },
         {
           "level": "different",
+          "members": ["frameRate"],
+          "note": "Reads and sets what `getFrameRate` and `setFrameRate` do.",
+          "report": "fewer frames, each drawn from the document",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
           "members": ["userAgent"],
           "note": "Reads and sets what `getUserAgent` and `setUserAgent` do.",
           "report": "kept; the browser sends its own",
@@ -8436,16 +8445,6 @@
         {
           "level": "different",
           "members": ["caretBrowsingEnabled"],
-          "note": "Read what their `get` method answers and set through their `set` method, which changes nothing in the browser.",
-          "report": "changes nothing in the browser",
-          "absent": false,
-          "behaviour": "different",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["frameRate"],
           "note": "Read what their `get` method answers and set through their `set` method, which changes nothing in the browser.",
           "report": "changes nothing in the browser",
           "absent": false,

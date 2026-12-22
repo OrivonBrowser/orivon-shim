@@ -185,6 +185,8 @@ function watchOpens (state: State): void {
 
 /** A session's member for a download one of its pages asks for (`session.ts`). */
 const DOWNLOAD_FOR = Symbol.for('orivon.electron.sessionDownloadFor')
+/** A `webContents`'s member that hears of a listener that came or went (`contents-pictures.ts`). */
+const PAINT_HEARD = Symbol.for('orivon.electron.paintHeard')
 /** A session's member for the bundles of its preload scripts (`session.ts`). */
 const PRELOADS = Symbol.for('orivon.electron.sessionPreloads')
 
@@ -514,6 +516,7 @@ function edit (contents: WebContents, command: EditCommand): void { runEditComma
 function heard<T extends WebContents> (contents: T): T {
   // The emitter may be called before the constructor has made the state.
   contents[STATE]?.events?.sync()
+  ;(contents as { [PAINT_HEARD]?: () => void })[PAINT_HEARD]?.()
   return contents
 }
 

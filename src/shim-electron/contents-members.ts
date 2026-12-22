@@ -5,6 +5,7 @@
 
 import { handToBrowser } from './downloads-out.js'
 import { addContentsLife } from './contents-life.js'
+import { addContentsPictures } from './contents-pictures.js'
 import { addContentsProperties } from './contents-properties.js'
 import { createFinder, type FindRealm, type Finder, type FindOptions } from './find-in-page.js'
 import { createInputSender, insertInto, type InputEvent, type InputRealm, type InputSender } from './input-events.js'
@@ -216,7 +217,6 @@ export function addContentsMembers (given: ContentsMemberDeps): void {
     getOrCreateDevToolsTargetId (this: ContentsShape) { return String(this.id).padStart(32, '0') },
     getAllSharedWorkers () { return [] },
     getBackgroundThrottling () { return true },
-    getFrameRate () { return 0 },
     getPrintersAsync () { return Promise.resolve([]) },
     getWebRTCIPHandlingPolicy () { return 'default' },
     getWebRTCUDPPortRange () { return { min: 0, max: 0 } },
@@ -226,9 +226,9 @@ export function addContentsMembers (given: ContentsMemberDeps): void {
     getDevToolsTitle (this: ContentsShape) { return state(this).devToolsTitle },
     setDevToolsTitle (this: ContentsShape, title: string) { state(this).devToolsTitle = String(title) },
     isCaretBrowsingEnabled (this: ContentsShape) { return state(this).caret },
-    setCaretBrowsingEnabled (this: ContentsShape, enabled: boolean) { state(this).caret = enabled === true },
-    isPainting () { return false }
+    setCaretBrowsingEnabled (this: ContentsShape, enabled: boolean) { state(this).caret = enabled === true }
   }
+  addContentsPictures(prototype, () => ({ ...current, readerOf }))
   for (const [name, member] of Object.entries(members)) if (!(name in prototype)) prototype[name] = member
   addContentsProperties(prototype, (contents) => current.realmOf(contents))
   addContentsLife(prototype, () => current)

@@ -135,7 +135,8 @@ describe('REAL_FACTORIES', () => {
     const window = new electron.BrowserWindow()
     // `startDrag` is implemented: an icon it cannot load throws Electron's own `Error`.
     expect(() => window.webContents.startDrag({ file: '/x', icon: '' })).toThrow("Failed to load image from path ''")
-    await expect(window.capturePage()).rejects.toMatchObject({ reason: 'desktop-shell', api: 'BrowserWindow.capturePage' })
+    // `capturePage` is implemented: a page with nothing to draw rejects with Electron's own `Error`.
+    await expect(window.capturePage()).rejects.toThrow('Current display surface not available for capture')
     await expect(window.webContents.printToPDF({})).rejects.toMatchObject({ reason: 'desktop-shell', api: 'webContents.printToPDF' })
     await expect(electron.session.defaultSession.loadExtension('/x')).rejects.toThrow('Extension directory not found: /x')
     expect([electron.app.showEmojiPanel, window.addTabbedWindow]).toEqual([undefined, undefined])
