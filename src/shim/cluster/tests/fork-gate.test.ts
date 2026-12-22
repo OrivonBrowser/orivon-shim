@@ -55,7 +55,7 @@ describe.skipIf(!hasJspi)('cluster.fork() with the default exec', () => {
     primary.setupPrimary({ exec: '/worker.js', args: ['--flag'] })
     const worker = primary.fork({ EXTRA: 'yes' })
     await until(() => started !== undefined)
-    expect(started).toEqual({ argv: ['node', '/worker.js', '--flag'], extra: 'yes', id: '1' })
+    expect(started).toEqual({ argv: [process.execPath, '/worker.js', '--flag'], extra: 'yes', id: '1' })
     worker.kill()
   })
 })

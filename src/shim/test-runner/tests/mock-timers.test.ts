@@ -17,11 +17,8 @@ describe('mock.timers held to Node', () => {
     })
   }
 
-  it('tracker-shape: Node\'s members, and mock.module besides', async () => {
-    const log = await shimLog('tracker-shape') as { protoNames: string[] }
-    expect(log.protoNames).toContain('module')
-    log.protoNames = log.protoNames.filter((name) => name !== 'module')
-    expect(log).toEqual(nodeLog('tracker-shape'))
+  it('tracker-shape: Node\'s members, with no mock.module unless its flag is set', async () => {
+    expect(await shimLog('tracker-shape')).toEqual(nodeLog('tracker-shape'))
   })
 })
 

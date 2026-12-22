@@ -56,7 +56,7 @@ describe('a bare name with no app folder to search', () => {
   it('keeps the named refusal for a relative or an absolute request, which names a file', () => {
     vi.stubGlobal('orivon', undefined)
     for (const request of ['./x', '../y', '/orivon/app/z.js', '.']) {
-      expect(caught(() => requireFrom(request)), request).toMatchObject({ code: undefined, message: expect.stringContaining('window.orivon is not present') as string })
+      expect(caught(() => requireFrom(request)), request).toMatchObject({ code: 'internal', message: expect.stringContaining('window.orivon is not present') as string })
     }
     vi.stubGlobal('orivon', nonIsolatedWorkerOrivon())
     for (const request of ['./x', '../y', '/orivon/app/z.js']) {
