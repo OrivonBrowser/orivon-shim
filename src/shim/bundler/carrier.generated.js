@@ -6,6 +6,7 @@ function create() {
   const returning = /* @__PURE__ */ new WeakMap();
   const failures = /* @__PURE__ */ new WeakMap();
   const promiseIds = /* @__PURE__ */ new WeakMap();
+  const parents = /* @__PURE__ */ new WeakMap();
   const NativePromise = Promise;
   const proto = NativePromise.prototype;
   const nativeThen = proto.then;
@@ -32,6 +33,12 @@ function create() {
       frame = saved;
     }
   }
+  const standIn = () => new NativePromise(() => {
+  });
+  function settle(id) {
+    carrier2.bridge?.resolve(id);
+    carrier2.bridge?.destroy(id);
+  }
   function shut(run) {
     if (run.open === 0) return;
     const id = run.open;
@@ -42,6 +49,7 @@ function create() {
   function start(run) {
     if (hooking() === void 0 || run.restore === void 0 || frame.asyncId === run.restore.asyncId) return;
     run.open = frame.asyncId;
+    carrier2.bridge.resolve(run.open);
     carrier2.bridge.before(run.open);
   }
   function thenable(value) {
@@ -60,7 +68,9 @@ function create() {
     } };
   }
   function failed(reason) {
-    if (carrier2.active && keyed(reason)) failures.set(reason, frame);
+    if (!carrier2.active || !keyed(reason)) return;
+    failures.set(reason, frame);
+    carrier2.failures?.note(reason);
   }
   function resume(run) {
     if (run.held === void 0) return;
@@ -76,7 +86,12 @@ function create() {
   }
   function suspend(value, run) {
     const given = thenable(value);
-    run.held = hooking() === void 0 ? frame : born("PROMISE", {}, (keyed(value) ? promiseIds.get(value) : void 0) ?? frame.asyncId);
+    if (hooking() === void 0) run.held = frame;
+    else {
+      const resource = standIn();
+      if (run.own !== void 0) parents.set(resource, run.own.resource);
+      run.held = born("PROMISE", resource, (keyed(value) ? promiseIds.get(value) : void 0) ?? frame.asyncId);
+    }
     shut(run);
     if (run.restore !== void 0) {
       frame = run.restore;
@@ -119,6 +134,9 @@ function create() {
   }
   const carrier2 = {
     bridge: void 0,
+    hooking,
+    failures: void 0,
+    parents,
     active: false,
     promiseIds,
     activate(replacements) {
@@ -126,6 +144,7 @@ function create() {
       for (const { target, name, wrap } of replacements()) {
         const holder = target;
         const original = holder[name];
+        if (typeof original !== "function") continue;
         const wrapper = wrap(original, () => carrier2.active && hidden === 0);
         Object.defineProperty(wrapper, "name", { value: original.name, configurable: true });
         Object.defineProperty(wrapper, "length", { value: original.length, configurable: true });
@@ -181,7 +200,17 @@ function create() {
     },
     born,
     failed,
-    inFailureFrame: (reason, fn) => within((keyed(reason) ? failures.get(reason) : void 0) ?? root, fn),
+    inFailureFrame(reason, fn) {
+      const at = (keyed(reason) ? failures.get(reason) : void 0) ?? root;
+      return within(at, () => {
+        if (carrier2.failures === void 0) return fn();
+        let answer;
+        carrier2.failures.around(reason, () => {
+          answer = fn();
+        });
+        return answer;
+      });
+    },
     resuming(generator, method, call) {
       if (keyed(generator)) {
         if (method === "return") returning.set(generator, frame);
@@ -196,7 +225,9 @@ function create() {
     n() {
       const generator = entering;
       entering = void 0;
-      return { held: void 0, restore: void 0, generator, open: 0 };
+      const run = { held: void 0, restore: void 0, generator, open: 0 };
+      if (generator === void 0 && hooking() !== void 0) run.own = born("PROMISE", standIn());
+      return run;
     },
     a: suspend,
     r(value, run) {
@@ -220,7 +251,11 @@ function create() {
     },
     e(run) {
       run.held = void 0;
+      const own = run.own;
+      run.own = void 0;
+      if (own !== void 0) carrier2.bridge?.resolve(own.asyncId);
       shut(run);
+      if (own !== void 0) carrier2.bridge?.destroy(own.asyncId);
       if (run.restore !== void 0) {
         frame = run.restore;
         run.restore = void 0;
@@ -229,12 +264,29 @@ function create() {
     t: thenable,
     x(executor) {
       if (!carrier2.active || typeof executor !== "function") return executor;
-      return (resolve, reject) => executor((value) => {
-        resolve(thenable(value));
-      }, (reason) => {
-        failed(reason);
-        reject(reason);
-      });
+      return (resolve, reject) => {
+        const made = hooking() === void 0 ? void 0 : born("PROMISE", standIn());
+        let told = made === void 0;
+        const tellOnce = () => {
+          if (told) return;
+          told = true;
+          settle(made.asyncId);
+        };
+        try {
+          return executor((value) => {
+            tellOnce();
+            resolve(thenable(value));
+          }, (reason) => {
+            tellOnce();
+            failed(reason);
+            reject(reason);
+          });
+        } catch (error) {
+          tellOnce();
+          failed(error);
+          throw error;
+        }
+      };
     },
     f: wrapIterable
   };
