@@ -90,7 +90,7 @@ describe('with no option', () => {
   })
 
   it('registers no hook of an option and leaves the build\'s options as they were given', () => {
-    const optional = /orivon-shim-(?:shared|stand-in|free)|\\\.node|onStart|onEnd|\[jt\]s/
+    const optional = /orivon-shim-(?:shared|stand-in|free)|\\\.node|onStart|onEnd/
     const none = registrations(orivonShimPlugin())
     expect(none.options).toEqual({})
     expect(none.hooks.filter((hook) => optional.test(hook))).toEqual([])

@@ -728,3 +728,10 @@ so `worker_threads` (and with it every thread's runtime) does not carry the cont
 message reaches the context's code as a port of the context at any depth a structured clone enters, and `port.constructor`
 refuses every call, as Node's does, so a script cannot make a port out of an object. The tests
 `tests/vm-port.test.ts` run Node's `worker_threads` and `vm` beside the shim's and assert the differences by name.
+
+## What a bundle's words bring in
+
+`event-target-listeners.ts`, `process-bindings.ts`, `cjs-builtins-all.ts` and `cjs-builtins-sqlite.ts` are imported by no
+module of the shim: the plugin adds them to a bundle whose own files name the feature
+([`../bundler/README.md`](../bundler/README.md)). The listener recorder wraps the add and remove methods of
+`EventTarget.prototype` in that bundle only, and keeps Node's list beside the platform's.

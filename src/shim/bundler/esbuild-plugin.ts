@@ -10,7 +10,9 @@ import { builtinModules, createRequire } from 'node:module'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OnResolveArgs, OnResolveResult, Plugin, PluginBuild, TransformFailure } from 'esbuild'
+import { FEATURE_MODULES, namedFeaturesStep } from './named-features.ts'
 import { registerOptions } from './plugin-options.ts'
+import { registerSourcePass } from './source-pass.ts'
 
 interface AliasTable {
   readonly virtualRoot: string
@@ -401,7 +403,10 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
     name: 'orivon-shim',
     setup (build) {
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))
-      const optional = registerOptions(build, options, PACKAGE_SOURCES)
+      const optional = registerOptions(build, options)
+      // Every change to an app's own files is a step of this one pass, in the order given.
+      registerSourcePass(build, PACKAGE_SOURCES, [...optional.steps, namedFeaturesStep(build, options.modules === 'shared', isShimTree)])
+      build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join(SHIM_DIR, FEATURE_MODULES[args.path as keyof typeof FEATURE_MODULES]) } : undefined)
       const packageRows: Record<string, Promise<Awaited<ReturnType<PluginBuild['resolve']>>>> = {}
       build.onResolve({ filter: /^(orivon-node-shim\/sqlite-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
         const shimPath = SHIM_SUBPATHS[args.path]
