@@ -14,6 +14,8 @@ export interface ComponentHostOptions extends CliOptions {
   readonly net: SocketNet
   /** Guest directory name to a path under the virtual root. */
   readonly preopens: Readonly<Record<string, string>>
+  /** See socketInterfaces: what a program's end waits for. */
+  readonly onDrain?: (drain: () => Promise<void>) => void
 }
 
 export function componentImports (options: ComponentHostOptions): Record<string, Record<string, unknown>> {
@@ -28,7 +30,7 @@ export function componentImports (options: ComponentHostOptions): Record<string,
     'wasi:io/poll': { Pollable, poll },
     'wasi:io/streams': { InputStream, OutputStream },
     ...filesystemInterfaces(options.fs, options.preopens),
-    ...socketInterfaces(options.net)
+    ...socketInterfaces(options.net, options.onDrain === undefined ? {} : { onDrain: options.onDrain })
   }
 }
 

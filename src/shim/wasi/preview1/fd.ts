@@ -8,7 +8,9 @@ import { Errno } from '../errno.js'
 import type { FdEntry, FileEntry, StdioEntry } from '../fds.js'
 import { Filetype, unsigned } from '../memory.js'
 import type { ImportFamily } from './family.js'
-import { DIRECTORY_INHERITING, DIRECTORY_RIGHTS, Fdflags, STDIO_RIGHTS, SYNC_FDFLAGS, Whence, fileRights } from './flags.js'
+import { Fdflags, Rights, SYNC_FDFLAGS, Whence } from './flags.js'
+import { currentRights, denies } from './rights.js'
+import { fdTimes } from './times.js'
 
 const ADVICE_MAX = 5
 
@@ -36,7 +38,9 @@ function * readInto (ctx: HostContext, file: FileEntry, position: number, iovsPt
 function * writeFrom (ctx: HostContext, file: FileEntry, position: number, iovsPtr: number, iovsLen: number): Op<number> {
   const data = ctx.memory.gather(ctx.memory.iovecs(iovsPtr, iovsLen))
   if (data.length === 0) return 0
-  return yield * handleCall<number>(file.handle, 'write', { position, data })
+  const written = yield * handleCall<number>(file.handle, 'write', { position, data })
+  if ((file.fdflags & SYNC_FDFLAGS) !== 0) yield * handleCall(file.handle, 'sync')
+  return written
 }
 
 function * sizeOf (file: FileEntry): Op<number> {
@@ -56,31 +60,40 @@ export function fdFunctions (ctx: HostContext): ImportFamily {
       fd_fdstat_get: (fd: number, ptr: number) => {
         const entry = fds.get(fd)
         if (entry === undefined) return Errno.BADF
-        if (isStdio(entry)) {
-          memory.fdstat(ptr, { filetype: Filetype.CHARACTER_DEVICE, flags: 0, rightsBase: STDIO_RIGHTS, rightsInheriting: 0n })
-        } else if (entry.kind === 'directory') {
-          memory.fdstat(ptr, { filetype: Filetype.DIRECTORY, flags: 0, rightsBase: DIRECTORY_RIGHTS, rightsInheriting: DIRECTORY_INHERITING })
-        } else {
-          memory.fdstat(ptr, { filetype: Filetype.REGULAR_FILE, flags: entry.fdflags, rightsBase: fileRights(entry.readable, entry.writable), rightsInheriting: 0n })
-        }
+        const rights = currentRights(entry)
+        const filetype = isStdio(entry) ? Filetype.CHARACTER_DEVICE : entry.kind === 'directory' ? Filetype.DIRECTORY : Filetype.REGULAR_FILE
+        const flags = entry.kind === 'file' ? entry.fdflags : 0
+        memory.fdstat(ptr, { filetype, flags, rightsBase: rights.base, rightsInheriting: rights.inheriting })
         return Errno.SUCCESS
       },
+      // Flags are kept for a file. A directory and standard input and output take them and change nothing.
       fd_fdstat_set_flags: (fd: number, flags: number) => {
         const entry = fds.get(fd)
         if (entry === undefined) return Errno.BADF
-        if (entry.kind !== 'file' || (flags & SYNC_FDFLAGS) !== 0) return flags === 0 ? Errno.SUCCESS : Errno.NOTSUP
-        entry.fdflags = flags
+        if (denies(entry, Rights.FD_FDSTAT_SET_FLAGS)) return Errno.NOTCAPABLE
+        if (entry.kind === 'file') entry.fdflags = flags
         return Errno.SUCCESS
       },
-      fd_fdstat_set_rights: (fd: number) => fds.get(fd) === undefined ? Errno.BADF : Errno.NOTSUP,
+      fd_fdstat_set_rights: (fd: number, base: bigint, inheriting: bigint) => {
+        const entry = fds.get(fd)
+        if (entry === undefined) return Errno.BADF
+        const held = currentRights(entry)
+        const [wanted, passed] = [BigInt.asUintN(64, base), BigInt.asUintN(64, inheriting)]
+        if ((held.base | wanted) !== held.base || (held.inheriting | passed) !== held.inheriting) return Errno.NOTCAPABLE
+        entry.rights = wanted
+        entry.inheriting = passed
+        return Errno.SUCCESS
+      },
       fd_tell: (fd: number, ptr: number) => {
         const entry = file(fd)
         if (entry === undefined) return wrongKind(fds.get(fd))
+        if (denies(entry, Rights.FD_TELL)) return Errno.NOTCAPABLE
         memory.u64(ptr, BigInt(entry.position))
         return Errno.SUCCESS
       },
       fd_advise: (fd: number, _offset: bigint, _len: bigint, advice: number) => {
         if (file(fd) === undefined) return wrongKind(fds.get(fd))
+        if (denies(fds.get(fd), Rights.FD_ADVISE)) return Errno.NOTCAPABLE
         return advice > ADVICE_MAX ? Errno.INVAL : Errno.SUCCESS
       },
       fd_renumber: (from: number, to: number) => {
@@ -122,6 +135,7 @@ export function fdFunctions (ctx: HostContext): ImportFamily {
         }
         if (entry?.kind === 'directory') return Errno.ISDIR
         if (entry?.kind !== 'file' || !entry.readable) return Errno.BADF
+        if (denies(entry, Rights.FD_READ)) return Errno.NOTCAPABLE
         const read = yield * readInto(ctx, entry, entry.position, iovsPtr, iovsLen)
         entry.position += read
         memory.u32(nreadPtr, read)
@@ -131,6 +145,7 @@ export function fdFunctions (ctx: HostContext): ImportFamily {
         const entry = file(fd)
         if (entry === undefined) return fds.get(fd)?.kind === 'directory' ? Errno.ISDIR : wrongKind(fds.get(fd))
         if (!entry.readable) return Errno.BADF
+        if (denies(entry, Rights.FD_READ)) return Errno.NOTCAPABLE
         const position = toOffset(offset)
         if (position === undefined) return Errno.INVAL
         memory.u32(nreadPtr, yield * readInto(ctx, entry, position, iovsPtr, iovsLen))
@@ -145,6 +160,7 @@ export function fdFunctions (ctx: HostContext): ImportFamily {
           return Errno.SUCCESS
         }
         if (entry?.kind !== 'file' || !entry.writable) return Errno.BADF
+        if (denies(entry, Rights.FD_WRITE)) return Errno.NOTCAPABLE
         const position = (entry.fdflags & Fdflags.APPEND) !== 0 ? yield * sizeOf(entry) : entry.position
         const written = yield * writeFrom(ctx, entry, position, iovsPtr, iovsLen)
         entry.position = position + written
@@ -155,6 +171,7 @@ export function fdFunctions (ctx: HostContext): ImportFamily {
         const entry = file(fd)
         if (entry === undefined) return wrongKind(fds.get(fd))
         if (!entry.writable) return Errno.BADF
+        if (denies(entry, Rights.FD_WRITE)) return Errno.NOTCAPABLE
         const position = toOffset(offset)
         if (position === undefined) return Errno.INVAL
         memory.u32(nwrittenPtr, yield * writeFrom(ctx, entry, position, iovsPtr, iovsLen))
@@ -163,6 +180,7 @@ export function fdFunctions (ctx: HostContext): ImportFamily {
       * fd_seek (fd: number, offset: bigint, whence: number, newOffsetPtr: number) {
         const entry = file(fd)
         if (entry === undefined) return wrongKind(fds.get(fd))
+        if (denies(entry, Rights.FD_SEEK)) return Errno.NOTCAPABLE
         let base: number
         if (whence === Whence.SET) base = 0
         else if (whence === Whence.CUR) base = entry.position
@@ -181,11 +199,15 @@ export function fdFunctions (ctx: HostContext): ImportFamily {
         if (entry.kind === 'file') yield * handleCall(entry.handle, 'close')
         return Errno.SUCCESS
       },
-      fd_sync: (fd: number) => syncDescriptor(fds.get(fd)),
-      fd_datasync: (fd: number) => syncDescriptor(fds.get(fd)),
+      fd_sync: (fd: number) => syncDescriptor(fds.get(fd), Rights.FD_SYNC),
+      fd_datasync: (fd: number) => syncDescriptor(fds.get(fd), Rights.FD_DATASYNC),
+      * fd_filestat_set_times (fd: number, atim: bigint, mtim: bigint, fstFlags: number) {
+        return yield * fdTimes(ctx, fds.get(fd), atim, mtim, fstFlags)
+      },
       * fd_filestat_get (fd: number, ptr: number) {
         const entry = fds.get(fd)
         if (entry === undefined) return Errno.BADF
+        if (denies(entry, Rights.FD_FILESTAT_GET)) return Errno.NOTCAPABLE
         if (isStdio(entry)) {
           memory.filestat(ptr, { ino: 0n, filetype: Filetype.CHARACTER_DEVICE, size: 0n, mtimNs: 0n })
         } else if (entry.kind === 'directory') {
@@ -201,6 +223,7 @@ export function fdFunctions (ctx: HostContext): ImportFamily {
         const length = toOffset(size)
         if (length === undefined) return Errno.INVAL
         if (!entry.writable) return Errno.BADF
+        if (denies(entry, Rights.FD_FILESTAT_SET_SIZE)) return Errno.NOTCAPABLE
         yield * handleCall(entry.handle, 'truncate', length)
         return Errno.SUCCESS
       },
@@ -210,6 +233,7 @@ export function fdFunctions (ctx: HostContext): ImportFamily {
         const end = toOffset(offset + len)
         if (end === undefined || len <= 0n) return Errno.INVAL
         if (!entry.writable) return Errno.BADF
+        if (denies(entry, Rights.FD_ALLOCATE)) return Errno.NOTCAPABLE
         if (end > (yield * sizeOf(entry))) yield * handleCall(entry.handle, 'truncate', end)
         return Errno.SUCCESS
       }
@@ -217,8 +241,9 @@ export function fdFunctions (ctx: HostContext): ImportFamily {
   }
 }
 
-function * syncDescriptor (entry: FdEntry | undefined): Op<number> {
+function * syncDescriptor (entry: FdEntry | undefined, right: bigint): Op<number> {
   if (entry === undefined) return Errno.BADF
+  if (denies(entry, right)) return Errno.NOTCAPABLE
   if (entry.kind === 'file') yield * handleCall(entry.handle, 'sync')
   return isStdio(entry) ? Errno.INVAL : Errno.SUCCESS
 }
