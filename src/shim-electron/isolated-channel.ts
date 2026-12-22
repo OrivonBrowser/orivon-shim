@@ -3,6 +3,8 @@
 // there is. The tab takes none of them for more than a page of another site may ask: who asks, and from which origin, is the
 // tab's own knowledge.
 
+import type { Paper } from './print-paper.js'
+
 /** On the runtime script's tag in the document of an isolated frame: what its agent starts with (`AgentOptions`, as JSON). */
 export const ISOLATED_ATTRIBUTE = 'data-orivon-electron-isolated'
 
@@ -70,6 +72,8 @@ export type FromFrame =
 /** From the tab. `message` is one of `webContents.send`, or of `webContents.postMessage` with the ports it moves. */
 export type FromTab =
   | { readonly say: 'run', readonly id: number, readonly code: string }
+  | { readonly say: 'copy', readonly id: number, readonly paper: Paper | undefined }
+  | { readonly say: 'rule', readonly id: number }
   | { readonly say: 'style', readonly key: number, readonly css: string }
   | { readonly say: 'unstyle', readonly key: number }
   | { readonly say: 'print' | 'focus' | 'again' }
