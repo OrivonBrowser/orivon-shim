@@ -235,8 +235,12 @@ function setupProcessState (root: Test, globalOptions: GlobalOptions, harness: a
   // The reaction is scheduled `untracked`: while a hook is enabled a `then` is a resource of its own, whose `after`
   // would schedule another, for ever, and a `queueMicrotask` would be one more callback for this hook to see.
   let lastEnded: { test: Test | undefined } | undefined
+  // The timers and immediates that code outside every test made while the run was on, by async id. Only a page's run
+  // asks: there they are the app's own, and no event loop ever empties to end a run they would hold.
+  const onPage = globalOptions.pageEvents !== null && typeof (globalThis as { document?: unknown }).document === 'object'
+  const appTimers = new Map<number, { kind: string, resource: { hasRef?: () => boolean } }>()
   const hook = createHook({
-    init (asyncId: number, _type: string, triggerAsyncId: number, resource: unknown) {
+    init (asyncId: number, type: string, triggerAsyncId: number, resource: unknown) {
       if (resource instanceof Test) {
         testResources.set(asyncId, resource)
         return
@@ -246,6 +250,8 @@ function setupProcessState (root: Test, globalOptions: GlobalOptions, harness: a
 
       if (parent !== undefined) {
         testResources.set(asyncId, parent)
+      } else if (onPage && (type === 'Timeout' || type === 'Immediate')) {
+        appTimers.set(asyncId, { kind: type, resource: resource as { hasRef?: () => boolean } })
       }
     },
     after (asyncId: number) {
@@ -255,6 +261,7 @@ function setupProcessState (root: Test, globalOptions: GlobalOptions, harness: a
     },
     destroy (asyncId: number) {
       testResources.delete(asyncId)
+      appTimers.delete(asyncId)
     }
   } as never)
 
@@ -329,7 +336,13 @@ function setupProcessState (root: Test, globalOptions: GlobalOptions, harness: a
     return counts
   }
   const before = count()
-  const busy = (): boolean => [...count()].some(([kind, many]) => many > (before.get(kind) ?? 0))
+  const busy = (): boolean => {
+    const counts = count()
+    for (const { kind, resource } of appTimers.values()) {
+      if (resource.hasRef?.() !== false) counts.set(kind, (counts.get(kind) ?? 0) - 1)
+    }
+    return [...counts].some(([kind, many]) => many > (before.get(kind) ?? 0))
+  }
 
   // Every test has settled: end the run once no other test is running and nothing is pending.
   let exitTimer: unknown

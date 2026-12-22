@@ -36,7 +36,7 @@ package's callbacks and its `pipe`, and the shim's `string_decoder` for `setEnco
 `process/` and `string_decoder/` the package asks for to the shim's own modules; the npm `process` package waits for a
 timer and the npm `string_decoder` refuses `base64url`), a 64 KiB default buffer, `Readable.from`
 ([`stream-from.ts`](stream-from.ts)), `duplexPair` ([`stream-duplex-pair.ts`](stream-duplex-pair.ts)), `fromWeb` and
-`toWeb` over the platform's web streams ([`stream-web.ts`](stream-web.ts)), the `Symbol.asyncDispose` methods,
+`toWeb` over the platform's web streams ([`stream-web.ts`](stream-web.ts)), `finished` on a web stream of the page ([`stream-web-closed.ts`](stream-web-closed.ts)), the `Symbol.asyncDispose` methods,
 `_isArrayBufferView`, and `_isUint8Array` and `_uint8ArrayToBuffer` as Node's (the typed array's tag decides, so another
 realm's array is one). `stream/promises` is the package's `promises` object, the same object as `stream.promises`.
 

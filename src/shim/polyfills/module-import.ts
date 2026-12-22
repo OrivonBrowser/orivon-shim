@@ -785,6 +785,8 @@ async function fromBundle (native: Native, specifier: unknown, options: unknown)
   const request = `${specifier as string}`
   const engine = async (): Promise<unknown> => await (options === undefined ? native(request) : native(request, options))
   if (ENGINE_SPECIFIER.test(request) || /^\.\.?(?:\/|$)/.test(request)) return await engine()
+  const bundled = bundledModule(request)
+  if (bundled !== undefined) return bundled.value
   const attributes = attributesOf(options)
   await mainLoader.ready()
   let root: ModuleRecord

@@ -115,7 +115,7 @@ describe('the script of a pool package', () => {
     const result = await esbuild.build({ entryPoints: ['src/uses-pool.js'], absWorkingDir: root, outdir: 'out', bundle: true, format: 'esm', write: false, logLevel: 'silent', plugins: [orivonShimPlugin({ children })] })
     expect(children.map((child) => child.name).sort()).toEqual(['node_modules/pool/entry', 'node_modules/pool/other', 'src/task'].map((name) => `orivon-child/${name}.mjs`))
     const entry = result.outputFiles.find((output) => output.path.endsWith('entry.mjs'))?.text ?? ''
-    expect(entry).toMatch(/held\d*\.set\("\/orivon\/app\/src\/task\.js"/)
+    expect(entry).toMatch(/hold\d*\("\/orivon\/app\/src\/task\.js"/)
     // The package's file stays CommonJS: an ES module would have no `exports`.
     expect(result.outputFiles.find((output) => output.path.endsWith('uses-pool.js'))?.text).toContain('exports.start =')
   })
