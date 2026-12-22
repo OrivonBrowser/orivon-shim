@@ -4,8 +4,11 @@
 
 import { createHash } from 'node:crypto'
 import { connect, createServer as createRealServer, type Socket } from 'node:net'
+import type { Orivon } from '../../../contracts/capability-api.js'
+import type { TcpSocket } from '../../../contracts/handles.js'
 import type { Socket as ShimSocket } from '../../net/socket.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { listenViaRealSocket } from '../../tests/support/real-tcp-listen.js'
 import { hasJspi } from '../../wasi/tests/support/jspi.js'
 import { createPrimary, type PrimaryCluster } from '../primary.js'
 import { installPage, primaryProcess, until, workerModule } from './support/realm.js'
@@ -70,6 +73,64 @@ async function exchange (port: number, line: string): Promise<string> {
   return client.received()
 }
 
+/** What `payload` comes back as when a client sends all of it, ends its side and reads until the connection closes. */
+async function echoed (port: number, payload: Buffer): Promise<{ size: number, sha256: string }> {
+  const client = connect({ port, host: '127.0.0.1', allowHalfOpen: true })
+  clients.push(client)
+  const hash = createHash('sha256')
+  let size = 0
+  client.on('data', (chunk: Buffer) => { hash.update(chunk); size += chunk.length })
+  const done = new Promise<void>((resolve) => { client.once('close', () => { resolve() }) })
+  client.end(payload)
+  await done
+  return { size, sha256: hash.digest('hex') }
+}
+
+/** Bytes whose every four hold their own position, so a piece lost or moved is told from one that is not. */
+function counted (length: number): Buffer {
+  const payload = Buffer.alloc(length)
+  for (let at = 0; at < payload.length; at += 4) payload.writeUInt32LE((at / 4) >>> 0, at)
+  return payload
+}
+
+/** A worker module that sends back what it reads, and ends when the client's side ends. */
+function pipeWorker (path: string): void {
+  workerModule(path, ({ cluster, net, scope }) => {
+    const mine = cluster.createCluster(scope.process as never) as unknown as { _setupWorker (): void }
+    mine._setupWorker()
+    net.createServer((socket: ShimSocket) => { socket.on('error', () => {}); socket.pipe(socket) }).listen(0)
+  })
+}
+
+/** The socket as the primary has it, every write waiting `ms` first: a connection whose client is slow to read. */
+function slowWrites (socket: TcpSocket, ms: number): TcpSocket {
+  const inner = socket.writable.getWriter()
+  const writable = new WritableStream<Uint8Array>({
+    write: async (chunk) => { await new Promise((resolve) => setTimeout(resolve, ms)); await inner.write(chunk) },
+    close: async () => { await inner.close() },
+    abort: async (reason) => { await inner.abort(reason) }
+  })
+  return { ...socket, writable }
+}
+
+/** The page's `listen`, as `installPage` stubs it, but each connection it accepts is `slowWrites`. */
+function listenSlowly (ms: number): void {
+  const listen = listenViaRealSocket()
+  vi.stubGlobal('orivon', { net: { listen: async (options: { port: number, scope: 'local' | 'network' }) => {
+    const server = await listen(options)
+    const reader = server.connections.getReader()
+    const connections = new ReadableStream<TcpSocket>({
+      pull: async (controller) => {
+        const next = await reader.read()
+        if (next.done) controller.close()
+        else controller.enqueue(slowWrites(next.value, ms))
+      },
+      cancel: async (reason) => { await reader.cancel(reason) }
+    }, new CountQueuingStrategy({ highWaterMark: 0 }))
+    return { ...server, connections }
+  } } } as unknown as Orivon)
+}
+
 describe.skipIf(!hasJspi)('two workers on one port', () => {
   it('answer fifty connections, each from one worker and in the order the client wrote', async () => {
     echoWorker('/server.js')
@@ -115,25 +176,24 @@ describe.skipIf(!hasJspi)('two workers on one port', () => {
   }, 30_000)
 
   it('carry megabytes both ways, in order and whole, with a slow reader holding the writer back', async () => {
-    workerModule('/pipe.js', ({ cluster, net, scope }) => {
-      const mine = cluster.createCluster(scope.process as never) as unknown as { _setupWorker (): void }
-      mine._setupWorker()
-      net.createServer((socket: ShimSocket) => { socket.on('error', () => {}); socket.pipe(socket) }).listen(0)
-    })
+    pipeWorker('/pipe.js')
     const primary = createPrimary(primaryProcess(['node', '/pipe.js']))
     const { port } = await startCluster(2, primary)
-    const payload = Buffer.alloc(3 * 1024 * 1024)
-    for (let at = 0; at < payload.length; at += 4) payload.writeUInt32LE((at / 4) >>> 0, at)
-    const client = connect({ port, host: '127.0.0.1', allowHalfOpen: true })
-    clients.push(client)
-    const hash = createHash('sha256')
-    let size = 0
-    client.on('data', (chunk: Buffer) => { hash.update(chunk); size += chunk.length })
-    const done = new Promise<void>((resolve) => { client.once('close', () => { resolve() }) })
-    client.end(payload)
-    await done
-    expect(size).toBe(payload.length)
-    expect(hash.digest('hex')).toBe(createHash('sha256').update(payload).digest('hex'))
+    const payload = counted(3 * 1024 * 1024)
+    const back = await echoed(port, payload)
+    expect(back.size).toBe(payload.length)
+    expect(back.sha256).toBe(createHash('sha256').update(payload).digest('hex'))
+  }, 60_000)
+
+  it('give the client every byte a worker wrote before it closed, whatever the primary\'s socket still has to send', async () => {
+    // The worker closes the moment its last byte is on the link; the primary's socket is still writing the window of bytes behind it.
+    pipeWorker('/pipe.js')
+    listenSlowly(4)
+    const { port } = await startCluster(1, createPrimary(primaryProcess(['node', '/pipe.js'])))
+    const payload = counted(1024 * 1024)
+    const back = await echoed(port, payload)
+    expect(back.size).toBe(payload.length)
+    expect(back.sha256).toBe(createHash('sha256').update(payload).digest('hex'))
   }, 60_000)
 
   it('see the client\'s address as the socket\'s remote address', async () => {
