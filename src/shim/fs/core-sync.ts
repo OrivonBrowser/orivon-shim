@@ -23,7 +23,7 @@ import {
   touchesLinks
 } from './links.js'
 import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestors.js'
-import { entryStatSync } from './entry-kinds.js'
+import { entryStatSync, waitedOut } from './entry-kinds.js'
 import { nameIn } from './entry-name.js'
 import { kindOf, rememberStat } from './kind-cache.js'
 import { pickedExistsSync, pickedPresenceSync } from './picked.js'
@@ -170,7 +170,7 @@ export function doReaddirSync (path: PathLike, options: ReaddirOptions | string 
   const confined = confineSync(path, syscall, api)
   const fs = syncFs(api)
   const root = isRootPath(confined) ? listRootSync(syscall, api) : undefined
-  const names = root === undefined ? guardedSync(() => fs.readdir(confined), { syscall, path }) : [...root.keys()]
+  const names = root === undefined ? waitedOut(() => guardedSync(() => fs.readdir(confined), { syscall, path })) : [...root.keys()]
   if (root === undefined) markRoot(confined)
   if (typeof options === 'object' && options?.withFileTypes === true) {
     const parentPath = typeof path === 'string' ? path : confined

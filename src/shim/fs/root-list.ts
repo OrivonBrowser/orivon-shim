@@ -3,16 +3,17 @@
 
 import { getOrivon } from '../orivon-global.js'
 import type { FileStat } from '../../contracts/handles.js'
-import { createListing, entryStatSync, isVanished } from './entry-kinds.js'
+import { createListing, entryStatSync, isVanished, waitedOut } from './entry-kinds.js'
 import { guarded } from './paths.js'
-import { dropRootName, HIDDEN_AT_ROOT, knownRootNames, ROOT_INDEX_DIR, rootMarksWritten } from './root-index.js'
+import { dropRootName, knownRootNames, rootMarksWritten } from './root-index.js'
+import { ROOT_INDEX_DIR, SHIM_FOLDERS } from './shim-folders.js'
 import { guardedSync, syncFs } from './sync-orivon.js'
 
 /** The entries of the root and the stat of each, in name order. */
 export type RootEntries = ReadonlyMap<string, FileStat>
 
 function namesOf (marked: readonly string[]): string[] {
-  return [...new Set([...knownRootNames(), ...marked])].filter((name) => !HIDDEN_AT_ROOT.has(name)).sort()
+  return [...new Set([...knownRootNames(), ...marked])].filter((name) => !SHIM_FOLDERS.has(name)).sort()
 }
 
 function entriesOf (names: readonly string[], stats: ReadonlyArray<FileStat | undefined>): RootEntries {
@@ -43,7 +44,7 @@ export function listRootSync (syscall: string, api: string): RootEntries {
   const fs = syncFs(api)
   let marked: readonly string[] = []
   try {
-    marked = guardedSync(() => fs.readdir(ROOT_INDEX_DIR), { syscall, path: '.' })
+    marked = waitedOut(() => guardedSync(() => fs.readdir(ROOT_INDEX_DIR), { syscall, path: '.' }))
   } catch (error) {
     if (!isVanished(error)) throw error
   }

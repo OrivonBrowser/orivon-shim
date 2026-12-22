@@ -108,9 +108,11 @@ describe('readdir of the root', () => {
 
   it('never shows the shim\'s own folders, and learns a file made before the index from a stat', async () => {
     nodeFs.writeFileSync(join(disk.root, 'old.txt'), 'made without the shim')
+    nodeFs.mkdirSync(join(disk.root, '.orivon-shim-sync'))
     const fs = await realm(false)
     expect(await fs.promises.readdir('.')).toEqual([])
     await fs.promises.stat('old.txt')
+    await fs.promises.stat('.orivon-shim-sync')
     await fs.promises.symlink('old.txt', 'alias')
     expect(await fs.promises.readdir('.')).toEqual(['alias', 'old.txt'])
   })

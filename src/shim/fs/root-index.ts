@@ -9,12 +9,8 @@
 
 import { getOrivon } from '../orivon-global.js'
 import { fsQueue, retryLimited } from '../limit-retry.js'
+import { ROOT_INDEX_DIR, SHIM_FOLDERS } from './shim-folders.js'
 import { trySyncFs } from './sync-orivon.js'
-
-export const ROOT_INDEX_DIR = '.orivon-shim-root'
-
-/** The shim's own folders at the root, which no listing shows. */
-export const HIDDEN_AT_ROOT: ReadonlySet<string> = new Set([ROOT_INDEX_DIR, '.orivon-shim-links'])
 
 const CHANNEL_NAME = 'orivon.fs.root'
 const EMPTY = new Uint8Array(0)
@@ -31,7 +27,7 @@ export function knownRootNames (): readonly string[] { return [...known] }
 function firstName (confined: string): { readonly name: string, readonly whole: boolean } | undefined {
   const parts = confined.split('/').filter((part) => part !== '' && part !== '.')
   const name = parts[0]
-  if (name === undefined || name === '..' || confined.startsWith('/') || HIDDEN_AT_ROOT.has(name)) return undefined
+  if (name === undefined || name === '..' || confined.startsWith('/') || SHIM_FOLDERS.has(name)) return undefined
   return { name, whole: parts.length === 1 }
 }
 
