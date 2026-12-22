@@ -844,7 +844,10 @@ export function installGlobals (
   const SIGNALS_THAT_PASS = new Set(['SIGCHLD', 'SIGCONT', 'SIGURG', 'SIGWINCH', 'SIGPIPE', 'SIGXFSZ', 'SIGUSR1', 'SIGSTOP', 'SIGTSTP', 'SIGTTIN', 'SIGTTOU'])
 
   // The slot child-process/pids.ts fills when it loads: the children this realm started, by the pid it gave each.
-  interface PidSlot { signalChild: (pid: number, signal: string | 0) => boolean | undefined }
+  interface PidSlot {
+    signalChild: (pid: number, signal: string | 0) => boolean | undefined
+    signalGroup?: (pid: number, signal: string | 0) => boolean | undefined
+  }
 
   function toInt32 (value: unknown): number {
     return Number(value) | 0
@@ -869,7 +872,13 @@ export function installGlobals (
       if (!SIGNALS_THAT_PASS.has(name)) terminate('process.kill', `a signal that ends the process (${name})`, null, name)
       return 0
     }
-    if (target < 0) return -3
+    if (target < 0) {
+      // The group of a child started `detached`.
+      const group = (globalThis as unknown as Record<symbol, PidSlot | undefined>)[Symbol.for('orivon.process.pids')]
+      if (group?.signalGroup?.(-target, 0) !== true) return -3
+      if (invalid) return -22
+      return name === 0 || group.signalGroup(-target, name) === true ? 0 : -3
+    }
     if (target === 1) return invalid ? -22 : -1
     const children = (globalThis as unknown as Record<symbol, PidSlot | undefined>)[Symbol.for('orivon.process.pids')]
     if (children?.signalChild(target, 0) !== true) return -3

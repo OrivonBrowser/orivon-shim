@@ -149,7 +149,9 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
   const ackOutput = (stream: StreamName): void => { worker.postMessage({ type: 'ack', stream }) }
 
   worker.onmessage = (event: MessageEvent<FromWorker>) => {
-    const terminal = event.data.type === 'exit' || event.data.type === 'crash'
+    // A child that left children running is served until it says they are gone.
+    const { type } = event.data
+    const terminal = (type === 'exit' && event.data.orphans !== true) || type === 'crash' || type === 'gone'
     if (terminal) disposeOnce()
     if (orphaned) {
       if (event.data.type === 'output') ackOutput(event.data.stream)

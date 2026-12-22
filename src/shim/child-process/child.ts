@@ -104,6 +104,8 @@ export class ChildProcess extends EventEmitter {
   readonly #pipes = new Map<number, PipeEnd>()
   readonly #passing = new HandleChannel((message) => { if (this.connected) this.#post({ type: 'ipc', message }) })
   #killing = false
+  /** The ended child's Worker stays for the children it left running. */
+  #lingering = false
   #started = false
   /** The signals the running child says it listens for: they are delivered to it, not forced on it. */
   readonly #handled = new Set<string>()
@@ -269,6 +271,9 @@ export class ChildProcess extends EventEmitter {
   }
 
   #receive (message: FromWorker): void {
+    if (message.type === 'gone') { this.#lingering = false; this.#release(); return }
+    if (this.#ended) return
+    if (message.type === 'exit' && message.orphans === true) this.#lingering = true
     if (message.type === 'started') { this.#started = true; this.emit('spawn') }
     else if (message.type === 'output') this.#output(message.stream, message.data)
     else if (message.type === 'pipe') this.#pipes.get(message.fd)?.receive(message.data)
@@ -323,6 +328,12 @@ export class ChildProcess extends EventEmitter {
     ack()
   }
 
+  /** Ends the Worker and what served it. */
+  #release (): void {
+    this.#worker?.terminate()
+    void this.#server?.dispose()
+  }
+
   /** Records the end once: 'exit', then 'close' when every stdio stream has closed. */
   #finish (code: number | null, signal: string | null, emitExit = true): void {
     if (this.#ended) return
@@ -334,8 +345,7 @@ export class ChildProcess extends EventEmitter {
     this.signalCode = signal
     const wasConnected = this.connected
     this.#closeChannel()
-    this.#worker?.terminate()
-    void this.#server?.dispose()
+    if (!this.#lingering) this.#release()
     this.#inherit.stdout.flush()
     this.#inherit.stderr.flush()
     for (const pipe of this.#pipes.values()) pipe.close()

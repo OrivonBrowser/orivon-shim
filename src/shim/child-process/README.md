@@ -130,7 +130,7 @@ computed path ships the WebAssembly build at that path, or its bridge rewrites t
 **A shell** ([`../shell/`](../shell/)) runs `exec`'s and `execSync`'s line, a `spawn` or `execFile` with `shell`, `sh -c`, and
 a utility spawned by name where the app ships no program of that name (`shell.ts` decides which).
 
-**Refused by name:** `'ipc'` in `spawn` of anything but `node`, a stdio entry past stderr, and a `fork` `execPath` that does not name Node. Of these, what Node would run is no throw at the call:
+**Refused by name:** `'ipc'` in `spawn` of anything but `node`, a synchronous child's stdio entry past stderr, and a `fork` `execPath` that does not name Node. Of these, what Node would run is no throw at the call:
 `spawn`, `execFile` and `exec` return a child that fails with the refusal, as Node's does when its program or shell cannot
 start (`'error'`, then `'close'`, and the callback first). A `uid` or `gid` other than the program's own throws Node's `EPERM`
 at the call.
@@ -168,6 +168,13 @@ end of input.
 A Worker cannot be sent a signal. [`../child-signals-install.ts`](../child-signals-install.ts), which `fs`, `net` and this module import, every child bundle of the plugin runs, and the
 Worker's runtime runs itself, and `node-runner.js` tell the parent which signals the child listens for; `kill` then sends such a
 signal as an internal message and the child decides how to end. Every other case ends the Worker at once, as before.
+
+A pipe past stderr (`stdio[3]` and up, for `fork` and a spawned `node`) is carried as messages between the two ends,
+with a window of 256K; the child reaches it through `fs` or `new net.Socket({ fd })`.
+
+`detached` starts a group that `process.kill(-pid)` reaches. A forked child that ends by itself or by `process.exit`
+with children still running leaves them running, unheard, and its Worker stays until the last has ended; a killed child
+takes its children with it, since terminating its Worker ends theirs.
 
 ## Design notes
 

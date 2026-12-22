@@ -129,8 +129,12 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
   const end = (code: number | null, signal: string | null = null): void => {
     if (exited) return
     exited = true
-    parent.post({ type: 'exit', code, signal })
-    scope.close()
+    const pids = start.type === 'fork' && signal === null
+      ? (scope as unknown as Record<symbol, { abandon?: (done: () => void) => boolean } | undefined>)[Symbol.for('orivon.process.pids')]
+      : undefined
+    const orphans = pids?.abandon?.(() => { parent.post({ type: 'gone' }); scope.close() }) === true
+    parent.post({ type: 'exit', code, signal, ...(orphans ? { orphans } : {}) })
+    if (!orphans) scope.close()
   }
   const write = (stream: StreamName) => (chunk: unknown, encodingOrCallback?: unknown, callback?: unknown): boolean => {
     const bytes = typeof chunk === 'string' ? new TextEncoder().encode(chunk) : new Uint8Array(chunk as ArrayBufferLike)
