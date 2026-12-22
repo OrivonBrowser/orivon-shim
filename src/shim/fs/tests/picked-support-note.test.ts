@@ -70,7 +70,7 @@ const notENOSYS = (answers: Record<string, Answer>): Record<string, Answer> =>
   Object.fromEntries(Object.entries(answers).filter(([, answer]) => answer !== 'ENOSYS' && answer !== 'named refusal'))
 
 describe('the synchronous calls on a picked path', () => {
-  it('throw ENOSYS or name an fs member the shim lacks, except existsSync, readlinkSync and symlinkSync, on a file the person picked', async () => {
+  it('throw ENOSYS or name an fs member the shim lacks, except existsSync, linkSync, readlinkSync and symlinkSync, on a file the person picked', async () => {
     installPageTwin()
     const { registerPickedFile } = await import('../../../shim-electron/picked-paths.js')
     const file = registerPickedFile(createFakeFileHandle(new TextEncoder().encode('x')).handle, 'a.txt')
@@ -78,14 +78,14 @@ describe('the synchronous calls on a picked path', () => {
     expect(answers.readFileSync).toBe('ENOSYS')
     expect(answers.copyFileSync).toBe('ENOSYS')
     expect(answers.mkdtempSync).toBe('ENOSYS')
-    expect(notENOSYS(answers)).toEqual({ existsSync: 'answers true', readlinkSync: 'answers EINVAL', symlinkSync: 'answers EPERM' })
+    expect(notENOSYS(answers)).toEqual({ existsSync: 'answers true', linkSync: 'answers EXDEV', readlinkSync: 'answers EINVAL', symlinkSync: 'answers EPERM' })
   })
 
-  it('and on a folder the person picked, the same three', async () => {
+  it('and on a folder the person picked, the same four', async () => {
     installPageTwin()
     const { registerPickedDirectory } = await import('../../../shim-electron/picked-paths.js')
     const folder = registerPickedDirectory(createFakeDirectoryHandle().handle)
-    expect(notENOSYS(await syncAnswers(folder))).toEqual({ existsSync: 'answers true', readlinkSync: 'answers EINVAL', symlinkSync: 'answers EPERM' })
+    expect(notENOSYS(await syncAnswers(folder))).toEqual({ existsSync: 'answers true', linkSync: 'answers EXDEV', readlinkSync: 'answers EINVAL', symlinkSync: 'answers EPERM' })
     expect(notENOSYS(await syncAnswers(`${folder}/inside.txt`))).toEqual({ existsSync: 'answers false', symlinkSync: 'answers EPERM' })
   })
 
@@ -93,7 +93,7 @@ describe('the synchronous calls on a picked path', () => {
     installPageTwin()
     await import('../../../shim-electron/picked-paths.js')
     expect(notENOSYS(await syncAnswers('/orivon/picked/aaaaaaaaaaaaaaaaaaaaaaaa/a.txt'))).toEqual({
-      existsSync: 'answers false', readlinkSync: 'answers ENOENT', symlinkSync: 'answers EPERM'
+      existsSync: 'answers false', linkSync: 'answers EXDEV', readlinkSync: 'answers ENOENT', symlinkSync: 'answers EPERM'
     })
   })
 })

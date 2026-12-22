@@ -21,6 +21,7 @@ afterEach(async () => {
   await page?.close()
   page = undefined
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   node.rmSync(root, { recursive: true, force: true })
   node.rmSync(twin, { recursive: true, force: true })
 })
@@ -31,7 +32,8 @@ async function load (helper: boolean, options: { readonly dies?: string, readonl
   page = openPage(root, options)
   const fs = await import('../fs.js')
   const agent = await import('../sync-agent.js')
-  // As on a page's main thread, which may not wait.
+  // As on a page's main thread, which may not wait and writes what it may behind a call.
+  vi.stubGlobal('document', {})
   vi.spyOn(Atomics, 'wait').mockImplementation(() => { throw new TypeError('Atomics.wait cannot be called in this context') })
   if (helper) {
     agent.startSyncAgent(page.create)
