@@ -204,7 +204,8 @@ never import.
 
 ## Licence
 
-MIT, see [`LICENSE`](LICENSE). The plugin adds the MIT notice to every bundle that holds the shim's code, as an esbuild
+MIT, see [`LICENSE`](LICENSE). The notices of the third-party code the package ships (Node.js's, Zstandard's and
+Brotli's) are in [`NOTICE`](NOTICE). The plugin adds the MIT notice to every bundle that holds the shim's code, as an esbuild
 legal comment: keep esbuild's default `legalComments`, or `external` and ship the `.LEGAL.txt` it writes. A site built
 with another bundler ships the compiled modules of `dist/`, and each of their files that holds the shim's code carries
 the same comment; Vite drops it when it minifies (Vite 7 always), so such a build adds it back

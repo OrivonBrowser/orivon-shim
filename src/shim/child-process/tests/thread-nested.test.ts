@@ -219,3 +219,37 @@ describe('a thread that starts a thread', () => {
     expect(new Worker('/quick.js').threadId).toBe(4)
   })
 })
+
+describe('a thread that starts a thread where the site is cross-origin isolated', () => {
+  it('asks the root for the Worker before `new Worker` returns, and the thread it gets posts, hears, reads files and ends', async () => {
+    vi.stubGlobal('crossOriginIsolated', true)
+    await writeFile(join(disk.root, 'held.txt'), 'from the app')
+    const heard: unknown[] = []
+    let asked = 0
+    let inner: Worker | undefined
+    let code: number | undefined
+    threadModules.set(`${ORIGIN}/inner.js`, (scope) => {
+      const { parentPort } = globalsOf(scope)
+      parentPort.on('message', (message: unknown) => {
+        void (scope.orivon as Orivon).fs.readFile('held.txt').then((bytes) => { parentPort.postMessage([message, new TextDecoder().decode(bytes as unknown as Uint8Array)]) })
+      })
+    })
+    threadModules.set(`${ORIGIN}/outer.js`, (scope) => {
+      const hub = symbols(scope)[THREAD_HUB_SYMBOL] as { requestWorker: (name: string, link: MessagePort) => void }
+      const request = hub.requestWorker.bind(hub)
+      hub.requestWorker = (name, link) => { asked++; request(name, link) }
+      inner = inThreadRealm(scope, () => new Worker('/inner.js'))
+      // Posted in the same task as the start, as a program that then waits does it.
+      expect(asked).toBe(1)
+      inner.on('message', (value: unknown) => { heard.push(value) })
+      inner.on('exit', (exit: number) => { code = exit })
+      inner.postMessage('ask')
+      globalsOf(scope).parentPort.on('message', () => {})
+    })
+    const outer = new Worker('/outer.js')
+    await vi.waitFor(() => { expect(heard).toEqual([['ask', 'from the app']]) })
+    await inner?.terminate()
+    expect(code).toBe(1)
+    await outer.terminate()
+  })
+})

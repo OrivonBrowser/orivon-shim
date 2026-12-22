@@ -3,6 +3,7 @@
 // MessagePort that carries the Worker's orivon.* calls to the page
 // (orivon-server.ts, orivon-client.ts).
 
+import type { PortMail } from './node-port.js'
 import type { ThreadIdBlock } from './thread-hub.js'
 
 /** What a Worker is handed to run: a compiled preview1 module, or where a component's jco output is. */
@@ -59,6 +60,8 @@ export interface ThreadStart {
   readonly evalSource?: string
   /** The thread's end of its control channel to the process's thread hub (`./thread-hub.ts`). */
   readonly control?: MessagePort
+  /** The root makes the threads this thread starts, so one it blocks on after starting does run (hosted-workers.ts). */
+  readonly hostsThreads?: boolean
   /** The ids this thread may give the threads it starts, where the site is not cross-origin isolated. */
   readonly idBlock?: ThreadIdBlock
   /** The counter every thread of the process takes ids from, where the site is cross-origin isolated. */
@@ -73,6 +76,8 @@ export interface ThreadStart {
   readonly environmentData: ReadonlyMap<unknown, unknown>
   /** The thread's end of a `MessageChannel` whose other end is the `Worker` instance. */
   readonly parentPort: MessagePort
+  /** The shared memory beside `parentPort` (port-mailbox.ts), where the site can make it: what a blocked thread reads. */
+  readonly parentMail?: PortMail
 }
 
 export type StreamName = 'stdout' | 'stderr'

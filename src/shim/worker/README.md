@@ -142,6 +142,13 @@ double-counted. `unref()`, `close()`, or the last listener going away all releas
 Node, a message a thread posts on `parentPort` just before it exits can reach the parent after
 `'exit'`: the two travel on separate channels, and nothing orders one against the other yet.
 
+**A port handed on takes what it had not delivered with it** (`node-port.ts`). A web port keeps what it has not
+dispatched when it is transferred, so a wrapper reads its port only once it is started or asked for a message. What it
+has read is out of the platform's reach: the wrapper then posts it into a new channel, hands that channel's other end
+on, and relays between the channel and the port it still holds, in both directions and with each side's close. A thread
+holding a relay stays alive until it ends, the relay being the port's only path. Messages are posted on a web port
+through `forward` or `#send` and read through `#next`, after arriving through `#arrive`.
+
 **A thread's working directory is the process's, as in Node** (`thread-hub.ts`): it starts in the directory
 of the realm that starts it (`process.cwd()` there), and the root, which holds a control port to every thread, posts
 the directory it is in when a thread is filed and each directory `process.chdir` moves it to after
@@ -231,6 +238,18 @@ dispatches `'close'` to a listener added either way, but under plain Node -- whi
 file's own unit tests (`tests/host.test.ts`) run a `MessagePort` pair under -- only
 `addEventListener` ever fires it; `.onclose = ...` is silently never called. `addEventListener`
 is what both agree on, so that is the only form used here.
+
+**A blocked thread reads its ports through shared memory** (`port-mailbox.ts`). A web port delivers only by
+event, so where the site is cross-origin isolated and `worker_threads` is loaded, a port that leaves its realm takes
+two growable `SharedArrayBuffer`s with it, one for each direction. The sender files each message (in V8's serialized
+form, or as a record that only the web port carries) and then posts on the web port; `takeMessage()` takes records from
+the memory, and the web message is dropped if its record was taken. The web message names its record only once a
+receiver that knows the memory has taken the port; until then it is the value itself, so anything else that holds the
+port reads it as before. What a wrapper had queued and posts again as it hands its port on is counted, never filed.
+
+**A thread's own threads are made by the root** where the site is isolated (`hosted-workers.ts`): a Web Worker starts
+only through its maker's event loop, which a thread that then waits never turns. The root also serves that thread's
+`orivon.*`. A root offers this in the thread's start (`hostsThreads`); without it a thread makes its Workers itself.
 
 **A `NodeMessagePort` owns the queue of what has reached it and nobody has read** (`node-port.ts`).
 A started port delivers from the queue, one message to a task so what a listener awaits has run
