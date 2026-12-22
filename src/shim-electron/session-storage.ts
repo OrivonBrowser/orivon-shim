@@ -98,7 +98,8 @@ export function scopedIndexedDB (real: IDBFactory, prefix: string, prototype: ob
     open (name: string, version?: number): IDBOpenDBRequest {
       const request = version === undefined ? real.open(prefix + String(name)) : real.open(prefix + String(name), version)
       const rename = (): void => {
-        Object.defineProperty(request.result, 'name', { configurable: true, get: () => String(name) })
+        const database = request.result
+        Object.defineProperty(database, 'name', { configurable: true, get: () => String(name) })
       }
       request.addEventListener('upgradeneeded', rename)
       request.addEventListener('success', rename)
@@ -182,7 +183,8 @@ export async function clearStorage (native: NativeStorages, prefix: string, kind
   const holds = (name: string): boolean => prefix === '' ? !name.startsWith(PARTITION_ROOT) : name.startsWith(prefix)
   const wanted = new Set(kinds)
   if (wanted.has('localstorage')) {
-    for (const storage of [native.localStorage]) {
+    // Electron's takes the DOM storage of both kinds.
+    for (const storage of [native.localStorage, native.sessionStorage]) {
       if (storage !== undefined) for (const key of keysOf(storage, '')) if (holds(key)) storage.removeItem(key)
     }
   }

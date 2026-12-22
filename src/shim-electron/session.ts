@@ -366,7 +366,7 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
   }
 
   const fromPath = (path: string, _options?: unknown): ElectronSession => {
-    if (typeof path !== 'string' || path === '') throw new Error('Session cannot be created with an empty path')
+    if (typeof path !== 'string' || path === '') throw new Error('An empty path was specified')
     if (!path.startsWith('/')) throw new Error('An absolute path was not provided')
     const folder = normalizedPath(path)
     const key = `path:${folder}`

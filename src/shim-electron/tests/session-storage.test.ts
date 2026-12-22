@@ -66,7 +66,7 @@ describe('clearStorage', () => {
     const localStorage = fakeStorage({ plain: '1', [`${PREFIX}mine`]: '2' })
     const indexedDB = fakeDatabases(['app', `${PREFIX}app`])
     const caches = fakeCaches(['shell', `${PREFIX}shell`])
-    return { localStorage, indexedDB, caches, sessionStorage: undefined, navigator: undefined }
+    return { localStorage, indexedDB, caches, sessionStorage: fakeStorage({ step: '1', [`${PREFIX}step`]: '2' }), navigator: undefined }
   }
 
   it('of the tab\'s session removes every plain name and no partition\'s', async () => {
@@ -74,6 +74,7 @@ describe('clearStorage', () => {
     await clearStorage(native, '', STORAGE_KINDS)
     expect([native.localStorage.length, native.localStorage.getItem(`${PREFIX}mine`), [...native.indexedDB.names], [...native.caches.names]])
       .toEqual([1, '2', [`${PREFIX}app`], [`${PREFIX}shell`]])
+    expect([native.sessionStorage.getItem('step'), native.sessionStorage.length]).toEqual([null, 1])
   })
 
   it('of a partition removes its names alone, and only of the kinds named', async () => {

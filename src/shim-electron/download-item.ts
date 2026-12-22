@@ -248,11 +248,8 @@ export async function download (deps: DownloadDeps, session: EventEmitter, conte
   })
   const asked = event()
   try { session.emit('will-download', asked, item, contents) } catch (error) { deps.report(error) }
-  if (asked.defaultPrevented) {
-    item.cancel()
-    void response?.body?.cancel().catch(() => {})
-    return
-  }
+  // Prevented, it ends as cancelled, and says so.
+  if (asked.defaultPrevented) item.cancel()
   let state: DownloadState = 'interrupted'
   try {
     if (item[STATE].state === 'cancelled') state = 'cancelled'
@@ -262,6 +259,8 @@ export async function download (deps: DownloadDeps, session: EventEmitter, conte
     state = item[STATE].state === 'cancelled' ? 'cancelled' : 'interrupted'
     if (state === 'interrupted') deps.report(error)
   }
+  // Never within the event that started it.
+  await Promise.resolve()
   if (state === 'cancelled') void response?.body?.cancel().catch(() => {})
   item[STATE].state = state
   item[STATE].ended = clock() / 1000

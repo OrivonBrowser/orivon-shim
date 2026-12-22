@@ -163,7 +163,7 @@ export function createSessionPages (deps: SessionPagesDeps): SessionPages {
     download (session, url, contents, options) {
       const page = pages.find((entry) => entry.contents === contents) ?? pages.find((entry) => entry.realm === deps.tab().realm) ??
         { realm: deps.tab().realm, contents: deps.tab().contents, fetch: deps.tab().realm.fetch as typeof fetch | undefined }
-      start(session, page, url, undefined, page.realm.navigator?.userActivation?.isActive === true, contents, options)
+      start(session, page, url, undefined, page.realm.navigator?.userActivation?.isActive === true, contents ?? null, options)
     },
     async clear (session, kinds, cookies) {
       const scope = scopeOf(session)

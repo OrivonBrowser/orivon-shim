@@ -191,7 +191,7 @@ describe('will-download', () => {
     })
     session.defaultSession.downloadURL('data:text/plain,hi')
     await settle()
-    expect(asked).toEqual(['download.txt'])
+    expect(asked).toEqual(['download.txt', 'done'])
   })
 })
 

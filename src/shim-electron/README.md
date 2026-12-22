@@ -170,16 +170,32 @@ and AirGap Vault's documented non-keyring fallbacks check for.
 
 **Each partition is a session of its own (`session.ts`).** As in Electron, `session.fromPartition(name)` answers the
 same session for the same name, `defaultSession` for `''`, and otherwise a session with its own cookie store, its own
-`webRequest` hooks, its own user agent, its own `clearStorageData` and its own `fetch`. A `persist:` partition keeps its
-cookies with an expiry in `<sessionData>/Partitions/<name>/Network/Cookies.json` of the app's private files (the name in
-lower case and escaped, as Electron names the folder, `/` included), and any other partition keeps none past the run. A
-window opened with `webPreferences.session`, or else `webPreferences.partition`, is in that session: its
-`webContents.session` is that one, and its page's requests to another origin go with that session's cookies and pass its
-hooks. `fromPath` answers `defaultSession`. What a page keeps in the browser (`localStorage`, `indexedDB`, `caches`) is the
-site's one storage whatever its window's session. The connections the shim's client holds open for a session's requests
-are noted with it (`connections.ts`): `closeAllConnections` closes them, failing what is in flight as aborted, and
-resolves once they are closed; `clearData`, as `clearStorageData`, clears the session's cookies and leaves the
-browser's storage of the site. The rows that do nothing, reject or throw go on the sessions' shared
+`webRequest` hooks, its own user agent and its own permission handlers; a `persist:` one keeps its cookies with an
+expiry in `<sessionData>/Partitions/<name>/Network/Cookies.json` of the app's private files (the name in lower case,
+with what Chromium escapes written `%XX`), and `fromPath` answers a persistent session of a folder. A window opened
+with `webPreferences.session`, or else `webPreferences.partition`, is in that session: its `webContents.session` is
+that one, and its page's requests to another origin go with that session's cookies and pass its hooks.
+
+**What a page gets from its session (`session-pages.ts`).** Every page passes through it as it joins: the tab's, and a
+window's or a view's.
+
+- **Storage (`session-storage.ts`).** The origin has one `localStorage`, `sessionStorage`, `indexedDB` and `caches`.
+  A page in another session than the tab's sees them under a prefix on every name. The tab's session keeps the plain
+  names, which is where the data a site already has is, and the default session shares them where the tab is in
+  another one. A partition without `persist:` has the run's token in its prefix, so it starts empty, and what a closed
+  run left is removed when a run first opens one. Cookies the site sets itself, service workers and the origin private
+  file system are not split.
+- **`document.cookie` (`document-cookie.ts`)** reads and writes the session's store beside the browser's own, `httpOnly`
+  hidden; a page of another partition has the store alone.
+- **Downloads (`download-item.ts`, `downloads-out.ts`).** While the session has a `will-download` listener, a click on a
+  download link and `downloadURL` are read through the page or the session into a `DownloadItem`. A save path is written
+  with `fs`; `handToBrowser` gives the browser a file with no save path, or one in `getPath('downloads')`.
+- **Permission handlers (`permission-handlers.ts`)** are asked before the browser, and can only narrow what the person
+  granted.
+
+`clearStorageData` and `clearData` empty the session's cookie store and, of the storages named, what its pages keep.
+The connections the shim's client holds open for a session's requests are noted in it (`connections.ts`), and
+`session.closeAllConnections` closes them. The rows that do nothing, reject or throw go on the sessions' shared
 prototype (`inert.ts`), so a partition's session has them too.
 
 **`session.cookies` is a store of the session's own, and only the shim's requests send it (`cookie-jar.ts`,
