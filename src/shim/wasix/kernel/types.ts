@@ -256,5 +256,5 @@ export interface Kernel {
   /** Sends a signal to a process, or to one thread of it: as `kill` and `pthread_kill`. 0 only asks whether it is there. */
   sendSignal (process: Process, signal: number, thread?: Thread): void
   /** Finds a program by path or, with `searchPath`, by name in those folders. Fails with NOENT, ACCES or NOEXEC. */
-  loadProgram (name: string, options: { readonly cwd: string, readonly searchPath?: string | undefined, readonly args: readonly string[] }): Promise<{ readonly program: Program, readonly args: readonly string[] }>
+  loadProgram (name: string, options: { readonly cwd: string, readonly searchPath?: string | undefined, readonly args: readonly string[], readonly call?: Call | undefined }): Promise<{ readonly program: Program, readonly args: readonly string[] }>
 }

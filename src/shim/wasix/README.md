@@ -53,6 +53,9 @@ other way) or a `node:` module outside `tests/`.
   the thread's stack. `fork` copies the memory with the saved stack in it; a `jmp_buf` holds only the number of
   a snapshot the thread keeps while that number is anywhere in memory; a signal handler's frames are rebuilt by
   calling it again. A `vfork` child has no thread: its parent's answers for it until it execs or calls `_exit`.
+- **Programs** are found through the same files a program sees (links, `/tmp`, `/dev/fd/N`). What the site serves in a
+  folder of PATH also looks like a read-only file there to `stat`, `access`, `open` and a listing, which can only name
+  the served programs already looked up.
 - **A regular file** read on from where the last read ended is asked for 64 KiB at once, and its stat is kept
   (`kernel/vfs/fresh.ts`): both until the kernel writes the file, until anything from outside reaches the family (a
   message, a path looked up, a signal), or for 20 ms. Writes go to the store before the call answers.
