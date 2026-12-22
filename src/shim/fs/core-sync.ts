@@ -17,13 +17,14 @@ import { checkTimes, dropTimesUnder, keepTimes, moveTimes } from './times.js'
 import { creationMode, keepNewMode } from './modes.js'
 import { flushRecordsSync, setRecord } from './records.js'
 import { touches, touchSync } from './touch.js'
+import { dataKeyOf } from './store-keys.js'
 import {
   assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootReaddirError, rootStat
 } from './root.js'
 import { asReadlinkError, confineSync, fsError, noSuchLinkError, notALinkError, pathText, throughNewLinksSync, toConfinedPath, type PathLike } from './paths.js'
 import {
-  dropLink, dropLinksUnder, flushTableSync, forgetMissing, keyOf, linkAt, linkTargetOfSync, makeLinkSync, meetsNewLinkSync, moveLinks,
-  touchesLinks
+  announceLink, dropLink, dropLinksUnder, entryAt, flushTableSync, forgetMissing, hasEntry, keyOf, linkTargetOfSync, makeLinkSync, meetsNewLinkSync,
+  moveLinks, sameFile, touchesLinks
 } from './links.js'
 import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestors.js'
 import { entryStatSync } from './entry-kinds.js'
@@ -57,7 +58,12 @@ export function findStatSync (path: PathLike, syscall: string, api: string, foll
       forgetMissing(keyOf(confined))
       throw error
     }
-    return { stat, identity: confined, linkTarget: linkTargetOfSync(keyOf(confined), stat) }
+    const linkTarget = linkTargetOfSync(keyOf(confined), stat)
+    const group = entryAt(keyOf(confined))?.hard
+    if (group === undefined) return { stat, identity: confined, linkTarget }
+    const identity = dataKeyOf(group)
+    if (linkTarget !== undefined) return { stat, identity, linkTarget }
+    return { stat: guardedSync(() => syncFs(api).stat(identity), { syscall, path }), identity }
   }
   const statAt = (at: string): FileStat => guardedSync(() => syncFs(api).stat(at), { syscall, path })
   const first = throughNewLinksSync(path, syscall, api, confined, statAt)
@@ -275,7 +281,7 @@ export function doRmdirSync (path: PathLike, opts: unknown): void {
 export function doRealpathSync (path: PathLike): string {
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) return ancestor.path
-  const confined = confineSync(path, 'lstat', 'fs.realpathSync')
+  const confined = confineSync(path, 'lstat', 'fs.realpathSync', 'names')
   if (!isRootPath(confined)) guardedSync(() => { syncFs('fs.realpathSync').stat(confined) }, { syscall: 'lstat', path })
   return isRootPath(confined) ? VIRTUAL_ROOT : join(VIRTUAL_ROOT, confined)
 }
@@ -286,6 +292,7 @@ export function doRenameSync (from: PathLike, to: PathLike): void {
   const source = confineSync(from, 'rename', 'fs.renameSync', false)
   const target = confineSync(to, 'rename', 'fs.renameSync', false)
   if (isRootPath(source) || isRootPath(target)) rootNotRemovableError('rename')
+  if (sameFile(keyOf(source), keyOf(target))) return
   guardedSync(() => { syncFs('fs.renameSync').rename(source, target) }, { syscall: 'rename', path: from, dest: to })
   moveTimes(source, target)
   try { flushRecordsSync('fs.renameSync') } catch { /* kept for the next write */ }
@@ -304,7 +311,7 @@ export function doUnlinkSync (path: PathLike): void {
   guardedSync(() => { syncFs('fs.unlinkSync').rm(confined) }, { syscall: 'unlink', path })
   setRecord(keyOf(confined), null)
   try { flushRecordsSync('fs.unlinkSync') } catch { /* kept for the next write */ }
-  if (linkAt(keyOf(confined)) !== undefined) {
+  if (hasEntry(keyOf(confined))) {
     dropLink(keyOf(confined))
     try { flushTableSync('fs.unlinkSync') } catch { /* kept for the next write of the table */ }
   }
@@ -377,7 +384,7 @@ export function doSymlinkSync (target: PathLike, path: PathLike): void {
     if (!parent.isDirectory) throw refuse('ENOTDIR', 'not a directory')
   }
   const key = keyOf(confined)
-  if (!makeLinkSync('fs.symlinkSync', key, to)) throw refuse('EEXIST', 'file already exists')
+  if (!makeLinkSync('fs.symlinkSync', key, { target: to })) throw refuse('EEXIST', 'file already exists')
   try {
     guardedSync(() => {
       const twin = trySyncFs()
@@ -389,6 +396,7 @@ export function doSymlinkSync (target: PathLike, path: PathLike): void {
     try { flushTableSync('fs.symlinkSync') } catch { /* kept for the next write of the table */ }
     throw error
   }
+  announceLink(key)
   announce(confined, 'rename')
 }
 

@@ -17,3 +17,14 @@ export function recordNameFor (key: string): string {
 export function under (key: string, folder: string): boolean {
   return key === folder || key.startsWith(`${folder}/`)
 }
+
+/** The folder of the store, at the app's root. */
+export const LINK_DIR = '.orivon-shim-links'
+
+const DATA_PREFIX = `${LINK_DIR}/h`
+
+/** The hidden file that holds the bytes of a hard link's names. */
+export const dataKeyOf = (id: string): string => `${DATA_PREFIX}${id}`
+
+/** The id of the group whose data file `identity` is, or `undefined`. */
+export const dataIdOf = (identity: string): string | undefined => identity.startsWith(DATA_PREFIX) ? identity.slice(DATA_PREFIX.length) : undefined

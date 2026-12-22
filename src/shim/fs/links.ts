@@ -12,14 +12,14 @@
 
 import { normalize } from 'path/posix'
 import { announceStore, listenStore, onStore } from './notices.js'
-import { noteListed } from './records.js'
-import { keyOf, under } from './store-keys.js'
+import { flushRecords, flushRecordsSync, noteListed, setRecord } from './records.js'
+import { dataIdOf, dataKeyOf, keyOf, under } from './store-keys.js'
 import type { FileStat } from '../../contracts/handles.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { fsError } from './errors.js'
 import {
-  createEntry, createEntrySync, isEntryName, listStore, listStoreSync, readEntry, readEntrySync, removeEntry, removeEntrySync,
-  type LinkEntry
+  createEntry, createEntrySync, entryOf, entryOfSync, isEntryName, storeFs, listStore, listStoreSync, readEntry, readEntrySync, removeEntry, removeEntrySync,
+  type LinkEntry, type LinkMarks
 } from './link-store.js'
 import { syncFs, trySyncFs, type SyncOrivonFs } from './sync-orivon.js'
 
@@ -28,14 +28,24 @@ const MAX_FOLLOWED = 40
 /** The empty files this realm has looked at since its links last changed; past this many it forgets them. */
 const SEEN_LIMIT = 4096
 
+/** What a link leads to, with the marks of a hard link's name (link-store.ts's LinkEntry). */
+export type Link = Omit<LinkEntry, 'path'>
+
 /** A change to the entry files that can be made twice with the same result, so one that failed halfway is made again from the start. */
 type Change =
-  | { readonly kind: 'set', readonly key: string, readonly target: string }
+  | { readonly kind: 'set', readonly key: string, readonly link: Link }
   | { readonly kind: 'drop', readonly key: string }
   | { readonly kind: 'dropUnder', readonly key: string }
 
-/** The links this realm holds: key (a path from the app's root) to target as written. */
-const entries = new Map<string, string>()
+/** The links this realm holds: key (a path from the app's root) to what it leads to. */
+const entries = new Map<string, Link>()
+/**
+ * Entries of a hard link's name whose file is not empty: a link another realm is still making, or one that was never
+ * finished. They lead nowhere, and their file is kept, so no bytes are ever lost to them.
+ */
+const stale = new Map<string, Link>()
+/** The groups a removal took a name of: their data goes when no name is left. */
+const orphaned = new Set<string>()
 /** The entry files this realm has read or made, by name, to the key each holds: a listing's other names are the ones to read. */
 const entryNames = new Map<string, string>()
 let loaded = false
@@ -47,9 +57,9 @@ const seenPlain = new Set<string>()
 let writing: Promise<unknown> = Promise.resolve()
 let rereading: Promise<void> | undefined
 
-function applyChange (links: Map<string, string>, change: Change): void {
+function applyChange (links: Map<string, Link>, change: Change): void {
   if (change.kind === 'set') {
-    links.set(change.key, change.target)
+    links.set(change.key, change.link)
   } else if (change.kind === 'drop') {
     links.delete(change.key)
   } else {
@@ -64,9 +74,11 @@ onStore((change) => {
   if (change.kind !== 'link') return
   if (change.target !== null) {
     entryNames.set(change.name, change.path)
-    entries.set(change.path, change.target)
+    stale.delete(change.path)
+    entries.set(change.path, linkOf({ ...change, target: change.target }))
   } else if (entryNames.get(change.name) === change.path) {
     entryNames.delete(change.name)
+    stale.delete(change.path)
     entries.delete(change.path)
   } else {
     return
@@ -75,7 +87,18 @@ onStore((change) => {
   seenPlain.clear()
 })
 
+function linkOf ({ target, hard, soft }: Link): Link {
+  return hard === undefined ? { target } : { target, hard, ...(soft === true ? { soft: true } : {}) }
+}
+
 function commit (change: Change): void {
+  if (change.kind !== 'set') {
+    const goes = change.kind === 'drop' ? (key: string): boolean => key === change.key : (key: string): boolean => under(key, change.key)
+    for (const links of [entries, stale]) {
+      for (const [key, link] of links) if (goes(key) && link.hard !== undefined) orphaned.add(link.hard)
+    }
+    for (const key of [...stale.keys()]) if (goes(key)) stale.delete(key)
+  }
   applyChange(entries, change)
   pending.push(change)
   seenPlain.clear()
@@ -96,8 +119,8 @@ function learn (found: readonly Found[], leaving?: (key: string) => boolean): vo
   let added = false
   for (const { name, entry } of found) {
     entryNames.set(name, entry.path)
-    if (leaving?.(entry.path) === true || entries.has(entry.path)) continue
-    entries.set(entry.path, entry.target)
+    if (leaving?.(entry.path) === true || entries.has(entry.path) || stale.has(entry.path)) continue
+    entries.set(entry.path, linkOf(entry))
     added = true
   }
   if (!added) return
@@ -126,13 +149,50 @@ function readNewSync (twin: SyncOrivonFs): Found[] {
   return found
 }
 
+const hardEntries = (): Array<[string, Link]> => [...entries].filter(([, link]) => link.hard !== undefined)
+
+/** What a hard link's name was left as: one whose file is not empty leads nowhere, and one whose file is missing while its data is there gets it again. */
+function settle (key: string, link: Link, name: FileStat | undefined, data: boolean): boolean {
+  if (name !== undefined && isEmptyFile(name) && data) return false
+  if (name === undefined && data) return true
+  entries.delete(key)
+  stale.set(key, link)
+  return false
+}
+
+/**
+ * A realm that reads the store finds what a tab that died in the middle of `link` or `unlink` left: a name whose file is
+ * missing while its bytes are kept gets its empty file again, so no byte is ever out of reach.
+ */
+async function repair (): Promise<void> {
+  const fs = storeFs()
+  const statOf = async (path: string): Promise<FileStat | undefined> => await fs.stat(path).catch(() => undefined)
+  for (const [key, link] of hardEntries()) {
+    const data = link.soft === true || await statOf(dataKeyOf(link.hard as string)) !== undefined
+    if (settle(key, link, await statOf(key), data)) await fs.open(key, 'wx').then(async (handle) => { await handle.close() }).catch(() => {})
+  }
+}
+
+function repairSync (twin: SyncOrivonFs): void {
+  const statOf = (path: string): FileStat | undefined => { try { return twin.stat(path) } catch { return undefined } }
+  for (const [key, link] of hardEntries()) {
+    const data = link.soft === true || statOf(dataKeyOf(link.hard as string)) !== undefined
+    if (!settle(key, link, statOf(key), data)) continue
+    try {
+      if (twin.open === undefined) twin.writeFile(key, new Uint8Array(0))
+      else twin.open(key, 'wx').close()
+    } catch { /* the next realm to read the store tries again */ }
+  }
+}
+
 /** Lists the folder once, at this realm's first path call, and reads what is in it. */
 export async function loadTable (): Promise<void> {
   if (loaded) return
   listenStore()
   loading ??= readNew().then(
-    (found) => {
+    async (found) => {
       learn(found)
+      await repair()
       loaded = true
     },
     (error: unknown) => { loading = undefined; throw error }
@@ -151,6 +211,7 @@ export function loadTableSync (): void {
   if (twin === undefined) return
   listenStore()
   learn(readNewSync(twin))
+  repairSync(twin)
   loaded = true
 }
 
@@ -193,16 +254,16 @@ function filesOf (matches: (key: string) => boolean): Array<readonly [string, st
 const matchesChange = (change: Change & { readonly kind: 'drop' | 'dropUnder' }): ((key: string) => boolean) =>
   change.kind === 'drop' ? (key) => key === change.key : (key) => under(key, change.key)
 
-function told (name: string, key: string, target: string): void {
+function told (name: string, key: string, link: Link): void {
   entryNames.set(name, key)
-  announceStore({ kind: 'link', name, path: key, target })
+  announceStore({ kind: 'link', name, path: key, ...link })
 }
 
 /** Makes one change on the entry files. A `dropUnder` first learns of the entries other realms made under the folder since this one looked, so they go too. */
 async function applyOp (op: Change): Promise<void> {
   if (op.kind === 'set') {
-    const made = await createEntry(op.key, op.target, false)
-    if (made !== 'taken') told(made.name, op.key, op.target)
+    const made = await createEntry(op.key, op.link.target, false, op.link)
+    if (made !== 'taken') told(made.name, op.key, op.link)
     return
   }
   if (op.kind === 'dropUnder') learn(await readNew(), (key) => under(key, op.key))
@@ -215,8 +276,8 @@ async function applyOp (op: Change): Promise<void> {
 
 function applyOpSync (twin: SyncOrivonFs, op: Change): void {
   if (op.kind === 'set') {
-    const made = createEntrySync(twin, op.key, op.target, false)
-    if (made !== 'taken') told(made.name, op.key, op.target)
+    const made = createEntrySync(twin, op.key, op.link.target, false, op.link)
+    if (made !== 'taken') told(made.name, op.key, op.link)
     return
   }
   if (op.kind === 'dropUnder') learn(readNewSync(twin), (key) => under(key, op.key))
@@ -225,6 +286,38 @@ function applyOpSync (twin: SyncOrivonFs, op: Change): void {
     entryNames.delete(name)
     announceStore({ kind: 'link', name, path: key, target: null })
   }
+}
+
+/** Whether a name of the group `id` is left. */
+function referenced (id: string): boolean {
+  return [...entries.values(), ...stale.values()].some((link) => link.hard === id)
+}
+
+/** The groups the removals left with no name: their data goes, once the folder, read again, names none of them either. */
+async function sweep (): Promise<void> {
+  if (orphaned.size === 0) return
+  const gone = [...orphaned].filter((id) => !referenced(id))
+  orphaned.clear()
+  if (gone.length === 0) return
+  learn(await readNew())
+  for (const id of gone.filter((id) => !referenced(id))) {
+    await storeFs().rm(dataKeyOf(id)).catch(() => {})
+    setRecord(dataKeyOf(id), null)
+  }
+  await flushRecords()
+}
+
+function sweepSync (twin: SyncOrivonFs): void {
+  if (orphaned.size === 0) return
+  const gone = [...orphaned].filter((id) => !referenced(id))
+  orphaned.clear()
+  if (gone.length === 0) return
+  learn(readNewSync(twin))
+  for (const id of gone.filter((id) => !referenced(id))) {
+    try { twin.rm(dataKeyOf(id)) } catch { /* a soft group has no data */ }
+    setRecord(dataKeyOf(id), null)
+  }
+  flushRecordsSync('fs.unlinkSync')
 }
 
 /** Makes the pending changes, in order. One that fails stops there, and it and those after it stay pending for the next write. */
@@ -268,61 +361,128 @@ async function afterWrites<T> (task: () => Promise<T>): Promise<T> {
 
 /** Writes this realm's pending changes to the entry files, after the writes queued before. */
 export async function flushTable (): Promise<void> {
-  await afterWrites(applyPending)
+  await afterWrites(async () => {
+    await applyPending()
+    await sweep()
+  })
 }
 
 /** flushTable's synchronous twin: it runs at once, so a change made by an asynchronous call still waiting is written with it. */
 export function flushTableSync (api: string): void {
   if (pending.length === 0) return
-  applyPendingSync(syncFs(api))
+  const twin = syncFs(api)
+  applyPendingSync(twin)
+  sweepSync(twin)
 }
 
 /**
  * Makes the entry of a new link, after the changes pending: its own file, made exclusively where the call allows it, so a
  * link another realm made is never overwritten. `false` when another realm already holds an entry for `key`. An entry this
  * realm itself still holds for `key` belongs to a link whose file is gone (the caller found the path free), and is replaced.
+ * The other realms are told by `announceLink`, once the link's file is there.
  */
-export async function makeLink (key: string, target: string): Promise<boolean> {
+export async function makeLink (key: string, link: Link): Promise<boolean> {
   return await afterWrites(async () => {
     await applyPending()
-    if (entries.has(key)) {
-      await applyOp({ kind: 'drop', key })
-      entries.delete(key)
+    if (entries.has(key) || stale.has(key)) {
+      dropLink(key)
+      await applyPending()
     }
-    const made = await createEntry(key, target, true)
+    const made = await createEntry(key, link.target, true, link)
     if (made === 'taken') return false
-    told(made.name, key, target)
-    entries.set(key, target)
+    entryNames.set(made.name, key)
+    entries.set(key, linkOf(link))
     seenPlain.clear()
     return true
   })
 }
 
 /** makeLink, blocking. */
-export function makeLinkSync (api: string, key: string, target: string): boolean {
+export function makeLinkSync (api: string, key: string, link: Link): boolean {
   const twin = syncFs(api)
   if (pending.length > 0) applyPendingSync(twin)
-  if (entries.has(key)) {
-    applyOpSync(twin, { kind: 'drop', key })
-    entries.delete(key)
+  if (entries.has(key) || stale.has(key)) {
+    dropLink(key)
+    applyPendingSync(twin)
   }
-  const made = createEntrySync(twin, key, target, true)
+  const made = createEntrySync(twin, key, link.target, true, link)
   if (made === 'taken') return false
-  told(made.name, key, target)
-  entries.set(key, target)
+  entryNames.set(made.name, key)
+  entries.set(key, linkOf(link))
   seenPlain.clear()
   return true
 }
 
+export function announceLink (key: string): void {
+  const link = entries.get(key)
+  const name = [...entryNames].find(([, held]) => held === key)?.[0]
+  if (link !== undefined && name !== undefined) announceStore({ kind: 'link', name, path: key, ...link })
+}
+
+/** The entry of `key` as the folder holds it now, which another realm may have just made. */
+export async function storedEntry (key: string): Promise<LinkEntry | undefined> {
+  return await entryOf(key)
+}
+
+export function storedEntrySync (api: string, key: string): LinkEntry | undefined {
+  return entryOfSync(syncFs(api), key)
+}
+
+/** Writes `key`'s entry over whatever it held, and tells the other realms: a name that already exists becomes one of a group. */
+export async function putLink (key: string, link: Link): Promise<void> {
+  await afterWrites(async () => {
+    await applyPending()
+    const made = await createEntry(key, link.target, false, link)
+    if (made === 'taken') return
+    stale.delete(key)
+    entries.set(key, linkOf(link))
+    told(made.name, key, linkOf(link))
+    seenPlain.clear()
+  })
+}
+
+export function putLinkSync (api: string, key: string, link: Link): void {
+  const twin = syncFs(api)
+  if (pending.length > 0) applyPendingSync(twin)
+  const made = createEntrySync(twin, key, link.target, false, link)
+  if (made === 'taken') return
+  stale.delete(key)
+  entries.set(key, linkOf(link))
+  told(made.name, key, linkOf(link))
+  seenPlain.clear()
+}
+
 // ---- Changes ------------------------------------------------------------------------------------------------------
 
+/** The target of the symbolic link at `key`: a hard link's name is a file, not a link. */
 export function linkAt (key: string): string | undefined {
-  return entries.get(key)
+  const link = entries.get(key)
+  return link === undefined || (link.hard !== undefined && link.soft !== true) ? undefined : link.target
+}
+
+/** Whether the store holds an entry for `key` itself, a symbolic link or a name of a hard link. */
+export const hasEntry = (key: string): boolean => entries.has(key) || stale.has(key)
+
+export const entryAt = (key: string): Link | undefined => entries.get(key)
+
+/** How many names the file at `identity` has, a hard link's data file among them. */
+export function linkCount (identity: string): number {
+  const id = dataIdOf(identity)
+  if (id === undefined) return 1
+  let count = 0
+  for (const link of entries.values()) if (link.hard === id) count += 1
+  return Math.max(count, 1)
+}
+
+/** Whether two paths are names of one file: a rename of one onto the other does nothing, as in Node. */
+export function sameFile (from: string, to: string): boolean {
+  const id = entries.get(from)?.hard
+  return id !== undefined && entries.get(to)?.hard === id
 }
 
 /** Whether this realm holds a link at `key` or anything inside it. */
 export function touchesLinks (key: string): boolean {
-  for (const name of entries.keys()) if (under(name, key)) return true
+  for (const links of [entries, stale]) for (const name of links.keys()) if (under(name, key)) return true
   return false
 }
 
@@ -340,7 +500,7 @@ export function moveLinks (from: string, to: string): void {
   if (from === to) return
   const moved = [...entries].filter(([key]) => under(key, from))
   commit({ kind: 'dropUnder', key: to })
-  for (const [key, target] of moved) commit({ kind: 'set', key: `${to}${key.slice(from.length)}`, target })
+  for (const [key, link] of moved) commit({ kind: 'set', key: `${to}${key.slice(from.length)}`, link })
   commit({ kind: 'dropUnder', key: from })
 }
 
@@ -361,39 +521,51 @@ function remember (key: string): void {
  * no entry for may be a link another realm made, so the folder is read again for entries it has not read, once for each such
  * path until the links change.
  */
+/** The file at `key` is not empty: a symbolic link's entry is stale and goes; a hard link's name leads nowhere, its file kept. */
+function outlived (key: string): void {
+  const link = entries.get(key)
+  if (link === undefined) return
+  if (link.hard === undefined || link.soft === true) {
+    dropLink(key)
+  } else {
+    entries.delete(key)
+    stale.set(key, link)
+  }
+}
+
 export async function linkTargetOf (key: string, stat: FileStat): Promise<string | undefined> {
   if (!isEmptyFile(stat)) {
-    if (entries.has(key)) dropLink(key)
+    outlived(key)
     return undefined
   }
-  const known = entries.get(key)
-  if (known !== undefined || seenPlain.has(key)) return known
+  if (entries.has(key) || seenPlain.has(key)) return linkAt(key)
   await reread()
   remember(key)
-  return entries.get(key)
+  return linkAt(key)
 }
 
 export function linkTargetOfSync (key: string, stat: FileStat): string | undefined {
   if (!isEmptyFile(stat)) {
-    if (entries.has(key)) dropLink(key)
+    outlived(key)
     return undefined
   }
-  const known = entries.get(key)
-  if (known !== undefined || seenPlain.has(key)) return known
+  if (entries.has(key) || seenPlain.has(key)) return linkAt(key)
   rereadSync()
   remember(key)
-  return entries.get(key)
+  return linkAt(key)
 }
 
 /** A path that was followed ended at an empty file: whether the entries, read again, now name it, so the path is resolved once more. */
 export async function meetsNewLink (key: string, stat: FileStat): Promise<boolean> {
   if (!isEmptyFile(stat) || entries.has(key) || seenPlain.has(key)) return false
-  return (await linkTargetOf(key, stat)) !== undefined
+  await linkTargetOf(key, stat)
+  return entries.has(key)
 }
 
 export function meetsNewLinkSync (key: string, stat: FileStat): boolean {
   if (!isEmptyFile(stat) || entries.has(key) || seenPlain.has(key)) return false
-  return linkTargetOfSync(key, stat) !== undefined
+  linkTargetOfSync(key, stat)
+  return entries.has(key)
 }
 
 /**
@@ -416,7 +588,7 @@ export function learnLinksSync (key: string): boolean {
 
 /** A path's file is gone: its entry need not be kept. */
 export function forgetMissing (key: string): void {
-  if (entries.has(key)) dropLink(key)
+  if (linkAt(key) !== undefined && entries.get(key)?.hard === undefined) dropLink(key)
 }
 
 // ---- Following ----------------------------------------------------------------------------------------------------
@@ -447,7 +619,7 @@ function belowRoot (absolute: string): string[] | undefined {
  * caller keeps the path exactly as written. The result never holds a `..`, and one that leaves the app's files says so; it
  * is the caller's confinement that refuses it.
  */
-export function followLinks (text: string, followLast: boolean, syscall: string): Followed | undefined {
+export function followLinks (text: string, followLast: boolean | 'names', syscall: string): Followed | undefined {
   if (entries.size === 0) return undefined
   const queue = text.startsWith('/') ? belowRoot(text) : partsOf(text)
   if (queue === undefined) return undefined
@@ -462,9 +634,11 @@ export function followLinks (text: string, followLast: boolean, syscall: string)
       continue
     }
     done.push(part)
-    if (queue.length === 0 && !followLast) break
-    const target = entries.get(done.join('/'))
-    if (target === undefined) continue
+    if (queue.length === 0 && followLast === false) break
+    const link = entries.get(done.join('/'))
+    // `names` leaves a hard link's name as it is, which `realpath` answers.
+    if (link === undefined || (followLast === 'names' && queue.length === 0 && link.hard !== undefined && link.soft !== true)) continue
+    const { target } = link
     met = true
     if ((followed += 1) > MAX_FOLLOWED) throw fsError('ELOOP', 'too many symbolic links encountered', syscall, text)
     done.pop()

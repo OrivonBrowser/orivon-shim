@@ -86,10 +86,7 @@ import {
   fchownSync,
   lchown
 } from './ownership.js'
-import {
-  link,
-  linkSyncWith
-} from './hard-links.js'
+import { link, linkSync } from './hard-links.js'
 import {
   fdatasync,
   fdatasyncSync,
@@ -230,7 +227,7 @@ export {
   fchownSync,
   lchown
 } from './ownership.js'
-export { link } from './hard-links.js'
+export { link, linkSync } from './hard-links.js'
 export {
   fdatasync,
   fdatasyncSync,
@@ -705,11 +702,6 @@ export function chownSync (path: PathLike, uid: number, gid: number): void {
 
 export function lchownSync (path: PathLike, uid: number, gid: number): void {
   chownSyncWith(existsSync, 'lchown', path, uid, gid)
-}
-
-/** Always `EPERM` once the arguments, the source and the destination are checked (hard-links.ts). */
-export function linkSync (existingPath: PathLike, newPath: PathLike): never {
-  return linkSyncWith(existsSync, existingPath, newPath)
 }
 
 export function statfsSync (path: PathLike, options?: StatfsOptions & { bigint?: false }): ReturnType<typeof statfsSyncWith>

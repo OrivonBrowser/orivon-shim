@@ -160,7 +160,7 @@ async function lchown (path: PathLike, uid: number, gid: number): Promise<void> 
   await doChown(path, uid, gid, 'lchown')
 }
 
-/** Always `EPERM` once the arguments, the source and the destination are checked (hard-links.ts). */
+/** A second name for a file (hard-links.ts). */
 async function link (existingPath: PathLike, newPath: PathLike): Promise<void> {
   await doLink(existingPath, newPath)
 }

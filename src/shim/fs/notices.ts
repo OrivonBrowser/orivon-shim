@@ -21,7 +21,7 @@ export type NoticeListener = (path: string, kind: WatchKind) => void
 
 /** A change to the store (link-store.ts) as another realm takes it: a link made or removed (`target` null), or a record. */
 export type StoreChange =
-  | { readonly kind: 'link', readonly name: string, readonly path: string, readonly target: string | null }
+  | { readonly kind: 'link', readonly name: string, readonly path: string, readonly target: string | null, readonly hard?: string, readonly soft?: boolean }
   | { readonly kind: 'record', readonly path: string, readonly record: FileRecord | null }
 
 type Message =

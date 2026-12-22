@@ -451,12 +451,11 @@ describe('making a link', () => {
     expect(() => (fs.symlink as unknown as (...args: unknown[]) => void)('t', 'x')).toThrow(expect.objectContaining({ code: 'ERR_INVALID_ARG_TYPE' }) as Error)
   })
 
-  it('does not make a hard link: link and linkSync fail EPERM, as on a volume with none (hard-links.test.ts)', async () => {
-    const { fs, disk } = await load('worker')
+  it('makes a hard link too, which is no symbolic link (hard-links.test.ts)', async () => {
+    const { fs } = await load('worker')
     await fs.promises.writeFile('a', 'x')
-    expect(await failure(async () => { fs.linkSync('a', 'b') })).toMatchObject({ code: 'EPERM', syscall: 'link', path: 'a', dest: 'b' })
-    expect(await failure(async () => { await fs.promises.link('a', 'b') })).toMatchObject({ code: 'EPERM', syscall: 'link' })
-    expect(await disk.existsOnDisk('b')).toBe(false)
+    fs.linkSync('a', 'b')
+    expect([fs.lstatSync('b').isSymbolicLink(), fs.lstatSync('b').nlink]).toEqual([false, 2])
   })
 })
 

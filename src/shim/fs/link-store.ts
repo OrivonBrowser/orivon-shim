@@ -9,21 +9,35 @@
 // `fs` does; the `*Sync` ones take the twin the caller already holds. An error is thrown Node-shaped, saying where the
 // shim keeps its links, since the app never named this folder.
 
+import type { Orivon } from '../../contracts/capability-api.js'
 import type { FileHandle } from '../../contracts/handles.js'
 import { getOrivon } from '../orivon-global.js'
 import { fsQueue, retryLimited } from '../limit-retry.js'
 import { entryNameFor } from './link-entry-name.js'
+import { LINK_DIR } from './store-keys.js'
 import { toFsError } from './errors.js'
 import { retriedSync, type SyncFileHandleWire, type SyncOrivonFs } from './sync-orivon.js'
 
-/** The folder of entry files, at the app's root. Nothing lists the root, so no listing shows it. */
-export const LINK_DIR = '.orivon-shim-links'
+/** The store's folder. Nothing lists the root, so no listing shows it. */
+export { LINK_DIR }
 
-/** What an entry file says: the key of the link (a path from the app's root) and its target as written. */
+/**
+ * What an entry file says: the key of the link (a path from the app's root) and its target as written. `hard` marks one
+ * name of a hard link, the id of its group: the target is then the hidden data file, or, with `soft`, the target of a
+ * symbolic link that has two names.
+ */
 export interface LinkEntry {
   readonly path: string
   readonly target: string
+  readonly hard?: string
+  readonly soft?: boolean
 }
+
+/** The part of an entry that a hard link adds. */
+export type LinkMarks = Pick<LinkEntry, 'hard' | 'soft'>
+
+/** The `orivon.fs` the store asks. */
+export const storeFs = (): Orivon['fs'] => getOrivon().fs
 
 /** The names tried for one key before giving up: only a folder filled with entries of other keys gets near it. */
 const MAX_SERIES = 1024
@@ -90,15 +104,17 @@ function nameAt (key: string, index: number): string {
 const pathOf = (name: string): string => `${LINK_DIR}/${name}`
 
 export function encodeEntry (entry: LinkEntry): Uint8Array {
-  return new TextEncoder().encode(JSON.stringify({ version: 1, path: entry.path, target: entry.target }))
+  const { path, target, hard, soft } = entry
+  return new TextEncoder().encode(JSON.stringify({ version: 1, path, target, hard, soft: soft === true ? true : undefined }))
 }
 
 /** The entry a file holds, or `undefined` for one that is not (yet) a whole entry: another realm may be between making the file and writing it. */
 export function parseEntry (bytes: Uint8Array): LinkEntry | undefined {
   try {
-    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as { version?: unknown, path?: unknown, target?: unknown } | null
+    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as { version?: unknown, path?: unknown, target?: unknown, hard?: unknown, soft?: unknown } | null
     if (parsed?.version !== 1 || typeof parsed.path !== 'string' || parsed.path === '' || typeof parsed.target !== 'string') return undefined
-    return { path: parsed.path, target: parsed.target }
+    const marks = typeof parsed.hard === 'string' && /^[0-9a-f]+$/.test(parsed.hard) ? { hard: parsed.hard, ...(parsed.soft === true ? { soft: true } : {}) } : {}
+    return { path: parsed.path, target: parsed.target, ...marks }
   } catch {
     return undefined
   }
@@ -132,7 +148,7 @@ const asked = async <T>(run: () => Promise<T>): Promise<T> => await fsQueue(asyn
 /** The files in the folder, entries and records: none when it is not there yet. */
 export async function listStore (): Promise<readonly string[]> {
   try {
-    return await asked(async () => await getOrivon().fs.readdir(LINK_DIR))
+    return await asked(async () => await storeFs().readdir(LINK_DIR))
   } catch (error) {
     if (isMissing(error)) return []
     throw storeError(error)
@@ -141,7 +157,7 @@ export async function listStore (): Promise<readonly string[]> {
 
 async function readRaw (name: string): Promise<LinkEntry | undefined> {
   try {
-    return parseEntry(await asked(async () => await getOrivon().fs.readFile(pathOf(name))))
+    return parseEntry(await asked(async () => await storeFs().readFile(pathOf(name))))
   } catch (error) {
     if (isMissing(error)) return undefined
     throw error
@@ -168,7 +184,7 @@ async function writeAll (handle: FileHandle, data: Uint8Array): Promise<void> {
 
 /** Makes the file with `wx`, so only one realm makes a given name; `false` when the name is taken. */
 async function createFile (name: string, data: Uint8Array): Promise<boolean> {
-  const fs = getOrivon().fs
+  const fs = storeFs()
   let handle: FileHandle
   try {
     handle = await asked(async () => await fs.open(pathOf(name), 'wx'))
@@ -192,8 +208,8 @@ async function createFile (name: string, data: Uint8Array): Promise<boolean> {
  * entry of the same key already there is `'taken'` when `exclusive` (another realm made this link), and is written over
  * otherwise (a rename gave the path to this link, so what was recorded for the path is replaced).
  */
-export async function createEntry (key: string, target: string, exclusive: boolean): Promise<{ readonly name: string } | 'taken'> {
-  const data = encodeEntry({ path: key, target })
+export async function createEntry (key: string, target: string, exclusive: boolean, marks: LinkMarks = {}): Promise<{ readonly name: string } | 'taken'> {
+  const data = encodeEntry({ path: key, target, ...marks })
   let folderMade = false
   try {
     for (let index = 0; index < MAX_SERIES; index += 1) {
@@ -203,7 +219,7 @@ export async function createEntry (key: string, target: string, exclusive: boole
         created = await createFile(name, data)
       } catch (error) {
         if (!isMissing(error) || folderMade) throw error
-        await asked(async () => { await getOrivon().fs.mkdir(LINK_DIR, { recursive: true }) })
+        await asked(async () => { await storeFs().mkdir(LINK_DIR, { recursive: true }) })
         folderMade = true
         index -= 1
         continue
@@ -211,7 +227,7 @@ export async function createEntry (key: string, target: string, exclusive: boole
       if (created) return { name }
       if ((await readRaw(name))?.path !== key) continue
       if (exclusive) return 'taken'
-      await asked(async () => { await getOrivon().fs.writeFile(pathOf(name), data) })
+      await asked(async () => { await storeFs().writeFile(pathOf(name), data) })
       return { name }
     }
     throw new Error('the folder of symbolic link entries holds too many entries for one path')
@@ -224,7 +240,7 @@ export async function createEntry (key: string, target: string, exclusive: boole
 export async function removeEntry (name: string, key: string): Promise<void> {
   try {
     if ((await readRaw(name))?.path !== key) return
-    await asked(async () => { await getOrivon().fs.rm(pathOf(name)) })
+    await asked(async () => { await storeFs().rm(pathOf(name)) })
   } catch (error) {
     if (!isMissing(error)) throw storeError(error)
   }
@@ -303,8 +319,8 @@ function createFileSync (twin: SyncOrivonFs, name: string, data: Uint8Array): bo
 }
 
 /** `createEntry`, blocking. */
-export function createEntrySync (twin: SyncOrivonFs, key: string, target: string, exclusive: boolean): { readonly name: string } | 'taken' {
-  const data = encodeEntry({ path: key, target })
+export function createEntrySync (twin: SyncOrivonFs, key: string, target: string, exclusive: boolean, marks: LinkMarks = {}): { readonly name: string } | 'taken' {
+  const data = encodeEntry({ path: key, target, ...marks })
   let folderMade = false
   try {
     for (let index = 0; index < MAX_SERIES; index += 1) {
@@ -345,7 +361,7 @@ export function removeEntrySync (twin: SyncOrivonFs, name: string, key: string):
 
 export async function readRecordFile (name: string): Promise<{ readonly path: string, readonly record: FileRecord } | undefined> {
   try {
-    return parseRecord(await asked(async () => await getOrivon().fs.readFile(pathOf(name))))
+    return parseRecord(await asked(async () => await storeFs().readFile(pathOf(name))))
   } catch (error) {
     if (isMissing(error)) return undefined
     throw storeError(error)
@@ -362,11 +378,11 @@ export function readRecordFileSync (twin: SyncOrivonFs, name: string): { readonl
 }
 
 export async function writeRecordFile (name: string, data: Uint8Array): Promise<void> {
-  const write = async (): Promise<void> => { await asked(async () => { await getOrivon().fs.writeFile(pathOf(name), data) }) }
+  const write = async (): Promise<void> => { await asked(async () => { await storeFs().writeFile(pathOf(name), data) }) }
   try {
     await write().catch(async (error: unknown) => {
       if (!isMissing(error)) throw error
-      await asked(async () => { await getOrivon().fs.mkdir(LINK_DIR, { recursive: true }) })
+      await asked(async () => { await storeFs().mkdir(LINK_DIR, { recursive: true }) })
       await write()
     })
   } catch (error) {
@@ -391,7 +407,7 @@ export function writeRecordFileSync (twin: SyncOrivonFs, name: string, data: Uin
 
 export async function removeRecordFile (name: string): Promise<void> {
   try {
-    await asked(async () => { await getOrivon().fs.rm(pathOf(name)) })
+    await asked(async () => { await storeFs().rm(pathOf(name)) })
   } catch (error) {
     if (!isMissing(error)) throw storeError(error)
   }
@@ -403,4 +419,23 @@ export function removeRecordFileSync (twin: SyncOrivonFs, name: string): void {
   } catch (error) {
     if (!isMissing(error)) throw storeError(error)
   }
+}
+
+/** The entry that holds `key`, looked for through the names of its series. */
+export async function entryOf (key: string): Promise<LinkEntry | undefined> {
+  for (let index = 0; index < MAX_SERIES; index += 1) {
+    const found = await readEntry(nameAt(key, index))
+    if (found === undefined) return undefined
+    if (found.path === key) return found
+  }
+  return undefined
+}
+
+export function entryOfSync (twin: SyncOrivonFs, key: string): LinkEntry | undefined {
+  for (let index = 0; index < MAX_SERIES; index += 1) {
+    const found = readEntrySync(twin, nameAt(key, index))
+    if (found === undefined) return undefined
+    if (found.path === key) return found
+  }
+  return undefined
 }
