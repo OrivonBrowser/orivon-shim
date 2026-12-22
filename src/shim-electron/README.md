@@ -135,6 +135,14 @@ menus may be larger than the window; `popup` counts its point from the window it
 a modal of that window's own document, which holds that page and no other. The first window loses the focus to a painted one
 (`tabFocusMoved`).
 
+**The first window closing leaves the tab to the others (`first-window.ts`).** A tab cannot close, and main runs in its
+document, so the first window's page is hidden and made inert under its own background colour, its scripts still
+running; what that page then sends main is dropped, as its process is gone in Electron. The other windows stay, the
+highest taking the focus, and the first window's children go at `close()` and stay at `destroy()`, as Electron does on
+Linux. A window the app gave no size or place fills the tab, as a maximised one, where the person has not seen it yet or
+the closed one was a splash screen with no frame, and so does a window opened while there is no other. With none left,
+the tab says the app closed its window until another is opened.
+
 **The first window's page is the tab's, or a frame over it (`tab-page.ts`, `shown-page.ts`, `window-load.ts`).** With one
 page, main and the page share the tab's document. Where the build lists more than one page that is not hidden, sets
 `pageFrames`, or the first load asks for another page, main keeps the tab's realm with no page and each page of the
