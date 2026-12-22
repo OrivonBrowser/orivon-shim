@@ -41,6 +41,7 @@ export const closuresFunctions: LocalFamily = (guest) => {
     closureSlotsOf(guest).note(slot)
     applyClosure(guest, slot, description)
   }
+  guest.onClosureFree = (slot) => { closureSlotsOf(guest).free(slot) }
 
   const allocate = (at: number): number => {
     guest.attend()
@@ -60,8 +61,14 @@ export const closuresFunctions: LocalFamily = (guest) => {
   const free = (slot: number): number => {
     guest.attend()
     if (!linked) return Errno.NOTSUP
-    closureSlotsOf(guest).free(slot >>> 0)
-    return Errno.SUCCESS
+    const slots = closureSlotsOf(guest)
+    if (slots.owns(slot >>> 0)) {
+      slots.free(slot >>> 0)
+      return Errno.SUCCESS
+    }
+    // Another thread's, or no closure's at all: its owner is told, and a number past the table is nobody's.
+    if (slot >>> 0 >= (tableOf(guest)?.length ?? 0)) return Errno.SUCCESS
+    return guest.publishClosureFree?.(slot >>> 0) ?? Errno.SUCCESS
   }
 
   const kinds = (at: number, count: number): ScalarKind[] | number => {

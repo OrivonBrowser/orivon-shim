@@ -49,7 +49,8 @@ other way) or a `node:` module outside `tests/`.
   `closures.ts`, `dynamic-call.ts`). A switch suspends the stack with `WebAssembly.Suspending`; each context
   but the first keeps its C stack in pages the guest grows, 1 MiB for the first 32 and 128 KiB after. A closure
   and the loading of a call's arguments are small modules the guest writes (`guest/trampoline.ts`), so no
-  JavaScript frame stands between them and the program. From a signal handler a switch answers ENOTSUP.
+  JavaScript frame stands between them and the program. A closure slot freed by a thread that did not reserve it
+  goes back to the one that did, through the record of libraries. From a signal handler a switch answers ENOTSUP.
 - **An ended program's memory** is given back by dropping an ordinary buffer of its size in the kernel and in each
   guest that ran it (`kernel/reclaim.ts`): shared memory a program grew brings on no collection of its own.
 - **Libraries** (`dlopen`, and a program linked with shared libraries) are linked in each thread, over the shared
