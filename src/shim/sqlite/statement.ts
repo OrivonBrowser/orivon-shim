@@ -8,6 +8,7 @@ import type { Sqlite3 } from './engine.js'
 import { invalidArgType, invalidArgValue, invalidState, outOfRange, sqliteError } from './errors.js'
 import { exposeMethods, illegalConstructor, illegalInvocation, nativeConstructor } from './shape.js'
 import { checkCStack } from './stack.js'
+import { takeRefusal } from './vfs.js'
 
 export type SQLInputValue = null | number | bigint | string | ArrayBufferView
 /** An anonymous parameter, or an object naming parameters. */
@@ -31,11 +32,17 @@ export interface DatabaseState {
   authorizer?: number | undefined
 }
 
-/** What a failed call throws: the exception a user-defined function threw, when one did, and otherwise the engine's error. */
+const SQLITE_IOERR = 10
+const SQLITE_CANTOPEN = 14
+
+/** What a failed call throws: the exception a user-defined function threw, when one did, or what the shim refused by name, and otherwise the engine's error. */
 export function failureOf (database: DatabaseState): unknown {
   const { thrown } = database
   database.thrown = undefined
-  return thrown === undefined ? sqliteError(database.sqlite3, database.pointer) : thrown.error
+  const refusal = takeRefusal()
+  if (thrown !== undefined) return thrown.error
+  const error = sqliteError(database.sqlite3, database.pointer) as { errcode?: number }
+  return refusal !== undefined && [SQLITE_IOERR, SQLITE_CANTOPEN].includes((error.errcode ?? 0) & 0xff) ? refusal : error
 }
 
 /** Held apart from the `StatementSync` object so a statement nobody references can be finalized after it is collected. */

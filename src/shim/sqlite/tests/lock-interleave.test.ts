@@ -305,6 +305,16 @@ describe.each(KINDS)('a %s beside a %s', (one, two) => {
   })
 })
 
+it('a page that holds the database whole is told by name when another realm has made it larger than it can hold', async () => {
+  const [page, thread] = [await realm('page'), await realm('thread')]
+  expect(attempt(page, SCHEMA)).toBe('done')
+  expect(attempt(thread, 'insert into t (body) values (hex(zeroblob(1200000)))')).toBe('done')
+  for (const sql of ['select * from t', "insert into t (body) values ('p')"]) expect((attempt(page, sql) as { message: string }).message).toContain('is over 2 MiB and the page\'s synchronous helper is not running')
+  expect(attempt(thread, 'delete from t; vacuum')).toBe('done')
+  expect(attempt(page, "insert into t (body) values ('p')")).toBe('done')
+  expect(thread.run(() => thread.open().prepare('select body from t').all())).toEqual([{ body: 'p' }])
+})
+
 describe.each(KINDS)('a %s overtaken by a %s', (one, two) => {
   it('at any file call, loses nothing and tears nothing', async () => {
     const [a, b] = [await realm(one), await realm(two)]
