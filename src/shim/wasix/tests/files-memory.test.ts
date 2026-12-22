@@ -33,4 +33,31 @@ describe('a memory file system', () => {
     await file.writeAt(6, bytes(1))
     expect(await file.readAt(0, 16)).toEqual(new Uint8Array([7, 7, 0, 0, 0, 0, 7]))
   })
+
+  it('counts the buffer a file holds, and gives it back when the file is cut short', async () => {
+    const memory = new MemoryFs(100)
+    for (let i = 0; i < 4; i++) {
+      const file = memory.open(memory.create(`f${i}`), 0, RIGHTS)
+      await file.write(undefined, bytes(90))
+      await file.setSize(0)
+      file.release()
+      expect((await file.stat()).size).toBe(0n)
+    }
+    const node = memory.need('f0')
+    expect(node.kind === 'file' && node.data.length).toBe(0)
+  })
+
+  it('bounds the names, targets and folders too, and gives their room back', () => {
+    const memory = new MemoryFs(100, 4000)
+    memory.symlink('x'.repeat(1000), 'a')
+    expect(() => memory.symlink('x'.repeat(1000), 'b')).toThrow()
+    memory.unlink('a')
+    memory.symlink('x'.repeat(1000), 'b')
+    memory.unlink('b')
+    for (let i = 0; i < 7; i++) memory.mkdir(`d${i}`)
+    expect(() => memory.create('one-more')).toThrow()
+    memory.rename('d0', 'e0')
+    memory.rmdir('e0')
+    memory.create('one-more')
+  })
 })
