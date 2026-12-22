@@ -18,15 +18,15 @@
         {
           "level": "different",
           "members": ["readFile", "appendFile"],
-          "note": "`mode` is checked and not kept, as no file here has a mode.",
-          "report": "mode is checked and not kept",
+          "note": "The `mode` of a file the call makes is kept and not enforced.",
+          "report": "mode is kept and not enforced",
           "absent": false
         },
         {
           "level": "different",
           "members": ["mkdir"],
           "note": "`mode` is kept for every folder the call made, less the umask, and nothing enforces it. The rest is Node's, including the first folder a `recursive` call made.",
-          "report": "mode is checked and not kept",
+          "report": "mode is kept and not enforced",
           "absent": false
         },
         {
@@ -39,7 +39,7 @@
         {
           "level": "different",
           "members": ["cp"],
-          "note": "Answers as Node does, with its errors and its words, but a time that `preserveTimestamps` keeps lives in the page and only the shim's `stat` shows it, permission bits are not copied, and entries are copied in the order the folder lists them, so a copy that fails part way may stop with other files done. A link is copied as a link the shim keeps, its target resolved against the app's folder unless `verbatimSymlinks` is set.",
+          "note": "Answers as Node does, with its errors and its words, but a time that `preserveTimestamps` keeps is held by the shim and only its `stat` shows it, permission bits are not copied, and entries are copied in the order the folder lists them, so a copy that fails part way may stop with other files done. A link is copied as a link the shim keeps, its target resolved against the app's folder unless `verbatimSymlinks` is set.",
           "report": "kept times are not the disk's, no permission bits are copied",
           "absent": false
         },
@@ -60,8 +60,8 @@
         {
           "level": "different",
           "members": ["open"],
-          "note": "`mode` is checked and not kept, as no file here has a mode. `O_DIRECT` fails `EINVAL`, as on a file system without direct I/O. A descriptor serves the callback, promise and `*Sync` calls with one position; descriptors 0, 1 and 2 are `process.stdin`, `process.stdout` and `process.stderr`. In a Worker of a site whose manifest sets `crossOriginIsolated`, `open` also opens the file for the `*Sync` calls, so it holds two handles of the browser.",
-          "report": "mode is checked and not kept, O_DIRECT fails EINVAL",
+          "note": "The `mode` of a file the call makes is kept and not enforced. `O_DIRECT` fails `EINVAL`, as on a file system without direct I/O. A descriptor serves the callback, promise and `*Sync` calls with one position; descriptors 0, 1 and 2 are `process.stdin`, `process.stdout` and `process.stderr`. In a Worker of a site whose manifest sets `crossOriginIsolated`, `open` also opens the file for the `*Sync` calls, so it holds two handles of the browser.",
+          "report": "mode is kept and not enforced, O_DIRECT fails EINVAL",
           "absent": false
         },
         {
@@ -373,15 +373,15 @@
         {
           "level": "different",
           "members": ["readFile", "appendFile"],
-          "note": "`mode` is checked and not kept, as no file here has a mode, and reading a folder fails `EISDIR` naming `open` where Node names `read`.",
-          "report": "mode is checked and not kept",
+          "note": "The `mode` of a file `appendFile` makes is kept and not enforced, and reading a folder fails `EISDIR` naming `open` where Node names `read`.",
+          "report": "mode is kept and not enforced",
           "absent": false
         },
         {
           "level": "different",
           "members": ["mkdir"],
           "note": "`mode` is kept for every folder the call made, less the umask, and nothing enforces it. The rest is Node's, including the first folder a `recursive` call made.",
-          "report": "mode is checked and not kept",
+          "report": "mode is kept and not enforced",
           "absent": false
         },
         {
@@ -394,7 +394,7 @@
         {
           "level": "different",
           "members": ["cp"],
-          "note": "Answers as Node does, with its errors and its words, but a time that `preserveTimestamps` keeps lives in the page and only the shim's `stat` shows it, permission bits are not copied, and entries are copied in the order the folder lists them, so a copy that fails part way may stop with other files done. A link is copied as a link the shim keeps, its target resolved against the app's folder unless `verbatimSymlinks` is set.",
+          "note": "Answers as Node does, with its errors and its words, but a time that `preserveTimestamps` keeps is held by the shim and only its `stat` shows it, permission bits are not copied, and entries are copied in the order the folder lists them, so a copy that fails part way may stop with other files done. A link is copied as a link the shim keeps, its target resolved against the app's folder unless `verbatimSymlinks` is set.",
           "report": "kept times are not the disk's, no permission bits are copied",
           "absent": false
         },
