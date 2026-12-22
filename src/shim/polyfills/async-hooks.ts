@@ -11,7 +11,7 @@
 
 import { invalidArgType } from '../arg-errors.js'
 import { nodeModule } from './module-proxy.js'
-import { currentFrame, createHook, setStores } from './async-hooks-registry.js'
+import { currentFrame, createHook, runWithStore, setStores } from './async-hooks-registry.js'
 import { releaseStorage, retainStorage } from './async-hooks-timers.js'
 import { AsyncResource } from './async-resource.js'
 
@@ -70,24 +70,23 @@ export class AsyncLocalStorage<T> {
   run<R, Args extends unknown[]> (store: T, fn: (...args: Args) => R, ...args: Args): R {
     const prior = this.getStore()
     if (Object.is(prior, store)) return Reflect.apply(fn, null, args) as R
-    this.enterWith(store)
-    try {
-      return Reflect.apply(fn, null, args) as R
-    } finally {
-      this.enterWith(prior as T)
-    }
+    this.#retain()
+    return runWithStore(this, store, prior, () => Reflect.apply(fn, null, args) as R)
   }
 
   exit<R, Args extends unknown[]> (fn: (...args: Args) => R, ...args: Args): R {
     return this.run(undefined as T, fn, ...args)
   }
 
-  /** Sets the store until something restores the table: the end of an enclosing run() or bound callback. Outside one, it stays for the page's whole life, as long as no other call replaces it. */
+  #retain (): void {
+    if (this.#held) return
+    this.#held = true
+    retainStorage()
+  }
+
+  /** Sets the store until something restores the table: the end of an enclosing run() or bound callback, or else of the running task, with what that task awaits and schedules. */
   enterWith (store: T): void {
-    if (!this.#held) {
-      this.#held = true
-      retainStorage()
-    }
+    this.#retain()
     setStores(new Map(currentFrame().stores).set(this, store))
   }
 

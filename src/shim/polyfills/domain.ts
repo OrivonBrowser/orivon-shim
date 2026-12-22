@@ -22,6 +22,7 @@
 // throw left entered, the page's `error` event ends. `useDomainTrampoline` and the DEP0097 warning of
 // `MakeCallback` belong to native code, which a page has none of.
 
+import { untracked } from './async-hooks-registry.js'
 import { EventEmitter } from 'events'
 import { createHook } from 'async_hooks'
 import { registerBuiltin } from './cjs-builtins.js'
@@ -249,7 +250,8 @@ function install (): void {
         if (domain !== undefined && current.loop) {
           left = { stack: entered }
           updateExceptionCapture()
-          void Promise.resolve().then(forgetLeft)
+          // Untracked: a patched `then` would report a resource, and that hook event would forget at once.
+          untracked(() => { void Promise.resolve().then(forgetLeft) })
         }
       }
     },
