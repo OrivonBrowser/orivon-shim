@@ -23,7 +23,8 @@
 
 import { systemError, toNodeError } from '../node-errors.js'
 import type { LookupAddress } from '../../contracts/handles.js'
-import { fromEventLoop } from '../uncaught.js'
+import { frameHere } from '../uncaught.js'
+import { born, callIn, gone } from './frames.js'
 import { isIP } from './isip.js'
 import { brokerAddresses } from './dns-broker.js'
 import { inOrder, lookupOrder } from './dns-order.js'
@@ -93,6 +94,11 @@ async function lookupAll (hostname: string, options: LookupOptions, order: Resul
   return inOrder(addresses, order).map((address) => ({ address: address.address, family: toNodeFamily(address.family) }))
 }
 
+/** Node's request to the resolver, which it makes for a name and not for an address. */
+function lookupRequest (hostname: string): object | undefined {
+  return isIP(hostname) !== 0 ? undefined : born('GETADDRINFOREQWRAP', { hostname })
+}
+
 /** dns.lookup(hostname[, options], callback) -- `options` an object or a bare family number, as in Node. */
 export function lookup (hostname: string, callback: LookupCallback): void
 export function lookup (hostname: string, options: number | (LookupOptions & { all?: false }), callback: LookupCallback): void
@@ -106,14 +112,19 @@ export function lookup (
   const cb = typeof optionsOrCallback === 'function' ? optionsOrCallback : callback
   if (cb === undefined) return
   const order = lookupOrder(options)
+  const request = lookupRequest(hostname)
+  const answer = (tell: () => void): void => {
+    callIn(request ?? frameHere(), tell)
+    gone(request)
+  }
   lookupAll(hostname, options, order).then((results) => {
-    fromEventLoop(() => {
+    answer(() => {
       if (options.all === true) { (cb as LookupAllCallback)(null, results); return }
       const picked = results[0] as LookupResult
       ;(cb as LookupCallback)(null, picked.address, picked.family)
     })
   }, (error: unknown) => {
-    fromEventLoop(() => {
+    answer(() => {
       if (options.all === true) (cb as LookupAllCallback)(error as Error, []); else (cb as LookupCallback)(error as Error, '', 0)
     })
   })
@@ -123,5 +134,8 @@ export function lookup (
 export function lookupPromise (hostname: string, options: LookupOptions | number = {}): Promise<LookupResult | LookupResult[]> {
   const opts = normaliseOptions(options)
   const order = lookupOrder(opts)
-  return lookupAll(hostname, opts, order).then((results) => opts.all === true ? results : results[0] as LookupResult)
+  const request = lookupRequest(hostname)
+  return lookupAll(hostname, opts, order)
+    .finally(() => { gone(request) })
+    .then((results) => opts.all === true ? results : results[0] as LookupResult)
 }

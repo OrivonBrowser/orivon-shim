@@ -239,6 +239,8 @@ class names itself in its body, because a bundler renames such a class (`_AsyncR
 for what `setTimeout`, `setInterval`, `setImmediate`, `process.nextTick` and `queueMicrotask` schedule (a `Timeout`, an
 `Immediate`, a `TickObject`, a `Microtask`). The same wrappers carry a store into those callbacks and answer
 `executionAsyncId`, `triggerAsyncId` and `executionAsyncResource` inside them.
+A socket, a server, a datagram socket, a lookup and an HTTP request are resources too, under Node's provider names
+([`../net/frames.ts`](../net/frames.ts), [`../net/README.md`](../net/README.md) section Which context a callback runs in).
 
 The wrappers are plain assignments on the global object and on `process`, made only while a hook holds a callback or
 an `AsyncLocalStorage` holds a store, never at import. The last disable puts each function back, and only where the

@@ -354,3 +354,9 @@ the one `connect` was called in, a server the one of `listen` (kept listeners in
 an accepted TLS socket the server's, a datagram socket the one it was created in, an HTTP request the one it was made
 in whatever pooled socket carries it, and a `write` or `end` callback the one of that call. Node tells the callback of
 a write queued behind another in the first's context; here every write is queued, so each gets its own.
+
+While a `createHook` hook is enabled each handle is also a resource under Node's provider name (`born` and `gone` in
+[`frames.ts`](frames.ts)): a socket is a `TCPWRAP` and its connect a `TCPCONNECTWRAP`, a TLS socket adds a `TLSWRAP`, a
+server is a `TCPSERVERWRAP`, a datagram socket a `UDPWRAP`, a lookup of a name a `GETADDRINFOREQWRAP`, `end()` a
+`SHUTDOWNWRAP`, a write past the high-water mark a `WRITEWRAP`, and each request a server reads an
+`HTTPINCOMINGMESSAGE`. With no hook enabled nothing is made.

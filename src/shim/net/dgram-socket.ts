@@ -39,6 +39,7 @@ import { listenSpec } from './server-handle.js'
 import { portReleased, releasingPort } from '../port-releases.js'
 import type { BindScope } from '../../contracts/index.js'
 import { frameHere, fromEventLoop } from '../uncaught.js'
+import { born, callIn, gone } from './frames.js'
 // One of the eight approved core-polyfill packages (module-map.ts) --
 // imported directly rather than relying on a global `Buffer`. bencode
 // (underneath bittorrent-dht) calls Buffer.isBuffer() on what a 'message'
@@ -151,7 +152,7 @@ export class Socket extends EventEmitter {
   private writer: WritableStreamDefaultWriter<{ data: Uint8Array, address: string, port: number, family: 'IPv4' | 'IPv6' }> | null = null
   private closing = false
   /** The context the socket was made in, which its messages and errors are told in. */
-  private readonly made = frameHere()
+  private readonly made = born('UDPWRAP', this) ?? frameHere()
 
   constructor (bindFn: UdpBindFn, lookupFn: UdpLookupFn = defaultLookup) {
     super()
@@ -250,10 +251,10 @@ export class Socket extends EventEmitter {
           if (done) return
           const rinfo: RemoteInfo = { address: value.address, port: value.port, family: value.family, size: value.data.length }
           // A 'message' listener that throws stops neither this loop nor the socket, as in Node.
-          fromEventLoop(() => { this.emit('message', Buffer.from(value.data), rinfo) }, this.made)
+          callIn(this.made, () => { this.emit('message', Buffer.from(value.data), rinfo) })
         }
       } catch (error) {
-        if (!this.closing) fromEventLoop(() => { this.emit('error', toNodeError(error)) }, this.made)
+        if (!this.closing) callIn(this.made, () => { this.emit('error', toNodeError(error)) })
       }
     })()
   }
@@ -299,7 +300,7 @@ export class Socket extends EventEmitter {
     const released = pending.catch(() => {})
     // A bind on this port in this realm waits until the broker has let it go.
     if (handle !== null || this.bindPromise !== null) releasingPort('udp', handle?.localPort ?? this.bindPort, released)
-    void released.then(() => { fromEventLoop(() => { this.emit('close') }) })
+    void released.then(() => { fromEventLoop(() => { this.emit('close') }); gone(this.made) })
     return this
   }
 

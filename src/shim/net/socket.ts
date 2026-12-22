@@ -31,7 +31,7 @@ import { connectPort, normalizeConnectArgs, type ConnectTarget } from './args.js
 import { ConnectAbandoned, ConnectFailure, dialResolved, planConnect, type ConnectContext, type LookupPlan } from './connect-lookup.js'
 import { frameHere, fromEventLoop } from '../uncaught.js'
 import { connectLocal } from './local/endpoints.js'
-import { inFrame, inThisFrame, rootFrame } from './frames.js'
+import { born, callIn, gone, inFrame, inThisFrame, rootFrame } from './frames.js'
 
 export type NetDialFn = (opts: ConnectOptions) => Promise<TcpSocket>
 
@@ -78,7 +78,9 @@ export class Socket extends Duplex {
   protected readonly dial: NetDialFn
   private handle: TcpSocket | null = null
   /** The context the handle was made in: what the socket reads runs there, whoever asked for it. */
-  private made: object | undefined
+  made: object | undefined
+  /** The resources this socket is, for `destroy` at its close. */
+  protected readonly wraps: (object | undefined)[] = []
   /** The context of 'close': the handle's, but the root's for a socket the browser accepted. */
   protected closedIn: object | undefined
   /** The context destroy() was first called in: the server the socket was accepted by closes in it. */
@@ -140,6 +142,8 @@ export class Socket extends Duplex {
     const plan = this.resolvePlan(options, host, screen)
     if (callback !== undefined) this.once('connect', callback)
     this.connecting = true
+    this.handleBorn()
+    const attempt = born('TCPCONNECTWRAP', { address: host, port }, this.made)
     this.refreshIdleTimer()
     // An async IIFE, never a bare call: `dial` can throw synchronously
     // (getOrivon() does before the preload has run), and that must still
@@ -147,10 +151,12 @@ export class Socket extends Duplex {
     // Queued (limit-retry.ts's dialQueue); a socket destroyed while it waited is never dialled.
     const abandon = new AbortController()
     this.dialAbort = abandon
+    // Node asks its resolver for a name from the socket; the browser resolves it inside the dial here.
+    const resolving = plan === undefined && isIP(host) === 0 ? born('GETADDRINFOREQWRAP', { hostname: host }, this.made) : undefined
     const promise = plan === undefined
       ? this.dialHost(host, port, abandon.signal, screen)
       : dialResolved(this.connectContext(host, port, options.port, abandon.signal, screen), plan)
-    this.settle(promise, host, port)
+    this.settle(promise, host, port, attempt, resolving)
     return this
   }
 
@@ -164,25 +170,33 @@ export class Socket extends Duplex {
   }
 
   /** What happens to the socket when the dial in `promise` answers. */
-  private settle (promise: Promise<TcpSocket>, host: string, port: number): void {
+  private settle (promise: Promise<TcpSocket>, host: string, port: number, attempt?: object, resolving?: object): void {
+    const resolved = (): void => {
+      inFrame(resolving, () => {})
+      gone(resolving)
+    }
     this.connectPromise = promise
     // Two-argument then(): a throw from a 'connect' listener is the app's own
     // uncaught exception (../uncaught.ts), never caught here to destroy the socket.
     promise.then((handle) => {
       this.dialAbort = undefined
+      resolved()
       if (this.destroyed) { handle.close().catch(() => {}); return }
       this.attachHandle(handle)
       this.connecting = false
       this.refreshIdleTimer()
-      fromEventLoop(() => { this.onConnected() })
+      callIn(attempt ?? frameHere(), () => { this.onConnected() })
+      gone(attempt)
     }, (error: unknown) => {
       this.dialAbort = undefined
       this.connecting = false
-      fromEventLoop(() => {
+      resolved()
+      callIn(attempt ?? frameHere(), () => {
         if (error instanceof ConnectFailure) this.destroy(error.error)
         else if (error instanceof ConnectAbandoned) this.destroy()
         else this.failDial(error, host, port)
       })
+      gone(attempt)
     })
   }
 
@@ -268,6 +282,8 @@ export class Socket extends Duplex {
     if (callback !== undefined) this.once('connect', callback)
     this.connecting = true
     this.isLocal = true
+    this.made = born('PIPEWRAP', this)
+    this.wraps.push(this.made)
     this.refreshIdleTimer()
     const abandon = new AbortController()
     this.dialAbort = abandon
@@ -289,14 +305,26 @@ export class Socket extends Duplex {
   }
 
   [kAsyncReset] (): void {
-    this.made = frameHere()
+    this.endWraps()
+    this.handleBorn()
     this.closedIn = this.made
+  }
+
+  /** The resource the handle connect() makes is: what Node's `new TCP` is to it. */
+  protected handleBorn (): void {
+    this.made = born('TCPWRAP', this)
+    this.wraps.push(this.made)
+  }
+
+  private endWraps (): void {
+    for (const wrap of this.wraps.splice(0)) gone(wrap)
   }
 
   /** The one place a resolved TcpSocket becomes this instance's live handle, for connect() and fromAccepted() alike. */
   protected attachHandle (handle: TcpSocket): void {
     this.handle = handle
-    this.made = frameHere()
+    // connect() set it when it made the handle; a socket handed an open one takes the running context.
+    this.made ??= frameHere()
     this.closedIn = this.made
     this.remoteAddress = handle.remoteAddress
     this.remotePort = handle.remotePort
@@ -324,8 +352,12 @@ export class Socket extends Duplex {
   static fromAccepted (handle: TcpSocket, opts: SocketOptions = {}): Socket {
     const socket = new Socket(opts)
     socket.isLocal = handle.remoteAddress === undefined
+    const server = frameHere()
     socket.attachHandle(handle)
-    socket.made = rootFrame()
+    // libuv accepts from no code's context, and the server's handle is what made this one.
+    const root = rootFrame()
+    socket.made = born('TCPWRAP', socket, server, root) ?? root
+    socket.wraps.push(socket.made)
     socket.closedIn = socket.made
     return socket
   }
@@ -342,21 +374,21 @@ export class Socket extends Duplex {
     this.reader.read().then(({ done, value }) => {
       this.pumping = false
       // As Node, the end is read at once when nothing is buffered, so it is seen by a socket nothing consumes.
-      if (done) { fromEventLoop(() => { this.push(null); if (this.readableLength === 0) this.read(0) }, this.made); return }
+      if (done) { callIn(this.made, () => { this.push(null); if (this.readableLength === 0) this.read(0) }); return }
       this.bytesRead += value.length
       this.refreshIdleTimer()
       // true: still below the high-water mark, pull the next chunk now.
       // false: wait for _read(), which fires once a consumer drains.
       // A 'data' listener that threw had the chunk: Node goes on reading, and so does this.
       let more = true
-      fromEventLoop(() => { more = this.push(value) }, this.made)
+      callIn(this.made, () => { more = this.push(value) })
       if (more) {
         this.wantsRead = true
         this.maybePump()
       }
     }, (error: unknown) => {
       this.pumping = false
-      fromEventLoop(() => { this.destroy(toNodeError(error, { syscall: 'read' })) }, this.made)
+      callIn(this.made, () => { this.destroy(toNodeError(error, { syscall: 'read' })) })
     })
   }
 
@@ -371,11 +403,17 @@ export class Socket extends Duplex {
     const promise = this.connectPromise
     if (promise === null) { callback(socketClosedError()); return }
     this.refreshIdleTimer()
+    // Node makes a request of its own only for a write the kernel does not take at once, so one past its buffer here.
+    const request = bytes.length > this.writableHighWaterMark ? born('WRITEWRAP', {}, this.made) : undefined
+    const answer = (error?: Error): void => {
+      callIn(request ?? frameHere(), () => { callback(error) })
+      gone(request)
+    }
     promise.then(async (handle) => { await (this.writer ?? handle.writable.getWriter()).write(bytes) }).then(() => {
       this.written += bytes.length
       this.refreshIdleTimer()
-      fromEventLoop(() => { callback() })
-    }, (error: unknown) => { fromEventLoop(() => { callback(toNodeError(error, { syscall: 'write' })) }) })
+      answer()
+    }, (error: unknown) => { answer(toNodeError(error, { syscall: 'write' })) })
   }
 
   override _final (callback: (error?: Error | null) => void): void {
@@ -383,8 +421,13 @@ export class Socket extends Duplex {
     if (promise === null) { callback(); return }
     // A failed connect already destroyed this socket with the real error;
     // _final has nothing to add to it.
+    const request = born('SHUTDOWNWRAP', {}, this.made)
+    const answer = (error?: Error): void => {
+      callIn(request ?? frameHere(), () => { callback(error) })
+      gone(request)
+    }
     promise.then(async () => { await this.writer?.close() }, () => {})
-      .then(() => { fromEventLoop(() => { callback() }) }, (error: unknown) => { fromEventLoop(() => { callback(toNodeError(error, { syscall: 'shutdown' })) }) })
+      .then(() => { answer() }, (error: unknown) => { answer(toNodeError(error, { syscall: 'shutdown' })) })
   }
 
   // A callback given to write() or end() runs in its caller's context, not in that of the write it waited behind.
@@ -430,7 +473,11 @@ export class Socket extends Duplex {
 
   /** readable-stream emits 'close' bare; Node's net.Socket listeners receive `hadError`. */
   override emit (event: string | symbol, ...args: unknown[]): boolean {
-    if (event === 'close' && args.length === 0) return inFrame(this.closedIn, () => super.emit('close', this.hadError))
+    if (event === 'close' && args.length === 0) {
+      const told = inFrame(this.closedIn, () => super.emit('close', this.hadError))
+      this.endWraps()
+      return told
+    }
     return super.emit(event, ...args)
   }
 

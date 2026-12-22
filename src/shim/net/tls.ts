@@ -15,7 +15,7 @@
 // translates the options and refuses by name what the listener cannot honour.
 
 import { Socket, kDial, socketOptionsFrom, type NetDialFn, type SocketOptions } from './socket.js'
-import { rootFrame } from './frames.js'
+import { born, rootFrame } from './frames.js'
 import { Server as NetServer, kSecureAccept, kListenKind, type NetListenFn, type SecureAcceptFn, type ServerOptions } from './server.js'
 import { normalizeConnectArgs, type ConnectTarget } from './args.js'
 import { getOrivon } from '../orivon-global.js'
@@ -30,7 +30,7 @@ import { isIP } from './isip.js'
 import { refusedConnect } from './refused.js'
 import { refuseShim, type OrivonShimError } from '../errors.js'
 import { otherTlsMember } from './module-refusals.js'
-import { fromEventLoop, throwUncaught } from '../uncaught.js'
+import { frameHere, fromEventLoop, throwUncaught } from '../uncaught.js'
 import { refusingProxy } from '../unimplemented.js'
 import { checkServerIdentity } from './tls-identity.js'
 import { SecureContext, convertALPNProtocols, createSecureContext, getCiphers, tlsExports } from './tls-context.js'
@@ -217,6 +217,13 @@ export class TLSSocket extends Socket {
     return undefined
   }
 
+  /** A TLS connection is a TCP handle with a TLS one over it, which is what reads it. */
+  protected override handleBorn (): void {
+    super.handleBorn()
+    this.made = born('TLSWRAP', this, this.made)
+    this.wraps.push(this.made)
+  }
+
   override connect (...args: readonly unknown[]): this {
     // A wrapped socket is connected, or connecting, on its own.
     if (this.wrapped !== undefined) return this
@@ -240,8 +247,12 @@ export class TLSSocket extends Socket {
     socket.authorizationError = handle.authorizationError ?? null
     socket.alpnProtocol = handle.alpnProtocol
     socket.servername = handle.servername
+    const server = frameHere()
     socket.attachHandle(handle)
     // Read in the server's context, as Node's TLS handle is made there; closed with the connection under it.
+    const tcp = born('TCPWRAP', socket, server, rootFrame())
+    socket.made = born('TLSWRAP', socket, tcp) ?? server
+    socket.wraps.push(tcp, socket.made)
     socket.closedIn = rootFrame()
     return socket
   }

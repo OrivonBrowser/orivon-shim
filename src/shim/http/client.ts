@@ -259,6 +259,13 @@ export class ClientRequest extends OutgoingMessage {
     this.once('close', () => { signal.removeEventListener('abort', onAbort) })
   }
 
+  /** The request is a resource of its own (`HTTPCLIENTREQUEST`), gone once it has closed. */
+  override emit (event: string | symbol, ...args: unknown[]): boolean {
+    const told = super.emit(event, ...args)
+    if (event === 'close') this._state.context.emitDestroy()
+    return told
+  }
+
   override _implicitHeader (): void {
     if (this._header !== null) throw headersSentError('write')
     this._storeHeader(`${this.method} ${this.path} HTTP/1.1\r\n`)
