@@ -37,13 +37,16 @@ const code = (run: () => unknown): unknown => { try { run(); return null } catch
 const digits = Array.from({ length: 10 }, (_, i) => String(i))
 
 describe('calls at the current position that are not awaited', () => {
+  // Node's thread pool may run them in any order; here they run in the order they were made.
   it.each(['w', 'a'])('ten fs.write on a descriptor opened %s leave ten bytes, in order', async (flag) => {
-    await same(async (fs, at) => {
+    const [ours, theirs] = await beside(async (fs, at) => {
       const fd = fs.openSync(at('f'), flag)
       await Promise.all(digits.map(async (digit) => await answered((done) => { fs.write(fd, digit, done) })))
       fs.closeSync(fd)
       return fs.readFileSync(at('f'), 'utf8')
     })
+    expect(ours).toBe('0123456789')
+    expect([...theirs as string].sort().join('')).toBe(ours)
   })
 
   // Node's thread pool may run them in any order; here they run in the order they were made.
