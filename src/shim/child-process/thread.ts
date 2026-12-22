@@ -266,7 +266,8 @@ export class Worker extends EventEmitter {
     if (options.stderr !== true) child.stderr?.on('data', (chunk: Uint8Array) => { parentProcess?.stderr.write(chunk) })
 
     const portChannel = new MessageChannel()
-    this.#port = wrapPort(portChannel.port1)
+    // This end holds nothing by itself: what keeps the creator running is the Worker, until `unref`.
+    this.#port = wrapPort(portChannel.port1, () => {})
     const end = new ThreadEnd(this.#port, (value) => { this.emit('message', value) })
     this.#port.on('message', (value: unknown) => { end.receive(value) })
     this.#port.on('messageerror', (value: unknown) => { this.emit('messageerror', value) })

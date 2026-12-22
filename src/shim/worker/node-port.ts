@@ -40,6 +40,7 @@ import { refuseUntransferable } from '../untransferable.js'
 import { codedError } from '../node-errors.js'
 import { mapDeep } from './deep-map.js'
 import { Fifo } from './fifo.js'
+import type { Liveness } from './liveness.js'
 import { FORK_LIVENESS_SYMBOL } from './symbols.js'
 import { carrySignals, receivedSignal } from './signal-transfer.js'
 import { carriedKey, receivedKey } from './key-transfer.js'
@@ -166,6 +167,23 @@ function wrapReceived (item: unknown): unknown {
   return item instanceof MessagePort ? wrapPort(item) : receivedKey(receivedSignal(item))
 }
 
+/**
+ * How a referenced port holds what it is in: a thread or a forked child stays running while one of its ports is, however
+ * the port reached it, as in Node; a page has nothing to keep. The count taken is the one given back.
+ */
+function realmHold (): (active: boolean) => void {
+  let held: Liveness | undefined
+  return (active) => {
+    if (active) {
+      held = (globalThis as unknown as Record<symbol, Liveness | undefined>)[FORK_LIVENESS_SYMBOL]
+      held?.ref()
+    } else {
+      held?.unref()
+      held = undefined
+    }
+  }
+}
+
 let linkPair: (first: NodeMessagePort, second: NodeMessagePort) => void
 
 /** Node's MessagePort/MessageChannel shape (module-map.ts's worker_threads target re-exports this as both). */
@@ -209,7 +227,7 @@ export class NodeMessagePort extends EventEmitter {
     if (internal !== INTERNAL) throw new TypeError('Illegal constructor')
     super()
     registry.ports.add(this)
-    this.#onActive = onActive
+    this.#onActive = onActive ?? realmHold()
     if (port !== undefined) this.#adopt(port)
   }
 
@@ -576,7 +594,7 @@ export class NodeMessagePort extends EventEmitter {
   // repeated call with the same value would double-count.
   #syncActive (): void {
     if (this.#closed) return
-    const active = this.#refd && this.#started && (this.listenerCount('message') > 0 || this.listenerCount('messageerror') > 0)
+    const active = this.#refd
     if (active === this.#active) return
     this.#active = active
     this.#onActive?.(active)
