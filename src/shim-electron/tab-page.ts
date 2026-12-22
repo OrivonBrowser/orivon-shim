@@ -64,6 +64,14 @@ export function otherSite (tab: RealmGlobal, address: string): boolean {
   return url.origin !== parsed(tab.location?.href ?? '')?.origin
 }
 
+/** The listed page `address` names: by its path, or, for the folder address of a scheme `protocol` serves (`app://-`), its `index.html`. */
+export function listedPage<P extends { readonly path: string }> (address: string, pages: readonly P[], served: boolean): P | undefined {
+  const page = matchPage(address, pages)
+  if (page !== undefined || !served) return page
+  const path = parsed(address)?.pathname ?? ''
+  return path === '' || path.endsWith('/') ? matchPage(`${path.replace(/\/$/, '')}/index.html`, pages) : undefined
+}
+
 /** Whether `address` names a document to write rather than a page to load. */
 export const written = (address: string): boolean => /^(about:blank([?#]|$)|data:)/i.test(address)
 
@@ -202,11 +210,10 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       return { kind: 'written', html: data.text, base: typeof base === 'string' ? parsed(base)?.href : undefined }
     }
     const at = parsed(url)
-    if (at !== undefined && options.schemes?.()?.handles(at) === true && (otherSite(tab, url) || matchPage(url, options.pages) === undefined)) {
-      return { kind: 'served', url }
-    }
+    const served = at !== undefined && options.schemes?.()?.handles(at) === true
+    const page = listedPage(url, options.pages, served)
+    if (served && (otherSite(tab, url) || page === undefined)) return { kind: 'served', url }
     if (otherSite(tab, url)) return { kind: 'shown', url }
-    const page = matchPage(url, options.pages)
     if (page !== undefined) return { kind: 'listed', path: page.path, url }
     const paths = options.pages.map((listed) => listed.path).join(', ')
     throw refuse('BrowserWindow.loadURL', 'desktop-shell', full

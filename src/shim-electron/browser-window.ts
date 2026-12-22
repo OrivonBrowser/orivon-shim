@@ -35,7 +35,7 @@ import { addStyle } from './insert-css.js'
 import { createReplaceableSeat } from './page-seat.js'
 import type { BrowserWindowLike, CreateWindowModel, FrameJoin, FrameSeat, PageHost, RealmGlobal, WindowModel } from './seams.js'
 import type { SchemeTable } from './protocol.js'
-import { createFramedSeat, otherSite, written, type FramedSeatOptions } from './tab-page.js'
+import { createFramedSeat, listedPage, otherSite, written, type FramedSeatOptions } from './tab-page.js'
 import { WebContents, chooseSession, sideOf, type WindowEnv } from './web-contents.js'
 import { createViews, type ViewLike, type Views } from './web-contents-view.js'
 import { electronEvent, failedLoad, matchPage, type PageSeat, type PageWindow } from './window-load.js'
@@ -166,8 +166,9 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     if (written(address) || otherSite(env.global, address)) return true
     let at: URL | undefined
     try { at = new URL(address) } catch {}
-    if (at !== undefined && beside.schemes?.()?.handles(at) === true && matchPage(address, listed) === undefined) return true
-    const page = matchPage(address, listed)
+    const served = at !== undefined && beside.schemes?.()?.handles(at) === true
+    const page = listedPage(address, listed, served)
+    if (served && page === undefined) return true
     return page !== undefined && (manyPages || page !== listed[0])
   }
 
