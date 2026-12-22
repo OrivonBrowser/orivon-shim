@@ -10,7 +10,7 @@
 import { layFrame, PLACE_ATTRIBUTE, SIZE_ATTRIBUTE_NAME } from './frame-box.js'
 import { electronEvent } from './window-load.js'
 import { createWindowChrome, CHROME_MARK, TITLE_HEIGHT, type ChromeButton, type ResizeEdge, type WindowChrome } from './window-frame.js'
-import type { LayerTheme } from './page-layer.js'
+import { isLayer, type LayerTheme } from './page-layer.js'
 import type { RealmGlobal } from './seams.js'
 
 export interface Rectangle { x: number, y: number, width: number, height: number }
@@ -73,6 +73,8 @@ export interface StackDeps {
   readonly appEvent: (name: string, window: object) => void
   /** Called after every change of place, order or visibility, for the views to follow. */
   readonly changed: () => void
+  /** The first window may have lost the focus to a painted one, or have it back. */
+  readonly tabFocus?: () => void
   /** The elements of the first window a modal child of it makes inert. */
   readonly tabElements: () => ReadonlyArray<Element | null | undefined>
 }
@@ -589,6 +591,7 @@ export class WindowStack {
     this.paint()
     if (before === next) return
     before?.announce('blur')
+    if (before === null || next === null) this.deps.tabFocus?.()
     next?.announce('focus')
     if (next === null) return
     next.settings.flash = false
@@ -598,6 +601,8 @@ export class WindowStack {
       frame.focus?.()
       frame.contentWindow?.focus?.()
     }
+    // A window with no page has nothing to give the keyboard to: the page that had it hears no more keys.
+    if (frame === undefined) (own as { blur?: () => void } | null | undefined)?.blur?.()
     this.paint()
   }
 
@@ -607,6 +612,7 @@ export class WindowStack {
     const next = this.order().reverse().find((each) => each !== window && each.visible && !each.minimized && each.settings.focusable)
     this.active = null
     window.announce('blur')
+    if (next === undefined) this.deps.tabFocus?.()
     this.focus(next ?? null)
   }
 
@@ -623,6 +629,7 @@ export class WindowStack {
       this.active = null
       const next = this.order().reverse().find((each) => each.visible && !each.minimized && each.settings.focusable)
       if (next !== undefined) this.focus(next)
+      else this.deps.tabFocus?.()
     }
     this.paint()
   }
@@ -636,12 +643,12 @@ export class WindowStack {
     }, true)
   }
 
-  /** A pointer pressed on the first window's page gives it the focus back. */
+  /** A pointer pressed on the first window's page gives it the focus back; one on a menu or a box the shim draws does not. */
   bindTab (realm: RealmGlobal): void {
     const page = realm as unknown as View
     page.addEventListener?.('pointerdown', (event) => {
       if (this.active === null) return
-      const own = event.composedPath().some((node) => (node as Partial<Element>).hasAttribute?.(CHROME_MARK) === true)
+      const own = event.composedPath().some((node) => (node as Partial<Element>).hasAttribute?.(CHROME_MARK) === true || isLayer(node))
       if (!own) this.focus(null)
     }, true)
   }
@@ -652,6 +659,19 @@ export class WindowStack {
     this.bindTab(this.deps.tab)
     const view = this.deps.tab as unknown as View
     view.addEventListener?.('resize', () => { this.paint() })
+    // The person leaves the tab, or comes back to it, with a painted window in front.
+    const document = this.deps.tab.document as { hasFocus?: () => boolean } | undefined
+    let had = document?.hasFocus?.() === true
+    const check = (): void => {
+      this.deps.task(() => {
+        const has = document?.hasFocus?.() === true
+        if (has === had) return
+        had = has
+        this.active?.announce(has ? 'focus' : 'blur')
+      })
+    }
+    view.addEventListener?.('focus', check)
+    view.addEventListener?.('blur', check)
   }
 }
 

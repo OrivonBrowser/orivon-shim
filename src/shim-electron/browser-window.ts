@@ -39,7 +39,8 @@ import { refuse } from './errors.js'
 import { STATE, createBaseWindow, readSettings, type BaseWindow, type State } from './base-window.js'
 import { createFullScreen } from './full-screen.js'
 import type { LayerTheme } from './page-layer.js'
-import { WindowStack, type PaintedWindow } from './window-stack.js'
+import { WindowStack, type PaintedWindow, type Rectangle } from './window-stack.js'
+import { tabFocusMoved } from './tab-window-events.js'
 import { addStyle } from './insert-css.js'
 import { createReplaceableSeat } from './page-seat.js'
 import type { ServedPages } from './served-page.js'
@@ -85,6 +86,23 @@ export interface WindowModelOptions {
   /** Puts a document a handler of `protocol` serves in a frame. */
   readonly served?: ServedPages
 }
+
+/** Where the windows are painted, for what the shim draws over one: a menu, a message box. */
+export interface WindowPlaces {
+  /** The painted window that has the focus; `undefined` while the first window has it. */
+  readonly active: () => object | undefined
+  /** The box of a painted window's page in the tab; `null` while the window is not on screen. */
+  readonly place: (window: unknown) => Rectangle | null
+  /** The realm of a painted window's page, where its document can be drawn over. */
+  readonly realm: (window: unknown) => RealmGlobal | undefined
+  /** Calls `listener` after every change of the focus, of a place or of what is shown. */
+  readonly onChange: (listener: () => void) => void
+}
+
+const PLACES = new WeakMap<object, WindowPlaces>()
+
+/** The places of the windows of the window model `model`. */
+export function placesOf (model: WindowModel): WindowPlaces | undefined { return PLACES.get(model) }
 
 /** The views of each window model, for the `electron` module. */
 const VIEWS = new WeakMap<object, Views>()
@@ -257,13 +275,18 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
   /** The first window's frame, once its page is in one. */
   let tabElement: HTMLElement | undefined
 
+  const placed: Array<() => void> = []
   const stack = new WindowStack({
     tab: env.global,
     theme: () => env.electron().nativeTheme as LayerTheme | undefined,
     task: env.task,
     report: env.report,
     appEvent: (name, window) => { try { env.app.app.emit(name, electronEvent(), window) } catch (error) { env.report(error) } },
-    changed: () => { views.layout() },
+    changed: () => {
+      views.layout()
+      for (const listener of placed) listener()
+    },
+    tabFocus: () => { if (windows[0]?.id === 1) tabFocusMoved(windows[0]) },
     // A modal child of the first window takes the pointer and the keys from its page.
     tabElements: () => [tabElement ?? (env.global.document as { body?: Element } | undefined)?.body]
   })
@@ -568,9 +591,23 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     tab,
     ipcRenderer: sideOf(tab).ipcRenderer,
     all: (): readonly BrowserWindow[] => BrowserWindow.getAllWindows(),
-    adopt,
-
+    adopt
   }
   VIEWS.set(model, views)
+  const half = (window: unknown): PaintedWindow | undefined => (window as { [STATE]?: State } | null | undefined)?.[STATE]?.painted
+  const onScreen = (window: unknown): PaintedWindow | undefined => {
+    const painted = half(window)
+    return painted?.visible === true && !painted.minimized ? painted : undefined
+  }
+  PLACES.set(model, {
+    active: () => stack.active?.source.window,
+    place: (window) => onScreen(window)?.local() ?? null,
+    realm: (window) => {
+      if (onScreen(window) === undefined) return undefined
+      const realm = (window as { [STATE]: State })[STATE].seat?.realm()
+      return (realm?.document as { documentElement?: unknown } | undefined)?.documentElement == null ? undefined : realm
+    },
+    onChange: (listener) => { placed.push(listener) }
+  })
   return model
 }) satisfies CreateWindowModel

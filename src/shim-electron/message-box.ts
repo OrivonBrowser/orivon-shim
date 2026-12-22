@@ -199,17 +199,29 @@ function draw (window: DialogWindow, theme: LayerTheme, box: MessageBox): Promis
 
 /**
  * Shows boxes one after another for each `parent`: one asked for while another of the same parent is up waits.
- * A box whose `signal` has aborted is never shown.
+ * A box whose `signal` has aborted is never shown. `window` answers where the boxes of a parent are drawn: over the
+ * page of a painted window, which alone is then held, or over the tab. One drawn in a page that goes is cancelled.
  */
-export function createMessageBoxes (window: () => DialogWindow | undefined, theme: LayerTheme): (parent: unknown, box: MessageBox) => Promise<MessageBoxReturnValue> {
+export function createMessageBoxes (window: (parent: unknown) => DialogWindow | undefined, theme: LayerTheme): (parent: unknown, box: MessageBox) => Promise<MessageBoxReturnValue> {
   const last = new Map<unknown, Promise<unknown>>()
   return async (parent, box) => {
     const cancelled: MessageBoxReturnValue = { response: box.cancelId, checkboxChecked: box.checkboxChecked }
     if (box.signal?.aborted === true) return cancelled
     const show = async (): Promise<MessageBoxReturnValue> => {
-      const realm = window()
+      const realm = window(parent)
       if (box.signal?.aborted === true || realm === undefined) return cancelled
-      return await draw(realm, theme, box)
+      const drawn = draw(realm, theme, box)
+      if (realm === window(null)) return await drawn
+      const page = realm as Partial<Pick<Window, 'addEventListener' | 'removeEventListener'>>
+      let gone = (): void => {}
+      const left = new Promise<MessageBoxReturnValue>((resolve) => { gone = () => { resolve(cancelled) } })
+      const owner = parent as { once?: (event: string, listener: () => void) => void, removeListener?: (event: string, listener: () => void) => void }
+      owner.once?.('closed', gone)
+      page.addEventListener?.('pagehide', gone)
+      try { return await Promise.race([drawn, left]) } finally {
+        owner.removeListener?.('closed', gone)
+        try { page.removeEventListener?.('pagehide', gone) } catch { /* its frame is gone */ }
+      }
     }
     const before = last.get(parent)
     // A box that waits keeps its place in the line, so an abort answers its caller and nothing else moves.

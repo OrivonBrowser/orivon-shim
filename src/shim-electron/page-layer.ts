@@ -72,6 +72,12 @@ interface Host {
 
 /** One host for each document, whoever asked. */
 const hosts = new WeakMap<Document, Host>()
+const hostElements = new WeakSet<object>()
+
+/** Whether `node` is the element that holds what the shim draws over a page. */
+export function isLayer (node: unknown): boolean {
+  return typeof node === 'object' && node !== null && hostElements.has(node)
+}
 
 function adopt (realm: LayerRealm, host: Host, css: string): void {
   const Sheet = realm.CSSStyleSheet
@@ -181,6 +187,7 @@ function hostOf (realm: LayerRealm): Host {
     const element = document.createElement('div')
     host = { element, shadow: element.attachShadow({ mode: 'closed' }), sheets: new Map(), modals: [], watched: new Set(), covered: new Set(), held: new Map(), observer: undefined }
     hosts.set(document, host)
+    hostElements.add(element)
     adopt(realm, host, BASE_CSS)
   }
   // What the page has just taken is closed before anything new is put in the host.
