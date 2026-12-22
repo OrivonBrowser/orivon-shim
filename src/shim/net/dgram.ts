@@ -3,6 +3,7 @@
 
 import { getOrivon } from '../orivon-global.js'
 import { nodeModule } from '../polyfills/module-proxy.js'
+import { pinNames } from '../pin-names.js'
 import { Socket } from './dgram-socket.js'
 
 export { Socket } from './dgram-socket.js'
@@ -18,4 +19,5 @@ export function createSocket (typeOrOptions: unknown, messageListener?: (msg: Bu
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/dgram.js'
 
-export default nodeModule('dgram', { createSocket, Socket })
+// A bundle renames a binding (`createSocket` becomes `a`), so each name is pinned as Node has it.
+export default pinNames(nodeModule('dgram', { createSocket, Socket }), { Socket: 'Socket', createSocket: 'createSocket' })

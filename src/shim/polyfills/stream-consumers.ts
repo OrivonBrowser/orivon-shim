@@ -4,6 +4,7 @@
 
 import { Buffer } from 'buffer'
 import { codedError } from '../node-errors.js'
+import { pinNames } from '../pin-names.js'
 
 type Source = AsyncIterable<unknown> | ReadableStream
 
@@ -48,4 +49,11 @@ export async function json (stream: Source): Promise<unknown> {
   return JSON.parse(await text(stream))
 }
 
-export default { arrayBuffer, blob, buffer, text, json }
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames({ arrayBuffer, blob, buffer, text, json }, {
+  arrayBuffer: 'arrayBuffer',
+  blob: 'blob',
+  buffer: 'buffer',
+  json: 'json',
+  text: 'text'
+})

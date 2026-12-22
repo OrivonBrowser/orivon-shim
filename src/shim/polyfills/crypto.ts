@@ -31,13 +31,29 @@ import { nodeModule } from './module-proxy.js'
 import { pbkdf2 } from './pbkdf2-native.js'
 import { registerPart } from './process-slots.js'
 import { randomInt } from './random-int.js'
+import { pinNames } from '../pin-names.js'
 
 export const {
   createHash, getHashes, pbkdf2Sync, randomBytes, randomFill, randomFillSync,
   getCiphers, createDiffieHellman, createDiffieHellmanGroup, getDiffieHellman,
-  constants, Hash, Hmac,
-  Cipheriv, Decipheriv, DiffieHellman, DiffieHellmanGroup
+  constants, Hmac,
+  Cipheriv, Decipheriv
 } = cryptoBrowserify
+
+/**
+ * A function of its own that calls `target` and shares its prototype. crypto-browserify exports one function under
+ * two names (`Hash` and `createHash`), and a function has one `name`, which Node gives each export separately.
+ */
+function ownCopy<F extends object> (target: F): F {
+  const call = target as unknown as (...args: unknown[]) => unknown
+  const copy = function (this: unknown, ...args: unknown[]): unknown { return Reflect.apply(call, this, args) }
+  copy.prototype = (target as { prototype?: unknown }).prototype
+  return copy as unknown as F
+}
+
+export const Hash = ownCopy(cryptoBrowserify.Hash)
+export const DiffieHellman = ownCopy(cryptoBrowserify.DiffieHellman)
+export const DiffieHellmanGroup = ownCopy(cryptoBrowserify.DiffieHellmanGroup)
 
 export { createSign, createVerify, Sign, Verify, pbkdf2, randomInt }
 // Keys (crypto-key-object.ts), and the functions that take one as their key (crypto-key-args.ts).
@@ -75,7 +91,8 @@ export function randomUUID (): string { return globalThis.crypto.randomUUID() }
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/crypto.js'
 
-export default nodeModule('crypto', {
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(nodeModule('crypto', {
   ...cryptoBrowserify, createSign, createVerify, Sign, Verify, pbkdf2, webcrypto, subtle, getRandomValues, randomUUID, randomInt,
   sign, verify, diffieHellman,
   KeyObject, createSecretKey, createPublicKey, createPrivateKey,
@@ -90,5 +107,84 @@ export default nodeModule('crypto', {
   argon2, argon2Sync, hkdf, hkdfSync, scrypt, scryptSync,
   Certificate,
   encapsulate, decapsulate,
-  X509Certificate
+  X509Certificate,
+  Hash, DiffieHellman, DiffieHellmanGroup
+}), {
+  Certificate: 'Certificate',
+  'Certificate#exportChallenge': 'exportChallenge',
+  'Certificate#exportPublicKey': 'exportPublicKey',
+  'Certificate#verifySpkac': 'verifySpkac',
+  'Certificate.exportChallenge': 'exportChallenge',
+  'Certificate.exportPublicKey': 'exportPublicKey',
+  'Certificate.verifySpkac': 'verifySpkac',
+  Cipheriv: 'Cipheriv',
+  Decipheriv: 'Decipheriv',
+  DiffieHellman: 'DiffieHellman',
+  DiffieHellmanGroup: 'DiffieHellmanGroup',
+  ECDH: 'ECDH',
+  'ECDH#computeSecret': 'dhComputeSecret',
+  'ECDH#generateKeys': 'generateKeys',
+  'ECDH#getPrivateKey': 'dhGetPrivateKey',
+  'ECDH#getPublicKey': 'getPublicKey',
+  'ECDH#setPrivateKey': 'setPrivateKey',
+  'ECDH#setPublicKey': 'setPublicKey',
+  'ECDH.convertKey': 'convertKey',
+  Hash: 'Hash',
+  Hmac: 'Hmac',
+  KeyObject: 'KeyObject',
+  Sign: 'Sign',
+  Verify: 'Verify',
+  X509Certificate: 'X509Certificate',
+  argon2: 'argon2',
+  argon2Sync: 'argon2Sync',
+  checkPrime: 'checkPrime',
+  checkPrimeSync: 'checkPrimeSync',
+  createCipheriv: 'createCipheriv',
+  createDecipheriv: 'createDecipheriv',
+  createDiffieHellman: 'createDiffieHellman',
+  createDiffieHellmanGroup: 'createDiffieHellmanGroup',
+  createECDH: 'createECDH',
+  createHash: 'createHash',
+  createHmac: 'createHmac',
+  createPrivateKey: 'createPrivateKey',
+  createPublicKey: 'createPublicKey',
+  createSecretKey: 'createSecretKey',
+  createSign: 'createSign',
+  createVerify: 'createVerify',
+  decapsulate: 'decapsulate',
+  diffieHellman: 'diffieHellman',
+  encapsulate: 'encapsulate',
+  generateKey: 'generateKey',
+  generateKeyPair: 'generateKeyPair',
+  generateKeyPairSync: 'generateKeyPairSync',
+  generateKeySync: 'generateKeySync',
+  generatePrime: 'generatePrime',
+  generatePrimeSync: 'generatePrimeSync',
+  getCipherInfo: 'getCipherInfo',
+  getCiphers: 'getCiphers',
+  getCurves: 'getCurves',
+  getDiffieHellman: 'createDiffieHellmanGroup',
+  getFips: 'getFips',
+  getRandomValues: 'getRandomValues',
+  hash: 'hash',
+  hkdf: 'hkdf',
+  hkdfSync: 'hkdfSync',
+  pbkdf2: 'pbkdf2',
+  pbkdf2Sync: 'pbkdf2Sync',
+  prng: 'randomBytes',
+  pseudoRandomBytes: 'randomBytes',
+  randomBytes: 'randomBytes',
+  randomFill: 'randomFill',
+  randomFillSync: 'randomFillSync',
+  randomInt: 'randomInt',
+  randomUUID: 'randomUUID',
+  rng: 'randomBytes',
+  scrypt: 'scrypt',
+  scryptSync: 'scryptSync',
+  secureHeapUsed: 'secureHeapUsed',
+  setEngine: 'setEngine',
+  setFips: 'setFips',
+  sign: 'signOneShot',
+  timingSafeEqual: 'timingSafeEqual',
+  verify: 'verifyOneShot'
 })

@@ -11,6 +11,7 @@
 // `run` calls the function it is given, and `context` returns a console over the global one.
 
 import { Console } from './console-class.js'
+import { pinNames } from '../pin-names.js'
 
 export { Console }
 
@@ -89,5 +90,37 @@ export * from './generated/console.js'
 
 // Node's own `console.Console`: a data property of the console, writable, enumerable and configurable.
 try { (globalThis.console as unknown as Record<string, unknown>).Console = Console } catch { /* a console that cannot take it keeps what it has */ }
+
+// A bundle renames bindings, so the forwarders and Console carry Node's names as strings. The default export is the global console itself.
+pinNames({
+  Console, assert, clear, context, count, countReset, createTask, debug, dir, dirxml, error, group, groupCollapsed, groupEnd, info, log, profile,
+  profileEnd, table, time, timeEnd, timeLog, timeStamp, trace, warn
+}, {
+  'Console#trace': 'trace',
+  assert: 'assert',
+  clear: 'clear',
+  context: 'context',
+  count: 'count',
+  countReset: 'countReset',
+  createTask: 'createTask',
+  debug: 'debug',
+  dir: 'dir',
+  dirxml: 'dirxml',
+  error: 'error',
+  group: 'group',
+  groupCollapsed: 'groupCollapsed',
+  groupEnd: 'groupEnd',
+  info: 'info',
+  log: 'log',
+  profile: 'profile',
+  profileEnd: 'profileEnd',
+  table: 'table',
+  time: 'time',
+  timeEnd: 'timeEnd',
+  timeLog: 'timeLog',
+  timeStamp: 'timeStamp',
+  trace: 'trace',
+  warn: 'warn'
+})
 
 export default globalThis.console

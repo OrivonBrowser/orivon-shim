@@ -26,6 +26,7 @@ import { EventEmitter } from 'events'
 import { createHook } from 'async_hooks'
 import { registerBuiltin } from './cjs-builtins.js'
 import { nodeError, unhandledError } from './events-validate.js'
+import { pinNames } from '../pin-names.js'
 
 /** A reference that does not keep its target alive until `incRef` is called, as Node's `internal/util` `WeakReference`. */
 class WeakReference<T extends object> {
@@ -643,4 +644,9 @@ export { Domain, create, createDomain }
 
 registerBuiltin('domain', exported)
 
-export default exported
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(exported, {
+  Domain: 'Domain',
+  create: 'createDomain',
+  createDomain: 'createDomain'
+})

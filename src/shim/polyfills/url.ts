@@ -9,6 +9,7 @@ import { Url, format, parse, resolve, resolveObject } from './url-legacy.js'
 import { invalidArgType } from '../arg-errors.js'
 import { refusingExport } from '../generated-refusal.js'
 import { fileURLToPath, fileURLToPathBuffer, pathToFileURL } from './url-file.js'
+import { pinNames } from '../pin-names.js'
 
 export const URL = globalThis.URL
 export const URLSearchParams = globalThis.URLSearchParams
@@ -66,7 +67,8 @@ export function urlToHttpOptions (url: HttpOptionsSource): Record<string, unknow
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/url.js'
 
-export default nodeModule('url', {
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(nodeModule('url', {
   Url,
   domainToASCII,
   domainToUnicode,
@@ -81,4 +83,20 @@ export default nodeModule('url', {
   urlToHttpOptions,
   URL,
   URLSearchParams
+}), {
+  'Url#format': 'format',
+  'Url#parse': 'parse',
+  'Url#parseHost': 'parseHost',
+  'Url#resolve': 'resolve',
+  'Url#resolveObject': 'resolveObject',
+  domainToASCII: 'domainToASCII',
+  domainToUnicode: 'domainToUnicode',
+  fileURLToPath: 'fileURLToPath',
+  fileURLToPathBuffer: 'fileURLToPathBuffer',
+  format: 'urlFormat',
+  parse: 'urlParse',
+  pathToFileURL: 'pathToFileURL',
+  resolve: 'urlResolve',
+  resolveObject: 'urlResolveObject',
+  urlToHttpOptions: 'urlToHttpOptions'
 })
