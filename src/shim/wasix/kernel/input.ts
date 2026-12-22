@@ -1,0 +1,45 @@
+// The input a site writes to a program, held until the program reads it.
+
+import { Changes } from './changes.js'
+import type { InputSource } from './types.js'
+
+export class InputQueue extends Changes implements InputSource {
+  readonly #chunks: Uint8Array[] = []
+  #available = 0
+  #ended = false
+
+  get available (): number { return this.#available }
+  get ended (): boolean { return this.#ended }
+
+  push (data: Uint8Array): void {
+    if (this.#ended || data.length === 0) return
+    this.#chunks.push(data)
+    this.#available += data.length
+    this.changed()
+  }
+
+  end (): void {
+    if (this.#ended) return
+    this.#ended = true
+    this.changed()
+  }
+
+  take (max: number): Uint8Array {
+    const parts: Uint8Array[] = []
+    let taken = 0
+    while (taken < max) {
+      const head = this.#chunks[0]
+      if (head === undefined) break
+      const part = head.subarray(0, max - taken)
+      if (part.length === head.length) this.#chunks.shift()
+      else this.#chunks[0] = head.subarray(part.length)
+      parts.push(part)
+      taken += part.length
+    }
+    this.#available -= taken
+    const out = new Uint8Array(taken)
+    let at = 0
+    for (const part of parts) { out.set(part, at); at += part.length }
+    return out
+  }
+}

@@ -196,7 +196,7 @@ async function start (child: ChildProcess, command: string, args: readonly strin
     child,
     `child_process ${command}`,
     { type: 'spawn', command, args: child.spawnargs, env, preopens },
-    async () => ({ type: 'spawn', program: await loadProgram(command, args), args: child.spawnargs, env, preopens })
+    async () => ({ type: 'spawn', program: await loadProgram(command, args), args: child.spawnargs, env, preopens, ...(child.pid === undefined ? {} : { pid: child.pid }) })
   )
 }
 

@@ -5,7 +5,7 @@
 import type { GuestMemory } from '../../wasi/memory.js'
 import type { AnyCallName } from '../abi.js'
 import type { GuestChannel } from '../channel.js'
-import type { RunMessage } from '../messages.js'
+import type { Entry, RunMessage } from '../messages.js'
 import type { ScalarKind } from './wasm-writer.js'
 
 export type ImportFunction = (...args: never[]) => unknown
@@ -70,4 +70,8 @@ export interface Guest {
    * returned with its frames saved. It answers how to go on: `again` calls the entry once more to rewind, `left` ends here.
    */
   onUnwound: (() => 'again' | 'left') | undefined
+  /** Set by the part that unwinds stacks: puts a saved stack back before the entry of a copied program is called. */
+  onRewind: ((entry: Extract<Entry, { readonly kind: 'rewind' }>) => void) | undefined
+  /** True once `end` has been called, so what it threw is expected. */
+  readonly left: boolean
 }
