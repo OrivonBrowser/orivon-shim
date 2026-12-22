@@ -16,6 +16,7 @@ import { Buffer } from 'buffer'
 import { concatBytes } from './parser.js'
 import { CONNECTION_CLOSE, CONNECTION_KEEP_ALIVE, CONNECTION_UPGRADE } from './header-tokens.js'
 import { HttpRequestParser, type ParsedRequestHead } from './request-parser.js'
+import { kUniqueHeaders } from './outgoing-options.js'
 import type { IncomingMessage } from './message.js'
 import type { ServerResponse } from './server-response.js'
 import { codedError, connResetError } from '../node-errors.js'
@@ -31,7 +32,10 @@ export interface HttpServerHost extends EventEmitter {
   requireHostHeader: boolean
   maxHeaderSize: number
   readonly requestClasses: { readonly IncomingMessage: typeof IncomingMessage, readonly ServerResponse: typeof ServerResponse }
+  readonly [kUniqueHeaders]: ReadonlySet<string> | null
   readonly stopping: boolean
+  /** The server `socket.server` names, where the host only stands in for one. */
+  readonly server?: unknown
   connectionClosed (connection: HttpConnection): void
 }
 
@@ -66,13 +70,14 @@ export class HttpConnection {
   private keepAliveTimer: Timer | undefined
 
   constructor (private readonly host: HttpServerHost, readonly socket: Socket) {
-    ;(socket as { server?: unknown }).server = host
+    ;(socket as { server?: unknown }).server = host.server ?? host
     socket.on('data', this.onData)
     socket.on('end', this.onEnd)
     socket.on('error', this.onError)
     socket.on('timeout', this.onTimeout)
     socket.on('close', this.onClose)
-    if (host.timeout > 0) socket.setTimeout(host.timeout)
+    // A socket handed to `_connectionListener` may be any duplex stream, with no timers of its own.
+    if (host.timeout > 0 && typeof socket.setTimeout === 'function') socket.setTimeout(host.timeout)
     this.startHeadersClock()
   }
 
@@ -153,6 +158,7 @@ export class HttpConnection {
     req._setRequestHead(head)
     req._onRead = this.resumeUnlessFull
     const res = new ResponseClass(req)
+    res[kUniqueHeaders] = this.host[kUniqueHeaders]
     res.shouldKeepAlive = keepsConnectionAlive(head)
     res._keepAliveTimeout = this.host.keepAliveTimeout
     res.assignSocket(this.socket)
@@ -225,7 +231,7 @@ export class HttpConnection {
     for (const [name, listener] of [['data', this.onData], ['end', this.onEnd], ['error', this.onError], ['timeout', this.onTimeout]] as const) {
       socket.removeListener(name, listener)
     }
-    socket.setTimeout(0)
+    if (typeof socket.setTimeout === 'function') socket.setTimeout(0)
     // Node hands the socket over unread: nothing is delivered until the app attaches a listener or resumes it.
     const state = (socket as unknown as { _readableState?: { flowing: boolean | null } })._readableState
     if (state !== undefined) state.flowing = null

@@ -1,0 +1,486 @@
+[
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "parent",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "parent",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "a",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "a",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "b",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "b",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "c",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "serial",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "unlimited",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "b",
+  "testNumber": 2,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "c",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "c",
+  "testNumber": 3,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "a",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "parent"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "a"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "a",
+  "testNumber": 1,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "b"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "b",
+  "testNumber": 2,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "c"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "c",
+  "testNumber": 3,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "parent",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 3
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "parent",
+  "testNumber": 1,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "start a,start b,end b,start c,end c,end a"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "serial",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "a",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "a",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "b",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "a",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "serial"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "a"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "a",
+  "testNumber": 1,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "b",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "b",
+  "testNumber": 2,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "b"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "b",
+  "testNumber": 2,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "serial",
+  "testNumber": 2,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 2
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "serial",
+  "testNumber": 2,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "start a,end a,start b,end b"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "unlimited",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "a",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "a",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "b",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "b",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "c",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "c",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "d",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "d",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "b",
+  "testNumber": 2,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "c",
+  "testNumber": 3,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "d",
+  "testNumber": 4,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "a",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "unlimited"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "a"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "a",
+  "testNumber": 1,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "b"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "b",
+  "testNumber": 2,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "c"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "c",
+  "testNumber": 3,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "d"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "d",
+  "testNumber": 4,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "unlimited",
+  "testNumber": 3,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 4
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "unlimited",
+  "testNumber": 3,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "start a,start b,start c,start d,end b,end c,end d,end a"
+ },
+ {
+  "type": "test:plan",
+  "nesting": 0,
+  "count": 3
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "tests 12"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "suites 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "pass 12"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "fail 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "cancelled 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "skipped 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "todo 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "duration_ms"
+ },
+ {
+  "type": "test:summary",
+  "success": true,
+  "counts": {
+   "tests": 12,
+   "failed": 0,
+   "passed": 12,
+   "cancelled": 0,
+   "skipped": 0,
+   "todo": 0,
+   "topLevel": 3,
+   "suites": 0
+  }
+ }
+]

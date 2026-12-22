@@ -189,6 +189,18 @@ timer decides it; the one timer is the warning of a wait that lasts: after three
 on the console, which port it waits for and what holds it, and goes on waiting. Two servers that really share a
 port still get Node's `EADDRINUSE`.
 
+**`server.close()` keeps the browser's listener** ([`listener.ts`](listener.ts)). The browser closes every accepted
+socket with the listener, where Node only stops accepting, so the listener stays open until the last accepted socket
+has ended, closes what connects meanwhile, and is taken over by the next `listen` on the same port, scope and TLS
+options in this realm. A listen on that port that asks for anything else waits for the release, as below.
+
+**A path or pipe name is a socket between the app's own parts** ([`local/`](local/)). A server registers its path,
+with a Web Lock that says it is alive; a connect asks on a `BroadcastChannel` all parts hear and the connection has a
+channel of its own, with credit that holds a fast writer back. A path in the app's files has an entry there
+([`../fs/socket-entries.ts`](../fs/socket-entries.ts)), a file holding a mark that `fs` reads as a socket. A Worker
+that is ended without closing is noticed through its locks. That is what the platform specifies and Node's own locks
+do not do for a waiting request, so no test here covers it: *provisional* until a run in the browser shows it.
+
 **[`dgram-socket.ts`](dgram-socket.ts) validates a send before the broker sees it**, as Node does:
 the broker's write path drops a malformed datagram silently.
 
@@ -338,3 +350,11 @@ are not the ones the documentation shows, and the file follows what Node 24.11.1
   call, in whichever section of the message it stands; an answer section with nothing in it is `ENODATA`; an answer with
   records but none of the type is `ENODATA` for `A`, `AAAA`, `CNAME`, `NS` and `PTR` (an answer of CNAMEs alone is an empty
   array for `A` and `AAAA`), `EBADRESP` for `SOA`, and an empty array for the rest.
+
+### A cluster worker's `listen`
+
+**[`cluster-hook.ts`](cluster-hook.ts) is a registry and nothing more.** `Server#listen` asks it, at call time, for a function that answers the
+listen in place of `orivon.net.listen`; the `cluster` module registers one while a worker is set up
+([`../cluster/`](../cluster/)), so `net/` imports nothing of it and a page that never forks a worker never calls one. The function returns a
+`TcpServer` whose connections are the ones the primary relays, which the server accepts as it accepts its own: a listen of a worker is the
+primary's listen, with the port shared between the workers, and the answer to `address()` is the primary's.

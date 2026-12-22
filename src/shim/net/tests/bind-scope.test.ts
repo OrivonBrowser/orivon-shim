@@ -86,9 +86,12 @@ describe('net.Server#listen -- the scope a host asks for', () => {
     expect(listen).toHaveBeenCalledTimes(1)
   })
 
-  it('a host that is one other address is still refused by name, before the broker is asked', () => {
+  it('a host that is one other address is EADDRNOTAVAIL, before the broker is asked', async () => {
     const listen = vi.fn<NetListenFn>(async () => createFakeTcpServer().server as TcpServer)
-    expect(() => new Server(listen).listen(6881, '192.168.1.5')).toThrow(OrivonShimError)
+    const server = new Server(listen)
+    const failure = new Promise<Error & { code?: string }>((resolve) => server.once('error', resolve))
+    server.listen(6881, '192.168.1.5')
+    expect((await failure).code).toBe('EADDRNOTAVAIL')
     expect(listen).not.toHaveBeenCalled()
   })
 })

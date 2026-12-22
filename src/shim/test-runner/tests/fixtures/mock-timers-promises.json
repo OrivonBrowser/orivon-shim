@@ -1,0 +1,28 @@
+{
+ "afterTick0": [
+  "immediate now"
+ ],
+ "at99": [
+  "immediate now"
+ ],
+ "at100": [
+  "immediate now",
+  "timeout value"
+ ],
+ "abortedWhilePending": {
+  "name": "AbortError",
+  "code": "ABORT_ERR",
+  "message": "The operation was aborted"
+ },
+ "abortedBefore": {
+  "name": "AbortError",
+  "code": "ABORT_ERR",
+  "message": "The operation was aborted"
+ },
+ "badSignal": {
+  "name": "TypeError",
+  "code": "ERR_INVALID_ARG_TYPE",
+  "message": "The \"options.signal\" property must be an instance of AbortSignal. Received an instance of Object"
+ },
+ "queueEmptyAfterAbort": "ok"
+}

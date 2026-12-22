@@ -1,0 +1,31 @@
+{
+ "steps": [
+  {
+   "value": "tick",
+   "done": false
+  },
+  {
+   "value": "tick",
+   "done": false
+  },
+  {
+   "value": "tick",
+   "done": false
+  }
+ ],
+ "ended": {
+  "done": true
+ },
+ "abortedWhileWaiting": {
+  "name": "AbortError",
+  "code": "ABORT_ERR",
+  "message": "The operation was aborted"
+ },
+ "abortedBefore": {
+  "name": "AbortError",
+  "code": "ABORT_ERR",
+  "message": "The operation was aborted"
+ },
+ "waitedAt49": false,
+ "waitedAt50": true
+}

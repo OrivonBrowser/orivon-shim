@@ -6,12 +6,7 @@
 // builds drops its stand-in on the next regeneration. Do not hand-edit -- regenerate with
 // ORIVON_WRITE_SHIM_REFUSALS=1 npx vitest run src/shim/tests/generated-refusals.test.ts
 
-import { refusingExport } from '../../generated-refusal.js'
-import { otherNetMember } from '../module-refusals.js'
-
-const classify = otherNetMember
-
-export const _createServerHandle = refusingExport('_createServerHandle', classify)
+export {}
 
 // Node `net` members this file has no stand-in for: real Node exposes each
 // as DATA, not a function, and a throwing stand-in would misreport its own type (A169).

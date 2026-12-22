@@ -1,12 +1,6 @@
 {
   "read": {
     "child_process": ["_forkChild"],
-    "dgram": ["_createSocketHandle"],
-    "http": ["_connectionListener"],
-    "module": ["Module","SourceMap","_debug","_findPath","_initPaths","_load","_nodeModulePaths","_preloadModules","_resolveFilename","_resolveLookupPaths","enableCompileCache","findPackageJSON","findSourceMap","flushCompileCache","getCompileCacheDir","getSourceMapsSupport","register","registerHooks","runMain","setSourceMapsSupport","stripTypeScriptTypes","syncBuiltinESMExports"],
-    "net": ["_createServerHandle"],
-    "perf_hooks": ["Performance","PerformanceObserverEntryList","PerformanceResourceTiming","createHistogram","monitorEventLoopDelay"],
-    "readline": ["Interface","clearLine","clearScreenDown","createInterface","cursorTo","emitKeypressEvents","moveCursor"],
     "util/types": ["isKeyObject"]
   },
   "none": {

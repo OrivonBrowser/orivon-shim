@@ -23,6 +23,11 @@
 | [`wasi-p2/`](wasi-p2/) | A WASI 0.2 host over `orivon.fs` and `orivon.net`, for a component `spawn` runs from jco's output |
 | [`worker/`](worker/) | What a child needs to run in a Web Worker, its `orivon.*` calls carried to the page |
 | [`child-process/`](child-process/) | Node's `child_process` over those Workers |
+| [`cluster/`](cluster/) | Node's `cluster` over `child_process.fork`: workers are forked Workers, a shared port is relayed by the primary |
+| [`inspector/`](inspector/) | Node's `inspector` and `inspector/promises`: a `Session` on the page itself, no port ever open |
+| [`v8/`](v8/) | Node's `v8`: `serialize` and `deserialize` over a JavaScript reader and writer of the V8 value serializer format, and the page's own heap figures |
+| [`repl/`](repl/) | Node's `repl`, a port of `lib/repl.js` over the page's `readline.Interface` and `vm` |
+| [`test-runner/`](test-runner/) | Node's `node:test` and `node:test/reporters`: the test runner, its mock and snapshot, and the five reporters |
 | [`zstd/`](zstd/) | `zlib`'s Zstd members over the reference zstd library compiled to WebAssembly |
 | [`sqlite/`](sqlite/) | Node's `node:sqlite` over the SQLite WebAssembly build, its database files in the app's files |
 | [`brotli/`](brotli/) | The Brotli engine under `zlib`'s Brotli members: the reference library as WebAssembly, and the binding objects Node's streams drive |

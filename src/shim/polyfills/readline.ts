@@ -1,12 +1,26 @@
-// `readline` module target (module-map.ts): it loads, so a library that only
-// requires it at the top (`read`, which asks for a password on a terminal)
-// evaluates; every function names why it refuses. An app has no terminal, and
-// line-splitting a stream is a few lines of a caller's own.
+// `readline` module target (module-map.ts): Node 24.11.1's `readline`: the interface that reads a stream line by line and,
+// over a terminal, edits a line (readline-interface.ts), the cursor and screen functions (readline-callbacks.ts),
+// `emitKeypressEvents` (readline-keypress.ts) and `promises`, which is the module `readline/promises` itself
+// (readline-promises.ts). As in Node the module is a plain object of its members, so a name it does not have reads
+// `undefined`.
 
-import { otherReadlineMember } from './module-refusals.js'
-import { nodeModule } from './module-proxy.js'
+import { clearLine, clearScreenDown, cursorTo, moveCursor } from './readline-callbacks.js'
+import { Interface, createInterface } from './readline-interface.js'
+import { emitKeypressEvents } from './readline-keypress.js'
+import promises from './readline-promises.js'
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/readline.js'
 
-export default nodeModule('readline', {}, otherReadlineMember)
+export { Interface, clearLine, clearScreenDown, createInterface, cursorTo, emitKeypressEvents, moveCursor, promises }
+
+export default {
+  Interface,
+  clearLine,
+  clearScreenDown,
+  createInterface,
+  cursorTo,
+  emitKeypressEvents,
+  moveCursor,
+  promises
+}

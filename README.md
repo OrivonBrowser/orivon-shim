@@ -41,7 +41,8 @@ await build({
 ```
 
 Every Node builtin the shim has a module for (`fs`, `net`, `http`, `child_process`, `events`, ...,
-bare and `node:`-prefixed) now resolves to it. Any other builtin (`cluster`, `v8`, ...) fails the
+bare and `node:`-prefixed) now resolves to it, which is every specifier of Node 24.11.1's
+`module.builtinModules`. A builtin the shim has no module for (one a newer Node adds) fails the
 build with an error naming the specifier and the file that imported it, rather than failing when
 the bundle runs. `virtualRoot` is `/orivon/app`, the one directory that `process.cwd()`,
 `os.homedir()` and the app's files agree on.
@@ -88,12 +89,13 @@ in Node. A bundler needs no plugin of this package, only an alias per name, and 
 ```json
 { "schema": 1,
   "modules": { "fs": "@orivon/shim/node/fs", "node:fs": "@orivon/shim/node/fs", "node:sqlite": "@orivon/shim/node/sqlite", "electron": "@orivon/shim/electron" },
-  "unmapped": ["cluster", "node:test", "v8"] }
+  "unmapped": [] }
 ```
 
 Alias each name exactly: a prefix alias also captures subpaths. A name in `unmapped` is a builtin the shim has no
 module for, as `missing.node` of [`support.json`](src/shim/support.json) lists it (bare, or `node:`-prefixed where only
-that form is one), and a build that imports one should fail naming it. What each bundler needs, as [`scripts/tests/dist-bundlers.test.ts`](scripts/tests/dist-bundlers.test.ts) builds a
+that form is one), and a build that imports one should fail naming it. The list is empty while every builtin of
+Node 24.11.1 has a module, as in this version. What each bundler needs, as [`scripts/tests/dist-bundlers.test.ts`](scripts/tests/dist-bundlers.test.ts) builds a
 page that imports `node:fs` and `http`, requires `path`, and imports a CommonJS package that requires `path` and
 `events`:
 
@@ -192,6 +194,7 @@ test run) or its command, then review the diff; never edit it by hand:
 | `ORIVON_WRITE_PROCESS_IDENTITY=1` | `src/shim/process-identity.generated.json`, what Node says of its own build (`process.release`, `versions`, `config`, `features`, `moduleLoadList`, the flags of `allowedNodeEnvironmentFlags`), recorded from the Node that runs the test |
 | `ORIVON_WRITE_ZSTD_ENGINE=1` | `src/shim/zstd/engine-wasm.generated.ts` and `LICENSE.zstd` beside it: the zstd library compiled to WebAssembly by `scripts/build-zstd-engine.ts` (`WASI_SDK_PATH` names a wasi-sdk) |
 | `ORIVON_WRITE_NGHTTP2_ENGINE=1` | `src/shim/http2/engine-wasm.generated.ts` and `LICENSE.nghttp2` beside it: nghttp2 and `src/shim/http2/glue.c` compiled to WebAssembly by `scripts/build-nghttp2-engine.ts` (`WASI_SDK_PATH` names a wasi-sdk) |
+| `ORIVON_WRITE_LLHTTP_ENGINE=1` | `src/shim/llhttp/engine-wasm.generated.ts` and `LICENSE-llhttp.txt` beside it: llhttp compiled to WebAssembly by `scripts/build-llhttp-engine.ts` (`WASI_SDK_PATH` names a wasi-sdk) |
 | `ORIVON_WRITE_WORKER_RUNTIME=1` | `src/shim/worker/runtime.generated.json` |
 | `ORIVON_WRITE_BROTLI_ENGINE=1` | `src/shim/brotli/engine.generated.ts`, the Brotli library as WebAssembly, rebuilt from its C sources; needs `WASI_SDK_PATH` and `BROTLI_SRC` ([`src/shim/brotli/README.md`](src/shim/brotli/README.md)) |
 | `node scripts/build-support.ts` | the `electron.*` modules and `missing.electron` of `src/shim/support.json`, from `src/shim-electron/support-rows.ts` (`npm run check:support`) |

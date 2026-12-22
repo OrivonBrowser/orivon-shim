@@ -1,0 +1,18 @@
+{
+ "mocked": 12,
+ "once": [
+  "once",
+  1
+ ],
+ "times": [
+  "limited",
+  1,
+  1
+ ],
+ "restoredAll": 4,
+ "optionsInPlace": [
+  6,
+  6,
+  1
+ ]
+}

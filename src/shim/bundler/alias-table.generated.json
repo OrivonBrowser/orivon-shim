@@ -218,6 +218,164 @@
       "implementation": "./polyfills/readline.js"
     },
     {
+      "specifier": "readline/promises",
+      "kind": "local",
+      "implementation": "./polyfills/readline-promises.js"
+    },
+    {
+      "specifier": "assert/strict",
+      "kind": "local",
+      "implementation": "./polyfills/assert-strict.js"
+    },
+    {
+      "specifier": "path/win32",
+      "kind": "local",
+      "implementation": "./polyfills/path-win32.js"
+    },
+    {
+      "specifier": "stream/consumers",
+      "kind": "local",
+      "implementation": "./polyfills/stream-consumers.js"
+    },
+    {
+      "specifier": "sea",
+      "kind": "local",
+      "implementation": "./polyfills/sea.js",
+      "prefixOnly": true
+    },
+    {
+      "specifier": "sys",
+      "kind": "local",
+      "implementation": "./polyfills/sys.js"
+    },
+    {
+      "specifier": "punycode",
+      "kind": "local",
+      "implementation": "./polyfills/punycode.js"
+    },
+    {
+      "specifier": "stream/web",
+      "kind": "local",
+      "implementation": "./polyfills/stream-web-classes.js"
+    },
+    {
+      "specifier": "_http_agent",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/http-agent.js"
+    },
+    {
+      "specifier": "_http_client",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/http-client.js"
+    },
+    {
+      "specifier": "_http_incoming",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/http-incoming.js"
+    },
+    {
+      "specifier": "_http_outgoing",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/http-outgoing.js"
+    },
+    {
+      "specifier": "_http_server",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/http-server.js"
+    },
+    {
+      "specifier": "_http_common",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/http-common.js"
+    },
+    {
+      "specifier": "_stream_duplex",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/stream-duplex.js"
+    },
+    {
+      "specifier": "_stream_readable",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/stream-readable.js"
+    },
+    {
+      "specifier": "_stream_writable",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/stream-writable.js"
+    },
+    {
+      "specifier": "_stream_passthrough",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/stream-passthrough.js"
+    },
+    {
+      "specifier": "_stream_transform",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/stream-transform.js"
+    },
+    {
+      "specifier": "_stream_wrap",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/stream-wrap.js"
+    },
+    {
+      "specifier": "_tls_common",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/tls-common.js"
+    },
+    {
+      "specifier": "_tls_wrap",
+      "kind": "local",
+      "implementation": "./polyfills/legacy/tls-wrap.js"
+    },
+    {
+      "specifier": "v8",
+      "kind": "local",
+      "implementation": "./v8/v8.js"
+    },
+    {
+      "specifier": "trace_events",
+      "kind": "local",
+      "implementation": "./polyfills/trace-events.js"
+    },
+    {
+      "specifier": "cluster",
+      "kind": "local",
+      "implementation": "./cluster/index.js"
+    },
+    {
+      "specifier": "inspector",
+      "kind": "local",
+      "implementation": "./inspector/index.js"
+    },
+    {
+      "specifier": "inspector/promises",
+      "kind": "local",
+      "implementation": "./inspector/promises.js"
+    },
+    {
+      "specifier": "repl",
+      "kind": "local",
+      "implementation": "./repl/repl.js"
+    },
+    {
+      "specifier": "domain",
+      "kind": "local",
+      "implementation": "./polyfills/domain.js"
+    },
+    {
+      "specifier": "test",
+      "kind": "local",
+      "implementation": "./test-runner/index.js",
+      "prefixOnly": true
+    },
+    {
+      "specifier": "test/reporters",
+      "kind": "local",
+      "implementation": "./test-runner/reporters/index.js",
+      "prefixOnly": true
+    },
+    {
       "specifier": "http2",
       "kind": "local",
       "implementation": "./polyfills/http2.js"

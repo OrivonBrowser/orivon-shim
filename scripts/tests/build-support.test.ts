@@ -100,6 +100,15 @@ describe('the table a write produces', () => {
     expect(JSON.parse(text)).toEqual(buildTable(current, ROWS))
     expect(text.endsWith('}\n')).toBe(true)
   })
+
+  it('writes missing.node one name to a line and missing.electron packed, so two branches change it at different lines', () => {
+    const table = { ...buildTable(current, ROWS), missing: { node: ['cluster', 'v8'], electron: ['ImageView', 'contentTracing'] } }
+    const text = formatTable(table)
+    expect(text).toContain('"node": [\n      "cluster",\n      "v8"\n    ]')
+    expect(text).toContain('"electron": ["ImageView", "contentTracing"]')
+    expect(JSON.parse(text)).toEqual(table)
+    expect(formatTable({ ...table, missing: { node: [], electron: [] } })).toContain('"node": []')
+  })
 })
 
 describe('the file in the package', () => {

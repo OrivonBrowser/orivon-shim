@@ -1,0 +1,50 @@
+{
+ "spyName": "original",
+ "spyLength": 2,
+ "sum": 3,
+ "sameFunction": false,
+ "recorded": [
+  {
+   "keys": [
+    "arguments",
+    "error",
+    "result",
+    "stack",
+    "target",
+    "this"
+   ],
+   "plainObject": true,
+   "arguments": [
+    1,
+    2
+   ],
+   "result": 3,
+   "stackIsError": true,
+   "stackName": "Error",
+   "thisIs": "undefined"
+  }
+ ],
+ "product": 12,
+ "replacedName": "original",
+ "recordedReplaced": [
+  {
+   "keys": [
+    "arguments",
+    "error",
+    "result",
+    "stack",
+    "target",
+    "this"
+   ],
+   "plainObject": true,
+   "arguments": [
+    3,
+    4
+   ],
+   "result": 12,
+   "stackIsError": true,
+   "stackName": "Error",
+   "thisIs": "undefined"
+  }
+ ]
+}

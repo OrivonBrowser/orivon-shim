@@ -1,0 +1,17 @@
+{
+ "name": "named",
+ "length": 2,
+ "extra": "property",
+ "mockIsContext": "MockFunctionContext",
+ "prototypeIsOriginal": true,
+ "toString": false,
+ "isFunction": true,
+ "originalHasMock": false,
+ "hasMock": false,
+ "ownKeys": [
+  "length",
+  "name",
+  "prototype",
+  "extra"
+ ]
+}

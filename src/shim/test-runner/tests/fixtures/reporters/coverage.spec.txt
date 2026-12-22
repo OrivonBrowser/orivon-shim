@@ -1,0 +1,124 @@
+✔ passing (1.096695ms)
+✖ failing strictEqual (2.736849ms)
+﹣ skipped (0.096416ms) # SKIP
+﹣ skip with reason (0.141995ms) # not now
+✔ todo (0.162975ms) # TODO
+✖ todo with reason that throws (0.157404ms) # later
+▶ with subtests
+  ✔ sub a (0.2162ms)
+  ✖ sub b (0.425672ms)
+  ▶ sub c
+    ✔ deep (0.161352ms)
+  ✔ sub c (0.639984ms)
+  ℹ hello diagnostic
+✖ with subtests (2.186948ms)
+▶ suite
+  ✔ first (0.465767ms)
+  ✖ second (1.663108ms)
+  ▶ inner
+    ✔ inner test (0.138614ms)
+    ﹣ inner skip (8.477725ms) # SKIP
+  ✔ inner (8.816961ms)
+✖ suite (14.88255ms)
+✖ async rejection (0.151097ms)
+✔ callback style (5.01571ms)
+✔ plan (0.806235ms)
+ℹ tests 18
+ℹ suites 2
+ℹ pass 8
+ℹ fail 5
+ℹ cancelled 0
+ℹ skipped 3
+ℹ todo 2
+ℹ duration_ms 38.866316
+ℹ start of coverage report
+ℹ ----------------------------------------------------------
+ℹ file      | line % | branch % | funcs % | uncovered lines
+ℹ ----------------------------------------------------------
+ℹ src       |        |          |         | 
+ℹ  a.js     |  80.00 |    75.00 |  100.00 | 3
+ℹ  lib      |        |          |         | 
+ℹ   b.js    | 100.00 |   100.00 |  100.00 | 
+ℹ ----------------------------------------------------------
+ℹ all files |  85.71 |    75.00 |  100.00 | 
+ℹ ----------------------------------------------------------
+ℹ end of coverage report
+
+✖ failing tests:
+
+test at suite.test.js:6:1
+✖ failing strictEqual (2.736849ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  1 !== 2
+  
+      at TestContext.<anonymous> (/fx/suite.test.js:6:44)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at suite.test.js:10:1
+✖ todo with reason that throws (0.157404ms) # later
+  Error: boom
+      at TestContext.<anonymous> (/fx/suite.test.js:10:71)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Test.postRun (node:internal/test_runner/test:1235:19)
+      at Test.run (node:internal/test_runner/test:1163:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at suite.test.js:13:11
+✖ sub b (0.425672ms)
+  Error: sub failure
+      at TestContext.<anonymous> (/fx/suite.test.js:13:39)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.start (node:internal/test_runner/test:1003:17)
+      at TestContext.test (node:internal/test_runner/test:378:20)
+      at TestContext.<anonymous> (/fx/suite.test.js:13:11)
+      at async Test.run (node:internal/test_runner/test:1113:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)
+
+test at suite.test.js:25:3
+✖ second (1.663108ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   a: 1
+  -   a: 2
+    }
+  
+      at TestContext.<anonymous> (/fx/suite.test.js:25:31)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:788:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { a: 1 },
+    expected: { a: 2 },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at suite.test.js:31:1
+✖ async rejection (0.151097ms)
+  TypeError: async boom
+      at TestContext.<anonymous> (/fx/suite.test.js:31:45)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1106:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:788:18)
+      at Suite.postRun (node:internal/test_runner/test:1235:19)
+      at Suite.run (node:internal/test_runner/test:1533:10)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:788:7)

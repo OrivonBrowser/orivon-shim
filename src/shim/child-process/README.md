@@ -158,3 +158,8 @@ again does so the way its own code already would, by the port a daemon it starte
 `worker_threads` thread's lifetime is not this rule's: a thread lives and dies with whatever
 started it (the page, or a forked child already covered by it), the way a Node thread lives and
 dies with its process.
+
+**A fork's internal messages.** A message that is an object whose `cmd` is longer than `NODE_` and starts with it is Node's own: it
+reaches `internalMessage` listeners on either end of the channel (`ChildProcess` in the page, `process` in the Worker), never `message`
+ones, as in Node. [`../cluster/`](../cluster/) talks to its workers this way. A child that ends emits `disconnect` before `exit` when its
+channel was open, as Node does.
