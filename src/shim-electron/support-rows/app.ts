@@ -89,7 +89,10 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('app')('works', 'getApplicationInfoForProtocol', 'Rejects with Electron\'s message, as Linux does for an address nothing handles.', ''),
   ...of('app')('different', 'resolveProxy', 'Answers `DIRECT`: a page does not know the route its requests take.', 'always DIRECT'),
   ...of('app')('partial', 'setProxy', 'Is `session.defaultSession.setProxy`.', 'as session.setProxy'),
-  ...of('app')('different', 'importCertificate', 'Calls back with `net::ERR_FAILED` (`-2`): a page adds no certificate.', 'always fails', { level: 'unsupported' }),
+  ...of('app')('partial', 'importCertificate', 'Keeps a PKCS#12 file for the run, and answers `0`, a wrong password `-701`, a bad file `-708` and a missing one `-1`. ' +
+    'The shim\'s TLS connections that bring no certificate of their own offer it through `select-client-certificate`, which fires as each is made ' +
+    'whether or not the server asks, with no `webContents`; the browser\'s own requests do not use it.',
+    'kept for the run, for the shim\'s own connections'),
   ...of('app')('inert', 'configureHostResolver setAccessibilitySupportEnabled setAccessibilitySupportFeatures setClientCertRequestPasswordHandler', 'Do nothing: name resolution and accessibility are the browser\'s, and it asks for a certificate password ' +
     'itself.', 'does nothing'),
   ...of('app')('inert', 'configureWebAuthn getCurrentActivityType getJumpListSettings invalidateCurrentActivity isActive isHidden isInApplicationsFolder isSecureKeyboardEntryEnabled moveToApplicationsFolder resignCurrentActivity setActivationPolicy setJumpList setSecureKeyboardEntryEnabled setToastActivatorCLSID setUserActivity showEmojiPanel startAccessingSecurityScopedResource startAppShimServer stopAppShimServer updateCurrentActivity', 'Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.', '', { level: 'full' })
