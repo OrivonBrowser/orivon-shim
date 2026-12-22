@@ -18,6 +18,8 @@ import { creationMode, keepNewMode } from './modes.js'
 import { flushRecordsSync, setRecord } from './records.js'
 import { touches, touchSync } from './touch.js'
 import { dataKeyOf } from './store-keys.js'
+import { followRemoval, followRename } from './open-paths.js'
+import { isKeptLinkSync } from './open-links.js'
 import {
   assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootStat
 } from './root.js'
@@ -103,7 +105,7 @@ export function doUtimesSync (path: PathLike, atime: number, mtime: number, sysc
   const { identity } = found
   let { stat } = found
   checkTimes(atime, mtime, syscall, pathText(path))
-  if (touches(identity, mtime) && touchSync(syncFs(api), identity, stat)) stat = guardedSync(() => syncFs(api).stat(identity), { syscall, path })
+  if (stat.isDirectory && touches(identity, mtime) && touchSync(syncFs(api), identity)) stat = guardedSync(() => syncFs(api).stat(identity), { syscall, path })
   keepTimes(identity, stat, atime, mtime, syscall, pathText(path))
   flushRecordsSync(api)
 }
@@ -177,9 +179,10 @@ function folderOrFileExistsSync (spelling: string): boolean {
 export function doMkdirSync (path: PathLike, opts: MkdirOptions | undefined, call: FsCall = { syscall: 'mkdir', path }): string | undefined {
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) { assertAncestorMkdirAllowed(ancestor, opts); return undefined }
+  const recursive = opts?.recursive === true
   const confined = confineSync(path, 'mkdir', 'fs.mkdirSync')
   if (isRootPath(confined)) { assertRootMkdirAllowed(opts); return undefined }
-  const recursive = opts?.recursive === true
+  if (!recursive && isKeptLinkSync(path, 'mkdir', 'fs.mkdirSync')) throw fsError('EEXIST', 'file already exists', call.syscall, pathText(path))
   const first = recursive ? firstFolderMadeSync(pathText(path), folderOrFileExistsSync) : undefined
   guardedSync(() => { syncFs('fs.mkdirSync').mkdir(confined, recursive ? { recursive: true } : undefined) }, call)
   if (!recursive || first !== undefined) {
@@ -263,6 +266,7 @@ export function doRmSync (path: PathLike, opts: unknown): void {
 
 /** A removal took `confined` and what was inside it: the times and modes kept there go too. */
 function dropRecordsUnderSync (confined: string): void {
+  followRemoval(confined)
   dropTimesUnder(confined)
   try { flushRecordsSync('fs.rmSync') } catch { /* kept for the next write */ }
 }
@@ -328,6 +332,7 @@ export function doRenameSync (from: PathLike, to: PathLike): void {
   if (isRootPath(source) || isRootPath(target)) rootNotRemovableError('rename')
   if (sameFile(keyOf(source), keyOf(target))) return
   guardedSync(() => { syncFs('fs.renameSync').rename(source, target) }, { syscall: 'rename', path: from, dest: to })
+  followRename(source, target)
   moveTimes(source, target)
   try { flushRecordsSync('fs.renameSync') } catch { /* kept for the next write */ }
   const [oldKey, newKey] = [keyOf(source), keyOf(target)]
@@ -343,6 +348,7 @@ export function doUnlinkSync (path: PathLike): void {
   const confined = confineSync(path, 'unlink', 'fs.unlinkSync', false)
   if (isRootPath(confined)) rootNotRemovableError('unlink')
   guardedSync(() => { syncFs('fs.unlinkSync').rm(confined) }, { syscall: 'unlink', path })
+  followRemoval(confined)
   setRecord(keyOf(confined), null)
   try { flushRecordsSync('fs.unlinkSync') } catch { /* kept for the next write */ }
   if (hasEntry(keyOf(confined))) {
@@ -475,6 +481,9 @@ export function doMkdtempSync (prefix: PathLike, options?: unknown): string | Bu
     try {
       guardedSync(() => { fs.mkdir(confined) }, call)
       announce(confined, 'rename')
+      // Node makes the folder 0o700, whatever the umask.
+      keepNewMode(confined, 0o700)
+      flushRecordsSync('fs.mkdtempSync')
       return linkTargetResult(path, encoding)
     } catch (error) {
       // guardedSync already mapped this to a Node-shaped error -- checking

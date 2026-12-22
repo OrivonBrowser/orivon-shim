@@ -28,6 +28,8 @@ import { creationMode, keepNewMode } from './modes.js'
 import { flushRecords, loadRecord, loadRecords, setRecord } from './records.js'
 import { touch, touches } from './touch.js'
 import { dataKeyOf } from './store-keys.js'
+import { followRemoval, followRename } from './open-paths.js'
+import { isKeptLink } from './open-links.js'
 import { pageHooks } from './page-hooks.js'
 import type { FileStat } from '../../contracts/handles.js'
 import { asyncHandleOf, NodeFileHandle, openHandle } from './handle.js'
@@ -320,6 +322,8 @@ export async function doMkdir (path: PathLike, opts: MkdirOptions | undefined, c
   if (ancestor !== undefined) { assertAncestorMkdirAllowed(ancestor, opts); return undefined }
   const confined = await confine(path, 'mkdir')
   if (isRootPath(confined)) { assertRootMkdirAllowed(opts); return undefined }
+  // A link at the name is something there, even one that leads nowhere.
+  if (!recursive && await isKeptLink(path, 'mkdir')) throw fsError('EEXIST', 'file already exists', call.syscall, pathText(path))
   const first = recursive ? await firstFolderMade(pathText(path), async (spelling) => await folderOrFileExists(spelling)) : undefined
   await guarded(async () => { await getOrivon().fs.mkdir(confined, recursive ? { recursive: true } : undefined) }, call)
   if (!recursive || first !== undefined) {
@@ -378,7 +382,6 @@ export async function doReaddir (path: PathLike, options: ReaddirOptions | strin
       async () => await picked.ops.entryStat(join(picked.rel, name)), { syscall: 'lstat', path: join(picked.text, name) }
     )
   } else {
-    confined = await confine(path, syscall)
     confined = await confine(path, syscall)
     let inApp = confined
     if (isRootPath(confined)) {
@@ -474,7 +477,7 @@ export async function doUtimes (path: PathLike, atime: number, mtime: number, sy
   const { identity } = found
   let { stat } = found
   checkTimes(atime, mtime, syscall, pathText(path))
-  if (touches(identity, mtime) && await touch(identity, stat)) stat = await guarded(async () => await getOrivon().fs.stat(identity), { syscall, path })
+  if (stat.isDirectory && touches(identity, mtime) && await touch(identity)) stat = await guarded(async () => await getOrivon().fs.stat(identity), { syscall, path })
   keepTimes(identity, stat, atime, mtime, syscall, pathText(path))
   await flushRecords()
 }
@@ -556,6 +559,7 @@ export async function doRm (path: PathLike, opts: unknown): Promise<void> {
 /** A removal took `confined` and what was inside it: the times and modes kept there go too. */
 async function dropRecordsUnder (confined: string): Promise<void> {
   await loadRecords()
+  followRemoval(confined)
   dropTimesUnder(confined)
   await flushRecords().catch(() => {})
 }
@@ -659,6 +663,7 @@ export async function doRename (from: PathLike, to: PathLike): Promise<void> {
   await guarded(async () => { await getOrivon().fs.rename(source, target) }, { syscall: 'rename', path: from, dest: to })
   pageHooks.moved(source, target)
   await loadRecords()
+  followRename(source, target)
   moveTimes(source, target)
   await flushRecords().catch(() => {})
   const [oldKey, newKey] = [keyOf(source), keyOf(target)]
@@ -679,6 +684,8 @@ export async function doUnlink (path: PathLike): Promise<void> {
   pageHooks.removing(confined)
   await guarded(async () => { await getOrivon().fs.rm(confined) }, { syscall: 'unlink', path })
   pageHooks.removed(confined)
+  await loadRecord(keyOf(confined))
+  followRemoval(confined)
   setRecord(keyOf(confined), null)
   await flushRecords().catch(() => {})
   if (hasEntry(keyOf(confined))) {

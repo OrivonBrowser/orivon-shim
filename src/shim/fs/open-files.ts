@@ -13,8 +13,10 @@ export type { SyncFileHandleWire } from './sync-orivon.js'
 
 export interface OpenFile {
   readonly fd: number
-  /** The confined path the file was opened on: what `stat` derives `ino` from, and what watchers are told. */
-  readonly path: string
+  /** The confined path of the file, which a rename in this realm moves (open-paths.ts): what `stat` derives `ino` from, and what watchers are told. */
+  path: string
+  /** The path no longer names this file: it was removed, or another was renamed over it. */
+  detached?: boolean
   readonly flags: string
   readonly cursor: LocalCursor
   /** The handle of the callback and promise family. Where there is no asynchronous handle it runs the blocking one. */
