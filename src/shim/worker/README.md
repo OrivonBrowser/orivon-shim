@@ -239,6 +239,18 @@ file's own unit tests (`tests/host.test.ts`) run a `MessagePort` pair under -- o
 `addEventListener` ever fires it; `.onclose = ...` is silently never called. `addEventListener`
 is what both agree on, so that is the only form used here.
 
+**A blocked thread reads its ports through shared memory** (`port-mailbox.ts`). A web port delivers only by
+event, so where the site is cross-origin isolated and `worker_threads` is loaded, a port that leaves its realm takes
+two growable `SharedArrayBuffer`s with it, one for each direction. The sender files each message (in V8's serialized
+form, or as a record that only the web port carries) and then posts on the web port; `takeMessage()` takes records from
+the memory, and the web message is dropped if its record was taken. The web message names its record only once a
+receiver that knows the memory has taken the port; until then it is the value itself, so anything else that holds the
+port reads it as before. What a wrapper had queued and posts again as it hands its port on is counted, never filed.
+
+**A thread's own threads are made by the root** where the site is isolated (`hosted-workers.ts`): a Web Worker starts
+only through its maker's event loop, which a thread that then waits never turns. The root also serves that thread's
+`orivon.*`. A root offers this in the thread's start (`hostsThreads`); without it a thread makes its Workers itself.
+
 **A `NodeMessagePort` owns the queue of what has reached it and nobody has read** (`node-port.ts`).
 A started port delivers from the queue, one message to a task so what a listener awaits has run
 before the next one is called (every task of a realm rings one platform channel the realm keeps, `nextTask`, and the
