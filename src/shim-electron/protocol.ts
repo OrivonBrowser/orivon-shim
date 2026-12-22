@@ -90,10 +90,13 @@ export function createProtocol (deps: ProtocolDeps = unconfigured): ElectronProt
         const url = new URL(request.url)
         const entry = handlers.get(url.protocol.slice(0, -1))
         if (entry === undefined) throw new TypeError('net::ERR_UNKNOWN_URL_SCHEME')
+        // The handler reads the body, which a redirect sends on.
+        const sent = request.method === 'GET' || request.method === 'HEAD' ? undefined : request.clone()
         const answer = await entry.handler(request)
         if (!(answer instanceof Response) || answer.type === 'error') throw new TypeError('net::ERR_FAILED')
         const location = REDIRECTS.includes(answer.status) ? answer.headers.get('location') : null
         if (location === null || first.redirect === 'manual') {
+          void sent?.body?.cancel().catch(() => {})
           markFetched(answer, deps.origin())
           markServed(answer, url.href)
           if (answer.url !== '') return answer
@@ -102,13 +105,18 @@ export function createProtocol (deps: ProtocolDeps = unconfigured): ElectronProt
         }
         if (first.redirect === 'error' || hops >= MAX_REDIRECTS) throw new TypeError('net::ERR_TOO_MANY_REDIRECTS')
         const to = new URL(location, url).href
-        const keepMethod = answer.status === 307 || answer.status === 308
+        const { method } = request
+        // As a browser follows one: a form's `POST` becomes a `GET` but by 307 and 308, which send the body on too.
+        const keeps = answer.status === 303 ? method === 'HEAD' : !((answer.status === 301 || answer.status === 302) && method === 'POST')
         const headers = new Headers(request.headers)
         const next = new URL(to)
+        const body = keeps ? await sent?.arrayBuffer() : undefined
+        if (!keeps) for (const name of ['content-type', 'content-encoding', 'content-language', 'content-location']) headers.delete(name)
         // What was written for the address it leaves is not sent on to another.
         if (next.protocol !== url.protocol || next.host !== url.host) headers.delete('authorization')
-        request = new Request(to, { method: keepMethod ? request.method : 'GET', headers, signal: request.signal })
-        if (!table.handles(new URL(to))) return await deps.http(to, { method: request.method, headers: request.headers })
+        const init = { method: keeps ? method : 'GET', headers, ...(body === undefined ? {} : { body }) }
+        request = new Request(to, { ...init, signal: request.signal })
+        if (!table.handles(next)) return await deps.http(to, init)
       }
     },
     onFirst: (listener) => {
