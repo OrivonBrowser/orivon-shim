@@ -363,6 +363,7 @@ cross-origin isolated app a child's input is a ring in shared memory (`stdin-pip
   parent's stream answers false while the child is behind. The host's children get no such backpressure.
 - **Several readers, one position:** `process.stdin` (`stdin-stream.ts`) takes from the ring only when it is read, and
   synchronous reads take what the stream already holds first. A child given `stdin: 'inherit'`, and every thread, gets
-  the same buffer as its descriptor 0 and takes from the same position.
+  the same buffer as its descriptor 0 and takes from the same position. A WASI program reads it through `PipeReader`, a
+  WASIX one through `wasix-input.ts`, which takes nothing ahead of the program.
 - **Without shared memory** input crosses as `stdin` and `stdin-end` messages, and a synchronous read with nothing
   arrived is `EAGAIN`.

@@ -464,8 +464,19 @@ export function forgetPlain (): void {
 export async function relookLink (key: string, stat: FileStat | undefined): Promise<void> {
   const seen = version
   await refresh()
+  const entry = entries.get(key)
   // Where the tables changed, what the store says is newer than `stat`.
-  if (version === seen && linkAt(key) !== undefined && (stat === undefined || !isEmptyFile(stat))) bury(key)
+  if (version !== seen || entry === undefined || linkAt(key) === undefined) return
+  if (stat === undefined || !isEmptyFile(stat)) {
+    bury(key)
+  } else if (known === undefined) {
+    // A store with no state cannot say that an older version of this package wrote the entry anew.
+    const now = await readEntry(entry.file)
+    if (now?.path === key && now.target !== entry.target && entries.get(key) === entry) {
+      entries.set(key, { ...linkOf(now), file: entry.file })
+      touched()
+    }
+  }
 }
 
 // ---- Following ----------------------------------------------------------------------------------------------------

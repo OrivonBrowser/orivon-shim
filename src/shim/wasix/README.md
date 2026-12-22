@@ -19,8 +19,8 @@ the preview1 host (`../wasi/`). It translates; it holds no authority.
 
 ## Depends on, never imports
 
-Within the shim the kernel uses `../wasi/` (descriptor tables, memory views, errno and times), `../fs/` (links,
-times and the root of the site's files), `../wasi-p2/` (name resolution and socket release) and a few helpers of
+Within the shim the kernel uses `../wasi/` (descriptor tables, memory views, errno and times), `../fs/` (links
+and the root of the site's files), `../wasi-p2/` (name resolution and socket release) and a few helpers of
 `../` (`bind-scope.ts`, `limit-retry.ts`, `virtual-root.ts`, `port-releases.ts`, `warn-once.ts`); `guest/`
 uses only `../wasi/`'s memory views and errno. The kernel reaches files and sockets only through the `orivon.*` calls its options hand it, and the files the
 site serves; a test hands it fakes. `guest/` imports nothing of `kernel/` and nothing that needs a polyfill.
@@ -80,9 +80,10 @@ other way) or a `node:` module outside `tests/`.
   (`kernel/vfs/handles.ts`): past that the one idle longest is given back and its file opened again by its path when
   next used. A file removed or replaced while open keeps its handle; one another writer replaced while its handle was
   given back answers ESTALE; an `open` with nothing left to give back answers ENFILE.
-- **Links, times and the names of the top folder** are the ones `../fs/` keeps for the site's Node code: a symbolic link
+- **Links and the names of the top folder** are the ones `../fs/` keeps for the site's Node code: a symbolic link
   is followed by the kernel (`kernel/vfs/links.ts`), a hard link's names all lead to one file and one inode
   (`../fs/named-fs.ts`, `kernel/vfs/nodes.ts`), and every change to them goes through the store's one change at a time.
+  Times a program sets are the kernel's own, and last as long as it does.
 - **The working folder** follows a rename in the kernel, so `getcwd` and children see the new path. The C library
   keeps its own copy of the text for relative paths, which does not move.
 - **Limits** are in `kernel/limits.ts`. A browser holds only so many shared memories at once, so a program
