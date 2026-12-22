@@ -12,8 +12,12 @@
 // <folder>/build. `--run` writes <folder>/wasmer.json or host.json and prints
 // the failures: the command, the first difference, the end of stderr. `--run
 // host` uses `scripts/wasix-run.mjs` of this checkout, or of `--host`, and
-// counts only what `--run wasmer` passed. A Rust test is not built. A run that
-// was cut off goes on with `--resume`, which leaves the recorded results.
+// counts only what `--run wasmer` passed. A run that was cut off goes on with
+// `--resume`, which leaves the recorded results.
+//
+// A Rust test is built as the harness builds it, with the `cargo` and `rustc`
+// found on PATH: `cargo wasix` (cargo-wasix and its toolchain) and `rustc
+// --target=wasm32-wasip1`, whose configurations are named `<test>+wasip1`.
 
 import { spawn } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -64,9 +68,15 @@ function suite () {
     const folder = join(TESTS, test)
     for (const source of sourcesOf(folder)) {
       const id = `${test}/${source.name}`
-      if (source.kind === 'rust') { programs.push({ id, test, folder, source, rust: true }); continue }
       try {
-        programs.push({ id, test, folder, source, ...parseSource(folder, source), dir: join(OUT, 'build', test, `@${source.name}`) })
+        const parsed = parseSource(folder, source)
+        const dir = join(OUT, 'build', test, `@${source.name}`)
+        if (source.kind !== 'rust') { programs.push({ id, test, folder, source, ...parsed, dir }); continue }
+        const crate = source.file === 'Cargo.toml'
+        for (const toolchain of parsed.toolchains ?? (crate ? ['wasix'] : ['wasix', 'wasip1'])) {
+          const suffix = toolchain === 'wasix' ? '' : `+${toolchain}`
+          programs.push({ id: `${id}${suffix}`, test, folder, source, ...parsed, toolchain, dir: `${dir}${suffix}` })
+        }
       } catch (error) {
         programs.push({ id, test, folder, source, broken: error.message })
       }
@@ -133,7 +143,10 @@ async function build (programs) {
     if (program.source.kind === 'sh') [command, args] = ['bash', [path]]
     if (program.source.kind === 'cpp') command = env.CXX ?? 'wasix++'
     if (program.source.kind === 'sh') Object.assign(env, { CC: 'wasixcc', CXX: 'wasix++' })
+    if (program.source.kind === 'rust') [command, args] = rustCommand(program, env)
     const result = await execute(command, args, { cwd: program.dir, env, stdin: '', timeout: BUILD_TIMEOUT })
+    if (program.toolchain === 'wasix' && result.code === 0) keepArtifact(program)
+    rmSync(join(program.dir, 'target'), { recursive: true, force: true })
     const ok = result.code === 0 && existsSync(join(program.dir, 'main'))
     results[program.id] = ok ? { ok, ms: result.ms } : { ok, ms: result.ms, log: (result.stdout + result.stderr).slice(-KEPT) }
     writeJson(join(OUT, 'build.json'), results)
@@ -141,7 +154,39 @@ async function build (programs) {
   })
   writeJson(join(OUT, 'build.json'), results)
   const built = wanted.filter(p => results[p.id]?.ok === true).length
-  console.log(`built ${built} of ${wanted.length}; rust not built: ${programs.filter(p => p.rust).length}`)
+  console.log(`built ${built} of ${wanted.length}`)
+}
+
+/** The compiler a Rust program takes, as the harness runs it. */
+function rustCommand (program, env) {
+  if (program.toolchain === 'wasip1') return ['rustc', ['--target=wasm32-wasip1', '-o', 'main', join(program.dir, program.source.file)]]
+  if (program.source.file !== 'Cargo.toml') {
+    writeFileSync(join(program.dir, 'Cargo.toml'), `[package]
+name = "main"
+version = "0.0.0"
+edition = "2021"
+
+[[bin]]
+name = "main"
+path = "${program.source.file}"
+
+# Older cargo-wasix cannot read the line-tables-only debug newer Cargo picks.
+[profile.dev]
+debug = 1
+
+[workspace]
+`)
+  }
+  env.CARGO_TARGET_DIR = join(program.dir, 'target')
+  return ['cargo', ['wasix', 'build']]
+}
+
+/** Puts what `cargo wasix` built where every other program is left. */
+function keepArtifact (program) {
+  const manifest = readFileSync(join(program.dir, 'Cargo.toml'), 'utf8')
+  const name = /\[\[bin\]\][^[]*?\nname\s*=\s*"([^"]+)"/.exec(manifest)?.[1] ?? /\nname\s*=\s*"([^"]+)"/.exec(`\n${manifest}`)?.[1]
+  const built = join(program.dir, 'target/wasm32-wasmer-wasi/debug', `${name}.wasm`)
+  if (existsSync(built)) cpSync(built, join(program.dir, 'main'))
 }
 
 /** The folders one configuration mounts, by the path the program sees. */
@@ -217,7 +262,6 @@ function difference (config, result, runDir) {
 }
 
 function skipReason (program, config, built) {
-  if (program.rust) return 'Rust test: not built'
   if (program.broken !== undefined) return `directives: ${program.broken}`
   if (config.ignored !== undefined) return `ignored by Wasmer: ${config.ignored}`
   const skipped = config.skippedEngines.find(([engine]) => engine === ENGINE)
