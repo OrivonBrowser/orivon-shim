@@ -29,7 +29,7 @@ function divide (partition) {
   globalThis.BroadcastChannel = class BroadcastChannel extends Whole { constructor (name) { super(`${partition}:${name}`) } }
   const { locks } = globalThis.navigator
   const own = { request: (name, ...rest) => locks.request(`${partition}:${name}`, ...rest), query: async () => ({ held: [], pending: [] }) }
-  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { platform: 'Linux x86_64', hardwareConcurrency: 4, locks: own } })
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, writable: true, value: { platform: 'Linux x86_64', hardwareConcurrency: 4, locks: own } })
   globalThis.self = globalThis
   globalThis.location = new URL(`${ORIGIN}/`)
   const events = new EventTarget()
