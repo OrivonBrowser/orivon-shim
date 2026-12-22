@@ -58,6 +58,9 @@ export interface SocketOptions {
   [kDial]?: NetDialFn
 }
 
+/** How long a destroyed socket waits for the handle to take what was written before it. */
+const ACCEPTED_WAIT_MS = 500
+
 function familyOf (address: string | undefined): 'IPv4' | 'IPv6' | undefined {
   if (address === undefined) return undefined
   return isIP(address) === 6 ? 'IPv6' : 'IPv4'
@@ -102,6 +105,8 @@ class NetSocket extends adoptable(Duplex) {
   private written = 0
   /** Writes the handle has not answered. */
   private writing = 0
+  /** The last write given to the open handle. */
+  private lastWrite: Promise<void> | undefined
   private idleTimer: ReturnType<typeof globalThis.setTimeout> | undefined
   private hadError = false
   private resetOnDestroy = false
@@ -190,6 +195,7 @@ class NetSocket extends adoptable(Duplex) {
     this.wantsRead = false
     this.pumping = false
     this.writing = 0
+    this.lastWrite = undefined
     this.written = 0
     this.bytesRead = 0
     this.connecting = false
@@ -479,7 +485,12 @@ class NetSocket extends adoptable(Duplex) {
     }
     this.writing++
     const early = this.handle === null
-    promise.then(async (handle) => { await (this.writer ?? handle.writable.getWriter()).write(bytes) }).finally(() => { this.writing-- }).then(() => {
+    // To an open handle at once, as Node's write reaches the kernel in the call: a destroy() that follows keeps it.
+    const sent = this.handle !== null && this.writer !== null
+      ? this.writer.write(bytes)
+      : promise.then(async (handle) => { await (this.writer ?? handle.writable.getWriter()).write(bytes) })
+    if (this.handle !== null) this.lastWrite = sent
+    sent.finally(() => { this.writing-- }).then(() => {
       this.written += bytes.length
       this.refreshIdleTimer()
       answer()
@@ -548,17 +559,48 @@ class NetSocket extends adoptable(Duplex) {
     const writer = this.writer
     // An abort waits for the write in flight, which a peer that stopped reading never lets finish: the close does not
     // wait for one known to be in flight, and for any other only a moment.
-    const reset = (error !== null || this.resetOnDestroy) && writer !== null
-      ? writer.abort(error ?? socketClosedError())
-      : undefined
-    reset?.catch(() => {})
-    const teardown = reset !== undefined && this.writing === 0
-      ? Promise.race([reset, new Promise<void>((resolve) => { setTimeout(resolve, 100) })])
-      : handle.close()
+    const abort = (): Promise<void> | undefined => {
+      const reset = (error !== null || this.resetOnDestroy) && writer !== null
+        ? writer.abort(error ?? socketClosedError())
+        : undefined
+      reset?.catch(() => {})
+      return reset
+    }
+    const accepted = this.resetOnDestroy ? undefined : this.sendAccepted()
+    let teardown: Promise<unknown>
+    if (accepted !== undefined) {
+      // What was written goes out before the close, as the kernel's buffer does; a peer that takes none of it is not waited for.
+      teardown = Promise.race([accepted.then(() => true, () => true), new Promise<boolean>((resolve) => { setTimeout(resolve, ACCEPTED_WAIT_MS, false) })])
+        .then(async (sent) => { if (!sent) void abort(); await handle.close() })
+    } else {
+      const reset = abort()
+      teardown = reset !== undefined && this.writing === 0
+        ? Promise.race([reset, new Promise<void>((resolve) => { setTimeout(resolve, 100) })])
+        : handle.close()
+    }
     teardown.catch(() => {})
       .then(async () => { await handle.close() })
       .catch(() => {})
       .then(() => { fromEventLoop(() => { callback(error) }) })
+  }
+
+  /**
+   * Node's write() hands the kernel what it takes in the call, so what was written before destroy() still arrives. A
+   * write waiting in the stream behind one the handle has not answered is given to the handle here, and its callback
+   * hears success, as there. Corked writes never left the program. `undefined` when nothing is on its way.
+   */
+  private sendAccepted (): Promise<void> | undefined {
+    const writer = this.writer
+    if (writer === null || (this.writing === 0 && this.writableLength === 0)) return undefined
+    const state = (this as unknown as { _writableState: { getBuffer: () => Array<{ chunk: unknown, callback: (error?: Error | null) => void }> } })._writableState
+    let last = this.writing > 0 ? this.lastWrite : undefined
+    for (const entry of this.writableCorked > 0 ? [] : state.getBuffer()) {
+      const callback = entry.callback
+      entry.callback = () => { callback(null) }
+      last = writer.write(toBytes(entry.chunk))
+      last.catch(() => {})
+    }
+    return last
   }
 
   /** readable-stream emits 'close' bare; Node's net.Socket listeners receive `hadError`. */
