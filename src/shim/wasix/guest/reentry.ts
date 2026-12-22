@@ -1,7 +1,8 @@
 // What one guest keeps about its stack, and how a signal handler's frames come into a saved stack. A handler runs from
 // inside an import: the kernel's answer flags a signal and the guest calls __wasm_signal. A fork or a setjmp in the
 // handler, or a longjmp out of it, unwinds the handler's frames into JavaScript and on through the frames below the
-// import. The import notes which handlers were running, and rewinding calls them again, outermost first.
+// import. The import notes which handlers were running, and rewinding calls them again, outermost first. `call_dynamic`
+// has a function of the program's below it, so it notes itself in the same list when unwound through, and is made again.
 
 import { asyncifyOf, State, type Asyncify, type Globals } from './asyncify.js'
 import { Snapshots } from './snapshots.js'
@@ -12,6 +13,8 @@ export interface HandlerFrame {
   readonly signals: readonly number[]
   /** Set once the import has returned. */
   result: number | undefined
+  /** Set for a `call_dynamic`, which is made again and not a handler: the stack pointer it gives back after its call. */
+  readonly through?: number
 }
 
 /** A vfork under way in this thread: where the parent goes on once the child has left. */
@@ -35,6 +38,8 @@ export interface StackState {
   answer: bigint
   snapshots: Snapshots
   borrowed: Borrowed | undefined
+  /** The `through` of the `call_dynamic` being made again, until it takes it. */
+  passing: number | undefined
 }
 
 const states = new WeakMap<Guest, StackState>()
@@ -42,7 +47,7 @@ const states = new WeakMap<Guest, StackState>()
 export function stackState (guest: Guest): StackState {
   let state = states.get(guest)
   if (state === undefined) {
-    state = { handlers: [], deferred: [], busy: false, inHandlers: 0, answer: 0n, snapshots: new Snapshots(), borrowed: undefined }
+    state = { handlers: [], deferred: [], busy: false, inHandlers: 0, answer: 0n, snapshots: new Snapshots(), borrowed: undefined, passing: undefined }
     states.set(guest, state)
   }
   return state
@@ -98,8 +103,13 @@ export function reentrant (guest: Guest, fn: ImportFunction): ImportFunction {
     let result: unknown
     if (state !== undefined && state.handlers.length > 0 && switcher(guest)?.state() === State.REWINDING) {
       const frame = state.handlers.pop() as HandlerFrame
-      deliverSignals(guest, frame.signals)
-      result = frame.result
+      if (frame.through !== undefined) {
+        state.passing = frame.through
+        result = call(...args)
+      } else {
+        deliverSignals(guest, frame.signals)
+        result = frame.result
+      }
     } else {
       result = call(...args)
     }

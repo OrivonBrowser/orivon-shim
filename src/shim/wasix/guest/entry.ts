@@ -1,5 +1,6 @@
 // The script of a guest's Worker: says it is ready, then runs one thread for each `run` it is sent, one at a time.
 
+import { dropBuffer } from '../collect.js'
 import type { FromGuest, ToGuest } from '../messages.js'
 import { runGuest } from './enter.js'
 
@@ -9,5 +10,8 @@ const scope = globalThis as unknown as {
 const worker = scope.self
 const post = (message: FromGuest): void => { worker.postMessage(message) }
 
-worker.onmessage = ({ data }) => { void runGuest(data, post, WebAssembly) }
+worker.onmessage = ({ data }) => {
+  if (data.type === 'collect') dropBuffer(data.bytes)
+  else void runGuest(data, post, WebAssembly)
+}
 post({ type: 'ready' })

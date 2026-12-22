@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
 
-export type FixtureBuild = 'exceptions' | 'asyncify' | 'dynamic' | `shared:${string}`
+export type FixtureBuild = 'exceptions' | 'asyncify' | 'dynamic' | `shared:${string}` | `needs:${string}`
 
 export function fixture (name: string, build: FixtureBuild = 'exceptions'): Uint8Array {
   const at = (file: string): string => fileURLToPath(new URL(`../fixtures/${file}`, import.meta.url))

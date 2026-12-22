@@ -1,6 +1,7 @@
 // The stacks `setjmp` saved in one thread. A jmp_buf holds no frames, only a number that says which of these is meant, and
 // a program copies jmp_bufs freely, so a snapshot lives while its number is anywhere in the program's memory: the memory
-// is searched for the numbers when the table has doubled. A table that outgrows its most fails the next setjmp.
+// is searched for the numbers when the table has doubled and what it holds is worth the search, which costs the memory's
+// size. A table that outgrows its most fails the next setjmp.
 
 import type { Globals } from './asyncify.js'
 import type { HandlerFrame } from './reentry.js'
@@ -18,6 +19,9 @@ export const SNAPSHOT_STRUCT = 24
 const MOST = 65_536
 const MOST_BYTES = 256 * 1024 * 1024
 const FIRST_SWEEP = 64
+/** The table is searched once it holds this share of the memory's size, or this many snapshots. */
+const SWEPT_SHARE = 1 / 16
+const SWEPT_COUNT = MOST / 4
 
 export class Snapshots {
   /** Marks the jmp_bufs of this thread; another thread's are not this table's to read. */
@@ -51,7 +55,8 @@ export class Snapshots {
     view.setUint32(at + 20, this.tag[1], true)
     this.kept.set(id, snapshot)
     this.#bytes += snapshot.frames.length
-    if (this.kept.size >= this.#sweepAt || this.#bytes > MOST_BYTES) this.#sweep(memory)
+    const worth = this.#bytes >= memory.buffer.byteLength * SWEPT_SHARE || this.kept.size >= SWEPT_COUNT
+    if ((this.kept.size >= this.#sweepAt && worth) || this.kept.size > MOST || this.#bytes > MOST_BYTES) this.#sweep(memory)
     return this.kept.size <= MOST && this.#bytes <= MOST_BYTES
   }
 

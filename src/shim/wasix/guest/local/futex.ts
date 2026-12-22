@@ -43,6 +43,8 @@ export const futexFunctions: LocalFamily = (guest) => ({
     const flagAt = unsigned(wokenAt)
     const buffer = bufferTo(memory, Math.max(at + 4, timeout + TIMEOUT_BYTES, flagAt + 1))
     if (buffer === undefined) return E.FAULT
+    // A thread that only retries a futex makes no other call.
+    guest.attend()
     const view = new DataView(buffer)
     const limit = view.getUint8(timeout) === SOME ? Number(view.getBigUint64(timeout + TIMEOUT_VALUE, true)) / 1e6 : Infinity
     const word = new Int32Array(buffer, at, 1)
