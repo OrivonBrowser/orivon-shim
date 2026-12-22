@@ -12,6 +12,7 @@ import type { PooledHandle } from './handles.js'
 import { ask } from './host.js'
 import { type Node, timesOf } from './nodes.js'
 import { Positioned } from './positioned.js'
+import { appendingAlone, appendsWhereTold } from './system.js'
 
 export function fileStatOf (node: Node | undefined, ino: bigint, stat: FileStat, nlink = 1n): FullFilestat {
   const times = timesOf(node, stat)
@@ -107,7 +108,9 @@ export class RegularFile extends Positioned {
   async #append (data: Uint8Array): Promise<{ written: number, end: number }> {
     // A file whose name is gone has no other writer to meet: its end is asked for.
     if (!await ask(async () => await this.#handle.appending?.(true) ?? false)) return await this.#put((await this.current()).size, data)
-    const { written } = await this.#put(0, data)
+    const { written } = appendsWhereTold()
+      ? await appendingAlone(this.node.key ?? '', async () => await this.#put((await this.current()).size, data))
+      : await this.#put(0, data)
     return { written, end: (await this.current()).size }
   }
 

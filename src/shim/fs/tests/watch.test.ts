@@ -217,10 +217,9 @@ describe('FSWatcher', () => {
     const writingFs = await import('../fs.js')
     // A context learns who is watching from a reply to its first announcement.
     await write(writingFs, 'warmup.json')
-    await settle()
+    await new Promise((resolve) => setTimeout(resolve, 250))
     await write(writingFs, 'users/remote.json')
-    await settle()
-    expect(seen).toEqual([['rename', 'remote.json'], ['change', 'remote.json']])
+    await vi.waitFor(() => { expect(seen).toEqual([['rename', 'remote.json'], ['change', 'remote.json']]) })
     watcher.close()
   })
 })

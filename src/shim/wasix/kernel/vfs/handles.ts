@@ -107,6 +107,21 @@ export class Handles {
     for (const handle of others) handle.expect(stat)
   }
 
+  /** Whether a real handle is open on the file at `key`. */
+  holds (key: string): boolean {
+    return [...this.#all].some((handle) => handle.node?.key === key && !handle.givenBack)
+  }
+
+  /** Gives back the handles of every file inside `folder`, which are opened again when next used. False when there was none. */
+  async giveBackIn (folder: string): Promise<boolean> {
+    const inside = [...this.#all].filter((handle) => handle.node?.key?.startsWith(`${folder}/`) === true && !handle.givenBack)
+    for (const handle of inside) {
+      while (handle.inUse) await this.settled()
+      if (!handle.givenBack) await handle.giveBack()
+    }
+    return inside.length > 0
+  }
+
   /** The file at `key` is about to lose its name: whatever has it open holds it from here on. */
   async pin (key: string): Promise<void> {
     const open = [...this.#all].filter((handle) => handle.node?.key === key)

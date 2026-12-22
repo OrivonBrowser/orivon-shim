@@ -16,6 +16,7 @@ import { fileStatOf } from './file.js'
 import { Freshness } from './fresh.js'
 import { Handles } from './handles.js'
 import { ask, statIfPresent } from './host.js'
+import { withLinuxNames } from './linux-names.js'
 import { linkAt, Links, linksOver, loadLinks } from './links.js'
 import { MemoryFs } from './memory.js'
 import { type Times, Nodes, timesOf } from './nodes.js'
@@ -78,13 +79,14 @@ export class Vfs {
   /** Told when a rename moved a folder of the site, so that working folders follow it. */
   onMoved: (moved: (path: string) => string) => void = () => {}
 
-  constructor (fs: WasiFs, served?: Served) {
+  constructor (site: WasiFs, served?: Served) {
+    const fs = withLinuxNames(site)
     this.served = served
     this.fs = fs
     this.rootNames = new RootNames(fs)
     this.handles = new Handles(fs, this.nodes)
     this.links = new Links(fs, this.fresh)
-    linksOver(fs)
+    linksOver(site)
   }
 
   memory (place: { readonly mount: string }): MemoryFs {
