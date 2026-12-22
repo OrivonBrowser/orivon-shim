@@ -329,10 +329,12 @@ new file would cost a call for each. `copyFile` gives the copy the source's mode
 
 **Hard links are two names for one hidden file** ([`hard-links.ts`](hard-links.ts)). An entry with `hard` is one name: an empty file whose
 entry leads to `h<id>` (or, with `soft`, to a symbolic link's own target). `lstat` answers the data file's `stat`, with the number of
-names as `nlink` and one `ino`; `readlink` is `EINVAL`; `unlink` drops one name and the last drops the bytes; `rename` moves a name, and
-onto its own other name does nothing. `link` writes the source's entry first, renames the file to `h<id>`, then makes the empty file, so
+names as `nlink` and one `ino`; `readlink` is `EINVAL`; `unlink` drops one name; `rename` moves a name, and onto its own other name
+does nothing. A removal that leaves one name renames `h<id>` back over it and drops its entry, so the usual atomic publish (`link`,
+then `unlink` of the temporary name) ends in an ordinary file. The bytes stay hidden, not under the first name, while there are two:
+a realm that has not yet heard of the link would destroy them by removing or replacing that name. `link` writes the source's entry first, renames the file to `h<id>`, then makes the empty file, so
 the bytes are under the source's name or found again: a realm that reads the store makes a missing empty file again, and never deletes
-data. Two realms linking one source wait for the one converting it. A WASI program, a child process and the disk see each name empty.
+data. Two realms linking one source wait for the one converting it. Until one name is left, a reader outside the shim (`node:wasi`, a child on an older browser, the disk) sees each name empty.
 
 **Ownership, hard links, truncation, durability, `exists`, `statfs` and disposable folders.** Each call
 checks its arguments in Node's order and words ([`argument-checks.ts`](argument-checks.ts)), so an argument error equals the

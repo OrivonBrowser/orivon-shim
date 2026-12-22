@@ -233,7 +233,7 @@
         {
           "level": "different",
           "members": ["link", "linkSync"],
-          "note": "Two names for one file, kept by the shim: the bytes move to a hidden file and each name leads to it, so a write through one is seen through the other, `nlink` and `ino` agree, and the last removal takes the bytes. A WASI program, a child process and the disk see each name as an empty file. A folder is `EPERM`, a taken name `EEXIST`, and a picked file or folder `EXDEV`. `linkSync` works on the page, and in a Worker it needs `crossOriginIsolated`.",
+          "note": "Two names for one file, kept by the shim: the bytes move to a hidden file and each name leads to it, so a write through one is seen through the other and `nlink` and `ino` agree. While a file has two or more names, a reader that does not go through these links (a program under `node:wasi`, a child routed to an older browser, the browser's file list, a backup) sees each name as an empty file; when one name is left it is an ordinary file again. A folder is `EPERM`, a taken name `EEXIST`, and a picked file or folder `EXDEV`. `linkSync` works on the page, and in a Worker it needs `crossOriginIsolated`.",
           "report": "hard links cannot be made",
           "absent": false
         },
@@ -506,7 +506,7 @@
         {
           "level": "different",
           "members": ["link"],
-          "note": "Two names for one file, kept by the shim: the bytes move to a hidden file and each name leads to it, so a write through one is seen through the other, `nlink` and `ino` agree, and the last removal takes the bytes. A WASI program, a child process and the disk see each name as an empty file. A folder is `EPERM`, a taken name `EEXIST`, and a picked file or folder `EXDEV`.",
+          "note": "Two names for one file, kept by the shim: the bytes move to a hidden file and each name leads to it, so a write through one is seen through the other and `nlink` and `ino` agree. While a file has two or more names, a reader that does not go through these links (a program under `node:wasi`, a child routed to an older browser, the browser's file list, a backup) sees each name as an empty file; when one name is left it is an ordinary file again. A folder is `EPERM`, a taken name `EEXIST`, and a picked file or folder `EXDEV`.",
           "report": "hard links cannot be made",
           "absent": false
         },

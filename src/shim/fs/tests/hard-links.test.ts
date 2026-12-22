@@ -179,6 +179,37 @@ describe('link, two names for one file', () => {
   })
 })
 
+describe('the last name of a hard link', () => {
+  it.each(['worker', 'page'] as const)('is an ordinary file with no entry again, as after an atomic publish, on the %s', async (twin) => {
+    const { fs, disk } = await loadShim(twin)
+    fs.writeFileSync('tmp', 'whole')
+    fs.chmodSync('tmp', 0o700)
+    fs.linkSync('tmp', 'out')
+    fs.unlinkSync('tmp')
+    expect(Buffer.from(await disk.orivon.fs.readFile('out')).toString()).toBe('whole')
+    expect((await disk.orivon.fs.readdir('.orivon-shim-links')).filter((name) => !name.startsWith('m'))).toEqual([])
+    expect([fs.statSync('out')?.nlink, Number(fs.statSync('out')?.mode) & 0o777]).toEqual([1, 0o700])
+  })
+
+  it('is so whichever name goes, by unlink, rm or a rename over it', async () => {
+    const { fs, disk } = await loadShim('worker')
+    const onDisk = async (name: string): Promise<string> => Buffer.from(await disk.orivon.fs.readFile(name)).toString()
+    for (const [kept, remove] of [
+      ['a1', async () => { await fs.promises.unlink('b1') }],
+      ['b2', async () => { await fs.promises.rm('a2') }],
+      ['a3', async () => { await fs.promises.writeFile('z', 'z'); await fs.promises.rename('z', 'b3') }]
+    ] as const) {
+      const n = kept.slice(1)
+      await fs.promises.writeFile(`a${n}`, `bytes ${n}`)
+      await fs.promises.link(`a${n}`, `b${n}`)
+      expect(await onDisk(`a${n}`)).toBe('')
+      await remove()
+      expect(await onDisk(kept)).toBe(`bytes ${n}`)
+    }
+    expect(await disk.orivon.fs.readdir('.orivon-shim-links')).toEqual([])
+  })
+})
+
 describe('a tab that died in the middle', () => {
   const entry = (path: string, id: string): string => JSON.stringify({ version: 1, path, target: `/orivon/app/.orivon-shim-links/h${id}`, hard: id })
 
