@@ -313,6 +313,45 @@ static void file(const char *path) {
   printf("got %d %.*s\n", (int)n, (int)n, buf);
 }
 
+/* A server meant for others: it listens on every address. */
+static void anyserver(void) {
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  struct sockaddr_in a = loopback(0);
+  a.sin_addr.s_addr = htonl(INADDR_ANY);
+  say("bind", bind(fd, (struct sockaddr *)&a, sizeof a));
+  say("listen", listen(fd, 1));
+}
+
+/* Connects to a server outside the program, says ping, and prints what comes back until the end. */
+static void client(int port) {
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  struct sockaddr_in a = loopback(port);
+  say("connect", connect(fd, (struct sockaddr *)&a, sizeof a));
+  say("send", (int)send(fd, "ping", 4, 0));
+  char buf[64];
+  for (;;) {
+    ssize_t n = recv(fd, buf, sizeof buf, 0);
+    if (n < 0) { printf("recv: %s\n", strerror(errno)); break; }
+    if (n == 0) { puts("end"); break; }
+    printf("got %.*s\n", (int)n, buf);
+  }
+  close(fd);
+}
+
+/* Listens on a port it prints, and answers one outside client. */
+static void server(void) {
+  int fd = listener();
+  printf("port %d\n", port_of(fd));
+  fflush(stdout);
+  int conn = accept(fd, 0, 0);
+  char buf[64];
+  ssize_t n = recv(conn, buf, sizeof buf, 0);
+  printf("heard %.*s\n", (int)n, buf);
+  send(conn, "pong", 4, 0);
+  close(conn);
+  close(fd);
+}
+
 int main(int argc, char **argv) {
   setvbuf(stdout, 0, _IOLBF, 0);
   const char *which = argc > 1 ? argv[1] : "";
@@ -326,6 +365,9 @@ int main(int argc, char **argv) {
   else if (!strcmp(which, "errors")) errors();
   else if (!strcmp(which, "raw")) raw();
   else if (!strcmp(which, "v6")) v6();
+  else if (!strcmp(which, "anyserver")) anyserver();
+  else if (!strcmp(which, "client")) client(atoi(argv[2]));
+  else if (!strcmp(which, "server")) server();
   else if (!strcmp(which, "file")) file(argc > 2 ? argv[2] : "f");
   else { puts("no such case"); return 2; }
   return 0;
