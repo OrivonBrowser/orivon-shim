@@ -125,7 +125,7 @@ export async function doReadFile (path: PathLike | number | NodeFileHandle, enco
   }
   if (signal?.aborted === true) throw abortError(signal)
   const request = openRequest(extras.flag as string | number | null | undefined)
-  const plain = request.flags === 'r' && !request.synchronous && !request.directory && request.direct !== true
+  const plain = request.flags === 'r' && !request.synchronous && !request.directory
   if (!plain) {
     const handle = await openHandle(path, extras.flag as string | number | null | undefined)
     try {

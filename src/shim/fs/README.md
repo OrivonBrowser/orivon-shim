@@ -505,3 +505,26 @@ one file a name so that two realms never lose each other's. A listing reads that
 whose file is gone. A name a removal or rename takes away is unmarked. A Worker writes a mark before its call returns (it
 may never return to its event loop); a page writes it behind the call. What the index cannot know is a file another program
 put at the root that nothing has read: it is listed from its first `stat` on.
+
+## Descriptors on the page
+
+The channel has no `open` and nothing positional, so `openSync` and its family work over [`page-files.ts`](page-files.ts),
+a `SyncFileHandleWire` like a Worker's, with the helper holding the real handle.
+
+- **Opening** checks by path (one `stat`, the empty file made or truncated by `writeFile`), then posts the open. `wx`, and
+  `a` on a missing file, wait for the helper to open, because a `stat` followed by a write is not exclusive.
+- **Reading** keeps blocks of 512 KiB, up to 64 MiB for the page. A file the channel carries is read whole, a larger one
+  through the helper. Cached bytes are trusted within one task of the event loop; a read at the end always asks again.
+- **Writing** patches the blocks and posts the bytes. The page keeps each posted write until the helper confirms it: if the
+  helper dies, it writes them by path, or, for a file over 2 MiB or with no path left, the descriptor's next call throws
+  `EIO`. It waits for the helper every 8 MiB, so the queue cannot grow without end.
+- **Order with the other calls.** A call by path waits for the writes posted under that path (`page-hooks.ts`); a rename
+  or a removal first makes the helper hold every open file, which then stays readable.
+- **Leaving.** On `pagehide` the page waits for what it posted, then tells the helper to end once its queue is empty.
+- **Without the helper** a file of 2 MiB or less is held whole and written back by path at the end of each microtask and
+  before any other call that could see it. It moves to the helper once one is up.
+- **The callback family** on the same descriptor keeps its own handle; `besidePageFile` waits for the posted writes before
+  each of its calls and drops the cache after one that changes the file.
+  `writeSync` at the cursor goes after the `write` calls still unanswered. Before the helper is up, on a descriptor of
+  `fs.open`, a `write` still unanswered and a `writeSync` behind it reach the disk by two routes, and the whole-file
+  write of the second can replace the bytes of the first; a program that awaits its writes is not affected.

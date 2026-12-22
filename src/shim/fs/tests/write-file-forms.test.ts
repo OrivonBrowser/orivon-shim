@@ -145,12 +145,12 @@ describe('fs.writeFile', () => {
 describe('O_DIRECT', () => {
   const flags = nodeFs.constants.O_WRONLY | nodeFs.constants.O_CREAT | (nodeFs.constants.O_DIRECT ?? 0o40000)
 
-  it('is EINVAL from each open, naming the path, and nothing is thrown from fs.open itself', async () => {
+  it('is dropped, so each open answers a descriptor, as Node\'s does on a disk that takes it', async () => {
     const { fs } = await loadShim('worker')
-    const expected = { code: 'EINVAL', syscall: 'open', path: 'd.txt', message: "EINVAL: invalid argument, open 'd.txt'" }
-    expect(thrownBy(() => fs.openSync('d.txt', flags))).toMatchObject(expected)
-    await expect(fs.promises.open('d.txt', flags)).rejects.toMatchObject(expected)
-    const answered = await new Promise((resolve) => { fs.open('d.txt', flags, resolve) })
-    expect(answered).toMatchObject(expected)
+    fs.closeSync(fs.openSync('d.txt', flags))
+    await (await fs.promises.open('d.txt', flags)).close()
+    const answered = await new Promise((resolve) => { fs.open('d.txt', flags, (error, fd) => { resolve(error ?? fd) }) })
+    expect(typeof answered).toBe('number')
+    fs.closeSync(answered as number)
   })
 })

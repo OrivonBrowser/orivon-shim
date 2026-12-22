@@ -260,9 +260,12 @@ describe('ftruncateSync on a descriptor from openSync', () => {
     fs.closeSync(fd)
   })
 
-  it('finds no descriptor on the page, where openSync refuses by name', async () => {
-    const { fs } = await seeded('page')
-    expect(thrownBy(() => { fs.ftruncateSync(4, 1) })).toMatchObject({ code: 'EBADF', syscall: 'ftruncate' })
-    expect(thrownBy(() => { fs.openSync('a.txt', 'r+') })).toMatchObject({ code: 'ERR_ORIVON_FS_SYNC_UNSUPPORTED' })
+  it('truncates a descriptor of the page as Node does, the file written back by path', async () => {
+    const { fs, disk } = await seeded('page')
+    expect(thrownBy(() => { fs.ftruncateSync(999, 1) })).toMatchObject({ code: 'EBADF', syscall: 'ftruncate' })
+    const fd = fs.openSync('a.txt', 'r+')
+    fs.ftruncateSync(fd, 2)
+    fs.closeSync(fd)
+    expect(nodeFs.statSync(join(disk.root, 'a.txt')).size).toBe(2)
   })
 })

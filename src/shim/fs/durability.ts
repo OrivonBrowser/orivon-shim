@@ -1,7 +1,6 @@
 // fdatasync, fdatasyncSync and fsyncSync. The handle has one durability primitive (handle.ts's `sync`), so fdatasync
 // is the same call as fsync under the name Node gives it in its errors. The synchronous forms
-// run where the descriptor has a blocking side (open-files.ts), which only a Worker of a cross-origin isolated site can
-// hold.
+// run where the descriptor has a blocking side (open-files.ts): a Worker's own handle, or the page's (page-files.ts).
 
 import { callbackArgument } from './argument-checks.js'
 import { assertFd, asyncHandleOf, syncHandleOf, type NodeCallback } from './handle.js'

@@ -192,15 +192,15 @@ describe('fs.writevSync, in a Worker\'s synchronous channel', () => {
     expect(await disk.readRealFile('sync.txt')).toBe('012ABCD789xyCDZ')
   })
 
-  it('is EBADF naming write for an unknown descriptor, and writes through one that fs.open made, as writeSync does', async () => {
-    const { fs } = await load(true)
+  it('is EBADF naming write for an unknown descriptor, as writeSync is, and writes to one that fs.open made', async () => {
+    const { fs, disk } = await load(true)
     expect(() => fs.writevSync(99, [bytes('x')])).toThrow(expect.objectContaining({ code: 'EBADF', syscall: 'write' }))
     expect(() => fs.writeSync(99, bytes('x'))).toThrow(expect.objectContaining({ code: 'EBADF', syscall: 'write' }))
     const asynchronous = await open(fs, 'async.txt', 'w+')
-    expect(fs.writevSync(asynchronous, [bytes('x')])).toBe(1)
-    expect(fs.writeSync(asynchronous, bytes('y'))).toBe(1)
-    fs.closeSync(asynchronous)
-    expect(fs.readFileSync('async.txt', 'utf8')).toBe('xy')
+    expect(fs.writevSync(asynchronous, [bytes('a'), bytes('b')])).toBe(2)
+    expect(fs.writeSync(asynchronous, bytes('c'))).toBe(1)
+    await close(fs, asynchronous)
+    expect(await disk.readRealFile('async.txt')).toBe('abc')
   })
 
   it('refuses a non-array and a bad descriptor argument in Node\'s words', async () => {
