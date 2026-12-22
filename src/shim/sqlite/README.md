@@ -293,10 +293,11 @@ holds the numbers):
 |---|---|---|
 | A `SELECT` on a warm cache | 4: the thread's byte (twice), `state`, the change counter | 0 |
 | A `SELECT` on a cold cache | 7 | 0 |
-| One committed `INSERT` (autocommit, default settings) | 20 | 5: `mkdir` and `rm` of `w`, `readdir`, open and `rm` of the journal |
+| One committed `INSERT` (autocommit, default settings) | 20 | 5: `w` taken and given back, `readdir`, open and `rm` of the journal |
 
 Calls that name a path draw on a much smaller budget of the host's (100 a second after a burst of 200), so a thread
-committing one row at a time without pause settles near 20 commits a second. A transaction of many statements pays all
+committing one row at a time without pause settles near 20 commits a second: 5 calls each, of which two take `w` and give
+it back, since no call on an open handle can be won by one realm only. A transaction of many statements pays all
 of this once, so batch inserts in `BEGIN` ... `COMMIT`. Opening a database also makes the lock folder, and closing its
 last connection removes it.
 `locking_mode = exclusive` skips the change check and keeps other connections out until this one closes, as in Node.

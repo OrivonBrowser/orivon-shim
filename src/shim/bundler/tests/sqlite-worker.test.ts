@@ -2,7 +2,7 @@
 // each format a port builds: it imports nothing for the engine, and reads what Node then reads in the same file.
 
 import * as esbuild from 'esbuild'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -79,6 +79,8 @@ describe('a Worker program that opens a database at its first statement', () => 
     const outfile = join(dir, `${name}-${format}.out.mjs`)
     writeFileSync(entry, PROGRAMS[name])
     await esbuild.build({ entryPoints: [entry], absWorkingDir: dir, bundle: true, platform: 'browser', format, outfile, logLevel: 'silent', plugins: [orivonShimPlugin()] })
+    // The engine names Worker scripts of its own, which are no children of the app.
+    expect(existsSync(join(dir, 'orivon-child'))).toBe(false)
     try {
       expect(await inWorker(outfile, root)).toEqual({ sum: 3 })
       const db = new DatabaseSync(join(root.root, 'a.db'))
