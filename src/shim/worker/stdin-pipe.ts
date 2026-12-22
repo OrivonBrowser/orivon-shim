@@ -73,6 +73,12 @@ export class PipeReader {
   /** What to pass `changed`: read it before the read that finds nothing. */
   get sequence (): number { return Atomics.load(this.#header, SEQ) }
 
+  /** Bytes in the pipe now. */
+  get held (): number { return (Atomics.load(this.#header, WRITTEN) - Atomics.load(this.#header, READ)) | 0 }
+
+  /** True once the writer has ended the input, whatever the pipe still holds. */
+  get ended (): boolean { return Atomics.load(this.#header, ENDED) === 1 }
+
   /** At most `max` bytes now: empty at the end of input, `undefined` when there are none yet. */
   readNow (max: number): Uint8Array | undefined {
     if (max <= 0) return new Uint8Array(0)

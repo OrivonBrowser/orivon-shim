@@ -4,9 +4,8 @@
 // ChildProcess streams.
 
 import type { Orivon } from '../../contracts/capability-api.js'
-import { namedFs } from '../fs/named-fs.js'
 import { setOrivon } from '../orivon-global.js'
-import { createWasiHost } from '../wasi/host.js'
+import { createWasiHost, type WasiFs } from '../wasi/host.js'
 import { runCommand, suspendingImports } from '../wasi/instantiate.js'
 import type { StdinSource } from '../wasi/stdio.js'
 import { WasiTerminated } from '../wasi/termination.js'
@@ -18,6 +17,7 @@ import { createOrivonClient } from './orivon-client.js'
 import { OutputAcks, type ParentChannel } from './parent.js'
 import { PipeReader } from './stdin-pipe.js'
 import type { SpawnProgram, SpawnStart, StreamName } from './protocol.js'
+import { runThreaded } from './runtime-spawn-wasix.js'
 
 /** stdin as the program reads it: chunks from the page, until it ends the stream. */
 class StdinQueue implements StdinSource {
@@ -50,6 +50,7 @@ export type LoadComponent = (glue: string) => Promise<Instantiate>
 const importComponent: LoadComponent = async (glue) => ((await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ glue)) as { instantiate: Instantiate }).instantiate
 
 export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: typeof WebAssembly = WebAssembly, loadComponent: LoadComponent = importComponent): Promise<void> {
+  if (start.program.kind === 'threaded') return await runThreaded(start, start.program, parent, wasm)
   const queued = new StdinQueue()
   const stdin: StdinSource = start.stdinPipe === undefined ? queued : new PipeReader(start.stdinPipe)
   const acks = new OutputAcks()
@@ -71,9 +72,9 @@ export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: 
   const io = { stdin, stdout: sink('stdout'), stderr: sink('stderr') }
   let run: () => Promise<number>
   try {
-    run = start.program.kind === 'core'
-      ? await prepareProgram(start, start.program, orivon, io, wasm)
-      : await prepareComponent(start, start.program, orivon, io, wasm, loadComponent)
+    run = start.program.kind === 'component'
+      ? await prepareComponent(start, start.program, orivon, io, wasm, loadComponent)
+      : await prepareProgram(start, start.program as Extract<SpawnProgram, { kind: 'core' }>, orivon, io, wasm)
   } catch (error) {
     parent.post({ type: 'failed', error: { name: 'Error', message: String((error as Error)?.message ?? error), code: 'ENOEXEC' } })
     return
@@ -95,7 +96,7 @@ interface ChildIo {
 }
 
 async function prepareProgram (start: SpawnStart, program: Extract<SpawnProgram, { kind: 'core' }>, orivon: Record<string, unknown>, io: ChildIo, wasm: typeof WebAssembly): Promise<() => Promise<number>> {
-  const host = createWasiHost({ fs: namedFs(orivon.fs as Orivon['fs']), args: start.args, env: start.env, preopens: start.preopens, ...io })
+  const host = createWasiHost({ fs: orivon.fs as WasiFs, args: start.args, env: start.env, preopens: start.preopens, ...io })
   let instance: WebAssembly.Instance
   try {
     instance = await wasm.instantiate(program.module, { wasi_snapshot_preview1: suspendingImports(host, wasm) } as WebAssembly.Imports)
@@ -106,8 +107,10 @@ async function prepareProgram (start: SpawnStart, program: Extract<SpawnProgram,
 }
 
 async function prepareComponent (start: SpawnStart, program: Extract<SpawnProgram, { kind: 'component' }>, orivon: Record<string, unknown>, io: ChildIo, wasm: typeof WebAssembly, loadComponent: LoadComponent): Promise<() => Promise<number>> {
+  let drain: (() => Promise<void>) | undefined
   const imports = componentImports({
-    fs: namedFs(orivon.fs as Orivon['fs']),
+    onDrain: (run) => { drain = run },
+    fs: orivon.fs as WasiFs,
     net: orivon.net as SocketNet,
     preopens: start.preopens,
     args: start.args,
@@ -122,7 +125,15 @@ async function prepareComponent (start: SpawnStart, program: Extract<SpawnProgra
     return await wasm.compile(await response.arrayBuffer())
   }
   try {
-    return await instantiateComponent(await loadComponent(program.glue), getCoreModule, imports)
+    const run = await instantiateComponent(await loadComponent(program.glue), getCoreModule, imports)
+    // The page closes the program's sockets when it hears of the exit, so what they still hold goes first.
+    return async () => {
+      try {
+        return await run()
+      } finally {
+        await drain?.()
+      }
+    }
   } catch (error) {
     throw new Error(`the component cannot be instantiated as a WASI 0.2 command: ${String((error as Error)?.message ?? error)}`)
   }

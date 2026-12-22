@@ -101,7 +101,15 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
       port.close()
       return
     }
-    base = { type: 'spawn', program, args: start.args, env: start.env, preopens: start.preopens }
+    base = {
+      type: 'spawn',
+      program,
+      args: start.args,
+      env: start.env,
+      preopens: start.preopens,
+      ...(start.pid === undefined ? {} : { pid: start.pid }),
+      ...(start.terminal === undefined ? {} : { terminal: start.terminal })
+    }
   } else {
     // A forked module must be on the host's own origin -- the page already
     // refuses this before ever reaching here (fork.ts's own moduleUrl()), but

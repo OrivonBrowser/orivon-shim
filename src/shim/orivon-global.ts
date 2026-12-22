@@ -23,7 +23,7 @@ import type { Orivon } from '../contracts/capability-api.js'
  */
 let override: Orivon | undefined
 
-/** Only the child host calls this, once, at its own construction (`worker/host.ts`). */
+/** Called once by the child host at its construction (`worker/host.ts`), and by a spawned program's Worker with its own client. */
 export function setOrivon (orivon: Orivon): void {
   override = orivon
 }

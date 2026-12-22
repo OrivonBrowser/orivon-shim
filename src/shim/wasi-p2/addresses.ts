@@ -2,9 +2,9 @@
 // resolved. A program resolves a name and then connects to an address, while
 // an app's grants usually name hosts: connecting by the name the program
 // resolved lets the broker check the grant it would check for Node's
-// net.connect(name), and re-resolve it itself. An address the program did
-// not resolve, or one several resolved names share, is passed as it is, and
-// the broker decides.
+// net.connect(name), and re-resolve it itself. Where several resolved names
+// share an address, the one resolved last is asked for; an address the
+// program did not resolve is passed as it is, and the broker decides.
 
 import type { OrivonNet } from '../../contracts/capability-api.js'
 import { WasiTerminated } from '../wasi/termination.js'
@@ -105,26 +105,21 @@ export function scopeOf (address: IpAddress): 'local' | 'network' {
 
 /** Addresses remembered at once; past this, the least recently resolved is forgotten and reached by address. */
 const REMEMBERED_ADDRESSES = 1024
-/** An address two or more resolved names share: reached by address, so only that fact is kept. */
-const SHARED = Symbol('shared')
-
 /** The names a program resolved, by the address each resolved to, the most recent first to be kept. */
 export class ResolvedNames {
-  readonly #names = new Map<string, string | typeof SHARED>()
+  readonly #names = new Map<string, string>()
 
   remember (name: string, address: IpAddress): void {
     const text = formatAddress(address)
-    const known = this.#names.get(text)
     this.#names.delete(text)
-    this.#names.set(text, known === undefined || known === name ? name : SHARED)
+    this.#names.set(text, name)
     if (this.#names.size > REMEMBERED_ADDRESSES) this.#names.delete(this.#names.keys().next().value as string)
   }
 
-  /** What orivon.net is asked to reach for `address`: the one name the program resolved it from, else the address. */
+  /** What orivon.net is asked to reach for `address`: the name the program last resolved to it, else the address. */
   hostFor (address: IpAddress): string {
     const text = formatAddress(address)
-    const name = this.#names.get(text)
-    return typeof name === 'string' ? name : text
+    return this.#names.get(text) ?? text
   }
 }
 

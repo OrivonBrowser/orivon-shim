@@ -12,7 +12,7 @@ import { ChildInput } from './child-input.js'
 import { lineSink } from '../wasi/stdio.js'
 import { holdPipe, holdProcess, type ChildHandle } from './child-hold.js'
 import { registerChild, releaseChild } from './pids.js'
-import { IGNORED_SIGNALS, signalName } from './signals.js'
+import { IGNORED_SIGNALS, signalName, signalNumber } from './signals.js'
 import { HandleChannel, sendArguments } from './send-handle.js'
 import { CHILD_PIPE, readFrom, writeTo, type Redirect } from './stdio.js'
 import { isSignalReport, signalMessage } from '../child-signals.js'
@@ -102,6 +102,8 @@ export class ChildProcess extends EventEmitter {
   #started = false
   /** The signals the running child says it listens for: they are delivered to it, not forced on it. */
   readonly #handled = new Set<string>()
+  /** Set for a program that hears every signal but SIGKILL, and takes a new terminal size (a WASIX one). */
+  #takesSignals = false
   /** Output still being written into a descriptor or a stream: 'exit' waits for it. */
   #writing: Promise<unknown> = Promise.resolve()
   readonly #inherit: Record<StreamName, ReturnType<typeof lineSink>>
@@ -175,6 +177,12 @@ export class ChildProcess extends EventEmitter {
     if (signal === 0) return !this.#ended && !this.#killing
     const name = signalName(signal)
     if (this.#ended || this.#killing) return false
+    // The program may handle the signal and go on, so the child ends only when it says so, with a code or by the signal.
+    if (this.#takesSignals && name !== 'SIGKILL') {
+      this.killed = true
+      this.#post({ type: 'signal', signal: signalNumber(name) })
+      return true
+    }
     if (this.#started && this.#handled.has(name)) {
       this.killed = true
       this.#post({ type: 'ipc', message: signalMessage(name) })
@@ -189,6 +197,11 @@ export class ChildProcess extends EventEmitter {
     this.#worker?.terminate()
     queueFromEventLoop(() => { this.#frame.run(() => { this.#finish(null, name) }) })
     return true
+  }
+
+  /** Not Node's: the terminal of a program spawned with `terminal` has a new size, which it hears as SIGWINCH. */
+  resize (columns: number, rows: number): void {
+    if (this.#takesSignals && !this.#ended) this.#post({ type: 'resize', columns, rows })
   }
 
   /** True once the child has ended or is being killed: nothing more should start it. */
@@ -243,7 +256,7 @@ export class ChildProcess extends EventEmitter {
   }
 
   #receive (message: FromWorker): void {
-    if (message.type === 'started') { this.#started = true; this.emit('spawn') }
+    if (message.type === 'started') { this.#started = true; this.#takesSignals = message.takesSignals === true; this.emit('spawn') }
     else if (message.type === 'output') this.#output(message.stream, message.data)
     else if (message.type === 'ipc') {
       const report = message.message

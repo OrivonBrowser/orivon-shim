@@ -75,7 +75,9 @@ describe('the fields', () => {
     expect(Object.keys(primary).sort()).toEqual(Object.keys(nodeCluster).sort())
     expect([primary.SCHED_NONE, primary.SCHED_RR]).toEqual([nodeCluster.SCHED_NONE, nodeCluster.SCHED_RR])
     expect([SCHED_NONE, SCHED_RR]).toEqual([1, 2])
-    expect([primary.schedulingPolicy, nodeCluster.schedulingPolicy]).toEqual([SCHED_RR, SCHED_RR])
+    // Node's default follows the host it runs on: the operating system's choice on Windows, round robin elsewhere. The
+    // guest is a Linux machine on every host, so the shim's is round robin, and Node's is held to its host's own answer.
+    expect([primary.schedulingPolicy, nodeCluster.schedulingPolicy]).toEqual([SCHED_RR, process.platform === 'win32' ? SCHED_NONE : SCHED_RR])
     expect(primary.workers).toEqual({})
     expect(primary.settings).toEqual({})
     expect([typeof primary.fork, typeof primary.setupPrimary, typeof primary.disconnect]).toEqual(['function', 'function', 'function'])
