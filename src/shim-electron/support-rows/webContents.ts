@@ -100,5 +100,7 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('webContents')('inert', 'navigationHistory.getAllEntries', 'Answers an empty list: the web gives a page no title for an entry.', 'always empty',
     { returns: [] }),
   ...each('webContents')('inert', 'undo redo cut copy paste pasteAndMatchStyle delete selectAll unselect',
-    'Do nothing: main cannot drive the page\'s editing. The page\'s own shortcuts and `document.execCommand` do.', 'does nothing: the page edits itself')
+    'Do nothing: main cannot drive the page\'s editing. The page\'s own shortcuts and `document.execCommand` do.', 'does nothing: the page edits itself'),
+  ...each('webContents')('different', 'downloadURL', 'A download in the window\'s session, as `session.downloadURL` makes one: its `will-download` ' +
+    'fires, and unless prevented the file is saved where its listener says, or handed to the browser.', 'through the session\'s will-download')
 ]
