@@ -24,7 +24,7 @@ import { onWindows } from './host-system.js'
 import {
   assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootStat
 } from './root.js'
-import { asReadlinkError, confineSync, fsError, noSuchLinkError, notALinkError, pathText, throughNewLinksSync, toConfinedPath, type PathLike } from './paths.js'
+import { asReadlinkError, confineSync, fsError, noSuchLinkError, notALinkError, pathText, throughNewLinksSync, toConfinedPath, nameUsed, type PathLike } from './paths.js'
 import { entryAt, forgetMissing, isEmptyFile, isShared, keyOf, linkTargetOfSync, refreshSync, tableVersion } from './links.js'
 import { didPlainly } from './link-changes.js'
 import { changeForSync, removeOneSync, removeTreeSync, renameOneSync, ROUNDS, writeByPathSync } from './names.js'
@@ -149,7 +149,7 @@ export function doWriteFileSync (path: PathLike, data: unknown, options: WriteFi
   writeByPathSync('fs.writeFileSync', path, confined, bytes, call, (at) => { guardedSync(() => { syncFs('fs.writeFileSync').writeFile(at, bytes) }, call) })
   if (bytes.length > PAGE_CAP) noteLarge()
   if (made) { keepNewMode(confined, kept); flushRecordsSync('fs.writeFileSync') }
-  announceWrite(confined, existed)
+  announceWrite(confined, existed, nameUsed(path, confined))
 }
 
 /** The host's whole-file write makes the folders above a file, where Node fails `ENOENT`: a nested path's folder is asked for first. */

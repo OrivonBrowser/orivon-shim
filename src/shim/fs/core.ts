@@ -43,7 +43,7 @@ import { listRoot } from './root-list.js'
 import {
   assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootStat
 } from './root.js'
-import { asReadlinkError, confine, fsError, guarded, notALinkError, pathText, throughNewLinks, toConfinedPath, type FsCall, type PathLike } from './paths.js'
+import { asReadlinkError, confine, fsError, guarded, notALinkError, pathText, throughNewLinks, toConfinedPath, type FsCall, nameUsed, type PathLike } from './paths.js'
 import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestors.js'
 import { createListing } from './entry-kinds.js'
 import { nameIn } from './entry-name.js'
@@ -185,7 +185,7 @@ export async function doWriteFile (path: PathLike, data: unknown, options: Write
   await writeByPath(path, confined, bytes, call, async (at) => { await guarded(async () => { await getOrivon().fs.writeFile(at, bytes) }, call) })
   if (made) { keepNewMode(confined, kept); await flushRecords() }
   if (bytes.length > PAGE_CAP) await largeSeen()
-  announceWrite(confined, existed)
+  announceWrite(confined, existed, nameUsed(path, confined))
 }
 
 /** The host's whole-file write makes the folders above a file, where Node fails `ENOENT`: a nested path's folder is asked for first. */

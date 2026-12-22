@@ -30,7 +30,7 @@ import { openFlagged, openFlaggedSync, openRequest, type OpenRequest } from './f
 import { abortError, bytesOfView, getOptions, invalidType, parseFileMode, unknownEncoding, validateBoolean, validateFunction, validateObject } from './arguments.js'
 import { handleReadArguments, handleWriteArguments } from './handle-arguments.js'
 import { PAST_EVERY_FILE, readArguments, writeArguments } from './io-arguments.js'
-import { assertMode, confine, confineSync, fsError, guarded, pathText, type PathLike } from './paths.js'
+import { assertMode, confine, confineSync, fsError, guarded, pathText, nameUsed, type PathLike } from './paths.js'
 import { invalidArgType, outOfRangeError, receivedText } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
 import { validatedOwner } from './argument-checks.js'
@@ -193,12 +193,12 @@ export class NodeFileHandle extends EventEmitter {
    */
   static register (opened: {
     asynchronous?: FileHandle, blocking?: SyncFileHandleWire | undefined, refused?: unknown, cursor: LocalCursor, path: string,
-    flags: string, isRoot?: boolean, fd?: number, device?: boolean
+    flags: string, isRoot?: boolean, fd?: number, device?: boolean, name?: string | undefined
   }): OpenFile {
-    const { asynchronous, blocking, refused, cursor, path, flags, isRoot = false, device = false } = opened
+    const { asynchronous, blocking, refused, cursor, path, flags, isRoot = false, device = false, name } = opened
     const fd = opened.fd ?? takeDescriptor()
     const handle = new NodeFileHandle(fd, asynchronous ?? handleOverBlocking(blocking as SyncFileHandleWire), cursor, isRoot)
-    const file: OpenFile = { fd, path, flags, cursor, handle, blocking, refused, blockingClosed: false, device }
+    const file: OpenFile = { fd, path, flags, cursor, handle, blocking, refused, blockingClosed: false, device, name }
     // Not enumerable: the record holds the handle, and `inspect` would print every FileHandle as a circular reference.
     Object.defineProperty(handle, 'file', { value: file, writable: true, enumerable: false })
     openFiles.set(fd, file)
@@ -254,7 +254,7 @@ export class NodeFileHandle extends EventEmitter {
     const kept = canCreate(flags) ? creationMode(mode, false) : undefined
     const existed = !(canCreate(flags) && (kept !== undefined || watchersExist())) || await getOrivon().fs.stat(confined).then(() => true, () => false)
     const { at, handle, cursor, blocking, refused } = await openSides(path, confined, flags)
-    const made = NodeFileHandle.register({ asynchronous: besidePageFile(handle, blocking), blocking, refused, cursor, path: at, flags }).handle
+    const made = NodeFileHandle.register({ asynchronous: besidePageFile(handle, blocking), blocking, refused, cursor, path: at, flags, name: nameUsed(path, at) }).handle
     if (!existed) announce(at, 'rename')
     if (kept !== undefined && !existed) { keepNewMode(at, kept); await flushRecords() }
     return made
@@ -374,7 +374,7 @@ export class NodeFileHandle extends EventEmitter {
       }, data.length), { syscall: 'write' })
       if (large) await largeSeen()
       if (this.synchronous) await this.sync()
-      if (!this.file.device && this.file.detached !== true) announce(this.file.path, 'change')
+      if (!this.file.device && this.file.detached !== true) announce(this.file.path, 'change', false, this.file.name)
       return { __proto__: null, bytesWritten, buffer: request.given }
     })
   }
@@ -473,7 +473,7 @@ export class NodeFileHandle extends EventEmitter {
       if (this.isRoot) rootTruncateError()
       await guarded(async () => { await this.handle.truncate(length) }, { syscall: 'ftruncate' })
       if (length > PAGE_CAP) await largeSeen()
-      if (this.file.detached !== true) announce(this.file.path, 'change')
+      if (this.file.detached !== true) announce(this.file.path, 'change', false, this.file.name)
     })
   }
 
@@ -1066,7 +1066,7 @@ export class SyncNodeFileHandle {
     const existed = !(canCreate(flags) && (kept !== undefined || watchersExist())) || tryStatSync(confined) !== false
     const { at, blocking } = openSideSync(path, confined, flags)
     const cursor = guardedSync(() => openCursorSync(blocking, flags), { syscall: 'open', path })
-    const file = NodeFileHandle.register({ blocking, cursor, path: at, flags })
+    const file = NodeFileHandle.register({ blocking, cursor, path: at, flags, name: nameUsed(path, at) })
     if (!existed) announce(at, 'rename')
     if (kept !== undefined && !existed) { keepNewMode(at, kept); flushRecordsSync('fs.openSync') }
     return new SyncNodeFileHandle(file)
@@ -1098,7 +1098,7 @@ export class SyncNodeFileHandle {
       return readsAfterAppend(this.file) ? { bytes: written, end: this.handle.stat().size } : written
     }, data.length), { syscall: 'write' })
     if (NodeFileHandle.isSynchronous(this.file.handle)) guardedSync(() => { this.handle.sync() }, { syscall: 'fsync' })
-    if (!this.file.device && this.file.detached !== true) announce(this.file.path, 'change')
+    if (!this.file.device && this.file.detached !== true) announce(this.file.path, 'change', false, this.file.name)
     return { bytesWritten, buffer }
   }
 
@@ -1119,7 +1119,7 @@ export class SyncNodeFileHandle {
     if (this.isRoot) rootTruncateError()
     guardedSync(() => { this.handle.truncate(length) }, { syscall: 'ftruncate' })
     if (length > PAGE_CAP) noteLarge()
-    if (this.file.detached !== true) announce(this.file.path, 'change')
+    if (this.file.detached !== true) announce(this.file.path, 'change', false, this.file.name)
   }
 
   /** `syscall` is the call Node names in the error: `fsync`, or `fdatasync`, which the one durability primitive of the handle answers too. */

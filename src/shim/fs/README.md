@@ -402,7 +402,9 @@ it changed: directly to the watchers of its own context, and on a channel of the
 an origin). A watcher filters by
 path: a watched file sees its own name; a watched directory sees its direct children by name, or
 every descendant by relative path with `recursive`. Created, removed, renamed and made things are
-`'rename'`; a content write is `'change'`. **What it does not see:** a write made outside the
+`'rename'`; a content write is `'change'`. A file with several names (`link`) is watched under the name given: a write
+through any of them is told to the watchers of each, under its own name, and to a folder's watcher under the name written
+(every name of it, where a descriptor's name has since moved), as inotify tells Node. **What it does not see:** a write made outside the
 shim, a write by another app, and a change made before the watcher existed. `fs.watch` on a
 missing path throws `ENOENT`, checked with `existsSync`'s semantics (a path the app may not open
 reads as missing).

@@ -4,7 +4,7 @@
 // file over 2 MiB is refused there (the limit of every synchronous call on the page).
 
 import { asCopyFileError, copyfileError, copyFileMode, COPYFILE_EXCL, COPYFILE_FICLONE_FORCE, validatedPath } from './copy-arguments.js'
-import { fsError, toConfinedPath, type PathLike } from './paths.js'
+import { fsError, toConfinedPath, nameUsed, type PathLike } from './paths.js'
 import { isPicked, syncTarget } from './sync-target.js'
 import { ancestorOf } from './ancestors.js'
 import { openSideSync } from './handle.js'
@@ -116,7 +116,7 @@ function copySync (from: string, to: string, flags: number): void {
   const mode = modeOf(source.identity, false)
   if (mode !== FILE_MODE) keepNewMode(confinedTo, mode)
   flushRecordsSync(API)
-  announceWrite(confinedTo, existed)
+  announceWrite(confinedTo, existed, nameUsed(to, confinedTo))
 }
 
 /** `copyFileSync`; README.md's Design notes, "Copying and temp folders", has what differs from Node. */
