@@ -2521,7 +2521,7 @@
         {
           "level": "different",
           "members": ["nextTick"],
-          "note": "Runs after the promise reactions already chained and before the shim's next event, as in Node, so a listener attached after `await` hears an event sent on the next tick. A page cannot ask when its microtask queue is empty: the tick waits 64 microtasks, so a chain of more reactions than that lets it in early. At the top level of a script the order is an ES module's (reactions first), and in an event the browser delivers itself (a DOM event, a message of a port it was given) the reactions the listener chains run before the tick.",
+          "note": "Runs after the promise reactions already chained and before the shim's next event, as in Node, so a listener attached after `await` hears an event sent on the next tick. A page cannot ask when its microtask queue is empty: the tick waits 64 microtasks, so a chain of more reactions than that lets it in early. At the top level of a script the order is an ES module's (reactions first), and in an event the browser delivers itself (a DOM event, a message of a port it was given) the reactions the listener chains run before the tick. A loop that awaits each tick is slower than Node's (tens of microseconds a tick); ticks queued by ticks are not.",
           "report": "a promise chain longer than 64 reactions lets a tick in",
           "absent": false
         },
@@ -2689,7 +2689,7 @@
           "members": [
             "openStdin", "setUncaughtExceptionCaptureCallback", "hasUncaughtExceptionCaptureCallback"
           ],
-          "note": "`openStdin` resumes `process.stdin`, which ends at once on a page. An uncaught error (a tick, a timer, a DOM listener) reaches the capture callback, else the `'uncaughtException'` listeners, after `'uncaughtExceptionMonitor'`; a rejection nobody handled reaches `'unhandledRejection'`, else the same as an error, and `'rejectionHandled'` follows. A page listens to its own `error` and `unhandledrejection` only while the program listens, and what nothing takes is the page's to print: the page goes on, where Node exits. A forked child or a thread routes uncaught errors and unhandled rejections to them too. An error the callback throws is reported to the page, where Node exits with code 7.",
+          "note": "`openStdin` resumes `process.stdin`, which ends at once on a page. An uncaught error (a tick, a timer, a DOM listener) reaches the capture callback, else the `'uncaughtException'` listeners, after `'uncaughtExceptionMonitor'`; a rejection nobody handled reaches `'unhandledRejection'`, else the same as an error, and `'rejectionHandled'` follows. A page's `error` event that carries no thrown value (a `ResizeObserver` loop notice, an error of a `Worker` the page itself started) reaches none of them. A page listens to its own `error` and `unhandledrejection` only while the program listens, and what nothing takes is the page's to print: the page goes on, where Node exits. A forked child or a thread routes uncaught errors and unhandled rejections to them too. An error the callback throws is reported to the page, where Node exits with code 7.",
           "report": "an unhandled error is reported to the page, not fatal",
           "absent": false
         },
@@ -3148,7 +3148,7 @@
         {
           "level": "different",
           "members": ["createRequire"],
-          "note": "Takes a file URL, a file URL string, an absolute path or a folder, and refuses anything else with Node's error. It also takes an `https:` or `http:` address, by its path below `/orivon/app`, which is where a bundle's `import.meta.url` points and which Node refuses. The `require` it returns loads the site's own CommonJS files, Node's modules and `.node` addons as their WebAssembly builds, and finds a package by `_resolveFilename`. In a bundle built through the plugin, a call of `createRequire(import.meta.url)` with one string is bundled, so it finds a package or a file beside the source; a request built at run time finds only what something wrote to the app's folder.",
+          "note": "Takes a file URL, a file URL string, an absolute path or a folder, and refuses anything else with Node's error. It also takes an `https:` or `http:` address, by its path below `/orivon/app`, which is where a bundle's `import.meta.url` points and which Node refuses. The `require` it returns loads the site's own CommonJS files, Node's modules and `.node` addons as their WebAssembly builds, and finds a package by `_resolveFilename`. In a bundle built through the plugin, a call of `createRequire(import.meta.url)` with one string is bundled, so it finds a package or a file beside the source; one the build cannot resolve stays a call at run time, and like a request built at run time finds only what something wrote to the app's folder.",
           "report": "also takes an https: address",
           "absent": false
         },

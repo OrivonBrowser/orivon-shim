@@ -6,7 +6,8 @@
 // served at, so `cluster.fork()` and `new Worker(__filename)` load it (polyfills/page-file-url.ts). In each source file
 // that asks: `import.meta.filename`, `dirname` and `main`; `require.main`; `import.meta.url` where it is read as the
 // module's own file (by `fileURLToPath`, `createRequire`, or beside `pathToFileURL` or `process.argv`); and the literal
-// calls of a `createRequire(import.meta.url)`, which are bundled. Every other `import.meta.url` is left, so
+// calls of a `createRequire(import.meta.url)`, which are bundled. In a CommonJS file, `module.parent`, and
+// `require.main.require` of one string, which is bundled from the program's folder. Every other `import.meta.url` is left, so
 // `new URL('./asset', import.meta.url)` keeps naming the served asset.
 //
 // Like the plugin, this file is erasable TypeScript that imports only `node:` modules.
@@ -114,14 +115,41 @@ interface LiteralCall { readonly start: number, readonly end: number, readonly r
 
 interface Requires {
   readonly calls: LiteralCall[]
-  /** Renames that free the name `require`, where a file declared its own. */
-  readonly renames: Edit[]
+  /** Renames that free the name `require`, where a file declared its own; `bundled` holds the calls that stay `require`. */
+  readonly renames: (bundled: ReadonlySet<number>) => Edit[]
+}
+
+/** The index past the `}` that closes the `{` at `open`. */
+function blockEnd (mask: string, open: number): number {
+  let depth = 0
+  for (let at = open; at < mask.length; at++) {
+    if (mask[at] === '{') depth++
+    else if (mask[at] === '}' && --depth === 0) return at + 1
+  }
+  return mask.length
+}
+
+/**
+ * Where a parameter of a method or of a parenthesised arrow takes over `name`: the bodies, as ranges, or `undefined`
+ * for an arrow whose body is an expression, whose end this cannot tell.
+ */
+function parameterBodies (mask: string, name: string): Array<readonly [number, number]> | undefined {
+  const bound = new RegExp(`(?:^|[,{\\[]|\\.\\.\\.)\\s*${escapeName(name)}\\s*(?=$|[,=:?}\\]])`)
+  const bodies: Array<readonly [number, number]> = []
+  for (const list of matches(mask, /\(([^()]*)\)\s*(?::\s*[\w$<>[\]|&. ]+?)?\s*(=>\s*\{?|\{)/g)) {
+    if (!bound.test(list[1] as string) || /(?<![\w$.])(?:if|while|for|switch|with|catch)\s*$/.test(mask.slice(0, list.index))) continue
+    if (!(list[2] as string).endsWith('{')) return undefined
+    const open = list.index + list[0].length - 1
+    bodies.push([open, blockEnd(mask, open)])
+  }
+  return bodies
 }
 
 function createdRequires (source: string, mask: string): Requires {
   const create = `(?:[A-Za-z_$][\\w$]*\\s*\\.\\s*)?(?:${aliases(mask, 'createRequire')})\\s*\\(\\s*${META_URL}\\s*\\)`
   const calls: LiteralCall[] = []
-  const renames: Edit[] = []
+  /** Whether the file's own `require` is one of these, so its other uses are renamed. */
+  let ownRequire = false
   /** Adds the call whose callee is at `start`..`end` and whose `(` ends at `after`, if what it is given is one string. */
   const literal = (start: number, end: number, after: number): void => {
     const call = /^\s*(['"])([^'"\\\n]+)\1\s*\)/.exec(source.slice(after))
@@ -135,19 +163,25 @@ function createdRequires (source: string, mask: string): Requires {
     const word = `(?<![\\w$])${escapeName(name)}(?![\\w$])`
     // Another binding of the same name (a second declaration, a parameter) may be what a call reaches: such a file is left.
     const declarations = matches(mask, new RegExp(`(?:\\b(?:const|let|var|function|class)\\s+${word}|${word}\\s*=>|(?:function[^()]*|catch\\s*)\\([^()]*${word}[^()]*\\))`, 'g'))
-    if (declarations.length !== 1) continue
+    const shadowed = declarations.length === 1 ? parameterBodies(mask, name) : undefined
+    if (shadowed === undefined) continue
     for (const call of matches(mask, new RegExp(`(?<![\\w$.])${escapeName(name)}\\s*\\(`, 'g'))) {
+      if (shadowed.some(([from, to]) => call.index > from && call.index < to)) continue
       literal(call.index, call.index + name.length, call.index + call[0].length)
     }
-    if (name !== 'require' || /export\s*\{[^}]*(?<![\w$])require(?![\w$])/.test(mask)) continue
-    // The literal calls stay `require`, free for the build to bundle; every other use is the file's own, renamed.
-    const literals = new Set(calls.map((call) => call.start))
+    ownRequire ||= name === 'require' && !/export\s*\{[^}]*(?<![\w$])require(?![\w$])/.test(mask)
+  }
+  // A call the build bundles stays `require`; every other use is the file's own, renamed, and runs as Node's.
+  const renames = (bundled: ReadonlySet<number>): Edit[] => {
+    if (!ownRequire) return []
+    const out: Edit[] = []
     for (const use of matches(mask, /(?<![\w$.])require(?![\w$])/g)) {
       const rest = mask.slice(use.index + use[0].length)
-      if (literals.has(use.index) || /^\s*:/.test(rest)) continue
+      if (bundled.has(use.index) || /^\s*:/.test(rest)) continue
       const shorthand = /[{,]\s*$/.test(mask.slice(0, use.index)) && /^\s*[,}]/.test(rest)
-      renames.push({ start: use.index, end: use.index + use[0].length, text: shorthand ? 'require: __orivonRequire' : '__orivonRequire' })
+      out.push({ start: use.index, end: use.index + use[0].length, text: shorthand ? 'require: __orivonRequire' : '__orivonRequire' })
     }
+    return out
   }
   return { calls, renames }
 }
@@ -170,7 +204,10 @@ function isEsm (mask: string, file: string): boolean {
 /** `console.Console` read from the global console, which has it once the `console` module has loaded. */
 const CONSOLE_CLASS = /(?<![\w$.])console\s*(?:\.\s*Console(?![\w$])|\[\s*['"]Console['"]\s*\])|\{[^{}]*(?<![\w$])Console(?![\w$])[^{}]*\}\s*=\s*console(?![\w$.])/g
 
-const WANTS = /import\s*\.\s*meta|require\s*\.\s*main|createRequire|Console/
+/** A file with a `module` of its own, which `module.parent` then reads. */
+const OWN_MODULE = /\b(?:const|let|var|function|class)\s+module(?![\w$])|[(,]\s*module\s*(?=[,)=])|(?<![\w$.])module\s*=>|\{[^{}]*(?<![\w$.])module(?![\w$])[^{}]*\}\s*(?:=[^=]|of\b)/
+
+const WANTS = /import\s*\.\s*meta|require\s*\.\s*main|module\s*\.\s*parent|createRequire|Console/
 
 export function identityStep (build: PluginBuild, placeOf: PlaceOf, packageSources: string): SourceStep {
   let entries = entryFiles(build, packageSources)
@@ -210,6 +247,27 @@ export function identityStep (build: PluginBuild, placeOf: PlaceOf, packageSourc
 
       // `require.main === module` is decided here: the build knows which file the program starts from.
       const compared = new Set<number>()
+      const esm = isEsm(mask, file)
+      // `require.main.require` loads from the program's folder, which only a build of one program knows.
+      const program = entries.size === 1 ? [...entries][0] : undefined
+      if (!esm && program !== undefined) {
+        for (const match of matches(mask, /(?<![\w$.])require\s*\.\s*main\s*\.\s*require\s*\(/g)) {
+          const call = /^\s*(['"])([^'"\\\n]+)\1\s*\)/.exec(source.slice(match.index + match[0].length))
+          if (call === null) continue
+          const request = call[2] as string
+          const target = request.startsWith('.') ? resolve(dirname(program), request) : request
+          if (!await bundles(build, target, file)) continue
+          const length = match[0].length + call[0].length
+          compared.add(match.index)
+          replace(match.index, length, `require(${JSON.stringify(target)}${'\n'.repeat(source.slice(match.index, match.index + length).split('\n').length - 1)})`)
+        }
+      }
+      // A library asks `!module.parent` whether it was run: the entry has none, every other file was loaded by one.
+      if (!esm && !OWN_MODULE.test(mask)) {
+        for (const match of matches(mask, /(?<![\w$.]|delete\s)module\s*\.\s*parent(?![\w$])(?!\s*(?:=[^=]|\|\|=|\?\?=|&&=))/g)) {
+          replace(match.index, match[0].length, entry ? 'null' : MAIN)
+        }
+      }
       for (const match of matches(mask, /(?<![\w$.])(?:require\s*\.\s*main\s*([!=])==?\s*module(?![\w$.])|module\s*([!=])==?\s*require\s*\.\s*main(?![\w$.]))/g)) {
         compared.add(match.index + match[0].indexOf('require'))
         replace(match.index, match[0].length, String(entry === ((match[1] ?? match[2]) === '=')))
@@ -221,14 +279,17 @@ export function identityStep (build: PluginBuild, placeOf: PlaceOf, packageSourc
       for (const at of fileUrlReads(source, mask)) replace(at, 'import.meta.url'.length, `(${place.url})`)
 
       const { calls, renames } = createdRequires(source, mask)
+      const bundled = new Set<number>()
       for (const call of calls) {
+        if (!await bundles(build, call.request, file)) continue
+        bundled.add(call.start)
         const text = source.slice(call.start, call.end)
-        if (text === 'require' || !await bundles(build, call.request, file)) continue
+        if (text === 'require') continue
         // The inline form's callee holds the `import.meta.url` an edit above reads: the whole callee goes.
         for (let at = edits.length - 1; at >= 0; at--) if (edits[at]!.start >= call.start && edits[at]!.end <= call.end) edits.splice(at, 1)
         replace(call.start, call.end - call.start, `require${'\n'.repeat(text.split('\n').length - 1)}`)
       }
-      edits.push(...renames.filter((rename) => !edits.some((edit) => rename.start < edit.end && edit.start < rename.end)))
+      edits.push(...renames(bundled).filter((rename) => !edits.some((edit) => rename.start < edit.end && edit.start < rename.end)))
 
       let contents = source
       for (const edit of edits.sort((a, b) => b.start - a.start)) contents = contents.slice(0, edit.start) + edit.text + contents.slice(edit.end)
@@ -236,7 +297,7 @@ export function identityStep (build: PluginBuild, placeOf: PlaceOf, packageSourc
       // What runs before the module's own code, on its first line: the program's name, and `console.Console`.
       const usesConsoleClass = matches(source, CONSOLE_CLASS).some((match) => mask[match.index] !== ' ')
       const first = [...(entry && !injected ? [`${ENTRY}${file}`] : []), ...(usesConsoleClass ? ['console'] : [])]
-        .map((name) => isEsm(mask, file) ? `import ${JSON.stringify(name)};` : `require(${JSON.stringify(name)});`).join('')
+        .map((name) => esm ? `import ${JSON.stringify(name)};` : `require(${JSON.stringify(name)});`).join('')
       if (first !== '') contents = afterPrologue(contents, first)
       return contents === source ? undefined : contents
     }

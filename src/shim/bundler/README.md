@@ -248,7 +248,10 @@ is set:
   `fileURLToPath` and `createRequire` read an address of the page's own origin as the file at its path below
   `/orivon/app`.
 - `createRequire(import.meta.url)` called with one string, directly or through the constant that holds it, is a
-  bundled `require`. A request the build cannot resolve stays a call at run time.
+  bundled `require`. A request the build cannot resolve stays a call at run time, and so does one made where a
+  parameter of the same name takes over.
+- In a CommonJS file with no `module` of its own, `module.parent` is `null` in the entry point and the program's
+  `module` record elsewhere, and `require.main.require` of one string is a bundled `require` from the program's folder.
 - A file that reads `console.Console` loads the `console` module, which puts the class on the global console.
 
 The step reads the text with comments and strings blanked ([`source-mask.ts`](source-mask.ts)), and moves no line. It
