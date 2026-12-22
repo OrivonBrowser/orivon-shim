@@ -175,9 +175,18 @@ thread has used half of what it holds, which it asks the root for over the contr
 order started, as Node does. A thread hands each thread it starts 16 ids of its own for the turns before
 the root's block reaches it. It tells the root of each thread it starts, so an id never repeats and the
 root can reach any thread by id. The ids last while the root answers: a root held in a synchronous wait
-(`Atomics.wait` on a thread) cannot, and then a nested thread has only its 16. A nested thread's `orivon.*` calls are served
-through the thread that started it, and it ends when that thread ends, whichever way: the
+(`Atomics.wait` on a thread) cannot, and then a nested thread has only its 16. A nested thread's `orivon.*` calls are served by
+whoever made its Web Worker, and it ends when that thread ends, whichever way: the
 `ParentChannel` `runtime-thread.ts` hands `setupChildProcess` stops the threads on its `'exit'`.
+
+**A forked child's threads are made outside it where the site is cross-origin isolated** (`child-threads.ts`,
+`hosted-workers.ts`). A child may block right after `new Worker()`, so the realm that started it (the page, or the
+child host) holds the other end of the child's *maker port* and makes its Web Workers. Each Worker made that way
+gets a maker port of its own with its start, so a thread's threads never wait on a blocked realm either, and they
+end when that Worker does, whatever it was doing: terminating a blocked thread ends what it started. A child the
+child starts gets a port from the same maker (a `thread-maker` message), ended when it ends. A thread the root
+made itself asks over its control port as before, and the root ends what it asked for when it unregisters the
+thread. A host of an older shim version gives its children no maker port, and such a child makes its own threads.
 
 **A thread's run-time `require` answers `worker_threads`, `child_process` and `wasi` as well**
 (`runtime.ts`'s `loadThreadBuiltins`, run by `runtime-thread.ts` before the thread's code): the shared registry
