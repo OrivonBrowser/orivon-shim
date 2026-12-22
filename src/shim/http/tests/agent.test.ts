@@ -290,3 +290,16 @@ describe('a pooled socket destroyed while it waits', () => {
     }
   })
 })
+
+describe('the array form of headers', () => {
+  it('is refused at an odd length with Node\'s code and message', async () => {
+    await same(async (module) => {
+      try {
+        module.request({ host: '127.0.0.1', port: 1, headers: ['a', '1', 'b'] }).destroy()
+        return 'sent'
+      } catch (error) {
+        return [(error as NodeJS.ErrnoException).code, (error as Error).message]
+      }
+    }, ['ERR_INVALID_ARG_VALUE', "The argument 'headers' is invalid. Received [ 'a', '1', 'b' ]"])
+  })
+})
