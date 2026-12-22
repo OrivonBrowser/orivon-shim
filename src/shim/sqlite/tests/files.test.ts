@@ -205,6 +205,34 @@ describe('a crash at any file call of a commit', () => {
     }
     expect([...seen].sort((a, b) => a - b)).toEqual([40, 340])
   })
+
+  it('is recovered from by a program whose calls the host refuses at first, the site having none left', () => {
+    const db = new DatabaseSync(DB)
+    fill(db, 40)
+    db.exec('pragma cache_size = 4')
+    const points: Array<Map<string, { bytes: Uint8Array, length: number }>> = []
+    fs.hook = () => { points.push(fs.snapshot()) }
+    fill(db, 300, 300)
+    fs.hook = () => {}
+    db.close()
+    for (const [at, point] of points.entries()) {
+      fs.restore(point)
+      const refused = new Set<string>()
+      fs.hook = (call) => {
+        if (!call.startsWith('stat:') || refused.has(call)) return
+        refused.add(call)
+        throw Object.assign(new Error('this origin is calling too frequently'), { name: 'OrivonError', code: 'limit' })
+      }
+      const recovered = new DatabaseSync(DB)
+      const found = { at, rows: count(recovered), ...recovered.prepare('pragma integrity_check').get() as object }
+      recovered.exec("insert into t (body) values ('after')")
+      recovered.close()
+      fs.hook = () => {}
+      const again = new DatabaseSync(DB)
+      expect({ ...found, later: count(again) - found.rows }).toEqual({ at, rows: found.rows === 340 ? 340 : 40, integrity_check: 'ok', later: 1 })
+      again.close()
+    }
+  })
 })
 
 describe('VACUUM', () => {
