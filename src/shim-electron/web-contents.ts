@@ -381,9 +381,11 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     const { env, seat, load } = this[STATE]
     if (this[STATE].destroyed) throw destroyedError('webContents.executeJavaScript')
     await new Promise<void>((resolve) => { env.task(resolve) })
-    if (load.loading || seat.host()?.held !== false) await new Promise<void>((resolve) => { this.once('did-stop-loading', () => { resolve() }) })
+    // After a load that failed with no page there, no load is coming to wait for.
+    const stuck = (): boolean => load.failed && !load.loading && seat.host()?.held !== false
+    if (!stuck() && (load.loading || seat.host()?.held !== false)) await new Promise<void>((resolve) => { this.once('did-stop-loading', () => { resolve() }) })
     const page = seat.realm() as PageWindow | undefined
-    if (typeof page?.eval !== 'function') throw refuse('webContents.executeJavaScript', 'invalid-usage', 'the page of this webContents has no eval to run the code with.')
+    if (stuck() || typeof page?.eval !== 'function') throw refuse('webContents.executeJavaScript', 'invalid-usage', 'the page of this webContents has no eval to run the code with.')
     return await page.eval(String(code))
   }
 

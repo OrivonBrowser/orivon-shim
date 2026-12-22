@@ -199,13 +199,45 @@ export interface PageLoad {
   readonly loading: boolean
   /** `true` while the load itself moves the page's history. */
   readonly moving: boolean
+  /** `true` once the last load failed, and no other has been asked for since. */
+  readonly failed: boolean
   /**
-   * Loads `address`, with the options `loadURL` was given. One load runs at a time: one asked meanwhile waits its
-   * turn. It rejects, with nothing kept and no event fired, for a first address the seat does not accept, and for a
+   * Loads `address`, with the options `loadURL` was given. One load runs at a time: one asked meanwhile ends the one
+   * under way, whose promise rejects with `ERR_ABORTED`, as does one that was still waiting (another hash of the same
+   * address waits its turn instead). It rejects, with nothing kept and no event fired, for a first address the seat does not accept, and for a
    * later one the seat has no route to. A seat with no routes keeps one document, so a later address must be on the
    * origin of the first, and an `about:` or `data:` page, which has no origin to move in, takes none.
    */
   load: (address: string, options?: unknown) => Promise<void>
+}
+
+/** One load, as a later one ends it. */
+interface Run {
+  /** Rejects when the run is ended. */
+  readonly cut: Promise<never>
+  readonly url: string
+  aborted: boolean
+  /** The page has loaded: nothing is left to end. */
+  done: boolean
+  abort: () => void
+}
+
+function createRun (url: string): Run {
+  let end = (_error: unknown): void => {}
+  const cut = new Promise<never>((_resolve, reject) => { end = reject })
+  cut.catch(() => {})
+  const run: Run = {
+    cut,
+    url,
+    aborted: false,
+    done: false,
+    abort: () => {
+      if (run.done || run.aborted) return
+      run.aborted = true
+      end(Object.assign(new Error(`ERR_ABORTED (-3) loading '${run.url.slice(0, 200)}'`), { errno: -3, code: 'ERR_ABORTED', url: run.url }))
+    }
+  }
+  return run
 }
 
 export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target: LoadTarget): PageLoad {
@@ -216,6 +248,11 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
   /** The address of the first load and where the page itself was then: what a later address is read against. */
   let first: { readonly url: URL | undefined, entry: string } | undefined
   let last: Promise<void> | undefined
+  /** The run of the newest load, the one a next load ends. */
+  let newest: Run | undefined
+  let failed = false
+  /** `true` once the document that is there has been opened to the app. */
+  let opened = false
 
   const nextTask = async (): Promise<void> => { await new Promise<void>((resolve) => { env.task(resolve) }) }
   /** Every event of a load fires from a task of the runtime's own, so a listener's throw has no caller: it is reported. */
@@ -233,7 +270,8 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     fire(contents, 'did-frame-navigate', url, ...status, true, frame.processId, frame.routingId)
     fire(contents, 'did-navigate', url, ...status)
   }
-  const finish = (): void => {
+  const finish = (run: Run): void => {
+    run.done = true
     fire(contents, 'did-frame-finish-load', true, frame.processId, frame.routingId)
     fire(contents, 'did-finish-load')
     loading = false
@@ -277,14 +315,17 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
   /** The page's own address when its document began. */
   let entry = ''
 
-  /** Waits for `work`, or for the page to leave. */
-  const unlessGone = async <T>(work: Promise<T>): Promise<T | undefined> => seat.onLeave === undefined ? await work : await Promise.race([work, gone.then(() => undefined)])
+  /** Waits for `work`, for the page to leave, or for the run to be ended, which throws. */
+  const unlessGone = async <T>(run: Run, work: Promise<T>): Promise<T | undefined> => {
+    if (run.aborted) await run.cut
+    return await Promise.race<T | undefined>(seat.onLeave === undefined ? [work, run.cut] : [work, run.cut, gone.then(() => undefined)])
+  }
 
   /** Lets the page of the document that is there, or coming, go, and fires its events. */
-  async function carry (given: URL | undefined, byPage: boolean): Promise<void> {
+  async function carry (run: Run, given: URL | undefined, byPage: boolean): Promise<void> {
     for (;;) {
       const at = turn
-      const page = seat.host() ?? await unlessGone(seat.whenHost())
+      const page = seat.host() ?? await unlessGone(run, seat.whenHost())
       if (page === undefined || turn !== at) { byPage = true; continue }
       const location = (seat.realm() as PageWindow | undefined)?.location
       if (byPage && location !== undefined) {
@@ -298,26 +339,27 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
       let wanted: Promise<void> | undefined
       try { wanted = page.held ? target.before?.() : undefined } catch (error) { env.report(error) }
       if (wanted !== undefined) {
-        await unlessGone(wanted.catch(env.report))
+        await unlessGone(run, wanted.catch(env.report))
         if (turn !== at) { byPage = true; continue }
       }
       try { target.starting?.() } catch (error) { env.report(error) }
       page.release()
-      await unlessGone(page.whenDomReady())
+      await unlessGone(run, page.whenDomReady())
       if (turn !== at) { byPage = true; continue }
       target.open()
+      opened = true
       navigated(address)
       target.ready?.()
       fire(contents, 'dom-ready')
-      await unlessGone(page.whenPainted())
+      await unlessGone(run, page.whenPainted())
       if (turn !== at) { byPage = true; continue }
       if (!painted) {
         painted = true
         fire(seat.window(), 'ready-to-show')
       }
-      await unlessGone(page.whenLoaded())
+      await unlessGone(run, page.whenLoaded())
       if (turn !== at) { byPage = true; continue }
-      finish()
+      finish(run)
       return
     }
   }
@@ -338,14 +380,21 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     // A load under way goes on with the document that comes; with none, the page's own leaving is one.
     if (loading) return
     loading = true
+    const own = createRun(address)
+    newest = own
     void queue(async () => {
       await nextTask()
+      if (own.aborted) await own.cut
       fire(contents, 'did-start-loading')
-      await carry(undefined, true)
-    }).catch((error: unknown) => { loading = false; env.report(error) })
+      await carry(own, undefined, true)
+    }).catch((error: unknown) => {
+      if (own.aborted) return
+      loading = false
+      env.report(error)
+    })
   })
 
-  async function firstLoad (url: string, options: unknown): Promise<void> {
+  async function firstLoad (run: Run, url: string, options: unknown): Promise<void> {
     seat.accept(url, options)
     const given = parsed(url)
     first = { url: given, entry: '' }
@@ -354,28 +403,30 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     await nextTask()
     fire(contents, 'did-start-loading')
     started(url, false)
-    await carry(given, false)
+    await carry(run, given, false)
   }
 
   /** A later load in a frame: the document of `url` takes the page's place. */
-  async function newDocument (url: string): Promise<void> {
+  async function newDocument (run: Run, url: string): Promise<void> {
     loading = true
     await nextTask()
+    if (run.aborted) await run.cut
     fire(contents, 'did-start-loading')
     address = url
     started(url, false)
     const given = parsed(url)
     first = { url: given, entry: '' }
     target.leave?.()
+    opened = false
     // The going page hears its own `navigate` here: this load is not one the page asked for.
     moving = true
     try { seat.renew?.(url) } finally { moving = false }
-    await carry(given, false)
+    await carry(run, given, false)
   }
 
-  async function laterLoad (url: string, from: URL | undefined): Promise<void> {
+  async function laterLoad (run: Run, url: string, from: URL | undefined): Promise<void> {
     if (seat.route !== undefined && seat.route(url, address) === 'document') {
-      await newDocument(url)
+      await newDocument(run, url)
       return
     }
     const to = parsed(url)
@@ -386,11 +437,17 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     }
     loading = true
     await nextTask()
+    if (run.aborted) await run.cut
     fire(contents, 'did-start-loading')
     const before = address
     address = url
     const inPlace = to.hash !== '' && url.replace(/#.*$/s, '') === before.replace(/#.*$/s, '')
     started(url, inPlace)
+    // A load that was ended before its page was opened leaves a page that is still to be let go: this one does it.
+    if (!opened) {
+      await carry(run, to, false)
+      return
+    }
     moving = true
     try { move(to, from) } catch (error) { env.report(error) } finally { moving = false }
     await nextTask()
@@ -398,23 +455,33 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     else navigated(url)
     target.ready?.()
     fire(contents, 'dom-ready')
-    finish()
+    finish(run)
   }
 
   return {
     get address () { return address },
     get loading () { return loading },
     get moving () { return moving },
+    get failed () { return failed },
     load: async (url, options) => {
+      const own = createRun(url)
+      // A move to another hash of the address under way stays in its document, and waits its turn.
+      if (newest === undefined || !url.includes('#') || url.replace(/#.*$/s, '') !== newest.url.replace(/#.*$/s, '')) newest?.abort()
+      newest = own
+      failed = false
       // Asked with nothing in progress, the load begins inside this call: the address is kept, or refused, before it returns.
       const run = queue(async () => {
         try {
-          await (first === undefined ? firstLoad(url, options) : laterLoad(url, first.url))
+          if (own.aborted) await own.cut
+          await (first === undefined ? firstLoad(own, url, options) : laterLoad(own, url, first.url))
         } catch (error) {
-          // A load that failed has stopped, as Electron says after `did-fail-load`.
-          if (loading) {
-            loading = false
-            env.task(() => { fire(contents, 'did-stop-loading') })
+          // A load that failed has stopped, as Electron says after `did-fail-load`; one ended by another is that one's.
+          if (!own.aborted) {
+            failed = true
+            if (loading) {
+              loading = false
+              env.task(() => { fire(contents, 'did-stop-loading') })
+            }
           }
           throw error
         }

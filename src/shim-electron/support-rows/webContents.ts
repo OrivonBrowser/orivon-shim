@@ -42,7 +42,9 @@ export const MEMBERS: readonly SupportRow[] = [
     'the address the window was loaded with'),
   ...each('webContents')('different', 'loadURL loadFile',
     `A load shows a page the build lists, matched by the path the address ends with, or writes an \`about:blank\` or \`data:\` HTML document, or ` +
-    'shows another site\'s page in a `<webview>` under the `web.embed` grant (with no preload and no Node), and fires the load events. ' + FRAMED +
+    'shows another site\'s page in a `<webview>` under the `web.embed` grant (with no preload and no Node), and fires the load events. A load asked while ' +
+    'one is under way ends it, and its promise rejects with `ERR_ABORTED` (-3), as in Electron (a change of hash alone waits its turn); after a ' +
+    'load that failed with no page, `executeJavaScript` rejects. ' + FRAMED +
     ' There a load of another page, or the same one again, opens a new document, whose preload and scripts run anew, and only a change of hash keeps ' +
     'it. The tab\'s own page cannot be replaced: a later load there moves it to another path, query or hash under the same scheme and host, with ' +
     '`history.pushState` and a `popstate` event, and rejects for any other address. A page that is not listed is refused by name, except one of a scheme `protocol` serves, whose handler\'s document runs in the frame with the preload and its scripts (see `protocol.handle`). A view\'s first load opens its frame (see `WebContentsView`): a page ' +
