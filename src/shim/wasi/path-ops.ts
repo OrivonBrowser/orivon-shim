@@ -4,12 +4,19 @@
 // Each is an effect generator run by drivers.ts; a refusal throws the
 // PathError whose errno the call reports.
 
+import { dirname } from 'path/posix'
 import type { FileStat } from '../../contracts/handles.js'
+import { dropLink, dropLinksUnder, keyOf, linkAt, makeLink, makeLinkSync, moveLinks, touchesLinks } from '../fs/links.js'
 import { isRootPath } from '../fs/root.js'
-import type { HostContext } from './context.js'
-import { type Op, fsCall } from './effects.js'
+import { dropTimesUnder, keepTimesNs, moveTimes } from '../fs/times.js'
+import { type HostContext, filestatOf, orivonCode } from './context.js'
+import { type Op, fsCall, handleCall, shimCall } from './effects.js'
 import { Errno } from './errno.js'
 import { type FileEntry, PathError, type ResolvedPath } from './fds.js'
+import { flushLinks, hasLinkStore, linkOf } from './link-resolve.js'
+import { Filetype, type Filestat, encodeUtf8 } from './memory.js'
+
+export { resolveAt } from './link-resolve.js'
 
 export interface OpenIntent {
   readonly read: boolean
@@ -56,24 +63,56 @@ function * openFile (path: string, intent: OpenIntent, exists: boolean): Op<File
   }
 }
 
-export function * openPath (ctx: HostContext, resolved: ResolvedPath, intent: OpenIntent, wantsDirectory: boolean): Op<Opened> {
-  const existing = yield * ctx.statIfExists(resolved.path)
+interface Settled { readonly resolved: ResolvedPath, readonly stat: FileStat | undefined }
+
+/**
+ * The stat of a resolved path. An empty file the path was to be followed to may be a link another realm made since this
+ * one read the entries, so it is resolved once more.
+ */
+function * settle (ctx: HostContext, resolved: ResolvedPath): Op<Settled> {
+  const stat = yield * ctx.statIfExists(resolved.path)
+  if (stat === undefined || resolved.again === undefined || stat.size !== 0 || !stat.isFile) return { resolved, stat }
+  if ((yield * linkOf(resolved.path, stat)) === undefined) return { resolved, stat }
+  const again = yield * resolved.again()
+  return { resolved: again, stat: yield * ctx.statIfExists(again.path) }
+}
+
+function * settled (ctx: HostContext, resolved: ResolvedPath): Op<{ resolved: ResolvedPath, stat: FileStat }> {
+  const found = yield * settle(ctx, resolved)
+  if (found.stat !== undefined) return { resolved: found.resolved, stat: found.stat }
+  return { resolved: found.resolved, stat: yield * ctx.stat(found.resolved.path) }
+}
+
+export function * openPath (ctx: HostContext, given: ResolvedPath, intent: OpenIntent, wantsDirectory: boolean): Op<Opened & { readonly path: string }> {
+  const { resolved, stat: existing } = yield * settle(ctx, given)
   assertTrailingSlashFits(resolved, existing)
   if (intent.creat && intent.excl && existing !== undefined) throw new PathError(Errno.EXIST)
+  if (resolved.nofollow === true && existing !== undefined && (yield * linkOf(resolved.path, existing)) !== undefined) {
+    throw new PathError(wantsDirectory ? Errno.NOTDIR : Errno.LOOP)
+  }
   if (existing?.isDirectory === true) {
     if (intent.write) throw new PathError(Errno.ISDIR)
-    return { kind: 'directory' }
+    return { kind: 'directory', path: resolved.path }
   }
   if (wantsDirectory) throw new PathError(existing === undefined ? Errno.NOENT : Errno.NOTDIR)
   if (existing === undefined && !intent.creat) throw new PathError(Errno.NOENT)
   if (existing === undefined && resolved.trailingSlash) throw new PathError(Errno.ISDIR)
-  return { kind: 'file', handle: yield * openFile(resolved.path, intent, existing !== undefined) }
+  return { kind: 'file', path: resolved.path, handle: yield * openFile(resolved.path, intent, existing !== undefined) }
 }
 
-export function * statPath (ctx: HostContext, resolved: ResolvedPath): Op<FileStat> {
-  const stat = yield * ctx.stat(resolved.path)
+export function * statPath (ctx: HostContext, given: ResolvedPath): Op<FileStat> {
+  const { resolved, stat } = yield * settled(ctx, given)
   assertTrailingSlashFits(resolved, stat)
   return stat
+}
+
+/** What `stat` or, for a path that is not followed, `lstat` tells a program: a link answers as one, sized as its target. */
+export function * filestatPath (ctx: HostContext, given: ResolvedPath): Op<Filestat> {
+  const { resolved, stat } = yield * settled(ctx, given)
+  assertTrailingSlashFits(resolved, stat)
+  const target = resolved.nofollow === true ? yield * linkOf(resolved.path, stat) : undefined
+  const filestat = filestatOf(resolved.path, stat)
+  return target === undefined ? filestat : { ...filestat, filetype: Filetype.SYMBOLIC_LINK, size: BigInt(encodeUtf8(target).length) }
 }
 
 export function * createDirectory (resolved: ResolvedPath): Op<void> {
@@ -81,15 +120,45 @@ export function * createDirectory (resolved: ResolvedPath): Op<void> {
   yield * fsCall('mkdir', resolved.path)
 }
 
+/** The broker removes a directory only recursively, so it is moved aside first: nothing can then be added to it by its name. */
 export function * removeDirectory (ctx: HostContext, resolved: ResolvedPath): Op<void> {
   refuseRoot(resolved, Errno.INVAL)
   const stat = yield * ctx.stat(resolved.path)
   if (!stat.isDirectory) throw new PathError(Errno.NOTDIR)
-  const entries = yield * fsCall<readonly string[]>('readdir', resolved.path)
+  yield * assertEmpty(resolved.path)
+  const aside = `${resolved.path}.rmdir-${crypto.randomUUID()}`
+  let moved = true
+  try {
+    yield * fsCall('rename', resolved.path, aside)
+  } catch (error) {
+    // Where the platform will not move it (a watched folder on Windows), it is removed where it stands.
+    if (orivonCode(error) === 'notFound') throw error
+    moved = false
+  }
+  const at = moved ? aside : resolved.path
+  if (moved) {
+    try {
+      yield * assertEmpty(at)
+    } catch (error) {
+      yield * fsCall('rename', at, resolved.path)
+      throw error
+    }
+  }
+  yield * fsCall('rm', at, { recursive: true })
+  yield * forgetUnder(resolved.path)
+}
+
+function * assertEmpty (path: string): Op<void> {
+  const entries = yield * fsCall<readonly string[]>('readdir', path)
   if (entries.length > 0) throw new PathError(Errno.NOTEMPTY)
-  // orivon.fs.rm is Node's fs.rm, which refuses any directory without
-  // `recursive`; emptiness was checked above, as rmdir requires.
-  yield * fsCall('rm', resolved.path, { recursive: true })
+}
+
+/** A removal takes the times and the links kept for `path` and what was inside it. */
+function * forgetUnder (path: string): Op<void> {
+  dropTimesUnder(path)
+  if (!hasLinkStore() || !touchesLinks(keyOf(path))) return
+  dropLinksUnder(keyOf(path))
+  yield * flushLinks('wasi path_remove_directory')
 }
 
 export function * unlinkFile (ctx: HostContext, resolved: ResolvedPath): Op<void> {
@@ -98,6 +167,11 @@ export function * unlinkFile (ctx: HostContext, resolved: ResolvedPath): Op<void
   if (stat.isDirectory) throw new PathError(Errno.ISDIR)
   assertTrailingSlashFits(resolved, stat)
   yield * fsCall('rm', resolved.path)
+  dropTimesUnder(resolved.path)
+  if (hasLinkStore() && linkAt(keyOf(resolved.path)) !== undefined) {
+    dropLink(keyOf(resolved.path))
+    yield * flushLinks('wasi path_unlink_file')
+  }
 }
 
 export function * renamePath (ctx: HostContext, from: ResolvedPath, to: ResolvedPath): Op<void> {
@@ -107,10 +181,65 @@ export function * renamePath (ctx: HostContext, from: ResolvedPath, to: Resolved
   assertTrailingSlashFits(from, source)
   if (to.trailingSlash && !source.isDirectory) throw new PathError(Errno.NOTDIR)
   yield * fsCall('rename', from.path, to.path)
+  moveTimes(from.path, to.path)
+  const [oldKey, newKey] = [keyOf(from.path), keyOf(to.path)]
+  if (hasLinkStore() && (touchesLinks(oldKey) || touchesLinks(newKey))) {
+    moveLinks(oldKey, newKey)
+    yield * flushLinks('wasi path_rename')
+  }
 }
 
-/** orivon.fs has no symbolic links, so an existing name is never one: POSIX's EINVAL. */
-export function * readlink (ctx: HostContext, resolved: ResolvedPath): Op<never> {
-  yield * ctx.stat(resolved.path)
-  throw new PathError(Errno.INVAL)
+/** The target of the link at a resolved, not followed path; a name that exists and is not one is POSIX's EINVAL. */
+export function * readlink (ctx: HostContext, resolved: ResolvedPath): Op<string> {
+  const stat = yield * ctx.stat(resolved.path)
+  const target = yield * linkOf(resolved.path, stat)
+  if (target === undefined) throw new PathError(Errno.INVAL)
+  return target
+}
+
+/** The parent of a name about to be made has to be a directory that exists. */
+function * assertParent (ctx: HostContext, path: string): Op<void> {
+  const parent = dirname(path)
+  if (isRootPath(parent)) return
+  if (!(yield * ctx.stat(parent)).isDirectory) throw new PathError(Errno.NOTDIR)
+}
+
+/** `symlink(target, at)`: the link's entry is made first, then the empty file at `at`, as fs.symlink does. `target` is kept as written. */
+export function * createSymlink (ctx: HostContext, at: ResolvedPath, target: string): Op<void> {
+  if (target === '') throw new PathError(Errno.NOENT)
+  refuseRoot(at, Errno.EXIST)
+  if ((yield * ctx.statIfExists(at.path)) !== undefined) throw new PathError(Errno.EXIST)
+  if (at.trailingSlash) throw new PathError(Errno.NOENT)
+  yield * assertParent(ctx, at.path)
+  if (!hasLinkStore()) throw new PathError(Errno.NOTSUP)
+  const key = keyOf(at.path)
+  const made = yield * shimCall(async () => await makeLink(key, target), () => makeLinkSync('wasi path_symlink', key, target))
+  if (!made) throw new PathError(Errno.EXIST)
+  try {
+    const handle = yield * fsCall<FileEntry['handle']>('open', at.path, 'wx')
+    yield * handleCall(handle, 'close')
+  } catch (error) {
+    dropLink(key)
+    yield * flushLinks('wasi path_symlink')
+    throw error
+  }
+}
+
+/**
+ * `link(from, to)`: orivon.fs has no hard links, so this refuses as fs.link does, and as a volume without them does,
+ * after the failures that come before it: EPERM.
+ */
+export function * createHardLink (ctx: HostContext, from: ResolvedPath, to: ResolvedPath): Op<never> {
+  yield * statPath(ctx, from)
+  if ((yield * ctx.statIfExists(to.path)) !== undefined || isRootPath(to.path)) throw new PathError(Errno.EXIST)
+  if (to.trailingSlash) throw new PathError(Errno.NOENT)
+  yield * assertParent(ctx, to.path)
+  throw new PathError(Errno.PERM)
+}
+
+/** Sets the times of what `resolved` names; an undefined time is left as it is (fs/times.ts keeps them). */
+export function * setPathTimes (ctx: HostContext, given: ResolvedPath, atimeNs: bigint | undefined, mtimeNs: bigint | undefined): Op<void> {
+  const { resolved, stat } = yield * settled(ctx, given)
+  assertTrailingSlashFits(resolved, stat)
+  keepTimesNs(resolved.path, stat, atimeNs, mtimeNs)
 }

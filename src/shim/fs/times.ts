@@ -18,12 +18,17 @@ export interface FileTimes {
   readonly mtimeMs: number
   readonly ctimeMs: number
   readonly birthtimeMs: number
+  /** Exact nanoseconds, for a time a WASI program set: a number of milliseconds cannot hold one. */
+  readonly atimeNs?: bigint | undefined
+  readonly mtimeNs?: bigint | undefined
 }
 
 interface Kept {
   readonly atimeMs: number
   readonly mtimeMs: number
   readonly ctimeMs: number
+  readonly atimeNs?: bigint | undefined
+  readonly mtimeNs?: bigint | undefined
   /** What the host reported when the times were set: an entry holds only while it still does. */
   readonly size: number
   readonly hostMtimeMs: number
@@ -96,7 +101,9 @@ export function keptTimes (identity: string, host: FileStat): FileTimes | undefi
     remove(key)
     return undefined
   }
-  return { atimeMs: kept.atimeMs, mtimeMs: kept.mtimeMs, ctimeMs: kept.ctimeMs, birthtimeMs: kept.hostMtimeMs }
+  return {
+    atimeMs: kept.atimeMs, mtimeMs: kept.mtimeMs, ctimeMs: kept.ctimeMs, birthtimeMs: kept.hostMtimeMs, atimeNs: kept.atimeNs, mtimeNs: kept.mtimeNs
+  }
 }
 
 /**
@@ -112,6 +119,24 @@ export function keepTimes (identity: string, host: FileStat, atimeSeconds: numbe
   store(keyOf(identity), {
     atimeMs: Number.isNaN(atimeSeconds) ? current.atimeMs : hostMilliseconds(atimeSeconds),
     mtimeMs: Number.isNaN(mtimeSeconds) ? current.mtimeMs : hostMilliseconds(mtimeSeconds),
+    atimeNs: Number.isNaN(atimeSeconds) ? current.atimeNs : undefined,
+    mtimeNs: Number.isNaN(mtimeSeconds) ? current.mtimeNs : undefined,
+    ctimeMs: Date.now(),
+    size: host.size,
+    hostMtimeMs: host.mtimeMs
+  })
+}
+
+/** keepTimes for the nanoseconds a WASI program names: an undefined time is left as it is. */
+export function keepTimesNs (identity: string, host: FileStat, atimeNs: bigint | undefined, mtimeNs: bigint | undefined): void {
+  if (atimeNs === undefined && mtimeNs === undefined) return
+  const current = keptTimes(identity, host) ?? { atimeMs: host.mtimeMs, mtimeMs: host.mtimeMs, ctimeMs: host.mtimeMs, birthtimeMs: host.mtimeMs }
+  const ms = (ns: bigint): number => Number(ns / 1000n) / 1000
+  store(keyOf(identity), {
+    atimeMs: atimeNs === undefined ? current.atimeMs : ms(atimeNs),
+    mtimeMs: mtimeNs === undefined ? current.mtimeMs : ms(mtimeNs),
+    atimeNs: atimeNs ?? current.atimeNs,
+    mtimeNs: mtimeNs ?? current.mtimeNs,
     ctimeMs: Date.now(),
     size: host.size,
     hostMtimeMs: host.mtimeMs

@@ -14,17 +14,17 @@ program. `wasix-functions.json` is the recorded list, and `tests/support.test.ts
 the host disagree: a function added to the host needs its row changed.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), and within the shim
-`fs/paths.ts` and `fs/root.ts` (so a Node program and a WASI program in one app see the same
-files), `orivon-global.ts`, `node-errors.ts`, `errors.ts`, `warn-once.ts` and
-`polyfills/module-proxy.ts`.
+`fs/paths.ts`, `fs/root.ts`, `fs/links.ts` and `fs/times.ts` (so a Node program and a WASI program
+in one app see the same files, links and times), `virtual-root.ts`, `orivon-global.ts`,
+`node-errors.ts`, `errors.ts`, `warn-once.ts` and `polyfills/module-proxy.ts`.
 
 **What it must never import.** `electron`, or [`../../broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker): see the parent
 README. The host reaches files only through the `WasiFs` it is handed.
 
-**Not served:** links and file times (`orivon.fs` has neither), sockets (preview1 cannot dial),
-and listing the app root itself, which the broker refuses as it does for `fs/`. Against the
-preview1 conformance suite, 63 of 72 programs pass under each driver; the nine that fail need
-links or file times.
+**Not served:** hard links (`orivon.fs` has none, so `path_link` is `EPERM`, as on a volume without
+them), sockets (preview1 cannot dial), and listing the app root itself, which the broker refuses as
+it does for `fs/`. Against the preview1 conformance suite, 70 of 72 programs pass under each
+driver; one makes a hard link, one expects a link to an absolute path to be refused.
 [`tests/conformance.test.ts`](tests/conformance.test.ts) runs it when `ORIVON_WASI_TESTSUITE`
 names a checkout.
 
@@ -72,10 +72,22 @@ descriptor's `position` are read and written across the suspend point, with no l
 overlaps them; `host.ts`'s import wrapper refuses a second concurrent async import with `BUSY`
 as a cheap backstop.
 
-**`path_remove_directory` has a window** between its emptiness check and the delete, because
-`orivon.fs.rm` removes a directory only recursively: a file created in that window is deleted too
-(A273). Provisional, until the broker can remove an empty directory in one call.
+**`path_remove_directory` moves the folder aside first.** `orivon.fs.rm` removes a directory only
+recursively, so the folder is renamed, checked empty again and only then removed; a file made under
+the old name meanwhile is refused (`ENOENT`) instead of deleted. Where the platform will not move it
+(a watched folder on Windows) it is removed where it stands, with that window.
 
-**Rights are reported per descriptor kind, never enforced**, since programs read them; the broker
-is the boundary, so `fd_fdstat_set_rights` answers `NOTSUP`, as current runtimes do. The
-synchronous-write fdflags are refused rather than accepted and not honoured.
+**Rights can only be narrowed, and are enforced once a program narrows them** (`preview1/rights.ts`):
+until then nothing is refused, since the broker is the boundary.
+
+**Links and file times are the shim's own** (`link-resolve.ts`): the same entries and the same table
+`fs/` uses, so what one kind of program makes the other sees. A link that leads out of a directory
+descriptor is `NOTCAPABLE`; an absolute target is read in the program's own preopen names, or under
+the app's virtual root for one a Node program wrote. A host with no `orivon` to keep them in (a unit
+test) has no links. Times live in the page or Worker that set them.
+
+**Standard input can be asked what is waiting** (`stdio.ts`), so `poll_oneoff` waits on it beside a
+time and takes nothing from the next read. The processor-time clocks count the time the program ran
+less what it waited on the host.
+
+**The synchronous modes (`O_SYNC`, `O_DSYNC`, `O_RSYNC`) are a `sync` after each write.**

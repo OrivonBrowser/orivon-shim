@@ -68,9 +68,8 @@ describe('clocks and randomness', () => {
     expect(hh.u64(OUT)).toBeGreaterThan(0n)
   })
 
-  it('refuses the CPU-time clocks as NOTSUP and an unknown clock as INVAL', async () => {
+  it('refuses an unknown clock as INVAL', async () => {
     const hh = await harness()
-    expect(await hh.call('clock_time_get', 2, 0n, OUT)).toBe(Errno.NOTSUP)
     expect(await hh.call('clock_time_get', 9, 0n, OUT)).toBe(Errno.INVAL)
   })
 
@@ -166,18 +165,16 @@ describe('refused by name', () => {
   it('names each refused call once on the console, and answers with the errno a runtime would', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const hh = await harness()
-    expect(await hh.call('path_symlink', 0, 0, 3, 0, 0)).toBe(Errno.NOTSUP)
-    expect(await hh.call('path_symlink', 0, 0, 3, 0, 0)).toBe(Errno.NOTSUP)
     expect(await hh.call('proc_raise', 9)).toBe(Errno.NOSYS)
-    expect(warn).toHaveBeenCalledTimes(2)
-    expect(String(warn.mock.calls[0]?.[0])).toMatch(/path_symlink/)
+    expect(await hh.call('proc_raise', 9)).toBe(Errno.NOSYS)
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0]?.[0])).toMatch(/proc_raise/)
   })
 
-  it('checks a contradictory file-times request before refusing the call itself', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  it('refuses a contradictory file-times request, and file times on standard input', async () => {
     const hh = await harness()
     expect(await hh.call('fd_filestat_set_times', 3, 0n, 0n, 4 | 8)).toBe(Errno.INVAL)
-    expect(await hh.call('fd_filestat_set_times', 3, 0n, 0n, 4)).toBe(Errno.NOTSUP)
+    expect(await hh.call('fd_filestat_set_times', 0, 0n, 0n, 4)).toBe(Errno.NOTCAPABLE)
   })
 
   it('treats every valid descriptor as not a socket, since none was handed over', async () => {

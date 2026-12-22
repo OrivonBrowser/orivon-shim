@@ -95,9 +95,20 @@ describe('reading and writing a file', () => {
     expect(h.u32(STAT) >>> 16 & APPEND).toBe(APPEND)
   })
 
-  it('refuses the synchronous-write fdflags rather than accepting and ignoring them', async () => {
-    expect((await open('s', CREAT, READ | WRITE, SYNC)).errno).toBe(Errno.NOTSUP)
+  it.each([['O_SYNC', SYNC], ['O_DSYNC', 2], ['O_RSYNC', 8]])('syncs after each write to a file opened with %s', async (_name, flag) => {
+    const open_ = h.disk.orivon.fs.open
+    let syncs = 0
+    h.disk.orivon.fs.open = async (path, flags) => {
+      const handle = await open_(path, flags)
+      return { ...handle, sync: async () => { syncs++; await handle.sync() } }
+    }
+    const { errno, fd } = await open('s', CREAT, READ | WRITE, flag)
+    expect(errno).toBe(Errno.SUCCESS)
+    await write(fd, 'x')
+    await write(fd, 'y')
+    expect(syncs).toBe(2)
   })
+
 
   it('a read-only descriptor refuses a write with BADF and reports no write right', async () => {
     await create('ro', 'x')

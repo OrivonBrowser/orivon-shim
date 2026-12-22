@@ -1,12 +1,16 @@
 // fd_readdir: a directory's entries packed as `dirent` records, resumable
 // by cookie. The cookie is an index into a snapshot taken at cookie 0.
 
+import { LINK_DIR } from '../../fs/link-store.js'
 import { type HostContext, filestatOf } from '../context.js'
 import { type Op, all, fsCall } from '../effects.js'
 import { Errno } from '../errno.js'
 import { type DirectoryEntry, type ListingEntry, inodeFor } from '../fds.js'
+import { linkOf, loadLinks } from '../link-resolve.js'
 import { Filetype, encodeDirent, encodeUtf8, unsigned } from '../memory.js'
 import type { ImportFamily } from './family.js'
+import { Rights } from './flags.js'
+import { denies } from './rights.js'
 
 function childPath (dir: DirectoryEntry, name: string): string {
   return dir.path === '.' ? name : `${dir.path}/${name}`
@@ -14,7 +18,9 @@ function childPath (dir: DirectoryEntry, name: string): string {
 
 /** `.` and `..` first, as POSIX readdir returns them, then each name with its type from a stat. */
 function * snapshot (ctx: HostContext, dir: DirectoryEntry): Op<readonly ListingEntry[]> {
-  const names = yield * fsCall<readonly string[]>('readdir', dir.path)
+  yield * loadLinks()
+  // The shim keeps its links in a folder at the root, which no listing shows.
+  const names = (yield * fsCall<readonly string[]>('readdir', dir.path)).filter((name) => dir.path !== '.' || name !== LINK_DIR)
   const entries: ListingEntry[] = [
     { name: '.', filetype: Filetype.DIRECTORY, ino: inodeFor(dir.path) },
     { name: '..', filetype: Filetype.DIRECTORY, ino: 0n }
@@ -22,7 +28,9 @@ function * snapshot (ctx: HostContext, dir: DirectoryEntry): Op<readonly Listing
   const children = yield * all(names.map(function * (name): Op<ListingEntry> {
     const path = childPath(dir, name)
     const stat = yield * ctx.statIfExists(path)
-    return { name, filetype: stat === undefined ? Filetype.UNKNOWN : filestatOf(path, stat).filetype, ino: inodeFor(path) }
+    const link = stat !== undefined && (yield * linkOf(path, stat)) !== undefined
+    const filetype = stat === undefined ? Filetype.UNKNOWN : link ? Filetype.SYMBOLIC_LINK : filestatOf(path, stat).filetype
+    return { name, filetype, ino: inodeFor(path) }
   }))
   return [...entries, ...children]
 }
@@ -37,6 +45,7 @@ export function directoryFunctions (ctx: HostContext): ImportFamily {
         const dir = ctx.fds.get(fd)
         if (dir === undefined) return Errno.BADF
         if (dir.kind !== 'directory') return Errno.NOTDIR
+        if (denies(dir, Rights.FD_READDIR)) return Errno.NOTCAPABLE
         if (cookie === 0n || dir.listing === undefined) dir.listing = yield * snapshot(ctx, dir)
         const listing = dir.listing
         // A record cut off by the end of the buffer is still written: filling
