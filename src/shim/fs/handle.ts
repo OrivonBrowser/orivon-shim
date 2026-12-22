@@ -540,7 +540,8 @@ const S_IFCHR = 0o020000
 
 function statsOfFile (file: OpenFile, stat: FileStat): NodeStats {
   const stats = toNodeStats(stat, file.path)
-  if (file.device) stats.mode = S_IFCHR | 0o620
+  // `mode` is read-only to a program's types and set here, on the object just made.
+  if (file.device) (stats as { mode: number }).mode = S_IFCHR | 0o620
   return stats
 }
 
