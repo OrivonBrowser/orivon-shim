@@ -444,7 +444,10 @@ export function randomSuffix (): string {
 export function existsSyncCore (path: PathLike, readFileSyncFallback: (confined: string) => Uint8Array): boolean {
   let confined: string
   try {
-    if (isPicked(path)) { doAccessSync(path); return true }
+    if (isPicked(path)) {
+      try { doAccessSync(path) } catch (error) { return (error as { there?: boolean }).there === true }
+      return true
+    }
     if (ancestorOf(pathText(path)) !== undefined) return true
     confined = confineSync(path, 'access', 'fs.existsSync')
   } catch {

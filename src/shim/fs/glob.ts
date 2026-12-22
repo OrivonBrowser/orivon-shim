@@ -36,6 +36,7 @@ import { fromEventLoop } from '../uncaught.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { doReaddir, doStat } from './core.js'
 import { doLstatSync, doReaddirSync } from './core-sync.js'
+import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import { pathText } from './errors.js'
 import { direntOf as direntFrom, type NodeDirent, type NodeStats } from './stats.js'
 
@@ -310,7 +311,8 @@ class Glob {
     try {
       entry = direntOf(path, doLstatSync(path))
     } catch (error) {
-      if ((error as { code?: string }).code !== 'ENOENT') throw error
+      // The walk asks about the folder a picked one is named in, which lists nothing: the asynchronous walk passes over it too.
+      if ((error as { code?: string }).code !== 'ENOENT' && resolvePickedPath(path)?.status !== 'list') throw error
       entry = null
     }
     this.#cache.setStat(path, entry)

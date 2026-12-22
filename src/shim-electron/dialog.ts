@@ -6,7 +6,7 @@
 
 import { refuse } from './errors.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
-import { holdEmptyFile, holdPickedDirectory, holdPickedFile } from './picked-sync.js'
+import { holdEmptyFile, holdPickedDirectory, holdPickedFile, releasePicked, HOLD_LIMITS } from './picked-sync.js'
 import { createMessageBoxes, readMessageBox, showBrowserBox, type DialogWindow, type MessageBoxReturnValue } from './message-box.js'
 import type { LayerTheme } from './page-layer.js'
 import { downloadedFileHandle, fileHandleFromWeb, type WebFileHandle } from './web-file-handle.js'
@@ -73,6 +73,8 @@ export interface DialogDeps {
   /** The window boxes are drawn in and asked through; absent or `undefined` in a realm with no document. */
   readonly window?: () => DialogWindow | undefined
   readonly theme?: LayerTheme
+  /** Whether the program names synchronous file calls, so a pick is read before the dialog answers. */
+  readonly readsSync?: () => boolean
 }
 
 /** The name a picked file carries in its stand-in path when its handle reports none. */
@@ -139,6 +141,12 @@ export function createDialog (orivon: Pick<Orivon, 'fs'>, deps: DialogDeps = dia
     raise(error)
   }
   const windowNow = (): DialogWindow | undefined => deps.window?.()
+  const readsSync = (): boolean => deps.readsSync?.() ?? true
+  /** What was read for a window's pick is let go of with the window. */
+  const releasedWith = (args: readonly unknown[], paths: readonly string[]): void => {
+    const parent = parentOf(args) as { once?: (event: string, listener: () => void) => void } | null
+    parent?.once?.('closed', () => { for (const path of paths) releasePicked(path) })
+  }
   const boxes = createMessageBoxes(windowNow, deps.theme ?? NO_THEME)
   const windowFor = (api: string): DialogWindow => {
     const window = windowNow()
@@ -157,7 +165,10 @@ export function createDialog (orivon: Pick<Orivon, 'fs'>, deps: DialogDeps = dia
     try {
       if (directory) {
         const handle = await orivon.fs.userSelected({ directory: true })
-        return handle === null ? { canceled: true, filePaths: [] } : { canceled: false, filePaths: [await holdPickedDirectory(handle, reportWrite)] }
+        if (handle === null) return { canceled: true, filePaths: [] }
+        const path = await holdPickedDirectory(handle, reportWrite, HOLD_LIMITS, readsSync())
+        releasedWith(args, [path])
+        return { canceled: false, filePaths: [path] }
       }
       const extensions = allowedExtensions(options['filters'])
       for (;;) {
@@ -176,7 +187,8 @@ export function createDialog (orivon: Pick<Orivon, 'fs'>, deps: DialogDeps = dia
           continue
         }
         const filePaths: string[] = []
-        for (const handle of handles) filePaths.push(await holdPickedFile(handle, handle.name ?? PICKED_FILE_NAME, reportWrite))
+        for (const handle of handles) filePaths.push(await holdPickedFile(handle, handle.name ?? PICKED_FILE_NAME, reportWrite, HOLD_LIMITS, readsSync()))
+        releasedWith(args, filePaths)
         return { canceled: false, filePaths }
       }
     } catch (error) {
@@ -211,7 +223,9 @@ export function createDialog (orivon: Pick<Orivon, 'fs'>, deps: DialogDeps = dia
       }
       throw error
     }
-    return { canceled: false, filePath: await holdPickedFile(fileHandleFromWeb(web), web.name, reportWrite) }
+    const filePath = await holdPickedFile(fileHandleFromWeb(web), web.name, reportWrite, HOLD_LIMITS, readsSync())
+    releasedWith(args, [filePath])
+    return { canceled: false, filePath }
   }
 
   function showOpenDialogSync (): never {
@@ -299,6 +313,8 @@ export function dialogDeps (): DialogDeps {
       const picker = (globalThis as { showSaveFilePicker?: (options: SaveFilePickerOptions) => Promise<WebFileHandle> }).showSaveFilePicker
       return picker === undefined ? undefined : picker.bind(globalThis)
     },
-    warn: (message) => { console.warn(message) }
+    warn: (message) => { console.warn(message) },
+    // Set by the wait the plugin puts before an entry that names such a call (shim/fs/sync-hold.ts).
+    readsSync: () => (globalThis as Record<symbol, unknown>)[Symbol.for('orivon.shim.sync-names')] === true
   }
 }

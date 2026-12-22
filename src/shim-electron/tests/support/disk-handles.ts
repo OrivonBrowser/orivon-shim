@@ -4,7 +4,7 @@ import { readdirSync, readFileSync, statSync, writeFileSync, promises } from 'no
 import { join } from 'node:path'
 import type { DirectoryHandle, FileHandle } from '../../../contracts/handles.js'
 
-const stat = (at: string) => {
+export const stat = (at: string) => {
   const stats = statSync(at)
   return { size: stats.size, isFile: stats.isFile(), isDirectory: stats.isDirectory(), mtimeMs: stats.mtimeMs }
 }

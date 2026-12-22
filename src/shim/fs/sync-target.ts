@@ -26,7 +26,8 @@ function named<T> (syscall: string, run: () => T): T {
     return run()
   } catch (error) {
     const failure = error as { syscall?: string, message: string }
-    if (failure.syscall !== undefined && failure.syscall !== syscall) {
+    // A folder read as a file fails at the read, as Node's does.
+    if (failure.syscall !== undefined && failure.syscall !== syscall && (error as { code?: string }).code !== 'EISDIR') {
       failure.message = failure.message.replace(`, ${failure.syscall} '`, `, ${syscall} '`)
       failure.syscall = syscall
     }

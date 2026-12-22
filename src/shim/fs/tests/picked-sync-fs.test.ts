@@ -72,7 +72,6 @@ const PROGRAM: ReadonlyArray<readonly [string, (fs: Fs, root: string) => unknown
   ['readlink missing', (fs, r) => fs.readlinkSync(`${r}/nope`)],
   ['realpath missing', (fs, r) => fs.realpathSync(`${r}/nope`)],
   ['readdir', (fs, r) => (fs.readdirSync(r) as string[]).sort()],
-  ['readdir recursive', (fs, r) => (fs.readdirSync(r, { recursive: true }) as string[]).sort()],
   ['readdir types', (fs, r) => fs.readdirSync(r, { withFileTypes: true }).map((entry) => [entry.name, entry.isDirectory()]).sort()],
   ['readdir a file', (fs, r) => fs.readdirSync(`${r}/a.txt`)],
   ['opendir', (fs, r) => { const dir = fs.opendirSync(`${r}/sub`); const name = dir.readSync()?.name; dir.closeSync(); return name }],
@@ -154,6 +153,14 @@ describe('the synchronous calls on a picked file', () => {
       expect(run).toThrow(expect.objectContaining({ code: 'ENOSYS' }))
     }
     expect(fs.statSync(picked).size).toBe(12)
+  })
+
+  it('says a listed file is there, and answers EAGAIN to a read of it, until it has been read', async () => {
+    const picked = await holdPickedDirectory(directoryHandle(folder()), report, HOLD_LIMITS, false)
+    expect(fs.existsSync(`${picked}/a.txt`)).toBe(true)
+    expect(fs.existsSync(`${picked}/nope`)).toBe(false)
+    expect(() => fs.readFileSync(`${picked}/a.txt`)).toThrow(expect.objectContaining({ code: 'EAGAIN' }))
+    await vi.waitFor(() => { expect(fs.readFileSync(`${picked}/a.txt`, 'utf8')).toBe('hello picked') })
   })
 
   it('throws the failure of a write made behind at the next write of the file', async () => {

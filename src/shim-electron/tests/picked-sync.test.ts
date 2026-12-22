@@ -1,11 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { holdEmptyFile, holdPickedDirectory, holdPickedFile, readdirPickedSync, readPickedSync, statPickedSync, writePickedSync, HOLD_LIMITS } from '../picked-sync.js'
 import { resolvePickedPath } from '../picked-paths.js'
-import type { FileHandle } from '../../contracts/handles.js'
-import { directoryHandle, fileHandle } from './support/disk-handles.js'
+import type { DirectoryHandle, FileHandle } from '../../contracts/handles.js'
+import { directoryHandle, fileHandle, stat } from './support/disk-handles.js'
 
 const made: string[] = []
 function folder (files: Record<string, string>): string {
@@ -148,11 +148,13 @@ describe('a picked folder', () => {
 
   it('lists no further than its entries and keeps no more than its bytes', async () => {
     const root = folder({ 'a': '12345', 'b': '12345', 'sub/x': '1', 'sub/y': '2' })
-    const path = await holdPickedDirectory(directoryHandle(root), report, { fileBytes: 8, folderBytes: 8, entries: 4 })
+    const path = await holdPickedDirectory(directoryHandle(root), report, { ...HOLD_LIMITS, fileBytes: 8, folderBytes: 8, entries: 4 })
     expect(readdirPickedSync(path)).toEqual(['a', 'b', 'sub'])
     expect(() => readdirPickedSync(`${path}/sub`)).toThrow(/ENOSYS.*fs\.promises\.readdir/)
     const read = ['a', 'b'].map((name) => codeOf(() => readPickedSync(`${path}/${name}`)))
-    expect(read.sort()).toEqual(['ENOSYS', undefined])
+    // The one past the folder's bytes is read when it is asked for.
+    expect(read.sort()).toEqual(['EAGAIN', undefined])
+    await vi.waitFor(() => { expect(['a', 'b'].map((name) => text(readPickedSync(`${path}/${name}`)))).toEqual(['12345', '12345']) })
     expect(statPickedSync(`${path}/b`)?.size).toBe(5)
   })
 })

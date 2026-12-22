@@ -9,12 +9,14 @@ export const ABOUT = 'The file pickers and message boxes'
 export const MEMBERS: readonly SupportRow[] = [
   ...of('dialog')('different', 'showOpenDialog',
     'Opens Orivon\'s picker, and needs a click or a key press just before. The paths it answers are stand-ins (`/orivon/picked/...`) that ' +
-    '`fs` reads and writes, synchronously too: before the promise resolves the names of what was picked are listed (20,000 entries of a ' +
-    'folder) and each file up to 64 MiB is read (256 MiB of one folder), and a synchronous call past a limit throws `ENOSYS` naming the ' +
-    'asynchronous one. Synchronous calls do not see what another program changes after the pick; a synchronous write is carried out behind, ' +
-    'and one that fails is an uncaught exception. `chmodSync`, `chownSync`, `linkSync`, `statfsSync` and `fs.watch` refuse the path. A file ' +
-    'whose extension is outside `filters` is said to be so, and the picker opens again. `defaultPath`, `title`, `buttonLabel` and ' +
-    '`message` are not applied.',
+    '`fs` reads and writes, synchronously too. Where the program names a synchronous file call, the names of what was picked are listed ' +
+    '(20,000 entries of a folder) and files up to 64 MiB are read before the promise resolves; else only a folder\'s own names and each ' +
+    'file\'s size. At most 256 MiB of every pick is kept, the file used longest ago let go first, and a pick waits 20 s for the site\'s ' +
+    'call budget. A synchronous call on what is not held throws `EAGAIN` and has it read, so a later task finds it, and `ENOSYS` for a ' +
+    'file or folder past those limits. Synchronous calls do not see what another program changes after the pick; a synchronous write is ' +
+    'carried out behind, and one that fails is an uncaught exception. `chmodSync`, `chownSync`, `linkSync`, `statfsSync` and `fs.watch` ' +
+    'refuse the path. A file whose extension is outside `filters` is said to be so, and the picker opens again. `defaultPath`, `title`, ' +
+    '`buttonLabel` and `message` are not applied.',
     'opens Orivon\'s picker; needs a click just before'),
   ...of('dialog')('different', 'showSaveDialog',
     'Opens the browser\'s save dialog, with the last part of `defaultPath` as the name and `filters` as file types, and answers a stand-in path ' +
