@@ -187,7 +187,13 @@ export class ChildProcess extends EventEmitter {
     this.#killing = true
     this.killed = true
     this.#worker?.terminate()
-    queueFromEventLoop(() => { this.#frame.run(() => { this.#finish(null, name) }) })
+    queueFromEventLoop(() => {
+      this.#frame.run(() => {
+        // Node tells of the spawn before the exit, also of a child killed before it ran anything.
+        if (!this.#started && !this.#ended && this.#options.thread !== true) this.emit('spawn')
+        this.#finish(null, name)
+      })
+    })
     return true
   }
 
