@@ -1,8 +1,10 @@
 // `perf_hooks` module target (module-map.ts): the platform's own
-// `performance` and its entry classes, read from the global at load. The
+// `performance` and its entry classes, read from the global at load, the
+// observer also delivering Node's `http2` entries (perf-entries.ts). The
 // event-loop histograms Node adds have no page equivalent and refuse.
 
 import { nodeModule } from './module-proxy.js'
+import './perf-entries.js'
 
 export const performance = globalThis.performance
 export const PerformanceObserver = globalThis.PerformanceObserver
