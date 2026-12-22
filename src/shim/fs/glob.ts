@@ -35,6 +35,7 @@ import { invalidArgType, invalidOption } from '../arg-errors.js'
 import { fromEventLoop } from '../uncaught.js'
 import { doReaddir, doStat } from './core.js'
 import { doLstatSync, doReaddirSync } from './core-sync.js'
+import { ancestorStat } from './ancestors.js'
 import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import { pathText } from './errors.js'
 import { workingDirectory } from './paths.js'
@@ -74,6 +75,9 @@ function resolveIn (root: unknown, path: string): string {
   if (typeof root !== 'string') throw invalidArgType('paths[0]', 'of type string', root)
   return resolve(workingDirectory(), root, path)
 }
+
+/** The folder a picked one is named in: the walk of a pattern under a pick passes through it, and it lists nothing. */
+const isPickList = (path: string): boolean => resolvePickedPath(path)?.status === 'list'
 
 /** The entry Node's `DirentFromStats` makes of an `lstat`. */
 function direntOf (path: string, stat: NodeStats): Entry {
@@ -289,7 +293,7 @@ class Glob {
   async #answerAsync (ask: Ask): Promise<unknown> {
     if (ask.ask === 'stat') {
       try {
-        return direntOf(ask.path, await doStat(ask.path, 'lstat'))
+        return direntOf(ask.path, isPickList(ask.path) ? ancestorStat() : await doStat(ask.path, 'lstat'))
       } catch {
         return null
       }
@@ -310,10 +314,9 @@ class Glob {
     if (cached !== undefined) return cached
     let entry: Entry | null
     try {
-      entry = direntOf(path, doLstatSync(path))
+      entry = isPickList(path) ? direntOf(path, ancestorStat()) : direntOf(path, doLstatSync(path))
     } catch (error) {
-      // The walk asks about the folder a picked one is named in, which lists nothing: the asynchronous walk passes over it too.
-      if ((error as { code?: string }).code !== 'ENOENT' && resolvePickedPath(path)?.status !== 'list') throw error
+      if ((error as { code?: string }).code !== 'ENOENT') throw error
       entry = null
     }
     this.#cache.setStat(path, entry)

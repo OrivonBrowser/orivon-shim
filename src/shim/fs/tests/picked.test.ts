@@ -349,7 +349,7 @@ describe('the synchronous family on a picked path nothing was read of', () => {
       () => fs.readFileSync(file), () => fs.statSync(file), () => fs.lstatSync(file), () => fs.writeFileSync(file, 'x'),
       () => fs.appendFileSync(file, 'x'), () => fs.readdirSync(folder), () => fs.mkdirSync(`${folder}/x`), () => fs.rmSync(file),
       () => fs.unlinkSync(file), () => fs.renameSync(file, `${file}2`), () => fs.accessSync(file), () => fs.openSync(file, 'r'),
-      () => fs.realpathSync(file), () => fs.watch(file), () => fs.copyFileSync(file, `${file}2`)
+      () => fs.realpathSync(file), () => fs.copyFileSync(file, `${file}2`)
     ]
     for (const call of calls) expect(call).toThrow(expect.objectContaining({ code: 'ENOSYS' }))
     expect(fs.existsSync(file)).toBe(false)

@@ -102,7 +102,7 @@ describe('the notes of the file dialogs', () => {
     const note = noteOf('showOpenDialog')
     expect(note).toMatch(/synchronously too/)
     expect(note).toMatch(/64 MiB/)
-    for (const name of ['chmodSync', 'chownSync', 'linkSync', 'statfsSync', 'fs.watch']) expect(note).toContain(`\`${name}\``)
+    for (const name of ['chmodSync', 'chownSync', 'linkSync', 'statfsSync']) expect(note).toContain(`\`${name}\``)
     expect(noteOf('showSaveDialog')).toMatch(/`writeFileSync` returns at once/)
     for (const member of ['showSaveDialog', 'showSaveDialogSync']) expect(noteOf(member)).not.toContain('ENOSYS')
   })

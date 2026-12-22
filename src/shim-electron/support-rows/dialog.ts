@@ -14,7 +14,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'file\'s size. At most 256 MiB of every pick is kept, the file used longest ago let go first, and a pick waits 20 s for the site\'s ' +
     'call budget. A synchronous call on what is not held throws `EAGAIN` and has it read, so a later task finds it, and `ENOSYS` for a ' +
     'file or folder past those limits. Synchronous calls do not see what another program changes after the pick; a synchronous write is ' +
-    'carried out behind, and one that fails is an uncaught exception. `chmodSync`, `chownSync`, `linkSync`, `statfsSync` and `fs.watch` ' +
+    'carried out behind, and one that fails is an uncaught exception. `chmodSync`, `chownSync`, `linkSync` and `statfsSync` ' +
     'refuse the path. A file whose extension is outside `filters` is said to be so, and the picker opens again. `defaultPath`, `title`, ' +
     '`buttonLabel` and `message` are not applied.',
     'opens Orivon\'s picker; needs a click just before'),
