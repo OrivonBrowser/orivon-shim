@@ -1,69 +1,129 @@
-// `crypto.createSign` / `createVerify` (and `Sign` / `Verify`) of the page: crypto-browserify's, which sign and verify
-// an ECDSA signature in its DER form only. Node's `{ key, dsaEncoding: 'ieee-p1363' }` asks for the other form
-// (r and s side by side, the one JWT ES256 and WebCrypto use), which that package ignores on a signature it makes and
-// misreads on one it is given. Each call that asks for it is refused by name, before the package sees the key. The
-// option is read from the key argument of the call, whatever the key is: Node ignores it for an RSA key and this does not.
-// A key given as a `KeyObject` is turned into the PEM the package reads (crypto-key-args.ts) after that check. A public key
-// OpenSSL runs no operation with (a crafted RSA key) makes `verify` answer false at once, as Node's does, instead of
-// letting the package exponentiate by it. A key of an Edwards or Montgomery curve takes no part in a digest-and-sign
-// call: the package fails on its type with a message of its own, so a call it fails on such a key ends with Node's two
-// failures, one for the curves that sign with no digest (Ed25519, Ed448) and one for those that only agree on a secret
-// (X25519, X448).
+// `crypto.createSign` / `createVerify` (and `Sign` / `Verify`): Node's `lib/internal/crypto/sig.js` (MIT), a `Writable`
+// that feeds a running digest and, at `sign` or `verify`, hands the digest to the arithmetic of the one-shot `crypto.sign`
+// and `crypto.verify` (crypto-sign-oneshot.ts). Keys, padding, `saltLength`, `dsaEncoding` and the digests are therefore
+// those of the one-shot calls, and the data is never held whole.
 
-import cryptoBrowserify from 'crypto-browserify'
-import { refuseShim } from '../errors.js'
+import { Buffer } from 'buffer'
+import { Writable, type WritableOptions } from 'stream'
+import { invalidArgType } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
-import { asymmetricKeyArgument, publicKeyFailure, requireData } from './crypto-key-args.js'
+import { bytesOf, encodeBytes, isEncodingName } from './crypto-bytes.js'
+import { RunningDigest } from './crypto-digest.js'
+import { validateString } from './crypto-kdf-args.js'
+import { digestNamed as hashNamed } from './crypto-kdf-digests.js'
 import { keyKindOf } from './crypto-key-object.js'
-import { OPENSSL, openssl } from './crypto-sign-failure.js'
+import { resolveDigest, type Digest } from './crypto-sign-digest.js'
+import { preparedSignature, preparedVerification } from './crypto-sign-oneshot.js'
 
-interface Signature { sign?: (key: unknown, encoding?: string) => unknown, verify?: (key: unknown, signature: unknown, encoding?: string) => unknown }
+interface Instance {
+  [STATE]: { digest: Digest, running: RunningDigest | undefined }
+}
+const STATE = Symbol('kState')
 
-function refuseP1363 (api: string, key: unknown): void {
-  if (typeof key !== 'object' || key === null || (key as { dsaEncoding?: unknown }).dsaEncoding !== 'ieee-p1363') return
-  throw refuseShim(
-    api, 'unimplemented',
-    `${api} does not support dsaEncoding 'ieee-p1363': a signature here is DER. Take the DER form, or use crypto.subtle, whose ECDSA signatures are r and s side by side.`
-  )
+/** What Node's handle says once a signature has been asked of it, and to anything asked of it after. */
+const notInitialised = (): Error => codedError(Error, 'ERR_CRYPTO_INVALID_STATE', 'Not initialised')
+
+function init (instance: Instance, algorithm: unknown, options: unknown, api: string): void {
+  validateString(algorithm, 'algorithm')
+  const digest = digestOf(algorithm as string, api)
+  const running = RunningDigest.hash(hashNamed(digest.name)!, undefined)
+  Object.defineProperty(instance, STATE, { value: { digest, running }, configurable: true, writable: true })
+  ;(Writable as unknown as (this: unknown, options: unknown) => void).call(instance, options)
 }
 
-/** What Node's Sign and Verify end with for a key of a curve of the kind `kind` names, or `undefined` for any other key. */
-function curveKeyFailure (kind: string | undefined): Error | undefined {
-  if (kind === 'ed25519' || kind === 'ed448') return codedError(Error, 'ERR_CRYPTO_UNSUPPORTED_OPERATION', 'Unsupported crypto operation')
-  if (kind === 'x25519' || kind === 'x448') return openssl(OPENSSL.unsupportedKeyType).toSync()
-  return undefined
-}
-
-/** The object `make` returns, its method `name` refusing the encoding before the package's own method runs. */
-function guarded<T extends object> (make: (algorithm: string) => T, name: 'sign' | 'verify', api: string): (algorithm: string) => T {
-  // A function and not an arrow: `new Sign(algorithm)` is how Node's class is called, and the package's own is one.
-  return function (algorithm: string): T {
-    const instance = make(algorithm)
-    const own = (instance as Signature)[name] as (this: unknown, ...args: unknown[]) => unknown
-    ;(instance as Record<string, unknown>)[name] = function (this: unknown, key: unknown, ...rest: unknown[]) {
-      refuseP1363(api, key)
-      // A KeyObject, or an options object holding one, is read as the PEM the package reads.
-      const argument = asymmetricKeyArgument(key, name === 'sign' ? 'private' : 'public')
-      if (name === 'verify' && publicKeyFailure(key, ['rsa', 'rsa-pss'], []) !== undefined) {
-        requireData(rest[0], 'signature')
-        return false
-      }
-      try {
-        return Reflect.apply(own, this, [argument, ...rest])
-      } catch (error) {
-        // The package cannot take such a key at all, so its failure is read only once it has failed: a key of a curve is
-        // named then, and a passphrase's key derivation is not run a second time on the way to a signature.
-        const curveFailure = curveKeyFailure(keyKindOf(argument))
-        if (curveFailure === undefined) throw error
-        if (name === 'verify') requireData(rest[0], 'signature')
-        throw curveFailure
-      }
-    }
-    return instance
+/** `resolveDigest`, with the message Node's `Sign` and `Verify` have for a name that is no digest, which does not repeat it. */
+function digestOf (algorithm: string, api: string): Digest {
+  try {
+    return resolveDigest(algorithm, api)!
+  } catch (error) {
+    if ((error as { code?: string }).code !== 'ERR_CRYPTO_INVALID_DIGEST') throw error
+    throw codedError(TypeError, 'ERR_CRYPTO_INVALID_DIGEST', 'Invalid digest')
   }
 }
 
-export const createSign = guarded(cryptoBrowserify.createSign, 'sign', 'crypto.Sign#sign')
-export const createVerify = guarded(cryptoBrowserify.createVerify, 'verify', 'crypto.Verify#verify')
-export const Sign = createSign
-export const Verify = createVerify
+function running (instance: Instance): RunningDigest {
+  const held = instance[STATE].running
+  if (held === undefined) throw notInitialised()
+  return held
+}
+
+function update (this: Instance, data: unknown, encoding?: unknown): Instance {
+  if (typeof data === 'string') {
+    if (data.length % 2 !== 0 && typeof encoding === 'string' && encoding.toLowerCase() === 'hex') {
+      throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'encoding' is invalid for data of length ${String(data.length)}. Received '${encoding}'`)
+    }
+  } else if (!ArrayBuffer.isView(data)) {
+    throw invalidArgType('data', 'of type string or an instance of Buffer, TypedArray, or DataView', data)
+  }
+  running(this).update(bytesOf(data, 'data', isEncodingName(encoding) ? encoding : undefined))
+  return this
+}
+
+function write (this: Instance & { update: typeof update }, chunk: unknown, encoding: unknown, callback: (error?: Error | null) => void): void {
+  this.update(chunk, encoding)
+  callback()
+}
+
+/**
+ * The digest of what was fed, taken once. Node's handle is spent by a signature that OpenSSL then fails (a salt too long,
+ * a padding the key has not), and not by a key or an option it refuses first.
+ */
+function spend (instance: Instance): Uint8Array {
+  const hash = running(instance).digest()
+  instance[STATE].running = undefined
+  return hash
+}
+
+/** The failure Node ends with for a key of a curve that signs with no digest given: Ed448 is one this build cannot even read. */
+function refuseEdwards (key: unknown): void {
+  const kind = keyKindOf(key)
+  if (kind === 'ed25519' || kind === 'ed448') throw codedError(Error, 'ERR_CRYPTO_UNSUPPORTED_OPERATION', 'Unsupported crypto operation')
+}
+
+function sign (this: Instance, key: unknown, encoding?: unknown): Buffer | string {
+  const signWith = preparedSignature(key, 'crypto.Sign#sign', () => { refuseEdwards(key) })
+  running(this)
+  const bytes = signWith(this[STATE].digest, () => spend(this))
+  return encodeBytes(bytes, encoding)
+}
+
+function verify (this: Instance, key: unknown, signature: unknown, encoding?: unknown): boolean {
+  const verifyWith = preparedVerification(key, signature, encoding, 'crypto.Verify#verify', () => { refuseEdwards(key) })
+  running(this)
+  return verifyWith(this[STATE].digest, () => spend(this))
+}
+
+type Constructor = new (algorithm: unknown, options?: unknown) => unknown
+
+/** A class callable without `new`, as Node's `Sign` and `Verify` are. */
+function signatureClass (name: 'Sign' | 'Verify', method: typeof sign | typeof verify): Constructor {
+  const api = `crypto.create${name}`
+  // Two parameters, which `length` reports, as Node's does.
+  const made = function (this: Instance, algorithm: unknown, options: unknown): unknown {
+    if (!(this instanceof made)) return new (made as unknown as Constructor)(algorithm, options)
+    init(this, algorithm, options, api)
+    return undefined
+  }
+  Object.setPrototypeOf(made.prototype, Writable.prototype)
+  Object.setPrototypeOf(made, Writable)
+  Object.defineProperty(made, 'name', { value: name, configurable: true })
+  Object.assign(made.prototype, { _write: write, update, [name === 'Sign' ? 'sign' : 'verify']: method })
+  return made as unknown as Constructor
+}
+
+const SignClass = signatureClass('Sign', sign)
+const VerifyClass = signatureClass('Verify', verify)
+
+export const Sign = SignClass as unknown as typeof import('node:crypto').Sign
+export const Verify = VerifyClass as unknown as typeof import('node:crypto').Verify
+
+export const createSign = function createSign (algorithm: unknown, options?: WritableOptions): unknown {
+  return new SignClass(algorithm, options)
+} as unknown as typeof import('node:crypto').createSign
+
+export const createVerify = function createVerify (algorithm: unknown, options?: WritableOptions): unknown {
+  return new VerifyClass(algorithm, options)
+} as unknown as typeof import('node:crypto').createVerify
+
+Object.defineProperty(createSign, 'name', { value: 'createSign', configurable: true })
+Object.defineProperty(createVerify, 'name', { value: 'createVerify', configurable: true })

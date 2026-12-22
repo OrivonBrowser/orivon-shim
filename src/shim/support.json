@@ -1262,7 +1262,7 @@
         },
         {
           "level": "full",
-          "members": ["randomInt", "pbkdf2", "getCiphers"],
+          "members": ["randomInt", "getCiphers"],
           "note": "",
           "report": "",
           "absent": false
@@ -1290,8 +1290,8 @@
         },
         {
           "level": "security",
-          "members": ["pbkdf2Sync"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`): do not assume constant-time behaviour with a secret key. Every digest Node derives with, with Node's keys and errors, 5 to 10 times slower than Node; the callback form, `pbkdf2`, hands sha1, sha256, sha384 and sha512 to Web Crypto.",
+          "members": ["pbkdf2", "pbkdf2Sync"],
+          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`): do not assume constant-time behaviour with a secret key. Every digest Node derives with, with Node's keys and errors, 5 to 10 times slower than Node. Only the callback form with sha1, sha256, sha384 or sha512 goes to Web Crypto; any other digest it derives in JavaScript too.",
           "report": "not constant-time: {0} runs as JavaScript",
           "absent": false
         },
@@ -1305,7 +1305,7 @@
         {
           "level": "security",
           "members": ["Sign", "Verify", "createSign", "createVerify"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. ECDSA signatures are deterministic, so their bytes differ from Node's. RSA-PSS is not supported, and `dsaEncoding: 'ieee-p1363'` in `sign` or `verify` is refused by name.",
+          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. The same keys, digests and options as `sign` and `verify`: RSA with PKCS#1 v1.5 or PSS and any `saltLength`, ECDSA in DER or `ieee-p1363`. ECDSA signatures are deterministic, so their bytes differ from Node's. A `CryptoKey`, X9.31 padding and the SHAKE, MD4, MDC2 and Whirlpool digests are refused by name.",
           "report": "not constant-time: signing runs as JavaScript",
           "absent": false
         },

@@ -1,8 +1,8 @@
 // `crypto` module target (module-map.ts): crypto-browserify, plus the
 // members Node takes from the platform's Web Crypto (webcrypto, subtle,
 // getRandomValues, randomUUID), which crypto-browserify predates, and a
-// pbkdf2 that reaches SubtleCrypto without `process.browser`, and a Sign and a
-// Verify that refuse `dsaEncoding: 'ieee-p1363'` by name (crypto-signature.ts), and KeyObject with the three
+// pbkdf2 that reaches SubtleCrypto without `process.browser`, and Sign and Verify
+// over the one-shot signatures (crypto-signature.ts), and KeyObject with the three
 // create*Key functions, which the package's sign, verify, RSA, cipher and HMAC functions accept (crypto-key-args.ts), and the
 // four generateKey* functions (crypto-keygen.ts), and the one-shot sign, verify and diffieHellman (crypto-sign-oneshot.ts,
 // crypto-key-agreement.ts), the four prime functions (crypto-prime.ts), and the key derivation functions hkdf, scrypt and

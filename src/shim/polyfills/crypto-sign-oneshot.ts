@@ -10,7 +10,8 @@ import { refuseShim } from '../errors.js'
 import { codedError } from '../node-errors.js'
 import { type DsaEncoding, signEcdsa, verifyEcdsa } from './crypto-ecdsa.js'
 import { signEd25519, verifyEd25519 } from './crypto-eddsa.js'
-import type { AsymmetricKey } from './crypto-key-encoding.js'
+import { bytesOf as textOrBytes } from './crypto-bytes.js'
+import type { AsymmetricKey, RsaKey as RsaSigningKey } from './crypto-key-encoding.js'
 import {
   type KeyObject, asymmetricKeyOf, bytesOf, createPrivateKey, createPublicKey, invalidValue, isBinary, isCryptoKey, isKeyObject, wrongKeyObjectType, wrongType
 } from './crypto-key-object.js'
@@ -127,6 +128,51 @@ function verifyJob (key: AsymmetricKey, digest: Digest | undefined, data: Uint8A
   if (key.kind === 'rsa' || key.kind === 'rsa-pss') return verifyRsa(key, digest, data, signature, options)
   if (key.kind === 'ec') return verifyEcdsa(key, (digest ?? defaultDigest()).hash(data), signature, options.dsaEncoding)
   return verifyEd25519(key.publicKey, data, signature)
+}
+
+// ---------------------------------------------------------------------------------------------------- the streams
+
+/** Takes the digest of what a `Sign` or a `Verify` was fed, which spends the object. */
+type Spend = () => Uint8Array
+
+/**
+ * `Sign#sign` up to the digest: the key and the options are read, and refused, before the object is spent. The result
+ * signs the digest of `digest` that `spend` gives.
+ */
+export function preparedSignature (key: unknown, api: string, refuseKey: () => void): (digest: Digest, spend: Spend) => Buffer {
+  if (!key) throw keyRequired()
+  const options = readOptions(key)
+  refuseKey()
+  const material = readKey(key, 'private', api)
+  refuseUnbuilt(material, options, api)
+  return (digest, spend) => {
+    return runJob(() => {
+      checkInit(material, digest, options.context)
+      const hash = spend()
+      return material.kind === 'ec' ? signEcdsa(material, hash, options.dsaEncoding) : signRsa(material as RsaSigningKey, digest, hash, options, true)
+    }, (signature) => Buffer.from(signature), undefined)!
+  }
+}
+
+/** `Verify#verify` up to the digest, as `preparedSignature` is `Sign#sign`: Node reads the signature after the options. */
+export function preparedVerification (
+  key: unknown, signature: unknown, encoding: unknown, api: string, refuseKey: () => void
+): (digest: Digest, spend: Spend) => boolean {
+  // A key that is no string, buffer or object fails on its type before any option is read from it.
+  if (typeof key !== 'string' && (typeof key !== 'object' || key === null)) readKey(key, 'public', api)
+  const options = readOptions(key)
+  const proof = textOrBytes(signature, 'signature', encoding).slice()
+  refuseKey()
+  const material = readKey(key, 'public', api)
+  refuseUnbuilt(material, options, api)
+  return (digest, spend) => {
+    return runJob(() => {
+      checkInit(material, digest, options.context)
+      const hash = spend()
+      if (material.kind === 'ec') return verifyEcdsa(material, hash, proof, options.dsaEncoding)
+      return verifyRsa(material as RsaSigningKey, digest, hash, proof, options, true)
+    }, (valid) => valid, undefined)!
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------- the members
