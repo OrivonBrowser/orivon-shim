@@ -9,8 +9,12 @@ import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk
 import { entryNameFor } from '../../fs/link-entry-name.js'
 import { encodeEntry, LINK_DIR } from '../../fs/link-store.js'
 import type { WasiFs } from '../../wasi/context.js'
+import { GuestMemory } from '../../wasi/memory.js'
 import { Fdflags, Oflags } from '../../wasi/preview1/flags.js'
-import type { Call } from '../kernel/types.js'
+import { fileDescriptorCalls } from '../kernel/calls/files-fd.js'
+import type { Call, OpenFile } from '../kernel/types.js'
+import { vfsFor } from '../kernel/vfs/index.js'
+import { poll } from '../kernel/waiting/poll.js'
 import { errnoOf, type ErrnoName } from '../kernel/vfs/errno.js'
 import { makeDirectory, makeSymlink, removeDirectory, renamePath, unlinkFile } from '../kernel/vfs/names.js'
 import { openPath } from '../kernel/vfs/open.js'
@@ -293,5 +297,62 @@ describe('the records of files', () => {
     const started = performance.now()
     for (let i = 0; i < 16_000; i++) vfs.nodes.drop(`tree/folder/file${i}`)
     expect(performance.now() - started).toBeLessThan(2000)
+  })
+})
+
+/** A call of a program that holds `file` as descriptor 3, with a memory of its own. */
+function callWith (fs: WasiFs, file: (vfs: Vfs) => Promise<OpenFile> | OpenFile): { call: Call, view: DataView, start: () => Promise<Vfs> } {
+  const memory = new WebAssembly.Memory({ initial: 2 })
+  const guest = new GuestMemory()
+  guest.bind(memory)
+  let held: OpenFile | undefined
+  const kernel = { options: { fs, fetchFile: async () => undefined }, processes: new Map() }
+  const fds = { get: () => ({ file: held }), need: () => ({ file: held }) }
+  const call = {
+    kernel,
+    memory: guest,
+    process: { fds, env: [], cwd: '/' },
+    wait: async (_sources: unknown, check: () => unknown) => check()
+  } as unknown as Call
+  const start = async (): Promise<Vfs> => {
+    const vfs = vfsFor(call.kernel)
+    held = await file(vfs)
+    return vfs
+  }
+  return { call, view: new DataView(memory.buffer), start }
+}
+
+describe('what the calls on an open file report', () => {
+  it('lists an entry the broker refuses to describe, without its kind', async () => {
+    const { disk: made } = await world()
+    await made.orivon.fs.mkdir('d')
+    await made.orivon.fs.writeFile('d/out', bytes('x'))
+    const fs: WasiFs = Object.assign(Object.create(made.orivon.fs) as WasiFs, {
+      stat: async (path: string) => {
+        if (path === 'd/out') throw Object.assign(new Error('leads out'), { code: 'denied' })
+        return await made.orivon.fs.stat(path)
+      }
+    })
+    const { call, view, start } = callWith(fs, (vfs) => vfs.openDirectory('/d'))
+    await start()
+    expect(await fileDescriptorCalls['fd_readdir']?.(call, 3, 1024, 4096, 0n, 0)).toBe(0)
+    const names = new TextDecoder().decode(new Uint8Array(view.buffer, 1024, view.getUint32(0, true)))
+    expect(names).toContain('out')
+  })
+
+  it('polls a regular file with the bytes left in it', async () => {
+    const { vfs, disk: made } = await world()
+    await put(vfs, '/f', '0123456789')
+    const { call, view, start } = callWith(made.orivon.fs, async (other) => {
+      const file = await open(other, '/f')
+      await file.read(noCall, 4)
+      return file
+    })
+    await start()
+    // One subscription: read, on descriptor 3.
+    view.setUint8(64 + 8, 1)
+    view.setUint32(64 + 16, 3, true)
+    await poll(call, 64, 256, 1, 0)
+    expect(view.getBigUint64(256 + 16, true)).toBe(6n)
   })
 })

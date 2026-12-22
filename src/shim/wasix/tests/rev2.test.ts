@@ -1,4 +1,4 @@
-// What a thread's side of the host gets right: contexts, vfork, signals while a program only reads the clock, fork while
+// What a thread's side of the host gets right: contexts, vfork, signals while a program only reads the clock or retries a futex, fork while
 // the memory grows, a signal handler below call_dynamic, a guest that cannot be made.
 
 import esbuild from 'esbuild'
@@ -36,6 +36,10 @@ describe('a thread\'s own side of the host', () => {
   it('takes a signal while the program only reads the clock', async () => {
     expect((await run('clock')).stdout).toBe('handler ran 1\n')
   }, 10_000)
+
+  it('takes a signal while the program only retries a futex', async () => {
+    expect((await run('futex')).stdout).toBe('handler ran 1\n')
+  }, 15_000)
 
   it('runs a handler that uses setjmp below call_dynamic, and gives the stack pointer back', async () => {
     const result = await run('handler', 'asyncify')
