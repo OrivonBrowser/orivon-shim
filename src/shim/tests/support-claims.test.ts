@@ -616,19 +616,25 @@ describe('where a member works but not as Node does', () => {
     expect(row?.note).toMatch(/next tick/)
   })
 
-  it('on a page the capture callback takes what a nextTick or setImmediate callback throws, and a timer\'s throw and an unhandled rejection reach the page\'s own handlers', async () => {
-    // A fresh Node holds the page's process on a target of its own, so Node's `uncaughtException` and `unhandledRejection`
-    // stand for the window's `error` and `unhandledrejection`, which the page's own handlers listen to.
+  it('on a page the capture callback takes what a nextTick, setImmediate or timer callback throws, and an unhandled rejection, as Node\'s does', async () => {
+    // A fresh Node holds the page's process on a target of its own, and its `uncaughtException` and `unhandledRejection`
+    // stand for the window: each is dispatched to what the target listens to, and is the page's own when nothing takes it.
     const folder = mkdtempSync(join(nodeOs.tmpdir(), 'orivon-capture-'))
     const built = await esbuild.build({ entryPoints: [fileURLToPath(new URL('../globals.ts', import.meta.url))], bundle: true, platform: 'neutral', format: 'esm', write: false, logLevel: 'silent' })
     writeFileSync(join(folder, 'globals.mjs'), built.outputFiles[0]?.text ?? '')
     const program = `
       import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR } from './globals.mjs'
-      const seen = { callback: [], pageError: [], pageRejection: [] }
-      process.on('uncaughtException', (error) => seen.pageError.push(error.message))
-      process.on('unhandledRejection', (reason) => seen.pageRejection.push(reason.message))
-      const target = {}
-      installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY, reportError: (error) => seen.pageError.push('reported ' + error.message) }, target)
+      const seen = { callback: [], page: [] }
+      const listeners = {}
+      const dispatch = (type, fields, message) => {
+        let taken = false
+        for (const listener of listeners[type] ?? []) listener({ ...fields, preventDefault: () => { taken = true } })
+        if (!taken) seen.page.push(message)
+      }
+      process.on('uncaughtException', (error) => dispatch('error', { error, message: error.message }, error.message))
+      process.on('unhandledRejection', (reason, promise) => dispatch('unhandledrejection', { reason, promise }, reason.message))
+      const target = { addEventListener: (type, listener) => { (listeners[type] ??= []).push(listener) }, removeEventListener: () => {} }
+      installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY, reportError: (error) => seen.page.push('reported ' + error.message) }, target)
       target.process.setUncaughtExceptionCaptureCallback((error) => seen.callback.push(error.message))
       target.process.nextTick(() => { throw new Error('tick') })
       target.setImmediate(() => { throw new Error('immediate') })
@@ -639,14 +645,14 @@ describe('where a member works but not as Node does', () => {
     writeFileSync(join(folder, 'program.mjs'), program)
     const run = spawnSync(process.execPath, ['--no-warnings', join(folder, 'program.mjs')], { encoding: 'utf8' })
     rmSync(folder, { recursive: true, force: true })
-    expect(JSON.parse(run.stdout)).toEqual({ callback: ['tick', 'immediate'], pageError: ['timeout'], pageRejection: ['rejection'] })
+    const seen = JSON.parse(run.stdout) as { callback: string[], page: string[] }
+    expect({ callback: [...seen.callback].sort(), page: seen.page }).toEqual({ callback: ['immediate', 'rejection', 'tick', 'timeout'], page: [] })
     // The row says so, and says where a forked child or a thread differs.
     const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ name: string, runtime: string, rows: Array<{ members: string[], note: string }> }> }
     const row = table.modules.find((entry) => entry.runtime === 'node' && entry.name === 'process')?.rows.find((entry) => entry.members.includes('setUncaughtExceptionCaptureCallback'))
-    expect(row?.note).toMatch(/`nextTick` or `setImmediate`/)
-    expect(row?.note).toMatch(/timer[^.]*unhandled rejection[^.]*page's own handlers/)
+    expect(row?.note).toMatch(/a tick, a timer, a DOM listener[^.]*capture callback/)
+    expect(row?.note).toMatch(/rejection nobody handled/)
     expect(row?.note).toMatch(/forked child or a thread/)
-    expect(row?.note).not.toMatch(/\(a tick, an immediate, an unhandled rejection\)/)
   })
 })
 

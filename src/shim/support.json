@@ -2689,7 +2689,7 @@
           "members": [
             "openStdin", "setUncaughtExceptionCaptureCallback", "hasUncaughtExceptionCaptureCallback"
           ],
-          "note": "`openStdin` resumes `process.stdin`, which ends at once on a page. An uncaught error (a tick, a timer, a DOM listener) reaches the capture callback, else the `'uncaughtException'` listeners, after `'uncaughtExceptionMonitor'`; a rejection nobody handled reaches `'unhandledRejection'`, else the same as an error, and `'rejectionHandled'` follows. A page listens to its own `error` and `unhandledrejection` only while the program listens, and what nothing takes is the page's to print: the page goes on, where Node exits. An error the callback throws is reported to the page, where Node exits with code 7.",
+          "note": "`openStdin` resumes `process.stdin`, which ends at once on a page. An uncaught error (a tick, a timer, a DOM listener) reaches the capture callback, else the `'uncaughtException'` listeners, after `'uncaughtExceptionMonitor'`; a rejection nobody handled reaches `'unhandledRejection'`, else the same as an error, and `'rejectionHandled'` follows. A page listens to its own `error` and `unhandledrejection` only while the program listens, and what nothing takes is the page's to print: the page goes on, where Node exits. A forked child or a thread routes uncaught errors and unhandled rejections to them too. An error the callback throws is reported to the page, where Node exits with code 7.",
           "report": "an unhandled error is reported to the page, not fatal",
           "absent": false
         },
