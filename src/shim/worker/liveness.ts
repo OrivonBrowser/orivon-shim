@@ -6,6 +6,7 @@
 
 export class Liveness {
   #refs = 0
+  #taken = 0
   #checking = false
   readonly #onIdle: () => void
   readonly #later: (run: () => void) => void
@@ -15,7 +16,10 @@ export class Liveness {
     this.#later = later
   }
 
-  ref (): void { this.#refs++ }
+  ref (): void { this.#refs++; this.#taken++ }
+
+  /** How many references were ever taken: what tells whether anything was waited for between two moments. */
+  get taken (): number { return this.#taken }
 
   unref (): void {
     this.#refs = Math.max(0, this.#refs - 1)

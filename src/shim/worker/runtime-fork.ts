@@ -107,14 +107,24 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
   if (scope.process === undefined) installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, scope)
   const proc = scope.process as BaseProcess
   let exited = false
+  let ending = false
+  // What a 'beforeExit' listener left to run in promises and ticks runs before the child ends, as Node drains them after
+  // the event; what it left pending keeps the child alive, and the event comes again once that is done.
   const liveness: Liveness = new Liveness(() => {
-    if (exited) return
-    const code = proc.exitCode ?? 0
-    proc.emit('beforeExit', code)
-    if (!liveness.idle) return
-    proc._exiting = true
-    proc.emit('exit', code)
-    end(code)
+    if (exited || ending) return
+    ending = true
+    const taken = liveness.taken
+    proc.emit('beforeExit', proc.exitCode ?? 0)
+    later(() => {
+      ending = false
+      if (exited || !liveness.idle) return
+      // Something was waited for and is done since the event: the loop ran again.
+      if (liveness.taken !== taken) { liveness.ref(); liveness.unref(); return }
+      const code = proc.exitCode ?? 0
+      proc._exiting = true
+      proc.emit('exit', code)
+      end(code)
+    })
   }, (run) => { later(run) })
   const later = trackScope(scope as Parameters<typeof trackScope>[0], liveness)
   scope.orivon = createOrivonClient(start.orivon, liveness, start.orivonMail)
