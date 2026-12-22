@@ -5,13 +5,15 @@
 //
 // A handle a call returns stays here, named by a number; the Worker calls
 // its methods by that number. Its byte streams are transferred to the
-// Worker whole. A stream whose chunks are themselves handles
-// (TcpServer.connections) is pumped instead, one handle per chunk. A call
-// marked `sync` is answered through sync-channel.ts instead of a message.
+// Worker whole, a writable one through relayed-writable.ts. A stream whose
+// chunks are themselves handles (TcpServer.connections) is pumped instead,
+// one handle per chunk. A call marked `sync` is answered through
+// sync-channel.ts instead of a message.
 
 import { pageFs, type PageMail, whileWaiting } from './page-wait.js'
 import { decode, Mailbox } from './port-mailbox.js'
 import { type WireError, toWireError } from './protocol.js'
+import { isWritableDescriptor, type Relayed, relayWritable, type WritableDescriptor } from './relayed-writable.js'
 import { CALL_BY, LATE, NOTICES, ReplyWriter, STORE_CHANGE, STORE_SHARED, type SharesNames, encodeReply } from './sync-channel.js'
 
 /** The `orivon.fs` calls the page's blocking twin has a form of. */
@@ -24,7 +26,8 @@ const HANDLE_STREAMS = new Set(['connections'])
 
 export type CallBody =
   | { readonly path: readonly string[], readonly args: readonly unknown[] }
-  | { readonly handle: number, readonly method: string, readonly args: readonly unknown[] }
+  /** `sent`, on `close`: the chunks the Worker posted to each of the handle's writable streams before it, by stream number. */
+  | { readonly handle: number, readonly method: string, readonly args: readonly unknown[], readonly sent?: ReadonlyArray<readonly [number, number]> }
   /**
    * child_process's spawnSync/execSync/execFileSync (SPAWN_SYNC,
    * sync-channel.ts): not an orivon.* call, so it carries its own opaque
@@ -78,9 +81,11 @@ export type ServerMessage =
   | { readonly id: number, readonly ok: true, readonly value: unknown, readonly shared?: true }
   | { readonly id: number, readonly ok: false, readonly error: WireError & { readonly platformCode?: string }, readonly shared?: true }
   | { readonly closed: number, readonly error?: WireError & { readonly platformCode?: string } }
+  /** A transferred writable is over: closed or aborted as the Worker asked, or failed. */
+  | { readonly written: number, readonly error?: WireError & { readonly platformCode?: string } }
   | { readonly stream: number, readonly chunk?: unknown, readonly done?: true, readonly error?: WireError & { readonly platformCode?: string } }
 
-interface LiveHandle { readonly handle: Record<string, unknown> }
+interface LiveHandle { readonly handle: Record<string, unknown>, /** Its writable streams. */ readonly writing?: readonly Relayed[] }
 
 export interface OrivonServer {
   /** Closes every handle the Worker still holds: a Worker that ends leaves nothing open in the broker. */
@@ -185,6 +190,8 @@ function channelOf (buffer: unknown): ReplyWriter | undefined {
 export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: RunSpawnSync, mail?: PageMail): OrivonServer {
   const handles = new Map<number, LiveHandle>()
   const readers = new Map<number, ReadableStreamDefaultReader<unknown>>()
+  /** The writable streams a Worker holds, until each is over. */
+  const writables = new Map<number, Relayed>()
   /** Every spawnSync grandchild currently running on this server's behalf -- killed by dispose(), never otherwise (each entry removes itself once its own call finishes, win or lose). */
   const liveSpawnSync = new Set<() => void>()
   /** The calls a Worker may still abandon, by call id. */
@@ -197,6 +204,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
   listen()
 
   const encode = (value: unknown, transfer: Transferable[]): unknown => {
+    if (value instanceof WritableStream) return relay(value, transfer)
     if (isStream(value)) { transfer.push(value as unknown as Transferable); return value }
     if (isHandle(value)) return describe(value, transfer)
     if (Array.isArray(value)) return value.map((item) => encode(item, transfer))
@@ -204,9 +212,21 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
     return Object.fromEntries(Object.entries(value as object).map(([key, item]) => [key, encode(item, transfer)]))
   }
 
+  const relay = (stream: WritableStream<unknown>, transfer: Transferable[]): WritableDescriptor => {
+    const id = nextId++
+    const relayed = relayWritable(stream, (error) => {
+      writables.delete(id)
+      if (!disposed) post({ written: id, ...(error === undefined ? {} : { error: wireErrorOf(error) }) })
+    })
+    writables.set(id, relayed)
+    transfer.push(relayed.stream as unknown as Transferable)
+    return { __orivonWritable: id, stream: relayed.stream }
+  }
+
   const describe = (handle: Record<string, unknown>, transfer: Transferable[]): HandleDescriptor => {
     const id = nextId++
-    handles.set(id, { handle })
+    const writing: Relayed[] = []
+    handles.set(id, { handle, writing })
     const methods: string[] = []
     const data: Record<string, unknown> = {}
     const pumped: Record<string, number> = {}
@@ -215,7 +235,11 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
       const value = handle[name]
       if (typeof value === 'function') methods.push(name)
       else if (value instanceof ReadableStream && HANDLE_STREAMS.has(name)) pumped[name] = pump(value)
-      else data[name] = encode(value, transfer)
+      else {
+        const encoded = data[name] = encode(value, transfer)
+        const relayed = isWritableDescriptor(encoded) ? writables.get(encoded.__orivonWritable) : undefined
+        if (relayed !== undefined) writing.push(relayed)
+      }
     }
     const closed = handle.closed as Promise<void> | undefined
     void closed?.then(
@@ -308,6 +332,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
       } else if ('storeChange' in request) {
         value = await (globalThis as { [STORE_CHANGE]?: (order: unknown) => Promise<unknown> })[STORE_CHANGE]?.(request.storeChange)
       } else {
+        if ('sent' in request && request.sent !== undefined) await Promise.all(request.sent.map(async ([id, count]) => { await writables.get(id)?.written(count) }))
         const { fn, self } = target(request)
         if (typeof fn !== 'function') throw new TypeError(`orivon has no method ${'path' in request ? request.path.join('.') : request.method}`)
         const args = [...request.args]
@@ -458,7 +483,10 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
       liveSpawnSync.clear()
       const open = [...handles.values()]
       handles.clear()
-      await Promise.allSettled(open.map(async ({ handle }) => { await (handle.close as () => Promise<void>)() }))
+      await Promise.allSettled(open.map(async ({ handle, writing = [] }) => {
+        await Promise.all(writing.map(async (relayed) => { await relayed.written(relayed.arrived()) }))
+        await (handle.close as () => Promise<void>)()
+      }))
     }
   }
 }
