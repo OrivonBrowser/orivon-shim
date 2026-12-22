@@ -1,6 +1,6 @@
 // The two messages of a signal across a fork's channel. A Worker cannot be sent
 // a signal, so the parent sends one as an internal message to a child that
-// said it listens for it (signal-client.ts, node-runner.js), and ends any
+// said it listens for it (child-signals-install.ts, node-runner.js), and ends any
 // other child at once, as the operating system does for a process with no handler.
 
 /** Signals a program can handle; SIGKILL and SIGSTOP never reach a listener. */

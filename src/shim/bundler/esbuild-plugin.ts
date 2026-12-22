@@ -415,8 +415,6 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
     setup (build) {
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))
       const optional = registerOptions(build, options, PACKAGE_SOURCES, TABLE.virtualRoot)
-      // A forked child tells its parent which signals it listens for, so it can be stopped gracefully (child-process/signal-client.ts).
-      if (options.modules !== 'shared') build.initialOptions.inject = [...build.initialOptions.inject ?? [], join(SHIM_DIR, 'child-process', 'signal-client.ts')]
       // Before the source pass, whose `onLoad` would otherwise answer for the entry the hold stands in for.
       registerSyncHold(build, {
         shared: options.modules === 'shared',

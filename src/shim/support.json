@@ -2604,8 +2604,8 @@
         },
         {
           "level": "different",
-          "members": ["pid", "ppid", "execArgv", "execPath", "env"],
-          "note": "Fixed values: `pid` 1, `ppid` 0, `execArgv` empty, `execPath` an empty string, and `env` holding only `HOME`, `USERPROFILE`, `APPDATA`, `TMPDIR`, `TMP` and `TEMP`.",
+          "members": ["pid", "ppid", "argv", "execArgv", "execPath", "env"],
+          "note": "Fixed values: `pid` 1, `ppid` 0, `argv` and `execArgv` empty, `execPath` `'/usr/local/bin/node'`, which names Node though no file is there, and `env` holding only `HOME`, `USERPROFILE`, `APPDATA`, `TMPDIR`, `TMP`, `TEMP` and a `PATH` of the usual three folders.",
           "report": "answers a fixed value, not this device",
           "absent": false
         },
@@ -2645,11 +2645,11 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["execve"],
-          "note": "A Node process replaces itself with another program image; a page has none to replace. It reads `undefined`, as `execve` does in Node on Windows.",
-          "report": "reads undefined, so a call is a TypeError",
-          "absent": true
+          "note": "Node's warning and argument checks, then `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, as Node gives on a platform that cannot replace a process: a page has no program image to replace. In a thread it throws `ERR_WORKER_UNSUPPORTED_OPERATION`, as in Node.",
+          "report": "throws ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
+          "absent": false
         },
         {
           "level": "different",
@@ -2845,7 +2845,7 @@
         {
           "level": "partial",
           "members": ["fork"],
-          "note": "The module runs in a Web Worker with a Node-shaped `process`. orivon-sdk bundles it for Orivon, serves it at the address the fork writes and lists it in the manifest's assets. A site built without orivon-sdk needs an ES module already bundled for the browser, served at its path on the site and listed in the manifest's assets.",
+          "note": "The module runs in a Web Worker with a Node-shaped `process`. orivon-sdk bundles it for Orivon, serves it at the address the fork writes and lists it in the manifest's assets. A site built without orivon-sdk needs an ES module already bundled for the browser, served at its path on the site and listed in the manifest's assets. `execArgv` is accepted and no flag has an effect, `execPath` may only name Node, `stdio` takes modes, descriptors and streams but nothing past stderr, `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` (or `SIGINT`, `SIGHUP`, `SIGQUIT`, `SIGUSR2`) reaches a child that listens for it, when the child's bundle imports `fs`, `net`, `http` or `child_process` or the child host runs this runtime; any other signal, or a child with no listener, ends at once.",
           "report": "runs in a Web Worker, not in a process of its own",
           "absent": false
         },
@@ -2857,10 +2857,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["spawn", "execFile"],
-          "note": "Run only WASI programs and JavaScript, and, as `exec` does, the shell and its utilities. A system binary fails with `ENOENT`.",
-          "report": "runs WebAssembly programs, not one installed on the computer",
+          "note": "Run `node` and WebAssembly programs the site ships; a program that is not installed is `ENOENT` and a native one `ENOEXEC`. `node` (`process.execPath`, `node.exe`, `/usr/bin/env node`) runs a script the site serves as `fork` does, and `-e`, `-p`, `-` and a file the program wrote in the site's folder in the site's `orivon-node.js` (one of `shimAssets()`, listed in the manifest's assets; `-e`, `-p` and stdin need `'unsafe-eval'`), where a file's further `require`s need a cross-origin isolated site. `stdio` takes modes, descriptors and streams, nothing past stderr; `options.shell`, `sh -c` and a utility by name run in the shell `exec` uses; `uid`/`gid` other than the program's own are `EPERM`. A `SIGTERM` reaches a child that listens for it, on the terms of `fork`.",
+          "report": "runs node, WebAssembly and a shell, not installed programs",
           "absent": false
         },
         {
@@ -2878,10 +2878,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["_forkChild"],
-          "note": "A Node internal.",
-          "report": "not built: a call throws by name",
+          "note": "A descriptor here is no pipe, so `process` gets the channel's members and each send fails `EBADF`, as in Node with such a descriptor.",
+          "report": "the channel over a descriptor carries nothing",
           "absent": false
         }
       ]

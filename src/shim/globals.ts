@@ -1948,6 +1948,28 @@ export function installGlobals (
     }
   }
 
+  // Node's `execve` up to the system call: its warning and its argument checks, then the error Node gives on a platform
+  // that cannot replace a process.
+  function execve (execPath: unknown, args: unknown = [], env: unknown = process.env): never {
+    emitExperimentalWarning('process.execve')
+    if (typeof execPath !== 'string') throw invalidArgType('execPath', 'of type string', execPath)
+    if (!Array.isArray(args)) throw nativeError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "args" argument must be an instance of Array. ${receivedText(args)}`)
+    args.forEach((arg: unknown, index) => {
+      if (typeof arg !== 'string' || arg.includes('\0')) {
+        const shown = typeof arg === 'string' ? `'${arg.replaceAll('\0', '\\x00')}'` : String(arg)
+        throw nativeError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'args[${index}]' must be a string without null bytes. Received ${shown}`)
+      }
+    })
+    if (env === null || typeof env !== 'object' || Array.isArray(env)) throw nativeError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "env" argument must be of type object. ${receivedText(env)}`)
+    for (const [key, value] of Object.entries(env)) {
+      if (typeof value !== 'string' || key.includes('\0') || value.includes('\0')) {
+        const entries = Object.entries(env).map(([name, item]) => `${name}: ${typeof item === 'string' ? `'${item}'` : String(item)}`)
+        throw nativeError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'env' must be an object with string keys and values without null bytes. Received { ${entries.join(', ')} }`)
+      }
+    }
+    throw nativeError(TypeError, 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM', 'The feature process.execve is unavailable on the current platform, which is being used to run Node.js')
+  }
+
   // Node links no addon of its own binding: every name is refused.
   function _linkedBinding (name: unknown): never {
     throw nativeError(Error, 'ERR_INVALID_MODULE', `No such binding was linked: ${String(name)}`)
@@ -1967,11 +1989,11 @@ export function installGlobals (
     // '[object process]' in Node, which is how detect-node-style checks tell it apart.
     [Symbol.toStringTag]: 'process',
     platform: node.platform,
-    env: { HOME: root, USERPROFILE: root, APPDATA: root, TMPDIR: tmpdir, TMP: tmpdir, TEMP: tmpdir },
+    env: { HOME: root, USERPROFILE: root, APPDATA: root, TMPDIR: tmpdir, TMP: tmpdir, TEMP: tmpdir, PATH: '/usr/local/bin:/usr/bin:/bin' },
     version: `v${node.node}`,
     argv: [],
     execArgv: [],
-    execPath: '',
+    execPath: '/usr/local/bin/node',
     pid: 1,
     ppid: 0,
     title: 'node',
@@ -1979,6 +2001,7 @@ export function installGlobals (
     nextTick,
     memoryUsage,
     umask,
+    execve,
 
     // The emitter's layout, ending the program, signals, the working directory and `ref`/`unref`.
     _events: initialEvents(),

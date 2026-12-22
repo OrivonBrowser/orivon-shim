@@ -11,7 +11,7 @@ import { codedError } from '../node-errors.js'
 import { lineSink } from '../wasi/stdio.js'
 import { registerChild, releaseChild } from './pids.js'
 import { CHILD_PIPE, readFrom, writeTo, type Redirect } from './stdio.js'
-import { isSignalReport, signalMessage } from './signals.js'
+import { isSignalReport, signalMessage } from '../child-signals.js'
 import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
 import type { OrivonServer } from '../worker/orivon-server.js'
 import { isInternalMessage, type FromWorker, type StreamName, type ToWorker, type WorkerLike } from '../worker/protocol.js'
@@ -88,6 +88,8 @@ export class ChildProcess extends EventEmitter {
   signalCode: string | null = null
   killed = false
   connected: boolean
+  /** Node's handle of the IPC channel: an object while it is open, `null` after, absent for a child made with none. */
+  channel?: { ref (): void, unref (): void, refCounted (): void, unrefCounted (): void } | null
   readonly #options: ChildOptions
   #worker: WorkerLike | undefined
   #server: OrivonServer | undefined
@@ -107,6 +109,7 @@ export class ChildProcess extends EventEmitter {
     this.spawnfile = options.spawnfile
     this.spawnargs = options.spawnargs
     this.connected = options.ipc
+    if (options.ipc) this.channel = { ref: () => {}, unref: () => {}, refCounted: () => {}, unrefCounted: () => {} }
     const [stdinMode, stdoutMode, stderrMode] = options.stdio
     this.stdin = stdinMode === 'pipe' ? this.#stdinStream() : null
     this.stdout = stdoutMode === 'pipe' ? new OutputStream() : null
@@ -188,13 +191,18 @@ export class ChildProcess extends EventEmitter {
 
   disconnect (): void {
     if (!this.connected) throw codedError(Error, 'ERR_IPC_DISCONNECTED', 'IPC channel is already disconnected')
-    this.connected = false
+    this.#closeChannel()
     this.#post({ type: 'disconnect' })
     queueFromEventLoop(() => { this.emit('disconnect') })
   }
 
   ref (): void {}
   unref (): void {}
+
+  #closeChannel (): void {
+    this.connected = false
+    if (this.channel !== undefined) this.channel = null
+  }
 
   #post (message: ToWorker): void {
     if (this.#worker === undefined) this.#queued.push(message)
@@ -227,7 +235,7 @@ export class ChildProcess extends EventEmitter {
     }
     // No child_process listener names this: it exists so worker_threads.Worker (thread.ts), which wraps a ChildProcess, can relay an uncaught error as its own 'error' event.
     else if (message.type === 'crash') this.emit('crash', message.error)
-    else if (message.type === 'disconnect' && this.connected) { this.connected = false; this.emit('disconnect') }
+    else if (message.type === 'disconnect' && this.connected) { this.#closeChannel(); this.emit('disconnect') }
     else if (message.type === 'failed') {
       const err = message.error
       // Shim finding 14: a host-routed spawn used to lose everything but
@@ -271,7 +279,7 @@ export class ChildProcess extends EventEmitter {
     this.exitCode = code
     this.signalCode = signal
     const wasConnected = this.connected
-    this.connected = false
+    this.#closeChannel()
     this.#worker?.terminate()
     void this.#server?.dispose()
     this.#inherit.stdout.flush()

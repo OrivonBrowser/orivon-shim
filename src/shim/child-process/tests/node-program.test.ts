@@ -10,7 +10,7 @@ import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk
 import * as fs from '../../fs/fs.js'
 import { _forkChild, type ChildProcess, fork, spawn } from '../index.js'
 import { isNodePath, nodeArguments, parseNodeArguments } from '../node-program.js'
-import { installSignals } from '../signals.js'
+import { installSignals } from '../../child-signals.js'
 import { forkModules } from './support/in-process-worker.js'
 
 vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker }))
@@ -139,7 +139,7 @@ describe('a signal to a child that listens for it', () => {
     forkModules.set(`${ORIGIN}/graceful.js`, (scope) => {
       const { process } = scope as unknown as Scope
       installSignals(process)
-      process.on('SIGTERM', (name) => { process.stdout.write(`got ${String(name)}`, () => { process.exit(7) }) })
+      process.on('SIGTERM', (name) => { process.stdout.write(`got ${String(name)}`, () => { try { process.exit(7) } catch {} }) })
       process.on('message', () => {})
       process.send('ready')
     })
@@ -173,7 +173,7 @@ function caught (run: () => unknown): { name: string, code?: string, message: st
 describe('process.execve', () => {
   it('checks its arguments with Node\'s errors, then says the platform cannot', () => {
     const proc = shimProcess()
-    vi.spyOn(proc, 'emitWarning' as never).mockImplementation((() => {}) as never)
+    Object.assign(proc, { emitWarning: () => {} })
     const node = (source: string): unknown => JSON.parse(execFileSync(process.execPath, ['--no-warnings', '-e', `try { ${source} } catch (e) { console.log(JSON.stringify({ name: e.name, code: e.code, message: e.message })) }`], { encoding: 'utf8' }))
     const execve = proc.execve as unknown as (...args: unknown[]) => never
     for (const source of ['process.execve(1)', 'process.execve("/x", {})', 'process.execve("/x", [1])', 'process.execve("/x", [], 2)', 'process.execve("/x", [], { A: 1 })']) {
