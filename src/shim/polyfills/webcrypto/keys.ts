@@ -30,15 +30,22 @@ function describe (algorithm: NormalizedAlgorithm): KeyAlgorithm {
   return out as unknown as KeyAlgorithm
 }
 
+const views = new WeakMap<object, { algorithm?: KeyAlgorithm, usages?: KeyUsage[] }>()
+
+const recordOf = (key: object): KeyRecord => (entries.get(key as CryptoKey) as ShimEntry).record
+
+function viewOf (key: object): { algorithm?: KeyAlgorithm, usages?: KeyUsage[] } {
+  let view = views.get(key)
+  if (view === undefined) views.set(key, view = {})
+  return view
+}
+
 /** What an app holds of a key computed here: Node's four getters, over an entry it cannot reach. */
 class ShimCryptoKey {
-  #algorithm: KeyAlgorithm | undefined
-  #usages: KeyUsage[] | undefined
-
-  get type (): KeyType { return (entries.get(this as unknown as CryptoKey) as ShimEntry).record.type }
-  get extractable (): boolean { return (entries.get(this as unknown as CryptoKey) as ShimEntry).record.extractable }
-  get algorithm (): KeyAlgorithm { return (this.#algorithm ??= describe((entries.get(this as unknown as CryptoKey) as ShimEntry).record.algorithm)) }
-  get usages (): KeyUsage[] { return (this.#usages ??= [...(entries.get(this as unknown as CryptoKey) as ShimEntry).record.usages]) }
+  get type (): KeyType { return recordOf(this).type }
+  get extractable (): boolean { return recordOf(this).extractable }
+  get algorithm (): KeyAlgorithm { return (viewOf(this).algorithm ??= describe(recordOf(this).algorithm)) }
+  get usages (): KeyUsage[] { return (viewOf(this).usages ??= [...recordOf(this).usages]) }
 }
 
 // `instanceof CryptoKey`, the tag and the name an app reads are the platform class's.
@@ -47,8 +54,14 @@ if (typeof CryptoKey !== 'undefined') {
   ShimCryptoKey.prototype.constructor = CryptoKey
 }
 
+/**
+ * A proxy, which structured clone refuses with a `DataCloneError`: an ordinary object would be copied into
+ * IndexedDB or a message as `{}`, and the key lost without a word.
+ */
 export function shimKey (entry: ShimEntry): CryptoKey {
-  const key = new ShimCryptoKey() as unknown as CryptoKey
+  const key = new Proxy(new ShimCryptoKey(), {}) as unknown as CryptoKey
   entries.set(key, entry)
   return key
 }
+
+export const isShimKey = (value: unknown): boolean => entries.has(value as CryptoKey)

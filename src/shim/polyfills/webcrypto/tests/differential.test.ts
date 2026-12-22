@@ -1,7 +1,9 @@
 // `crypto.subtle` of the shim beside Node's: the same calls on both, the same answer or the same error.
 
-import { webcrypto as node } from 'node:crypto'
+import { createSecretKey as nodeCreateSecretKey, KeyObject as NodeKeyObject, webcrypto as node } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
+import { createPublicKey, createSecretKey, KeyObject } from '../../crypto-key-object.js'
+import { types } from '../../util.js'
 import { subtle } from '../index.js'
 
 type Subtle = any // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -231,4 +233,168 @@ describe('supports', () => {
       expect(answers(SubtleClass)).toEqual(answers(Real))
     })
   }
+})
+
+const exported = (key: unknown, options?: object): Buffer => (key as { export: (options?: object) => Buffer }).export(options)
+
+describe('the keys', () => {
+  const made = async (): Promise<CryptoKey> => await shim.importKey('raw-secret', bytes(32), 'ChaCha20-Poly1305', true, ['encrypt'])
+
+  it('computed here are CryptoKeys to every check an app can make', async () => {
+    const key = await made()
+    expect(key instanceof CryptoKey).toBe(true)
+    expect(types.isCryptoKey(key)).toBe(true)
+    expect(Object.prototype.toString.call(key)).toBe('[object CryptoKey]')
+    expect(key.constructor).toBe(CryptoKey)
+    expect(Object.keys(key)).toEqual([])
+    expect(key.usages).toBe(key.usages)
+    expect(key.algorithm).toBe(key.algorithm)
+  })
+
+  it('computed here refuse a structured clone instead of losing the key', async () => {
+    const key = await made()
+    expect(() => structuredClone(key)).toThrow(expect.objectContaining({ name: 'DataCloneError' }))
+  })
+
+  it('give a KeyObject and take one back, as Node\'s', async () => {
+    for (const [algorithm, usages] of [[{ name: 'AES-GCM' }, ['encrypt']], [{ name: 'HMAC', hash: 'SHA-256' }, ['sign']], [{ name: 'ChaCha20-Poly1305' }, ['encrypt']], [{ name: 'KMAC128' }, ['sign']]] as const) {
+      const format = algorithm.name.startsWith('KMAC') || algorithm.name.startsWith('ChaCha') ? 'raw-secret' : 'raw'
+      for (const extractable of [true, false]) {
+        const mine = KeyObject.from(await shim.importKey(format, bytes(32), algorithm, extractable, usages))
+        expect(exported(mine).toString('hex')).toBe(Buffer.from(bytes(32)).toString('hex'))
+        const theirs = NodeKeyObject.from(await real.importKey(format, bytes(32), algorithm, extractable, usages))
+        expect(exported(mine).toString('hex')).toBe(theirs.export().toString('hex'))
+      }
+      await beside(async (s) => {
+        const object = s === shim ? createSecretKey(bytes(32)) : nodeCreateSecretKey(bytes(32))
+        const key = (object as unknown as { toCryptoKey: (...args: unknown[]) => CryptoKey }).toCryptoKey(algorithm, true, usages)
+        return [show(key), show(await s.exportKey('jwk', key))]
+      })
+    }
+  })
+
+  const CURVES = [
+    [{ name: 'ECDSA', namedCurve: 'P-256' }, ['sign', 'verify'], { name: 'ECDSA', hash: 'SHA-256' }],
+    [{ name: 'Ed25519' }, ['sign', 'verify'], 'Ed25519'],
+    [{ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: Uint8Array.of(1, 0, 1), hash: 'SHA-256' }, ['sign', 'verify'], 'RSASSA-PKCS1-v1_5']
+  ] as const
+
+  for (const [algorithm, usages, params] of CURVES) {
+    it(`${algorithm.name}: KeyObject.from, getPublicKey and toCryptoKey`, async () => {
+      for (const extractable of [true, false]) {
+        const pair = await shim.generateKey(algorithm, extractable, usages)
+        expect(show(pair.privateKey)).toMatchObject({ type: 'private', extractable, usages: ['sign'] })
+        const signature = await shim.sign(params, pair.privateKey, data)
+        const object = KeyObject.from(pair.privateKey)
+        const spki = exported(createPublicKey(object), { format: 'der', type: 'spki' })
+        expect(show(await shim.exportKey('spki', pair.publicKey))).toBe(spki.toString('hex'))
+        const derived = await shim.getPublicKey(pair.privateKey, ['verify'])
+        expect(await shim.verify(params, derived, signature, data)).toBe(true)
+        const back = (object as unknown as { toCryptoKey: (...args: unknown[]) => CryptoKey }).toCryptoKey(algorithm, extractable, ['sign'])
+        expect(show(back)).toEqual(show(pair.privateKey))
+        expect(await shim.verify(params, pair.publicKey, await shim.sign(params, back, data), data)).toBe(true)
+      }
+      // A key from bytes has its KeyObject too.
+      const source = await real.generateKey(algorithm, true, usages)
+      const pkcs8 = await real.exportKey('pkcs8', source.privateKey)
+      const imported = await shim.importKey('pkcs8', pkcs8, algorithm, false, ['sign'])
+      expect(exported(KeyObject.from(imported), { format: 'der', type: 'pkcs8' }).toString('hex')).toBe(NodeKeyObject.from(source.privateKey).export({ format: 'der', type: 'pkcs8' }).toString('hex'))
+    })
+  }
+
+  it('refuses toCryptoKey as Node does', async () => {
+    const secret = (s: Subtle, length = 32): { toCryptoKey: (...args: unknown[]) => unknown } => (s === shim ? createSecretKey(bytes(length)) : nodeCreateSecretKey(bytes(length))) as never
+    await beside(async (s) => secret(s, 17).toCryptoKey('AES-GCM', true, ['encrypt']))
+    await beside(async (s) => secret(s).toCryptoKey('AES-GCM', true, []))
+    await beside(async (s) => secret(s).toCryptoKey('AES-GCM', true, ['sign']))
+    await beside(async (s) => secret(s).toCryptoKey('HKDF', true, ['deriveBits']))
+    await beside(async (s) => secret(s).toCryptoKey('ECDSA', true, ['sign']))
+  })
+})
+
+const hex = (value: ArrayBuffer): string => Buffer.from(value).toString('hex')
+
+describe('a SHA-3 hash with RSA and ECDSA, each side using the other\'s keys', () => {
+  const sides = [['node', real, shim], ['the shim', shim, real]] as const
+  const data = new Uint8Array([1, 2, 3, 4, 5])
+  const rsaParams = (name: string, hash: string): RsaHashedKeyGenParams => ({ name, modulusLength: 1536, publicExponent: Uint8Array.of(1, 0, 1), hash })
+
+  for (const [maker, from, to] of sides) {
+    for (const hash of ['SHA3-256', 'SHA3-384', 'SHA3-512']) {
+      it.each(['RSASSA-PKCS1-v1_5', 'RSA-PSS'])(`signs and verifies %s ${hash} with keys ${maker} made`, async (name) => {
+        const pair = await from.generateKey(rsaParams(name, hash), true, ['sign', 'verify']) as CryptoKeyPair
+        const scheme = { name, saltLength: 32 }
+        const moved = {
+          privateKey: await to.importKey('pkcs8', await from.exportKey('pkcs8', pair.privateKey), { name, hash }, true, ['sign']),
+          publicKey: await to.importKey('jwk', await from.exportKey('jwk', pair.publicKey), { name, hash }, true, ['verify'])
+        }
+        expect(await from.verify(scheme, pair.publicKey, await to.sign(scheme, moved.privateKey, data), data)).toBe(true)
+        const theirs = await from.sign(scheme, pair.privateKey, data)
+        expect(await to.verify(scheme, moved.publicKey, theirs, data)).toBe(true)
+        expect(await to.verify(scheme, moved.publicKey, theirs, data.slice(1))).toBe(false)
+      })
+    }
+
+    it(`opens what the other encrypted with RSA-OAEP SHA3-256 and keys ${maker} made`, async () => {
+      const name = 'RSA-OAEP'
+      const hash = 'SHA3-256'
+      const pair = await from.generateKey(rsaParams(name, hash), true, ['encrypt', 'decrypt']) as CryptoKeyPair
+      const priv = await to.importKey('jwk', await from.exportKey('jwk', pair.privateKey), { name, hash }, false, ['decrypt'])
+      const pub = await to.importKey('spki', await from.exportKey('spki', pair.publicKey), { name, hash }, true, ['encrypt'])
+      const scheme = { name, label: new Uint8Array([9]) }
+      expect(hex(await to.decrypt(scheme, priv, await from.encrypt(scheme, pair.publicKey, data)))).toBe(hex(data.buffer))
+      expect(hex(await from.decrypt(scheme, pair.privateKey, await to.encrypt(scheme, pub, data)))).toBe(hex(data.buffer))
+    })
+
+    it.each(['P-256', 'P-384', 'P-521'])(`signs and verifies ECDSA with SHA-3 and %s keys ${maker} made`, async (namedCurve) => {
+      const algorithm = { name: 'ECDSA', namedCurve }
+      const pair = await from.generateKey(algorithm, true, ['sign', 'verify']) as CryptoKeyPair
+      const priv = await to.importKey('jwk', await from.exportKey('jwk', pair.privateKey), algorithm, false, ['sign'])
+      const pub = await to.importKey('raw', await from.exportKey('raw', pair.publicKey), algorithm, true, ['verify'])
+      for (const hash of ['SHA3-256', 'SHA3-512']) {
+        const scheme = { name: 'ECDSA', hash }
+        expect(await from.verify(scheme, pair.publicKey, await to.sign(scheme, priv, data), data)).toBe(true)
+        expect(await to.verify(scheme, pub, await from.sign(scheme, pair.privateKey, data), data)).toBe(true)
+        expect(await to.verify(scheme, pub, await from.sign(scheme, pair.privateKey, data), data.slice(1))).toBe(false)
+      }
+    })
+  }
+
+  it('describes, exports and refuses an RSA SHA-3 key as Node does', async () => {
+    const seen = async (api: Subtle): Promise<unknown[]> => {
+      const pair = await api.generateKey(rsaParams('RSA-PSS', 'SHA3-256'), false, ['sign', 'verify']) as CryptoKeyPair
+      const jwk = await api.exportKey('jwk', pair.publicKey)
+      const fail = async (run: () => Promise<unknown>): Promise<string> => await run().then(() => 'done', (error: Error) => `${error.name}: ${error.message}`)
+      return [
+        { ...pair.publicKey.algorithm }, pair.privateKey.extractable, pair.publicKey.extractable, pair.privateKey.usages, Object.keys(jwk).sort(), jwk.alg,
+        await fail(async () => await api.exportKey('pkcs8', pair.privateKey)),
+        await fail(async () => await api.importKey('jwk', jwk, { name: 'RSA-PSS', hash: 'SHA3-256' }, true, ['sign'])),
+        await fail(async () => await api.importKey('jwk', { ...jwk, alg: 'PS256' }, { name: 'RSA-PSS', hash: 'SHA3-256' }, true, ['verify']))
+      ]
+    }
+    expect(await seen(shim)).toEqual(await seen(real))
+  })
+
+  it('answers KeyObject.from and toCryptoKey for an RSA SHA-3 key', async () => {
+    const name = 'RSASSA-PKCS1-v1_5'
+    const pair = await shim.generateKey(rsaParams(name, 'SHA3-256'), true, ['sign', 'verify']) as CryptoKeyPair
+    const object = KeyObject.from(pair.publicKey) as Subtle
+    const back = object.toCryptoKey({ name, hash: 'SHA3-256' }, true, ['verify'])
+    expect(await shim.verify(name, back, await shim.sign(name, pair.privateKey, data), data)).toBe(true)
+  })
+})
+
+it('words a wrong usage of toCryptoKey on an RSA key as Node does', async () => {
+  const pair = await real.generateKey({ name: 'RSA-PSS', modulusLength: 1024, publicExponent: Uint8Array.of(1, 0, 1), hash: 'SHA-256' }, true, ['sign', 'verify'])
+  const spki = Buffer.from(await real.exportKey('spki', pair.publicKey))
+  const said = (object: Subtle): string => {
+    try {
+      object.toCryptoKey({ name: 'RSA-PSS', hash: 'SHA-256' }, true, ['sign'])
+      return 'done'
+    } catch (error) {
+      return `${(error as Error).name}: ${(error as Error).message}`
+    }
+  }
+  const input = { key: spki, format: 'der' as const, type: 'spki' as const }
+  expect(said(createPublicKey(input) as Subtle)).toBe(said(NodeKeyObject.from(pair.publicKey) as Subtle))
 })

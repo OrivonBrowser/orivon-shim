@@ -30,6 +30,9 @@ export class Crypto {
   }
 }
 
+// A bundler may rename a class that shares its name with another binding; Node's name is what an app reads.
+Object.defineProperty(Crypto, 'name', { value: 'Crypto' })
+
 export const webcrypto = new Crypto(TOKEN)
 
 function guard (self: unknown): void {
