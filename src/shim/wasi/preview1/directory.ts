@@ -1,7 +1,7 @@
 // fd_readdir: a directory's entries packed as `dirent` records, resumable
 // by cookie. The cookie is an index into a snapshot taken at cookie 0.
 
-import { type HostContext, filestatOf } from '../context.js'
+import { type HostContext, fileOf, filestatOf } from '../context.js'
 import { type Op, all, fsCall } from '../effects.js'
 import { Errno, errnoFor } from '../errno.js'
 import { type DirectoryEntry, type ListingEntry, inodeFor } from '../fds.js'
@@ -16,12 +16,12 @@ function childPath (dir: DirectoryEntry, name: string): string {
   return dir.path === '.' ? name : `${dir.path}/${name}`
 }
 
-/** The names in `dir`. The root's are the marked and the met ones where the broker does not list it. */
+/** The names in `dir`. The root's are the marked ones where the broker does not list it. */
 function * namesIn (ctx: HostContext, dir: DirectoryEntry): Op<readonly string[]> {
   if (dir.path !== '.') return yield * fsCall<readonly string[]>('readdir', dir.path)
   const { listed, names } = yield * rootListing(ctx.rootListable)
   ctx.rootListable = listed
-  return listed ? names : [...new Set([...names, ...ctx.metAtRoot])].sort()
+  return names
 }
 
 /** An entry's type, or unknown where the broker will not describe it; undefined when it has gone. */
@@ -49,7 +49,7 @@ function * snapshot (ctx: HostContext, dir: DirectoryEntry, listsItself: boolean
   const children = yield * all(names.map(function * (name): Op<ListingEntry | undefined> {
     const path = childPath(dir, name)
     const filetype = yield * typeOf(ctx, path)
-    return filetype === undefined ? undefined : { name, filetype, ino: inodeFor(path) }
+    return filetype === undefined ? undefined : { name, filetype, ino: inodeFor(fileOf(path)) }
   }))
   return [...entries, ...children.filter((child): child is ListingEntry => child !== undefined)]
 }

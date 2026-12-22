@@ -17,15 +17,15 @@ const deps = (given: Partial<Parameters<typeof createSession>[0]> = {}): Paramet
 })
 
 describe('session', () => {
-  it('fromPartition answers a session of each partition\'s own, persistent for persist:; \'\' and persist: alone, and fromPath, answer defaultSession', () => {
+  it('fromPartition answers a session of each partition\'s own, persistent for persist:; \'\' and persist: alone answer defaultSession, and fromPath one of its own', () => {
     const session = createSession(deps())
     const kept = session.fromPartition('persist:other')
     const run = session.fromPartition('other', { cache: false })
     expect(new Set([session.defaultSession, kept, run]).size).toBe(3)
     expect([session.fromPartition('persist:other'), session.fromPartition('other')]).toEqual([kept, run])
     expect([kept.isPersistent(), run.isPersistent(), session.defaultSession.isPersistent()]).toEqual([true, false, true])
-    expect([session.fromPartition(''), session.fromPartition('persist:'), session.fromPath('/orivon/app/session')]).toEqual([
-      session.defaultSession, session.defaultSession, session.defaultSession
+    expect([session.fromPartition(''), session.fromPartition('persist:'), session.fromPath('/orivon/app/session') === session.defaultSession]).toEqual([
+      session.defaultSession, session.defaultSession, false
     ])
     expect(() => session.fromPartition(5 as unknown as string)).toThrow(TypeError)
   })
@@ -98,12 +98,10 @@ describe('session', () => {
     expect(reported).toHaveLength(1)
   })
 
-  it('a member nothing gives throws by name, on the module, the session, its cookies and its webRequest', () => {
+  it('a member of Electron\'s nothing gives throws by name, and a name it does not have is undefined', () => {
     const session = createSession(deps()) as unknown as Record<string, any>
-    expect(thrown(() => session.anything())).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'session.anything' })
-    expect(thrown(() => session.defaultSession.loadExtension('/x'))).toMatchObject({ api: 'session.loadExtension' })
-    expect(thrown(() => session.defaultSession.cookies.anything())).toMatchObject({ api: 'session.cookies.anything' })
-    expect(thrown(() => session.defaultSession.webRequest.anything())).toMatchObject({ api: 'session.webRequest.anything' })
+    for (const object of [session, session.defaultSession, session.defaultSession.cookies, session.defaultSession.webRequest]) expect(object.anything).toBeUndefined()
+    expect(thrown(() => session.defaultSession.setCertificateVerifyProc(null))).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'session.setCertificateVerifyProc' })
   })
 })
 

@@ -44,7 +44,6 @@ beforeAll(() => {
   symlinkSync(real, dir, 'junction')
   consumer = join(dir, 'consumer')
   shim = installShim(consumer, dirname(dirname(ESBUILD)))
-  mkdirSync(join(dir, 'checkout'))
   writeFileSync(join(dir, 'probe.mjs'), `
     import { readFileSync } from 'node:fs'
     const { entry, format, target, sourcemap, tsconfigRaw, port, esbuild, plugin, cwd } = JSON.parse(process.argv[2])
@@ -70,8 +69,9 @@ afterAll(() => {
 
 /** Bundles `source` as the entry of the checkout or of the installed layout, and answers the bundle as text with its paths made layout-neutral (`text`) and as esbuild wrote it (`raw`). */
 function compile (layout: 'checkout' | 'installed', source: string, format: Format, target: string, extra: Partial<Probe> = {}): { text: string, raw: string, map?: string, errors?: string[] } {
+  // The entry lies in its project's folder in both, so its name under the virtual root is the same.
   const root = layout === 'checkout' ? REPOSITORY_ROOT : consumer
-  const entry = join(layout === 'checkout' ? join(dir, 'checkout') : consumer, `compile-entry-${format}.js`)
+  const entry = join(root, `compile-entry-${format}.js`)
   writeFileSync(entry, source)
   const probe: Probe & { esbuild: string, plugin: string, cwd: string } = {
     entry, format, target, ...extra,
@@ -80,6 +80,7 @@ function compile (layout: 'checkout' | 'installed', source: string, format: Form
     cwd: root
   }
   const run = spawnSync(process.execPath, [join(dir, 'probe.mjs'), JSON.stringify(probe)], { encoding: 'utf8', cwd: root, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined } })
+  if (layout === 'checkout') rmSync(entry, { force: true })
   expect(run.status, run.stderr).toBe(0)
   const out = JSON.parse(run.stdout) as { text?: string, map?: string, errors?: string[] }
   return { text: neutral(out.text ?? ''), raw: out.text ?? '', ...(out.map === undefined ? {} : { map: out.map }), ...(out.errors === undefined ? {} : { errors: out.errors }) }
@@ -90,7 +91,8 @@ function compile (layout: 'checkout' | 'installed', source: string, format: Form
  * (relative to the project, or absolute when it is on another drive). A path of the machine is not stripped here: the first test below holds the bundle free of one.
  */
 function neutral (text: string): string {
-  return text.replaceAll('\\\\', '/').replaceAll('node_modules/@orivon/shim/', '').replace(/(?:(?:\.\.\/)+|[A-Za-z]:\/)[^\s"]*?compile-entry-\w+\.js/g, 'ENTRY').replace(/compile-entry-\w+\.js/g, 'ENTRY')
+  // The entry of the checkout lies below this repository's own tsconfig.json, whose `strict` opens the bundle with the directive.
+  return text.replace(/^"use strict";\n/, '').replaceAll('\\\\', '/').replaceAll('node_modules/@orivon/shim/', '').replace(/(?:(?:\.\.\/)+|[A-Za-z]:\/)[^\s"]*?compile-entry-\w+\.js/g, 'ENTRY').replace(/compile-entry-\w+\.js/g, 'ENTRY')
 }
 
 /** Each module esbuild wrapped, with whether its wrapper opens with the "use strict" directive. The `orivon-shim-require:` ones are the plugin's generated CommonJS wrappers, which are no compile of a file. */
@@ -154,14 +156,17 @@ describe('an installed package compiles as the checkout does', () => {
     }
   }, 180_000)
 
+  // Where the directive stands is held above; a third package's wrapper takes it from the tsconfig.json of the project around it.
+  const plain = (text: string): string => text.replace(/^\s*"use strict";\n/gm, '')
+
   it('writes the same code', () => {
     for (const format of ['iife', 'cjs', 'esm'] as const) {
-      expect(compile('installed', MODULES, format, 'esnext').text, format).toEqual(compile('checkout', MODULES, format, 'esnext').text)
+      expect(plain(compile('installed', MODULES, format, 'esnext').text), format).toEqual(plain(compile('checkout', MODULES, format, 'esnext').text))
     }
   }, 180_000)
 
   it('writes the same code below ES2022, where a class\'s fields are lowered', () => {
-    expect(compile('installed', MODULES, 'cjs', 'es2020').text).toEqual(compile('checkout', MODULES, 'cjs', 'es2020').text)
+    expect(plain(compile('installed', MODULES, 'cjs', 'es2020').text)).toEqual(plain(compile('checkout', MODULES, 'cjs', 'es2020').text))
   }, 120_000)
 
   it('gives a class field define semantics and a plain call no `this`, whatever tsconfigRaw the port builds with', () => {

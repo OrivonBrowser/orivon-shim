@@ -3,8 +3,8 @@
 // socket calls going to the page's orivon and its stdio to the page's
 // ChildProcess streams.
 
-import type { OrivonFs } from '../../contracts/capability-api.js'
-import { useLinkFs } from '../fs/link-store.js'
+import type { Orivon } from '../../contracts/capability-api.js'
+import { setOrivon } from '../orivon-global.js'
 import { createWasiHost, type WasiFs } from '../wasi/host.js'
 import { runCommand, suspendingImports } from '../wasi/instantiate.js'
 import type { StdinSource } from '../wasi/stdio.js'
@@ -15,6 +15,7 @@ import { InputStream, OutputStream } from '../wasi-p2/io.js'
 import { type Instantiate, instantiateComponent } from '../wasi-p2/run.js'
 import { createOrivonClient } from './orivon-client.js'
 import { OutputAcks, type ParentChannel } from './parent.js'
+import { PipeReader } from './stdin-pipe.js'
 import type { SpawnProgram, SpawnStart, StreamName } from './protocol.js'
 import { runThreaded } from './runtime-spawn-wasix.js'
 
@@ -50,11 +51,12 @@ const importComponent: LoadComponent = async (glue) => ((await import(/* @vite-i
 
 export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: typeof WebAssembly = WebAssembly, loadComponent: LoadComponent = importComponent): Promise<void> {
   if (start.program.kind === 'threaded') return await runThreaded(start, start.program, parent, wasm)
-  const stdin = new StdinQueue()
+  const queued = new StdinQueue()
+  const stdin: StdinSource = start.stdinPipe === undefined ? queued : new PipeReader(start.stdinPipe)
   const acks = new OutputAcks()
   parent.onMessage((message) => {
-    if (message.type === 'stdin') stdin.push(message.data)
-    else if (message.type === 'stdin-end') stdin.end()
+    if (message.type === 'stdin') queued.push(message.data)
+    else if (message.type === 'stdin-end') queued.end()
     else if (message.type === 'ack') acks.ack(message.stream)
   })
   // A copy crosses, never `data` itself: the host still reads `data.length` for nwritten.
@@ -65,8 +67,8 @@ export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: 
     await acked
   }
   const orivon = createOrivonClient(start.orivon)
-  // A Worker of a spawn has no `orivon` of its own for the site's links to be read through.
-  useLinkFs(orivon.fs as OrivonFs)
+  // The link store (fs/links.ts) reaches the app's files as the rest of `fs` does; a program's Worker has no other orivon.
+  if ((globalThis as { orivon?: unknown }).orivon === undefined) setOrivon(orivon as unknown as Orivon)
   const io = { stdin, stdout: sink('stdout'), stderr: sink('stderr') }
   let run: () => Promise<number>
   try {
@@ -88,7 +90,7 @@ export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: 
 }
 
 interface ChildIo {
-  readonly stdin: StdinQueue
+  readonly stdin: StdinSource
   readonly stdout: (data: Uint8Array) => Promise<void>
   readonly stderr: (data: Uint8Array) => Promise<void>
 }

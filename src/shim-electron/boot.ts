@@ -20,7 +20,8 @@
 //    A page whose config says its scripts call `require` is given the runtime's as its global `require` here.
 // 6. The files the app packed are written under the app path (`install-files.ts`), where the config lists any:
 //    they are written through the `fs` the runtime carries, and main is the first code that may read one.
-// 7. `AppCore.load()`, then main's bundle, then `AppCore.ready()`.
+// 7. `AppCore.load()`, then `safeStorage`'s key is opened where the site holds `secrets` (`safe-storage.ts`), then
+//    main's bundle, then `AppCore.ready()`.
 // From there the app decides: when main loads its first window, the window model releases the page, and the page
 // host runs the preload, the held scripts and the replayed events.
 //
@@ -41,18 +42,23 @@ import { tabOf } from './hidden-frame.js'
 import { identityStep } from './identity.js'
 import { installFiles } from './install-files.js'
 import { createPageHost, loadBundle } from './page-hold.js'
+import { drawQuit, takeQuit } from './quit-screen.js'
 import { installPageRequire } from './require.js'
+import { openSafeStorage } from './safe-storage.js'
 import {
   BOOT_GLOBAL, HELD_LINK_REL, HELD_LINK_REL_ATTRIBUTE, RUNTIME_GLOBAL, type BootConfig, type BootEnv, type BootFunction,
   type BootStep, type PageHost, type RealmGlobal
 } from './seams.js'
 import { matchPage } from './window-load.js'
 import type { Orivon } from '../contracts/capability-api.js'
+import { exitWithApp, ProcessExited } from './process-exit.js'
 
 /** The steps other files give the boot. One that is absent is skipped. */
 export interface BootSteps {
   /** Writes the files the app packed. Called when the config lists any, once the runtime script has been evaluated and before main. */
   readonly install?: BootStep
+  /** Opens `safeStorage`'s key. Called once the files are written and before main. */
+  readonly secrets?: BootStep
   /** Sets the Electron identity. Always called, between the gate and the runtime script: the step reads `config.identity` for whether to. */
   readonly identity?: BootStep
 }
@@ -72,7 +78,7 @@ const NO_WINDOW = 'Ten seconds after `ready`, main has loaded no window, so this
 /** The line a built page is held under from then until a window loads it: the visitor did nothing wrong, and the app may only be slow. */
 export const STILL_STARTING = 'This Web3site is still starting'
 
-const STEPS: BootSteps = { identity: identityStep, install: installFiles }
+const STEPS: BootSteps = { identity: identityStep, install: installFiles, secrets: openSafeStorage }
 const booted = new WeakMap<object, Booted>()
 
 const AFTER_GRANT = 'It starts over when the page is reloaded after the grant.'
@@ -144,6 +150,14 @@ function releaseLinks (global: RealmGlobal, page: PageHost): void {
 function heldUntil (host: PageHost, ready: Promise<void>): PageHost {
   return {
     get held () { return host.held },
+    set preloads (given) { host.preloads = given },
+    get preloads () { return host.preloads },
+    set windowPreload (given) { host.windowPreload = given },
+    get windowPreload () { return host.windowPreload },
+    set nodeModules (given) { host.nodeModules = given },
+    get nodeModules () { return host.nodeModules },
+    set bare (given) { host.bare = given },
+    get bare () { return host.bare },
     release: () => { void ready.then(() => { host.release() }) },
     whenDomReady: () => host.whenDomReady(),
     whenPainted: () => host.whenPainted(),
@@ -158,7 +172,7 @@ function heldUntil (host: PageHost, ready: Promise<void>): PageHost {
  * frame's is the later one its address ends with, as the window model matches a frame to its window.
  */
 function callsRequire (config: BootConfig, global: RealmGlobal, frame: boolean): boolean {
-  const page = frame ? matchPage(global.location?.href ?? '', config.pages.slice(1)) : config.pages[0]
+  const page = frame ? matchPage(global.location?.href ?? '', config.pages) : config.pages[0]
   return page?.require === true
 }
 
@@ -218,9 +232,12 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
     view.addEventListener('error', note)
     try {
       await loadBundle(global, config.main)
+      // A classic script whose first lines need the helper for synchronous calls starts when it can (shim/fs/sync-hold.ts).
+      await (global as unknown as Record<symbol, unknown>)[Symbol.for('orivon.shim.sync-held')]
     } catch (error) {
       threw = true
-      page.showError(error)
+      // Main called `process.exit`, and the app is ending.
+      if (!(error instanceof ProcessExited)) page.showError(error)
     }
     view.removeEventListener('error', note)
     return !threw
@@ -239,6 +256,13 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
       await steps.identity?.(env)
       if (callsRequire(config, global, true)) installPageRequire(global, runtime)
       joined()
+      return
+    }
+
+    // The reload after a quit: the page stays held and nothing of the app starts, as nothing does once Electron has ended.
+    const quit = takeQuit(view)
+    if (quit !== undefined && global.document !== undefined) {
+      drawQuit(global.document, { title: quit, button: 'Reopen', press: () => { view.location.reload() } })
       return
     }
 
@@ -261,6 +285,8 @@ export function startBoot (global: RealmGlobal, config: BootConfig, steps: BootS
 
     if (config.files !== null) await steps.install?.(env)
     await runtime.parts.app.load()
+    await steps.secrets?.(env)
+    exitWithApp(global, (code) => { (runtime.parts.app.app as unknown as { exit: (code: number) => void }).exit(code) })
     if (!await main()) return
     try { runtime.parts.app.ready() } catch (error) { env.report(error) }
 

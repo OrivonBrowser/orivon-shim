@@ -3,9 +3,13 @@
 
 import type { OrivonFs } from '../../contracts/capability-api.js'
 import type { FileStat } from '../../contracts/handles.js'
+import { fileAt, keyOf, linkCount } from '../fs/links.js'
+import { hasStore } from '../fs/link-store.js'
+import { namedFs } from '../fs/named-fs.js'
+import { loadRecord } from '../fs/records.js'
 import { isRootPath, rootStat } from '../fs/root.js'
 import { createWarnOnce } from '../warn-once.js'
-import { type Op, fsCall } from './effects.js'
+import { type Op, fsCall, shimCall } from './effects.js'
 import { Filetype, type Filestat, GuestMemory } from './memory.js'
 import { FdTable, inodeFor } from './fds.js'
 import { type PeekableStdin, type Sink, type StdinSource, peekableStdin } from './stdio.js'
@@ -20,17 +24,20 @@ export function orivonCode (error: unknown): unknown {
   return typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined
 }
 
+/** The path the file at `path` is known by: a hard link's names are one file. */
+export const fileOf = (path: string): string => fileAt(keyOf(path))
+
 export class HostContext {
   readonly memory = new GuestMemory()
   readonly fds = new FdTable()
+  /** The site's files, with the names of hard links followed. */
   readonly fs: WasiFs
   readonly args: readonly string[]
   readonly env: readonly string[]
   readonly stdin: PeekableStdin
   readonly stdout: Sink
   readonly stderr: Sink
-  /** Names in the site's root this program met, and whether the broker lists that folder itself (root-marks.ts). */
-  readonly metAtRoot = new Set<string>()
+  /** Whether the broker lists the site's root itself (root-marks.ts). */
   rootListable = true
   #terminated: WasiTerminationReason | undefined
   readonly #termination: Promise<never>
@@ -41,7 +48,7 @@ export class HostContext {
   #waiting = 0
 
   constructor (fs: WasiFs, args: readonly string[], env: readonly string[], stdin: StdinSource, stdout: Sink, stderr: Sink) {
-    this.fs = fs
+    this.fs = namedFs(fs)
     this.args = args
     this.env = env
     this.stdin = peekableStdin(stdin)
@@ -111,7 +118,10 @@ export class HostContext {
   /** The broker refuses the root itself; fs/root.ts answers it locally, as the Node shim does. */
   * stat (path: string): Op<FileStat> {
     if (isRootPath(path)) return rootStat()
-    return yield * fsCall<FileStat>('stat', path)
+    const stat = yield * fsCall<FileStat>('stat', path)
+    // The times kept for it are read before `filestatOf` asks for them.
+    if (hasStore()) yield * shimCall(async () => { await loadRecord(fileOf(path)) }, () => {})
+    return stat
   }
 
   /** `stat`, or undefined when nothing is there. */
@@ -130,12 +140,17 @@ export class HostContext {
   }
 }
 
-/** What a stat of `path` tells a program. The times are the ones set through fs/times.ts, and otherwise the modification time. */
+/**
+ * What a stat of `path` tells a program. The times are the ones set through fs/times.ts, and otherwise the modification
+ * time. The names of a hard link are one file: one inode number, one set of times and a count of them.
+ */
 export function filestatOf (path: string, stat: FileStat): Filestat {
-  const kept = keptTimes(path, stat)
+  const file = fileOf(path)
+  const kept = keptTimes(file, stat)
   const mtimNs = kept === undefined ? msToNs(stat.mtimeMs) : kept.mtimeNs ?? msToNs(kept.mtimeMs)
   return {
-    ino: inodeFor(path),
+    ino: inodeFor(file),
+    nlink: BigInt(linkCount(file)),
     filetype: stat.isDirectory ? Filetype.DIRECTORY : stat.isFile ? Filetype.REGULAR_FILE : Filetype.UNKNOWN,
     size: BigInt(stat.size),
     atimNs: kept === undefined ? mtimNs : kept.atimeNs ?? msToNs(kept.atimeMs),

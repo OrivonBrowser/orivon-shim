@@ -1,15 +1,29 @@
-// One relayed connection between the primary and a worker: a BroadcastChannel both ends open by name (a
-// `MessagePort` cannot travel the fork's IPC channel), carrying frames that never leave the origin. The name is random
-// (relay.ts) and reaches the worker only over the fork's IPC channel, because every context of the origin that opens the
-// same name hears every frame. Either end sends bytes only while the other has room, and the other says so as it takes
+// One relayed connection between the primary and a worker: a channel of the app (../origin-channel.ts) both ends open by
+// name (a `MessagePort` cannot travel the fork's IPC channel), carrying frames that never leave the origin. The name is
+// random (relay.ts) and reaches the worker only over the fork's IPC channel, because every context of the origin that
+// opens the same name hears every frame. Either end sends bytes only while the other has room, and the other says so as it takes
 // them, so a slow reader slows its writer instead of filling memory. Order is the channel's: frames of one sender arrive
 // in the order sent.
+
+import { originChannel, type OriginChannel } from '../origin-channel.js'
 
 /** Bytes either end may have sent and the other not yet taken. */
 export const RELAY_WINDOW = 256 * 1024
 
 /** The largest piece of data one frame carries. */
 const FRAME_BYTES = 64 * 1024
+
+/**
+ * Random text no other context of the origin can guess or repeat: every same-name channel of the origin hears
+ * every frame, so a name two realms could make, or a context could guess, would carry one connection's bytes into
+ * another or let it read them.
+ */
+export function randomName (): string {
+  const random = globalThis.crypto
+  if (typeof random.randomUUID === 'function') return random.randomUUID()
+  // `randomUUID` is a secure context's: the bytes `getRandomValues` gives anywhere are as good.
+  return Array.from(random.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
 
 type Frame =
   | { readonly t: 'o' }
@@ -26,10 +40,12 @@ export interface LinkEvents {
   end (): void
   /** The other end closed, or reset the connection. */
   close (reset: boolean): void
+  /** The other end's process, a page's or a child's, is over without a word: the link is closed. */
+  away? (): void
 }
 
 export class RelayLink {
-  readonly #channel: BroadcastChannel
+  readonly #channel: OriginChannel<Frame>
   readonly #events: LinkEvents
   readonly #waiting: Array<() => void> = []
   #credit = RELAY_WINDOW
@@ -37,8 +53,13 @@ export class RelayLink {
 
   constructor (name: string, events: LinkEvents) {
     this.#events = events
-    this.#channel = new BroadcastChannel(name)
-    this.#channel.onmessage = (event: MessageEvent<Frame>) => { this.#receive(event.data) }
+    this.#channel = originChannel<Frame>(name, 'pair')
+    this.#channel.onmessage = ({ data }) => { this.#receive(data) }
+    this.#channel.onaway = () => {
+      if (this.#closed || events.away === undefined) return
+      this.#dispose()
+      events.away()
+    }
   }
 
   get closed (): boolean { return this.#closed }
@@ -59,6 +80,11 @@ export class RelayLink {
       this.#post({ t: 'd', b: bytes.slice(at, at + size) })
       at += size
     }
+  }
+
+  /** Resolves once the other end has taken everything sent, or the link is closed. */
+  async taken (): Promise<void> {
+    while (!this.#closed && this.#credit < RELAY_WINDOW) await new Promise<void>((resolve) => { this.#waiting.push(resolve) })
   }
 
   /** Tells the other end this one took `count` bytes. */

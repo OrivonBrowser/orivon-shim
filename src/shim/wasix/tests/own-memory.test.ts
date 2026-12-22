@@ -90,7 +90,7 @@ describe('a module that defines its memory', () => {
 
 describe('a plain preview 1 program on this host', () => {
   let guestSource = ''
-  beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
+  beforeAll(async () => { guestSource = await buildGuest(esbuild) })
 
   it('writes what its own data segment holds', async () => {
     // fd_write(1, iovec at 0 = {8, 3}, 1, written at 16), from a data segment.

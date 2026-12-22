@@ -1,3 +1,4 @@
+/// <reference path="./dns-packet.d.ts" />
 // The DNS client under `Resolver`: one query sent to the servers of a channel the way c-ares sends it for Node, over the
 // shim's own `dgram` (so the site's UDP permissions decide what is reached, as for any datagram) and, for an answer
 // the server marked truncated, over the shim's own `net`.
@@ -211,6 +212,9 @@ interface Flight {
 
 /** The servers of one `Resolver`, its timing options, and the queries it has in flight. */
 export class Channel {
+  /** Whether the app has given a list: a resolver that was never given one has no computer's servers to ask. */
+  named = false
+
   /** The servers, and for each how many queries in a row it has failed, which the order of the next attempts follows. */
   private roster: { servers: readonly Server[], failures: number[] } = { servers: [], failures: [] }
   localAddress: { ipv4: string | undefined, ipv6: string | undefined } = { ipv4: undefined, ipv6: undefined }
@@ -225,6 +229,7 @@ export class Channel {
 
   /** A new list starts every server with no failure, as c-ares does for the list it is given. */
   set servers (servers: readonly Server[]) {
+    this.named = true
     this.roster = { servers, failures: servers.map(() => 0) }
   }
 

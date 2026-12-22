@@ -7,7 +7,7 @@
 import { createServer } from '../net/net.js'
 import type { Server } from '../net/server.js'
 import type { Socket } from '../net/socket.js'
-import { RelayLink } from './relay-link.js'
+import { randomName, RelayLink } from './relay-link.js'
 import type { Channel, Intercom } from './utils.js'
 
 export interface RelayWorker {
@@ -22,18 +22,6 @@ interface Relayed {
   readonly socket: Socket
   readonly link: RelayLink
   readonly worker: RelayWorker
-}
-
-/**
- * Random text that makes a link's name unique to its relay and out of reach of any other context of the origin: every
- * same-name `BroadcastChannel` of the origin hears every frame, so a name two realms could repeat, or a context could
- * guess, would carry one connection's bytes into another or let it read them.
- */
-function randomName (): string {
-  const random = globalThis.crypto
-  if (typeof random.randomUUID === 'function') return random.randomUUID()
-  // `randomUUID` is a secure context's: the bytes `getRandomValues` gives anywhere are as good.
-  return Array.from(random.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
 /**

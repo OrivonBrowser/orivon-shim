@@ -20,21 +20,38 @@
 // picked (shim-electron/picked-paths.ts) is answered first, by the pick's own handle (fs/picked.ts), and
 // never reaches orivon.fs either.
 
+import '../child-signals-install.js'
+import { helperMayBeWaitedFor, largeSeen, PAGE_CAP } from './sync-agent.js'
 import { getOrivon } from '../orivon-global.js'
-import { direntOf, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
-import { dropTimesUnder, keepTimes, moveTimes } from './times.js'
+import { direntNamed, direntOf, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
+import { descriptorPath } from './std-descriptors.js'
+import { checkTimes, dropTimesUnder, keepTimes, moveTimes } from './times.js'
+import { creationMode, keepNewMode, permits } from './modes.js'
+import { flushRecords, loadRecord, loadRecords, setRecord } from './records.js'
+import { touch, touches } from './touch.js'
+import { dataKeyOf } from './store-keys.js'
+import { followRemoval, followRename } from './open-paths.js'
+import { isKeptLink } from './open-links.js'
+import { onWindows } from './host-system.js'
+import { pageHooks } from './page-hooks.js'
 import type { FileStat } from '../../contracts/handles.js'
+import { systemEntry } from '../system-programs.js'
 import { asyncHandleOf, NodeFileHandle, openHandle } from './handle.js'
 import { announce, announceWrite, watchersExist } from './notices.js'
+import { markRoot } from './root-index.js'
+import { listRoot } from './root-list.js'
 import {
-  assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootReaddirError, rootStat
+  assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootStat
 } from './root.js'
-import { asReadlinkError, confine, fsError, guarded, notALinkError, pathText, toConfinedPath, type FsCall, type PathLike } from './paths.js'
+import { asReadlinkError, confine, fsError, guarded, notALinkError, pathText, throughNewLinks, toConfinedPath, type FsCall, type PathLike } from './paths.js'
 import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestors.js'
 import { createListing } from './entry-kinds.js'
-import {
-  dropLink, dropLinksUnder, flushTable, forgetMissing, keyOf, linkAt, linkTargetOf, makeLink, meetsNewLink, moveLinks, touchesLinks
-} from './links.js'
+import { nameIn } from './entry-name.js'
+import { rememberStat } from './kind-cache.js'
+import { entryAt, forgetMissing, isEmptyFile, isShared, keyOf, linkTargetOf, refresh, tableVersion } from './links.js'
+import { didPlainly } from './link-changes.js'
+import { changeFor, removeOne, removeTree, renameOne, ROUNDS, writeByPath } from './names.js'
+import { isSocketEntry, isMark } from './socket-entries.js'
 import { decode, encode, encodingOf } from '../encoding.js'
 import { toBytesJoined } from '../stream-bytes.js'
 import { outOfRangeError } from '../arg-errors.js'
@@ -50,13 +67,14 @@ import { dirname, join } from 'path/posix'
 import {
   pickedMkdir, pickedReaddir, pickedReadFile, pickedRename, pickedRm, pickedRmdir, pickedStat, pickedTarget, pickedWriteFile, READ_CHUNK
 } from './picked.js'
+import { systemAccess, systemBytes, systemFound, systemListing, systemMkdir, systemRealpath } from './system-bin.js'
 
 export interface ReadFileOptions { encoding?: string | null, flag?: string | number, signal?: AbortSignal }
 export interface WriteFileOptions { encoding?: string | null, flag?: string | number, mode?: string | number, signal?: AbortSignal, flush?: boolean }
 export interface MkdirOptions { recursive?: boolean, mode?: string | number }
 export interface RmOptions { recursive?: boolean, force?: boolean, maxRetries?: number, retryDelay?: number }
 export interface RmdirOptions { recursive?: boolean, maxRetries?: number, retryDelay?: number }
-export interface ReaddirOptions { encoding?: string | null, withFileTypes?: boolean }
+export interface ReaddirOptions { encoding?: string | null, withFileTypes?: boolean, recursive?: boolean }
 
 /** What a file read honours beside the encoding: the open flag (and the name Node calls it by in its errors) and the signal. */
 export interface ReadFileExtras { readonly flag?: unknown, readonly signal?: AbortSignal | undefined }
@@ -92,11 +110,15 @@ function throwIfAborted (signal: AbortSignal | undefined): void {
 }
 
 /** The open handle a descriptor or a `FileHandle` stands for. A closed `FileHandle` has the descriptor -1, which Node's check of one reports. */
-function openedHandle (target: number | NodeFileHandle, syscall: string): NodeFileHandle {
+export function openedHandle (target: number | NodeFileHandle, syscall: string): NodeFileHandle {
   const handle = asyncHandleOf(typeof target === 'number' ? target : target.fd, syscall)
   if (!(handle instanceof Error)) return handle
   if (typeof target !== 'number') throw outOfRangeError('fd', '>= 0 && <= 2147483647', -1)
   throw handle
+}
+
+export function assertNoSocket (bytes: Uint8Array, path: PathLike): void {
+  if (isMark(bytes)) throw fsError('ENXIO', 'no such device or address', 'open', pathText(path))
 }
 
 /**
@@ -108,9 +130,12 @@ function openedHandle (target: number | NodeFileHandle, syscall: string): NodeFi
  */
 export async function doReadFile (path: PathLike | number | NodeFileHandle, encoding: string | null | undefined, extras: ReadFileExtras = {}): Promise<Uint8Array | string> {
   const { signal } = extras
+  path = descriptorPath(path) ?? path
   if (typeof path === 'number' || path instanceof NodeFileHandle) {
     if (signal?.aborted === true) throw abortError(signal)
-    return decodeFile(await readToEnd(openedHandle(path, 'read'), signal), encoding)
+    const read = await readToEnd(openedHandle(path, 'read'), signal)
+    if (read.length > PAGE_CAP) await largeSeen()
+    return decodeFile(read, encoding)
   }
   if (signal?.aborted === true) throw abortError(signal)
   const request = openRequest(extras.flag as string | number | null | undefined)
@@ -124,6 +149,8 @@ export async function doReadFile (path: PathLike | number | NodeFileHandle, enco
       await handle.close().catch(() => {})
     }
   }
+  const installed = systemBytes(path)
+  if (installed !== undefined) return decodeFile(installed, encoding)
   const picked = pickedTarget(path, 'open')
   if (picked !== undefined) {
     const bytes = await pickedReadFile(picked)
@@ -132,8 +159,11 @@ export async function doReadFile (path: PathLike | number | NodeFileHandle, enco
   }
   const confined = await confine(path, 'open')
   if (isRootPath(confined)) rootIsDirectoryError('read')
-  const bytes = await guarded(async () => await getOrivon().fs.readFile(confined), { syscall: 'open', path })
+  const { value: bytes } = await throughNewLinks(path, 'open', confined,
+    async (at) => await guarded(async () => await getOrivon().fs.readFile(at), { syscall: 'open', path }), (read) => read.length === 0)
+  if (bytes.length > PAGE_CAP) await largeSeen()
   throwIfAborted(signal)
+  assertNoSocket(bytes, path)
   return decodeFile(bytes, encoding)
 }
 
@@ -141,14 +171,29 @@ export async function doReadFile (path: PathLike | number | NodeFileHandle, enco
 export async function doWriteFile (path: PathLike, data: unknown, options: WriteFileOptions | string | null | undefined): Promise<void> {
   const bytes = encode(data, encodingOf(options))
   const flag = typeof options === 'object' && options !== null ? options.flag : undefined
-  if (flag !== undefined && flag !== 'w') { await writeThroughHandle(path, bytes, flag); return }
+  const mode = typeof options === 'object' && options !== null ? options.mode : undefined
+  if (flag !== undefined && flag !== 'w') { await writeThroughHandle(path, bytes, flag, mode); return }
   const picked = pickedTarget(path, 'open')
   if (picked !== undefined) { await pickedWriteFile(picked, bytes); return }
   const confined = await confine(path, 'open')
   if (isRootPath(confined)) rootIsDirectoryError('open')
-  const existed = await existedBefore(confined)
-  await guarded(async () => { await getOrivon().fs.writeFile(confined, bytes) }, { syscall: 'open', path })
+  const kept = creationMode(mode, false)
+  const made = kept !== undefined && !await getOrivon().fs.stat(confined).then(() => true, () => false)
+  const existed = kept === undefined ? await existedBefore(confined) : !made
+  await assertParentFolder(confined, path)
+  const call = { syscall: 'open', path }
+  await writeByPath(path, confined, bytes, call, async (at) => { await guarded(async () => { await getOrivon().fs.writeFile(at, bytes) }, call) })
+  if (made) { keepNewMode(confined, kept); await flushRecords() }
+  if (bytes.length > PAGE_CAP) await largeSeen()
   announceWrite(confined, existed)
+}
+
+/** The host's whole-file write makes the folders above a file, where Node fails `ENOENT`: a nested path's folder is asked for first. */
+async function assertParentFolder (confined: string, path: PathLike): Promise<void> {
+  const folder = dirname(confined)
+  if (folder === '.' || folder === '/' || isRootPath(folder)) return
+  const stat = await guarded(async () => await getOrivon().fs.stat(folder), { syscall: 'open', path })
+  if (!stat.isDirectory) throw fsError('ENOTDIR', 'not a directory', 'open', pathText(path))
 }
 
 /** Whether `confined` exists, asked only while something watches (notices.ts): a creating write announces 'rename' first. Unknown reads as existing. */
@@ -208,6 +253,8 @@ async function writeAllTo (handle: NodeFileHandle, bytes: Uint8Array, signal: Ab
 export async function appendPrepared (path: PathLike | number | NodeFileHandle, request: AppendRequest): Promise<void> {
   if (request.signal?.aborted === true) throw abortError(request.signal)
   if (typeof path === 'number' || path instanceof NodeFileHandle) {
+    // A handle that is closed reads as descriptor -1, which Node's write refuses `EBADF`.
+    if (typeof path !== 'number' && path.fd === -1) throw fsError('EBADF', 'bad file descriptor', 'write')
     const handle = openedHandle(path, 'write')
     await writeAllTo(handle, request.bytes, request.signal)
     if (request.flush) await handle.sync()
@@ -221,7 +268,14 @@ export async function appendPrepared (path: PathLike | number | NodeFileHandle, 
     await handle.close().catch(() => {})
     throw error
   }
+  await closeAppended(handle)
+}
+
+/** Closes the file a call by path opened to write to its end, and remembers the path was appended to (link-changes.ts). */
+async function closeAppended (handle: NodeFileHandle): Promise<void> {
+  const file = NodeFileHandle.fileOf(handle)
   await handle.close()
+  if (file.flags.startsWith('a')) didPlainly(keyOf(file.path), 'appended')
 }
 
 /** `appendFile` for a caller with nothing to throw before it is a promise: the checks and the write. */
@@ -237,15 +291,15 @@ export async function doAppendFile (path: PathLike | number | NodeFileHandle, da
  * write failure the handle is still closed (best effort, swallowing a close
  * error so it cannot hide the real one) before the original error propagates.
  */
-async function writeThroughHandle (path: PathLike, bytes: Uint8Array, flags: string | number): Promise<void> {
-  const handle = await openHandle(path, flags)
+async function writeThroughHandle (path: PathLike, bytes: Uint8Array, flags: string | number, mode?: unknown): Promise<void> {
+  const handle = await openHandle(path, flags, mode)
   try {
     await handle.write(bytes, 0, bytes.length)
   } catch (error) {
     await handle.close().catch(() => {})
     throw error
   }
-  await handle.close()
+  await closeAppended(handle)
 }
 
 /** The spelling of the path one level up as Node's `mkdir -p` cuts it: at the last separator, or `undefined` when there is none. */
@@ -276,6 +330,7 @@ export async function firstFolderMade (text: string, exists: (spelling: string) 
  */
 export async function doMkdir (path: PathLike, opts: MkdirOptions | undefined, call: FsCall = { syscall: 'mkdir', path }): Promise<string | undefined> {
   const recursive = opts?.recursive === true
+  if (systemMkdir(path, opts)) return undefined
   const picked = pickedTarget(path, 'mkdir')
   if (picked !== undefined) {
     const first = recursive
@@ -291,10 +346,26 @@ export async function doMkdir (path: PathLike, opts: MkdirOptions | undefined, c
   if (ancestor !== undefined) { assertAncestorMkdirAllowed(ancestor, opts); return undefined }
   const confined = await confine(path, 'mkdir')
   if (isRootPath(confined)) { assertRootMkdirAllowed(opts); return undefined }
+  // A link at the name is something there, even one that leads nowhere.
+  if (!recursive && await isKeptLink(path, 'mkdir')) throw fsError('EEXIST', 'file already exists', call.syscall, pathText(path))
   const first = recursive ? await firstFolderMade(pathText(path), async (spelling) => await folderOrFileExists(spelling)) : undefined
   await guarded(async () => { await getOrivon().fs.mkdir(confined, recursive ? { recursive: true } : undefined) }, call)
-  if (!recursive || first !== undefined) announce(confined, 'rename')
+  if (!recursive || first !== undefined) {
+    await keepFolderModes(opts?.mode, confined, recursive ? await confine(first as string, 'mkdir') : confined)
+    announce(confined, 'rename')
+  }
   return first
+}
+
+/** `mkdir`'s mode, kept for every folder the call made: `made` and those it lies in up to `first`. */
+async function keepFolderModes (mode: unknown, made: string, first: string): Promise<void> {
+  const kept = creationMode(mode, true)
+  if (kept === undefined) return
+  for (let folder = made; ; folder = dirname(folder)) {
+    keepNewMode(folder, kept)
+    if (folder === first || folder === dirname(folder) || folder === '.') break
+  }
+  await flushRecords()
 }
 
 /** Whether `spelling`, one cut of a path being made, is there: the directories above the app's files and the root always are. Any answer but a plain "not found" counts as there, so a probe never decides a failure of its own. */
@@ -312,11 +383,13 @@ async function folderOrFileExists (spelling: string): Promise<boolean> {
 
 /**
  * `readdir`'s listing, and `opendir`'s: `syscall` is the call Node names in the errors of the one that asked (`scandir`
- * for `readdir`, `opendir`), so a missing path, a file and the root read as Node's for either.
+ * for `readdir`, `opendir`), so a missing path and a file read as Node's for either. The root is listed from the shim's index of it (root-list.ts).
  */
 export async function doReaddir (path: PathLike, options: ReaddirOptions & { withFileTypes: true }, syscall?: string): Promise<readonly NodeDirent[]>
 export async function doReaddir (path: PathLike, options: ReaddirOptions | string | null | undefined, syscall?: string): Promise<ReadonlyArray<string | Uint8Array | NodeDirent>>
 export async function doReaddir (path: PathLike, options: ReaddirOptions | string | null | undefined, syscall = 'scandir'): Promise<ReadonlyArray<string | Uint8Array | NodeDirent>> {
+  const installed = systemListing(path, options, syscall)
+  if (installed !== undefined) return installed
   const picked = pickedTarget(path, syscall)
   const listing = createListing()
   let confined = ''
@@ -336,23 +409,39 @@ export async function doReaddir (path: PathLike, options: ReaddirOptions | strin
     )
   } else {
     confined = await confine(path, syscall)
-    if (isRootPath(confined)) rootReaddirError(syscall)
-    const inApp = confined
-    names = await guarded(async () => await getOrivon().fs.readdir(inApp), { syscall, path })
-    statOf = async (name) => await listing.stat(
-      async () => await getOrivon().fs.stat(join(inApp, name)), { syscall: 'lstat', path: join(typeof path === 'string' ? path : inApp, name) }
-    )
-    isLink = async (name, stat) => stat !== undefined && await linkTargetOf(keyOf(join(inApp, name)), stat) !== undefined
+    let inApp = confined
+    if (isRootPath(confined)) {
+      const root = await listRoot(syscall)
+      names = [...root.keys()]
+      statOf = async (name) => root.get(name)
+    } else {
+      const listed = await throughNewLinks(path, syscall, confined, async (at) => await listWhole(at, async () => await guarded(async () => await getOrivon().fs.readdir(at), { syscall, path })))
+      inApp = confined = listed.confined
+      names = listed.value
+      markRoot(inApp)
+      statOf = async (name) => await listing.stat(
+        async () => await getOrivon().fs.stat(join(inApp, name)), { syscall: 'lstat', path: join(typeof path === 'string' ? path : inApp, name) }
+      )
+    }
+    isLink = async (name, stat) => stat !== undefined && await linkTargetOf(keyOf(join(inApp, name)), stat, true) !== undefined
   }
   if (typeof options === 'object' && options?.withFileTypes === true) {
     const parentPath = typeof path === 'string' ? path : confined
     // A bounded number of entries at a time (entry-kinds.ts): a large folder never meets the origin's call budget in one burst.
-    return await listing.each(names, async (name) => {
+    let large = false
+    const entries = await listing.each(names, async (name) => {
       const stat = await statOf(name)
-      return direntOf(name, parentPath, stat, await isLink(name, stat))
+      if (stat?.isFile === true && stat.size > PAGE_CAP && picked === undefined) large = true
+      const link = await isLink(name, stat)
+      const ofTheApp = picked === undefined && ancestor === undefined
+      const socket = stat !== undefined && ofTheApp && await isSocketEntry(join(confined, name), stat)
+      if (ofTheApp && !link && !socket) rememberStat(join(confined, name), stat)
+      return direntNamed(direntOf(name, parentPath, stat, link, socket), nameIn(name, encodingOf(options)), parentPath)
     })
+    if (large) await largeSeen()
+    return entries
   }
-  return encodingOf(options) === 'buffer' ? names.map((name) => Buffer.from(name)) : [...names]
+  return names.map((name) => nameIn(name, encodingOf(options)))
 }
 
 /** What a stat found: the host's answer, the path it is the answer of (what `ino` and the kept times are keyed by) and, for a link the shim keeps, its target. */
@@ -360,27 +449,66 @@ export interface Found {
   readonly stat: FileStat
   readonly identity: string
   readonly linkTarget?: string | undefined
+  /** A local server's socket entry (socket-entries.ts). */
+  readonly socket?: boolean
+}
+
+/** A listing made again when names were being made or removed under it, which could leave one out. */
+async function listWhole (at: string, list: () => Promise<readonly string[]>): Promise<readonly string[]> {
+  for (let round = 0; ; round += 1) {
+    const before = tableVersion()
+    const names = await list()
+    if (!isShared() || round === ROUNDS) return names
+    await refresh()
+    if (tableVersion() === before) return names
+  }
+}
+
+/** `lstat`'s answer for `confined`: a name of a hard link answers its data file, and a symbolic link with two names answers as the link, counted with the other. */
+async function nameStat (path: PathLike, syscall: string, confined: string, statAt: (at: string) => Promise<FileStat>): Promise<Found> {
+  for (let round = 0; ; round += 1) {
+    const { value: stat } = await throughNewLinks(path, syscall, confined, statAt, undefined, false)
+    const key = keyOf(confined)
+    await loadRecord(key)
+    markRoot(confined)
+    const linkTarget = await linkTargetOf(key, stat)
+    const socket = await isSocketEntry(confined, stat)
+    const group = entryAt(key)?.hard
+    if (group === undefined) return { stat, identity: confined, linkTarget, socket }
+    const identity = dataKeyOf(group)
+    if (linkTarget !== undefined) return { stat, identity, linkTarget, socket }
+    await loadRecord(identity)
+    try {
+      return { stat: await statAt(identity), identity, socket }
+    } catch (error) {
+      // The bytes went back under the last name since the store was asked.
+      if ((error as { code?: string }).code !== 'ENOENT' || round === ROUNDS) throw error
+    }
+  }
 }
 
 /** The stat that `stat`, `lstat` and `utimes` and its family are made of; `syscall` is the call Node names in the errors of the one that asked. */
 export async function findStat (path: PathLike, syscall: string, follows: boolean): Promise<Found> {
   const picked = pickedTarget(path, syscall)
   if (picked !== undefined) return { stat: await pickedStat(picked), identity: picked.path }
+  const installed = systemFound(path, syscall)
+  if (installed !== undefined) return installed
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) return { stat: ancestorStat(), identity: ancestor.path }
   let confined = await confine(path, syscall, follows)
   if (isRootPath(confined)) return { stat: rootStat(), identity: confined }
   const statAt = async (at: string): Promise<FileStat> => await guarded(async () => await getOrivon().fs.stat(at), { syscall, path })
     .catch((error: unknown) => { if (!follows) forgetMissing(keyOf(at)); throw error })
-  let stat = await statAt(confined)
-  if (!follows) return { stat, identity: confined, linkTarget: await linkTargetOf(keyOf(confined), stat) }
-  if (await meetsNewLink(keyOf(confined), stat)) {
-    // The empty file is a link another realm made: follow it now that the table names it.
-    confined = await confine(path, syscall)
-    if (isRootPath(confined)) return { stat: rootStat(), identity: confined }
-    stat = await statAt(confined)
-  }
-  return { stat, identity: confined }
+  if (!follows) return await nameStat(path, syscall, confined, statAt)
+  // An empty file may be a link another realm made: it is followed once the table names it.
+  const found = await throughNewLinks(path, syscall, confined, async (at) => isRootPath(at) ? rootStat() : await statAt(at), isEmptyFile)
+  const { value: stat } = found
+  confined = found.confined
+  await loadRecord(keyOf(confined))
+  markRoot(confined)
+  const socket = await isSocketEntry(confined, stat)
+  if (!socket) rememberStat(confined, stat)
+  return { stat, identity: confined, socket }
 }
 
 /**
@@ -388,8 +516,9 @@ export async function findStat (path: PathLike, syscall: string, follows: boolea
  * component alone: a link answers as one (`isSymbolicLink()`, its target's length as the size), any other entry as `stat` does.
  */
 export async function doStat (path: PathLike, syscall: 'stat' | 'lstat' = 'stat'): Promise<NodeStats> {
-  const { stat, identity, linkTarget } = await findStat(path, syscall, syscall === 'stat')
-  return toNodeStats(stat, identity, linkTarget)
+  const { stat, identity, linkTarget, socket } = await findStat(path, syscall, syscall === 'stat')
+  if (stat.isFile && stat.size > PAGE_CAP) await largeSeen()
+  return toNodeStats(stat, identity, linkTarget, socket)
 }
 
 /**
@@ -397,8 +526,13 @@ export async function doStat (path: PathLike, syscall: 'stat' | 'lstat' = 'stat'
  * exist, and the times are kept for it (times.ts).
  */
 export async function doUtimes (path: PathLike, atime: number, mtime: number, syscall: 'utime' | 'lutime'): Promise<void> {
-  const { stat, identity } = await findStat(path, syscall, syscall === 'utime')
+  const found = await findStat(path, syscall, syscall === 'utime')
+  const { identity } = found
+  let { stat } = found
+  checkTimes(atime, mtime, syscall, pathText(path))
+  if (stat.isDirectory && touches(identity, mtime) && await touch(identity)) stat = await guarded(async () => await getOrivon().fs.stat(identity), { syscall, path })
   keepTimes(identity, stat, atime, mtime, syscall, pathText(path))
+  await flushRecords()
 }
 
 /** Node's error for `rm` of a folder with no `recursive`: a `SystemError` naming the path. */
@@ -410,10 +544,37 @@ export function pathIsDirectoryError (path: PathLike): Error {
   return Object.assign(error, { code: 'ERR_FS_EISDIR', info, errno: 21, syscall: 'rm', path: text })
 }
 
+/** The failures Node's `rm` asks again after. */
+const RETRIED = new Set(['EBUSY', 'EMFILE', 'ENFILE', 'ENOTEMPTY', 'EPERM'])
+
+/**
+ * Node's retry loop of `rm` and of a recursive `rmdir`: one of `RETRIED` is asked again `maxRetries` times, `retryDelay`
+ * milliseconds longer each time, and a target that is gone by then is a removal done. A tree is removed by one broker call, so
+ * the retries are of the whole removal, where Node counts them for each entry.
+ */
+async function withRetries (options: RemovalOptions, remove: () => Promise<void>): Promise<void> {
+  for (let retries = 0; ;) {
+    try {
+      await remove()
+      return
+    } catch (error) {
+      const { code } = error as { code?: string }
+      if (code !== undefined && RETRIED.has(code) && retries < options.maxRetries) {
+        retries++
+        await new Promise((resolve) => setTimeout(resolve, retries * options.retryDelay))
+      } else if (code === 'ENOENT' && retries > 0) {
+        return
+      } else {
+        throw error
+      }
+    }
+  }
+}
+
 /**
  * `rm`. `force` and `recursive` are Node's, not the broker's: `force` is applied here, by ignoring ENOENT, and never
  * forwarded. Without `recursive` Node looks first (`lstat`): a missing path fails `ENOENT` and a folder `ERR_FS_EISDIR`, and
- * so does this. `maxRetries` and `retryDelay` are checked and used by nothing: the broker's own limiter is asked again by `guarded`.
+ * so does this.
  */
 export async function doRm (path: PathLike, opts: unknown): Promise<void> {
   const options: RemovalOptions = removalOptions(opts, true)
@@ -430,26 +591,35 @@ export async function doRm (path: PathLike, opts: unknown): Promise<void> {
         : await guarded(async () => await getOrivon().fs.stat(confined), { syscall: 'lstat', path })
       if (stat.isDirectory) throw pathIsDirectoryError(path)
     }
-    if (picked !== undefined) await pickedRm(picked, brokerOpts)
-    // Node's rm reports a missing path from the lstat it makes first.
-    else await guarded(async () => { await getOrivon().fs.rm(confined, brokerOpts) }, { syscall: 'lstat', path })
+    if (picked === undefined) pageHooks.removing(confined)
+    await withRetries(options, async () => {
+      if (picked !== undefined) {
+        await pickedRm(picked, brokerOpts)
+        return
+      }
+      // Node's rm reports a missing path from the lstat it makes first.
+      const call = { syscall: 'lstat', path }
+      const plainly = async (): Promise<void> => { await guarded(async () => { await getOrivon().fs.rm(confined, brokerOpts) }, call) }
+      if (options.recursive) await removeTree(confined, call, plainly)
+      else await removeOne(confined, call, plainly)
+    })
   } catch (error) {
     if (options.force && (error as { code?: string }).code === 'ENOENT') return
     throw error
   }
   if (picked === undefined) {
-    dropTimesUnder(confined)
-    await forgetLinksUnder(confined)
-    announce(confined, 'rename')
+    pageHooks.removed(confined)
+    await dropRecordsUnder(confined)
+    announce(confined, 'rename', true)
   }
 }
 
-/** A removal took `confined` and what was inside it: the links the table kept there go too. */
-async function forgetLinksUnder (confined: string): Promise<void> {
-  const key = keyOf(confined)
-  if (!touchesLinks(key)) return
-  dropLinksUnder(key)
-  await flushTable().catch(() => {})
+/** A removal took `confined` and what was inside it: the times and modes kept there go too. */
+async function dropRecordsUnder (confined: string): Promise<void> {
+  await loadRecords()
+  followRemoval(confined)
+  dropTimesUnder(confined)
+  await flushRecords().catch(() => {})
 }
 
 /**
@@ -469,7 +639,12 @@ export async function doRmdir (path: PathLike, opts: unknown, viaPromise = false
   const options = removalOptions(opts, false)
   if (options.recursive) warnRecursiveRmdir()
   const picked = pickedTarget(path, 'rmdir')
-  if (picked !== undefined) { await pickedRmdir(picked, options); return }
+  if (picked !== undefined) {
+    // Only a recursive removal is asked again, as in Node.
+    if (options.recursive) await withRetries(options, async () => { await pickedRmdir(picked, options) })
+    else await pickedRmdir(picked, options)
+    return
+  }
   const confined = await confine(path, 'rmdir', false)
   if (isRootPath(confined)) rootNotRemovableError('rmdir')
   const call = { syscall: 'rmdir', path }
@@ -477,20 +652,24 @@ export async function doRmdir (path: PathLike, opts: unknown, viaPromise = false
     // Node looks before it removes a tree: a missing path is ENOENT (an `lstat`, or a `stat` for the promise form), a file ENOTDIR.
     const found = await guarded(async () => await getOrivon().fs.stat(confined), { syscall: viaPromise ? 'stat' : 'lstat', path })
     if (!found.isDirectory) throw fsError('ENOTDIR', 'not a directory', 'rmdir', pathText(path))
-    await guarded(async () => { await getOrivon().fs.rm(confined, { recursive: true }) }, call)
-    dropTimesUnder(confined)
-    await forgetLinksUnder(confined)
-    announce(confined, 'rename')
+    pageHooks.removing(confined)
+    await withRetries(options, async () => {
+      await removeTree(confined, call, async () => { await guarded(async () => { await getOrivon().fs.rm(confined, { recursive: true }) }, call) })
+    })
+    pageHooks.removed(confined)
+    await dropRecordsUnder(confined)
+    announce(confined, 'rename', true)
     return
   }
   const stat = await guarded(async () => await getOrivon().fs.stat(confined), call)
   if (!stat.isDirectory) throw fsError('ENOTDIR', 'not a directory', 'rmdir', pathText(path))
   const entries = await guarded(async () => await getOrivon().fs.readdir(confined), call)
   if (entries.length > 0) throw fsError('ENOTEMPTY', 'directory not empty', 'rmdir', pathText(path))
-  await guarded(async () => { await getOrivon().fs.rm(confined, { recursive: true }) }, call)
-  dropTimesUnder(confined)
-  await forgetLinksUnder(confined)
-  announce(confined, 'rename')
+  pageHooks.removing(confined)
+  await removeTree(confined, call, async () => { await guarded(async () => { await getOrivon().fs.rm(confined, { recursive: true }) }, call) })
+  pageHooks.removed(confined)
+  await dropRecordsUnder(confined)
+  announce(confined, 'rename', true)
 }
 
 const warnOnce = warnedOnce()
@@ -512,11 +691,19 @@ export async function doRealpath (path: PathLike): Promise<string> {
     await pickedStat(picked)
     return picked.path
   }
+  const installed = systemRealpath(path)
+  if (installed !== undefined) return installed
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) return ancestor.path
-  const confined = await confine(path, 'lstat')
-  if (!isRootPath(confined)) await guarded(async () => { await getOrivon().fs.stat(confined) }, { syscall: 'lstat', path })
-  return isRootPath(confined) ? VIRTUAL_ROOT : join(VIRTUAL_ROOT, confined)
+  const confined = await confine(path, 'lstat', 'names')
+  if (isRootPath(confined)) return VIRTUAL_ROOT
+  const found = await throughNewLinks(path, 'lstat', confined, async (at) => await guarded(async () => await getOrivon().fs.stat(at), { syscall: 'lstat', path }), undefined, 'names')
+  return join(VIRTUAL_ROOT, found.confined)
+}
+
+/** Windows puts a folder renamed onto a file in the file's place, and the file is lost: Linux's answer is given before the disk is asked. */
+export function assertNoFolderOverFile (source: FileStat | undefined, target: FileStat | undefined, from: PathLike, to: PathLike): void {
+  if (source?.isDirectory === true && target?.isDirectory === false) throw fsError('ENOTDIR', 'not a directory', 'rename', pathText(from), pathText(to))
 }
 
 export async function doRename (from: PathLike, to: PathLike): Promise<void> {
@@ -529,15 +716,27 @@ export async function doRename (from: PathLike, to: PathLike): Promise<void> {
   const source = await confine(from, 'rename', false)
   const target = await confine(to, 'rename', false)
   if (isRootPath(source) || isRootPath(target)) rootNotRemovableError('rename')
-  await guarded(async () => { await getOrivon().fs.rename(source, target) }, { syscall: 'rename', path: from, dest: to })
-  moveTimes(source, target)
-  const [oldKey, newKey] = [keyOf(source), keyOf(target)]
-  if (touchesLinks(oldKey) || touchesLinks(newKey)) {
-    moveLinks(oldKey, newKey)
-    await flushTable().catch(() => {})
+  pageHooks.removing(target)
+  const call = { syscall: 'rename', path: from, dest: to }
+  if (onWindows()) {
+    const { fs } = getOrivon()
+    const [folder, file] = await Promise.all([source, target].map(async (path) => await guarded(async () => await fs.stat(path)).catch(() => undefined)))
+    assertNoFolderOverFile(folder, file, from, to)
   }
-  announce(source, 'rename')
+  const moved = await renameOne(source, target, call, async () => { await guarded(async () => { await getOrivon().fs.rename(source, target) }, call) })
+  if (!moved) return
+  pageHooks.moved(source, target)
+  await loadRecords()
+  followRename(source, target)
+  moveTimes(source, target)
+  await flushRecords().catch(() => {})
+  announce(source, 'rename', true)
   announce(target, 'rename')
+  // A large file put in place by another program is first seen here. Last, so the wait holds back neither what is kept for the file nor its watchers.
+  if (helperMayBeWaitedFor()) {
+    const stat = await getOrivon().fs.stat(target).catch(() => undefined)
+    if (stat?.isFile === true && stat.size > PAGE_CAP) await largeSeen()
+  }
 }
 
 /** Real Node's fs.unlink never takes a `recursive` option -- orivon.fs has no separate unlink primitive, so this rides fs.rm with none given, failing on a directory the same non-recursive way rm's own callers already do. */
@@ -546,43 +745,51 @@ export async function doUnlink (path: PathLike): Promise<void> {
   if (picked !== undefined) { await pickedRm(picked, undefined); return }
   const confined = await confine(path, 'unlink', false)
   if (isRootPath(confined)) rootNotRemovableError('unlink')
-  await guarded(async () => { await getOrivon().fs.rm(confined) }, { syscall: 'unlink', path })
-  dropTimesUnder(confined)
-  if (linkAt(keyOf(confined)) !== undefined) {
-    dropLink(keyOf(confined))
-    await flushTable().catch(() => {})
-  }
-  announce(confined, 'rename')
+  pageHooks.removing(confined)
+  const call = { syscall: 'unlink', path }
+  await removeOne(confined, call, async () => { await guarded(async () => { await getOrivon().fs.rm(confined) }, call) })
+  pageHooks.removed(confined)
+  await loadRecord(keyOf(confined))
+  followRemoval(confined)
+  setRecord(keyOf(confined), null)
+  await flushRecords().catch(() => {})
+  announce(confined, 'rename', true)
 }
 
+/** The bits of `access`'s mode that ask for a permission: R_OK, W_OK and X_OK. F_OK, and anything else, asks for existence. */
+export const permissionsAsked = (mode: unknown): number => typeof mode === 'number' ? mode & 7 : 0
+
 /**
- * `mode` (F_OK/R_OK/W_OK/X_OK) is accepted but not distinguished: orivon.fs
- * has no POSIX permission bits to check any of R_OK/W_OK/X_OK against
- * (fs/unsupported.ts's chmod/chown reasoning), so existence -- via
- * stat(), the same signal a grant-denied or confinement-denied path already
- * fails on -- is the only thing this can honestly answer for any mode.
- * Not owner-reviewed: README.md's Design notes, "fs.access's mode".
+ * A permission is answered from the mode the shim keeps (modes.ts), which nothing else enforces. A pick and the folders
+ * above the app's own keep none, so for them every mode checks existence.
  */
-export async function doAccess (path: PathLike, syscall = 'access'): Promise<void> {
+export async function doAccess (path: PathLike, syscall = 'access', mode?: unknown): Promise<void> {
+  if (systemAccess(path, syscall, mode)) return
   const picked = pickedTarget(path, syscall)
   if (picked !== undefined) { await pickedStat(picked); return }
   if (ancestorOf(pathText(path)) !== undefined) return
   const confined = await confine(path, syscall)
   if (isRootPath(confined)) return
-  await guarded(async () => { await getOrivon().fs.stat(confined) }, { syscall, path })
+  const wanted = permissionsAsked(mode)
+  if (wanted === 0) {
+    await throughNewLinks(path, syscall, confined, async (at) => { if (!isRootPath(at)) await guarded(async () => await getOrivon().fs.stat(at), { syscall, path }) })
+    return
+  }
+  const { stat, identity } = await findStat(path, syscall, true)
+  if (!permits(wanted, identity, stat.isDirectory)) throw fsError('EACCES', 'permission denied', syscall, pathText(path))
 }
 
 /** The target of the link at `path`, or `undefined` when the path exists and is not one. Picks, the root and the directories above it exist and hold none. */
 async function linkTargetAt (path: PathLike, text: string): Promise<string | undefined> {
   try {
-    if (pickedTarget(path, 'readlink') !== undefined || ancestorOf(text) !== undefined) {
+    if (pickedTarget(path, 'readlink') !== undefined || ancestorOf(text) !== undefined || systemEntry(text) !== undefined) {
       await doAccess(path, 'readlink')
       return undefined
     }
     const confined = await confine(path, 'readlink', false)
     if (isRootPath(confined)) return undefined
-    const stat = await guarded(async () => await getOrivon().fs.stat(confined), { syscall: 'readlink', path })
-      .catch((error: unknown) => { forgetMissing(keyOf(confined)); throw error })
+    const { value: stat } = await throughNewLinks(path, 'readlink', confined, async (at) => await guarded(async () => await getOrivon().fs.stat(at), { syscall: 'readlink', path })
+      .catch((error: unknown) => { forgetMissing(keyOf(at)); throw error }), undefined, false)
     return await linkTargetOf(keyOf(confined), stat)
   } catch (error) {
     throw asReadlinkError(error, text)
@@ -617,8 +824,8 @@ export async function doReadlink (path: PathLike, options?: ReadFileOptions | st
 }
 
 /**
- * `symlink(target, path)`: the link's entry file (links.ts) is made first, so an empty file another realm finds already has
- * its entry, and then the empty file at `path`. `target` is stored as written. A path that exists, a
+ * `symlink(target, path)`: the link's entry file (link-changes.ts) and the empty file at `path`, made holding the store's
+ * token, so of two calls for one path one makes the link and the other fails. `target` is stored as written. A path that exists, a
  * link included, is `EEXIST`, a folder that does not is `ENOENT`, and a path under the picked namespace is `EPERM`:
  * a pick holds no entry files. The link may point anywhere; where it leads is judged each time it is followed.
  */
@@ -631,24 +838,6 @@ export async function doSymlink (target: PathLike, path: PathLike): Promise<void
   if (ancestorOf(at) !== undefined) throw refuse('EEXIST', 'file already exists')
   const confined = await confine(path, 'symlink', false)
   if (isRootPath(confined)) throw refuse('EEXIST', 'file already exists')
-  const call = { syscall: 'symlink', path: target, dest: path }
-  const present = async (where: string): Promise<FileStat | undefined> => await guarded(async () => await getOrivon().fs.stat(where), call)
-    .catch((error: { code?: string }) => { if (error.code === 'ENOENT') return undefined; throw error })
-  if (await present(confined) !== undefined) throw refuse('EEXIST', 'file already exists')
-  const folder = dirname(confined)
-  if (!isRootPath(folder)) {
-    const parent = await present(folder)
-    if (parent === undefined) throw refuse('ENOENT', 'no such file or directory')
-    if (!parent.isDirectory) throw refuse('ENOTDIR', 'not a directory')
-  }
-  const key = keyOf(confined)
-  if (!await makeLink(key, to)) throw refuse('EEXIST', 'file already exists')
-  try {
-    await guarded(async () => { await (await getOrivon().fs.open(confined, 'wx')).close() }, call)
-  } catch (error) {
-    dropLink(key)
-    await flushTable().catch(() => {})
-    throw error
-  }
+  await changeFor({ syscall: 'symlink', path: target, dest: path }, ['symlinking', keyOf(confined), to])
   announce(confined, 'rename')
 }

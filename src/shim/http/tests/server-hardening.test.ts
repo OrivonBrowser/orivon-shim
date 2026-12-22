@@ -7,17 +7,20 @@ afterEach(stopServers)
 
 const GET = (path: string, extra = ''): string => `GET ${path} HTTP/1.1\r\nHost: x\r\n${extra}\r\n`
 
-describe('bytes pipelined behind a request are bounded', () => {
-  it('holds a bounded backlog however the request\'s reader behaves, and still answers every request in order', async () => {
+describe('what pipelined requests hold is bounded', () => {
+  it('stops reading once the answers waiting for the first pass the high-water mark, however the request\'s reader behaves, and still answers every request in order', async () => {
     let captured: IncomingMessage | undefined
+    let answered = false
+    let early = 0
     const { server, port } = await startServer((req, res) => {
       if (req.url === '/first') {
         captured = req
-        setTimeout(() => { req.resume(); res.end('r/first') }, 700)
+        setTimeout(() => { answered = true; req.resume(); res.end('r/first') }, 700)
         return
       }
+      if (captured?.complete === true && !answered) early++
       req.resume()
-      res.end(`r${String(req.url)}`)
+      res.end(`r${String(req.url)}${'b'.repeat(2000)}`)
     })
     const count = 500
     const pad = 'a'.repeat(1000)
@@ -43,11 +46,13 @@ describe('bytes pipelined behind a request are bounded', () => {
     const { data } = await rawExchange(port, script, { gapMs: 4, until: `r/${String(count - 1)}`, timeoutMs: 15_000 })
     sampling = false
     await sampler
-    expect(hammered, 'the backlog passed the cap while the first request was still being answered').toBe(true)
-    expect(peak, 'what the connection held stayed near the cap').toBeLessThan(200 * 1024)
+    expect(hammered, 'the waiting answers passed the mark while the first request was still being answered').toBe(true)
+    // The mark, and the answers of the one read that passed it.
+    expect(peak, 'what the connection held stayed near the mark').toBeLessThan(300 * 1024)
+    expect(early, 'the rest was not read before the first answer').toBeLessThan(count / 2)
     const answers = [...data.matchAll(/\r\n\r\n(r\/(?:first|\d+))/g)].map((match) => match[1])
     expect(answers).toEqual(['r/first', ...Array.from({ length: count }, (_, i) => `r/${String(i)}`)])
-  }, 30_000)
+  })
 })
 
 describe('the headers clock starts with the connection', () => {
@@ -85,16 +90,19 @@ describe('a malformed request on a connection that already answered one', () => 
 })
 
 describe('listen() while a close() is still draining', () => {
-  it('throws ERR_SERVER_ALREADY_LISTEN and leaves the pending close alone', async () => {
+  it('listens again, as Node does, and the answer in flight still arrives; the close before emits no event', async () => {
     const { server, port } = await startServer((_req, res) => { setTimeout(() => res.end('done'), 250) })
     const inflight = fetchFrom(port, '/')
     await new Promise((r) => setTimeout(r, 60))
     const events: string[] = []
     server.on('close', () => events.push('close'))
     server.close(() => events.push('callback'))
-    expect(() => server.listen(0)).toThrow(expect.objectContaining({ code: 'ERR_SERVER_ALREADY_LISTEN' }))
-    expect(server.listening).toBe(false)
+    server.listen(0)
+    await waitFor(() => server.listening)
     expect((await inflight).text).toBe('done')
+    await new Promise((r) => setTimeout(r, 50))
+    expect(events).toEqual([])
+    server.close()
     await waitFor(() => events.length === 2)
     expect(events).toEqual(['close', 'callback'])
   })

@@ -38,6 +38,8 @@ export interface WasiHostOptions {
   readonly syncStderr?: SyncSink
   /** What a synchronous module's file calls reach. Without it, each refuses with NOSYS and a console line. */
   readonly syncFs?: SyncWasiFs
+  /** Whether `..` above a preopen named `/` stays at `/`, as in `node:wasi`. Without it such a path is NOTCAPABLE. */
+  readonly staysAtRoot?: boolean
   /** Whether a listing starts with `.` and `..`, as POSIX readdir, wasmtime and Wasmer do. Default true; Node's lists neither. */
   readonly listsItself?: boolean
 }
@@ -100,7 +102,7 @@ export function createWasiHost (options: WasiHostOptions): WasiHost {
   ctx.fds.add({ kind: 'stdout' })
   ctx.fds.add({ kind: 'stderr' })
   for (const [guestName, virtualPath] of Object.entries(options.preopens ?? { '/': VIRTUAL_ROOT })) {
-    ctx.fds.add({ kind: 'directory', path: toConfinedPath(virtualPath, 'wasi preopen'), preopenName: guestName })
+    ctx.fds.add({ kind: 'directory', path: toConfinedPath(virtualPath, 'wasi preopen'), preopenName: guestName, ...(options.staysAtRoot === true && guestName === '/' ? { staysAtRoot: true } : {}) })
   }
 
   const families: ImportFamily[] = [

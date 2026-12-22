@@ -1,6 +1,8 @@
 // Where a support row's member is read in a composed `electron` module: off the export for a static row, off a live
 // object of the export's kind for an instance row, and down the path of a member of a member (`cookies.set`).
 
+import { HANDED, utilityChild } from './handed-objects.js'
+
 type Electron = Record<string, any>
 
 /** One row, as `support-rows.ts` names it (`api`) or as `support.json` does (`module` and `member`). */
@@ -22,8 +24,11 @@ function instanceOf (electron: Electron, owner: string): unknown {
   let instance: unknown
   if (owner === 'webContents' && typeof value?.getAllWebContents === 'function') instance = value.getAllWebContents()[0]
   else if (owner === 'session') instance = value?.defaultSession
+  else if (owner === 'webFrameMain') instance = electron.webContents?.getAllWebContents()[0]?.mainFrame
   else if (owner === 'BrowserWindow' && typeof value?.getAllWindows === 'function') instance = value.getAllWindows()[0] ?? new value()
   else if (owner === 'MenuItem') instance = new value({ label: 'item', submenu: [] })
+  else if (owner === 'nativeImage') instance = value.createEmpty()
+  else if (owner === 'utilityProcess') instance = utilityChild()
   else if (typeof value === 'function') {
     try { instance = new value() } catch { instance = value.prototype }
   }
@@ -35,7 +40,10 @@ function instanceOf (electron: Electron, owner: string): unknown {
 export function rowTarget (electron: Electron, row: RowRef): { holder: Record<string, any> | undefined, name: string, value: unknown } {
   const path = row.member.split('.')
   const name = path.pop() ?? ''
-  let holder: unknown = row.owner === '' ? electron : row.kind === 'instance' ? instanceOf(electron, row.owner) : electron[row.owner]
+  // A member of an object the export hands out, which the export itself does not hold.
+  const handed = HANDED[`${row.owner}.${path[0] ?? ''}`]
+  if (handed !== undefined) path.shift()
+  let holder: unknown = handed !== undefined ? handed() : row.owner === '' ? electron : row.kind === 'instance' ? instanceOf(electron, row.owner) : electron[row.owner]
   for (const segment of path) holder = holder === undefined || holder === null ? undefined : (holder as Record<string, unknown>)[segment]
   if (holder === undefined || holder === null) return { holder: undefined, name, value: undefined }
   return { holder: holder as Record<string, any>, name, value: (holder as Record<string, unknown>)[name] }

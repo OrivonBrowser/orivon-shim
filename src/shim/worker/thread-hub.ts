@@ -34,6 +34,8 @@ export interface ThreadIdBlock {
 export interface ThreadIdSource {
   readonly idBlock?: ThreadIdBlock
   readonly idCounter?: SharedArrayBuffer
+  /** The root makes the threads this thread starts (hosted-workers.ts). */
+  readonly hostsThreads?: boolean
 }
 
 export interface ThreadAllocation extends ThreadIdSource {
@@ -52,6 +54,14 @@ export interface IdsMessage {
   readonly block: ThreadIdBlock
 }
 
+/** What a realm gives a child it forks: the child's maker port, and how to end what was made for it. */
+export interface ChildThreads {
+  /** Goes in the child's start message and in its transfer list. */
+  readonly port: MessagePort
+  /** Ends every thread made for the child; call it when the child is gone. */
+  end (): void
+}
+
 export interface ThreadHub {
   /** The id of the next thread this realm starts, and what that thread needs to number its own. */
   allocate (): ThreadAllocation
@@ -64,6 +74,12 @@ export interface ThreadHub {
   portOf (id: number): MessagePort | undefined
   /** Messages a thread posted up its control port that the hub did not answer itself. */
   onControl (handler: (id: number, message: unknown) => void): void
+  /** Each id the root stops holding a port to: its thread has ended. A thread's hub never calls it. */
+  onUnregister (handler: (id: number) => void): void
+  /** A thread whose root makes its threads has this: it asks for one, `link` being the thread's end of what carries it. */
+  requestWorker?: (name: string, link: MessagePort) => void
+  /** A realm with a maker of its own (child-threads.ts) passes a port of it to each child it starts. */
+  newMaker?: () => ChildThreads
   /** Holds `stop` until the realm ends, which stops every thread it started; the returned function lets go. */
   adopt (stop: () => void): () => void
 }
@@ -112,8 +128,11 @@ function sharedCounter (): Int32Array | undefined {
 }
 
 class RootHub implements ThreadHub {
+  requestWorker?: (name: string, link: MessagePort) => void
+  newMaker?: () => ChildThreads
   readonly #ports = new Map<number, MessagePort>()
   readonly #handlers: Array<(id: number, message: unknown) => void> = []
+  readonly #gone: Array<(id: number) => void> = []
   readonly #counter: Int32Array | undefined
   #next = 1
   #nextBlock = NESTED_ID_BASE
@@ -171,6 +190,7 @@ class RootHub implements ThreadHub {
     if (port === undefined) return
     this.#ports.delete(id)
     port.close()
+    for (const handler of this.#gone) handler(id)
   }
 
   portOf (id: number): MessagePort | undefined {
@@ -179,6 +199,10 @@ class RootHub implements ThreadHub {
 
   onControl (handler: (id: number, message: unknown) => void): void {
     this.#handlers.push(handler)
+  }
+
+  onUnregister (handler: (id: number) => void): void {
+    this.#gone.push(handler)
   }
 
   adopt (): () => void {
@@ -214,9 +238,14 @@ class LinkHub implements ThreadHub {
   /** `[next, end)` ranges still to number from, the first in use. */
   readonly #blocks: Array<{ next: number, end: number }> = []
   #asked = false
+  requestWorker?: (name: string, link: MessagePort) => void
+  newMaker?: () => ChildThreads
 
   constructor (control: MessagePort | undefined, source: ThreadIdSource) {
     this.#control = control
+    if (control !== undefined && source.hostsThreads === true) {
+      this.requestWorker = (name, link) => { control.postMessage({ type: 'thread-worker', name, link }, [link]) }
+    }
     if (source.idBlock !== undefined) this.#blocks.push({ ...source.idBlock })
     if (source.idCounter !== undefined) this.#counter = new Int32Array(source.idCounter)
     // A start with neither (one made by hand) numbers from a counter of its own.
@@ -273,6 +302,8 @@ class LinkHub implements ThreadHub {
   }
 
   onControl (): void {}
+
+  onUnregister (): void {}
 
   adopt (stop: () => void): () => void {
     this.#children.add(stop)

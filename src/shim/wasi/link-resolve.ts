@@ -4,11 +4,9 @@
 
 import { join } from 'path/posix'
 import type { FileStat } from '../../contracts/handles.js'
-import {
-  flushTable, flushTableSync, keyOf, linkAt, linkTargetOf, linkTargetOfSync, loadTable, loadTableSync
-} from '../fs/links.js'
-import { hasNamedLinkFs } from '../fs/link-store.js'
-import { getOrivon } from '../orivon-global.js'
+import { keyOf, linkAt, loadTable, loadTableSync } from '../fs/links.js'
+import { hasStore } from '../fs/link-store.js'
+import { linkThrough, linkThroughSync } from '../fs/named-fs.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import type { HostContext } from './context.js'
 import { type Op, shimCall } from './effects.js'
@@ -19,30 +17,15 @@ import { type DirectoryEntry, PathError, type ResolvedPath, resolveGuestPath } f
 /** Linux's bound on the links one path may pass through. */
 const MAX_FOLLOWED = 40
 
-/** The link store needs the app's orivon; a host with no such thing (a unit test) has no links. */
-export function hasLinkStore (): boolean {
-  if (hasNamedLinkFs()) return true
-  try {
-    getOrivon()
-    return true
-  } catch {
-    return false
-  }
-}
-
 export function * loadLinks (): Op<void> {
-  if (hasLinkStore()) yield * shimCall(loadTable, loadTableSync)
-}
-
-export function * flushLinks (api: string): Op<void> {
-  yield * shimCall(flushTable, () => { flushTableSync(api) })
+  if (hasStore()) yield * shimCall(loadTable, loadTableSync)
 }
 
 /** The target of the link at `path`, whose own file is `stat`; undefined when it is not one. */
 export function * linkOf (path: string, stat: FileStat): Op<string | undefined> {
-  if (!hasLinkStore()) return undefined
+  if (!hasStore()) return undefined
   const key = keyOf(path)
-  return yield * shimCall(async () => await linkTargetOf(key, stat), () => linkTargetOfSync(key, stat))
+  return yield * shimCall(async () => await linkThrough(key, stat), () => linkThroughSync(key, stat))
 }
 
 function partsOf (text: string): string[] {
@@ -66,14 +49,15 @@ function absoluteParts (ctx: HostContext, target: string): string[] {
 }
 
 /** The path the links of `base`/`guestPath` lead to, or undefined when no link was met. */
-function follow (ctx: HostContext, base: string, guestPath: string, followLast: boolean): string | undefined {
-  const root = partsOf(base)
+function follow (ctx: HostContext, base: Pick<DirectoryEntry, 'path' | 'staysAtRoot'>, guestPath: string, followLast: boolean): string | undefined {
+  const root = partsOf(base.path)
   const done = [...root]
   const queue = partsOf(guestPath)
   let followed = 0
   while (queue.length > 0) {
     const part = queue.shift() as string
     if (part === '..') {
+      if (base.staysAtRoot === true && done.length <= root.length) continue
       if (done.length === 0) throw new PathError(Errno.NOTCAPABLE)
       done.pop()
       continue
@@ -101,12 +85,12 @@ function follow (ctx: HostContext, base: string, guestPath: string, followLast: 
  * followed; a trailing slash follows it whatever the caller says.
  */
 export function * resolveAt (
-  ctx: HostContext, base: Pick<DirectoryEntry, 'path'>, guestPath: string, followLast: boolean
+  ctx: HostContext, base: Pick<DirectoryEntry, 'path' | 'staysAtRoot'>, guestPath: string, followLast: boolean
 ): Op<ResolvedPath> {
   const lexical = resolveGuestPath(base, guestPath)
   yield * loadLinks()
   const deep = followLast || lexical.trailingSlash
-  const path = follow(ctx, base.path, guestPath, deep) ?? lexical.path
+  const path = follow(ctx, base, guestPath, deep) ?? lexical.path
   if (isShimFolder(path)) throw new PathError(Errno.NOENT)
   return {
     path,

@@ -220,6 +220,8 @@ export class PooledHandle implements Pick<FileHandle, 'read' | 'write' | 'stat' 
     } catch (error) {
       await real?.close().catch(() => {})
       this.owner.freed()
+      // Another of the file's names went meanwhile, and took its bytes back from the hidden file they were in.
+      if (isErrno(error, 'ENOENT') && this.node?.key !== undefined && this.node.key !== key) return await this.#reopen()
       if (isErrno(error, 'ENOENT') || isErrno(error, 'EISDIR')) fail('ESTALE')
       if (isLimit(error)) fail('ENFILE')
       throw error

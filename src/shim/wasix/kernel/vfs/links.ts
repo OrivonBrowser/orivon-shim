@@ -1,20 +1,20 @@
-// The symbolic links of the site's files. orivon.fs has none, so these are the ones the shim keeps for Node programs
-// (fs/links.ts): an empty file at the link's path and an entry file of its own, so a Node program and a WASIX program of
-// one site see the same links.
+// The links of the site's files. orivon.fs has none, so these are the ones the shim keeps for Node programs (fs/links.ts,
+// fs/link-changes.ts), and a Node program and a WASIX program of one site see the same: a symbolic link is an empty file
+// at the link's path with an entry of its own, a hard link is several such names of one hidden file (fs/named-fs.ts leads
+// each call there).
 
 import type { OrivonFs } from '../../../../contracts/capability-api.js'
 import type { FileStat } from '../../../../contracts/handles.js'
+import { change, type Order } from '../../../fs/link-changes.js'
 import { useLinkFs } from '../../../fs/link-store.js'
-import {
-  dropLink, dropLinksUnder, flushTable, forgetPlain, linkAt, linkTargetOf, loadTable, makeLink, moveLinks, relookLink,
-  touchesLinks
-} from '../../../fs/links.js'
+import { fileAt, forgetPlain, linkAt, linkCount, loadTable, relookLink, sameFile } from '../../../fs/links.js'
+import { linkThrough } from '../../../fs/named-fs.js'
 import type { WasiFs } from '../../../wasi/context.js'
 import { fail } from './errno.js'
 import type { Freshness, Stamp } from './fresh.js'
-import { ask, statIfPresent } from './host.js'
+import { statIfPresent } from './host.js'
 
-export { linkAt }
+export { fileAt, linkAt, linkCount, sameFile }
 
 /** The entry files are read and written with the same fs the kernel reaches the site's files through. */
 export function linksOver (fs: WasiFs): void {
@@ -39,7 +39,7 @@ export class Links {
 
   /** The target, when the file at `key` with this `stat` is a link. */
   async targetOf (key: string, stat: FileStat): Promise<string | undefined> {
-    if (!stat.isFile || stat.size !== 0) return await linkTargetOf(key, stat)
+    if (!stat.isFile || stat.size !== 0) return await linkThrough(key, stat)
     if (linkAt(key) !== undefined) {
       await this.#relook(key, stat)
       return linkAt(key)
@@ -48,7 +48,7 @@ export class Links {
       this.#read = this.fresh.stamp(0)
       forgetPlain()
     }
-    return await linkTargetOf(key, stat)
+    return await linkThrough(key, stat)
   }
 
   /** Looks again at the links at `keys` that were not looked at lately; true when one is not what it was. */
@@ -71,28 +71,17 @@ export class Links {
   }
 }
 
-/** The entry is made first, so another realm that finds the empty file finds its entry with it. */
-export async function createLink (fs: WasiFs, key: string, target: string): Promise<void> {
-  if (!await makeLink(key, target)) fail('EEXIST')
-  try {
-    await ask(async () => { await (await fs.open(key, 'wx')).close() })
-  } catch (error) {
-    dropLink(key)
-    await flushTable().catch(() => {})
-    throw error
-  }
+/** Has the store make a link or a second name, one change at a time across the site's realms. */
+async function make (order: Order): Promise<void> {
+  const { errno } = await change(order)
+  if (errno !== undefined) fail(errno)
 }
 
-/** The links at `key` and inside it are gone. */
-export async function removeLinks (key: string): Promise<void> {
-  if (!touchesLinks(key)) return
-  dropLinksUnder(key)
-  await flushTable().catch(() => {})
+export async function createLink (key: string, target: string): Promise<void> {
+  await make(['symlinking', key, target])
 }
 
-/** A rename of `from` to `to`: its links go with it, and any that were at `to` are gone. */
-export async function renameLinks (from: string, to: string): Promise<void> {
-  if (!touchesLinks(from) && !touchesLinks(to)) return
-  moveLinks(from, to)
-  await flushTable().catch(() => {})
+/** A second name `to` for the file at `from`, which may itself be a symbolic link. */
+export async function createHardLink (from: string, to: string): Promise<void> {
+  await make(['linking', from, to])
 }

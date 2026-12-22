@@ -10,6 +10,7 @@ import { REAL_FACTORIES, createPageHost } from '../factories.js'
 import { startPageRuntime, type ElectronModule } from '../runtime.js'
 import { VIEW_MARK } from '../view-frame.js'
 import { openPage, type HeldPage } from './support/held-page.js'
+import { openIsolatedFrames, startFittedRuntime, type IsolatedFrames } from './support/isolated-frame.js'
 import { pageOrivon } from './support/real-page.js'
 
 const pages: HeldPage[] = []
@@ -32,6 +33,16 @@ async function tab (): Promise<Tab> {
   Object.assign(held.global, { orivon: pageOrivon(), reportError: (error: unknown) => { reported.push(error) } })
   const runtime = startPageRuntime(REAL_FACTORIES, createPageHost, held.global)
   return { held, electron: runtime.require('electron') as ElectronModule, reported }
+}
+
+/** A page a build fitted, whose runtime knows the script an isolated page starts with. */
+async function fitted (): Promise<Tab & { readonly frames: IsolatedFrames }> {
+  const held = await openPage({ html: '<!doctype html><html><head><title>Tab</title></head><body></body></html>', url: 'http://site.test/index.html' })
+  pages.push(held)
+  const reported: unknown[] = []
+  Object.assign(held.global, { orivon: pageOrivon(), reportError: (error: unknown) => { reported.push(error) } })
+  const frames = openIsolatedFrames(held, pages)
+  return { held, frames, reported, electron: startFittedRuntime(held).require('electron') as ElectronModule }
 }
 
 /** The frame of the view whose `webContents` has `id`, or `null`. */
@@ -97,30 +108,54 @@ describe('WebContentsView', () => {
     await expect(webContents.executeJavaScript('Promise.reject(new Error("no"))')).rejects.toThrow('no')
   })
 
-  it('writes a data: address of HTML into its frame, with the baseURLForDataURL it was loaded with as the document\'s base', async () => {
-    const { held, electron } = await tab()
+  it('shows a data: address of HTML in a frame that shares no origin with the app, with the baseURLForDataURL it was loaded with as the document\'s base', async () => {
+    const { held, electron, frames } = await fitted()
     const view = new electron.WebContentsView()
     await view.webContents.loadURL(BLANK_PAGE, { baseURLForDataURL: 'https://www.example.com/' })
     expect(view.webContents.getURL()).toBe(BLANK_PAGE)
     await expect(view.webContents.executeJavaScript('[document.documentElement.lang, document.baseURI, new URL("api/x", document.baseURI).href]'))
       .resolves.toEqual(['en', 'https://www.example.com/', 'https://www.example.com/api/x'])
-    expect(frameOf(held, view.webContents.id)).not.toBeNull()
+    const frame = frameOf(held, view.webContents.id)
+    expect(frame?.getAttribute('sandbox')).toMatch(/allow-scripts/)
+    expect(frame?.getAttribute('sandbox')).not.toMatch(/allow-same-origin|allow-popups|allow-top-navigation/)
+    expect([frame?.getAttribute('aria-hidden'), placeOf(frame)?.slice(4)]).toEqual(['true', ['hidden', 'none']])
+    await expect(view.webContents.executeJavaScript('Promise.reject(new TypeError("no"))')).rejects.toThrow('no')
 
     const encoded = new electron.WebContentsView()
     await encoded.webContents.loadURL(`data:text/html;base64,${Buffer.from('<p id="said">héllo</p>').toString('base64')}`)
     await expect(encoded.webContents.executeJavaScript('document.getElementById("said").textContent')).resolves.toBe('héllo')
+    view.webContents.close()
+    expect(frameOf(held, view.webContents.id)).toBe(null)
+  })
+
+  it('runs the scripts of a data: page in their order, tells its title, and refuses by name to run code in one no build fitted', async () => {
+    const { electron, frames } = await fitted()
+    const view = new electron.WebContentsView()
+    const titles: string[] = []
+    view.webContents.on('page-title-updated', (_event: unknown, title: string) => { titles.push(title) })
+    await view.webContents.loadURL(`data:text/html,${encodeURIComponent('<title>one</title><script>window.said = ["first"]; var kept = 1</script><body><script>said.push("second " + kept); document.title = "two"</script></body>')}`)
+    expect(frames.errors).toEqual([])
+    await expect(view.webContents.executeJavaScript('window.said')).resolves.toEqual(['first', 'second 1'])
+    expect([view.webContents.getTitle(), titles.at(-1)]).toEqual(['two', 'two'])
+
+    const bare = await tab()
+    openIsolatedFrames(bare.held, pages)
+    const apart = new bare.electron.WebContentsView()
+    await apart.webContents.loadURL(BLANK_PAGE)
+    await expect(apart.webContents.executeJavaScript('1')).rejects.toThrow('only a page a build gave the Electron runtime')
   })
 
   it('refuses by name a page of another site, a data: address that is not HTML, and an address that is none of the pages the app lists', async () => {
     const { held, electron } = await tab()
-    const refused = async (address: string): Promise<Record<string, unknown>> => {
+    const refused = async (address: string, keeps = ''): Promise<Record<string, unknown>> => {
       const view = new electron.WebContentsView()
       const error = await view.webContents.loadURL(address).catch((thrown: unknown) => thrown) as Record<string, unknown>
       expect(frameOf(held, view.webContents.id)).toBeNull()
-      expect(view.webContents.getURL()).toBe('')
+      expect(view.webContents.getURL()).toBe(keeps)
       return error
     }
-    const other = await refused('https://www.example.com/watch')
+    // Another site is refused once the grants are read, so the address asked for is the one it answers.
+    const other = await refused('https://www.example.com/watch', 'https://www.example.com/watch')
     expect(other).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'webContents.loadURL' })
     expect(String(other.message)).toContain('another site')
     expect(String((await refused('data:image/png;base64,iVBORw0KGgo=')).message)).toContain('a data: address of HTML')
@@ -203,19 +238,35 @@ describe('WebContentsView', () => {
     webContents.close({ waitForBeforeUnload: false })
     webContents.close()
     expect([frameOf(held, webContents.id), destroyed, webContents.isDestroyed()]).toEqual([null, 1, true])
-    await expect(webContents.executeJavaScript('1')).rejects.toMatchObject({ name: 'ElectronShimError', api: 'webContents.executeJavaScript' })
-    await expect(webContents.loadURL('about:blank')).rejects.toMatchObject({ name: 'ElectronShimError', api: 'webContents.loadURL' })
+    expect(() => webContents.executeJavaScript('1')).toThrow(new TypeError('Object has been destroyed'))
+    expect(() => webContents.loadURL('about:blank')).toThrow(new TypeError('Object has been destroyed'))
     expect(electron.webContents.getAllWebContents()).not.toContain(webContents)
 
     window.webContents.close()
     expect(window.webContents.isDestroyed()).toBe(false)
   })
 
-  it('a page written once refuses a later address, as a view is made anew for another page', async () => {
+  it('a later load puts another page in the view, and one it cannot show leaves the page there', async () => {
     const { electron } = await tab()
-    const view = new electron.WebContentsView()
-    await view.webContents.loadURL('about:blank')
-    await expect(view.webContents.loadURL(BLANK_PAGE)).rejects.toMatchObject({ name: 'ElectronShimError', api: 'webContents.loadURL' })
+    const { webContents } = new electron.WebContentsView()
+    await webContents.loadURL('about:blank')
+    await webContents.loadURL(BLANK_PAGE)
+    expect(webContents.getURL()).toBe(BLANK_PAGE)
+    await webContents.loadURL('about:blank')
+    await expect(webContents.loadURL('app://nowhere/x.html')).rejects.toMatchObject({ name: 'ElectronShimError', api: 'webContents.loadURL' })
+    expect(await webContents.executeJavaScript('1 + 1')).toBe(2)
+  })
+
+  it('closed while it loads: the load rejects as Electron\'s does, and no event of it follows', async () => {
+    const { electron } = await tab()
+    const { webContents } = new electron.WebContentsView()
+    const heard: string[] = []
+    for (const name of ['did-start-loading', 'did-fail-load', 'did-stop-loading']) webContents.on(name, () => { heard.push(name) })
+    const load = webContents.loadURL(BLANK_PAGE)
+    webContents.close()
+    await expect(load).rejects.toMatchObject({ code: 'ERR_FAILED', errno: -2 })
+    await new Promise<void>((resolve) => { setTimeout(resolve, 20) })
+    expect(heard).toEqual([])
   })
 })
 

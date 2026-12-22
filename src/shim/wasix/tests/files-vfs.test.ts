@@ -46,7 +46,8 @@ const open = async (vfs: Vfs, path: string, oflags = 0, rights = READ): ReturnTy
   await openPath(vfs, noCall, { base: '/', path, follow: true, oflags, rights, fdflags: 0 })
 
 describe('the calls a file costs', () => {
-  it('opens, stats, reads and closes a file in four', async () => {
+  // The stand-in disk is the host's, which opens a file by other calls on Windows and macOS.
+  it.skipIf(process.platform !== 'linux')('opens, stats, reads and closes a file in four', async () => {
     const { vfs, calls, disk } = await counted()
     await writeFile(join(disk.root, 'main.c'), 'int main;')
     await open(vfs, 'main.c').then(async (file) => { await file.release() })
@@ -58,7 +59,7 @@ describe('the calls a file costs', () => {
     expect(calls).toEqual(['open', 'handle.stat', 'handle.read', 'handle.close'])
   })
 
-  it('learns in one that a file is not there, and creates one in one', async () => {
+  it('learns in one that a file is not there, and creates one in one and its mark', async () => {
     const { vfs, calls, disk } = await counted()
     await mkdir(join(disk.root, 'include'))
     await open(vfs, 'warm', Oflags.CREAT | Oflags.EXCL, 64n).then(async (file) => { await file.release() })
@@ -69,9 +70,9 @@ describe('the calls a file costs', () => {
     expect(calls).toEqual(['open'])
     calls.length = 0
     await (await open(vfs, 'sub.o', Oflags.CREAT | Oflags.TRUNC, 64n)).release()
-    // The second keeps the name for a listing of the root, which orivon.fs does not give. The third looks for a link
-    // another program made at the name that was just emptied.
-    expect(calls.filter((name) => !name.startsWith('handle.'))).toEqual(['open', 'open', 'readdir'])
+    // The second and third keep the name for a listing of the root, which orivon.fs does not give. The last looks for a
+    // link another program made at the name that was just emptied.
+    expect(calls.filter((name) => !name.startsWith('handle.'))).toEqual(['open', 'mkdir', 'writeFile', 'readdir'])
   })
 })
 

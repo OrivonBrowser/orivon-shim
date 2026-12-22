@@ -7,6 +7,7 @@ import { refuseShim } from '../errors.js'
 import { codedError } from '../node-errors.js'
 import { ownerSymbol, type ZlibBaseStream, type ZlibHandle } from '../polyfills/zlib-base.js'
 import { brotliEngineNow, loadBrotliEngine, type BrotliEngine } from './engine.js'
+import { handleFrame } from '../async-context/handle-frame.js'
 
 export const BROTLI_DECODE = 8
 export const BROTLI_ENCODE = 9
@@ -100,6 +101,7 @@ export class BrotliHandle implements ZlibHandle {
   private inFlight = false
   private pendingClose = false
   private closed = false
+  private readonly frame = handleFrame('ZLIB', this)
 
   constructor (readonly mode: number) {
     this.instance = { engine: undefined, state: 0, mode }
@@ -182,6 +184,7 @@ export class BrotliHandle implements ZlibHandle {
     this.pendingClose = false
     this.closed = true
     this.destroyState()
+    this.frame.end()
   }
 
   private emitError (failure: Failure): void {
@@ -201,7 +204,7 @@ export class BrotliHandle implements ZlibHandle {
         // Nothing may escape a later turn of the loop: the stream is told, as it is of any failure of the library.
         outcome = { failure: failureOfThrown(error), availOut: 0, availIn: 0 }
       }
-      later(() => {
+      later(() => { this.frame.call(() => {
         if (outcome.failure !== undefined) {
           this.emitError(outcome.failure)
           return
@@ -209,7 +212,7 @@ export class BrotliHandle implements ZlibHandle {
         this.inFlight = false
         this.completion?.call(this)
         if (this.pendingClose) this.closeNow()
-      })
+      }) })
     }
     if (this.instance.engine === undefined && this.ready !== undefined) {
       void this.ready.then(() => { if (this.instance.state !== 0) run() })

@@ -1,38 +1,49 @@
 // https.Server: the http server (./server.ts) over a secure listener
 // (../net/tls.ts), so the request loop, the timeouts and close() are the ones
-// http.Server has, and each connection it serves is a TLSSocket that the broker
-// has already handshaken. `req.socket.encrypted` is true, and `authorized`,
+// http.Server has, and each connection it serves is a TLSSocket whose
+// handshake is done. `req.socket.encrypted` is true, and `authorized`,
 // `alpnProtocol`, `servername` and `getPeerCertificate()` read through.
 //
-// The http machinery attaches to a connection on 'connection', which the
-// secure listener emits right before 'secureConnection' with the same socket:
-// attaching on both would serve every connection twice, so it attaches on
-// 'connection' alone. In Node https.Server is a tls.Server; here it is an
-// http.Server with a secure listener, so `instanceof tls.Server` is false.
+// The http machinery attaches to a connection on 'secureConnection'. In Node
+// https.Server is a tls.Server; here it is an http.Server with a secure
+// listener, and `instanceof tls.Server` answers true through a brand.
 
 import { Server as HttpServer, kListen, type HttpServerOptions, type RequestListener } from './server.js'
 import { kSecureAccept } from '../net/server.js'
 import { blockListOption } from '../net/block-list-option.js'
 import { secureListener } from '../net/tls.js'
-import { refuseServerMethod } from '../net/tls-server-options.js'
+import { checkServerArgument, kTlsServer } from '../net/tls-marks.js'
+import type { SecureListenerState } from '../tls-engine/listener.js'
+import { callable } from '../callable-class.js'
 
-export class Server extends HttpServer {
+class HttpsServer extends HttpServer {
+  readonly [kTlsServer] = true
+  private readonly secure: SecureListenerState
+
   constructor (optionsOrListener?: HttpServerOptions | RequestListener, maybeListener?: RequestListener) {
+    checkServerArgument(optionsOrListener)
     const options: HttpServerOptions = typeof optionsOrListener === 'function' ? {} : optionsOrListener ?? {}
     const listener = typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener
-    const secure = secureListener(options, 'https.createServer')
+    const secure = secureListener(options)
     // In Node an https.Server is a tls.Server, so it takes the list and checks it as `net.createServer` does; an
     // http.Server hands the net server fixed options and takes none.
     const blockList = blockListOption({ blockList: options.blockList })
     super({ ...options, [kListen]: options[kListen] ?? secure.listen, [kSecureAccept]: secure.accept }, listener)
+    this.secure = secure.state
     if (blockList !== undefined) this.blockList = blockList
+    // Node's: a handshake that fails is a client's error, like a request that does not parse.
+    this.on('tlsClientError', (error: Error, socket: { destroy: (error: Error) => void }) => {
+      if (!this.emit('clientError', error, socket)) socket.destroy(error)
+    })
   }
 
-  addContext (): never { throw refuseServerMethod('https.Server', 'addContext') }
-  setSecureContext (): never { throw refuseServerMethod('https.Server', 'setSecureContext') }
-  setTicketKeys (): never { throw refuseServerMethod('https.Server', 'setTicketKeys') }
-  getTicketKeys (): never { throw refuseServerMethod('https.Server', 'getTicketKeys') }
+  addContext (servername: string, context: unknown): void { this.secure.addContext(servername, context) }
+  setSecureContext (options: unknown): void { this.secure.setSecureContext(options) }
+  setTicketKeys (keys: unknown): void { this.secure.setTicketKeys(keys) }
+  getTicketKeys (): Buffer { return this.secure.getTicketKeys() }
 }
+export const Server = callable(HttpsServer, 'Server', 2)
+export type Server = HttpsServer
 
 /** `https.createServer([options][, requestListener])`. */
 export function createServer (optionsOrListener?: HttpServerOptions | RequestListener, listener?: RequestListener): Server {

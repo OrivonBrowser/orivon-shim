@@ -340,8 +340,8 @@ describe('a stand-in that no pick answers', () => {
   })
 })
 
-describe('the synchronous family on a picked path', () => {
-  it('refuses each call with an error that says a pick has no synchronous wire', async () => {
+describe('the synchronous family on a picked path nothing was read of', () => {
+  it('answers ENOSYS, since there is nothing to answer from (picked-sync-fs.test.ts has a held pick)', async () => {
     const { registerPickedFile, registerPickedDirectory, fs } = await load()
     const file = registerPickedFile(pickedFile('x').handle, 'a.txt')
     const folder = registerPickedDirectory(createFakeDirectoryHandle().handle)
@@ -349,32 +349,11 @@ describe('the synchronous family on a picked path', () => {
       () => fs.readFileSync(file), () => fs.statSync(file), () => fs.lstatSync(file), () => fs.writeFileSync(file, 'x'),
       () => fs.appendFileSync(file, 'x'), () => fs.readdirSync(folder), () => fs.mkdirSync(`${folder}/x`), () => fs.rmSync(file),
       () => fs.unlinkSync(file), () => fs.renameSync(file, `${file}2`), () => fs.accessSync(file), () => fs.openSync(file, 'r'),
-      () => fs.realpathSync(file), () => fs.watch(file)
+      () => fs.realpathSync(file), () => fs.copyFileSync(file, `${file}2`)
     ]
-    for (const call of calls) {
-      let caught: (Error & { code?: string }) | undefined
-      try { call() } catch (error) { caught = error as Error }
-      expect(caught?.code).toBe('ENOSYS')
-      expect(caught?.message).toMatch(/no synchronous wire/)
-    }
-  })
-
-  it('copyFileSync throws too, whether or not this context could have made the call synchronous', async () => {
-    const { registerPickedFile, fs } = await load()
-    const file = registerPickedFile(pickedFile('x').handle, 'a.txt')
-    expect(() => fs.copyFileSync(file, `${file}2`)).toThrow()
-  })
-
-  it('existsSync answers true for a live pick\'s own path, and false for anything deeper or stale', async () => {
-    const { registerPickedFile, registerPickedDirectory, fs } = await load()
-    const file = registerPickedFile(pickedFile('x').handle, 'a.txt')
-    const folder = registerPickedDirectory(createFakeDirectoryHandle().handle)
+    for (const call of calls) expect(call).toThrow(expect.objectContaining({ code: 'ENOSYS' }))
+    // A picked file is there whether or not its bytes were read ahead.
     expect(fs.existsSync(file)).toBe(true)
-    expect(fs.existsSync(file.slice(0, file.lastIndexOf('/')))).toBe(true)
-    expect(fs.existsSync(`${file.slice(0, file.lastIndexOf('/'))}/other.txt`)).toBe(false)
-    expect(fs.existsSync(folder)).toBe(true)
-    expect(fs.existsSync(`${folder}/inside.txt`)).toBe(false)
-    expect(fs.existsSync(`${folder}/sub/../`)).toBe(true)
     expect(fs.existsSync('/orivon/picked/aaaaaaaaaaaaaaaaaaaaaaaa/a.txt')).toBe(false)
     expect(fs.existsSync('/orivon/picked')).toBe(false)
   })

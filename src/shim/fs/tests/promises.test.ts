@@ -38,7 +38,8 @@ function installFakeOrivon (fake: { errno?: boolean } = {}): {
         return data
       },
       writeFile: async (path: string, data: Uint8Array) => { files.set(path, data) },
-      mkdir: async (path: string, opts?: unknown) => { mkdirCalls.push({ path, opts }) },
+      // The folder of the shim's index of the root's names (root-index.ts) is not a call of the app's.
+      mkdir: async (path: string, opts?: unknown) => { if (path !== '.orivon-shim-root') mkdirCalls.push({ path, opts }) },
       readdir: async (path: string) => (path === 'torrents' ? ['a.bin', 'b.bin'] : []),
       stat: async (path: string) => {
         const stat = stats.get(path)
@@ -200,12 +201,9 @@ describe('fs.promises', () => {
     await expect(promises.realpath('missing')).rejects.toMatchObject({ code: 'notFound' })
   })
 
-  it('every other member is named, not silently absent (A135) -- reading one is safe (A169), only calling it refuses', async () => {
+  it('a name Node does not have reads undefined, as on Node\'s', async () => {
     installFakeOrivon()
     const { default: promises } = await import('../promises.js')
-    const { OrivonShimError } = await import('../../errors.js')
-    const rec = promises as unknown as Record<string, () => unknown>
-    expect(() => rec.unbuiltMember).not.toThrow()
-    expect(() => rec.unbuiltMember!()).toThrow(OrivonShimError)
+    expect((promises as unknown as Record<string, unknown>).unbuiltMember).toBeUndefined()
   })
 })

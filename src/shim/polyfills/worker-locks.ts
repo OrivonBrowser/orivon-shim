@@ -12,6 +12,7 @@
 
 import { invalidArgType, invalidOption } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
+import { boundHere } from '../async-context/handle-frame.js'
 import { FORK_LIVENESS_SYMBOL } from '../worker/symbols.js'
 
 type Mode = 'exclusive' | 'shared'
@@ -114,7 +115,7 @@ class LockManager {
   async request (name: unknown, options: unknown, callback: unknown = undefined): Promise<unknown> {
     // `request(name, callback)` and `request(name, options, callback)`.
     if (callback === undefined) { callback = options; options = undefined }
-    const { lockId, wanted, callback: run } = checkRequest(name, options, callback)
+    const { lockId, wanted, callback: run } = checkRequest(name, options, boundHere(callback))
     const { signal } = wanted
 
     return new Promise((resolve, reject) => {
@@ -218,7 +219,7 @@ class PlatformLockManager {
 
   async request (name: unknown, options: unknown, callback: unknown = undefined): Promise<unknown> {
     if (callback === undefined) { callback = options; options = undefined }
-    const { lockId, wanted, callback: run } = checkRequest(name, options, callback)
+    const { lockId, wanted, callback: run } = checkRequest(name, options, boundHere(callback))
     const liveness = (globalThis as unknown as Record<symbol, Holding | undefined>)[FORK_LIVENESS_SYMBOL]
     liveness?.ref()
     let holding = true

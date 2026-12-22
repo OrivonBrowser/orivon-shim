@@ -1,8 +1,9 @@
 // What fs.watch hears. Every mutating call in this package announces the
 // confined path it changed: to the watchers of this context directly, and to
-// every other context of the same app on one BroadcastChannel (a channel is
-// scoped to its origin, so an app's notices never reach another app). Only a
-// write made through the shim is announced; README.md's Design notes say why.
+// every other context of the same app, a forked child's too, on one channel
+// (../origin-channel.ts; it is scoped to its origin, so an app's notices never
+// reach another app). Only a write made through the shim is announced;
+// README.md's Design notes say why.
 //
 // Contexts also tell each other how many watchers they hold, and repeat it while
 // they hold any. That lets a creating write pay for one existence check, to tell
@@ -14,27 +15,44 @@
 import { CREATE_IN_PLACE } from './flags.js'
 import { PICKED_ROOT } from '../../shim-electron/picked-paths.js'
 import { queueFromEventLoop } from '../uncaught.js'
+import { originChannel, type OriginChannel } from '../origin-channel.js'
+import { NOTICES } from '../worker/sync-channel.js'
+import { forgetKinds, rememberKind } from './kind-cache.js'
+import { forgetRoot, markRoot } from './root-index.js'
+import { isShimFolder } from './shim-folders.js'
+import type { FileRecord } from './link-store.js'
 
 export type WatchKind = 'rename' | 'change'
 export type NoticeListener = (path: string, kind: WatchKind) => void
+
+/**
+ * A change to the store (link-store.ts) as another realm hears of it: that links changed, with the state they are now in
+ * (link-lock.ts), when the change began and the paths of the hard links' names it made, or one record.
+ */
+export type StoreChange =
+  | { readonly kind: 'links', readonly gen: string, readonly seq: number, readonly hard: boolean, readonly at: number, readonly names: readonly string[] }
+  | { readonly kind: 'record', readonly path: string, readonly record: FileRecord | null }
 
 type Message =
   | { readonly t: 'fs', readonly path: string, readonly kind: WatchKind }
   | { readonly t: 'hello' }
   | { readonly t: 'watching', readonly from: string, readonly count: number }
+  | { readonly t: 'store', readonly change: StoreChange }
 
-const CHANNEL_NAME = 'orivon.fs.watch'
 const contextId = Math.random().toString(36).slice(2)
 /** How often a context holding watchers repeats its count. */
 const HEARTBEAT_MS = 10_000
 /** A count older than this, unrepeated, no longer counts: two beats may be lost before it lapses. */
 const LAPSE_MS = 3 * HEARTBEAT_MS
+/** How long the counts of a page take to reach the child it just forked, or a child's the page. */
+const ANSWER_MS = 200
 /** After opening its channel a context posts every notice: a watcher it has not heard of repeats itself within one beat. */
 const SETTLE_MS = HEARTBEAT_MS + 1_000
 
 const local = new Set<NoticeListener>()
+const storeListeners = new Set<(change: StoreChange) => void>()
 const remote = new Map<string, { readonly count: number, readonly at: number }>()
-let channel: BroadcastChannel | undefined
+let channel: OriginChannel<Message> | undefined
 let attempted = false
 let openedAt = 0
 let beat: unknown
@@ -71,16 +89,14 @@ function remoteWatching (): boolean {
   return watching
 }
 
-function open (): BroadcastChannel | undefined {
+function open (): OriginChannel<Message> | undefined {
   if (attempted) return channel
   attempted = true
   if (typeof BroadcastChannel === 'undefined') return undefined
-  const opened = new BroadcastChannel(CHANNEL_NAME)
-  // Node's channel keeps its process alive; a page's has no such method.
-  ;(opened as { unref?: () => void }).unref?.()
-  opened.onmessage = (event: MessageEvent<Message>) => {
-    const message = event.data
+  const opened = originChannel<Message>(NOTICES)
+  opened.onmessage = ({ data: message }) => {
     if (message.t === 'fs') dispatch(message.path, message.kind)
+    else if (message.t === 'store') { for (const listener of storeListeners) listener(message.change) }
     else if (message.t === 'hello') { if (local.size > 0) tellCount() }
     else if (message.count === 0) remote.delete(message.from)
     else remote.set(message.from, { count: message.count, at: Date.now() })
@@ -102,15 +118,35 @@ export function subscribe (listener: NoticeListener): () => void {
   }
 }
 
-/** True when some context is known to be watching, so a creating write is worth an existence check. */
-export function watchersExist (): boolean {
-  if (!attempted) open()
-  return local.size > 0 || remoteWatching()
+/** Opens the channel, so that what another realm changes in the store from now on is heard. */
+export function listenStore (): void {
+  open()
 }
 
-export function announce (path: string, kind: WatchKind): void {
-  if (path.startsWith(`${PICKED_ROOT}/`)) return // fs.watch refuses a picked path, so nobody can be told of a change to one
+export function onStore (listener: (change: StoreChange) => void): void {
+  storeListeners.add(listener)
+}
+
+/** Tells every other realm of a change to the store, whether or not one watches. */
+export function announceStore (change: StoreChange): void {
+  open()?.postMessage({ t: 'store', change } satisfies Message)
+}
+
+/** True when some context is known to be watching, or may still say so, so a creating write is worth an existence check. */
+export function watchersExist (): boolean {
+  if (!attempted) open()
+  return local.size > 0 || remoteWatching() || (channel?.across === true && Date.now() - openedAt < ANSWER_MS)
+}
+
+/** `gone` says the change took `path` away (a removal, the source of a rename); the root's index follows either way. */
+export function announce (path: string, kind: WatchKind, gone = false): void {
+  if (path.startsWith(`${PICKED_ROOT}/`)) return // a watcher of a picked path looks for itself (watch-picked.ts)
   const normalized = normalizeNoticePath(path)
+  if (isShimFolder(normalized)) return // the shim's own files are nobody's to watch
+  if (gone) {
+    forgetRoot(normalized)
+    forgetKinds(normalized)
+  } else markRoot(normalized)
   dispatch(normalized, kind)
   const opened = open()
   // Another context needs the notice only if it watches, and a context hears of one by its count.
@@ -119,6 +155,7 @@ export function announce (path: string, kind: WatchKind): void {
 
 /** A write that created its file reads 'rename' then 'change', as inotify's create and modify do; a rewrite is 'change' alone. `existed` is unknown-true when nobody watched at the time. */
 export function announceWrite (path: string, existed: boolean): void {
+  if (!path.startsWith(`${PICKED_ROOT}/`)) rememberKind(path, 'file')
   if (!existed) announce(path, 'rename')
   announce(path, 'change')
 }

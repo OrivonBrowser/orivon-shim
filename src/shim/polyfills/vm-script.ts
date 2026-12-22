@@ -2,11 +2,14 @@
 // of `vm.createContext` (vm-context.ts). Code strings run only where the served policy admits `'unsafe-eval'`: under a
 // policy that does not, the engine's own EvalError reaches the caller untouched.
 
+import { carriedOnce } from '../async-context/run-time.js'
 import { invalidArgType } from '../arg-errors.js'
 import { Buffer } from './buffer.js'
+import { evaluateInPage } from './vm-page-lexicals.js'
 import { contextRecordOf, evaluateIn, isContext, makeContext, type ContextRecord } from './vm-context.js'
 import { optionsBag, runOptions, scriptOptions, type ScriptOptions } from './vm-options.js'
 import { analyseScript, frameText, type ScriptAnalysis } from './vm-source.js'
+import { instrument, runWithTimeout } from './vm-timeout.js'
 
 type ShimBuffer = InstanceType<typeof Buffer>
 
@@ -54,6 +57,7 @@ export class Script extends ContextifyScript {
   readonly #source: string
   readonly #options: ScriptOptions
   readonly #analysis: ScriptAnalysis
+  #timed: { source: string, analysis: ScriptAnalysis } | undefined
 
   constructor (code: unknown, options?: unknown) {
     super()
@@ -72,24 +76,37 @@ export class Script extends ContextifyScript {
     this.sourceMapURL = this.#analysis.sourceMapURL
   }
 
+  /** The text and analysis a run with a `timeout` uses: the script with its clock checks. */
+  #withChecks (): { source: string, analysis: ScriptAnalysis } {
+    if (this.#timed === undefined) {
+      const source = instrument(this.#source)
+      this.#timed = { source, analysis: analyseScript(source) }
+    }
+    return this.#timed
+  }
+
   /** Runs the script in the page's own context, as an indirect eval does. */
   runInThisContext (options?: unknown): unknown {
-    runOptions(options)
-    return indirectEval(frameText(this.#source, this.#options, this.#analysis.sourceURL !== undefined))
+    const { timeout } = runOptions(options)
+    const { source, analysis } = timeout === undefined ? { source: this.#source, analysis: this.#analysis } : this.#withChecks()
+    const run = (): unknown => evaluateInPage(analysis, source, (text) => indirectEval(frameText(carriedOnce(analysis, text), this.#options, this.#analysis.sourceURL !== undefined)))
+    return timeout === undefined ? run() : runWithTimeout(timeout, run)
   }
 
   /** Runs the script in a context `vm.createContext` made. */
   runInContext (contextifiedObject?: unknown, options?: unknown): unknown {
     const record = validateContext(contextifiedObject)
-    runOptions(options)
-    return evaluateIn(record, this.#source, {
+    const { timeout } = runOptions(options)
+    const { source, analysis } = timeout === undefined ? { source: this.#source, analysis: this.#analysis } : this.#withChecks()
+    const run = (): unknown => evaluateIn(record, source, {
       filename: this.#options.filename,
       lineOffset: this.#options.lineOffset,
       columnOffset: this.#options.columnOffset,
-      analysis: this.#analysis,
+      analysis,
       importModuleDynamically: this.#options.importModuleDynamically,
       script: this
     })
+    return timeout === undefined ? run() : runWithTimeout(timeout, run)
   }
 
   /** Runs the script in a context made for the call: `contextObject`, made one, or a new object. */

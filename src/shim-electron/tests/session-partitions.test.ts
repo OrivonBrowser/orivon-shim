@@ -45,6 +45,8 @@ function page (granted: readonly Served[] = [], files = new Map<string, string>(
         return text
       },
       writeFile: async (path: string, text: string) => { files.set(path, text) },
+      // A store is written beside its file and renamed over it.
+      rename: async (from: string, to: string) => { files.set(to, files.get(from) as string); files.delete(from) },
       mkdir: async () => undefined
     }
   }
@@ -127,12 +129,12 @@ describe('session.fromPartition', () => {
     await expect(again.defaultSession.cookies.get()).resolves.toEqual([])
   })
 
-  it('what the rows say of a session holds on a partition\'s: a permission handler is taken, setProxy rejects by name, any other member throws by name', async () => {
+  it('what the rows say of a session holds on a partition\'s: a permission handler is taken, setProxy rejects by name, a name Electron does not have is undefined', async () => {
     const potoken = page().electron.session.fromPartition('potoken') as Record<string, any>
     expect([potoken.setPermissionCheckHandler(() => false), potoken.setPermissionRequestHandler(() => {})]).toEqual([undefined, undefined])
     await expect(potoken.setProxy({ proxyRules: 'http://127.0.0.1:1' })).rejects.toMatchObject({ name: 'ElectronShimError', api: 'session.setProxy' })
-    await expect(potoken.getCacheSize()).rejects.toMatchObject({ name: 'ElectronShimError', api: 'session.getCacheSize' })
-    expect(() => potoken.anything()).toThrow(expect.objectContaining({ name: 'ElectronShimError', api: 'session.anything' }))
+    await expect(potoken.getCacheSize()).resolves.toBe(0)
+    expect(potoken.anything).toBeUndefined()
     expect(potoken.on('will-download', () => {})).toBe(potoken)
   })
 })

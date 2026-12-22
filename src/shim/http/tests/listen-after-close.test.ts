@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { createFakePortBroker, type FakePortBroker } from '../../tests/support/fake-port-broker.js'
 import { createFakeTcpSocket, type FakeTcpSocket } from '../../tests/support/fake-tcp-socket.js'
+import * as certs from '../../tls-engine/tests/fixtures/certs.js'
 
 afterEach(() => {
   delete (globalThis as { orivon?: Orivon }).orivon
@@ -94,9 +95,7 @@ describe('http.createServer: listen, close, listen on one port', () => {
     second.close()
   })
 
-  it('listens again once a request in flight has been answered, where Node listens at once', async () => {
-    // Node: s2 listens at once and s1 closes after its answer, since Node frees the port when close() is called.
-    // Here the port is freed when the last request ends (close() would end them otherwise), so s2 listens then.
+  it('listens at once with a request in flight, and the closed server closes after its answer, as Node does', async () => {
     const broker = install()
     const http = (await import('../http.js')).default
     const seen: string[] = []
@@ -111,19 +110,21 @@ describe('http.createServer: listen, close, listen on one port', () => {
 
     first.close()
     second.listen(8080, '127.0.0.1')
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(seen).toEqual(['s1 listening', 's1 request'])
+    await vi.waitFor(() => expect(seen).toContain('s2 listening'))
+    expect(seen).toEqual(['s1 listening', 's1 request', 's2 listening'])
+    const next = request(broker, 8080, '/')
+    await vi.waitFor(() => expect(wrote(next)).toContain('two'))
     finish()
     await vi.waitFor(() => expect(wrote(slow)).toContain('one'))
-    await vi.waitFor(() => expect(seen.some((line) => line === 's2 listening' || line.startsWith('s2 error'))).toBe(true))
+    await vi.waitFor(() => expect(seen).toContain('s1 close'))
 
-    expect(seen).toEqual(['s1 listening', 's1 request', 's1 close', 's2 listening'])
+    expect(seen).toEqual(['s1 listening', 's1 request', 's2 listening', 's1 close'])
     second.close()
   })
 })
 
 describe('a listen that waits for a request of the closed server', () => {
-  /** The first server answers nothing until `finish` is called, as an event stream does; the second listens on its port. */
+  /** The first server answers nothing until `finish` is called, as an event stream does; the second listens on its port on another interface, which the held listener cannot serve. */
   async function waiting (): Promise<{ finish: () => void, second: { close: () => unknown }, seen: string[], client: FakeTcpSocket }> {
     const broker = install()
     const http = (await import('../http.js')).default
@@ -139,7 +140,7 @@ describe('a listen that waits for a request of the closed server', () => {
     await vi.advanceTimersByTimeAsync(10)
     expect(seen).toContain('s1 request')
     first.close()
-    second.listen(8080, '127.0.0.1')
+    second.listen(8080, '0.0.0.0')
     return { finish: () => { finish() }, second, seen, client }
   }
 
@@ -154,8 +155,7 @@ describe('a listen that waits for a request of the closed server', () => {
       expect(warn).toHaveBeenCalledTimes(1)
       const message = String(warn.mock.calls[0]?.[0])
       expect(message).toContain('a listen on TCP port 8080 has waited 3 seconds for the server that held it to let go of it')
-      expect(message).toContain('A request of that server is still open')
-      expect(message).toContain('closeAllConnections()')
+      expect(message).toContain('a connection it accepted is still open')
       await vi.advanceTimersByTimeAsync(30_000)
       expect(warn).toHaveBeenCalledTimes(1)
       expect(seen).not.toContain('s2 listening')
@@ -196,8 +196,8 @@ describe('https.createServer: listen, close, listen on one port', () => {
     const broker = install()
     const https = (await import('../https.js')).default
     const seen: string[] = []
-    const first = https.createServer({ cert: 'C', key: 'K' })
-    const second = https.createServer({ cert: 'C', key: 'K' })
+    const first = https.createServer({ cert: certs.SERVER_CERT, key: certs.SERVER_KEY })
+    const second = https.createServer({ cert: certs.SERVER_CERT, key: certs.SERVER_KEY })
     watch(seen, 's1', first)
     watch(seen, 's2', second)
     first.listen(8443, '127.0.0.1')

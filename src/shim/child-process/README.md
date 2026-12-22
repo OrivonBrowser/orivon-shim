@@ -41,8 +41,8 @@ shared `WebAssembly.Memory`/`Module` in its `workerData` never has to cross into
 **A child's pid is the number `process.kill` reaches it by** (`pids.ts`). The page is pid 1 and a child takes the next number from 2,
 given back when it ends; `process.kill(pid, signal)` and `process._kill` look the pid up in the realm that started the child (a
 forked child that starts children of its own sees those, never the page's or a sibling's) through the slot
-`Symbol.for('orivon.process.pids')`, since `globals.ts` may not import this folder. Any signal but `0` does what
-`ChildProcess.kill` does with it: it ends a child, or is sent to a WASIX program, which handles signals itself (`../wasix/`); with no `child_process` loaded the slot is unset and every other pid
+`Symbol.for('orivon.process.pids')`, since `globals.ts` may not import this folder. Any signal but `0` goes to
+`ChildProcess.kill`, which ends the child or delivers the signal ([below](#stdio-and-signals)); with no `child_process` loaded the slot is unset and every other pid
 is `ESRCH`. A `worker_threads` thread is no child (`ChildOptions.thread`): it takes no pid, and `process.getActiveResourcesInfo()` and
 `_getActiveHandles()` list the `Worker` as Node does, as one `'MessagePort'` while it is ref'd, running and has a `'message'` listener.
 
@@ -51,7 +51,7 @@ the app's own code holds them at, so a program given a path in either form finds
 (`spawn.ts`'s `preopensFor`).
 
 **What it depends on.** [`../../contracts/`](../../contracts/) (types), [`../worker/`](../worker/),
-[`../wasi/`](../wasi/), [`../wasi-p2/`](../wasi-p2/) (`run.ts`, to check a component's jco output), [`../wasix/`](../wasix/) (which programs are its own), `../fs/paths.ts`, `../node-errors.ts`, `../errors.ts`,
+[`../wasi/`](../wasi/), [`../wasi-p2/`](../wasi-p2/) (`run.ts`, to check a component's jco output), [`../wasix/`](../wasix/) (which programs are its own, and the signal names), `../fs/paths.ts`, [`../shell/`](../shell/), `../node-errors.ts`, `../errors.ts`,
 `../orivon-global.ts`, `../warn-once.ts`, `../untransferable.ts`, `../uncaught.ts`, `../polyfills/module-proxy.ts`, and the `buffer`,
 `events` and `stream` polyfills.
 
@@ -112,20 +112,79 @@ refused by name as `ENOEXEC` with `reason: 'excluded'`; anything missing is `ENO
 answer, so "is the tool installed" checks take their ordinary branch. A port whose code spawns a
 computed path ships the WebAssembly build at that path, or its bridge rewrites the path.
 
-**`spawnSync`/`execSync`/`execFileSync` work only in a Worker of a cross-origin isolated app**
-([`ADR-0016`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)'s
-amendment), over a request kind of their own on the Worker's synchronous channel
-(`spawn-sync.ts`'s `runSpawnSync`, served where a Worker's `orivon.*` already is, `spawn.ts`'s
-`launch()`) -- the grandchild runs on the SERVING side (the page, or a forked child serving its
-own nested thread) exactly as `spawn`/`execFile`/`exec` would there, and only the Worker that asked
-blocks. Elsewhere -- the page, or a Worker with no `SharedArrayBuffer` -- they still refuse by
-name: that thread cannot wait either way.
+**`spawnSync`/`execSync`/`execFileSync`** run the child somewhere else while the caller waits, through
+`spawn-sync.ts`'s `runSpawnSync` over the same `spawn` as every other child. `execSync`'s line goes to the shell, and
+`options.shell` sends the other two there, as in Node. Where the child runs:
 
-**Refused by name:** `shell`, `uid`/`gid`, a stream or descriptor as stdio, `'ipc'` in `spawn`, a
-command `exec` could run only through a shell, and a `fork` `execPath` other than the page's own. Of
-these, what Node would run is no throw at the call: `spawn`, `execFile` and `exec` return a child that
-fails with the refusal, as Node's does when its program or shell cannot start (`'error'`, then `'close'`,
-and the callback first). `uid`/`gid` throw at the call, as Node throws `EPERM` there.
+- **On a page** (`sync-page.ts`), in the synchronous file helper ([`../fs/`](../fs/), "Large files on the page"). The
+  helper runs on the browser's version of the shim, so it loads the module that runs a child (`sync-run.ts`) from
+  `orivon-shim-sync-run.js` beside its own file; the plugin writes that file into a bundle's output folder when the
+  program names one of the three, and holds its entry until the helper is up (`../bundler/sync-agent.ts`). The site's
+  manifest lists both files in `assets`. The page
+  spins until the answer is in the helper's reply file, a `timeout` is kept by its clock too, and what Node writes to the
+  parent's streams arrives with the result. A call before the helper is up refuses by name.
+- **In a Worker of a cross-origin isolated app**, over its synchronous channel
+  ([`ADR-0016`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)'s
+  amendment), served by the side that started the Worker.
+- **Anywhere else** they refuse by name: that thread cannot wait.
+
+**A shell** ([`../shell/`](../shell/)) runs `exec`'s and `execSync`'s line, a `spawn` or `execFile` with `shell`, `sh -c`, and
+a utility spawned by name where the app ships no program of that name (`shell.ts` decides which).
+
+**Refused by name:** `'ipc'` in `spawn` of anything but `node`, a synchronous child's stdio entry past stderr, and a `fork` `execPath` that does not name Node. Of these, what Node would run is no throw at the call:
+`spawn`, `execFile` and `exec` return a child that fails with the refusal, as Node's does when its program or shell cannot
+start (`'error'`, then `'close'`, and the callback first). A `uid` or `gid` other than the program's own throws Node's `EPERM`
+at the call.
+
+## A handle sent with a message
+
+`send(message, handle)` keeps the handle where it is, since a page has none to give away, and makes a `net.Socket`,
+`net.Server` or `dgram.Socket` of the same kind on the other side, over a channel of the app with a random name
+([`../origin-channel.ts`](../origin-channel.ts), which the fork's own message link carries to a child the browser runs apart)
+(`send-handle.ts` for the protocol, which is Node's `NODE_HANDLE` and its acknowledgement; `passed-*.ts` for each kind). A
+socket sent without `keepOpen` is detached from the sender, as Node's is; the connection's own failure still reaches it
+and, through it, the receiver. A connection of a shared server that its receiver never opened (it was closing or ended)
+goes to another that listens, and the receiver's death closes those it had opened. A shared server or datagram socket takes turns
+between those that listen, and stays open while any of them does, the sender's `close()` included. A write on a received
+socket ends once the sender's side has passed the bytes on, so a message sent after it finds them written. The classes are
+found by registered symbols (`../net/passable.ts`): a child holds a copy of `net` beside its runtime's.
+
+## `node` as a program
+
+`spawn` of `process.execPath`, `node`, `node.exe` or `/usr/bin/env node` (`node-program.ts`) runs JavaScript in a forked
+child. A script the site serves, with no `-r`, `--import`, `-p` or `-c`, is forked as it is. Everything else (`-e`, `-p`,
+stdin, a file of the site's folder) runs in `node-runner.js`, which `shimAssets()` lists as `orivon-node.js` and the site
+serves at its root or beside its page. The runner is plain JavaScript with no imports and reaches Node's modules through the
+child's `require`, so it works with whatever runtime the child host runs.
+
+**The command line** is read in `node-arguments.ts` against the names Node has (`node-flag-names.ts`): a flag either acts,
+or is kept in `process.execArgv` and does nothing, or ends the child as Node ends on a bad flag (status 9), as does one
+that would have `node` run something else (`--run`, `--test`). `--env-file` is read from the site's folder before the
+child starts, then `NODE_OPTIONS`. What `spawn`, `fork` and `execFile` refuse at the call is in `validate.ts`, and a
+child with no `cwd` starts in its parent's directory (`directory.ts`).
+
+## `stdio` and signals
+
+`stdio.ts` reads `stdio` as Node does. A Worker has no descriptor, so a descriptor or a stream is wired in the parent: output
+is written into it (`'exit'` waits for the last write) and input read from it. A child with no input of its own is sent an
+end of input.
+
+A Worker cannot be sent a signal. [`../child-signals-install.ts`](../child-signals-install.ts), which `fs`, `net` and this module import, every child bundle of the plugin runs, and the
+Worker's runtime runs itself, and `node-runner.js` tell the parent which signals the child listens for; `kill` then sends such a
+signal as an internal message and the child decides how to end. A WASIX program handles signals itself
+([`../wasix/`](../wasix/)): once it runs, every signal but `SIGKILL` is sent to it, and it ends with its own code or by the
+signal. Every other case ends the Worker at once. `ChildProcess.kill` is the one place that decides (`child.ts`).
+
+**A terminal.** `spawn`'s `terminal: { columns, rows }`, which Node does not have, shows a WASIX program in a terminal of
+that size: its descriptors 0, 1 and 2 are one terminal, whose whole output arrives on `stdout`, and `child.resize(columns,
+rows)` tells it of a new size. Every other program, a shell's included, has none and ignores it.
+
+A pipe past stderr (`stdio[3]` and up, for `fork` and a spawned `node`) is carried as messages between the two ends,
+with a window of 256K; the child reaches it through `fs` or `new net.Socket({ fd })`.
+
+`detached` starts a group that `process.kill(-pid)` reaches. A forked child that ends by itself or by `process.exit`
+with children still running leaves them running, unheard, and its Worker stays until the last has ended; a killed child
+takes its children with it, since terminating its Worker ends theirs.
 
 ## Design notes
 
@@ -137,9 +196,10 @@ Node's `flushStdio` does; without it an unread `stderr` would hold `close` forev
 
 **A trap is reported as `exit` with `signalCode: 'SIGABRT'`** and the trap on `stderr`, as Node
 reports a crashed child; a revoked grant is `SIGKILL`. `kill()` terminates the Worker whatever the
-signal named, and `signalCode` reports the name passed; a WASIX program is sent the signal instead.
+signal named, unless the child takes it ([above](#stdio-and-signals)), and `signalCode` reports the name passed.
 
-**`fork`'s `execArgv` is accepted and ignored**: Node flags have nothing to configure in a Worker.
+**`fork`'s `execArgv` is accepted and only `--expose-gc` has an effect**: it is `process.execArgv` in the child, and the
+other flags have nothing to configure in a Worker.
 
 **`kill()` stops the Worker at once and emits `'exit'` a turn later**, as Node's arrives after the
 operating system reaps the child; code that calls `kill()` and then listens for `'exit'` sees it.
@@ -164,3 +224,9 @@ dies with its process.
 reaches `internalMessage` listeners on either end of the channel (`ChildProcess` in the page, `process` in the Worker), never `message`
 ones, as in Node. [`../cluster/`](../cluster/) talks to its workers this way. A child that ends emits `disconnect` before `exit` when its
 channel was open, as Node does.
+
+## A script by its path
+
+`shebang.ts` reads the first line of a script started by its path, or found by name on a `PATH` folder of the app, and
+starts `node`, the shell or a utility with it, as the kernel would. No file mode is kept, so no executable bit is asked
+for. A script the site serves is found by its path only.

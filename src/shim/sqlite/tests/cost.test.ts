@@ -1,6 +1,8 @@
 // What one statement costs in synchronous file calls. Each call is a round
 // trip to the page (README.md quotes these numbers); a change to how the
-// engine or the VFS spends them has to show up here first.
+// engine or the VFS spends them has to show up here first. The broker's two
+// budgets differ: a call on an open handle is cheap, one that names a path
+// (`PATH_CALLS`) draws on a budget forty times smaller.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { DatabaseSync } from '../database.js'
@@ -13,6 +15,9 @@ let fs: MemorySyncFs
 beforeAll(loadTestEngine)
 beforeEach(() => { fs = createMemorySyncFs(); fs.install() })
 afterEach(() => { fs.uninstall() })
+
+const PATH_CALLS = ['open', 'stat', 'mkdir', 'readdir', 'rm', 'rename', 'writeFile']
+const byPath = (calls: readonly string[]): number => calls.filter((call) => call.includes(':') && PATH_CALLS.includes(call.split(':')[0] ?? '')).length
 
 function tally (calls: readonly string[]): Record<string, number> {
   const counts: Record<string, number> = {}
@@ -41,8 +46,39 @@ describe('the cost of a statement, in synchronous file calls', () => {
     const db = seeded()
     fs.calls.length = 0
     db.prepare(INSERT).run('n', '#c', 999, 'message', 'hello')
-    expect(tally(fs.calls)).toEqual({ read: 2, open: 1, write: 5, sync: 3, close: 1, rm: 1 })
-    expect(fs.calls.length).toBe(13)
+    // The lock: the writers' mutex taken and given back by a rename each, the readers' marks listed, the rest on the state and mark handles.
+    expect(tally(fs.calls)).toEqual({ read: 6, rename: 2, open: 1, write: 10, readdir: 1, sync: 3, close: 1, rm: 1 })
+    expect(byPath(fs.calls)).toBe(5)
+    db.close()
+  })
+
+  it('without a write-ahead log, a commit names as many paths as its journal needs, however many rows it has', () => {
+    for (const [mode, paths] of [['delete', 5], ['truncate', 6], ['persist', 6], ['memory', 3]] as const) {
+      const db = new DatabaseSync(`/orivon/app/data/${mode}.sqlite3`)
+      db.exec(`pragma journal_mode = ${mode}; create table t (id integer primary key, body text); insert into t (body) values ('warm')`)
+      for (const rows of [1, 100]) {
+        fs.calls.length = 0
+        db.exec(`begin; ${"insert into t (body) values ('x');".repeat(rows)} commit`)
+        expect({ mode, rows, paths: byPath(fs.calls) }).toEqual({ mode, rows, paths })
+      }
+      db.close()
+    }
+  })
+
+  it('in write-ahead mode, one committed INSERT and a SELECT on a warm cache', () => {
+    const db = seeded()
+    db.exec('pragma journal_mode = wal')
+    db.prepare(INSERT).run('n', '#c', 999, 'message', 'warm')
+    const select = db.prepare('select msg from messages where network = ? and channel = ? and time = ?')
+    fs.calls.length = 0
+    db.prepare(INSERT).run('n', '#c', 999, 'message', 'hello')
+    expect(tally(fs.calls)).toEqual({ write: 7, read: 3, rename: 2, sync: 1 })
+    // The writers' mutex taken and given back.
+    expect(byPath(fs.calls)).toBe(2)
+    select.get('n', '#c', 150)
+    fs.calls.length = 0
+    select.get('n', '#c', 150)
+    expect(fs.calls).toEqual(['write', 'read', 'write'])
     db.close()
   })
 
@@ -56,13 +92,14 @@ describe('the cost of a statement, in synchronous file calls', () => {
     db.close()
   })
 
-  it('a SELECT on a warm cache is one read: the check that no one else changed the file', () => {
+  it('a SELECT on a warm cache takes the lock and checks that no one else changed the file, with no call that names a path', () => {
     const db = seeded()
     const select = db.prepare('select msg from messages where network = ? and channel = ? and time = ?')
     select.get('n', '#c', 150)
     fs.calls.length = 0
     select.get('n', '#c', 150)
-    expect(fs.calls).toEqual(['read'])
+    // The mark written, the state read, the change counter read, the mark written back.
+    expect(fs.calls).toEqual(['write', 'read', 'read', 'write'])
     db.close()
   })
 
@@ -71,7 +108,8 @@ describe('the cost of a statement, in synchronous file calls', () => {
     db.exec('pragma cache_size = 1')
     fs.calls.length = 0
     db.prepare('select msg from messages where network = ? and channel = ? and time = ?').get('n', '#c', 150)
-    expect(tally(fs.calls)).toEqual({ read: 4 })
+    expect(tally(fs.calls)).toEqual({ read: 5, write: 2 })
+    expect(byPath(fs.calls)).toBe(0)
     db.close()
   })
 

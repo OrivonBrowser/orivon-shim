@@ -78,23 +78,73 @@ export function installGlobals (
   // Where an error goes that nothing of the program took: the host's reporter, else the page's own reportError.
   function reportToPage (error: unknown, origin: GlobalsErrorOrigin): void {
     if (options.reportError !== undefined) { options.reportError(error, origin); return }
-    if (typeof target.reportError === 'function') target.reportError(error)
-    else setTimeout(() => { throw error })
+    if (typeof target.reportError !== 'function') { setTimeout(() => { throw error }); return }
+    reporting = true
+    try { target.reportError(error) } finally { reporting = false }
   }
 
-  // KNOWN, ACCEPTED DIFFERENCE FROM REAL NODE -- ordering. Node drains its
-  // nextTick queue before any promise continuation; queueMicrotask
-  // interleaves the two FIFO. `process-nextick-args`, the package most
-  // sensitive to it, now calls this nextTick directly, so nothing in the
-  // known graph depends on the stricter order.
+  // NODE'S TICK QUEUE. Node runs a tick after every promise reaction already chained and before any other event, so
+  // an object an async function returns can emit on the next tick and the listener its caller attaches after `await`
+  // still hears it. A page cannot ask when its microtask queue is empty, so the queue waits TICK_HOPS microtasks and is
+  // then emptied, ticks added by ticks included: a chain of reactions longer than that is the one case where a tick
+  // comes early. An event the shim runs itself (a timer, an immediate, a callback of I/O: uncaught.ts) takes the ticks
+  // it queues before the reactions it chains, as Node does there.
+  const TICK_HOPS = 64
+  // Taken here, so a wrapper later put on the global (async_hooks) never sees the queue's own microtasks.
+  const hopMicrotask = (globalThis as unknown as { queueMicrotask: (run: () => void) => void }).queueMicrotask
+  let ticks: Array<{ readonly callback: Function, readonly args: readonly unknown[] } | undefined> = []
+  let firstTick = 0
+  // Counts the drains: a wait that another drain overtook ends.
+  let drains = 0
+  let waiting = false
+  let draining = false
+
   function nextTick<Args extends readonly unknown[]> (callback: (...args: Args) => void, ...args: Args): void {
-    queueMicrotask(() => {
-      try {
-        callback(...args)
-      } catch (error) {
-        report(error, 'nextTick')
+    if (typeof callback !== 'function') throw invalidCallback(callback)
+    ticks.push({ callback, args })
+    if (!waiting && !draining) waitForReactions()
+  }
+
+  function waitForReactions (): void {
+    waiting = true
+    const mine = drains
+    let left = TICK_HOPS
+    const hop = (): void => {
+      if (mine !== drains) return
+      if (left-- > 0) hopMicrotask(hop)
+      else drainTicks()
+    }
+    hopMicrotask(hop)
+  }
+
+  function drainTicks (): void {
+    if (draining) return
+    draining = true
+    drains++
+    try {
+      while (firstTick < ticks.length) {
+        const tick = ticks[firstTick]!
+        ticks[firstTick++] = undefined
+        // A program that keeps one tick queued at all times must not keep every one it has run.
+        if (firstTick > 1024 && firstTick * 2 > ticks.length) { ticks = ticks.slice(firstTick); firstTick = 0 }
+        try {
+          Reflect.apply(tick.callback, undefined, tick.args)
+        } catch (error) {
+          report(error, 'nextTick')
+        }
       }
-    })
+    } finally {
+      draining = false
+      waiting = false
+      if (firstTick < ticks.length) waitForReactions()
+      else { ticks = []; firstTick = 0 }
+    }
+  }
+
+  // Called before the program's code runs for an event: a microtask queued ahead of the reactions that code chains.
+  // Ticks already waiting belong to reactions still running, and keep their wait.
+  function ticksAtEvent (): void {
+    if (!draining && firstTick === ticks.length) hopMicrotask(drainTicks)
   }
 
   // A MessageChannel task, not setTimeout(0): timers are clamped to 4 ms once
@@ -108,6 +158,7 @@ export function installGlobals (
     const state = immediates.get(event.data)
     if (state === undefined) return
     immediates.delete(event.data)
+    ticksAtEvent()
     try {
       Reflect.apply(state.callback, state.handle, state.args)
     } catch (error) {
@@ -175,6 +226,7 @@ export function installGlobals (
         state.pending = false
         pendingTimeouts.delete(state.id)
       }
+      ticksAtEvent()
       Reflect.apply(state.callback, state.handle, state.args)
     }
     state.native = state.repeats ? nativeSetInterval(fire, state.delay) : nativeSetTimeout(fire, state.delay)
@@ -523,8 +575,9 @@ export function installGlobals (
     return wrapped
   }
 
+  // `EventEmitter.defaultMaxListeners`, which the events polyfill hands over as it loads; 10 is what it starts at.
   function maxListeners (): number {
-    return process._maxListeners === undefined ? 10 : process._maxListeners
+    return process._maxListeners ?? (slotOf('defaultMaxListeners') as (() => number) | undefined)?.() ?? 10
   }
 
   function add (event: ProcessEventName, listener: ProcessListener, once: boolean, prepend = false): ShimProcess {
@@ -539,7 +592,7 @@ export function installGlobals (
     if (existing === undefined) {
       events[event] = entry
       process._eventsCount += 1
-      return process
+      return followListeners()
     }
     let list: ProcessListener[] & { warned?: boolean }
     if (typeof existing === 'function') {
@@ -557,34 +610,34 @@ export function installGlobals (
         name: 'MaxListenersExceededWarning', emitter: process, type: event, count: list.length
       }))
     }
-    return process
+    return followListeners()
   }
 
   function remove (event: ProcessEventName, listener: ProcessListener): ShimProcess {
     checkListener(listener)
     const events = process._events
     const list = events[event]
-    if (list === undefined) return process
+    if (list === undefined) return followListeners()
     const wrapped = (entry: ProcessListener): ProcessListener | undefined => entry === listener || (entry as { listener?: ProcessListener }).listener === listener ? entry : undefined
     if (typeof list === 'function') {
-      if (wrapped(list) === undefined) return process
+      if (wrapped(list) === undefined) return followListeners()
       process._eventsCount -= 1
       if (process._eventsCount === 0) process._events = Object.create(null) as ProcessListeners
       else {
         delete events[event]
         if (events.removeListener !== undefined) emit('removeListener', event, (list as { listener?: ProcessListener }).listener ?? listener)
       }
-      return process
+      return followListeners()
     }
     let position = -1
     for (let at = list.length - 1; at >= 0; at--) {
       if (wrapped(list[at] as ProcessListener) !== undefined) { position = at; break }
     }
-    if (position < 0) return process
+    if (position < 0) return followListeners()
     list.splice(position, 1)
     if (list.length === 1) events[event] = list[0]
     if (events.removeListener !== undefined) emit('removeListener', event, listener)
-    return process
+    return followListeners()
   }
 
   // Node tells a call with no argument (every event) from one with `undefined` (the event of that name).
@@ -600,7 +653,7 @@ export function installGlobals (
         if (process._eventsCount === 0) process._events = Object.create(null) as ProcessListeners
         else delete events[event as ProcessEventName]
       }
-      return process
+      return followListeners()
     }
     if (all) {
       for (const key of Reflect.ownKeys(events)) {
@@ -609,14 +662,90 @@ export function installGlobals (
       removeAll('removeListener')
       process._events = Object.create(null) as ProcessListeners
       process._eventsCount = 0
-      return process
+      return followListeners()
     }
     const listeners = events[event as ProcessEventName]
     if (typeof listeners === 'function') process.removeListener(event as ProcessEventName, listeners)
     else if (listeners !== undefined) {
       for (let at = listeners.length - 1; at >= 0; at--) process.removeListener(event as ProcessEventName, listeners[at] as ProcessListener)
     }
+    return followListeners()
+  }
+
+  // THE PAGE'S OWN ERRORS. What the page's error handling hears (a throw of a timer or a DOM listener, a rejected
+  // promise nobody handled) reaches the program's process as Node's uncaught errors do, and so does a tab that closes,
+  // as the hangup of a terminal. Listened for only while the program listens, so a page nobody asked is untouched. A
+  // forked child and a thread end themselves and route these in worker/runtime-fork.ts.
+  const UNCAUGHT_EVENTS = ['uncaughtException', 'uncaughtExceptionMonitor', 'unhandledRejection', 'rejectionHandled']
+  const pageListeners = new Set<string>()
+  // True while reportToPage hands the page an error the program's listeners have already had.
+  let reporting = false
+
+  /** The context carrier (async-context/carrier.ts), where the bundle holds one. */
+  function carrying (): { readonly failures?: unknown, inFailureFrame: (reason: unknown, fn: () => void) => void } | undefined {
+    return (globalThis as { $oc$?: ReturnType<typeof carrying> }).$oc$
+  }
+
+  function listenWhile (wanted: boolean, type: string, listener: (event: never) => void): void {
+    if (wanted === pageListeners.has(type) || typeof target.addEventListener !== 'function') return
+    if (wanted) { pageListeners.add(type); target.addEventListener(type, listener) } else { pageListeners.delete(type); target.removeEventListener?.(type, listener) }
+  }
+
+  function followListeners (): ShimProcess {
+    if (host.end === undefined) {
+      const wanted = captureCallback !== null || carrying()?.failures !== undefined || UNCAUGHT_EVENTS.some((name) => listenerCountOf(name) > 0)
+      listenWhile(wanted, 'error', onPageError)
+      listenWhile(wanted, 'unhandledrejection', onPageRejection)
+      listenWhile(wanted, 'rejectionhandled', onPageRejectionHandled)
+      listenWhile(listenerCountOf('SIGHUP') > 0, 'pagehide', onPageHide)
+    }
     return process
+  }
+
+  function onPageError (event: { error?: unknown, message?: unknown, preventDefault: () => void }): void {
+    // A resource that failed to load is no ErrorEvent. A null `error` is a thrown null only under Chromium's message for
+    // one: a ResizeObserver's loop notice, a page Worker's error and another origin's script carry null and threw nothing here.
+    if (reporting || !('error' in event) || (event.error === null && event.message !== 'Uncaught null')) return
+    if (fatalException(event.error, false)) event.preventDefault()
+  }
+
+  // Node's default mode: a rejection with no 'unhandledRejection' listener is an uncaught exception. Both are heard in
+  // the context the promise failed in, which the page's event does not name.
+  function onPageRejection (event: { reason: unknown, promise: unknown, preventDefault: () => void }): void {
+    const carrier = carrying()
+    if (carrier === undefined) rejected(event)
+    else carrier.inFailureFrame(event.reason, () => { rejected(event) })
+  }
+
+  function rejected (event: { reason: unknown, promise: unknown, preventDefault: () => void }): void {
+    if (listenerCountOf('unhandledRejection') > 0) {
+      event.preventDefault()
+      emit('unhandledRejection', event.reason, event.promise)
+    } else if (fatalException(event.reason instanceof Error ? event.reason : unhandledRejectionError(event.reason), true)) {
+      event.preventDefault()
+    }
+  }
+
+  function unhandledRejectionError (reason: unknown): Error {
+    const shown = typeof reason === 'object' && reason !== null ? `#<${reason.constructor?.name ?? 'Object'}>` : String(reason)
+    const error = new Error('This error originated either by throwing inside of an async function without a catch block, or by rejecting a ' +
+      `promise which was not handled with .catch(). The promise rejected with the reason "${shown}".`)
+    error.name = 'UnhandledPromiseRejection'
+    return Object.assign(error, { code: 'ERR_UNHANDLED_REJECTION' })
+  }
+
+  function onPageRejectionHandled (event: { promise: unknown }): void {
+    emit('rejectionHandled', event.promise)
+  }
+
+  // A page kept for the back button has not ended. A listener that calls `process.exit` gets 'exit' from it, as in Node.
+  function onPageHide (event: { persisted?: boolean }): void {
+    if (event.persisted === true) return
+    try {
+      emit('SIGHUP', 'SIGHUP', 1)
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code !== 'ERR_ORIVON_PROCESS_EXIT') report(error, 'nextTick')
+    }
   }
 
   function emit (event: ProcessEventName, ...args: unknown[]): boolean {
@@ -715,13 +844,17 @@ export function installGlobals (
   const SIGNALS_THAT_PASS = new Set(['SIGCHLD', 'SIGCONT', 'SIGURG', 'SIGWINCH', 'SIGPIPE', 'SIGXFSZ', 'SIGUSR1', 'SIGSTOP', 'SIGTSTP', 'SIGTTIN', 'SIGTTOU'])
 
   // The slot child-process/pids.ts fills when it loads: the children this realm started, by the pid it gave each.
-  interface PidSlot { signalChild: (pid: number, signal: string | 0) => boolean | undefined }
+  interface PidSlot {
+    signalChild: (pid: number, signal: string | 0) => boolean | undefined
+    signalGroup?: (pid: number, signal: string | 0) => boolean | undefined
+  }
 
   function toInt32 (value: unknown): number {
     return Number(value) | 0
   }
 
-  // Node's `_kill`: a negative errno, or 0. The page's own pid is 1 (a process group, pid 0, is the page too). The system
+  // Node's `_kill`: a negative errno, or 0. A process group, pid 0, is the realm's own process too, and pid 1 is another
+  // user's (EPERM). The system
   // looks the process up before it looks at the signal, so a pid nothing has is ESRCH whatever the signal is, and a signal
   // outside 0..64 is EINVAL only for a process that exists.
   function sendSignal (pid: unknown, signal: unknown): number {
@@ -729,7 +862,7 @@ export function installGlobals (
     const number = toInt32(signal)
     const invalid = number < 0 || number > 64
     const name = number === 0 ? 0 : SIGNAL_NAMES[number] ?? `SIG${number}`
-    if (target === 1 || target === 0) {
+    if (target === process.pid || target === 0) {
       if (invalid) return -22
       if (name === 0) return 0
       if (name !== 'SIGKILL' && name !== 'SIGSTOP' && listenerCountOf(name) > 0) {
@@ -739,7 +872,14 @@ export function installGlobals (
       if (!SIGNALS_THAT_PASS.has(name)) terminate('process.kill', `a signal that ends the process (${name})`, null, name)
       return 0
     }
-    if (target < 0) return -3
+    if (target < 0) {
+      // The group of a child started `detached`.
+      const group = (globalThis as unknown as Record<symbol, PidSlot | undefined>)[Symbol.for('orivon.process.pids')]
+      if (group?.signalGroup?.(-target, 0) !== true) return -3
+      if (invalid) return -22
+      return name === 0 || group.signalGroup(-target, name) === true ? 0 : -3
+    }
+    if (target === 1) return invalid ? -22 : -1
     const children = (globalThis as unknown as Record<symbol, PidSlot | undefined>)[Symbol.for('orivon.process.pids')]
     if (children?.signalChild(target, 0) !== true) return -3
     if (invalid) return -22
@@ -1333,10 +1473,11 @@ export function installGlobals (
   let captureCallback: ((error: unknown) => void) | null = null
 
   function setUncaughtExceptionCaptureCallback (callback: unknown): void {
-    if (callback === null) { captureCallback = null; return }
+    if (callback === null) { captureCallback = null; followListeners(); return }
     if (typeof callback !== 'function') throw invalidArgType('fn', 'of type function or null', callback)
     if (captureCallback !== null) throw nodeError(Error, 'ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET', '`process.setupUncaughtExceptionCapture()` was called while a capture callback was already active')
     captureCallback = callback as (error: unknown) => void
+    followListeners()
   }
 
   function hasUncaughtExceptionCaptureCallback (): boolean {
@@ -1801,8 +1942,8 @@ export function installGlobals (
 
   // `config` is answerable here, as are the tables `constants.trace` and `constants.internal`, which no module of Node
   // exposes. `constants`, `util` and `os` need the polyfills that hold their data: each hands over the part a binding reads
-  // as it loads (polyfills/process-slots.ts), so a bundle answers from the modules it holds. The rest of Node's bindings,
-  // `natives` among them, are its C++ and are refused as Node refuses a name it has not exposed.
+  // as it loads (polyfills/process-slots.ts), so a bundle answers from the modules it holds. The others that are data or plain
+  // calls come from polyfills/process-bindings.ts, and the rest, libuv handles, are refused as Node refuses a name it has not exposed.
   // Node 24.11.1's `process.binding('constants').trace` and `.internal`.
   const TRACE_CONSTANTS = Object.assign(Object.create(null) as Record<string, number>, {
     TRACE_EVENT_PHASE_BEGIN: 66,
@@ -1872,7 +2013,6 @@ export function installGlobals (
         getLoadAvg: (into: ArrayLike<number> & { [index: number]: number }) => { os.loadavg().forEach((value, at) => { into[at] = value }) },
         getUptime: () => os.uptime(),
         getTotalMem: () => os.totalmem(),
-        // os.freemem() answers Number.MAX_VALUE: the engine's free heap is the one memory figure a page has.
         getFreeMem: () => process.availableMemory(),
         getHomeDirectory: () => os.homedir(),
         getAvailableParallelism: () => os.availableParallelism(),
@@ -1903,7 +2043,8 @@ export function installGlobals (
         getDefaultLocale: () => (globalThis as unknown as { navigator?: { language?: string } }).navigator?.language ?? 'en-US'
       }
     } else {
-      answer = bindingFromParts(id)
+      // The bindings of data and plain calls, which a bundle whose code names `process.binding` holds (polyfills/process-bindings.ts).
+      answer = (slotOf('bindings') as ((id: string) => unknown) | undefined)?.(id) ?? bindingFromParts(id)
     }
     if (answer === undefined) throw new Error(`No such module: ${id}`)
     bindings.set(id, answer)
@@ -1947,6 +2088,28 @@ export function installGlobals (
     }
   }
 
+  // Node's `execve` up to the system call: its warning and its argument checks, then the error Node gives on a platform
+  // that cannot replace a process.
+  function execve (execPath: unknown, args: unknown = [], env: unknown = process.env): never {
+    emitExperimentalWarning('process.execve')
+    if (typeof execPath !== 'string') throw invalidArgType('execPath', 'of type string', execPath)
+    if (!Array.isArray(args)) throw nativeError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "args" argument must be an instance of Array. ${receivedText(args)}`)
+    args.forEach((arg: unknown, index) => {
+      if (typeof arg !== 'string' || arg.includes('\0')) {
+        const shown = typeof arg === 'string' ? `'${arg.replaceAll('\0', '\\x00')}'` : String(arg)
+        throw nativeError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'args[${index}]' must be a string without null bytes. Received ${shown}`)
+      }
+    })
+    if (env === null || typeof env !== 'object' || Array.isArray(env)) throw nativeError(TypeError, 'ERR_INVALID_ARG_TYPE', `The "env" argument must be of type object. ${receivedText(env)}`)
+    for (const [key, value] of Object.entries(env)) {
+      if (typeof value !== 'string' || key.includes('\0') || value.includes('\0')) {
+        const entries = Object.entries(env).map(([name, item]) => `${name}: ${typeof item === 'string' ? `'${item}'` : String(item)}`)
+        throw nativeError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'env' must be an object with string keys and values without null bytes. Received { ${entries.join(', ')} }`)
+      }
+    }
+    throw nativeError(TypeError, 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM', 'The feature process.execve is unavailable on the current platform, which is being used to run Node.js')
+  }
+
   // Node links no addon of its own binding: every name is refused.
   function _linkedBinding (name: unknown): never {
     throw nativeError(Error, 'ERR_INVALID_MODULE', `No such binding was linked: ${String(name)}`)
@@ -1959,25 +2122,28 @@ export function installGlobals (
 
   function _debugEnd (): void {}
 
-  // The tick queue is the microtask queue, which a script cannot drain by hand.
-  function _tickCallback (): void {}
-
   const process: ShimProcess = {
     // '[object process]' in Node, which is how detect-node-style checks tell it apart.
     [Symbol.toStringTag]: 'process',
     platform: node.platform,
-    env: { HOME: root, USERPROFILE: root, APPDATA: root, TMPDIR: tmpdir, TMP: tmpdir, TEMP: tmpdir },
+    // What a program reads without looking: a Linux login's variables, with the user os.userInfo() describes.
+    env: {
+      HOME: root, USERPROFILE: root, APPDATA: root, TMPDIR: tmpdir, TMP: tmpdir, TEMP: tmpdir,
+      PATH: '/usr/local/bin:/usr/bin:/bin', USER: 'user', LOGNAME: 'user', SHELL: '/bin/sh', LANG: 'C.UTF-8', PWD: root
+    },
     version: `v${node.node}`,
     argv: [],
     execArgv: [],
-    execPath: '',
-    pid: 1,
-    ppid: 0,
+    execPath: '/usr/local/bin/node',
+    // At random in Linux's range, so two tabs naming a temporary file by their pid choose two names.
+    pid: 1000 + Math.floor(Math.random() * 4_000_000),
+    ppid: 1,
     title: 'node',
     arch: node.arch,
     nextTick,
     memoryUsage,
     umask,
+    execve,
 
     // The emitter's layout, ending the program, signals, the working directory and `ref`/`unref`.
     _events: initialEvents(),
@@ -2085,7 +2251,9 @@ export function installGlobals (
     _debugEnd,
     _startProfilerIdleNotifier: () => undefined,
     _stopProfilerIdleNotifier: () => undefined,
-    _tickCallback
+    _tickCallback: drainTicks,
+    // For uncaught.ts, which runs the shim's I/O callbacks.
+    [Symbol.for('orivon.process.event')]: ticksAtEvent
   }
 
   // Node's `setTimeout` and `setImmediate` carry the form `util.promisify` hands back under its registry symbol: an enumerable

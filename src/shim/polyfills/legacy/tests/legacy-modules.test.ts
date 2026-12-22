@@ -14,7 +14,8 @@ import { Server, createServer as createHttpServer } from '../../../http/server.j
 import { ServerResponse } from '../../../http/server-response.js'
 import { STATUS_CODES } from '../../../http/status-codes.js'
 import { validateHeaderName, validateHeaderValue } from '../../../http/header-validation.js'
-import { SecureContext, createSecureContext } from '../../../net/tls-context.js'
+import { SecureContext } from '../../../net/tls-context.js'
+import { createSecureContext } from '../../../tls-engine/secure-context.js'
 import { Server as TlsServer, TLSSocket, connect as tlsConnect, createServer as createTlsServer } from '../../../net/tls.js'
 import { pageStream } from '../../../tests/support/page-stream.js'
 import httpAgent, * as httpAgentNs from '../http-agent.js'
@@ -92,11 +93,9 @@ describe('_http_agent, _http_client, _http_incoming and _http_outgoing', () => {
 describe('_http_server', () => {
   const nodeServer = node('_http_server')
 
-  it('lists the names Node lists but the ones that stand on the connection listener and the parser, which refuse by name', () => {
-    const present = Object.keys(nodeServer).filter((name) => name !== '_connectionListener')
-    expect(Object.keys(httpServer).sort()).toEqual([...present].sort())
-    for (const name of present) expect(names(httpServerNs)).toContain(name)
-    expect(names(httpServerNs)).toContain('_connectionListener')
+  it('lists the names Node lists', () => {
+    expect(Object.keys(httpServer).sort()).toEqual(Object.keys(nodeServer).sort())
+    for (const name of Object.keys(nodeServer)) expect(names(httpServerNs)).toContain(name)
   })
 
   it('holds the server, the response and the status table `http` holds', () => {
@@ -110,34 +109,29 @@ describe('_http_server', () => {
     expect(String((httpServer.kConnectionsCheckingInterval as symbol).description)).toBe(String((nodeServer.kConnectionsCheckingInterval as symbol).description))
   })
 
-  it('refuses `_connectionListener` by name, where Node\'s is the function that serves a connection', () => {
-    expect(typeof nodeServer._connectionListener).toBe('function')
-    expect(refusal(read(httpServer, '_connectionListener'))).toMatchObject({ name: 'OrivonShimError', api: '_http_server._connectionListener' })
-    expect(refusal(httpServerNs._connectionListener)).toMatchObject({ name: 'OrivonShimError', api: '_http_server._connectionListener' })
+  it('holds the connection listener `http` holds', () => {
+    expect(httpServer._connectionListener).toBe((http as unknown as Record<string, unknown>)._connectionListener)
+    expect(httpServerNs._connectionListener).toBe(httpServer._connectionListener)
   })
 
-  it('refuses a name Node\'s module lacks, by name', () => {
-    expect(refusal(read(httpServer, 'noSuchMember'))).toMatchObject({ name: 'OrivonShimError', api: '_http_server.noSuchMember' })
+  it('reads a name Node\'s module lacks as undefined, as in Node', () => {
+    expect(read(httpServer, 'noSuchMember')).toBeUndefined()
   })
 })
 
 describe('_http_common', () => {
   const nodeCommon = node('_http_common')
 
-  it('holds the names Node holds but the two that stand on its native parser', () => {
-    const parser = ['HTTPParser', 'freeParser']
-    const rest = Object.keys(nodeCommon).filter((name) => !parser.includes(name)).sort()
-    expect(Object.keys(httpCommon).sort()).toEqual(rest)
-    for (const name of parser) expect(names(httpCommonNs)).toContain(name)
+  it('holds the names Node holds', () => {
+    expect(Object.keys(httpCommon).sort()).toEqual(Object.keys(nodeCommon).sort())
+    for (const name of Object.keys(nodeCommon)) {
+      expect([name, typeof read(httpCommon, name)]).toEqual([name, typeof nodeCommon[name]])
+      expect(names(httpCommonNs)).toContain(name)
+    }
   })
 
-  it('refuses `HTTPParser` and `freeParser` by name, and reads `parsers` as undefined', () => {
-    for (const name of ['HTTPParser', 'freeParser']) {
-      expect([name, typeof nodeCommon[name]]).toEqual([name, 'function'])
-      expect([name, refusal(read(httpCommon, name))]).toEqual([name, expect.objectContaining({ name: 'OrivonShimError', api: `_http_common.${name}`, reason: 'not-applicable' })])
-    }
-    expect(typeof nodeCommon.parsers).toBe('object')
-    expect(read(httpCommon, 'parsers')).toBeUndefined()
+  it('reads a name Node\'s module lacks as undefined, as in Node', () => {
+    expect(read(httpCommon, 'noSuchMember')).toBeUndefined()
   })
 
   it('lists the methods in the order Node lists them, and `http.METHODS` is that list sorted', () => {

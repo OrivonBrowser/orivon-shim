@@ -1,3 +1,4 @@
+/// <reference path="../polyfill-packages.d.ts" />
 // `os` module target (module-map.ts): os-browserify's answers, with platform(),
 // type() and arch() agreeing with `process` (node-identity.ts), homedir()
 // and tmpdir() moved to the virtual root every other Node-shaped path agrees
@@ -21,15 +22,11 @@ import { pinNames } from '../pin-names.js'
 export const EOL = browserOs.EOL
 export function arch (): 'x64' { return NODE_IDENTITY.arch }
 export const endianness = browserOs.endianness
-export const freemem = browserOs.freemem
 export const hostname = browserOs.hostname
-export const loadavg = browserOs.loadavg
-export const networkInterfaces = browserOs.networkInterfaces
 export function platform (): 'linux' { return NODE_IDENTITY.platform }
-export const release = browserOs.release
-export const totalmem = browserOs.totalmem
 export function type (): 'Linux' { return NODE_IDENTITY.osType }
-export const uptime = browserOs.uptime
+/** Seconds since the page or Worker started, as `process.uptime()` counts them: a page cannot read the computer's. */
+export function uptime (): number { return performance.now() / 1000 }
 
 export function homedir (): string { return VIRTUAL_ROOT }
 export function tmpdir (): string { return VIRTUAL_TMPDIR }
@@ -50,6 +47,49 @@ const MACHINE = { x64: 'x86_64' } as const
 
 /** `uname -v` of a Linux kernel, as a fixed placeholder: a page has no kernel to read it from. */
 const KERNEL_VERSION = '#1 SMP PREEMPT_DYNAMIC'
+
+/** A fixed kernel release, as `uname -r` prints one. */
+export function release (): string { return '6.8.0' }
+
+/** Node answers three load averages on every system, and three zeros on one that keeps none (Windows). */
+export function loadavg (): number[] { return [0, 0, 0] }
+
+type HeapMemory = { usedJSHeapSize: number, jsHeapSizeLimit: number }
+const heapMemory = (): HeapMemory | undefined => (performance as unknown as { memory?: HeapMemory }).memory
+const deviceBytes = (): number => {
+  const device = (globalThis.navigator as unknown as { deviceMemory?: number } | undefined)?.deviceMemory
+  return typeof device === 'number' ? Math.floor(device * 2 ** 30) : Number.MAX_SAFE_INTEGER
+}
+
+/** The memory a program here can use: the engine's heap limit where Chromium tells it, else the device's as the browser rounds it. */
+export function totalmem (): number { return heapMemory()?.jsHeapSizeLimit ?? deviceBytes() }
+
+/** What `totalmem()` leaves unused, as `process.availableMemory()` counts it. */
+export function freemem (): number {
+  const heap = heapMemory()
+  return heap === undefined ? deviceBytes() : Math.max(0, heap.jsHeapSizeLimit - heap.usedJSHeapSize)
+}
+
+interface InterfaceAddress {
+  address: string
+  netmask: string
+  family: 'IPv4' | 'IPv6'
+  mac: string
+  internal: boolean
+  cidr: string
+  scopeid?: number
+}
+
+/** The loopback interface only: a page cannot read the computer's other addresses. */
+export function networkInterfaces (): Record<string, InterfaceAddress[]> {
+  const mac = '00:00:00:00:00:00'
+  return {
+    lo: [
+      { address: '127.0.0.1', netmask: '255.0.0.0', family: 'IPv4', mac, internal: true, cidr: '127.0.0.1/8' },
+      { address: '::1', netmask: 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff', family: 'IPv6', mac, internal: true, cidr: '::1/128', scopeid: 0 }
+    ]
+  }
+}
 
 export function machine (): 'x86_64' { return MACHINE[NODE_IDENTITY.arch] }
 export function version (): string { return KERNEL_VERSION }
@@ -140,6 +180,7 @@ export default pinNames(nodeModule('os', known as typeof known & { readonly cons
   availableParallelism: 'availableParallelism',
   cpus: 'cpus',
   endianness: 'endianness',
+  freemem: 'freemem',
   getPriority: 'getPriority',
   homedir: 'homedir',
   hostname: 'hostname',
@@ -150,6 +191,7 @@ export default pinNames(nodeModule('os', known as typeof known & { readonly cons
   release: 'getOSRelease',
   setPriority: 'setPriority',
   tmpdir: 'tmpdir',
+  totalmem: 'totalmem',
   type: 'getOSType',
   uptime: 'uptime',
   userInfo: 'userInfo',

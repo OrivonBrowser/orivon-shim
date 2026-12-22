@@ -11,19 +11,21 @@ rows: only `node:test` and `node:test/reporters` resolve here, the bare names ar
 | `harness.ts` | The root test, `test`, `suite`, the four hooks, the build phase, and `createHarness()`: a fresh root per call |
 | `test.ts` | `Test`, `Suite`, `TestHook`, `TestContext`, `SuiteContext` and `t.plan` |
 | `tests-stream.ts` | The event stream (`test:start`, `test:pass`, `test:fail`, `test:plan`, `test:diagnostic`, ...) |
-| `options.ts` | What a run is configured with, and how events reach a reporter and its destination |
+| `options.ts`, `flags.ts`, `load.ts` | What a run is configured with and how events reach a reporter and its destination; the `--test-*` flags read from `process.execArgv` and `NODE_OPTIONS`; loading a module an option names |
+| `runner.ts`, `file-test.ts`, `file-child.ts`, `file-wire.ts` | `run()`: a `worker_threads` thread per file (or the files in the page under `isolation: 'none'`), the test that stands for a file, the thread's side, and errors across the thread |
+| `mock-module.ts` | `mock.module`, over the shim's module loader |
 | `utils.ts`, `constants.ts`, `errors.ts`, `validators.ts`, `caller-location.ts`, `colors.ts`, `coverage-report.ts` | The helpers Node keeps in `internal/*`: `once`, the failure types, `ERR_TEST_FAILURE`, argument checks worded as Node words them, where a test was declared, colour depth, the coverage text |
 | `assert.ts` | `t.assert` and `assert.register` |
 | `snapshot.ts`, `snapshot-file.ts` | `snapshot`: `t.assert.snapshot`, `t.assert.fileSnapshot`, `setDefaultSnapshotSerializers`, `setResolveSnapshotPath`, and the reader of a snapshot file |
-| `mock.ts`, `mock-timers.ts`, `priority-queue.ts` | `mock`: the `MockTracker` of `node:test` (`fn`, `method`, `getter`, `setter`, `property`, `reset`, `restoreAll`, `timers`; `module` refuses by name), `MockTimers` and the heap it keeps its timers in |
+| `mock.ts`, `mock-timers.ts`, `priority-queue.ts` | `mock`: the `MockTracker` of `node:test` (`fn`, `method`, `getter`, `setter`, `property`, `reset`, `restoreAll`, `timers`, and `module` when the module mocks flag is set), `MockTimers` and the heap it keeps its timers in |
 | `real-timers.ts` | The page's `setTimeout` and `clearTimeout` as they were when the runner loaded, which the runner's own timers use |
 | `reporters/` | `spec`, `dot`, `tap`, `junit`, `lcov` and the `node:test/reporters` module |
 
 **What it depends on.** [`../polyfills/util.ts`](../polyfills/util.ts), [`../polyfills/assert.ts`](../polyfills/assert.ts),
 [`../polyfills/async-hooks.ts`](../polyfills/async-hooks.ts), [`../polyfills/timers.ts`](../polyfills/timers.ts), [`../polyfills/timers-promises.ts`](../polyfills/timers-promises.ts), `stream`, `os`,
 `url`, `path/posix` and [`../node-errors.ts`](../node-errors.ts), [`../arg-errors.ts`](../arg-errors.ts),
-[`../errors.ts`](../errors.ts), [`../pin-names.ts`](../pin-names.ts). **What it must never import.** `child_process` (Node's `run()` starts a process per file; a page
-has none), `electron`, or Orivon's [`src/broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker).
+[`../errors.ts`](../errors.ts), [`../pin-names.ts`](../pin-names.ts). **What it must never import.** `child_process` (`run()` uses a
+`worker_threads` thread per file, since a page has no processes), `electron`, or Orivon's [`src/broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker).
 
 ## Design notes
 
@@ -33,9 +35,12 @@ reporters and the `process` listeners on the first call of `test()`, `describe()
 `createHarness(options)` builds the same machinery around a root of its own, which is how the unit tests run a suite without
 touching the module's singleton or `process`.
 
-**A run ends when every test has settled.** Node ends a run on `beforeExit`, when its event loop is empty. A page's never is, so the
-root ends the run one timer tick after its last declared test has reported (and on `beforeExit`, where the runtime emits it). A
-test declared by a timer that fires after that, or by code that awaits something slower than a tick, is not part of the run.
+**A run ends when nothing is left to wait for.** Node ends a run on `beforeExit`, when its event loop is empty. A page's never
+is, so the root ends the run once every declared test has reported and no timer, immediate or handle that
+`process.getActiveResourcesInfo()` lists has appeared since the first test (and on `beforeExit`, where the runtime emits it). On a
+page a timer or immediate made outside every test is the app's own and does not hold the run, whenever it was made. A
+`fetch` or a promise no test waits on does not hold the run. A test that waits on one that never settles holds it, where
+Node cancels the test: a page cannot tell that nothing is left to settle it.
 
 **What a page's `process` is, for a run.** `process.argv` and `process.execArgv` are empty, so the root has no location and no entry
 file, `spec` lists the failed tests with the summary, and a snapshot file needs `setResolveSnapshotPath`. `process.stdout` is a stream
@@ -44,11 +49,11 @@ over the console: every write is one console line (the `dot` reporter's dots arr
 `exit` nor `beforeExit`, and `os.hostname()` answers the page's host, which `junit` writes as `hostname`. These are what a page is,
 not gaps the runner waits on to close.
 
-**A page cannot follow an `await`.** Node finds the test a call belongs to by the async id of the code that made it, and its
-async hooks follow every promise. The shim's `async_hooks` carries a context only through the synchronous run of a callback
-(`AsyncResource#runInAsyncScope`), so a `test()`, `it()` or `describe()` called from the synchronous part of a test, suite or hook
-body belongs to it, and one called after an `await` there belongs to the root. `t.test(...)` and `t.before(...)` name their
-test and are not affected.
+**Following an `await`.** Node finds the test a call belongs to by the async id of the code that made it. A build through the
+plugin rewrites an app's async functions when the app imports `node:test`, so a `test()` made after an `await` belongs to its
+test, as in Node. A file loaded at run time gets the same rewrite (`../polyfills/module-carry.ts`). `t.test(...)` and
+`t.before(...)` name their test and are not affected. An error is first looked up in the context the carrier recorded for it
+(`$oc$.inFailureFrame`), then by the rule below.
 
 **An error a running test leaves behind fails the test.** Node finds the test an `uncaughtException` or `unhandledRejection`
 belongs to by the async id it was raised under. A page raises neither on `process`: what a timer throws and what a promise
@@ -61,12 +66,11 @@ no such callback behind it, and every rejection (a native promise reports no asy
 the event comes: the innermost one, and a diagnostic naming none when several run at once. The handlers never cancel or stop an event: the console and the app's own
 handlers still see the error. The listeners come off when the run ends, so an error that comes after it reaches the page alone.
 
-**What the command line decides in Node is an option here.** `--test-only`, `--test-name-pattern`, `--test-skip-pattern`,
-`--test-timeout`, `--test-concurrency` and `--test-reporter` are not read; `createHarness()` takes them as `only`,
-`testNamePatterns`, `testSkipPatterns`, `timeout`, `concurrency` and `reporters`. `node:test` itself always uses the defaults.
-With none of them, `only` filters as it does for a file Node runs by name, not through `node --test`. Coverage, source maps,
-watch mode, `--test-force-exit` and rerunning failures are not built, and no process exit code is set beyond
-`process.exitCode = 1` after a failure.
+**The command line is `process.execArgv` and `NODE_OPTIONS`.** `flags.ts` reads the `--test-*` flags there, so an app or a
+build sets them; `createHarness()` takes the same as options and reads none. `run()` refuses `watch` and `coverage` by name. Its
+thread's output comes back as `test:stdout` and `test:stderr`; of its `execArgv`, the `--test-*` flags and `--import` act. `mock.module`
+replaces what the run-time loader serves (`require`, `import()` of a file), not an `import` a bundle already linked. Source maps
+and rerunning failures are not built.
 
 **A snapshot file is read as data, over the shim's `fs`.** Node runs the file as a script in a second realm and takes what it
 assigned to `exports`. A page has no second realm, and running a file from disk in the page itself would need `'unsafe-eval'` and

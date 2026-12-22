@@ -1,5 +1,5 @@
-// The pids child_process hands out, so `process.kill(pid)` reaches the child a pid names. The page is pid 1; a child's pid is
-// the next number from 2, and goes back when the child ends. The registry belongs to the realm that started the children:
+// The pids child_process hands out, so `process.kill(pid)` reaches the child a pid names. A child's pid is the next number
+// after its parent's own, and goes back when the child ends. The registry belongs to the realm that started the children:
 // a forked child that starts children of its own sees those, and never the page's or a sibling's. globals.ts may not import
 // this module, so it reads the registered slot `Symbol.for('orivon.process.pids')` on the realm's global object, which this
 // module fills when it loads; with no child_process in the bundle the slot is unset and every other pid is `ESRCH`. A child
@@ -20,10 +20,11 @@ interface ResourceRegistry {
 const resources = (): ResourceRegistry | undefined => (globalThis as Record<symbol, ResourceRegistry | undefined>)[Symbol.for('orivon.process.resources')]
 
 const children = new Map<number, PidTarget>()
-let nextPid = 2
+let nextPid: number | undefined
 
 /** The pid of a child that is starting. */
 export function registerChild (child: PidTarget): number {
+  nextPid ??= ((globalThis as { process?: { pid?: number } }).process?.pid ?? 1) + 1
   const pid = nextPid++
   children.set(pid, child)
   resources()?.add('ProcessWrap', child)
@@ -36,6 +37,12 @@ export function releaseChild (pid: number | undefined): void {
   const child = children.get(pid)
   children.delete(pid)
   if (child !== undefined) resources()?.remove(child)
+  if (children.size === 0 && abandoned !== undefined) {
+    const done = abandoned
+    abandoned = undefined
+    // After the last child's own end has been told.
+    queueMicrotask(done)
+  }
 }
 
 /**
@@ -47,4 +54,43 @@ function signalChild (pid: number, signal: string | 0): boolean | undefined {
   return children.get(pid)?.kill(signal)
 }
 
-;(globalThis as Record<symbol, unknown>)[Symbol.for('orivon.process.pids')] = { signalChild }
+/** The children started `detached`: each leads a process group, which its negative pid names. */
+const leaders = new WeakSet<PidTarget>()
+
+export function leadsGroup (child: PidTarget): void { leaders.add(child) }
+
+function signalGroup (pid: number, signal: string | 0): boolean | undefined {
+  const child = children.get(pid)
+  return child !== undefined && leaders.has(child) ? child.kill(signal) : undefined
+}
+
+/** What a child that outlives its parent loses: nobody is left to hear it, so its channel closes and its output is let go. */
+interface Orphan {
+  readonly connected?: boolean
+  disconnect?: () => void
+  removeAllListeners?: () => void
+  on?: (event: 'error', listener: () => void) => void
+  readonly stdout?: { resume: () => void } | null
+  readonly stderr?: { resume: () => void } | null
+}
+
+let abandoned: (() => void) | undefined
+
+/**
+ * A forked child that ends with children of its own still running leaves them running, as Node's does: true then, and
+ * `done` runs once the last has ended. The realm stays for them until it does.
+ */
+function abandon (done: () => void): boolean {
+  if (children.size === 0) return false
+  abandoned = done
+  for (const child of children.values() as Iterable<PidTarget & Orphan>) {
+    child.removeAllListeners?.()
+    child.on?.('error', () => {})
+    child.stdout?.resume()
+    child.stderr?.resume()
+    if (child.connected === true) child.disconnect?.()
+  }
+  return true
+}
+
+;(globalThis as Record<symbol, unknown>)[Symbol.for('orivon.process.pids')] = { signalChild, signalGroup, abandon }

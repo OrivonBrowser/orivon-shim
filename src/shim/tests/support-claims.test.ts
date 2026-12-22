@@ -21,7 +21,7 @@ import nodeZlib from 'node:zlib'
 import nodePath from 'node:path'
 import { StringDecoder as NodeStringDecoder } from 'node:string_decoder'
 import { setTimeout as nodeSleep } from 'node:timers/promises'
-import { createSecretKey as nodeCreateSecretKey, KeyObject as NodeKeyObject, randomFillSync as nodeRandomFillSync } from 'node:crypto'
+import { createSecretKey as nodeCreateSecretKey, getHashes as nodeGetHashes, KeyObject as NodeKeyObject, randomFillSync as nodeRandomFillSync } from 'node:crypto'
 import { constants as nodeBufferConstants, kStringMaxLength as nodeBufferKStringMaxLength } from 'node:buffer'
 import * as nodeSqlite from 'node:sqlite'
 import esbuild from 'esbuild'
@@ -111,28 +111,38 @@ afterEach(async () => {
 })
 
 describe('net.Server#close() and the port', () => {
-  it('frees the port at once and closes every socket it accepted, so listen, close, listen works', async () => {
+  it('stops accepting and leaves open connections alone, as in Node, and closes at once a connection made while one is open', async () => {
     const port = await freePort()
     const create = createServerFactory(listenViaRealSocket())
     const first = create()
-    const accepted: unknown[] = []
+    const accepted: Array<{ destroy: () => void }> = []
     first.on('connection', (socket) => accepted.push(socket))
     await new Promise<void>((resolve) => first.listen(port, resolve))
 
     const client = connect(port, '127.0.0.1')
     await once(client, 'connect')
     while (accepted.length === 0) await sleep(5)
-    await new Promise<void>((resolve) => first.close(() => resolve()))
-    await once(client, 'close')
-    expect(client.destroyed).toBe(true)
+    let closedAt = 0
+    const closing = new Promise<void>((resolve) => first.close(() => { closedAt = 1; resolve() }))
+    await sleep(40)
+    expect(client.destroyed).toBe(false)
+    expect(closedAt).toBe(0)
 
+    const late = connect(port, '127.0.0.1')
+    late.on('error', () => {})
+    late.resume()
+    await once(late, 'close')
+    expect(accepted).toHaveLength(1)
+
+    client.destroy()
+    await closing
     const second = create()
     await new Promise<void>((resolve) => second.listen(port, resolve))
     expect((second.address() as { port: number }).port).toBe(port)
     await new Promise<void>((resolve) => second.close(() => resolve()))
   })
 
-  it("keeps Node's own server open for its accepted sockets, which is the difference the row names", async () => {
+  it("keeps Node's own server open for its accepted sockets", async () => {
     const real = createRealServer()
     closed.push(real)
     await new Promise<void>((resolve) => real.listen(0, '127.0.0.1', resolve))
@@ -224,13 +234,10 @@ describe('where a member works but not as Node does', () => {
     expect(() => nodeRandomFillSync(new Uint32Array(2))).not.toThrow()
   })
 
-  it('crypto.getHashes names an algorithm the page build of createHash refuses', async () => {
-    const shim = (await import('../polyfills/crypto.js')).default
-    const packageFile = require.resolve('create-hash/package.json')
-    const browser = (JSON.parse(readFileSync(packageFile, 'utf8')) as { browser: string }).browser
-    const createHash = require(join(dirname(packageFile), browser)) as (name: string) => unknown
-    expect(shim.getHashes()).toContain('DSA')
-    expect(() => createHash('DSA')).toThrow()
+  it('crypto.getHashes lists Node\'s names, and createHash takes every one', async () => {
+    const shim = (await import('../polyfills/crypto.js')).default as unknown as typeof import('node:crypto')
+    expect(shim.getHashes()).toEqual(nodeGetHashes())
+    for (const name of shim.getHashes()) expect(() => shim.createHash(name), name).not.toThrow()
   })
 
   it('crypto.KeyObject arrives as an empty object through structuredClone, where Node keeps the key', async () => {
@@ -365,7 +372,7 @@ describe('where a member works but not as Node does', () => {
     }
   })
 
-  it('events.once does not hear an abort of its signal that an earlier listener stopped with stopImmediatePropagation, on any emitter, nor an event on an EventTarget so stopped, where Node does', async () => {
+  it('events.once hears an abort of its signal, and an event on an EventTarget, that an earlier listener stopped with stopImmediatePropagation, as Node does', async () => {
     const { once: shimOnce, EventEmitter: ShimEmitter } = await import('../polyfills/events.js')
     const stopped = async (wait: (target: EventTarget) => Promise<unknown>): Promise<'resolved' | 'rejected' | 'pending'> => {
       const target = new EventTarget()
@@ -374,7 +381,7 @@ describe('where a member works but not as Node does', () => {
       target.dispatchEvent(new Event('x'))
       return await outcome
     }
-    expect(await stopped(async (target) => await shimOnce(target as never, 'x'))).toBe('pending')
+    expect(await stopped(async (target) => await shimOnce(target as never, 'x'))).toBe('resolved')
     expect(await stopped(async (target) => await once(target, 'x'))).toBe('resolved')
     const signalStopped = async (wait: (emitter: unknown, signal: AbortSignal) => Promise<unknown>, emitter: unknown): Promise<'resolved' | 'rejected' | 'pending'> => {
       const controller = new AbortController()
@@ -385,35 +392,32 @@ describe('where a member works but not as Node does', () => {
     }
     const shimWait = async (emitter: unknown, signal: AbortSignal): Promise<unknown> => await shimOnce(emitter as never, 'y', { signal })
     const nodeWait = async (emitter: unknown, signal: AbortSignal): Promise<unknown> => await once(emitter as never, 'y', { signal })
-    expect(await signalStopped(shimWait, new EventTarget())).toBe('pending')
+    expect(await signalStopped(shimWait, new EventTarget())).toBe('rejected')
     expect(await signalStopped(nodeWait, new EventTarget())).toBe('rejected')
-    expect(await signalStopped(shimWait, new (ShimEmitter as never as new () => object)())).toBe('pending')
+    expect(await signalStopped(shimWait, new (ShimEmitter as never as new () => object)())).toBe('rejected')
     expect(await signalStopped(nodeWait, new NodeEmitter())).toBe('rejected')
-    expect(eventEmitterRowNote()).toContain('whatever the emitter')
   })
 
-  it('string_decoder strips a byte order mark and keeps the name ucs2', async () => {
+  it('string_decoder keeps a byte order mark and names ucs2 as Node does', async () => {
     const shim = await import('../polyfills/string-decoder.js')
-    const bytes = Buffer.from([0xEF, 0xBB, 0xBF, 0x61])
-    expect(new shim.StringDecoder('utf8').write(bytes)).toBe('a')
-    expect(new NodeStringDecoder('utf8').write(bytes)).toBe('\ufeffa')
-    expect(new shim.StringDecoder('ucs2').encoding).toBe('ucs2')
-    expect((new NodeStringDecoder('ucs2') as unknown as { encoding: string }).encoding).toBe('utf16le')
+    const bytes = Uint8Array.of(0xEF, 0xBB, 0xBF, 0x61)
+    expect(new shim.StringDecoder('utf8').write(bytes)).toBe(new NodeStringDecoder('utf8').write(bytes))
+    expect(new shim.StringDecoder('ucs2').encoding).toBe((new NodeStringDecoder('ucs2') as unknown as { encoding: string }).encoding)
   })
 
-  it('stream\'s setEncoding of UTF-16LE text turns a lone high surrogate at the end into U+FFFD, and joins a surrogate pair split across three chunks, where Node keeps the surrogate and delivers two strings', async () => {
+  it('stream\'s setEncoding of UTF-16LE and UTF-8 text answers as Node does for a byte order mark, a lone surrogate, an odd last byte and a split pair', async () => {
     // One program on the page's Readable (bundled for a page, so it decodes through the shim's string_decoder) and on Node's.
     const program = `async (Readable, Buffer, cases) => {
       const result = {}
       for (const [name, chunks] of Object.entries(cases)) {
         const readable = new Readable({ read () {} })
-        readable.setEncoding('utf16le')
+        readable.setEncoding(name.startsWith('utf8') ? 'utf8' : 'ucs2')
         const parts = []
         const done = new Promise((resolve) => { readable.on('data', (part) => { parts.push(part) }); readable.on('end', resolve) })
         for (const chunk of chunks) readable.push(Buffer.from(chunk))
         readable.push(null)
         await done
-        result[name] = parts
+        result[name] = [readable.readableEncoding, ...parts]
       }
       return result
     }`
@@ -422,7 +426,10 @@ describe('where a member works but not as Node does', () => {
       loneHighSurrogate: [[0x3d, 0xd8]],
       pairInOneChunk: [[0x3d, 0xd8, 0x00, 0xde]],
       pairSplitAfterItsHighHalf: [[0x3d, 0xd8], [0x00], [0xde]],
-      pairSplitInsideItsHighHalf: [[0x3d], [0xd8, 0x00], [0xde]]
+      pairSplitInsideItsHighHalf: [[0x3d], [0xd8, 0x00], [0xde]],
+      oddLastByte: [[0x61, 0x00, 0x62]],
+      utf16Mark: [[0xff, 0xfe, 0x61, 0x00]],
+      utf8Mark: [[0xef, 0xbb], [0xbf, 0x61]]
     }
     const built = await esbuild.build({
       stdin: { contents: `import { Buffer } from 'buffer'\nimport { Readable } from 'stream'\nglobalThis.__utf16Claim = (${program})(Readable, Buffer, ${JSON.stringify(cases)})`, resolveDir: process.cwd(), sourcefile: 'utf16-claim.js', loader: 'js' },
@@ -439,15 +446,7 @@ describe('where a member works but not as Node does', () => {
     new Function(output.text)()
     const onPage = await (globalThis as unknown as { __utf16Claim: Promise<Record<string, string[]>> }).__utf16Claim
     const onNode = await (0, eval)(program)(nodeStream.Readable, Buffer, cases) as Record<string, string[]>
-    expect(onNode.loneHighSurrogate).toEqual(['\ud83d'])
-    expect(onPage.loneHighSurrogate).toEqual(['\ufffd'])
-    expect(onNode.pairSplitInsideItsHighHalf).toEqual(['\ud83d', '\ude00'])
-    expect(onPage.pairSplitInsideItsHighHalf).toEqual(['\u{1f600}'])
-    // Where the chunks split the pair in other places Node, too, delivers it as one character.
-    expect(onNode.pairInOneChunk).toEqual(['\u{1f600}'])
-    expect(onPage.pairInOneChunk).toEqual(['\u{1f600}'])
-    expect(onNode.pairSplitAfterItsHighHalf).toEqual(['\u{1f600}'])
-    expect(onPage.pairSplitAfterItsHighHalf).toEqual(['\u{1f600}'])
+    expect(onPage).toEqual(onNode)
   }, 60_000)
 
   it('assert fails a non-string match and two different URLs as Node does, and words an unreadable falsy ok as Node does', async () => {
@@ -549,17 +548,14 @@ describe('where a member works but not as Node does', () => {
     expect((Buffer as unknown as { TYPED_ARRAY_SUPPORT?: boolean }).TYPED_ARRAY_SUPPORT).toBeUndefined()
   })
 
-  it('zlib.codes is on the default export only, without the -4 and -6 entries', async () => {
-    const shim = await import('../polyfills/zlib.js')
-    const codes = (shim.default as unknown as { codes: Record<string, unknown> }).codes
-    expect('-4' in codes || '-6' in codes).toBe(false)
-    expect('undefined' in codes).toBe(true)
-    expect('codes' in shim).toBe(false)
-  })
-
   it('os answers placeholders and module lists what is mapped', async () => {
     const os = await import('../polyfills/os.js')
-    expect([os.platform(), os.arch(), os.freemem(), os.loadavg(), os.networkInterfaces(), os.uptime()]).toEqual(['linux', 'x64', Number.MAX_VALUE, [], {}, 0])
+    expect([os.platform(), os.arch(), os.loadavg(), Object.keys(os.networkInterfaces())]).toEqual(['linux', 'x64', [0, 0, 0], ['lo']])
+    const up = os.uptime()
+    expect(up).toBeGreaterThan(0)
+    expect(os.uptime()).toBeGreaterThanOrEqual(up)
+    expect(os.freemem()).toBeLessThanOrEqual(os.totalmem())
+    expect(os.totalmem()).toBeLessThanOrEqual(Number.MAX_SAFE_INTEGER)
     expect([os.version(), os.machine(), os.userInfo().username, os.userInfo().uid]).toEqual(['#1 SMP PREEMPT_DYNAMIC', 'x86_64', 'user', 1000])
     expect(os.version()).not.toBe(nodeOs.version())
     // A pid no process has: Node asks the system and throws, the shim answers the normal priority, and setPriority keeps nothing.
@@ -625,8 +621,8 @@ describe('where a member works but not as Node does', () => {
     expect(seen).toEqual([3])
   })
 
-  it('worker_threads.BroadcastChannel is the platform\'s, so it has no ref or unref where Node\'s has both, and its row says so', async () => {
-    // A page's own channel, which has neither method. The shim's is made over whatever the platform has, so it adds none.
+  it('worker_threads.BroadcastChannel is the platform\'s with ref and unref added, over a platform channel that has neither', async () => {
+    // A page's own channel, which has neither method. The shim's adds Node's.
     class PageBroadcastChannel extends EventTarget {
       constructor (readonly name: string) { super() }
       postMessage (): void {}
@@ -637,9 +633,9 @@ describe('where a member works but not as Node does', () => {
     try {
       const shim = await import('../polyfills/worker-threads.js')
       const channel = new shim.BroadcastChannel('claims') as unknown as { ref?: unknown, unref?: unknown }
-      expect([typeof channel.ref, typeof channel.unref]).toEqual(['undefined', 'undefined'])
+      expect([typeof channel.ref, typeof channel.unref]).toEqual(['function', 'function'])
       // Whatever the platform's channel reaches, this one reaches: it is a subclass, so it is no narrower than the platform's.
-      expect(Object.getPrototypeOf(shim.BroadcastChannel)).toBe(PageBroadcastChannel)
+      expect(shim.BroadcastChannel.prototype).toBeInstanceOf(PageBroadcastChannel)
     } finally {
       vi.unstubAllGlobals()
       vi.resetModules()
@@ -647,7 +643,7 @@ describe('where a member works but not as Node does', () => {
     const node = new NodeBroadcastChannel('claims')
     expect([typeof node.ref, typeof node.unref]).toEqual(['function', 'function'])
     node.close()
-    // The row files it where the difference is: `different`, the origin-wide reach and the missing methods said.
+    // The row files it where the difference is: `different`, the origin-wide reach said, with ref() and unref().
     const table = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'support.json'), 'utf8')) as { modules: Array<{ name: string, rows: Array<{ level: string, members: string[], note: string, report: string }> }> }
     const row = table.modules.find((module) => module.name === 'worker_threads')?.rows.find((each) => each.members.includes('BroadcastChannel'))
     expect(row).toMatchObject({ level: 'different', members: ['BroadcastChannel'] })
@@ -667,7 +663,7 @@ describe('where a member works but not as Node does', () => {
     expect(JSON.parse(JSON.stringify(shim))).toEqual(JSON.parse(node.stdout))
   })
 
-  it('process.emitWarning emits its event in a microtask, in order with promise continuations, where a CommonJS script of Node runs it first', async () => {
+  it('process.emitWarning emits its event on the next tick, after the promise reactions, where a CommonJS script of Node runs it first', async () => {
     // The same lines on both sides: a promise continuation, the warning, a nextTick, as text so both run them. The log is
     // read once every task has had its turn. The default listener is removed so nothing is printed.
     const body = "const log = []; process.removeAllListeners('warning'); process.on('warning', () => log.push('warning')); Promise.resolve().then(() => log.push('promise')); process.emitWarning('w'); process.nextTick(() => log.push('tick')); return new Promise((resolve) => setTimeout(() => resolve(log), 30))"
@@ -675,32 +671,38 @@ describe('where a member works but not as Node does', () => {
     installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, target)
     const shim = await (new Function('process', 'setTimeout', body)(target.process, target.setTimeout) as Promise<string[]>)
     // Node's CommonJS script drains its tick queue before any promise continuation: the listener comes first. Node's ES
-    // module runs the continuation first, as the page does. The page's order is Chromium's too: nextTick is a microtask there.
+    // module runs the continuation first, as the page does. A page's top level is ordered as the module's.
     const commonjs = spawnSync(process.execPath, ['-e', `(() => {${body}})().then((log) => console.log(JSON.stringify(log)))`], { encoding: 'utf8' })
     const module = spawnSync(process.execPath, ['--input-type=module', '-e', `console.log(JSON.stringify(await (() => {${body}})()))`], { encoding: 'utf8' })
     expect(JSON.parse(commonjs.stdout)).toEqual(['warning', 'tick', 'promise'])
     expect(JSON.parse(module.stdout)).toEqual(['promise', 'warning', 'tick'])
     expect(shim).toEqual(['promise', 'warning', 'tick'])
-    // The row says so: `different`, with the microtask named.
+    // The row says so: `different`, with the tick named.
     const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ name: string, runtime: string, rows: Array<{ level: string, members: string[], note: string }> }> }
     const row = table.modules.find((entry) => entry.runtime === 'node' && entry.name === 'process')?.rows.find((entry) => entry.members.includes('emitWarning'))
     expect(row?.level).toBe('different')
-    expect(row?.note).toMatch(/microtask/)
+    expect(row?.note).toMatch(/next tick/)
   })
 
-  it('on a page the capture callback takes what a nextTick or setImmediate callback throws, and a timer\'s throw and an unhandled rejection reach the page\'s own handlers', async () => {
-    // A fresh Node holds the page's process on a target of its own, so Node's `uncaughtException` and `unhandledRejection`
-    // stand for the window's `error` and `unhandledrejection`, which the page's own handlers listen to.
+  it('on a page the capture callback takes what a nextTick, setImmediate or timer callback throws, and an unhandled rejection, as Node\'s does', async () => {
+    // A fresh Node holds the page's process on a target of its own, and its `uncaughtException` and `unhandledRejection`
+    // stand for the window: each is dispatched to what the target listens to, and is the page's own when nothing takes it.
     const folder = mkdtempSync(join(nodeOs.tmpdir(), 'orivon-capture-'))
     const built = await esbuild.build({ entryPoints: [fileURLToPath(new URL('../globals.ts', import.meta.url))], bundle: true, platform: 'neutral', format: 'esm', write: false, logLevel: 'silent' })
     writeFileSync(join(folder, 'globals.mjs'), built.outputFiles[0]?.text ?? '')
     const program = `
       import { installGlobals, NODE_IDENTITY, VIRTUAL_ROOT, VIRTUAL_TMPDIR } from './globals.mjs'
-      const seen = { callback: [], pageError: [], pageRejection: [] }
-      process.on('uncaughtException', (error) => seen.pageError.push(error.message))
-      process.on('unhandledRejection', (reason) => seen.pageRejection.push(reason.message))
-      const target = {}
-      installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY, reportError: (error) => seen.pageError.push('reported ' + error.message) }, target)
+      const seen = { callback: [], page: [] }
+      const listeners = {}
+      const dispatch = (type, fields, message) => {
+        let taken = false
+        for (const listener of listeners[type] ?? []) listener({ ...fields, preventDefault: () => { taken = true } })
+        if (!taken) seen.page.push(message)
+      }
+      process.on('uncaughtException', (error) => dispatch('error', { error, message: error.message }, error.message))
+      process.on('unhandledRejection', (reason, promise) => dispatch('unhandledrejection', { reason, promise }, reason.message))
+      const target = { addEventListener: (type, listener) => { (listeners[type] ??= []).push(listener) }, removeEventListener: () => {} }
+      installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY, reportError: (error) => seen.page.push('reported ' + error.message) }, target)
       target.process.setUncaughtExceptionCaptureCallback((error) => seen.callback.push(error.message))
       target.process.nextTick(() => { throw new Error('tick') })
       target.setImmediate(() => { throw new Error('immediate') })
@@ -711,14 +713,14 @@ describe('where a member works but not as Node does', () => {
     writeFileSync(join(folder, 'program.mjs'), program)
     const run = spawnSync(process.execPath, ['--no-warnings', join(folder, 'program.mjs')], { encoding: 'utf8' })
     rmSync(folder, { recursive: true, force: true })
-    expect(JSON.parse(run.stdout)).toEqual({ callback: ['tick', 'immediate'], pageError: ['timeout'], pageRejection: ['rejection'] })
+    const seen = JSON.parse(run.stdout) as { callback: string[], page: string[] }
+    expect({ callback: [...seen.callback].sort(), page: seen.page }).toEqual({ callback: ['immediate', 'rejection', 'tick', 'timeout'], page: [] })
     // The row says so, and says where a forked child or a thread differs.
     const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ name: string, runtime: string, rows: Array<{ members: string[], note: string }> }> }
     const row = table.modules.find((entry) => entry.runtime === 'node' && entry.name === 'process')?.rows.find((entry) => entry.members.includes('setUncaughtExceptionCaptureCallback'))
-    expect(row?.note).toMatch(/`nextTick` or `setImmediate`/)
-    expect(row?.note).toMatch(/timer[^.]*unhandled rejection[^.]*page's own handlers/)
+    expect(row?.note).toMatch(/a tick, a timer, a DOM listener[^.]*capture callback/)
+    expect(row?.note).toMatch(/rejection nobody handled/)
     expect(row?.note).toMatch(/forked child or a thread/)
-    expect(row?.note).not.toMatch(/\(a tick, an immediate, an unhandled rejection\)/)
   })
 })
 
@@ -993,31 +995,28 @@ describe('domain follows what async_hooks reports, and a page reports less than 
       ;(async () => { await null; log('await carried', domain.active === d) })()
     })`
 
-  it('a promise continuation and an await carry the domain in Node, and in a page they do not', async () => {
+  it('a then carries the domain as in Node, and an await no build rewrote does not', async () => {
     const node = domainInNode(PROMISES)
     const page = await domainInShim(PROMISES)
     expect([...node.log].sort()).toEqual(['await carried true', 'then carried true'])
-    expect([...page.log].sort()).toEqual(['await carried false', 'then carried false'])
+    expect([...page.log].sort()).toEqual(['await carried false', 'then carried true'])
   })
 
-  it('an error thrown from a timer\'s callback is thrown at whoever runs the timer, and no domain hears it', async () => {
-    // The page's timers over a function the test runs by hand: what the callback throws leaves it, where Node hands it to process._fatalException.
+  it('an error thrown from a timer\'s callback reaches the domain it was set in, as in Node', async () => {
+    // The page's timers over a function the test runs by hand.
     const callbacks: Array<() => void> = []
     const heard: string[] = []
-    const thrown = await withDomainPage(async (page) => {
+    await withDomainPage(async (page) => {
       const domain = (await import('../polyfills/domain.js')).default
       const d = domain.create()
       d.on('error', (e: Error) => heard.push(e.message))
       d.run(() => { globalThis.setTimeout(() => { throw new Error('from a timer') }, 1) })
-      let error: unknown
-      try { callbacks.at(-1)?.() } catch (e) { error = e }
+      callbacks.at(-1)?.()
       expect(page.crashes).toEqual([])
-      return (error as Error | undefined)?.message
     }, 0, { setTimeout: (callback: () => void) => callbacks.push(callback), clearTimeout: () => {} })
-    expect(thrown).toBe('from a timer')
-    expect(heard).toEqual([])
     const node = domainInNode("const d = domain.create(); d.on('error', (e) => log('heard', e.message)); d.run(() => { setTimeout(() => { throw new Error('from a timer') }, 1) })")
     expect(node.log).toEqual(['heard from a timer'])
+    expect(heard).toEqual(['from a timer'])
   })
 })
 
@@ -1032,39 +1031,18 @@ describe('repl runs in the page\'s realm, and says so', () => {
     expect((await replInShim(session)).out).toBe((await replInNode(session)).out)
   })
 
-  it('with useGlobal, a second let of a name is refused by Node only', async () => {
-    const session = lines(['let twice = 1', 'let twice = 3', 'twice'], { useGlobal: true })
-    expect((await replInNode(session)).out).toContain('already been declared')
-    expect((await replInShim(session)).out).toBe('> undefined\n> undefined\n> 1\n> ')
+  it('with useGlobal, a second let of a name is refused, as in Node', async () => {
+    // A name for each side: Node's session declares its own in this realm for good.
+    const session = (name: string): ReturnType<typeof lines> => lines([`let ${name} = 1`, `let ${name} = 3`, name], { useGlobal: true })
+    expect((await replInNode(session('twiceInNode'))).out).toContain("Identifier 'twiceInNode' has already been declared")
+    expect((await replInShim(session('twiceInPage'))).out).toContain("Identifier 'twiceInPage' has already been declared")
   })
 
-  it('a strict var prints its value in the page only', async () => {
-    const session = async (context: ReplContext): Promise<void> => { await lines(['var strictKept = 7'], { replMode: context.repl.REPL_MODE_STRICT })(context) }
-    expect((await replInNode(session)).out).toBe('> undefined\n> ')
-    expect((await replInShim(session)).out).toBe('> 7\n> ')
-  })
-
-  it('global is not the globalThis of the code in the page', async () => {
-    const session = lines(['global === globalThis'])
-    expect((await replInNode(session)).out).toBe('> true\n> ')
-    expect((await replInShim(session)).out).toBe('> false\n> ')
-  })
-
-  it('an error a timer throws is printed by Node only', async () => {
-    const page: unknown[] = []
-    const take = (error: unknown): void => { page.push(error) }
-    const session = lines(['setTimeout(() => { throw new Error("from a timer") }, 0), 1', '2'])
-    expect((await replInNode(session)).out).toContain('Uncaught Error: from a timer')
-    const others = process.listeners('uncaughtException')
-    process.removeAllListeners('uncaughtException')
-    process.on('uncaughtException', take)
-    try {
-      expect((await replInShim(session)).out).toBe('> 1\n> 2\n> ')
-    } finally {
-      process.removeListener('uncaughtException', take)
-      for (const listener of others) process.on('uncaughtException', listener)
-    }
-    expect(page).toHaveLength(1)
+  it('a strict var prints no value, and global is the globalThis of the code, as in Node', async () => {
+    const strict = async (context: ReplContext): Promise<void> => { await lines(['var strictKept = 7'], { replMode: context.repl.REPL_MODE_STRICT })(context) }
+    expect((await replInShim(strict)).out).toBe((await replInNode(strict)).out)
+    const global = lines(['global === globalThis'])
+    expect((await replInShim(global)).out).toBe((await replInNode(global)).out)
   })
 })
 
@@ -1094,12 +1072,14 @@ describe('node:test and node:test/reporters', () => {
     const mock = def.mock as { fn: unknown, method: unknown, getter: unknown, setter: unknown, property: unknown, reset: unknown, restoreAll: unknown, timers: { enable: unknown, tick: unknown, runAll: unknown, setTime: unknown, reset: unknown }, module: () => unknown }
     for (const name of ['fn', 'method', 'getter', 'setter', 'property', 'reset', 'restoreAll'] as const) expect(typeof mock[name]).toBe('function')
     for (const name of ['enable', 'tick', 'runAll', 'setTime', 'reset'] as const) expect(typeof mock.timers[name]).toBe('function')
-    expect(() => mock.module()).toThrow(/mock\.module\(\) hooks the module loader/)
+    // As in Node without --experimental-test-module-mocks.
+    expect(mock.module).toBeUndefined()
   })
 
-  it('run refuses by name: a page starts no process per test file', async () => {
+  it('run answers a stream of the run\'s events', async () => {
     const { def } = await loadSurface('test')
-    expect(() => (def.run as () => unknown)()).toThrow(/test\.run\(\) starts a process per test file/)
+    const stream = (def.run as (options: object) => { on: unknown })({ files: [] })
+    expect(typeof stream.on).toBe('function')
   })
 
   it('node:test/reporters has the five reporters in Node\'s order', async () => {
@@ -1180,103 +1160,21 @@ describe('the zlib rows', () => {
     }
   })
 
-  it('the 28 names of the gzip, deflate, inflate, raw and unzip families differ from Node in each way their row lists', async () => {
+  it('the gzip, deflate, inflate, raw and unzip families and codes are full: maxOutputLength, info, params and padding as Node has them', async () => {
     const shim = (await import('../polyfills/zlib.js')).default as unknown as typeof nodeZlib
-    const failure = (run: () => unknown): { name: string, code: unknown, message: string } | 'no error' => {
-      try { run(); return 'no error' } catch (error) { const e = error as Error & { code?: unknown }; return { name: e.name, code: e.code, message: e.message } }
-    }
+    const code = (run: () => unknown): unknown => { try { run(); return 'no error' } catch (error) { return (error as { code?: unknown }).code } }
     const big = nodeZlib.gzipSync(Buffer.alloc(100_000))
-
-    // maxOutputLength is ignored, in the Sync and the callback forms.
-    expect(failure(() => nodeZlib.gunzipSync(big, { maxOutputLength: 100 }))).toMatchObject({ name: 'RangeError', code: 'ERR_BUFFER_TOO_LARGE' })
-    expect(failure(() => shim.gunzipSync(big, { maxOutputLength: 100 }))).toBe('no error')
-    expect(shim.gunzipSync(big, { maxOutputLength: 100 }).length).toBe(100_000)
-    const called = async (zlib: typeof nodeZlib): Promise<string> => await new Promise((resolve) => {
-      zlib.gunzip(big, { maxOutputLength: 100 }, (error, result) => resolve(error === null ? `ok ${String(result.length)}` : String((error as { code?: string }).code)))
-    })
-    expect(await called(nodeZlib)).toBe('ERR_BUFFER_TOO_LARGE')
-    expect(await called(shim)).toBe('ok 100000')
-
-    // `info` returns the bytes alone, and bytesWritten reads undefined.
-    const nodeInfo = nodeZlib.gzipSync('abc', { info: true }) as unknown as { buffer: Buffer, engine: { bytesWritten: number } }
-    expect(Object.keys(nodeInfo)).toEqual(['buffer', 'engine'])
-    expect(nodeInfo.engine.bytesWritten).toBe(3)
-    const shimInfo = shim.gzipSync('abc', { info: true } as never) as unknown as Uint8Array
-    expect(Object.keys(shimInfo).includes('buffer')).toBe(false)
-    expect(shimInfo.length).toBeGreaterThan(0)
-    const written = async (zlib: typeof nodeZlib): Promise<unknown> => await new Promise((resolve) => {
-      const stream = zlib.createGzip()
+    expect(code(() => shim.gunzipSync(big, { maxOutputLength: 100 }))).toBe('ERR_BUFFER_TOO_LARGE')
+    expect((shim.gzipSync('abc', { info: true }) as unknown as { engine: { bytesWritten: number } }).engine.bytesWritten).toBe(3)
+    expect(shim.gunzipSync(Buffer.concat([nodeZlib.gzipSync('hello'), Buffer.alloc(8)])).toString()).toBe('hello')
+    expect(code(() => shim.deflateSync('a', { level: 99 }))).toBe('ERR_OUT_OF_RANGE')
+    await new Promise<void>((resolve) => {
+      const stream = shim.createDeflate()
       stream.on('data', () => {})
-      stream.on('end', () => resolve(stream.bytesWritten))
-      stream.end('hello world')
+      stream.params(1, 0, () => resolve())
     })
-    expect(await written(nodeZlib)).toBe(11)
-    expect(await written(shim)).toBeUndefined()
-
-    // params(level, strategy, cb) never calls back and throws `deflateParams Not supported` as an uncaught error.
-    const params = async (zlib: typeof nodeZlib): Promise<string> => {
-      const listeners = process.listeners('uncaughtException')
-      process.removeAllListeners('uncaughtException')
-      try {
-        return await new Promise((resolve) => {
-          process.once('uncaughtException', (error) => resolve(`uncaught ${error.message}`))
-          const stream = zlib.createDeflate()
-          stream.on('data', () => {})
-          stream.params(1, 0, () => resolve('called back'))
-          setTimeout(() => resolve('never called back'), 300)
-        })
-      } finally {
-        process.removeAllListeners('uncaughtException')
-        for (const listener of listeners) process.on('uncaughtException', listener)
-      }
-    }
-    expect(await params(nodeZlib)).toBe('called back')
-    expect(await params(shim)).toBe('uncaught deflateParams Not supported')
-
-    // An option out of range is a plain Error with no code and the package's wording; a number for the buffer is a TypeError with no code.
-    for (const [options, wording] of [[{ level: 99 }, 'Invalid compression level: 99'], [{ chunkSize: 10 }, 'Invalid chunk size: 10'], [{ windowBits: 99 }, 'Invalid windowBits: 99'], [{ strategy: 99 }, 'Invalid strategy: 99']] as const) {
-      expect(failure(() => nodeZlib.deflateSync('a', options)), JSON.stringify(options)).toMatchObject({ name: 'RangeError', code: 'ERR_OUT_OF_RANGE' })
-      expect(failure(() => shim.deflateSync('a', options)), JSON.stringify(options)).toEqual({ name: 'Error', code: undefined, message: wording })
-    }
-    expect(failure(() => nodeZlib.deflateSync(42 as never))).toMatchObject({ name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' })
-    expect(failure(() => shim.deflateSync(42 as never))).toEqual({ name: 'TypeError', code: undefined, message: 'Not a string or buffer' })
-
-    // Zero padding after a gzip member is ignored by Node and refused here.
-    const padded = Buffer.concat([nodeZlib.gzipSync('hello gzip'), Buffer.alloc(8)])
-    expect(nodeZlib.gunzipSync(padded).toString()).toBe('hello gzip')
-    expect(failure(() => shim.gunzipSync(padded))).toMatchObject({ code: 'Z_DATA_ERROR', message: 'incorrect header check' })
-
-    // The stream classes have no ZlibBase in the chain.
-    const chain = (value: object): string[] => {
-      const names: string[] = []
-      for (let at = Object.getPrototypeOf(value) as object | null; at !== null; at = Object.getPrototypeOf(at) as object | null) names.push(at.constructor.name)
-      return names
-    }
-    expect(chain(nodeZlib.createGzip()).slice(0, 3)).toEqual(['Gzip', 'Zlib', 'ZlibBase'])
-    expect(chain(shim.createGzip()).includes('ZlibBase')).toBe(false)
-
-    // The events of a gunzip stream, on good input (Node's) and on garbage (no 'close' after the 'error').
-    const events = async (zlib: typeof nodeZlib, input: Buffer): Promise<string> => {
-      const stream = zlib.createGunzip()
-      const seen: string[] = []
-      stream.on('data', () => {})
-      for (const event of ['finish', 'end', 'close'] as const) stream.on(event, () => seen.push(event))
-      stream.on('error', () => seen.push('error'))
-      stream.end(input)
-      await sleep(200)
-      return seen.join(',')
-    }
-    expect(await events(nodeZlib, nodeZlib.gzipSync('hello'))).toBe('finish,end,close')
-    expect(await events(shim, nodeZlib.gzipSync('hello'))).toBe('finish,end,close')
-    expect(await events(nodeZlib, Buffer.from('garbage garbage'))).toBe('error,close')
-    expect(await events(shim, Buffer.from('garbage garbage'))).toBe('error')
-
-    const names = ['Deflate', 'DeflateRaw', 'Gunzip', 'Gzip', 'Inflate', 'InflateRaw', 'Unzip', 'createDeflate', 'createDeflateRaw', 'createGunzip', 'createGzip', 'createInflate', 'createInflateRaw', 'createUnzip', 'deflate', 'deflateRaw', 'gunzip', 'gzip', 'inflate', 'inflateRaw', 'unzip', 'deflateSync', 'deflateRawSync', 'gunzipSync', 'gzipSync', 'inflateSync', 'inflateRawSync', 'unzipSync']
-    expect(names).toHaveLength(28)
-    for (const name of names) {
-      const row = zlibRow(name)
-      expect(row.level, name).toBe('different')
-      for (const said of ['`maxOutputLength` is ignored', '`bytesWritten` reads `undefined`', '`deflateParams Not supported`', 'no `code`', 'Zero bytes after a gzip member', '`ZlibBase`', 'emits `error` and no `close`']) expect(row.note, `${name}: ${said}`).toContain(said)
+    for (const name of ['Deflate', 'DeflateRaw', 'Gunzip', 'Gzip', 'Inflate', 'InflateRaw', 'Unzip', 'createDeflate', 'createDeflateRaw', 'createGunzip', 'createGzip', 'createInflate', 'createInflateRaw', 'createUnzip', 'deflate', 'deflateRaw', 'gunzip', 'gzip', 'inflate', 'inflateRaw', 'unzip', 'deflateSync', 'deflateRawSync', 'gunzipSync', 'gzipSync', 'inflateSync', 'inflateRawSync', 'unzipSync', 'codes']) {
+      expect(zlibRow(name).level, name).toBe('full')
     }
   })
 })

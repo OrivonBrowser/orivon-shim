@@ -6,16 +6,19 @@
 
 import { dirname } from 'path/posix'
 import type { FileStat } from '../../contracts/handles.js'
-import { dropLink, dropLinksUnder, keyOf, linkAt, makeLink, makeLinkSync, moveLinks, touchesLinks } from '../fs/links.js'
+import { change, changeSync, type Order } from '../fs/link-changes.js'
+import { keyOf, sameFile } from '../fs/links.js'
+import { hasStore } from '../fs/link-store.js'
+import { flushRecords, flushRecordsSync } from '../fs/records.js'
 import { isRootPath } from '../fs/root.js'
-import { dropTimesUnder, keepTimesNs, moveTimes } from '../fs/times.js'
-import { type HostContext, filestatOf, orivonCode } from './context.js'
-import { type Op, fsCall, handleCall, shimCall } from './effects.js'
-import { Errno } from './errno.js'
+import { keepTimesNs } from '../fs/times.js'
+import { type HostContext, fileOf, filestatOf } from './context.js'
+import { type Op, fsCall, shimCall } from './effects.js'
+import { Errno, errnoFor } from './errno.js'
 import { type FileEntry, PathError, type ResolvedPath } from './fds.js'
-import { flushLinks, hasLinkStore, linkOf } from './link-resolve.js'
+import { linkOf } from './link-resolve.js'
 import { Filetype, type Filestat, encodeUtf8 } from './memory.js'
-import { markRoot, rootName, unmarkRoot } from './root-marks.js'
+import { changed, met } from './root-marks.js'
 
 export { resolveAt } from './link-resolve.js'
 
@@ -35,22 +38,6 @@ export type Opened = { readonly kind: 'directory' } | { readonly kind: 'file', r
 /** A name that refers to a regular file but was written with a trailing slash. */
 function assertTrailingSlashFits (resolved: ResolvedPath, stat: FileStat | undefined): void {
   if (resolved.trailingSlash && stat !== undefined && !stat.isDirectory) throw new PathError(Errno.NOTDIR)
-}
-
-/** The broker does not list the site's root, so what is made or found there is remembered (root-marks.ts). */
-function meet (ctx: HostContext, path: string): void {
-  const name = rootName(path)
-  if (name !== undefined) ctx.metAtRoot.add(name)
-}
-
-function * markName (path: string): Op<void> {
-  const name = rootName(path)
-  if (name !== undefined) yield * markRoot(name)
-}
-
-function * unmarkName (path: string): Op<void> {
-  const name = rootName(path)
-  if (name !== undefined) yield * unmarkRoot(name)
 }
 
 function refuseRoot (resolved: ResolvedPath, errno: number): void {
@@ -110,7 +97,7 @@ export function * openPath (ctx: HostContext, given: ResolvedPath, intent: OpenI
   if (resolved.nofollow === true && existing !== undefined && (yield * linkOf(resolved.path, existing)) !== undefined) {
     throw new PathError(wantsDirectory ? Errno.NOTDIR : Errno.LOOP)
   }
-  if (existing !== undefined) meet(ctx, resolved.path)
+  if (existing !== undefined) met(resolved.path)
   if (existing?.isDirectory === true) {
     if (intent.write) throw new PathError(Errno.ISDIR)
     return { kind: 'directory', path: resolved.path }
@@ -119,14 +106,14 @@ export function * openPath (ctx: HostContext, given: ResolvedPath, intent: OpenI
   if (existing === undefined && !intent.creat) throw new PathError(Errno.NOENT)
   if (existing === undefined && resolved.trailingSlash) throw new PathError(Errno.ISDIR)
   const handle = yield * openFile(resolved.path, intent, existing !== undefined)
-  if (existing === undefined) yield * markName(resolved.path)
+  if (existing === undefined) yield * changed(resolved.path)
   return { kind: 'file', path: resolved.path, handle }
 }
 
 export function * statPath (ctx: HostContext, given: ResolvedPath): Op<FileStat> {
   const { resolved, stat } = yield * settled(ctx, given)
   assertTrailingSlashFits(resolved, stat)
-  meet(ctx, resolved.path)
+  met(resolved.path)
   return stat
 }
 
@@ -134,7 +121,7 @@ export function * statPath (ctx: HostContext, given: ResolvedPath): Op<FileStat>
 export function * filestatPath (ctx: HostContext, given: ResolvedPath): Op<Filestat> {
   const { resolved, stat } = yield * settled(ctx, given)
   assertTrailingSlashFits(resolved, stat)
-  meet(ctx, resolved.path)
+  met(resolved.path)
   const target = resolved.nofollow === true ? yield * linkOf(resolved.path, stat) : undefined
   const filestat = filestatOf(resolved.path, stat)
   return target === undefined ? filestat : { ...filestat, filetype: Filetype.SYMBOLIC_LINK, size: BigInt(encodeUtf8(target).length) }
@@ -143,7 +130,7 @@ export function * filestatPath (ctx: HostContext, given: ResolvedPath): Op<Files
 export function * createDirectory (resolved: ResolvedPath): Op<void> {
   refuseRoot(resolved, Errno.EXIST)
   yield * fsCall('mkdir', resolved.path)
-  yield * markName(resolved.path)
+  yield * changed(resolved.path)
 }
 
 /** The broker removes a directory only recursively, so it is moved aside first: nothing can then be added to it by its name. */
@@ -158,7 +145,7 @@ export function * removeDirectory (ctx: HostContext, resolved: ResolvedPath): Op
     yield * fsCall('rename', resolved.path, aside)
   } catch (error) {
     // Where the platform will not move it (a watched folder on Windows), it is removed where it stands.
-    if (orivonCode(error) === 'notFound') throw error
+    if (errnoFor(error) === Errno.NOENT) throw error
     moved = false
   }
   const at = moved ? aside : resolved.path
@@ -171,21 +158,12 @@ export function * removeDirectory (ctx: HostContext, resolved: ResolvedPath): Op
     }
   }
   yield * fsCall('rm', at, { recursive: true })
-  yield * forgetUnder(resolved.path)
-  yield * unmarkName(resolved.path)
+  yield * changed(resolved.path, true)
 }
 
 function * assertEmpty (path: string): Op<void> {
   const entries = yield * fsCall<readonly string[]>('readdir', path)
   if (entries.length > 0) throw new PathError(Errno.NOTEMPTY)
-}
-
-/** A removal takes the times and the links kept for `path` and what was inside it. */
-function * forgetUnder (path: string): Op<void> {
-  dropTimesUnder(path)
-  if (!hasLinkStore() || !touchesLinks(keyOf(path))) return
-  dropLinksUnder(keyOf(path))
-  yield * flushLinks('wasi path_remove_directory')
 }
 
 export function * unlinkFile (ctx: HostContext, resolved: ResolvedPath): Op<void> {
@@ -194,12 +172,7 @@ export function * unlinkFile (ctx: HostContext, resolved: ResolvedPath): Op<void
   if (stat.isDirectory) throw new PathError(Errno.ISDIR)
   assertTrailingSlashFits(resolved, stat)
   yield * fsCall('rm', resolved.path)
-  yield * unmarkName(resolved.path)
-  dropTimesUnder(resolved.path)
-  if (hasLinkStore() && linkAt(keyOf(resolved.path)) !== undefined) {
-    dropLink(keyOf(resolved.path))
-    yield * flushLinks('wasi path_unlink_file')
-  }
+  yield * changed(resolved.path, true)
 }
 
 export function * renamePath (ctx: HostContext, from: ResolvedPath, to: ResolvedPath): Op<void> {
@@ -211,14 +184,10 @@ export function * renamePath (ctx: HostContext, from: ResolvedPath, to: Resolved
   // Windows would put the folder in the file's place and lose the file.
   if (source.isDirectory && (yield * ctx.statIfExists(to.path))?.isDirectory === false) throw new PathError(Errno.NOTDIR)
   yield * fsCall('rename', from.path, to.path)
-  yield * unmarkName(from.path)
-  yield * markName(to.path)
-  moveTimes(from.path, to.path)
-  const [oldKey, newKey] = [keyOf(from.path), keyOf(to.path)]
-  if (hasLinkStore() && (touchesLinks(oldKey) || touchesLinks(newKey))) {
-    moveLinks(oldKey, newKey)
-    yield * flushLinks('wasi path_rename')
-  }
+  // Two names of one file: both stay, as rename(2) leaves them.
+  if (sameFile(keyOf(from.path), keyOf(to.path))) return
+  yield * changed(from.path, true)
+  yield * changed(to.path)
 }
 
 /** The target of the link at a resolved, not followed path; a name that exists and is not one is POSIX's EINVAL. */
@@ -236,7 +205,17 @@ function * assertParent (ctx: HostContext, path: string): Op<void> {
   if (!(yield * ctx.stat(parent)).isDirectory) throw new PathError(Errno.NOTDIR)
 }
 
-/** `symlink(target, at)`: the link's entry is made first, then the empty file at `at`, as fs.symlink does. `target` is kept as written. */
+/** The errno of each refusal of the link store. */
+const REFUSED = { ENOENT: Errno.NOENT, EEXIST: Errno.EXIST, ENOTDIR: Errno.NOTDIR, EPERM: Errno.PERM } as const
+
+/** Has the site's link store make a second name or a link at `made`, one change at a time across the site's realms. */
+function * linked (order: Order, made: string): Op<void> {
+  const { errno } = yield * shimCall(async () => await change(order), () => changeSync('wasi', order))
+  if (errno !== undefined) throw new PathError(REFUSED[errno])
+  yield * changed(made)
+}
+
+/** `symlink(target, at)`, kept as fs.symlink keeps one, `target` as written. */
 export function * createSymlink (ctx: HostContext, at: ResolvedPath, target: string): Op<void> {
   if (target === '') throw new PathError(Errno.NOENT)
   refuseRoot(at, Errno.EXIST)
@@ -244,36 +223,29 @@ export function * createSymlink (ctx: HostContext, at: ResolvedPath, target: str
   if (at.trailingSlash) throw new PathError(Errno.NOENT)
   if (encodeUtf8(target).length > MAX_TARGET) throw new PathError(Errno.NAMETOOLONG)
   yield * assertParent(ctx, at.path)
-  if (!hasLinkStore()) throw new PathError(Errno.NOTSUP)
-  const key = keyOf(at.path)
-  const made = yield * shimCall(async () => await makeLink(key, target), () => makeLinkSync('wasi path_symlink', key, target))
-  if (!made) throw new PathError(Errno.EXIST)
-  try {
-    const handle = yield * fsCall<FileEntry['handle']>('open', at.path, 'wx')
-    yield * handleCall(handle, 'close')
-    yield * markName(at.path)
-  } catch (error) {
-    dropLink(key)
-    yield * flushLinks('wasi path_symlink')
-    throw error
-  }
+  if (!hasStore()) throw new PathError(Errno.NOTSUP)
+  yield * linked(['symlinking', keyOf(at.path), target], at.path)
 }
 
-/**
- * `link(from, to)`, and the one place that makes a second name for a file. The failures that come first are checked
- * here; orivon.fs has no hard links, so what is left refuses as fs.link does, and as a volume without them does: EPERM.
- */
+/** `link(from, to)`, and the one place that makes a second name for a file: the name is one `fs.link` would make. A link that is not followed gets a second name itself. */
 export function * createHardLink (ctx: HostContext, from: ResolvedPath, to: ResolvedPath): Op<void> {
   yield * statPath(ctx, from)
   if ((yield * ctx.statIfExists(to.path)) !== undefined || isRootPath(to.path)) throw new PathError(Errno.EXIST)
   if (to.trailingSlash) throw new PathError(Errno.NOENT)
   yield * assertParent(ctx, to.path)
-  throw new PathError(Errno.PERM)
+  if (isRootPath(from.path) || !hasStore()) throw new PathError(Errno.PERM)
+  yield * linked(['linking', keyOf((yield * settled(ctx, from)).resolved.path), keyOf(to.path)], to.path)
 }
 
 /** Sets the times of what `resolved` names; an undefined time is left as it is (fs/times.ts keeps them). */
 export function * setPathTimes (ctx: HostContext, given: ResolvedPath, atimeNs: bigint | undefined, mtimeNs: bigint | undefined): Op<void> {
   const { resolved, stat } = yield * settled(ctx, given)
   assertTrailingSlashFits(resolved, stat)
-  keepTimesNs(resolved.path, stat, atimeNs, mtimeNs)
+  yield * keepPathTimes(resolved.path, stat, atimeNs, mtimeNs)
+}
+
+/** Keeps the times of the file at `path`, whose stat is `stat`, on the disk before the program goes on: every program of the site reads them. */
+export function * keepPathTimes (path: string, stat: FileStat, atimeNs: bigint | undefined, mtimeNs: bigint | undefined): Op<void> {
+  keepTimesNs(fileOf(path), stat, atimeNs, mtimeNs)
+  if (hasStore()) yield * shimCall(flushRecords, () => { flushRecordsSync('wasi') })
 }

@@ -13,14 +13,15 @@ import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import type { SupportTable } from '../../support-table.js'
 import types from '../util-types.js'
+import { createSecretKey } from '../crypto-key-object.js'
 
 const table = JSON.parse(readFileSync(fileURLToPath(new URL('../../support.json', import.meta.url)), 'utf8')) as SupportTable
 const typesRows = table.modules.find((module) => module.name === 'util/types')?.rows ?? []
 const fullChecks = typesRows.filter((row) => row.level === 'full').flatMap((row) => row.members)
 /** The checks held to Node's answers over every value: the full ones, and `isPromise`, whose few differences are named in its row. */
 const EXACT = [...fullChecks, 'isPromise']
-/** How many checks the table files as full: the integrator's `isKeyObject` makes it one more. */
-const FULL_CHECKS = 34
+/** How many checks the table files as full. */
+const FULL_CHECKS = 35
 /** The three whose intrinsics have no method that leaves the value alone: filed as different. */
 const BY_ADVANCING = ['isGeneratorObject', 'isMapIterator', 'isSetIterator']
 
@@ -113,7 +114,8 @@ describe('util/types, the checks the table files as full', () => {
   })
 
   it('answers true for a value of the kind each check names, which is what a probe set with no true proves nothing about', () => {
-    const named = fullChecks.filter((name) => Object.values(VALUES).some((value) => (nodeTypes as unknown as Record<string, (value: unknown) => boolean>)[name]?.(value) === true))
+    // `isKeyObject` answers for the keys of the `crypto` beside it, so its true value is in the case of its own below.
+    const named = fullChecks.filter((name) => name === 'isKeyObject' || Object.values(VALUES).some((value) => (nodeTypes as unknown as Record<string, (value: unknown) => boolean>)[name]?.(value) === true))
     expect(named).toEqual(fullChecks)
   })
 })
@@ -334,5 +336,17 @@ describe('util/types, the checks that read an internal slot', () => {
     } finally {
       Map.prototype.has = has
     }
+  })
+})
+
+describe('isKeyObject', () => {
+  it('answers true for a key crypto made and false for every look-alike, as Node does', async () => {
+    const nodeCrypto = await import('node:crypto')
+    const shimKey = createSecretKey(Buffer.from('k'))
+    const nodeKey = nodeCrypto.createSecretKey(Buffer.from('k'))
+    const platformKey = await crypto.subtle.generateKey({ name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+    const answers = (check: (value: unknown) => boolean, key: object): boolean[] =>
+      [key, new Proxy(key, {}), Object.create(Object.getPrototypeOf(key) as object), { type: 'secret' }, platformKey, null, undefined, 'x'].map((value) => check(value))
+    expect(answers(types.isKeyObject, shimKey)).toEqual(answers(nodeTypes.isKeyObject, nodeKey))
   })
 })

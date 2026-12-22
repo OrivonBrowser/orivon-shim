@@ -46,7 +46,7 @@ describe('the shim Buffer against Node\'s on generated input', () => {
       if (Buffer.from(bytes).toString(encoding, from, to) !== ShimBuffer.from(bytes).toString(encoding, from, to)) wrong.push(`toString ${encoding} ${Buffer.from(bytes).toString('hex')} ${from},${to}`)
     }
     expect(wrong.slice(0, 20)).toEqual([])
-  }, 30_000)
+  })
 
   it('searches, compares, fills, copies and concatenates as Node does', () => {
     const next = random(777)
@@ -87,7 +87,7 @@ describe('the shim Buffer against Node\'s on generated input', () => {
       })
     }
     expect(wrong.slice(0, 20)).toEqual([])
-  }, 30_000)
+  })
 })
 
 /** A fill value that is a buffer of the given bytes, in the shape the two classes both take: a plain `Uint8Array`. */

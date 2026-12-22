@@ -49,15 +49,8 @@
         },
         {
           "level": "different",
-          "members": ["path_link"],
-          "note": "Hard links work in `/dev/shm`. On the site's files the call answers `EPERM`, as a disk without hard links does (a USB stick).",
-          "report": "EPERM on the site's files, as on a USB stick",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["path_readlink", "path_symlink"],
-          "note": "Links are kept by the site's code: every program and the site's Node code follow them, and the page's own `orivon.fs` sees an empty file.",
+          "members": ["path_link", "path_readlink", "path_symlink"],
+          "note": "Symbolic and hard links are kept by the site's code: every program and the site's Node code follow them, and the page's own `orivon.fs` sees an empty file.",
           "report": "orivon.fs itself sees an empty file for a link",
           "absent": false
         },

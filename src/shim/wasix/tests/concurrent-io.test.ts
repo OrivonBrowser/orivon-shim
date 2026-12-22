@@ -12,7 +12,7 @@ import { buildGuest } from './support/guest-bundle.mjs'
 import { runProgram, type RunOptions, type RunResult } from './support/run-program.js'
 
 let guestSource = ''
-beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
+beforeAll(async () => { guestSource = await buildGuest(esbuild) })
 
 const program = fixture('concurrent-io')
 const run = async (args: string[], options: Partial<RunOptions> = {}): Promise<RunResult> =>
@@ -84,7 +84,7 @@ describe('nested epoll sets', () => {
     expect(await lines(['nested'])).toEqual([
       '1 deep: 0 1', '2 deep: 0 1', '3 deep: 0 1', '4 deep: 0 1', '5 deep: 0 1'
     ])
-  }, 30_000)
+  })
 })
 
 describe('sock_status', () => {

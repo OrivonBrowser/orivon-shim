@@ -6,15 +6,9 @@
 // builds drops its stand-in on the next regeneration. Do not hand-edit -- regenerate with
 // ORIVON_WRITE_SHIM_REFUSALS=1 npx vitest run src/shim/tests/generated-refusals.test.ts
 
-import { refusingExport } from '../../../generated-refusal.js'
-import { otherHttpCommonMember } from '../refusals.js'
-
-const classify = otherHttpCommonMember
-
-export const HTTPParser = refusingExport('HTTPParser', classify)
-export const freeParser = refusingExport('freeParser', classify)
+export {}
 
 // Node `_http_common` members this file has no stand-in for: real Node exposes each
 // as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
 // Checked by the freshness test above, so a member that changes shape is still seen.
-// Data members: ["parsers"]
+// Data members: []

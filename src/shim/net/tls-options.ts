@@ -9,11 +9,15 @@ import type { SecureConnectOptions } from '../../contracts/capability-api.js'
 import type { PeerCertificate, SecureHandshake } from '../../contracts/handles.js'
 import { isIP } from './isip.js'
 import { refuseShim, type OrivonShimError } from '../errors.js'
-import { heldCredentials, invalidContext } from './tls-context.js'
+import { heldCredentials, invalidContext, type HeldCredentials, type HeldPem } from './tls-context.js'
+import { bundledRootCertificates } from './root-certificates.js'
 import { verificationError } from './tls-verify-errors.js'
 import { defaultCaOption } from './tls-default-ca.js'
+import { extraCACertificates } from './tls-extra-ca.js'
 
 export type BrokerTlsOptions = Omit<SecureConnectOptions, 'host' | 'port'>
+/** The most entries the browser takes in a `ca`. */
+const BROKER_CA_ENTRIES = 64
 type IdentityCheck = (hostname: string, cert: Record<string, unknown>) => unknown
 
 /** What one TLS connection asks the broker for, and what the shim enforces after it answers. */
@@ -88,10 +92,9 @@ function credentials (options: Record<string, unknown>, api: string): Partial<Re
 }
 
 /**
- * Builds the plan for `options`, or the named refusal. Refused: upgrading an
- * existing socket (STARTTLS), a credential array holding more than one entry,
- * and a `secureContext` that trusts its own `ca` and the built-in roots at once
- * -- nothing the broker could apply. A `secureContext` that is no SecureContext
+ * Builds the plan for `options`, or the named refusal. Refused: a wrapped
+ * socket and a credential array holding more than one entry, which only the
+ * shim's own TLS applies (../tls-engine/route.ts). A `secureContext` that is no SecureContext
  * throws Node's own error. One that is takes the place of the options it was
  * built from, as in Node: `ca`, `cert`, `key`, `pfx` and `passphrase` are
  * read from it and the same fields of `options` are ignored. Its trust is what
@@ -108,11 +111,9 @@ export function planTls (options: Record<string, unknown>, api: string): TlsPlan
   if (options.secureContext) {
     const held = heldCredentials(options.secureContext)
     if (held === undefined) throw invalidContext()
-    if (held.trustsCaAndRoots) {
-      return unsupported(api, "a 'secureContext' that trusts its own ca and the built-in roots together",
-        'orivon.net.connectSecure takes either trust anchors of its own or the built-in roots, not both. Build the context with ca alone, or with none.')
-    }
-    source = { ...options, ca: held.ca, cert: held.cert, key: held.key, pfx: held.pfx, passphrase: undefined }
+    // Trust of its own and the built-in roots together is one list to the browser, which replaces its store with it.
+    const ca = held.trustsCaAndRoots ? [...rootsOf(held), ...(held.ca as HeldPem[])] : held.ca
+    source = { ...options, ca, cert: held.cert, key: held.key, pfx: held.pfx, passphrase: undefined }
     contextTrust = true
   }
   const check = options.checkServerIdentity
@@ -131,18 +132,31 @@ export function planTls (options: Record<string, unknown>, api: string): TlsPlan
   if (source.ca !== undefined && source.ca !== null) {
     const ca = Array.isArray(source.ca) ? source.ca.map(pemText) : pemText(source.ca)
     if (Array.isArray(ca) ? ca.includes(undefined) : ca === undefined) return unsupported(api, "this 'ca' shape", 'pass PEM strings or Buffers.')
-    broker.ca = ca
-  } else if (!contextTrust) {
+    broker.ca = caOption(ca as string | string[])
+  } else {
     // A call that names no `ca` trusts Node's default list, which `tls.setDefaultCACertificates` replaces. A
     // `secureContext` never reaches the list as it is now: its trust was fixed when the context was made.
-    const configured = defaultCaOption()
+    const configured = contextTrust ? undefined : defaultCaOption()
+    // The browser's store is replaced by a `ca`, so the extra roots go with Node's own.
     if (configured !== undefined) broker.ca = configured
+    else if (extraCACertificates().length > 0) broker.ca = caOption([...bundledRootCertificates(), ...extraCACertificates()].join('\n'))
   }
   // An address is never sent as SNI (RFC 6066); Node warns and will drop it.
   if (typeof options.servername === 'string' && isIP(options.servername) === 0) broker.servername = options.servername
   const alpn = alpnList(options.ALPNProtocols)
   if (alpn !== undefined && alpn.length > 0) broker.alpnProtocols = alpn
   return { broker: broker as BrokerTlsOptions, rejectUnauthorized, checkServerIdentity: check as IdentityCheck | undefined }
+}
+
+/** The default roots a context trusts beside its own `ca`: the list `setDefaultCACertificates` had set, else Node's. */
+function rootsOf (held: HeldCredentials): readonly string[] {
+  const list = held.rootsCa
+  return list === undefined ? [...bundledRootCertificates(), ...extraCACertificates()] : typeof list === 'string' ? [list] : list
+}
+
+/** The browser takes 64 entries at most, and one entry may hold any number of certificates: a longer list is joined. */
+export function caOption (ca: string | readonly string[]): string | readonly string[] {
+  return typeof ca !== 'string' && ca.length > BROKER_CA_ENTRIES ? ca.join('\n') : ca
 }
 
 /** The certificate in Node's getPeerCertificate() shape: its bytes as Buffers. `{}` when the peer presented none, as in Node. */
@@ -183,7 +197,8 @@ export function verdictFor (handshake: Partial<SecureHandshake>, plan: TlsPlan, 
       // never emitted, and the socket is neither authorized nor given an authorization error.
       return { authorized: false, authorizationError: null, error: undefined, thrown: { value: thrown } }
     }
-    error = result instanceof Error ? result : undefined
+    // As Node, any truthy answer refuses, not only an Error.
+    error = result ? result as Error : undefined
   }
   if (error === undefined) return { authorized: true, authorizationError: null, error: undefined }
   const code = (error as { code?: unknown }).code

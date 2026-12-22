@@ -13,7 +13,7 @@ import { runProgram, type RunOptions, type RunResult } from './support/run-progr
 
 let guestSource = ''
 const folders: string[] = []
-beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
+beforeAll(async () => { guestSource = await buildGuest(esbuild) })
 afterAll(() => { for (const folder of folders) rmSync(folder, { recursive: true, force: true }) })
 
 const program = fixture('processes')

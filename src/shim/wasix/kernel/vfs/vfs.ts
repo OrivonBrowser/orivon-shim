@@ -3,6 +3,7 @@
 
 import type { FileStat } from '../../../../contracts/handles.js'
 import { rootStat } from '../../../fs/root.js'
+import { namedFs } from '../../../fs/named-fs.js'
 import type { WasiFs } from '../../../wasi/context.js'
 import { inodeFor } from '../../../wasi/fds.js'
 import { msToNs } from '../../../wasi/time.js'
@@ -17,7 +18,7 @@ import { Freshness } from './fresh.js'
 import { Handles } from './handles.js'
 import { ask, statIfPresent } from './host.js'
 import { withLinuxNames } from './linux-names.js'
-import { linkAt, Links, linksOver, loadLinks } from './links.js'
+import { fileAt, linkAt, linkCount, Links, linksOver, loadLinks } from './links.js'
 import { MemoryFs } from './memory.js'
 import { type Times, Nodes, timesOf } from './nodes.js'
 import { ABOVE_ROOT, DEVICE_NAMES, EXPECTED_FOLDERS, MEMORY_MOUNTS, type Place, placeOf } from './places.js'
@@ -66,7 +67,7 @@ const utf8 = new TextEncoder()
 
 export class Vfs {
   readonly fs: WasiFs
-  readonly nodes = new Nodes()
+  readonly nodes = new Nodes(fileAt)
   readonly fresh = new Freshness()
   readonly handles: Handles
   readonly links: Links
@@ -80,13 +81,13 @@ export class Vfs {
   onMoved: (moved: (path: string) => string) => void = () => {}
 
   constructor (site: WasiFs, served?: Served) {
-    const fs = withLinuxNames(site)
+    linksOver(site)
+    const fs = withLinuxNames(namedFs(site))
     this.served = served
     this.fs = fs
     this.rootNames = new RootNames(fs)
     this.handles = new Handles(fs, this.nodes)
     this.links = new Links(fs, this.fresh)
-    linksOver(site)
   }
 
   memory (place: { readonly mount: string }): MemoryFs {
@@ -236,7 +237,8 @@ export class Vfs {
     this.rootNames.meet(key)
     if (stat.isDirectory) return this.#directoryStat(key, stat)
     const target = await this.links.targetOf(key, stat)
-    if (target === undefined) return fileStatOf(this.nodes.find(key), this.nodes.inoOf(key), stat)
+    const names = BigInt(linkCount(fileAt(key)))
+    if (target === undefined) return fileStatOf(this.nodes.find(key), this.nodes.inoOf(key), stat, names)
     if (follow || trailingSlash) return undefined
     return {
       ...fileStatOf(this.nodes.find(key), this.nodes.inoOf(key), stat),

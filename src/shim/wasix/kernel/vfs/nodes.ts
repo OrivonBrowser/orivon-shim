@@ -1,9 +1,10 @@
 // What the file system remembers of a file that orivon.fs does not say: an inode number that stays with the file when it
 // is renamed, the times a program set, and whether an open file's name is gone. A record is kept while the file is open,
 // has times set or has a number that is not its path's; any other path answers a number derived from it, so the numbers
-// are the same from one run to the next.
+// are the same from one run to the next. A file with several names has one record, under the hidden file its bytes are in.
 
 import type { FileStat } from '../../../../contracts/handles.js'
+import { onBytesMoved } from '../../../fs/links.js'
 import { inodeFor } from '../../../wasi/fds.js'
 import { msToNs } from '../../../wasi/time.js'
 
@@ -47,16 +48,29 @@ export class Nodes {
   /** How many records lie inside each folder, so that only the removal of one that has some looks through them. */
   readonly #within = new Map<string, number>()
 
+  /** `fileAt` answers the path a name's bytes are under, which is the name itself but for a hard link's. */
+  constructor (readonly fileAt: (key: string) => string = (key) => key) {
+    onBytesMoved((from, to) => {
+      if (this.#byKey.has(to)) this.drop(from)
+      else if (this.#byKey.has(from)) this.move(from, to)
+    })
+  }
+
   inoOf (key: string): bigint {
-    return this.#byKey.get(key)?.ino ?? this.#freshIno(key)
+    const file = this.fileAt(key)
+    return this.#byKey.get(file)?.ino ?? this.#freshIno(file)
   }
 
   find (key: string): Node | undefined {
-    return this.#byKey.get(key)
+    return this.#byKey.get(this.fileAt(key))
   }
 
-  /** The record of `key`, made if it has none. */
+  /** The record of the file at `key`, made if it has none. */
   of (key: string): Node {
+    return this.#recordOf(this.fileAt(key))
+  }
+
+  #recordOf (key: string): Node {
     let node = this.#byKey.get(key)
     if (node === undefined) {
       node = { ino: this.#freshIno(key), key, set: undefined, changes: 0, turn: Promise.resolve(), opens: 0 }
@@ -124,7 +138,7 @@ export class Nodes {
   /** `from` and everything in it is now `to`; what was at `to` is gone. */
   move (from: string, to: string): void {
     if (from === to) return
-    this.of(from)
+    this.#recordOf(from)
     this.drop(to)
     for (const [name, node] of this.#at(from)) {
       this.#delete(name)

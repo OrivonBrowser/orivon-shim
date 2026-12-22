@@ -14,24 +14,30 @@ afterEach(() => {
 })
 
 /** Fake timers installed before the hook, so the hook's wrappers sit over them and come off before they do. */
-function listening (): { als: AsyncLocalStorage<{ request: number }>, heard: string[], stores: unknown[] } {
+/** `skipPromises` leaves out the promises the test's own `await` makes, which Node's hooks hear too. */
+function listening (): { als: AsyncLocalStorage<{ request: number }>, heard: string[], stores: unknown[], skipPromises: () => void } {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
   const als = new AsyncLocalStorage<{ request: number }>()
   const heard: string[] = []
   const stores: unknown[] = []
+  let skipping = false
+  const promises = new Set<number>()
   live.push(createHook({
-    init (_id, type) { heard.push(`init ${type}`); stores.push(als.getStore()) },
-    before () { heard.push('before') },
-    after () { heard.push('after') },
-    destroy () { heard.push('destroy') }
+    init (id, type) {
+      if (skipping && type === 'PROMISE') { promises.add(id); return }
+      heard.push(`init ${type}`); stores.push(als.getStore())
+    },
+    before (id) { if (!promises.has(id)) heard.push('before') },
+    after (id) { if (!promises.has(id)) heard.push('after') },
+    destroy (id) { if (!promises.has(id)) heard.push('destroy') }
   }).enable())
   live.push(als)
-  return { als, heard, stores }
+  return { als, heard, stores, skipPromises: () => { skipping = true } }
 }
 
 describe('the shim\'s own samplers are no resource of an async hook', () => {
   it('lets the utilization meter run for many samples with no hook hearing a timer and no store held', async () => {
-    const { als, heard, stores } = listening()
+    const { als, heard, stores, skipPromises } = listening()
     const meter = createEventLoopUtilization()
     als.run({ request: 1 }, () => { meter.eventLoopUtilization() })
     vi.advanceTimersByTime(SAMPLE_MS * 5)
@@ -41,6 +47,7 @@ describe('the shim\'s own samplers are no resource of an async hook', () => {
     als.run({ request: 2 }, () => { setTimeout(() => {}, 1) })
     expect(heard).toEqual(['init Timeout'])
     expect(stores).toEqual([{ request: 2 }])
+    skipPromises()
     await vi.advanceTimersByTimeAsync(SAMPLE_MS)
     expect(heard).toEqual(['init Timeout', 'before', 'after', 'destroy'])
   })

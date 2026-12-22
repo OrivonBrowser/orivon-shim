@@ -22,6 +22,7 @@ import { refuse } from './errors.js'
 import EXPORT_DATA from './generated/electron-exports.json'
 import type { ElectronExports, ModuleFactory } from './seams.js'
 import { SUPPORT_ROWS, type SupportRow, type SupportValue } from './support-rows.js'
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
 /** Functions of Electron by the export that has them: `names` separated by spaces, one that answers a promise marked `*`. */
@@ -121,7 +122,7 @@ const refuseUnlisted = (api: string): Error => notConsidered(api)
 /** An export whose own row says it throws: an object for one of Electron's objects, a function for any other, and every member a function that throws. */
 function throwingExport (row: SupportRow): unknown {
   const callable = named(row.api, function (): never { throw refuseByRow(row) })
-  return refusingProxy(OBJECT_EXPORTS.has(row.api) ? {} : callable, (member) => refuseByRow({ ...row, api: `${row.api}.${member}` }))
+  return refusingProxy(OBJECT_EXPORTS.has(row.api) ? {} : callable, (member) => refuseByRow({ ...row, api: `${row.api}.${member}` }), 'any')
 }
 
 /** The member a row describes, for a row that says it does nothing, rejects or throws. */
@@ -166,7 +167,7 @@ export function withRows (modules: readonly ModuleFactory[], rows: readonly Supp
   return (parts): ElectronExports => {
     const given: Holder = {}
     for (const module of modules) Object.assign(given, module(parts))
-    const built: Holder = { app: parts.app.app, ipcMain: parts.ipc.ipcMain, ipcRenderer: parts.windows.ipcRenderer, BrowserWindow: parts.windows.BrowserWindow, ...given }
+    const built: Holder = { app: parts.app.app, ipcMain: parts.ipc.ipcMain, ipcRenderer: parts.windows.ipcRenderer, BrowserWindow: parts.windows.BrowserWindow, BaseWindow: parts.windows.BaseWindow, ...given }
 
     // The exports no file builds that a row names a member of. Each is wrapped once its rows are in, so the rows' members are its own.
     const made: Holder = {}
@@ -217,7 +218,7 @@ export function withRows (modules: readonly ModuleFactory[], rows: readonly Supp
       }
     }
 
-    for (const [name, module] of Object.entries(made)) given[name] = refusingProxy(module as object, (member) => notConsidered(`${name}.${member}`))
+    for (const [name, module] of Object.entries(made)) given[name] = refusingProxy(module as object, (member) => notConsidered(`${name}.${member}`), REFUSED_MEMBERS[name] ?? [])
     for (const row of rows) if (row.behaviour === 'throws' && !row.api.includes('.') && !(row.api in built)) given[row.api] = throwingExport(row)
     return given
   }

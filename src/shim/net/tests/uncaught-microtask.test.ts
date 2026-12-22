@@ -30,8 +30,13 @@ describe('a socket destroyed from a microtask', () => {
 
   it('by connect() to a path: an \'error\' listener that throws is the process\'s uncaught exception', async () => {
     const socket = new Socket()
-    socket.on('error', thrower('error listener threw'))
-    const capture = await capturing(() => { socket.connect('/run/some.sock') })
+    // The app's other realms are asked for the path first, so the answer takes a moment.
+    const capture = await capturing(async () => {
+      await new Promise<void>((resolve) => {
+        socket.on('error', () => { resolve(); throw new Error('error listener threw') })
+        socket.connect('/run/some.sock')
+      })
+    })
     expectUncaught(capture, ['error listener threw'])
   })
 })

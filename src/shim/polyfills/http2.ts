@@ -1,28 +1,40 @@
-// `http2` module target (module-map.ts): it loads, with Node's real
-// `constants` (http2-constants.generated.json), because http2-wrapper and
-// undici read the header and method names from it as they evaluate. The three
-// functions that only read and write SETTINGS frames work (http2-settings.ts).
-// Every other function refuses by name: no HTTP/2 transport exists over
-// orivon.net yet, and a client library falls back to HTTP/1.1 on the error.
+// `http2` module target (module-map.ts). Sessions, streams and servers are Node's own lib/internal/http2 over nghttp2
+// compiled to WebAssembly (../http2/), carried over the shim's `net` and `tls` sockets. The `constants` are Node's real
+// ones (http2-constants.generated.json), which http2-wrapper and undici read as they evaluate, and the three functions
+// that only read and write SETTINGS frames are http2-settings.ts.
 
 import table from './http2-constants.generated.json'
 import { getDefaultSettings, getPackedSettings, getUnpackedSettings } from './http2-settings.js'
 import { otherHttp2Member } from './module-refusals.js'
 import { nodeModule } from './module-proxy.js'
+import {
+  connect, createServer, createSecureServer, performServerHandshake, Http2ServerRequest, Http2ServerResponse
+} from '../http2/core.js'
+import { kSensitiveHeaders } from '../http2/util.js'
 import { pinNames } from '../pin-names.js'
 
 export const constants: Readonly<Record<string, string | number>> = Object.freeze({ ...table.constants })
 
-export const sensitiveHeaders: symbol = Symbol('nodejs.http2.sensitiveHeaders')
+export const sensitiveHeaders: symbol = kSensitiveHeaders
 
 export { getDefaultSettings, getPackedSettings, getUnpackedSettings }
+export { connect, createServer, createSecureServer, performServerHandshake, Http2ServerRequest, Http2ServerResponse }
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/http2.js'
 
 // A bundle renames a binding (`getPackedSettings` becomes `a`), so each name is pinned as Node has it.
-export default pinNames(nodeModule('http2', { constants, sensitiveHeaders, getDefaultSettings, getPackedSettings, getUnpackedSettings }, otherHttp2Member), {
+export default pinNames(nodeModule('http2', {
+  constants, sensitiveHeaders, getDefaultSettings, getPackedSettings, getUnpackedSettings,
+  connect, createServer, createSecureServer, performServerHandshake, Http2ServerRequest, Http2ServerResponse
+}, otherHttp2Member), {
+  Http2ServerRequest: 'Http2ServerRequest',
+  Http2ServerResponse: 'Http2ServerResponse',
+  connect: 'connect',
+  createSecureServer: 'createSecureServer',
+  createServer: 'createServer',
   getDefaultSettings: 'getDefaultSettings',
   getPackedSettings: 'getPackedSettings',
-  getUnpackedSettings: 'getUnpackedSettings'
+  getUnpackedSettings: 'getUnpackedSettings',
+  performServerHandshake: 'performServerHandshake'
 })

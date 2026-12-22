@@ -10,6 +10,7 @@
 import { Buffer } from 'buffer/'
 import { describe, expect, it, vi } from 'vitest'
 import type { IpcEvent } from '../ipc.js'
+import { copyPacket, NOT_SERIALIZED } from '../ipc-copy.js'
 import type { IpcRendererEvent } from '../seams.js'
 import { busWithTab } from './support/ipc-contents.js'
 
@@ -207,3 +208,16 @@ function platformObject (): object {
   const prototype = { constructor: function Blob () {}.bind(null) }
   return Object.assign(Object.create(prototype) as object, { size: 0 })
 }
+
+describe('a message to a page that is only shown in the tab, which is no realm of the app\'s', () => {
+  it('is copied by the browser\'s own function, which takes no other object as its `this`', () => {
+    const native = globalThis.structuredClone
+    vi.stubGlobal('structuredClone', function (this: unknown, value: unknown) {
+      if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation')
+      return native(value)
+    })
+    try {
+      expect(copyPacket({ args: ['SET_PROGRESS', { value: 40 }], ports: [] }, { location: {} } as never, undefined, NOT_SERIALIZED).args).toEqual(['SET_PROGRESS', { value: 40 }])
+    } finally { vi.unstubAllGlobals() }
+  })
+})

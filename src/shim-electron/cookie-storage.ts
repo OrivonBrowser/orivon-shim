@@ -8,6 +8,7 @@ import type { CookieStorage } from './session-cookies.js'
 export interface CookieFs {
   readFile: (path: string, encoding: 'utf8') => Promise<string>
   writeFile: (path: string, text: string) => Promise<void>
+  rename: (from: string, to: string) => Promise<void>
   mkdir: (path: string, options: { recursive: true }) => Promise<unknown>
 }
 
@@ -21,8 +22,9 @@ export interface CookieStorageDeps {
 /** The file inside the session folder, as Electron's own is `Network/Cookies`. */
 const FILE = 'Network/Cookies.json'
 
-export function createCookieStorage (deps: CookieStorageDeps): CookieStorage {
-  const path = (): string => `${deps.folder().replace(/\/+$/, '')}/${FILE}`
+/** `file`: another of the session's files, kept the same way. */
+export function createCookieStorage (deps: CookieStorageDeps, file = FILE): CookieStorage {
+  const path = (): string => `${deps.folder().replace(/\/+$/, '')}/${file}`
   return {
     async load () {
       const fs = deps.fs()
@@ -31,9 +33,11 @@ export function createCookieStorage (deps: CookieStorageDeps): CookieStorage {
     async save (text) {
       const fs = deps.fs()
       if (fs === undefined) throw new Error('this page has no file system to write to')
-      const file = path()
-      await fs.mkdir(file.slice(0, file.lastIndexOf('/')), { recursive: true })
-      await fs.writeFile(file, text)
+      const target = path()
+      await fs.mkdir(target.slice(0, target.lastIndexOf('/')), { recursive: true })
+      // Written whole beside it and moved over it, so a write cut short leaves the cookies of the one before.
+      await fs.writeFile(`${target}.tmp`, text)
+      await fs.rename(`${target}.tmp`, target)
     }
   }
 }

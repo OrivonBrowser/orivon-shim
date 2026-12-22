@@ -29,9 +29,10 @@ function pageGlobalBuffer (): typeof packageBuffer | undefined {
 
 const adopted = pageGlobalBuffer()
 
-export const Buffer = adopted ?? packageBuffer
+export const Buffer = installNodeBuffer((adopted ?? packageBuffer) as unknown as Parameters<typeof installNodeBuffer>[0]) as unknown as typeof packageBuffer
 
-installNodeBuffer(Buffer as unknown as Parameters<typeof installNodeBuffer>[0])
+// The global the page took from the package is the class with Node's call form too, so `require('buffer').Buffer === Buffer`.
+if (adopted !== undefined && adopted !== Buffer) Reflect.set(globalThis, 'Buffer', Buffer)
 /** Node 24's `SlowBuffer(size)`: a number between 0 and `kMaxLength`, as `Buffer.allocUnsafeSlow` checks it, else Node's error; the memory is the buffer's own, never the pool's. */
 export function SlowBuffer (size: unknown): InstanceType<typeof Buffer> {
   validateNumber(size, 'size', 0, K_MAX_LENGTH)

@@ -1,6 +1,8 @@
 // Inside the Worker: runs a WASIX program on a kernel of its own (../wasix/), its files and sockets the page's orivon,
 // the files the site serves its programs, and its input and output the page's ChildProcess streams.
 
+import type { Orivon } from '../../contracts/capability-api.js'
+import { setOrivon } from '../orivon-global.js'
 import type { WasiFs } from '../wasi/context.js'
 import type { PathError } from '../wasi/fds.js'
 import type { SocketNet } from '../wasi-p2/addresses.js'
@@ -14,6 +16,8 @@ import { terminalOf } from '../wasix/kernel/terminal.js'
 import { createOrivonClient } from './orivon-client.js'
 import { OutputAcks, type ParentChannel } from './parent.js'
 import type { SpawnProgram, SpawnStart, StreamName } from './protocol.js'
+import { PipeReader } from './stdin-pipe.js'
+import { PipeInput } from './wasix-input.js'
 
 const NOT_ISOLATED = 'a program with threads shares memory between them, which needs the site to be cross-origin isolated: declare "crossOriginIsolated": true in the app\'s manifest'
 
@@ -34,12 +38,12 @@ export async function runThreaded (start: SpawnStart, program: Extract<SpawnProg
     fail(NOT_ISOLATED)
     return
   }
-  const stdin = new InputQueue()
+  const queued = new InputQueue()
   const acks = new OutputAcks()
   let kernel: RunningKernel | undefined
   parent.onMessage((message) => {
-    if (message.type === 'stdin') stdin.push(message.data)
-    else if (message.type === 'stdin-end') stdin.end()
+    if (message.type === 'stdin') queued.push(message.data)
+    else if (message.type === 'stdin-end') queued.end()
     else if (message.type === 'ack') acks.ack(message.stream)
     else if (message.type === 'signal') {
       const first = kernel?.processes.values().next().value
@@ -56,13 +60,15 @@ export async function runThreaded (start: SpawnStart, program: Extract<SpawnProg
     await acked
   }
   const orivon = createOrivonClient(start.orivon)
+  // The link store (../fs/links.ts) reads the app's files through it, as the rest of `fs` does.
+  if ((globalThis as { orivon?: unknown }).orivon === undefined) setOrivon(orivon as unknown as Orivon)
   try {
     kernel = createKernel({
       fs: orivon.fs as WasiFs,
       net: orivon.net as SocketNet | undefined,
       createWorker: createGuestWorker,
       fetchFile: siteFiles(self.location.origin),
-      input: stdin,
+      input: start.stdinPipe === undefined ? queued : new PipeInput(new PipeReader(start.stdinPipe)),
       output: sink('stdout'),
       errors: sink('stderr'),
       terminal: start.terminal,

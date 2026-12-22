@@ -13,6 +13,7 @@ import {
   GCProfiler, cachedDataVersionTag, getCppHeapStatistics, getHeapCodeStatistics, getHeapSpaceStatistics, getHeapStatistics,
   isStringOneByteRepresentation, setFlagsFromString, setHeapSnapshotNearHeapLimit
 } from './heap.js'
+import { promiseHooks } from './promise-hooks.js'
 import { Deserializer, Serializer } from './serdes.js'
 import { pinNames } from '../pin-names.js'
 
@@ -157,18 +158,7 @@ export function queryObjects (constructor?: unknown): never {
   throw heapRefusal('queryObjects', "lists live objects by walking the engine's heap")
 }
 
-function promiseHooksRefusal (member: string): Error {
-  return heapRefusal(`promiseHooks${member === '' ? '' : `.${member}`}`, "hooks the engine's promise lifecycle")
-}
-
-/** An object of hooks in Node; here a function that refuses, as the table gives every datum that refuses, with each hook refusing too. */
-export const promiseHooks = Object.assign(function promiseHooks (): never { throw promiseHooksRefusal('') }, {
-  createHook (): never { throw promiseHooksRefusal('createHook') },
-  onInit (init: unknown): never { throw promiseHooksRefusal('onInit') },
-  onBefore (before: unknown): never { throw promiseHooksRefusal('onBefore') },
-  onAfter (after: unknown): never { throw promiseHooksRefusal('onAfter') },
-  onSettled (settled: unknown): never { throw promiseHooksRefusal('onSettled') }
-})
+export { promiseHooks }
 
 export {
   GCProfiler, cachedDataVersionTag, getCppHeapStatistics, getHeapCodeStatistics, getHeapSpaceStatistics, getHeapStatistics,

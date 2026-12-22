@@ -30,14 +30,14 @@ cat f: [target] 6
 rename("ld", "ld2") -> ok
 lstat ld2: link size=1 nlink=1
 ls d: ..:3 .:3 inside:4
-link("f", "hard") -> EPERM
-lstat f: file size=6 nlink=1
-lstat hard: ENOENT
-same file 0
-write(fd, "!", 1) -> EBADF
-cat f: [target] 6
+link("f", "hard") -> ok
+lstat f: file size=6 nlink=2
+lstat hard: file size=6 nlink=2
+same file 1
+write(fd, "!", 1) -> ok
+cat f: [target!] 7
 unlink("f") -> ok
-cat hard: ENOENT
+cat hard: [target!] 7
 link("missing", "h2") -> ENOENT
 link("d", "h3") -> EPERM
-link("hard", "d") -> ENOENT
+link("hard", "d") -> EEXIST

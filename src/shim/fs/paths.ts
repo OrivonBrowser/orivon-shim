@@ -15,7 +15,9 @@ import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../virtual-root.js'
 import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import { syncFs } from './sync-orivon.js'
 import { fsError, pathText, toFsError, type FsCall, type NodeFsError, type PathLike } from './errors.js'
-import { followLinks, hasLinks, loadTable, loadTableSync, namesAnything } from './links.js'
+import { followLinks, hasLinks, isHidden, isShared, keyOf, learnLinks, learnLinksSync, loadTable, loadTableSync, namesAnything, refresh, refreshSync, tableVersion, wasNameSince } from './links.js'
+import { pageHooks } from './page-hooks.js'
+import { systemRefusal } from './system-bin.js'
 
 export { fsError, pathText, type FsCall, type NodeFsError, type PathLike }
 
@@ -67,7 +69,7 @@ export async function guarded<T> (run: () => Promise<T>, call?: FsCall, pause?: 
 /** A picked path (shim-electron/picked-paths.ts) reaches the asynchronous fs calls through fs/picked.ts; every other route meets this. */
 export function pickedSyncError (syscall: string, path: string): NodeFsError {
   return fsError('ENOSYS',
-    'function not implemented (a picked path is served by the asynchronous fs calls only: a pick has no synchronous wire)',
+    'function not implemented (this call on a picked path has no synchronous form: use the asynchronous one)',
     syscall, path)
 }
 
@@ -77,7 +79,7 @@ function normalized (text: string): string {
 }
 
 function outsideError (syscall: string, text: string): NodeFsError {
-  return fsError('EACCES', `permission denied (outside this app's files, which live under ${VIRTUAL_ROOT})`, syscall, text)
+  return systemRefusal(syscall, text) ?? fsError('EACCES', `permission denied (outside this app's files, which live under ${VIRTUAL_ROOT})`, syscall, text)
 }
 
 /**
@@ -120,7 +122,7 @@ interface Confined { readonly confined: string, readonly inTmpdir: boolean }
  * outside the app's files, or into a picked path, fails as any path there fails, naming the path as the app passed it.
  * The table must be loaded; with no link in it this answers `lexical`, as before links existed.
  */
-function follow (path: PathLike, syscall: string, followLast: boolean, lexical: string): Confined {
+function follow (path: PathLike, syscall: string, followLast: boolean | 'names', lexical: string): Confined {
   const text = againstWorkingDirectory(pathText(path))
   const followed = hasLinks() ? followLinks(text, followLast, syscall) : undefined
   if (followed === undefined) return { confined: lexical, inTmpdir: isInTmpdir(path) }
@@ -137,13 +139,20 @@ function pickedLinkError (syscall: string, path: string): NodeFsError {
 }
 
 /** `toConfinedPath` after the links in `path` are followed (links.ts), the entries listed and read by the synchronous twin (with none, the links this realm already holds). */
-function linkedSync (path: PathLike, syscall: string, followLast: boolean): Confined {
+function linkedSync (path: PathLike, syscall: string, followLast: boolean | 'names'): Confined {
   const lexical = toConfinedPath(path, syscall)
   if (namesAnything(againstWorkingDirectory(pathText(path)))) loadTableSync()
-  return follow(path, syscall, followLast, lexical)
+  let found = follow(path, syscall, followLast, lexical)
+  while (isHidden(found.confined)) {
+    refreshSync()
+    const now = follow(path, syscall, followLast, lexical)
+    if (now.confined === found.confined) break
+    found = now
+  }
+  return found
 }
 
-export function toLinkedConfinedPath (path: PathLike, syscall: string, followLast = true): string {
+export function toLinkedConfinedPath (path: PathLike, syscall: string, followLast: boolean | 'names' = true): string {
   return linkedSync(path, syscall, followLast).confined
 }
 
@@ -163,14 +172,24 @@ export function isInTmpdir (path: PathLike): boolean {
  * call of a realm lists the link entries (links.ts); a path outside the root fails before anything is asked.
  * `followLast` is false for the calls that act on a link itself.
  */
-export async function confine (path: PathLike, syscall: string, followLast = true): Promise<string> {
+export async function confine (path: PathLike, syscall: string, followLast: boolean | 'names' = true): Promise<string> {
   const lexical = toConfinedPath(path, syscall)
   if (namesAnything(againstWorkingDirectory(pathText(path)))) await loadTable()
-  const { confined, inTmpdir } = follow(path, syscall, followLast, lexical)
+  let found = follow(path, syscall, followLast, lexical)
+  // A path that leads to the bytes several names share is checked before it is used: the name may be another file's by now.
+  while (isHidden(found.confined)) {
+    await refresh()
+    const now = follow(path, syscall, followLast, lexical)
+    if (now.confined === found.confined) break
+    found = now
+  }
+  const { confined, inTmpdir } = found
   if (inTmpdir) {
     tmpdirReady ??= getOrivon().fs.mkdir(TMPDIR_CONFINED, { recursive: true }).catch(() => { tmpdirReady = undefined })
     await tmpdirReady
   }
+  // A path call of the callback family sees what an open descriptor of the page has written.
+  pageHooks.settle(confined)
   return confined
 }
 
@@ -183,7 +202,7 @@ export async function confine (path: PathLike, syscall: string, followLast = tru
  * `api` names the call for `syncFs`'s own refusal outside a Worker, where
  * the mkdir attempt below throws and is swallowed the same "best effort" way.
  */
-export function confineSync (path: PathLike, syscall: string, api: string, followLast = true): string {
+export function confineSync (path: PathLike, syscall: string, api: string, followLast: boolean | 'names' = true): string {
   const { confined, inTmpdir } = linkedSync(path, syscall, followLast)
   if (!tmpdirReadySync && inTmpdir) {
     try {
@@ -201,4 +220,59 @@ export function assertMode (mode: unknown): void {
   if (typeof mode === 'string' ? /^[0-7]+$/.test(mode) : typeof mode === 'number' && Number.isInteger(mode) && mode >= 0 && mode <= 0xffffffff) return
   throw codedError(TypeError, typeof mode === 'string' ? 'ERR_INVALID_ARG_VALUE' : 'ERR_INVALID_ARG_TYPE',
     `The argument 'mode' must be a 32-bit unsigned integer or an octal string. Received ${String(mode)}`)
+}
+
+/** How often a call is made again because the links it went by had changed meanwhile, before its last answer stands. */
+const ROUNDS = 8
+
+/**
+ * Whether `error` could be a link another realm made that this one has not met: the host sees its empty file where a folder
+ * should be, or, on a site whose files have several names, a name that is being made or whose bytes just moved.
+ */
+const mayBeALink = (error: unknown): boolean => {
+  const { code } = error as { code?: string }
+  return code === 'ENOTDIR' || (code === 'ENOENT' && isShared())
+}
+
+/** What one try of a call came to. */
+type Tried<T> = { readonly value: T } | { readonly error: unknown }
+
+/**
+ * `run` of the confined `path`, and again where the outcome (one of `mayBeALink`'s, or what `unsure` says of the answer)
+ * may be a link this realm does not know yet and asking the store changes where the path leads, or shows that the file
+ * that was missing, or held nothing, was or became a name of a hard link just then.
+ */
+export async function throughNewLinks<T> (path: PathLike, syscall: string, confined: string, run: (at: string) => Promise<T>, unsure: (value: T) => boolean = () => false, followLast: boolean | 'names' = true): Promise<{ readonly value: T, readonly confined: string }> {
+  for (let at = confined, round = 0; ; round += 1) {
+    const before = tableVersion()
+    const tried: Tried<T> = await run(at).then((value) => ({ value }), (error: unknown) => ({ error }))
+    const asks = round < ROUNDS && ('error' in tried ? mayBeALink(tried.error) : !isHidden(at) && unsure(tried.value))
+    const next = asks && await learnLinks(keyOf(at)) ? await confine(path, syscall, followLast) : at
+    if (next !== at || (asks && ('error' in tried ? tableVersion() !== before : isShared() && wasNameSince(keyOf(at), before)))) {
+      at = next
+      continue
+    }
+    if ('error' in tried) throw tried.error
+    return { value: tried.value, confined: at }
+  }
+}
+
+export function throughNewLinksSync<T> (path: PathLike, syscall: string, api: string, confined: string, run: (at: string) => T, unsure: (value: T) => boolean = () => false, followLast: boolean | 'names' = true): { readonly value: T, readonly confined: string } {
+  for (let at = confined, round = 0; ; round += 1) {
+    const before = tableVersion()
+    let tried: Tried<T>
+    try {
+      tried = { value: run(at) }
+    } catch (error) {
+      tried = { error }
+    }
+    const asks = round < ROUNDS && ('error' in tried ? mayBeALink(tried.error) : !isHidden(at) && unsure(tried.value))
+    const next = asks && learnLinksSync(keyOf(at)) ? confineSync(path, syscall, api, followLast) : at
+    if (next !== at || (asks && ('error' in tried ? tableVersion() !== before : isShared() && wasNameSince(keyOf(at), before)))) {
+      at = next
+      continue
+    }
+    if ('error' in tried) throw tried.error
+    return { value: tried.value, confined: at }
+  }
 }

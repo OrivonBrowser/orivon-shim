@@ -118,13 +118,56 @@ describe('symbolic links', () => {
     expect(await symlink('a', 'slash/')).toBe(Errno.NOENT)
   })
 
-  it('makes no hard link: EPERM, after the failures that come first', async () => {
+})
+
+describe('hard links', () => {
+  const link = async (from: string, to: string): Promise<number> =>
+    await h.call('path_link', ROOT_FD, 0, ...at(from), ROOT_FD, ...at(to, PATH2))
+  const inode = async (path: string): Promise<bigint> => {
+    await stat(path, 0)
+    return h.u64(STAT + 8)
+  }
+
+  it('gives a file a second name: one inode, the count, the same bytes, and fs.stat says the same', async () => {
+    const fd = await create('a', 'x')
+    expect(await link('a', 'b')).toBe(Errno.SUCCESS)
+    expect([(await stat('a')).nlink, (await stat('b')).nlink]).toEqual([2n, 2n])
+    expect(await inode('b')).toBe(await inode('a'))
+    // Opened before the link was made, and written after.
+    h.iovec(IOV, BUF, h.put(BUF, 'yz'))
+    expect(await h.call('fd_write', fd, IOV, 1, OUT)).toBe(Errno.SUCCESS)
+    expect(await shimFs.promises.readFile('b', 'utf8')).toBe('xyz')
+    const [first, second] = [await shimFs.promises.stat('a'), await shimFs.promises.stat('b')]
+    expect([first.nlink, second.nlink, first.ino === second.ino]).toEqual([2, 2, true])
+  })
+
+  it('reads and writes through a name a Node program made', async () => {
+    await shimFs.promises.writeFile('a', 'one')
+    await shimFs.promises.link('a', 'b')
+    const { errno, fd } = await open('b')
+    expect(errno).toBe(Errno.SUCCESS)
+    h.iovec(IOV, BUF, h.put(BUF, 'two'))
+    expect(await h.call('fd_write', fd, IOV, 1, OUT)).toBe(Errno.SUCCESS)
+    expect(await shimFs.promises.readFile('a', 'utf8')).toBe('two')
+  })
+
+  it('unlink leaves the other name its bytes, and a rename onto the other name changes nothing', async () => {
     await create('a', 'x')
-    const link = async (from: string, to: string): Promise<number> =>
-      await h.call('path_link', ROOT_FD, 0, ...at(from), ROOT_FD, ...at(to, PATH2))
-    expect(await link('a', 'b')).toBe(Errno.PERM)
+    await link('a', 'b')
+    expect(await h.call('path_rename', ROOT_FD, ...at('a'), ROOT_FD, ...at('b', PATH2))).toBe(Errno.SUCCESS)
+    expect((await stat('a')).nlink).toBe(2n)
+    expect(await h.call('path_unlink_file', ROOT_FD, ...at('a'))).toBe(Errno.SUCCESS)
+    expect((await stat('a')).errno).toBe(Errno.NOENT)
+    const left = await stat('b')
+    expect([left.errno, left.nlink, left.size]).toEqual([Errno.SUCCESS, 1n, 1n])
+  })
+
+  it('refuses a name that exists, a missing file and a folder', async () => {
+    await create('a', 'x')
+    await shimFs.promises.mkdir('d')
     expect(await link('a', 'a')).toBe(Errno.EXIST)
     expect(await link('missing', 'b')).toBe(Errno.NOENT)
+    expect(await link('d', 'b')).toBe(Errno.PERM)
   })
 })
 

@@ -9,7 +9,8 @@
 import { Buffer } from 'buffer'
 import { lineSink } from '../wasi/stdio.js'
 import type { ChildProcess } from './child.js'
-import type { SpawnOptions, StdioOption } from './spawn.js'
+import { PARENT_PID } from './parent-pid.js'
+import type { SpawnOptions } from './spawn.js'
 
 /** spawn.ts's own spawn(), passed in rather than imported: spawn.ts is this file's one caller (launch()'s own runSpawnSync closure), and importing spawn() here would cycle back to spawn.ts for no reason -- a type-only import does not. */
 export type SpawnFn = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess
@@ -19,12 +20,15 @@ export interface SpawnSyncRequest {
   readonly command: string
   readonly args: readonly string[]
   readonly cwd?: string
+  readonly ppid?: number
   readonly env: Readonly<Record<string, string>>
   readonly timeout?: number
   readonly killSignal?: string | number
   readonly maxBuffer: number
   readonly input?: Uint8Array
-  readonly stdio?: Exclude<StdioOption, 'overlapped' | 'ipc' | null | undefined>
+  readonly stdio?: 'pipe' | 'ignore' | 'inherit'
+  /** Where the asking realm's files are served (polyfills/page-file-url.ts): the helper runs none of the app's bundle, which is what records them. */
+  readonly served?: ReadonlyArray<readonly [string, string]>
   /** execSync/execFileSync's own default (unlike spawnSync's): the child's stderr also reaches the parent's stderr as it arrives, not just the wire result -- only meaningful with `stdio` left at its 'pipe' default. */
   readonly forwardStderr?: boolean
 }
@@ -96,6 +100,7 @@ export async function runSpawnSync (
     ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
     env: request.env,
     stdio,
+    ...(request.ppid === undefined ? {} : { [PARENT_PID]: request.ppid }),
     ...(request.killSignal === undefined ? {} : { killSignal: request.killSignal })
   }
   let child: ChildProcess

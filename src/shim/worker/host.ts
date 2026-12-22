@@ -24,9 +24,12 @@ import { loadProgram } from '../child-process/program.js'
 import { spawn } from '../child-process/spawn.js'
 import { runSpawnSync, type SpawnSyncRequest } from '../child-process/spawn-sync.js'
 import { setOrivon } from '../orivon-global.js'
+import { childThreads } from './hosted-workers.js'
 import { createChildWorker } from './launch.js'
 import { serveOrivon } from './orivon-server.js'
 import { toWireError } from './protocol.js'
+import { PipeWriter } from './stdin-pipe.js'
+import { hasSharedMemory } from './sync-channel.js'
 import type { FromWorker, SpawnStart, StreamName, ToWorker } from './protocol.js'
 import type { HostForkStart, HostStart, StartChildMessage, ToHostChild } from './host-protocol.js'
 
@@ -105,7 +108,8 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
       env: start.env,
       preopens: start.preopens,
       ...(start.pid === undefined ? {} : { pid: start.pid }),
-      ...(start.terminal === undefined ? {} : { terminal: start.terminal })
+      ...(start.terminal === undefined ? {} : { terminal: start.terminal }),
+      ...(start.origin === undefined ? {} : { origin: start.origin })
     }
   } else {
     // A forked module must be on the host's own origin -- the page already
@@ -117,7 +121,8 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
       port.close()
       return
     }
-    base = start
+    // Its lock manager is this host's, whatever the page's is (sqlite/realm-presence.ts).
+    base = { ...start, realms: { views: [], ...start.realms, hosted: true } }
   }
 
   const orivonChannel = new MessageChannel()
@@ -141,7 +146,8 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
   // but nothing more is ever posted back to a port nobody reads any more.
   let orphaned = false
   let disposed = false
-  const disposeOnce = (): void => { if (disposed) return; disposed = true; void server.dispose() }
+  const threads = start.type === 'fork' ? childThreads() : undefined
+  const disposeOnce = (): void => { if (disposed) return; disposed = true; threads?.end(); void server.dispose() }
 
   // A child sends its next chunk of a stream only once it is acked
   // (../worker/parent.ts's OutputAcks) -- the page's own OutputStream is what
@@ -153,10 +159,13 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
   const ackOutput = (stream: StreamName): void => { worker.postMessage({ type: 'ack', stream }) }
 
   worker.onmessage = (event: MessageEvent<FromWorker>) => {
-    const terminal = event.data.type === 'exit' || event.data.type === 'crash'
+    // A child that left children running is served until it says they are gone.
+    const { type } = event.data
+    const terminal = (type === 'exit' && event.data.orphans !== true) || type === 'crash' || type === 'gone'
     if (terminal) disposeOnce()
     if (orphaned) {
       if (event.data.type === 'output') ackOutput(event.data.stream)
+      if (event.data.type === 'pipe' && event.data.data !== undefined) worker.postMessage({ type: 'pipe-ack', fd: event.data.fd, bytes: event.data.data.length })
       // Nobody reads this port any more, but it must still be freed --
       // shim finding 16: an orphaned child that never gets here otherwise
       // leaks its port pair for as long as the page's own connection lives.
@@ -178,18 +187,26 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
     port.close()
   }
 
+  // A SharedArrayBuffer cannot cross from the page, so a child run here reads a pipe this host fills.
+  const input = hasSharedMemory() ? new PipeWriter() : undefined
+  const endInput = (): void => { if (input === undefined) worker.postMessage({ type: 'stdin-end' }); else input.end() }
+
   const dispatch = (message: ToHostChild): void => {
     if (message.type === 'terminate') {
       worker.terminate()
       disposeOnce()
+      input?.close()
       return
     }
-    worker.postMessage(message)
+    if (input !== undefined && message.type === 'stdin') input.write(message.data)
+    else if (message.type === 'stdin-end') endInput()
+    else worker.postMessage(message)
   }
   const disconnect = (): void => {
     orphaned = true
-    worker.postMessage({ type: 'stdin-end' })
-    if (start.type === 'fork') worker.postMessage({ type: 'disconnect' })
+    endInput()
+    // A program has no channel to close, but its end of the page's link does (origin-link.ts).
+    if (start.type === 'fork' || start.origin !== undefined) worker.postMessage({ type: 'disconnect' })
     // Unblocks a write already waiting on an ack the page can no longer send.
     ackOutput('stdout')
     ackOutput('stderr')
@@ -207,7 +224,10 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
   // agree on.
   port.addEventListener('close', disconnect)
 
-  worker.postMessage({ ...base, orivon: orivonChannel.port2 } as ToWorker, [orivonChannel.port2, ...extra])
+  worker.postMessage(
+    { ...base, ...(input === undefined ? {} : { stdinPipe: input.buffer }), orivon: orivonChannel.port2, ...(threads === undefined ? {} : { threadMaker: threads.port }) } as ToWorker,
+    [orivonChannel.port2, ...(threads === undefined ? [] : [threads.port]), ...extra]
+  )
 
   // Replays whatever the page sent (or the close it sent no message for)
   // while the Worker above did not exist yet -- this file's own header.

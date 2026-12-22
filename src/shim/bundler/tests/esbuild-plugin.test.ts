@@ -91,7 +91,8 @@ describe('orivonShimPlugin', () => {
       entryPoints: [join(dir, 'sub.js')], bundle: true, write: false, logLevel: 'silent',
       plugins: [orivonShimPlugin(), { name: 'mine', setup (b) { b.onLoad({ filter: /sub\.js$/ }, () => { seen.push('loaded'); return { contents: 'export default 2', loader: 'js' } }) } }]
     })
-    expect(seen).toEqual(['loaded'])
+    // Twice where the plugin first looks, in a build of the app alone, for what asks for async_hooks.
+    expect(seen).toEqual(['loaded', 'loaded'])
   })
 
   it('applies a shim dependency\'s browser field under platform node, so crypto works', async () => {
@@ -134,7 +135,9 @@ describe('orivonShimPlugin', () => {
     expect(inputs.some((input) => input.includes('node_modules/better-sqlite3'))).toBe(false)
     const { text } = await bundle("const Database = require('better-sqlite3')\nconsole.log(JSON.stringify([typeof Database, typeof Database.SqliteError, typeof Database.prototype.prepare]))")
     const file = join(dir, 'require-better-sqlite3.mjs')
-    writeFileSync(file, text)
+    // The engine is loaded before the program starts: its wasm is served beside the bundle, as an app serves it.
+    const wasm = JSON.stringify(shimAssets().find(({ name }) => name === 'sqlite3.wasm')?.path)
+    writeFileSync(file, `import { readFileSync as readWasm } from 'node:fs'\nglobalThis.fetch = async () => new Response(readWasm(${wasm}), { headers: { 'content-type': 'application/wasm' } })\n${text}`)
     const result = spawnNode(file)
     expect(result.stderr).toBe('')
     expect(JSON.parse(result.stdout)).toEqual(['function', 'function', 'function'])
@@ -145,8 +148,8 @@ describe('orivonShimPlugin', () => {
     expect(inputs.some((input) => input.endsWith('@sqlite.org/sqlite-wasm/dist/index.mjs'))).toBe(true)
     expect(inputs.some((input) => input.endsWith('sqlite-wasm/dist/node.mjs'))).toBe(false)
     const assets = shimAssets()
-    expect(assets.map((asset) => asset.name)).toEqual(['sqlite3.wasm'])
-    expect(existsSync(assets[0]?.path ?? '')).toBe(true)
+    expect(assets.map((asset) => asset.name)).toEqual(['sqlite3.wasm', 'orivon-node.js', 'orivon-shim-sync-agent.js'])
+    expect(assets.every((asset) => existsSync(asset.path))).toBe(true)
   })
 
   it('loads under plain node from another directory', () => {
@@ -207,7 +210,7 @@ describe('installed as a dependency', () => {
     for (const expected of ['node_modules/@orivon/shim/src/shim/fs/fs.ts', 'node_modules/@orivon/shim/src/shim/sqlite/index.ts', 'node_modules/@sqlite.org/sqlite-wasm/dist/index.mjs', 'node_modules/crypto-browserify/index.js']) {
       expect(slashed, expected).toContain(expected)
     }
-    expect(assets.map((asset) => asset.name)).toEqual(['sqlite3.wasm'])
+    expect(assets.map((asset) => asset.name)).toEqual(['sqlite3.wasm', 'orivon-node.js', 'orivon-shim-sync-agent.js'])
     expect(realpathSync(assets[0]?.path ?? '')).toBe(realpathSync(join(modules, '@sqlite.org', 'sqlite-wasm', 'dist', 'sqlite3.wasm')))
     // The shim's crypto answers, so crypto-browserify kept its browser field: the packages it stands on were found beside the shim.
     const hashed = spawnNode(join(consumer, 'out', 'hash.mjs'))
@@ -280,21 +283,13 @@ describe('the list of root certificates tls.rootCertificates answers', () => {
   const MARK = (ROOT_CERTIFICATE_BODIES[0] ?? '').slice(0, 60)
 
   it.each([
-    ['a named import of connect', "import { connect } from 'tls'\nglobalThis.x = connect"],
-    ['https.request, through the default export of https', "import https from 'https'\nglobalThis.x = https.request"],
-    ['a named import of request from https', "import { request } from 'https'\nglobalThis.x = request"],
-    ['a named import of setDefaultCACertificates', "import { setDefaultCACertificates } from 'tls'\nglobalThis.x = setDefaultCACertificates"]
-  ])('is left out of a bundle that reaches tls through %s', async (_name, source) => {
-    expect(MARK.length).toBe(60)
-    const { text } = await bundle(source)
-    expect(text).not.toContain(MARK)
-  }, 60_000)
-
-  it.each([
     ['the default export read as an object', "import tls from 'tls'\nglobalThis.x = tls.rootCertificates"],
     ['a named import of rootCertificates', "import { rootCertificates } from 'tls'\nglobalThis.x = rootCertificates"],
     ['a named import of getCACertificates', "import { getCACertificates } from 'tls'\nglobalThis.x = getCACertificates"],
-    ['a require of tls', "globalThis.x = require('tls')"]
+    ['a require of tls', "globalThis.x = require('tls')"],
+    // The shim's own TLS verifies against the list, so whatever can dial carries it.
+    ['a named import of connect', "import { connect } from 'tls'\nglobalThis.x = connect"],
+    ['a named import of request from https', "import { request } from 'https'\nglobalThis.x = request"]
   ])('is in a bundle that reaches tls through %s', async (_name, source) => {
     const { text } = await bundle(source)
     expect(text).toContain(MARK)

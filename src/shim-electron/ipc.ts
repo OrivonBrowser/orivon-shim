@@ -8,6 +8,7 @@
 // its error messages, the `webContents` events `ipc-message` and `ipc-message-sync`, an `error` listener on every
 // `ipcMain`, and `MessageChannelMain`.
 
+import { draggingNow, watchDrags } from './start-drag.js'
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
 import { copyPacket, NOT_CLONED, NOT_SERIALIZED, type Packet } from './ipc-copy.js'
@@ -34,7 +35,7 @@ export type ElectronIpcMain = IpcMainLike
 export interface ElectronIpcRenderer extends IpcRendererLike {
   /** As `send`, with one message and the page `MessagePort`s it moves, which main reads off `event.ports`. Reaches no `ipc-message` listener, as Electron's does not. */
   postMessage (channel: string, message: unknown, transfer?: readonly MessagePort[]): void
-  /** Does nothing: only a `<webview>` guest's host hears it, and no page here is one. */
+  /** From a `<webview>`'s guest, reaches the page that holds it: `ipc-message` on the element. From any other page nobody hears it, as in Electron. */
   sendToHost (channel: string, ...args: unknown[]): void
 }
 /** A side as this bus makes it: `IpcSide`, and `webContents.postMessage`, which reaches the page as `send` does, with `MessagePortMain`s turned back into the page's ports. */
@@ -186,6 +187,8 @@ function joinSide (env: BusEnv, ipcMain: IpcMain, sender: WebContentsLike, realm
   const waiting: Array<() => void> = []
   /** Deliveries towards the page made before `open()`; `null` once it has run. */
   let queued: Array<() => void> | null = []
+  /** What hears main in the place of `ipcRenderer`'s listeners (`IpcSide.relay`). */
+  let relayed: Parameters<IpcSide['relay']>[0]
 
   const guard = (emitter: { emit: (event: string, ...args: unknown[]) => boolean }, event: string, ...args: unknown[]): void => {
     try { emitter.emit(event, ...args) } catch (error) { env.report(error) }
@@ -223,6 +226,10 @@ function joinSide (env: BusEnv, ipcMain: IpcMain, sender: WebContentsLike, realm
           const now = realm()
           try { if (now !== undefined) copy = copyPacket(copy, now, env.global, failure) } catch (error) { env.report(error); return }
         }
+        if (relayed !== undefined) {
+          relayed(channel, copy.args, copy.ports)
+          return
+        }
         const event: PageEvent = { sender: ipcRenderer, ports: copy.ports as MessagePort[] }
         guard(ipcRenderer, channel, event, ...copy.args)
       })
@@ -248,7 +255,11 @@ function joinSide (env: BusEnv, ipcMain: IpcMain, sender: WebContentsLike, realm
     }, failed)
   }
 
+  /** A destroyed window's page is gone in Electron: where its scripts still run here, main hears nothing more of them. */
+  const gone = (): boolean => (sender as { isDestroyed?: () => boolean }).isDestroyed?.() === true
+
   const sendSync = (channel: string, ...args: unknown[]): unknown => {
+    if (gone()) return undefined
     const { args: copies } = toMain({ args, ports: [] })
     for (let run = waiting.shift(); run !== undefined; run = waiting.shift()) run()
     const listeners = [...ipc.listeners(channel), ...ipcMain.listeners(channel)]
@@ -274,19 +285,29 @@ function joinSide (env: BusEnv, ipcMain: IpcMain, sender: WebContentsLike, realm
 
   const ipcRenderer: ElectronIpcRenderer = Object.assign(new EventEmitter(), {
     send (channel: string, ...args: unknown[]): void {
+      if (gone()) return
       const { args: copies } = toMain({ args, ports: [] })
-      post(() => { deliver('ipc-message', channel, mainEvent(sender, reply, []), copies) })
+      const run = (): void => { deliver('ipc-message', channel, mainEvent(sender, reply, []), copies) }
+      if (!draggingNow()) { post(run); return }
+      // Main hears a message sent during a `dragstart` inside it, which is where `startDrag` can work (`start-drag.ts`).
+      for (let before = waiting.shift(); before !== undefined; before = waiting.shift()) before()
+      run()
     },
     async invoke (channel: string, ...args: unknown[]): Promise<unknown> {
+      if (gone()) return await new Promise(() => {})
       const { args: copies } = toMain({ args, ports: [] })
       return await new Promise((resolve, reject) => { post(() => { answerInvoke(channel, copies, resolve, reject) }) })
     },
     sendSync,
     postMessage (channel: string, message: unknown, transfer?: readonly MessagePort[]): void {
+      if (gone()) return
       const packet = toMain({ args: [message], ports: pagePorts(transfer) })
       post(() => { deliver(null, channel, mainEvent(sender, reply, packet.ports.map((port) => new MessagePortMain(port as MessagePort))), packet.args) })
     },
-    sendToHost (): void {}
+    sendToHost (channel: string, ...args: unknown[]): void {
+      const { args: copies } = toMain({ args, ports: [] })
+      post(() => { guard(sender, 'ipc-message-host', mainEvent(sender, reply, []), channel, copies) })
+    }
   })
 
   return {
@@ -302,7 +323,13 @@ function joinSide (env: BusEnv, ipcMain: IpcMain, sender: WebContentsLike, realm
       })
       toPage(channel, { args: [message], ports }, NOT_CLONED)
     },
+    relay: (to) => { relayed = to },
+    reset: () => {
+      ipcRenderer.removeAllListeners()
+      queued ??= []
+    },
     open: () => {
+      watchDrags(page())
       const deliveries = queued
       queued = null
       for (const deliverToPage of deliveries ?? []) deliverToPage()

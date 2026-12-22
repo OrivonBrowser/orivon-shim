@@ -2,11 +2,11 @@
 // program and a WASI program of one site read the same ones.
 
 import type { FileStat } from '../../../contracts/handles.js'
-import { keepTimesNs } from '../../fs/times.js'
 import type { HostContext } from '../context.js'
 import { type Op, handleCall } from '../effects.js'
 import { Errno } from '../errno.js'
 import type { FdEntry } from '../fds.js'
+import { keepPathTimes } from '../path-ops.js'
 import { realtimeNs } from '../time.js'
 import { Fstflags, Rights } from './flags.js'
 import { denies } from './rights.js'
@@ -32,6 +32,6 @@ export function * fdTimes (ctx: HostContext, entry: FdEntry | undefined, atim: b
   const times = timesOf(atim, mtim, fstFlags)
   if (typeof times === 'number') return times
   const stat: FileStat = entry.kind === 'file' ? yield * handleCall<FileStat>(entry.handle, 'stat') : yield * ctx.stat(entry.path)
-  keepTimesNs(entry.path, stat, times.atimeNs, times.mtimeNs)
+  yield * keepPathTimes(entry.path, stat, times.atimeNs, times.mtimeNs)
   return Errno.SUCCESS
 }

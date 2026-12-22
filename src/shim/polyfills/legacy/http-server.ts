@@ -2,14 +2,15 @@
 // the helpers Node's own server calls on itself, built over the fields and keys the shim's `Server` has: `storeHTTPOptions`
 // stores the options it validates, `httpServerPreClose` closes idle connections. `setupConnectionsTracking` does nothing,
 // since the shim's server holds each timeout on a timer of its own and keeps no list of connections to sweep.
-// `_connectionListener` stays, as it does on `http`.
+// `_connectionListener` is `http`'s.
 
 import { invalidArgType, invalidOption, outOfRangeError } from '../../arg-errors.js'
 import { IncomingMessage } from '../../http/message.js'
-import { Server } from '../../http/server.js'
+import { Server, _connectionListener } from '../../http/server.js'
 import { ServerResponse } from '../../http/server-response.js'
 import { kIncomingMessage, kServerResponse } from '../../http/server-symbols.js'
 import { STATUS_CODES } from '../../http/status-codes.js'
+import { REFUSED_NAMES } from '../../refused-names.generated.js'
 import { refusingProxy } from '../../unimplemented.js'
 import { otherHttpServerMember } from './refusals.js'
 import { pinNames } from '../../pin-names.js'
@@ -71,8 +72,6 @@ function validateFunction (value: unknown, name: string): asserts value is () =>
 
 /**
  * Node's `storeHTTPOptions`, called on a server: it checks each option as Node does and stores it where the server reads it.
- * The shim's server applies the classes, `maxHeaderSize` and the four timeouts; `insecureHTTPParser`, `joinDuplicateHeaders`,
- * `rejectNonStandardBodyWrites`, `keepAliveTimeoutBuffer` and `shouldUpgradeCallback` are kept on the server and read by nothing.
  */
 export function storeHTTPOptions (this: HttpServerLike, options: HttpServerOptions): void {
   this[kIncomingMessage] = options.IncomingMessage || IncomingMessage
@@ -176,17 +175,18 @@ export function httpServerPreClose (server: HttpServerLike): void {
   clearInterval(server[kConnectionsCheckingInterval] as number | undefined)
 }
 
-export { STATUS_CODES, Server, ServerResponse, kServerResponse }
+export { STATUS_CODES, Server, ServerResponse, kServerResponse, _connectionListener }
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/http-server.js'
 
 // A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
 export default pinNames(refusingProxy({
-  STATUS_CODES, Server, ServerResponse, setupConnectionsTracking, storeHTTPOptions, kServerResponse, httpServerPreClose, kConnectionsCheckingInterval
-}, otherHttpServerMember), {
+  STATUS_CODES, Server, ServerResponse, _connectionListener, setupConnectionsTracking, storeHTTPOptions, kServerResponse, httpServerPreClose, kConnectionsCheckingInterval
+}, otherHttpServerMember, REFUSED_NAMES._http_server ?? []), {
   Server: 'Server',
   ServerResponse: 'ServerResponse',
+  _connectionListener: 'connectionListener',
   httpServerPreClose: 'httpServerPreClose',
   setupConnectionsTracking: 'setupConnectionsTracking',
   storeHTTPOptions: 'storeHTTPOptions'

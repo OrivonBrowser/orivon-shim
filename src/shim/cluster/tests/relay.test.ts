@@ -138,7 +138,7 @@ describe.skipIf(!hasJspi)('two workers on one port', () => {
     const answers: string[] = []
     for (let at = 0; at < 50; at++) answers.push(await exchange(port, `ping ${at}`))
     answers.forEach((answer, at) => { expect(answer).toMatch(new RegExp(`^w[12]:ping ${at}$`)) })
-  }, 30_000)
+  })
 
   it('take turns in round robin: one connection after another goes to the next worker', async () => {
     echoWorker('/server.js')
@@ -148,7 +148,7 @@ describe.skipIf(!hasJspi)('two workers on one port', () => {
     expect(served.filter((id) => id === 'w1')).toHaveLength(10)
     expect(served.filter((id) => id === 'w2')).toHaveLength(10)
     served.forEach((id, at) => { if (at > 0) expect(id).not.toBe(served[at - 1]) })
-  }, 30_000)
+  })
 
   it('go to the worker holding the fewest connections when the policy is SCHED_NONE', async () => {
     echoWorker('/server.js')
@@ -173,7 +173,7 @@ describe.skipIf(!hasJspi)('two workers on one port', () => {
     await first.closed
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect((await exchange(port, 'again')).slice(0, 2)).toBe(worker)
-  }, 30_000)
+  })
 
   it('carry megabytes both ways, in order and whole, with a slow reader holding the writer back', async () => {
     pipeWorker('/pipe.js')
@@ -206,7 +206,7 @@ describe.skipIf(!hasJspi)('two workers on one port', () => {
     const client = await open(port)
     await client.closed
     expect(client.received()).toBe(`127.0.0.1:${String(client.localPort)}:IPv4`)
-  }, 30_000)
+  })
 
   it('end a connection when the client half-closes: the worker sees the end and may still answer', async () => {
     workerModule('/server.js', ({ cluster, net, scope }) => {
@@ -221,7 +221,7 @@ describe.skipIf(!hasJspi)('two workers on one port', () => {
     })
     const { port } = await startCluster(1)
     expect(await exchange(port, 'all of it')).toBe('got all of it')
-  }, 30_000)
+  })
 
   it('lose a worker mid-connection: its clients are closed, the others go on, and the dead worker is gone', async () => {
     echoWorker('/server.js')
@@ -237,7 +237,7 @@ describe.skipIf(!hasJspi)('two workers on one port', () => {
     await victim.closed
     expect(Object.keys(primary.workers)).toEqual([String(survivor)])
     for (let at = 0; at < 5; at++) expect((await exchange(port, 'again')).slice(0, 2)).toBe(`w${survivor}`)
-  }, 30_000)
+  })
 
   it('stop listening when the last worker disconnects, and say so to cluster.disconnect', async () => {
     echoWorker('/server.js')
@@ -253,7 +253,7 @@ describe.skipIf(!hasJspi)('two workers on one port', () => {
       probe.once('connect', () => { probe.destroy(); resolve('connected') })
     })
     expect(refused).toBe('ECONNREFUSED')
-  }, 30_000)
+  })
 
   it('report a port that is taken as the error EADDRINUSE on the worker\'s server', async () => {
     const held = createRealServer()
@@ -271,5 +271,5 @@ describe.skipIf(!hasJspi)('two workers on one port', () => {
     primary.fork()
     await until(() => errors.length === 1)
     expect(errors).toEqual(['EADDRINUSE listen'])
-  }, 30_000)
+  })
 })

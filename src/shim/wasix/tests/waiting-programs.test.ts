@@ -9,7 +9,7 @@ import { buildGuest } from './support/guest-bundle.mjs'
 import { InputQueue, runProgram } from './support/run-program.js'
 
 let guestSource = ''
-beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
+beforeAll(async () => { guestSource = await buildGuest(esbuild) })
 
 const program = fixture('waiting')
 
@@ -185,10 +185,17 @@ describe('waiting on the WASIX host', () => {
 
   it('waits for the input of the site in poll', async () => {
     const stdin = new InputQueue()
-    setTimeout(() => { stdin.push(new TextEncoder().encode('typed')) }, 150)
-    setTimeout(() => { stdin.end() }, 300)
-    const result = await runProgram(program, { guestSource, args: ['waiting.wasm', 'input'], stdin })
-    expect(result.stdout.split('\n').slice(0, -1)).toEqual([
+    let written = ''
+    // Typed once the program has said that nothing was there yet, however long it took to start.
+    const stdout = (data: Uint8Array): void => {
+      const before = written
+      written += new TextDecoder().decode(data)
+      const says = (line: string): boolean => !before.includes(line) && written.includes(line)
+      if (says('nothing-yet')) setTimeout(() => { stdin.push(new TextEncoder().encode('typed')) }, 100)
+      if (says('read 5')) setTimeout(() => { stdin.end() }, 100)
+    }
+    await runProgram(program, { guestSource, args: ['waiting.wasm', 'input'], stdin, stdout })
+    expect(written.split('\n').slice(0, -1)).toEqual([
       'nothing-yet 0 0 in=0 out=0 hup=0 err=0 nval=0', 'waited 1 0', 'read 5 0', 'waited-end 1 0', 'end 0 0'
     ])
   })

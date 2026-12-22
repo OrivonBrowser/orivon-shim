@@ -1,6 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { OrivonShimError } from '../../errors.js'
-import { splitCommand } from '../command-line.js'
 import { loadProgram, programUrls } from '../program.js'
 
 const ORIGIN = 'https://app.test'
@@ -66,20 +64,5 @@ describe('loadProgram', () => {
     serve({ '/bin/broken.wasm': new Uint8Array([0x00, 0x61, 0x73, 0x6d, 9, 9, 9, 9]) })
     await expect(loadProgram('//elsewhere.test/tool', [], ORIGIN)).rejects.toMatchObject({ code: 'EACCES' })
     await expect(loadProgram('/bin/broken.wasm', [], ORIGIN)).rejects.toMatchObject({ code: 'ENOEXEC' })
-  })
-})
-
-describe('splitCommand', () => {
-  it('splits words and honours quotes and backslashes, as a shell splits a simple command', () => {
-    expect(splitCommand('git  clone "a b" \'c d\' e\\ f')).toEqual(['git', 'clone', 'a b', 'c d', 'e f'])
-    expect(splitCommand('say "quote \\" inside"')).toEqual(['say', 'quote " inside'])
-    expect(splitCommand('empty ""')).toEqual(['empty', ''])
-    expect(splitCommand('issue#42 "#quoted"')).toEqual(['issue#42', '#quoted'])
-  })
-
-  it('refuses by name a command that needs a shell: pipes, redirects, variables, globs', () => {
-    for (const command of ['a | b', 'a > out', 'echo $HOME', 'ls *.txt', 'a && b', 'echo "$HOME"', 'unterminated "quote', 'tool --flag # a comment']) {
-      expect(() => splitCommand(command)).toThrow(OrivonShimError)
-    }
   })
 })

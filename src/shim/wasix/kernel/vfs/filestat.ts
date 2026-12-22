@@ -4,7 +4,6 @@ import { type Filestat, type GuestMemory, unsigned } from '../../../wasi/memory.
 
 export interface FullFilestat extends Filestat {
   readonly dev?: bigint
-  readonly nlink?: bigint
   readonly atimNs?: bigint
   readonly ctimNs?: bigint
 }

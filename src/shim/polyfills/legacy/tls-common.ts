@@ -2,7 +2,8 @@
 // `translatePeerCertificate`, which turns the fields of a certificate a handle reports into the objects `getPeerCertificate`
 // answers with.
 
-import { SecureContext, createSecureContext } from '../../net/tls-context.js'
+import { SecureContext } from '../../net/tls-context.js'
+import { createSecureContext } from '../../tls-engine/secure-context.js'
 import { pinNames } from '../../pin-names.js'
 
 type Certificate = Record<string, unknown> & { issuerCertificate?: unknown, infoAccess?: unknown }

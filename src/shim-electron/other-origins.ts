@@ -34,10 +34,14 @@
 // session's cookies only with `credentials: 'include'`, and where the page keeps web security (`cors`) its answer is
 // read only if its `Access-Control-Allow-Origin`, as the session's hooks left it, allows that origin (and
 // `Access-Control-Allow-Credentials` allows the cookies), else the request fails as the browser's does; a `no-cors`
-// request answers an opaque response. No preflight request is sent: the check is made on the answer.
+// request answers an opaque response. One that is more than a form could send (`cors-preflight.ts`) asks the other origin
+// first with `OPTIONS`, at the address it goes to and at each it is redirected to, and fails unless the answer allows it.
+// The answer to that question is not kept: the next such request asks again.
 
 import { clientFetch, opaqueAnswer, type NodeLayer, type ResponseClasses } from './client-fetch.js'
 import type { Connections } from './connections.js'
+import { allowsOrigin, mayCross } from './cors-preflight.js'
+import type { SchemeTable } from './protocol.js'
 import { otherOriginXhr, type XhrDeps } from './other-origins-xhr.js'
 import type { RealmGlobal } from './seams.js'
 import type { CookieAccess } from './session-cookies.js'
@@ -60,6 +64,10 @@ export interface OtherOriginsDeps {
   readonly origin?: string | undefined
   /** With `origin`: `true` where the page keeps web security, so an answer from another origin is read only as CORS allows it. */
   readonly cors?: boolean | undefined
+  /** Which requests of other origins the client takes; every one where left out. The rest stay the browser's. */
+  readonly only?: ((url: URL) => boolean) | undefined
+  /** The schemes a `webRequest` redirect may lead to. */
+  readonly schemes?: (() => SchemeTable | undefined) | undefined
   readonly warn: (message: string) => void
 }
 
@@ -82,7 +90,11 @@ interface PageRealm extends RealmGlobal {
   readonly XMLSerializer?: typeof XMLSerializer
 }
 
-const opened = new WeakSet<object>()
+/** What each realm opened reads of its deps: a later call for the realm replaces them. */
+const opened = new WeakMap<object, { deps: OtherOriginsDeps }>()
+
+/** Whether `realm` was opened. */
+export const isOpened = (realm: object): boolean => opened.has(realm)
 
 /** Whether `input` is a `Request`, of any realm. */
 const isRequest = (input: unknown): input is Request =>
@@ -103,22 +115,20 @@ function isOther (realm: PageRealm, url: URL): boolean {
   return (url.protocol === 'http:' || url.protocol === 'https:') && url.origin !== realm.location?.origin
 }
 
-/** Whether an answer whose headers are `headers` lets a page of `origin` read it, as the browser's CORS check says. */
-function allows (headers: Headers, origin: string, credentials: boolean): boolean {
-  const allowed = headers.get('access-control-allow-origin')?.trim()
-  if (allowed === '*') return !credentials
-  if (allowed !== origin) return false
-  return !credentials || headers.get('access-control-allow-credentials')?.trim() === 'true'
-}
-
 /**
  * Gives `realm`, the page of a window without web security, or of a view with no boot, the `fetch` and the `XMLHttpRequest` the comment at the
  * top of this file says. Once per realm.
  */
-export function openToOtherOrigins (realm: PageRealm, deps: OtherOriginsDeps): void {
+export function openToOtherOrigins (realm: PageRealm, given: OtherOriginsDeps): void {
   const own = realm.fetch
-  if (opened.has(realm) || typeof own !== 'function') return
-  opened.add(realm)
+  const before = opened.get(realm)
+  if (before !== undefined) { before.deps = given; return }
+  if (typeof own !== 'function') return
+  const state = { deps: given }
+  opened.set(realm, state)
+  // Read through, so that the deps of a window opened later without web security replace those of the hooks.
+  const deps = new Proxy({} as OtherOriginsDeps, { get: (_, key) => Reflect.get(state.deps, key) })
+  const taken = (url: URL): boolean => isOther(realm, url) && state.deps.only?.(url) !== false
   const classes: ResponseClasses = { Response: realm.Response ?? Response, Headers: realm.Headers ?? Headers, ReadableStream: realm.ReadableStream ?? ReadableStream }
   const PageRequest = realm.Request ?? Request
   let said = false
@@ -146,9 +156,23 @@ export function openToOtherOrigins (realm: PageRealm, deps: OtherOriginsDeps): v
     // The header a browser adds for a page of that origin: to another origin, and to its own for a method that may change something.
     const own = origin !== undefined && (!same || (request.method !== 'GET' && request.method !== 'HEAD')) ? new Headers([['origin', origin]]) : undefined
     const connections = deps.connections?.()
-    const answer = await clientFetch({ node, access, userAgent: deps.userAgent(), classes, own, page: true, hooks: hooks === undefined ? undefined : { hooks, asker }, connections }, url, request)
+    const common = { node, userAgent: deps.userAgent(), classes, page: true, hooks: hooks === undefined ? undefined : { hooks, asker }, connections }
+    /** Whether the page may send this request, by now a `method`, to `to`. */
+    const crosses = async (to: URL, method: string): Promise<boolean> => {
+      if (origin === undefined || deps.cors !== true || to.origin === origin) return true
+      if (request.mode === 'same-origin') return false
+      if (request.mode === 'no-cors') return true
+      const headers = new Headers(request.headers)
+      // What a redirect to another origin takes off the request (`client-fetch.ts`).
+      if (to.origin !== url.origin) headers.delete('authorization')
+      if (method !== request.method) headers.delete('content-type')
+      return await mayCross({ method, headers, credentials: request.credentials === 'include' }, origin, async (own) =>
+        await clientFetch({ ...common, access: undefined, own }, to, new PageRequest(to.href, { method: 'OPTIONS', redirect: 'manual', credentials: 'omit', signal: request.signal })))
+    }
+    if (!await crosses(url, request.method)) throw new TypeError('Failed to fetch')
+    const answer = await clientFetch({ ...common, access, own, schemes: deps.schemes?.(), redirected: async (_status, method, to) => await crosses(new URL(to), method) }, url, request)
     if (origin === undefined || deps.cors !== true || new URL(answer.url || url.href).origin === origin) return answer
-    if (request.mode !== 'no-cors' && allows(answer.headers, origin, request.credentials === 'include')) return answer
+    if (request.mode !== 'no-cors' && allowsOrigin(answer.headers, origin, request.credentials === 'include')) return answer
     await answer.body?.cancel().catch(() => {})
     if (request.mode === 'no-cors') return opaqueAnswer(classes)
     throw new TypeError('Failed to fetch')
@@ -156,7 +180,7 @@ export function openToOtherOrigins (realm: PageRealm, deps: OtherOriginsDeps): v
 
   realm.fetch = function fetch (input: unknown, ...rest: unknown[]): Promise<Response> {
     const url = addressOf(realm, input)
-    const node = url !== undefined && isOther(realm, url) ? layer() : undefined
+    const node = url !== undefined && taken(url) ? layer() : undefined
     if (node === undefined || url === undefined) return browsers(input, rest)
     return (async () => {
       // The page's own Request reads the arguments as the browser's fetch would: what it refuses rejects here, and a header a page may not write is
@@ -170,7 +194,7 @@ export function openToOtherOrigins (realm: PageRealm, deps: OtherOriginsDeps): v
   const xhrRealm: XhrDeps['realm'] = { Request: PageRequest, AbortController: realm.AbortController ?? AbortController, Event: PageEvent, ProgressEvent: PageProgress, DOMException: PageException }
   realm.XMLHttpRequest = otherOriginXhr(Native, {
     resolve: (address) => addressOf(realm, address),
-    takes: (url) => isOther(realm, url) && layer() !== undefined,
+    takes: (url) => taken(url) && layer() !== undefined,
     send: async (request) => {
       const node = deps.node()
       if (node === undefined) throw new TypeError('Failed to fetch')

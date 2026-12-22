@@ -228,7 +228,7 @@ describe('worker_threads.locks', () => {
     const over = await run(asManager(platformLockManager(browser.locks)), 'over')
     for (const label of Object.keys(scenarios)) expect(over[label], label).toEqual(node[label])
     expect(browser.illFormed).toEqual([])
-  }, 20_000)
+  })
 
   describe('over the platform\'s manager, in a realm that can end on its own', () => {
     /** The realm's liveness as a thread publishes it, with the order of what it was asked and what happened. */

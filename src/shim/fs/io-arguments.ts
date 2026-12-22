@@ -136,7 +136,8 @@ export function readArguments (args: readonly unknown[], forCallback: boolean): 
     } else if (args.length === 3) {
       if (!ArrayBuffer.isView(buffer)) {
         params = buffer
-        buffer = fieldsOf(params).buffer ?? defaultBuffer()
+        // Node's destructuring default: only a buffer that is `undefined` is made.
+        buffer = fieldsOf(params).buffer === undefined ? defaultBuffer() : fieldsOf(params).buffer
       }
       callback = offset
     } else {

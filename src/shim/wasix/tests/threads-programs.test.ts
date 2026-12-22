@@ -9,7 +9,7 @@ import { buildGuest } from './support/guest-bundle.mjs'
 import { runProgram, type RunResult } from './support/run-program.js'
 
 let guestSource = ''
-beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
+beforeAll(async () => { guestSource = await buildGuest(esbuild) })
 
 const program = fixture('threads')
 
@@ -32,7 +32,7 @@ describe('a program with threads', () => {
     ['grow', 'written past the old end\n']
   ])('%s', async (name, stdout) => {
     expect(await run(name)).toMatchObject({ stdout, code: 0 })
-  }, 30_000)
+  })
 
   it('ends with the code a thread exits with while others wait', async () => {
     expect(await run('exit-thread')).toMatchObject({ stdout: 'thread exits the program\n', code: 7 })

@@ -18,10 +18,18 @@
 // `frame-globals.ts`, its first import, gives the frame Node's globals before any built-in is evaluated, and the runtime
 // it composes there answers built-ins evaluated in the frame, beside an `electron` over the app the tab runs.
 //
+// A page of the app's that is not the app's own (`isolated-page.ts`) starts with this script too, for its first import
+// alone: that starts the page's agent, and nothing after it is evaluated there.
+//
 // Unlike the plugin beside it, this file runs in the page.
 
-// First: a module below reads Node's globals as it loads.
+// First: in a page that is not the app's own, nothing below may run.
+import '../../shim-electron/isolated-start.js'
+// Then: a module below reads Node's globals as it loads.
 import './frame-globals.js'
+// The app's bundles hold no built-in, so what a file of theirs would add for its own words is loaded here.
+import '../polyfills/cjs-builtins-all.js'
+import '../polyfills/process-bindings.js'
 import { REAL_FACTORIES } from '../../shim-electron/factories.js'
 import { startSharedRuntime } from '../../shim-electron/runtime.js'
 import type { RuntimeApi } from '../../shim-electron/seams.js'

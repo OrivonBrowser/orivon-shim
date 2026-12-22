@@ -25,6 +25,7 @@ import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
 import { siteUrl } from './page-hold.js'
 import type { ModuleFactory, RuntimeParts } from './seams.js'
+import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
 // ---- The seam to the launch
@@ -45,6 +46,8 @@ export interface UtilityStart {
   readonly identity: BootConfig['identity']
   /** `process.argv` of the process: the executable, the path `fork` was given, then its arguments. */
   readonly argv: readonly string[]
+  /** `options.execArgv`: `process.execArgv` of the process, and what Node's flags among them change. */
+  readonly execArgv: readonly string[]
   /** `options.env`, or main's `process.env` where none was given. */
   readonly env: Readonly<Record<string, string>>
   /** `options.cwd`. Left out, the launch gives the process the page's own. */
@@ -169,12 +172,23 @@ export function unlistedProcess (api: string, path: string, config: Pick<BootCon
     'build again: the build bundles each listed file, and that bundle is what runs.'
 }
 
+/** The sentence for a preload script's path that names no listed file, or more than one. */
+export function unlistedPreload (api: string, path: string, config: Pick<BootConfig, 'processes' | 'appPath'>, found: readonly string[]): string {
+  if (found.length > 1) {
+    return `${api}('${path}'): more than one listed preload script has this name (${found.join(', ')}). Name the file by its ` +
+      `path under the app path (${config.appPath}/<the path orivon.json lists>), which names one.`
+  }
+  const listed = Object.keys(config.processes)
+  return `${api}('${path}'): this file is not one of the preload scripts the build listed (${listed.length > 0 ? listed.join(', ') : 'it listed none'}). ` +
+    'The build bundles each listed file, and that bundle is what runs.'
+}
+
 // ---- fork
 
 const API = 'utilityProcess.fork'
 const DEFAULT_NAME = 'Node Utility Process'
 
-/** Electron's `ForkOptions`, as much of it as a tab reads. `execArgv` and the options of a session name things a Worker has none of: they are checked as Electron checks them, then ignored. */
+/** Electron's `ForkOptions`, as much of it as a tab reads. The options of a session name things a Worker has none of: they are ignored. */
 export interface ForkOptions {
   readonly env?: Readonly<Record<string, unknown>>
   readonly cwd?: string
@@ -324,6 +338,7 @@ export function createUtilityProcess (parts: RuntimeParts, launch: () => Utility
         mainDirname: config.mainDirname,
         identity: config.identity,
         argv: [own?.execPath ?? '', modulePath, ...args],
+        execArgv: Array.isArray(options.execArgv) ? options.execArgv.map(String) : [],
         env: environmentOf(options.env ?? own?.env ?? {}),
         cwd: options.cwd !== undefined && options.cwd !== null && options.cwd !== '' ? options.cwd : undefined,
         stdout,
@@ -336,5 +351,5 @@ export function createUtilityProcess (parts: RuntimeParts, launch: () => Utility
 
 /** What this file adds to `electron`: `utilityProcess`. A member of it other than `fork` is a function that throws by its name. */
 export const utilityProcessModule: ModuleFactory = (parts) => ({
-  utilityProcess: refusingProxy(createUtilityProcess(parts), (member) => notConsidered(`utilityProcess.${member}`))
+  utilityProcess: refusingProxy(createUtilityProcess(parts), (member) => notConsidered(`utilityProcess.${member}`), REFUSED_MEMBERS.utilityProcess ?? [])
 })

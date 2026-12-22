@@ -92,6 +92,7 @@ describe('fork', () => {
       mainDirname: `${APP}/build/main`,
       identity: CONFIG.identity,
       argv: ['/orivon/app/electron', `${APP}/build/main/server.js`, '--subprocess', '1.2.3'],
+      execArgv: [],
       env: { MODE: 'test' },
       cwd: undefined,
       stdout: 'pipe',
@@ -307,14 +308,14 @@ describe('listedProcesses', () => {
 })
 
 describe('the module', () => {
-  it('adds utilityProcess to electron: fork over the registered launch, and any other name a function that throws by that name', () => {
+  it('adds utilityProcess to electron: fork over the registered launch, and a name Electron does not have is undefined', () => {
     const { launch, launched } = fakeLaunch()
     registerUtilityLaunch(launch)
-    const { utilityProcess } = utilityProcessModule(ready()) as { utilityProcess: { fork: (path: string) => { pid: unknown }, other: () => unknown } }
+    const { utilityProcess } = utilityProcessModule(ready()) as { utilityProcess: { fork: (path: string) => { pid: unknown }, other?: unknown } }
 
     expect(utilityProcess.fork(`${APP}/server.ts`).pid).toBeUndefined()
     expect(launched).toHaveLength(1)
-    expect(() => utilityProcess.other()).toThrow(expect.objectContaining({ name: 'ElectronShimError', api: 'utilityProcess.other' }))
+    expect(utilityProcess.other).toBeUndefined()
   })
 
   it('throws by name while no launch is registered', () => {

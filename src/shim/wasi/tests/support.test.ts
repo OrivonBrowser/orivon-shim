@@ -115,12 +115,14 @@ describe('what the rows say, asked of the host', () => {
     expect(await hh.call('sock_shutdown', fd, 0)).toBe(Errno.NOTSOCK)
   })
 
-  it('path_link refuses as a volume with no hard links does', async () => {
+  it('path_link gives a file a second name', async () => {
     const hh = await harness()
     await open(hh, 'a')
     const length = hh.put(PATH, 'a')
     const other = hh.put(PATH + 32, 'b')
-    expect(await hh.call('path_link', ROOT, 0, PATH, length, ROOT, PATH + 32, other)).toBe(Errno.PERM)
+    expect(await hh.call('path_link', ROOT, 0, PATH, length, ROOT, PATH + 32, other)).toBe(Errno.SUCCESS)
+    expect(await hh.call('path_filestat_get', ROOT, 0, PATH + 32, other, OUT)).toBe(Errno.SUCCESS)
+    expect(hh.u64(OUT + 24)).toBe(2n)
   })
 
   it('a program reads four clocks, whose resolution is 1 microsecond', async () => {

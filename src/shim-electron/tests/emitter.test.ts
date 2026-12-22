@@ -232,7 +232,7 @@ describe('EventEmitter, as the Electron objects here use it', () => {
 
   it('works through the proxy that refuses unknown members: one list of listeners, whichever side registers', () => {
     const target = new EventEmitter()
-    const wrapped = refusingProxy(target, (member) => new Error(`no ${member}`))
+    const wrapped = refusingProxy(target, (member) => new Error(`no ${member}`), [])
     const seen: unknown[] = []
     expect(wrapped.on('x', () => { seen.push('through the proxy') })).toBe(wrapped)
     target.on('x', () => { seen.push('on the object') })

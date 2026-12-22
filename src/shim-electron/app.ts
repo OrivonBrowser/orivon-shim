@@ -5,16 +5,20 @@
 //
 // Of the events, `will-finish-launching` and `ready` fire when the boot says main has been evaluated,
 // `web-contents-created` and `browser-window-created` as the window model makes a window, and `open-url` as the
-// person sends the app a link (`app-links.ts`). The others (`window-all-closed`, `before-quit`, `will-quit`, `quit`,
-// `activate`, `second-instance`, `open-file` and the rest) never fire: a tab closes without telling the page, and
-// has no second instance, dock or file association. An app's own event names work as on any emitter.
+// person sends the app a link (`app-links.ts`). The quitting events fire as `app-quit.ts` says, `second-instance` as
+// a later tab of the site asks for the instance lock (`instance-lock.ts`), `browser-window-focus` and `-blur` as the
+// tab does (`tab-window-events.ts`). `activate`, `open-file` and the rest of the events of a dock or a file
+// association never fire. An app's own event names work as on any emitter.
 //
 // handle-contracts.md's binding requirement 5: a synchronous member answers from a value captured at acquisition,
 // never from a cache an event fills in later. Acquisition is `load()`, which the boot awaits before main runs.
 
+import { createAppQuit, type QuitWindow } from './app-quit.js'
 import { createAppLinks, currentDefaults, feedOpenUrl, type ElectronAppLinks } from './app-links.js'
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
+import { createInstanceLock } from './instance-lock.js'
+import { watchTabWindow, type TabWindow } from './tab-window-events.js'
 import type { AppCore, AppLike, EventName, Listener, RealmGlobal, RuntimeEnv } from './seams.js'
 import type { Manifest } from '../contracts/manifest.js'
 
@@ -100,7 +104,10 @@ export interface ElectronApp extends EventEmitter, AppLike, ElectronAppLinks {
   getPreferredSystemLanguages (): string[]
   /** The region of `getLocale()`, upper case; `''` for a language with none. */
   getLocaleCountryCode (): string
-  /** `true`: a tab is the one instance as far as the app can tell. `second-instance` never fires. */
+  /**
+   * `true` for the first tab of the site: it holds the instance lock, and hears each later one as `second-instance`
+   * with its `argv`, `cwd` and `additionalData`. A later tab gets `false`, and its `app.quit()` offers to use it here instead.
+   */
   requestSingleInstanceLock (additionalData?: Record<string, unknown>): boolean
   /** Whether the app asked for the lock and has not released it. */
   hasSingleInstanceLock (): boolean
@@ -133,14 +140,11 @@ export interface ElectronApp extends EventEmitter, AppLike, ElectronAppLinks {
   focus (options?: object): void
   hide (): void
   show (): void
-  /**
-   * `quit`, `exit` and `relaunch` cannot close or restart a tab, and fire no event (`before-quit`, `will-quit` and
-   * `quit` never fire). While the page is held, before the first window has loaded, each hands an `ElectronShimError`
-   * naming the call (`desktop-shell`) to the runtime's error path, and the boot shows it over the page; the app's
-   * code goes on running, and a window that loads later still shows the page. Afterwards each does nothing.
-   */
+  /** As Electron quits, ending in a screen that starts nothing of the app (`app-quit.ts`). */
   quit (): void
+  /** No `before-quit`, `close` or `will-quit`. */
   exit (exitCode?: number): void
+  /** Has the end of the next `quit` or `exit` start the app again. */
   relaunch (options?: object): void
 }
 
@@ -286,6 +290,17 @@ async function packageName (env: RuntimeEnv): Promise<string | undefined> {
   return undefined
 }
 
+/**
+ * The manifest of a page that has none, so that such a page still gets ready: the name its document or its host gives
+ * and version `0.0.0`. Any other failure to read the manifest is thrown on.
+ */
+function unlisted (env: RuntimeEnv, error: unknown): Manifest {
+  if (!(error instanceof Error) || !error.message.includes('no manifest registered')) throw error
+  const host = env.global.location?.host ?? ''
+  const name = env.global.document?.title.trim() || host || 'app'
+  return { orivonApiVersion: 0, id: host || 'app', name, version: '0.0.0', entry: 'index.html', capabilities: {} }
+}
+
 /** `app.ts`'s part: `electron.app`, and the calls by which the boot (`load`, `ready`) and the window model (`windowCreated`) drive it. */
 export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: ElectronApp } {
   const paths = createPaths(env)
@@ -296,7 +311,13 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
   let fromPackage: string | undefined
   let renamed: string | undefined
   let agent: string | undefined
-  let locked = false
+  let requested = false
+  let released = false
+  const windows: QuitWindow[] = []
+  const lock = createInstanceLock(env.global)
+  const held = (): boolean => released || lock.held()
+  /** `second-instance` tabs that asked before `ready`. */
+  const waiting: Array<[string[], string, unknown]> = []
   let isReady = false
   let loading: Promise<void> | undefined
   let markReady = (): void => {}
@@ -311,12 +332,16 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
   const beforeReady = (api: string): void => {
     if (isReady) throw refuse(`app.${api}`, 'invalid-usage', `app.${api}() can only be called before app is ready`)
   }
-  const cannotClose = (api: string, call: string, what: string): void => {
-    if (!env.page.held) return
-    env.report(refuse(api, 'desktop-shell', `${call} was called before the app's first window loaded. ${what}`))
+  const tell = (event: string, ...args: unknown[]): void => {
+    try { app.emit(event, newEvent(), ...args) } catch (error) { env.report(error) }
+  }
+  const second = (argv: string[], cwd: string, additionalData: unknown): void => {
+    if (!requested) return
+    if (isReady) tell('second-instance', argv, cwd, additionalData)
+    else waiting.push([argv, cwd, additionalData])
   }
 
-  const links = createAppLinks({ orivon: env.orivon, declared: () => manifest?.capabilities.protocols ?? [], defaults, isReady: () => isReady })
+  const links = createAppLinks({ global: env.global, orivon: env.orivon, declared: () => manifest?.capabilities.protocols ?? [], defaults, isReady: () => isReady })
   const feed = feedOpenUrl(env.orivon, () => app.listenerCount('open-url') > 0, (url) => {
     try {
       app.emit('open-url', newEvent(), url)
@@ -367,9 +392,26 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
     getSystemLocale (): string { return localeOf(env.global) }
     getPreferredSystemLanguages (): string[] { return languagesOf(env.global) }
     getLocaleCountryCode (): string { return countryOf(localeOf(env.global)) }
-    requestSingleInstanceLock (): boolean { locked = true; return true }
-    hasSingleInstanceLock (): boolean { return locked }
-    releaseSingleInstanceLock (): void { locked = false }
+    requestSingleInstanceLock (additionalData?: Record<string, unknown>): boolean {
+      requested = true
+      if (released) void lock.acquire().then(() => { released = false })
+      if (held()) return true
+      const process = env.global.process as { argv?: string[], cwd?: () => string } | undefined
+      try {
+        lock.announce({ argv: [...process?.argv ?? []], cwd: process?.cwd?.() ?? ROOT, additionalData })
+      } catch (error) {
+        env.report(error)
+      }
+      return false
+    }
+
+    hasSingleInstanceLock (): boolean { return requested && held() }
+    releaseSingleInstanceLock (): void {
+      if (!requested) return
+      requested = false
+      released = true
+      lock.release()
+    }
     setAsDefaultProtocolClient (protocol: string): boolean { return links.setAsDefaultProtocolClient(protocol) }
     removeAsDefaultProtocolClient (protocol: string): boolean { return links.removeAsDefaultProtocolClient(protocol) }
     isDefaultProtocolClient (protocol: string): boolean { return links.isDefaultProtocolClient(protocol) }
@@ -401,17 +443,33 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
     focus (): void {}
     hide (): void {}
     show (): void {}
-    quit (): void { cannotClose('app.quit', 'app.quit()', 'A tab cannot close itself: nothing quits, and the app goes on running.') }
-    exit (exitCode = 0): void { cannotClose('app.exit', `app.exit(${String(exitCode)})`, 'A tab cannot close itself: nothing exits, and the app goes on running.') }
-    relaunch (): void { cannotClose('app.relaunch', 'app.relaunch()', 'A tab cannot restart the app; reloading the tab starts it again.') }
+    quit (): void { quitting.quit() }
+    exit (exitCode = 0): void { quitting.exit(exitCode) }
+    relaunch (): void { quitting.relaunch() }
   }
   const app = new App()
+  const quitting = createAppQuit({
+    global: env.global,
+    app: () => app,
+    windows: () => windows,
+    lock: {
+      refused: () => requested && !held(),
+      takeOver: () => { lock.takeOver() },
+      release: () => { lock.release() }
+    },
+    name: () => renamed ?? fromPackage ?? manifest?.name ?? 'The app',
+    boots: env.config !== null,
+    isReady: () => isReady,
+    report: env.report
+  })
 
   return {
     app,
     load: () => {
       loading ??= (async () => {
-        const arrived = await env.orivon.app.manifest()
+        const arrived = await env.orivon.app.manifest().catch((error: unknown) => unlisted(env, error))
+        await lock.acquire()
+        lock.listen(({ argv, cwd, additionalData }) => { second(argv, cwd, additionalData) }, () => { quitting.quit() })
         const [held, named] = await Promise.all([currentDefaults(env.orivon, arrived.capabilities.protocols ?? []), packageName(env)])
         for (const scheme of held) defaults.add(scheme)
         fromPackage = named
@@ -432,6 +490,8 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
           errors.push(error)
         }
       }
+      for (const each of waiting.splice(0)) tell('second-instance', ...each)
+      links.ready()
       for (const error of errors.slice(1)) env.report(error)
       if (errors.length > 0) throw errors[0]
     },
@@ -441,7 +501,11 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
         seen.add(window.webContents)
         app.emit('web-contents-created', newEvent(), window.webContents)
       }
+      windows.push(window)
+      quitting.windowOpened()
+      if (window.id === 1) watchTabWindow(env.global, app, window as TabWindow, env.report)
       app.emit('browser-window-created', newEvent(), window)
-    }
+    },
+    windowClosed: () => { quitting.windowClosed() }
   }
 }

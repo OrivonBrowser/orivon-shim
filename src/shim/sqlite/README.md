@@ -13,6 +13,9 @@ additions says why this package). Durable: WebAssembly and the synchronous file 
 | `engine-types.ts` | The part of the package's API used, typed by hand |
 | `stack.ts` | The engine's C stack: what is left of it, checked where a call enters the engine |
 | `vfs.ts`, `files.ts`, `buffered-file.ts` | The SQLite VFS over the app's files, and the calls it makes |
+| `page-database-files.ts` | The files of a page's main thread (section On the page) |
+| `held.ts`, `held-esm.ts` | The engine's load, put before a program by the plugin |
+| `database-file.ts`, `lock-folder.ts`, `lock-timing.ts` | One database's shared handle and lock states, the lock folder between threads, and its times |
 | `database.ts`, `statement.ts` | `DatabaseSync`, `StatementSync` |
 | `errors.ts`, `constants.ts`, `index.ts` | Node's error shapes, `sqlite.constants`, the module |
 | `functions.ts` | Scalar SQL functions written in JavaScript: how values cross, and how an exception fails the call |
@@ -29,15 +32,17 @@ confinement and synchronous channel `fs.openSync` uses), [`../virtual-root.ts`](
 
 ## What an app must do
 
-- **Import `sqlite/ready.ts` before the module that opens a database.** The engine starts
-  asynchronously, and `new DatabaseSync()` cannot wait. `ready.ts` is one top-level `await`, so the
-  bundle is an ES module (a fork's bundle is imported as one) and the entry imports it first, then
-  the code that requires `node:sqlite`: `import 'orivon-node-shim/sqlite-ready'` in a bundle the
-  package's plugin builds, `import '@orivon/shim/node/sqlite/ready'` with another bundler (the
-  compiled module, which shares the engine with `@orivon/shim/node/sqlite`). The module's own
-  `require('node:sqlite')` may then be CommonJS: `index.ts` never imports `ready.ts`, since a bundler
-  refuses a `require()` of anything that contains a top-level `await`. Before the engine has loaded, `new
-  DatabaseSync()` refuses by name and says this.
+- **Nothing, for the engine, in a bundle the package's plugin builds**, as an ES module or a classic script, for a
+  page, a thread or a child. The engine starts asynchronously and `new DatabaseSync()` cannot wait, so the plugin puts
+  its load before an entry whose program or packages name `DatabaseSync` or `better-sqlite3` ([`held.ts`](held.ts)).
+  A classic script then starts after `load` has settled: a Worker's runtime waits for it
+  ([`../worker/held-program.ts`](../worker/held-program.ts)) and says where the script is served, which the engine
+  reads to fetch `sqlite3.wasm` ([`tests/sqlite-worker.test.ts`](../bundler/tests/sqlite-worker.test.ts)).
+  Another build imports
+  [`ready.ts`](ready.ts) before the code that requires `node:sqlite` (`@orivon/shim/node/sqlite/ready`, the compiled
+  module, which shares the engine with `@orivon/shim/node/sqlite`): it is one top-level `await`, so the bundle is an
+  ES module. `index.ts` never imports it, since a bundler refuses a `require()` of anything that contains a top-level
+  `await`. Before the engine has loaded, `new DatabaseSync()` refuses by name and says this.
 - **Ship `sqlite3.wasm` beside the bundle** (it is `@sqlite.org/sqlite-wasm/sqlite3.wasm`), or call
   `loadSqliteEngine({ wasmBinary })` from a ready module of the app's own.
 - **Bundle the package with the `browser` or `import` condition.** Its `node` condition names a build
@@ -50,7 +55,7 @@ Code written for the npm package `better-sqlite3` (synchronous, v9 to v12) runs 
 points the name `better-sqlite3` at that file.** [`../bundler/`](../bundler/README.md)'s plugin does
 it for a port; another build aliases `better-sqlite3` to the file itself, and for a CommonJS
 `require('better-sqlite3')` exports the default. Everything in section What an app must do applies: the
-engine is loaded first, and a database file works only in a forked child or thread of an isolated app.
+engine is loaded first.
 
 **Built:** `new Database(filename, options)` and `Database(filename, options)` (options `readonly`,
 `fileMustExist`, `timeout`, `verbose`, `nativeBinding`, the last ignored); `name`, `open`,
@@ -94,8 +99,8 @@ statement used while an iterator is open is not refused; the limits of section W
 
 ## What works, and where
 
-**`:memory:` (and an empty name) work everywhere**, on the page too, and make no file call: the engine's
-own in-memory storage. **A database file works only in a forked child or `worker_threads.Worker` of a
+**`:memory:` (and an empty name) work everywhere** and make no file call: the engine's own in-memory storage. **A
+database file works on the page (section On the page) and in a forked child or `worker_threads.Worker` of a
 cross-origin isolated app**, over the synchronous file calls ([`ADR-0016`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)'s
 amendment); anywhere else `new DatabaseSync('<path>')` throws a named `OrivonShimError` saying so. A path is
 one of the app's files, relative or under `/orivon/app`. As in Node, the directory must exist.
@@ -133,23 +138,14 @@ prepares a statement, whether each step is allowed: it answers `constants.SQLITE
 and a throw or a bad answer fails the call that prepared the statement with that error
 ([`tests/authorizer.test.ts`](tests/authorizer.test.ts)).
 
-`enableLoadExtension(false)` returns, `enableLoadExtension(true)` and `loadExtension()` answer Node's
-`ERR_INVALID_STATE` for a database opened without `allowExtension`, which is every database here.
+`allowExtension` is accepted, and `loadExtension` and `enableLoadExtension` check as Node's do. WebAssembly loads no
+native library, so `loadExtension` then throws Node's `ERR_LOAD_SQLITE_EXTENSION` for a file that cannot be opened.
 
-**Refused by name, `'not-built'`:** the `allowExtension` option as `true`: a native extension cannot be loaded into
-WebAssembly.
-
-**Different from Node:** no locking, so one connection uses a file at a time, and the engine holds the app to it: a
-second `DatabaseSync` on a database file the same engine has open (any spelling of its path, read-only or not), an
-`ATTACH` of it and a `VACUUM INTO` it throw `database is locked` (`errcode` 5), where Node allows several connections.
-Close a connection before another opens its file: one that is only dropped still holds it until it is collected. **A
-connection to the file in another `Worker` or process is not seen from here**, and two of them corrupt the file or lose
-commits, so an app opens each database file in one thread only. The write-ahead log works
-(`pragma journal_mode = wal`, checkpoints, [`tests/wal.test.ts`](tests/wal.test.ts)), but its index is memory in
-the engine's heap and no `-shm` file is made, and SQLite pads each commit in the log to a sector with a copy of its
-last frame, as it does where a file system does not promise powersafe overwrite, so a log is a little larger than
-Node's; `location()` returns the path as given, not resolved against a
-directory; a name is never a `file:` URI; the engine's defaults are its own (8 KiB pages, a 16 MiB page cache, and
+**Different from Node:** a killed thread's lock is cleared late (section Locks); the write-ahead
+log's index is memory in the engine's heap: no `-shm` file is made, SQLite pads each commit in the log to a sector
+with a copy of its last frame, as it does where a file system does not promise powersafe overwrite, and
+`wal_checkpoint` copies nothing while another realm reads or writes; `location()` returns the path as given, not
+resolved against a directory; a name is never a `file:` URI; the engine's defaults are its own (8 KiB pages, a 16 MiB page cache, and
 temporary tables and sorts in memory unless `pragma temp_store = file`); the three constructors are bound
 functions shaped as Node's are (own keys `length`, `name`, `arguments`, `caller`, `prototype`, `length` 0, Node's error
 for a call or a construction, a subclass through `new.target`), but `String(DatabaseSync)` prints
@@ -204,22 +200,108 @@ size exceeded`, as Node does for the same recursion, with 64 KiB left. The stack
 ([`tests/engine-surface.test.ts`](tests/engine-surface.test.ts) fails when an upgrade moves it, and
 [`tests/c-stack.test.ts`](tests/c-stack.test.ts) holds the recursions).
 
-**The VFS is `unix-none`'s locking with a rollback journal or a write-ahead log.** `xLock` and `xUnlock` succeed and
-`xCheckReservedLock` answers "no": nothing else writes a file this connection uses, which `xOpen` makes true within one
-engine by refusing a second open of a database file as `SQLITE_BUSY`. The journal is a real file
-beside the database, so a crash leaves a hot journal that the next open plays back; the tests replay a crash at
-every file call of a large commit and check the result is the old state or the new one. The write-ahead log is a real
-file too (`-wal`), and the shared-memory calls (`xShmMap`, `xShmLock`, `xShmBarrier`, `xShmUnmap`) hand out zeroed
-32 KiB regions of the engine's heap for its index, one set for each open file, and grant every lock: with one
-connection nothing contends, and a log opened again is rebuilt from the file by SQLite's own recovery. A commit frame
-(a frame header that gives the database's size) ends the commit, so the write that follows it flushes every open
-file, and a lock released on the index flushes them again, at the end of a checkpoint: a commit is in the files
-when it returns whatever `synchronous` says, and a crash at any file call leaves the commits before it. The tests
-cut the log at every point of many commits and of a checkpoint, and inside its last commit. A file SQLite may create is opened `wx+` and
+### Locks
+
+**In one thread**, the connections to a database share one buffered file and hold SQLite's shared, reserved, pending
+and exclusive states among themselves ([`database-file.ts`](database-file.ts)), so two `DatabaseSync`, `ATTACH` and
+`VACUUM INTO` behave as in Node, `SQLITE_BUSY` and `timeout` included
+([`tests/connections.test.ts`](tests/connections.test.ts)).
+
+**Between realms** (the page, threads, forked children) the same states live in the folder `<database>.lock`
+([`lock-folder.ts`](lock-folder.ts)). The protocol, for a page with or without the helper, a thread and a child alike:
+
+1. Each realm has a mark there, which only it writes: a thread's or a child's is a byte (`s-<name>`), a page's a folder
+   (`p-<name>`, holding `1` while it reads), since a page's whole-file write would make again a mark another realm cleared.
+2. A reader writes its mark, then reads `state`; PENDING there sends it back. It clears its mark when the statement ends.
+3. A writer first moves its own folder to `w`, which one realm can do at a time and which says whose it is. Only `w`'s
+   holder writes `state`: RESERVED, PENDING, the writer's name, a sequence that each writer moves, a count of replaced files.
+4. To commit it writes PENDING, then reads every mark. Calls are served in order, so of a reader and a writer one sees the other.
+5. Only then does it write: its journal, waited for; the database, waited for; the journal's end; then `state`, then `w` back.
+   A posted write (a page with the helper) is waited for before the journal ends and before any lock is let go.
+6. A page without the helper commits by renaming a new file over the database. It moves the count of replaced files first,
+   under PENDING, and every realm opens the database again when the count moved, and at its first lock.
+7. A realm drops what it remembers of the files when the sequence moved. SQLite's change counter does the same for its pages.
+8. A mark is written again within a quarter of 20 s while a lock is held. One 20 s old is a dead realm's: it is moved aside,
+   and cleared only if its time has not moved, so one that woke up either finds its mark gone or is seen awake.
+9. A realm that was silent for 5 s looks for its mark before each file call and after each read, and when it is gone fails
+   until its transaction has ended: it never joins the folder again in the middle of one, with pages it read before.
+10. Each change made under a lock carries the time it stops being good (15 s after the mark was written): the page and the
+    helper refuse one that reaches them later ([`../worker/call-deadline.ts`](../worker/call-deadline.ts)).
+
+So many threads read at once, a thread reads beside another's `BEGIN IMMEDIATE`, a commit waits for the readers to finish
+while PENDING keeps new ones out, and nothing is held after a statement ends.
+[`tests/lock-interleave.test.ts`](tests/lock-interleave.test.ts) has one realm overtaken by another before each file call
+it makes, asleep there for a minute, and killed there. [`tests/restart.test.ts`](tests/restart.test.ts) has every realm dropped with a transaction open, and the
+program started again. [`tests/realm-stress.test.ts`](tests/realm-stress.test.ts) has a page,
+two threads and two child processes write and read one database, killed at random, and
+[`tests/lock-stress.test.ts`](tests/lock-stress.test.ts) four reading threads and a writing one, on this module and on Node's
+(`STRESS_MS` sets the length of both).
+
+What differs from Node:
+
+- **A commit waits up to 0.1 s** for the statements being read elsewhere, and a statement as long for a commit, before
+  `SQLITE_BUSY`, whatever `timeout` says: a statement is several round trips here, so without it a program with no
+  `timeout` would meet `database is locked` far more often than in Node.
+- **A realm killed while it holds a lock** keeps out those that were there with it until it is cleared. That happens on a
+  turn of another realm's event loop after the dead one's Web Lock is seen to have come free, where both share a lock
+  manager and the dead one had been met before; otherwise once its mark is 20 s old. A thread waiting in `timeout` gets no
+  turn, so it waits for the 20 s. The dead realm's journal is then played back.
+- **A program started again after it was killed** does not wait: a realm that begins learns which realms are there before its
+  program runs ([`realm-presence.ts`](realm-presence.ts)), and one that began earlier and is not among them has ended. It
+  still waits for the 20 s where it can ask nobody: where there are no Web Locks, and where the dead one was a page's (or
+  a page's thread) and it is a child whose page does not use `node:sqlite`.
+- **A holder silent for more than 20 s** in the middle of a transaction (a long synchronous computation, a computer that
+  slept) may have its lock taken. It writes nothing after that: its statements fail with a disk I/O error, and the
+  transaction is rolled back.
+- **A page that waits in `timeout` for one of its own threads** answers the thread's file calls from inside the wait
+  ([`tests/page-wait.test.ts`](tests/page-wait.test.ts)). A write of the thread's that was on its way when the page began
+  to wait is the exception: its answer needs the page's event loop, so the page then waits its `timeout` out.
+- The folder is visible beside the database while a realm has it open.
+
+**The write-ahead log** is a real file (`-wal`), and its index is regions of the engine's heap that the connections
+to one database share, with SQLite's slot locks between them ([`wal-index.ts`](wal-index.ts)). A commit frame (a frame
+header that gives the database's size) ends the commit, so the write that follows it flushes every open file, and a
+lock released on the index flushes them again, at the end of a checkpoint: a commit is in the files when it returns
+whatever `synchronous` says, and a crash at any file call leaves the commits before it
+([`tests/wal.test.ts`](tests/wal.test.ts) cuts the log at every point of many commits and of a checkpoint). A database
+a page holds whole has no write-ahead log: `journal_mode = wal` answers the mode it was in, and one that another program
+keeps in that mode is refused by name.
+
+SQLite wants the index in memory that every connection shares, which realms do not have here. Each realm has one of its
+own, and the lock folder says when it is out of date:
+
+1. A read transaction holds the realm's mark from its start to its end, and a write transaction holds `w`. Neither keeps the
+   other out.
+2. A realm that finds the sequence moved makes its index's header void, and SQLite then reads the log and makes the index
+   again, as it does after a crash. A commit cut short fails the log's checksums: nobody reads it, and the next writer
+   goes over it. A write begun on what is not the last commit any more is refused as in Node (`SQLITE_BUSY_SNAPSHOT`).
+   The first write after a writer that was killed is told `SQLITE_BUSY` once, since the log is read again under the lock:
+   with a `timeout` SQLite tries again by itself, and a program that sets none has to.
+3. The log is copied into the database, or emptied, only by `w`'s holder, with PENDING written and no other realm reading.
+   A checkpoint that meets a reader gives up without an error, as SQLite's does. SQLite asks for the same before it writes
+   the log from its start again, and the log is emptied there, so the readers are let in at once.
+   The file is emptied only where the index says so next. `wal_checkpoint(restart)` leaves the index counting every frame,
+   so the file stays as it is: a commit after an emptied file would start past its end, where no other realm finds it.
+4. A log of 32 frames or more that other realms have open is copied and emptied between two statements, where nobody
+   reads it: each of them reads the whole log after a commit that is not its own.
+5. The last connection removes the log only when no other realm has a mark in the folder. One that sleeps has one, however
+   old, and comes back to the log it knew. So has one that was killed, until its mark is cleared: the last close then leaves
+   the `-wal` file, as a crash does. The next opener reads it, and a copy of the database file alone lacks what is in it.
+
+**The journal is durable before the database is touched.** The journal is a real file beside the database, so a crash
+leaves a hot journal that the next open plays back; the tests replay a crash at every file call of a large commit and
+check the result is the old state or the new one. Whatever `synchronous` says,
+a journal's pending bytes are written before any byte of its database, and the database's before the journal stops
+protecting them ([`tests/lock-threads.test.ts`](tests/lock-threads.test.ts) stops a thread in mid-commit). A file SQLite may create is opened `wx+` and
 falls back to `r+`; a temporary file (a `VACUUM` copy or a sort that spills, under `pragma temp_store = file`) is a file in `os.tmpdir()`, removed on
 close.
 
-**Three things cut round trips**, each safe only because one connection uses a file:
+**A call the host refuses is not an answer.** A site's calls that name a path have a budget, and one refused for it is asked
+again: for about 7 seconds in a thread or a child, for a minute on a page. After that it is an I/O error to SQLite, never
+"no such file", which would leave a killed program's journal unread. Where the call only clears what a dead realm left, the
+answer is `database is locked`.
+
+**Three things cut round trips**, each safe because a file is written only under its database's lock:
 [`buffered-file.ts`](buffered-file.ts) merges writes that continue where the last ended (SQLite writes a journal
 record as three small writes) and flushes before any read, size, truncate, sync or close, and where a transaction
 ends (SQLite unlocks the file, or announces the commit's second phase when it keeps its lock), so a commit is in
@@ -231,15 +313,21 @@ read transaction) while some file is open, forgetting it when the last one close
 **Cost, in synchronous file calls** (each is a round trip to the page; [`tests/cost.test.ts`](tests/cost.test.ts)
 holds the numbers):
 
-| Statement | Calls |
-|---|---|
-| One committed `INSERT` (autocommit, default settings) | 13: 2 reads, open journal, 5 writes, 3 syncs, close, remove |
-| The same, `pragma locking_mode = exclusive` (steady state) | 10: 1 read, 5 writes, 4 syncs |
-| A `SELECT` on a warm cache | 1 read (SQLite's check that the file did not change) |
-| Opening an existing database | 4 |
+| Statement | Calls on open handles | Calls that name a path |
+|---|---|---|
+| A `SELECT` on a warm cache | 4: the thread's byte (twice), `state`, the change counter | 0 |
+| A `SELECT` on a cold cache | 7 | 0 |
+| One committed `INSERT` (autocommit, default settings) | 20 | 5: `w` taken and given back, `readdir`, open and `rm` of the journal |
+| The same in write-ahead mode | 11 | 2: `w` taken and given back |
+| A `SELECT` on a warm cache in write-ahead mode | 3, and after another realm's commit the log, 256 KiB at a time | 0 |
 
-A transaction of many statements pays the journal once, so batch inserts in `BEGIN` ... `COMMIT`.
-`locking_mode = exclusive` skips the change check and is safe only when no second connection ever opens the file.
+Calls that name a path draw on a much smaller budget of the host's (100 a second after a burst of 200), so a thread
+committing one row at a time without pause settles near 20 commits a second, or 50 in write-ahead mode. There the two
+calls are the renames that take `w` and give it back: no call on an open handle can be won by one realm only, and `w`
+kept between commits would refuse another realm's write while nobody writes. A transaction of many statements pays all
+of this once, so batch inserts in `BEGIN` ... `COMMIT`. Opening a database also makes the lock folder, and closing its
+last connection removes it.
+`locking_mode = exclusive` skips the change check and keeps other connections out until this one closes, as in Node.
 
 **`better-sqlite3` is reached by a bundler's alias, and not by a row of [`module-map.ts`](../module-map.ts).**
 That table is the Node builtins: `module.builtinModules`, `isBuiltin`, a run-time `require` of a builtin and
@@ -322,3 +410,36 @@ file function of the app's files, which [`tests/better-sqlite3-image.test.ts`](t
 checks by recording every call. SQLite does not validate the bytes when it takes them, which is why a non-database
 fails at the first statement. The package's export carries the 64-bit sizes as numbers, so an image beyond 2^53 bytes
 cannot be named; the engine's own limit on a database in memory (1 GiB) is reached first.
+
+## On the page
+
+A page's synchronous channel has only calls by path, so the database's files there are the page's open files
+([`../fs/README.md`](../fs/README.md), "Descriptors on the page"), wrapped by
+[`page-database-files.ts`](page-database-files.ts). A forked child or a thread does not use this.
+
+- **With the synchronous helper** a database and its rollback journal are open files. Each write is posted to the
+  helper at once, in order; a sync waits, and so does a journal before it stops protecting its database, whatever
+  `synchronous` says, so a write that failed stops the commit. A page killed in mid-commit leaves a prefix of what it
+  posted, which the next open rolls back.
+- **Without the helper** (none is running yet, or the page has no child host) a database of 2 MiB or less is held
+  whole and its journal stays in memory. Each commit is written to `<database>.orivon-shim-commit` and renamed over
+  the database, so a crash leaves the old file or the new one. A journal left on disk is read and rolled back. Growing
+  past 2 MiB is SQLite's "database or disk is full"; opening a larger database is refused by name.
+- **A commit that spans attached databases** is atomic with the helper, and each file on its own without it.
+- **Temporary files** (a `VACUUM` copy, a sort that spills) stay in the page's memory.
+- **A thread opens its file again after such a commit**, since its handle is then on the file that was replaced (section
+  Locks, 6).
+- **A reload or a closed tab** lets the page's lock folder go after its posted writes are settled. A page that is
+  killed leaves the folder: the next start takes it over at once, a realm that was there with it once its beat is 20 s old.
+- **The helper dying** in the middle of a commit is noticed after a minute, during which the page does not respond.
+  The commit then fails, since its lock may be another realm's by then, and the journal is played back.
+
+**Cost on a page**, 100-byte rows, in the unit harness (a real folder, the helper in a thread), not in a browser:
+
+| | 1000 inserts, each its own transaction | 10 000 rows in one transaction | Channel calls a transaction |
+|---|---|---|---|
+| With the helper | 19 s | 0.14 s | 11 |
+| Without the helper | 0.4 s | 0.08 s | 3 |
+
+The page's budget of 200 calls in a burst and 100 a second is what a browser adds: with it, 100 such inserts took 9 s
+with the helper and 1.3 s without. A program that writes many rows on a page batches them in `BEGIN` ... `COMMIT`.

@@ -35,10 +35,8 @@ describe('tty', () => {
     expect(() => tty.ReadStream(null as unknown as number)).toThrow(invalidFd('null'))
   })
 
-  it('refuses a member it does not have when called, never when read', () => {
-    const other = (tty as unknown as Record<string, () => void>).getWindowSize
-    expect(() => other).not.toThrow()
-    expect(() => other!()).toThrow(/tty\.getWindowSize/)
+  it('answers undefined for a name Node\'s module lacks', () => {
+    expect((tty as unknown as Record<string, unknown>).getWindowSize).toBeUndefined()
   })
 })
 

@@ -10,6 +10,7 @@ import { FILES_DEVICE, Filetypes, type FullFilestat } from './filestat.js'
 import type { Freshness, Stamp } from './fresh.js'
 import type { PooledHandle } from './handles.js'
 import { ask } from './host.js'
+import { linkCount } from './links.js'
 import { type Node, timesOf } from './nodes.js'
 import { Positioned } from './positioned.js'
 import { appendingAlone, appendsWhereTold } from './system.js'
@@ -144,7 +145,7 @@ export class RegularFile extends Positioned {
   }
 
   async stat (_call?: Call): Promise<FullFilestat> {
-    return fileStatOf(this.node, this.node.ino, await this.#hostStat(), this.node.key === undefined ? 0n : 1n)
+    return fileStatOf(this.node, this.node.ino, await this.#hostStat(), this.node.key === undefined ? 0n : BigInt(linkCount(this.node.key)))
   }
 
   async setSize (length: number): Promise<void> {

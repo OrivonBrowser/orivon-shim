@@ -15,19 +15,28 @@ what such a program gets there; the preview1 rows also hold for a `wasm32-wasip1
 hosts disagree: a function added to a host needs its row changed.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), and within the shim
-`fs/paths.ts`, `fs/root.ts`, `fs/links.ts` and `fs/times.ts` (so a Node program and a WASI program
+[`../fs/`](../fs/)'s paths, links, times and names of the top folder (so a Node program and a WASI program
 in one app see the same files, links and times), `virtual-root.ts`, `orivon-global.ts`,
 `node-errors.ts`, `errors.ts`, `warn-once.ts` and `polyfills/module-proxy.ts`.
 
 **What it must never import.** `electron`, or [`../../broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker): see the parent
 README. The host reaches files only through the `WasiFs` it is handed.
 
-**Not served:** hard links (`orivon.fs` has none, so `path_link` is `EPERM`, as on a volume without
-them), sockets (preview1 cannot dial), and listing the app root itself, which the broker refuses as
-it does for `fs/`. Against the preview1 conformance suite, 70 of 72 programs pass under each
-driver; one makes a hard link, one expects a link to an absolute path to be refused.
+**Not served:** sockets (preview1 cannot dial) and signals. Against the preview1 conformance suite,
+one of the 72 programs is expected to fail under each driver: it wants a link to an absolute path refused.
 [`tests/conformance.test.ts`](tests/conformance.test.ts) runs it when `ORIVON_WASI_TESTSUITE`
 names a checkout.
+
+## `node:wasi`
+
+`node-wasi.ts` is Node's class, `node-wasi-imports.ts` its `wasiImport` table and `node-wasi-stdio.ts` what `stdin`,
+`stdout` and `stderr` name: the process's streams for 0, 1 and 2, a descriptor of the shim's `fs` for any other number.
+Where the thread has synchronous files (`fs/sync-orivon.ts`) the table holds plain functions over the synchronous driver,
+so a caller instantiates the module itself and `start()` returns a number. The table's `fd_read` answers stdin itself,
+since the synchronous driver's stdin is always at its end, and `node-wasi-files.ts` answers a regular file given as one of
+the three, which the host's table knows only as a stream. Elsewhere the table holds suspending imports and `start()` and
+`initialize()` return promises. A forked child's piped stdin cannot be waited for by a blocked thread: it reads what has
+arrived and then `EAGAIN`.
 
 ## Design notes
 
@@ -81,14 +90,18 @@ the old name meanwhile is refused (`ENOENT`) instead of deleted. Where the platf
 **Rights can only be narrowed, and are enforced once a program narrows them** (`preview1/rights.ts`):
 until then nothing is refused, since the broker is the boundary.
 
-**The site's top folder is listed from marks** (`root-marks.ts`), one empty file for each name made there, plus the
-names met, because `orivon.fs` will not list it. The shim's own folders (`.orivon-shim-*`) are no program's.
+**The site's top folder is listed from marks**, one empty file for each name made there, plus the names met, because
+`orivon.fs` will not list it. `root-marks.ts` hands both hosts the list `fs` keeps ([`../fs/`](../fs/)'s `root-index.ts`), so
+a name one kind of program makes the others list, and `fs.watch` hears of it. The shim's own folders (`.orivon-shim-*`) are
+no program's.
 
-**Links and file times are the shim's own** (`link-resolve.ts`): the same entries and the same table
-`fs/` uses, so what one kind of program makes the other sees. A link that leads out of a directory
-descriptor is `NOTCAPABLE`; an absolute target is read in the program's own preopen names, or under
-the app's virtual root for one a Node program wrote. A host with no `orivon` to keep them in (a unit
-test) has no links. Times live in the page or Worker that set them.
+**Links and file times are the shim's own**: the same entries and the same records `fs/` uses, so what
+one kind of program makes the other sees. Symbolic links are followed here (`link-resolve.ts`): one that leads out of a
+directory descriptor is `NOTCAPABLE`; an absolute target is read in the program's own preopen names, or under
+the app's virtual root for one a Node program wrote. Hard links are followed below the host, by the `WasiFs` it wraps
+in [`../fs/named-fs.ts`](../fs/named-fs.ts), which leads every call on a name to the file's bytes; a descriptor's inode,
+times and append turn are the file's, whichever name it was opened by. A host with no `orivon` to keep them in and no
+file system named to the store (`useLinkFs`) has no links.
 
 **Standard input can be asked what is waiting** (`stdio.ts`), so `poll_oneoff` waits on it beside a
 time and takes nothing from the next read. The processor-time clocks count the time the program ran

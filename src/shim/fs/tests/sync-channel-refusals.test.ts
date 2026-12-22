@@ -77,10 +77,12 @@ describe('without a synchronous channel', () => {
 })
 
 describe('on the page, whose channel has no `open`', () => {
-  it('openSync refuses by name, and so the descriptor calls still have nothing to act on', async () => {
+  it('openSync gives a descriptor the shim keeps itself, and one nobody opened has nothing to act on', async () => {
     installPageChannel()
     const fs = await import('../fs.js')
-    expect(() => fs.openSync('f', 'r')).toThrow(expect.objectContaining({ ...unsupported, api: 'fs.openSync' }))
+    const opened = fs.openSync('f', 'r')
+    expect(typeof opened).toBe('number')
+    fs.closeSync(opened)
     expect(() => fs.readSync(4, new Uint8Array(1), 0, 1, 0)).toThrow(expect.objectContaining({ code: 'EBADF' }))
     expect(() => fs.fstatSync(4)).toThrow(expect.objectContaining({ code: 'EBADF' }))
   })

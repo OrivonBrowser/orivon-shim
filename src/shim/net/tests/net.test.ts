@@ -125,32 +125,9 @@ describe('net/net.ts', () => {
     expect(error.message).toMatch(/window\.orivon/)
   })
 
-  // A135: members read off the default export (a bundled CJS `require('net')`'s
-  // own shape) used to be silently absent rather than named. connect/
-  // createServer/Socket/Server are now real, decided, built surface --
-  // everything else is still unimplemented. Reading one is safe (A169);
-  // only calling it refuses.
-  it('names any other unbuilt member, reason unimplemented, when called -- reading it first does not throw', async () => {
-    installFakeOrivon()
-    const net = (await import('../net.js')).default as unknown as Record<string, () => unknown>
-    const { OrivonShimError } = await import('../../errors.js')
-    expect(() => net._createServerHandle).not.toThrow()
-    expect(() => net._createServerHandle!()).toThrow(OrivonShimError)
-    try {
-      net._createServerHandle!()
-    } catch (error) {
-      expect((error as InstanceType<typeof OrivonShimError>).reason).toBe('unimplemented')
-    }
-  })
-
-  // A169's actual point: a library that merely probes an unbuilt member --
-  // `typeof`, optional chaining, destructuring -- must never crash at
-  // import just because it checked before calling.
-  it('typeof, optional chaining and destructuring over an unbuilt member never throw', async () => {
+  it('reads undefined for a name Node\'s net does not have, as Node does', async () => {
     installFakeOrivon()
     const net = (await import('../net.js')).default as unknown as Record<string, unknown>
-    expect(typeof net._createServerHandle).toBe('function')
-    expect(() => net._createServerHandle ?? undefined).not.toThrow()
-    expect(() => { const { _createServerHandle } = net as { _createServerHandle?: unknown }; return _createServerHandle }).not.toThrow()
+    expect(net._setSimultaneousAccepts).toBeUndefined()
   })
 })

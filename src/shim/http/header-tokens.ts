@@ -9,3 +9,5 @@ export const CONNECTION_CLOSE = /(?:^|\W)close(?:$|\W)/i
 export const CONNECTION_KEEP_ALIVE = /(?:^|\W)keep-alive(?:$|\W)/i
 export const CONNECTION_UPGRADE = /(?:^|\W)upgrade(?:$|\W)/i
 export const CODING_CHUNKED = /(?:^|\W)chunked(?:$|\W)/i
+/** One link of an early hint's `Link` header, as Node checks it. */
+export const LINK_HEADER = /^(?:<[^>]*>)(?:\s*;\s*[^;"\s]+(?:=(")?[^;"\s]*\1)?)*$/

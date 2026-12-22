@@ -330,6 +330,7 @@ describe('a handshake that does not open the connection', () => {
   it.each<[string, HandshakeAnswer, string | RegExp]>([
     ['a wrong accept hash', { accept: 'x'.repeat(28) }, /Sec-WebSocket-Accept/],
     ['no Upgrade header', { omit: ['upgrade'] }, /./],
+    // As Node's own request: a 101 that does not say `Connection: upgrade` is a response, not an upgrade.
     ['no Connection header', { omit: ['connection'] }, /Connection: Upgrade/],
     ['an extension nobody asked for', { extensions: 'permessage-deflate' }, /Sec-WebSocket-Extensions/],
     ['a status of 200', { status: '200 OK' }, /Unexpected server response: 200/],
@@ -1134,7 +1135,7 @@ describe('a message larger than the page will hold', () => {
     expect((seen.errors[0]?.error as Error).message).toBe('Received payload is too large.')
     const [frame] = await server.waitForFrames(1)
     expect([frame?.opcode, frame?.payload.readUInt16BE(0)]).toEqual([OPCODE.close, 1009])
-  }, 30_000)
+  })
 
   it('a message that fails while it is delivered fails the connection with a close frame, and nothing escapes the socket\'s listener', async () => {
     const uncaught: unknown[] = []

@@ -8,7 +8,7 @@ import { buildGuest } from './support/guest-bundle.mjs'
 import { runProgram } from './support/run-program.js'
 
 let guestSource = ''
-beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
+beforeAll(async () => { guestSource = await buildGuest(esbuild) })
 
 it('calls a closure in a thread that was running, one started after, and the thread that did not make it', async () => {
   const result = await runProgram(fixture('closures', 'dynamic'), { guestSource, args: ['closures.wasm'] })

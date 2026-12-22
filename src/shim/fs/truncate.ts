@@ -3,22 +3,19 @@
 // errors (`ENOENT`, `EISDIR`), and a descriptor given as the path is refused as Node 24 refuses it, as a path that
 // is not a string, a Buffer or a URL. The synchronous form does the same over the synchronous handle in a Worker. The
 // page's synchronous twin has no handle, so there a length of 0 writes an empty file and any other length reads the
-// file, cuts or pads it with zeros and writes it back, each under the browser's cap on one synchronous call.
+// file, cuts or pads it with zeros and writes it back; over the browser's cap on one synchronous call, the page's helper
+// carries the bytes (sync-agent.ts).
 
 import { callbackArgument, validatedInteger, validatedPath } from './argument-checks.js'
 import { assertFd, openHandle, openHandleSync, syncHandleOf, type NodeCallback } from './handle.js'
 import { announce } from './notices.js'
+import { writeByPathSync } from './names.js'
 import { assertRootOpenAllowed, isRootPath } from './root.js'
 import { confineSync, fsError, pathText, type PathLike } from './paths.js'
 import { guardedSync, syncFs, trySyncFs } from './sync-orivon.js'
 import { toFsError } from './errors.js'
+import { isPicked } from './sync-target.js'
 import { fromEventLoop } from '../uncaught.js'
-
-/**
- * The most one synchronous read or write of the page carries. It is the browser's own number (the page's twin refuses
- * above it with the code `limit`); it is held here only so that a length above it is refused before the buffer is made.
- */
-const PAGE_CAP = 2 * 1024 * 1024
 
 /** Node's length: an integer, and never below zero (a negative length truncates to nothing). */
 function lengthOf (length: unknown): number {
@@ -64,12 +61,16 @@ function rewriteOnPage (path: PathLike, length: unknown): void {
   if (stat.isDirectory) throw fsError('EISDIR', 'illegal operation on a directory', 'open', pathText(path))
   const size = lengthOf(length)
   if (size === stat.size) return
-  if (size > PAGE_CAP) {
-    throw toFsError(Object.assign(new Error('the data exceeds the synchronous write size cap'), { name: 'OrivonError', code: 'limit' }), { syscall: 'ftruncate' })
+  let bytes: Uint8Array
+  try {
+    bytes = new Uint8Array(size)
+  } catch {
+    // A length no buffer holds is one no quota holds either.
+    throw toFsError(Object.assign(new Error('the length exceeds the storage quota'), { name: 'OrivonError', code: 'internal', platformCode: 'ENOSPC' }), { syscall: 'ftruncate' })
   }
-  const bytes = new Uint8Array(size)
   if (size > 0) bytes.set(guardedSync(() => fs.readFile(confined), { syscall: 'read' }).subarray(0, size))
-  guardedSync(() => { fs.writeFile(confined, bytes) }, { syscall: 'ftruncate' })
+  const call = { syscall: 'ftruncate' }
+  writeByPathSync('fs.truncateSync', path, confined, bytes, call, (at) => { guardedSync(() => { fs.writeFile(at, bytes) }, call) })
   announce(confined, 'change')
 }
 
@@ -77,7 +78,7 @@ function rewriteOnPage (path: PathLike, length: unknown): void {
 export function truncateSync (path: PathLike, length?: number | null): void {
   const wanted: unknown = length === undefined ? 0 : length
   validatedPath(path)
-  if (trySyncFs()?.open === undefined) { rewriteOnPage(path, wanted); return }
+  if (!isPicked(path) && trySyncFs()?.open === undefined) { rewriteOnPage(path, wanted); return }
   const handle = openHandleSync(path, 'r+')
   try {
     handle.truncate(lengthOf(wanted))

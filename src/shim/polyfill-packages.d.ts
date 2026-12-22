@@ -31,15 +31,6 @@ declare module 'crypto-browserify' {
   export default cryptoBrowserify
 }
 
-declare module 'browserify-zlib' {
-  import type * as zlib from 'node:zlib'
-  const browserifyZlib: Pick<typeof zlib,
-    'createDeflate' | 'createInflate' | 'createDeflateRaw' | 'createInflateRaw' | 'createGzip' |
-    'createGunzip' | 'createUnzip' | 'deflate' | 'deflateSync' | 'gzip' | 'gzipSync' | 'deflateRaw' | 'deflateRawSync' |
-    'unzip' | 'unzipSync' | 'inflate' | 'inflateSync' | 'gunzip' | 'gunzipSync' | 'inflateRaw' | 'inflateRawSync' |
-    'Deflate' | 'Inflate' | 'Gzip' | 'Gunzip' | 'DeflateRaw' | 'InflateRaw' | 'Unzip'>
-  export default browserifyZlib
-}
 
 declare module 'readable-stream/lib/internal/streams/destroy.js' {
   /** The package's own error path: destroys the stream with `error`, or emits it when the stream does not destroy itself. */

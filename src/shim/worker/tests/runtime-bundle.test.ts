@@ -8,7 +8,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import esbuild, { type Plugin } from 'esbuild'
 import { expect, it } from 'vitest'
-import { shimEsbuildPlugin } from '../../tests/support/shim-esbuild-plugin.js'
+import { orivonShimPlugin } from '../../bundler/esbuild-plugin.js'
 
 // test:changed reads src/shim/ src/contracts/
 
@@ -58,7 +58,7 @@ async function bundle (entry: string = ENTRY): Promise<{ source: string, package
     legalComments: 'eof',
     write: false,
     absWorkingDir: REPO_ROOT,
-    plugins: [selfLaunch(), shimEsbuildPlugin()],
+    plugins: [selfLaunch(), orivonShimPlugin({ asyncContext: true })],
     logLevel: 'silent',
     metafile: true
   })
@@ -79,7 +79,7 @@ it('runtime.generated.json is the current bundle of runtime.ts', async () => {
   const fresh = `${JSON.stringify({ source, packages })}\n`
   if (process.env.ORIVON_WRITE_WORKER_RUNTIME === '1') writeFileSync(GENERATED, fresh)
   expect(readFileSync(GENERATED, 'utf8'), 'stale: rerun with ORIVON_WRITE_WORKER_RUNTIME=1').toBe(fresh)
-}, 30_000)
+})
 
 it('runtime-wasix.generated.json is the current bundle of runtime-wasix.ts, holding nothing the whole runtime lacks', async () => {
   const { source, packages } = await bundle(WASIX_ENTRY)
@@ -98,4 +98,4 @@ it('holds no copy of its own text, and starts a thread nested in a thread from i
   expect(inputs.filter((input) => input.endsWith('worker/launch.ts'))).toEqual([])
   expect(inputs.filter((input) => input.endsWith('worker/launch-self.ts'))).toHaveLength(1)
   expect(source).toContain('self.location.href')
-}, 30_000)
+})

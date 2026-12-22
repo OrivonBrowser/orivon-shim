@@ -1,7 +1,6 @@
-// The streams of the page's `zlib` (the gzip and deflate families are browserify-zlib on the page's `stream`, Brotli and Zstd
-// are the shim's own classes), bundled with the shim's esbuild plugin and run where there is no Node, beside Node's own:
+// The streams of the page's `zlib` (Node's classes, ported, on the page's `stream`), bundled with the shim's esbuild plugin and run where there is no Node, beside Node's own:
 // each emits the events Node does, in Node's order, and one 'close'. The stream package destroys a stream that has ended,
-// so a 'close' of the zlib package's own made two.
+// so a second 'close' from `zlib` itself would make two.
 
 import * as nodeBuffer from 'node:buffer'
 import * as nodeStream from 'node:stream'

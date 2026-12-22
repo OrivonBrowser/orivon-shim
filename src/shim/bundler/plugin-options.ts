@@ -1,12 +1,17 @@
-// What each option of the plugin adds to a build (esbuild-plugin.ts declares them, and README.md says what each is
-// for). Nothing here runs for a plugin made with no option. Like the plugin, this file is erasable TypeScript that
+// What the plugin's source pass and each of its options add to a build (esbuild-plugin.ts declares them, and README.md
+// says what each is for); program-identity.ts's step runs with no option. Like the plugin, this file is erasable TypeScript that
 // imports only `node:` modules: index.js is the two files bundled into one.
 
 import { readFileSync, realpathSync } from 'node:fs'
-import { basename, dirname, extname, relative, resolve } from 'node:path'
+import { basename, dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { Loader, OnLoadResult, OnResolveArgs, OnResolveResult, PluginBuild } from 'esbuild'
+import type { Loader, OnResolveArgs, OnResolveResult, PluginBuild } from 'esbuild'
 import type { BundleRole, ShimPluginOptions, StandIn } from './esbuild-plugin.ts'
+import { identityStep } from './program-identity.ts'
+import type { Place, PlaceOf } from './program-identity.ts'
+import { runtimeImportStep } from './runtime-imports.ts'
+import { afterPrologue } from './source-pass.ts'
+import type { SourceStep } from './source-pass.ts'
 
 /** The one global of the Electron runtime: `{ env, runtime }`, as `src/shim-electron/seams.ts` declares it. */
 const RUNTIME_GLOBAL = 'globalThis.__orivonElectron'
@@ -26,6 +31,8 @@ const STAND_IN_NAMESPACE = 'orivon-shim-stand-in'
 const NEVER_SHARED: ReadonlySet<string> = new Set(['node:sqlite'])
 
 export interface OptionHooks {
+  /** The changes the options make to an app's files, for the source pass. */
+  readonly steps: readonly SourceStep[]
   /**
    * Under `modules: 'shared'`, what a module of the runtime resolves to for the import `args` describes: one of its
    * two stubs, or undefined for a module that stays in the bundle. `specifier` is the name the runtime holds the
@@ -34,12 +41,25 @@ export interface OptionHooks {
   readonly shared: ((specifier: string, args: OnResolveArgs) => OnResolveResult | undefined) | undefined
   /** With `standIns`, what an unmapped built-in resolves to when a package imports it; undefined for the app's own file. */
   readonly standIn: ((args: OnResolveArgs) => OnResolveResult | undefined) | undefined
+  /** Where a module's file is, as the bundle names it. */
+  readonly placeOf: PlaceOf
 }
 
-/** Registers what `options` asks for on `build`. `packageSources` is the real path of this package's `src/`, with a trailing separator. */
-export function registerOptions (build: PluginBuild, options: ShimPluginOptions, packageSources: string): OptionHooks {
-  if (options.dirname !== undefined) registerDirname(build, options.dirname, options.appRoot, packageSources)
+/**
+ * Registers what `options` asks for on `build`, and answers the steps the source pass runs for it. `shimTree` says which
+ * files are the shim's or a package it stands on; `packageSources` is the real path of this package's `src/`, with a
+ * trailing separator.
+ */
+export function registerOptions (build: PluginBuild, options: ShimPluginOptions, shimTree: (file: string) => boolean, packageSources: string, virtualRoot: string): OptionHooks {
+  const steps: SourceStep[] = []
+  if (options.dirname !== undefined) steps.push(dirnameStep(build, options.dirname, options.appRoot))
+  const placeOf = placeIn(build, options.dirname, options.appRoot, virtualRoot)
+  // A preload runs beside the page's own program, which it does not name.
+  if (options.role !== 'preload') steps.push(identityStep(build, placeOf, packageSources))
+  steps.push(runtimeImportStep(build, shimTree))
   return {
+    steps,
+    placeOf,
     shared: options.modules === 'shared' ? registerShared(build, options.role ?? 'page') : undefined,
     standIn: options.standIns === undefined ? undefined : registerStandIns(build, options.standIns)
   }
@@ -115,9 +135,6 @@ function registerShared (build: PluginBuild, role: BundleRole): NonNullable<Opti
 const SCOPED = ['__dirname', '__filename'] as const
 type Scoped = typeof SCOPED[number]
 const PROBES: Readonly<Record<Scoped, string>> = { __dirname: '__orivon_shim_free_dirname', __filename: '__orivon_shim_free_filename' }
-const SOURCE_LOADERS: Readonly<Record<string, Loader>> = { '.js': 'js', '.cjs': 'js', '.mjs': 'js', '.jsx': 'jsx', '.ts': 'ts', '.cts': 'ts', '.mts': 'ts', '.tsx': 'tsx' }
-/** A hashbang, then comments and blank space, then a `'use strict'` directive: what a declaration must come after for the directive to stay one. */
-const PROLOGUE = /^(?:#![^\n]*\n)?(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:(['"])use strict\1;?)?/
 
 /**
  * The names of `SCOPED` that `source` reads without declaring. esbuild's own parser says so: `define` replaces a
@@ -140,11 +157,43 @@ function mirrored (appRoot: string, file: string): string {
   return relative(appRoot, file).split(/[\\/]/).filter((part) => part !== '..').join('/')
 }
 
-function registerDirname (build: PluginBuild, mode: NonNullable<ShimPluginOptions['dirname']>, appRoot: string | undefined, packageSources: string): void {
+/** The folder `appRoot` names, by its real path. */
+function rootOf (build: PluginBuild, appRoot: string | undefined): string {
   const given = resolve(appRoot ?? build.initialOptions.absWorkingDir ?? process.cwd())
   let root = given
   // esbuild names a file by its real path, so the folder is compared by its own.
   try { root = realpathSync(given) } catch {}
+  return root
+}
+
+/** What `pathToFileURL` escapes in a path before the URL parser does, so that the two compare equal. */
+const URL_ESCAPED = /[\t\n\r #%?[\\\]^|~]/g
+
+/**
+ * Where each module's file is, for the step that names it: below the virtual root, or below the app path of the boot's
+ * config under the `dirname` option, whose two values these then equal.
+ */
+function placeIn (build: PluginBuild, mode: ShimPluginOptions['dirname'], appRoot: string | undefined, virtualRoot: string): PlaceOf {
+  const root = rootOf(build, appRoot)
+  const config = `${RUNTIME_GLOBAL}.env.config`
+  return (file): Place => {
+    const path = mirrored(root, file)
+    const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
+    if (mode === undefined) {
+      const filename = `${virtualRoot}/${path}`
+      const url = new URL(`file://${filename.replace(URL_ESCAPED, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`)}`)
+      return { filename: JSON.stringify(filename), dirname: JSON.stringify(folder === '' ? virtualRoot : `${virtualRoot}/${folder}`), url: JSON.stringify(url.href) }
+    }
+    const main = mode === 'main-folder'
+    const base = main ? `${config}.mainDirname` : `${config}.appPath`
+    const below = (part: string): string => part === '' ? base : `${base} + ${JSON.stringify(`/${part}`)}`
+    const filename = below(main ? basename(file) : path)
+    return { filename, dirname: below(main ? '' : folder), url: `new URL("file://" + encodeURI(${filename})).href` }
+  }
+}
+
+function dirnameStep (build: PluginBuild, mode: NonNullable<ShimPluginOptions['dirname']>, appRoot: string | undefined): SourceStep {
+  const root = rootOf(build, appRoot)
   const config = `${RUNTIME_GLOBAL}.env.config`
   /** The two values as expressions the bundle evaluates when the module starts: the paths come from the boot's config, never from the build. */
   const values = (file: string): Record<Scoped, string> => {
@@ -153,21 +202,37 @@ function registerDirname (build: PluginBuild, mode: NonNullable<ShimPluginOption
     const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
     return { __dirname: folder === '' ? `${config}.appPath` : `${config}.appPath + ${JSON.stringify(`/${folder}`)}`, __filename: `${config}.appPath + ${JSON.stringify(`/${path}`)}` }
   }
-  build.onLoad({ filter: /\.(?:[cm]?[jt]s|[jt]sx)$/, namespace: 'file' }, async (args): Promise<OnLoadResult | undefined> => {
-    const extension = extname(args.path)
-    const loader = build.initialOptions.loader?.[extension] ?? SOURCE_LOADERS[extension]
-    if (loader === undefined || !Object.values(SOURCE_LOADERS).includes(loader)) return undefined
-    const source = readFileSync(args.path, 'utf8')
-    // Most files name neither and are left to the build; so is every file of this package, which has an onLoad of its own.
-    if (!SCOPED.some((name) => source.includes(name)) || realpathSync(args.path).startsWith(packageSources)) return undefined
-    const free = await freeNames(build, source, loader)
-    if (free.length === 0) return undefined
-    const scope = values(args.path)
-    const declaration = `var ${free.map((name) => `${name} = ${scope[name]}`).join(', ')};`
-    const prologue = PROLOGUE.exec(source)?.[0] ?? ''
-    // On the line the module's code starts on, so no line of the file moves.
-    return { contents: `${prologue}${/['"]$/.test(prologue) ? ';' : ''}${declaration}${source.slice(prologue.length)}`, loader, watchFiles: [args.path] }
-  })
+  return {
+    // Most files name neither and are left to the build.
+    wants: (source) => SCOPED.some((name) => source.includes(name)),
+    apply: async (source, file, loader) => {
+      const free = await freeNames(build, source, loader)
+      if (free.length === 0) return undefined
+      const scope = values(file)
+      return afterPrologue(source, `var ${free.map((name) => `${name} = ${scope[name]}`).join(', ')};`)
+    }
+  }
+}
+
+/**
+ * With no `dirname` option, `__dirname` and `__filename` are the file's place below the app's folder under the virtual
+ * root, as `import.meta.dirname` and `fork` have them. It runs after the step that reads `fork` and `spawn` targets,
+ * which reads the two names as the source writes them. A CommonJS output, and any but an ES module built for the
+ * `node` platform, keeps the free names, which the Node that runs it answers; an `.mjs` file has none in Node.
+ */
+export function virtualDirnameStep (build: PluginBuild, appRoot: string | undefined, virtualRoot: string): SourceStep {
+  const place = placeIn(build, undefined, appRoot, virtualRoot)
+  const { format, platform } = build.initialOptions
+  const nodeRuns = format === 'cjs' || (platform === 'node' && format !== 'esm')
+  return {
+    wants: (source, file) => !nodeRuns && build.initialOptions.bundle === true && !/\.m[jt]s$/.test(file) && SCOPED.some((name) => source.includes(name)),
+    apply: async (source, file, loader) => {
+      const free = await freeNames(build, source, loader)
+      if (free.length === 0) return undefined
+      const at = place(file)
+      return afterPrologue(source, `var ${free.map((name) => `${name} = ${name === '__dirname' ? at.dirname : at.filename}`).join(', ')};`)
+    }
+  }
 }
 
 // ---- standIns

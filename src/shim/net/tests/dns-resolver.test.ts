@@ -257,7 +257,7 @@ describe.each(['callback', 'promise'] as const)('a resolver (%s form) asking a s
     const lost = await sameAsNode(silent, async (resolver) => [await call(resolver, 'resolve4', 'many.test')], { count: 2, kind, tries: 2, timeout: 250 })
     expect(lost.asked.map((questions) => questions.length)).toEqual([2, 2])
     expect(JSON.stringify(lost.shim)).toContain('ETIMEOUT')
-  }, 20000)
+  })
 
   it('asks again over TCP, of the same server, when the answer is truncated', async () => {
     const handler: Handler = (question, _query, protocol) => protocol === 'udp'
@@ -303,16 +303,25 @@ describe.each(['callback', 'promise'] as const)('a resolver (%s form) asking a s
     expect(asked[0]).toEqual([])
   })
 
-  it('fails a resolver with no server as Node fails an empty list: UNKNOWN_ARES_ERROR for a query, ENOTFOUND for reverse, EBADNAME first for a bad name', async () => {
+  it('fails a resolver given no list as Node fails one whose resolver is not there: ECONNREFUSED for a query, ENOTFOUND for reverse, EBADNAME first for a bad name', async () => {
     const run = async (resolver: unknown): Promise<Outcome[]> => [
       await call(resolver, 'resolveMx', 'x.test'), await call(resolver, 'resolvePtr', 'x.test'), await call(resolver, 'resolveAny', 'x.test'),
       await call(resolver, 'resolveMx', 'a..b'), await call(resolver, 'reverse', '10.0.0.1'), await call(resolver, 'resolveMx', 'localhost')
     ]
-    const emptied = kind === 'callback' ? new nodeDns.Resolver() : new nodeDnsPromises.Resolver()
-    emptied.setServers([])
-    const expected = await run(emptied)
-    expect(JSON.stringify(expected)).toContain('UNKNOWN_ARES_ERROR')
+    const make = (): nodeDns.Resolver | nodeDnsPromises.Resolver => {
+      const options = { tries: 1, timeout: 500 }
+      return kind === 'callback' ? new nodeDns.Resolver(options) : new nodeDnsPromises.Resolver(options)
+    }
+    const refused = make()
+    refused.setServers(['127.0.0.1:1'])
+    const expected = await run(refused)
+    expect(JSON.stringify(expected)).toContain('ECONNREFUSED')
     expect(await run(kind === 'callback' ? new Resolver() : new promises.Resolver())).toEqual(expected)
+    const emptied = make()
+    emptied.setServers([])
+    const shimEmptied = kind === 'callback' ? new Resolver() : new promises.Resolver()
+    ;(shimEmptied as { setServers: (list: string[]) => void }).setServers([])
+    expect(await run(shimEmptied)).toEqual(await run(emptied))
   })
 
   it('fails the calls Node fails at the call: the arguments it checks, and an address that is none', async () => {
@@ -421,7 +430,7 @@ describe('the order a channel asks its servers in', () => {
       return out
     }, { count: 2, kind: 'callback', handlers: [handlerOf(modes.w), handlerOf(modes.x)], timeout: 250 })
     expect(asked.map((questions) => questions.length)).toEqual([3, 7])
-  }, 30000)
+  })
 })
 
 describe('a TCP answer that arrives in pieces', () => {
@@ -545,6 +554,13 @@ describe('a Resolver is built as Node builds it', () => {
 describe('the default resolver of the module', () => {
   afterEach(() => { dns.setServers([]) })
 
+  // First in this block: the module's resolver has been given no list until a test below sets one.
+  it('asks no server before setServers: resolve4 goes to the browser\'s lookup, and every other type fails ECONNREFUSED', async () => {
+    expect(dns.getServers()).toEqual([])
+    expect(await viaCallback(dns, 'resolveMx', 'x.test')).toMatchObject({ error: { code: 'ECONNREFUSED', syscall: 'queryMx', hostname: 'x.test' } })
+    expect(await viaCallback(dns, 'resolve4', 'x.test')).toMatchObject({ error: { code: 'ENOTFOUND', syscall: 'queryA' } })
+  })
+
   it('asks the servers the app set, through dns.resolvePtr, dns.reverse and dns.promises.resolvePtr, and answers an address with the lookup until then', async () => {
     const server = await serve(NAMES)
     dns.setServers([`127.0.0.1:${String(server.port)}`])
@@ -553,11 +569,6 @@ describe('the default resolver of the module', () => {
     expect(await viaPromise(promises, 'resolvePtr', '1.0.0.10.in-addr.arpa')).toEqual({ value: ['host.test', 'Other.TEST'] })
     expect(await viaCallback(dns, 'resolve4', 'many.test')).toEqual({ value: ['10.0.0.1', '10.0.0.2'] })
     expect(seen(server)).toEqual(['udp PTR 1.0.0.10.in-addr.arpa rd=true', 'udp PTR 1.0.0.10.in-addr.arpa rd=true', 'udp PTR 1.0.0.10.in-addr.arpa rd=true', 'udp A many.test rd=true'])
-  })
-
-  it('asks no server before setServers: resolve4 goes to the browser\'s lookup, and every other type fails UNKNOWN_ARES_ERROR', async () => {
-    expect(await viaCallback(dns, 'resolveMx', 'x.test')).toMatchObject({ error: { code: 'UNKNOWN_ARES_ERROR', syscall: 'queryMx', hostname: 'x.test' } })
-    expect(await viaCallback(dns, 'resolve4', 'x.test')).toMatchObject({ error: { code: 'ENOTFOUND', syscall: 'queryA' } })
   })
 
   it('is changed by dns.promises.setServers for the promise form alone', async () => {

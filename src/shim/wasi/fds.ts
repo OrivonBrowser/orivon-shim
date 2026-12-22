@@ -22,6 +22,8 @@ export interface DirectoryEntry extends Rights {
   readonly path: string
   /** Set on a preopen: the guest name fd_prestat_dir_name reports. */
   readonly preopenName?: string
+  /** `..` above this directory stays in it. */
+  readonly staysAtRoot?: boolean
   /** fd_readdir's snapshot, taken when a read starts at cookie 0. */
   listing?: readonly ListingEntry[]
 }
@@ -98,15 +100,16 @@ export interface ResolvedPath {
 
 /**
  * Joins `guestPath` onto `dir`. A path that is absolute, or climbs above
- * `dir` itself, is NOTCAPABLE before any call: a directory descriptor is a
+ * `dir` itself (other than one that `staysAtRoot`), is NOTCAPABLE before any call: a directory descriptor is a
  * capability for what is under it, not for its parent. The broker still
  * confines every path (T1); this check only chooses the errno.
  */
-export function resolveGuestPath (dir: Pick<DirectoryEntry, 'path'> & { readonly kind?: 'directory' }, guestPath: string): ResolvedPath {
+export function resolveGuestPath (dir: Pick<DirectoryEntry, 'path' | 'staysAtRoot'> & { readonly kind?: 'directory' }, guestPath: string): ResolvedPath {
   if (guestPath.length === 0) throw new PathError(Errno.NOENT)
   if (guestPath.includes('\0')) throw new PathError(Errno.INVAL)
   if (guestPath.startsWith('/')) throw new PathError(Errno.NOTCAPABLE)
-  const relative = normalize(guestPath).replace(/\/+$/, '') || '.'
+  const spelled = dir.staysAtRoot === true ? normalize(`/${guestPath}`).slice(1) || '.' : guestPath
+  const relative = normalize(spelled).replace(/\/+$/, '') || '.'
   if (relative === '..' || relative.startsWith('../')) throw new PathError(Errno.NOTCAPABLE)
   const joined = dir.path === '.' ? relative : normalize(`${dir.path}/${relative}`).replace(/\/+$/, '')
   return { path: joined === '' ? '.' : joined, trailingSlash: guestPath.endsWith('/') }

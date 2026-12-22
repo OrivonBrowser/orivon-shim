@@ -5,11 +5,11 @@
 
 import { BlockList as NodeBlockList, Server as RealServerClass, connect as realConnect, createServer as createRealServer, type Server as RealServer } from 'node:net'
 import { createServer as createRealTlsServer } from 'node:tls'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { createFakeTcpServer } from '../../tests/support/fake-tcp-server.js'
 import { createFakeTcpSocket } from '../../tests/support/fake-tcp-socket.js'
-import { installFakeSecureOrivon } from '../../tests/support/fake-secure-orivon.js'
+import { installFakeTlsListen, SERVER_PAIR } from '../../tests/support/fake-tls-listen.js'
 import { listenViaRealSocket } from '../../tests/support/real-tcp-listen.js'
 import { BlockList } from '../block-list.js'
 import { Server, createServerFactory } from '../server.js'
@@ -161,10 +161,10 @@ describe('a connection from an address the list holds', () => {
 })
 
 describe('the blockList option of tls.createServer', () => {
-  const options = { cert: 'CERT-PEM', key: 'KEY-PEM' }
+  const options = SERVER_PAIR
 
   it('throws what net.createServer throws for a value that is no BlockList, and takes a falsy one for no option', () => {
-    installFakeSecureOrivon()
+    installFakeTlsListen()
     for (const value of [{}, 5, 'x', true]) {
       const node = thrownBy(() => createRealTlsServer({ blockList: value } as never))
       expect(node).toEqual(['TypeError', 'ERR_INVALID_ARG_TYPE', expect.stringContaining('The "options.blockList" property must be an net.BlockList. Received')])
@@ -177,7 +177,7 @@ describe('the blockList option of tls.createServer', () => {
   })
 
   it('closes a connection from an address the list holds with no connection and no secureConnection, and delivers the others', async () => {
-    const fake = installFakeSecureOrivon()
+    const fake = installFakeTlsListen()
     const list = new BlockList()
     list.addSubnet('10.1.0.0', 16)
     const server = createShimTlsServer({ ...options, blockList: list })
@@ -189,13 +189,12 @@ describe('the blockList option of tls.createServer', () => {
     server.on('drop', () => events.push('drop'))
     await new Promise<void>((resolve) => { server.once('listening', resolve); server.listen(8443, '127.0.0.1') })
 
-    const blocked = fake.deliver({}, { remoteAddress: '10.1.2.3' })
+    const blocked = fake.deliver({ remoteAddress: '10.1.2.3' })
     await sleep(10)
-    const allowed = fake.deliver({}, { remoteAddress: '10.2.2.3' })
-    await sleep(10)
-    expect(events).toEqual(['connection 10.2.2.3', 'secureConnection 10.2.2.3'])
-    expect(blocked.closed()).toBe(true)
-    expect(allowed.closed()).toBe(false)
+    const allowed = fake.deliver({ remoteAddress: '10.2.2.3' })
+    await vi.waitFor(() => expect(events).toEqual(['connection 10.2.2.3', 'secureConnection 10.2.2.3']))
+    expect(blocked.fake.closed()).toBe(true)
+    expect(allowed.fake.closed()).toBe(false)
     server.close()
   })
 })

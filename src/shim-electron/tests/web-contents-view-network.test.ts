@@ -5,10 +5,10 @@
 // listens on this computer; a host the site was not granted is refused before any socket opens.
 
 import { afterEach, describe, expect, it } from 'vitest'
-import { REAL_FACTORIES, createPageHost } from '../factories.js'
-import { startPageRuntime, type ElectronModule } from '../runtime.js'
+import type { ElectronModule } from '../runtime.js'
 import { grantedHttp, serve, type Served } from './support/granted-http.js'
 import { openPage, type HeldPage } from './support/held-page.js'
+import { openIsolatedFrames, startFittedRuntime } from './support/isolated-frame.js'
 import { pageOrivon } from './support/real-page.js'
 
 const pages: HeldPage[] = []
@@ -29,12 +29,13 @@ async function server (name: string, extra: Record<string, string> = {}): Promis
   return made
 }
 
-/** A page with no boot at `http://site.test` whose runtime carries the shim's `http` with `hosts` granted. */
+/** A page a build fitted at `http://site.test` whose runtime carries the shim's `http` with `hosts` granted. */
 async function tab (hosts: readonly Served[]): Promise<ElectronModule> {
   const held = await openPage({ html: '<!doctype html><html><head></head><body></body></html>', url: 'http://site.test/index.html' })
   pages.push(held)
   Object.assign(held.global, { orivon: pageOrivon(), reportError: () => {} })
-  const runtime = startPageRuntime(REAL_FACTORIES, createPageHost, held.global)
+  openIsolatedFrames(held, pages)
+  const runtime = startFittedRuntime(held)
   const { layer } = grantedHttp(hosts.map((each) => `127.0.0.1:${String(each.port)}`))
   const modules: Record<string, unknown> = { http: layer.http, https: layer.https }
   // The runtime script writes its slot after the parts are composed, as it does here.
@@ -121,6 +122,27 @@ describe('the page of a view loaded from a data: address with baseURLForDataURL'
     await expect(view.webContents.executeJavaScript(`fetch(${JSON.stringify(`${closed.origin}/ping`)}, { mode: 'no-cors' }).then((answer) => [answer.type, answer.status])`))
       .resolves.toEqual(['opaque', 0])
     expect(closed.seen.map((entry) => entry.url)).toEqual(['/x', '/ping'])
+  })
+
+  it('what no form could send reaches another origin only once that allows it, asked with OPTIONS and no cookie; a redirect there asks too', async () => {
+    const closed = await server('closed', { 'access-control-allow-origin': '*' })
+    const open = await server('open', { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'DELETE', 'access-control-allow-headers': 'x-one' })
+    const own = await serve((_request, response) => { response.writeHead(307, { location: `${closed.origin}/moved` }); response.end() })
+    servers.push(own)
+    const electron = await tab([closed, open, own])
+    const { webContents } = new electron.WebContentsView()
+    await webContents.loadURL(PAGE, { baseURLForDataURL: `${own.origin}/` })
+    const seen = ({ seen }: Served): unknown[] => seen.map(({ method, url, headers }) => [method, url, headers['access-control-request-method'], headers['access-control-request-headers'], headers.origin, headers.cookie])
+    const init = '{ method: "DELETE", headers: { "X-One": "1" } }'
+
+    await expect(webContents.executeJavaScript(asked(`${closed.origin}/x`, init))).resolves.toBe('failed: Failed to fetch')
+    await expect(webContents.executeJavaScript(asked('/redirected', init))).resolves.toBe('failed: Failed to fetch')
+    expect(seen(closed)).toEqual([['OPTIONS', '/x', 'DELETE', 'x-one', own.origin, undefined], ['OPTIONS', '/moved', 'DELETE', 'x-one', own.origin, undefined]])
+    await expect(webContents.executeJavaScript(asked(`${open.origin}/x`, init))).resolves.toBe('hello from open')
+    expect(seen(open)).toEqual([['OPTIONS', '/x', 'DELETE', 'x-one', own.origin, undefined], ['DELETE', '/x', undefined, undefined, own.origin, undefined]])
+    // One for its own origin alone is not sent to another.
+    await expect(webContents.executeJavaScript(asked(`${open.origin}/y`, '{ mode: "same-origin" }'))).resolves.toBe('failed: Failed to fetch')
+    expect(open.seen).toHaveLength(2)
   })
 
   it('a request of the page is one of the view\'s session\'s connections, which closeAllConnections closes', async () => {

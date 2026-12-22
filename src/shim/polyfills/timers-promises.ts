@@ -3,8 +3,10 @@
 // argument rejects the promise, as in Node; the one throw is `scheduler`'s, for a `this` that is no scheduler. Where
 // Node's `Timeout` normalises the delay (a value that is not in 1 to 2**31 - 1 becomes 1, with a warning), so does this.
 //
-// What differs from Node: Node registers its abort listener so that it runs even when an earlier listener of the same
-// `abort` event calls `stopImmediatePropagation()`, and a script cannot ask for that; a `ref: false` timer is unref'd
+// The abort listener runs even when an earlier listener of the same `abort` event calls `stopImmediatePropagation()`
+// (events-resist.ts), as Node's does.
+//
+// What differs from Node: a `ref: false` timer is unref'd
 // on the handle the page's timer function returns, which holds nothing open on a page.
 //
 // Copyright Joyent, Inc. and other Node contributors.
@@ -31,6 +33,7 @@
 import { invalidArgType, invalidOption } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
 import { AbortError } from './abort-error.js'
+import { addResistingListener } from './events-resist.js'
 import { nodeModule } from './module-proxy.js'
 import { registerTimersPromises } from './process-slots.js'
 import { pinNames } from '../pin-names.js'
@@ -127,21 +130,20 @@ function startImmediate (callback: Callback, ref: boolean): { cancel: () => void
 
 /** The promise of a timer that `start` begins, rejected with an `AbortError` when `signal` aborts before it fires. */
 function settledBy<T> (signal: AbortSignal | undefined, start: (resolve: (value: T) => void, fired: () => void) => () => void): Promise<T> {
-  let onCancel: (() => void) | undefined
+  let forget: (() => void) | undefined
   const promise = new Promise<T>((resolve, reject) => {
     let destroyed = false
     const cancel = start(resolve, () => { destroyed = true })
     if (signal === undefined) return
-    onCancel = () => {
+    forget = addResistingListener(signal, 'abort', () => {
       if (destroyed) return
       destroyed = true
       cancel()
       reject(new AbortError(undefined, { cause: signal.reason }))
-    }
-    signal.addEventListener('abort', onCancel)
+    })
   })
-  const listener = onCancel
-  return listener !== undefined && signal !== undefined ? promise.finally(() => { signal.removeEventListener('abort', listener) }) : promise
+  const remove = forget
+  return remove !== undefined ? promise.finally(remove) : promise
 }
 
 export function setTimeout<T = void> (after?: number, value?: T, options: TimerOptions = kEmptyObject): Promise<T> {
@@ -174,7 +176,7 @@ export async function * setInterval<T = void> (after?: number, value?: T, option
   const { signal, ref = true } = options
   if (Boolean(signal?.aborted)) throw new AbortError(undefined, { cause: signal?.reason })
 
-  let onCancel: (() => void) | undefined
+  let forget: (() => void) | undefined
   let interval: Handle
   try {
     let notYielded = 0
@@ -187,14 +189,13 @@ export async function * setInterval<T = void> (after?: number, value?: T, option
       }
     }, timeoutDelay(after), ref)
     if (signal !== undefined) {
-      onCancel = () => {
+      forget = addResistingListener(signal, 'abort', () => {
         globalThis.clearInterval(interval as number)
         if (callback !== undefined) {
           callback(Promise.reject(new AbortError(undefined, { cause: signal.reason })))
           callback = undefined
         }
-      }
-      signal.addEventListener('abort', onCancel, { once: true })
+      })
     }
 
     while (!Boolean(signal?.aborted)) {
@@ -208,7 +209,7 @@ export async function * setInterval<T = void> (after?: number, value?: T, option
     throw new AbortError(undefined, { cause: signal?.reason })
   } finally {
     globalThis.clearInterval(interval as number)
-    if (onCancel !== undefined) signal?.removeEventListener('abort', onCancel)
+    forget?.()
   }
 }
 

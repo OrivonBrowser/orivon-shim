@@ -13,11 +13,18 @@
 
 | Folder | Holds |
 |---|---|
-| (top level) | `globals.ts`, `virtual-root.ts`, `module-map.ts` (the alias table), `node-errors.ts`, `errors.ts`, `uncaught.ts`, `unimplemented.ts`, `pin-names.ts` (the names a bundle keeps), `orivon-global.ts`, `bind-scope.ts`, `port-releases.ts`, `stream-bytes.ts`, `encoding.ts`, `warn-once.ts`, `untransferable.ts` (what `markAsUntransferable` marks, and the `DataCloneError` a transfer list naming it gets), `support.json` (the table of what works, member by member, served as `@orivon/shim/support.json`; `support-table.ts` is its type) |
+| (top level) | `globals.ts`, `virtual-root.ts`, `module-map.ts` (the alias table), `node-errors.ts`, `errors.ts`, `uncaught.ts`, `unimplemented.ts`, `pin-names.ts` (the names a bundle keeps), `orivon-global.ts`, `bind-scope.ts`, `origin-channel.ts` (a channel every realm of the app hears, a forked child too), `port-releases.ts`, `stream-bytes.ts`, `encoding.ts`, `warn-once.ts`, `untransferable.ts` (what `markAsUntransferable` marks, and the `DataCloneError` a transfer list naming it gets), `transferable-signal.ts` (the signals `util.transferableAbortSignal` marks), `uncloneable.ts` (`markAsUncloneable`), `arg-errors.ts` (Node's argument errors), `callable-class.ts` (classes called without `new`), `child-signals.ts` and `child-signals-install.ts` (signals across a fork), `expose-gc.ts`, `is-shim-source.ts`, `limit-retry.ts` (asks again when the per-origin limiter refuses), `system-programs.ts` (where a program finds the programs the shim runs), `support.json` (the table of what works, member by member, served as `@orivon/shim/support.json`; `support-table.ts` is its type) |
+| [`node-globals/`](node-globals/) | What Node has on `globalThis` and a page lacks, loaded by a bundle that names it |
 | [`fs/`](fs/) | Node's `fs` over `orivon.fs` |
 | [`net/`](net/) | `net`, `tls`, `dgram` and `dns` over `orivon.net` |
 | [`http/`](http/) | `http` and `https`: the client, and `http.createServer` and `https.createServer`, over `net/`'s real socket and listeners |
 | [`polyfills/`](polyfills/) | The core polyfills |
+| [`llhttp/`](llhttp/) | llhttp as WebAssembly: the HTTP/1 parser of `http` and `_http_common` |
+| [`http2/`](http2/) | Node's `lib/internal/http2` over nghttp2 as WebAssembly |
+| [`tls-engine/`](tls-engine/) | OpenSSL as WebAssembly: TLS over the shim's sockets |
+| [`crypto-engine/`](crypto-engine/) | OpenSSL as WebAssembly: the ciphers and digests under `crypto` |
+| [`shell/`](shell/) | The shell a child process's command line runs in: `just-bash`, built into one engine |
+| [`async-context/`](async-context/) | The rewrite that carries `AsyncLocalStorage`'s store and `async_hooks` ids across an `await` |
 | [`bundler/`](bundler/) | The esbuild plugin a port bundles with: build tooling, not shim code |
 | [`wasi/`](wasi/) | A WASI preview1 host over `orivon.fs`, and Node's `wasi` module over it; `support.json` there is the table of what works for a WASI or WASIX program, served as `@orivon/shim/wasi/support.json` |
 | [`wasix/`](wasix/) | A WASIX host for a program that imports a shared memory, WASIX calls or `wasi_unstable`, which `spawn` runs: processes, threads, sockets, signals and a terminal |
@@ -29,6 +36,7 @@
 | [`v8/`](v8/) | Node's `v8`: `serialize` and `deserialize` over a JavaScript reader and writer of the V8 value serializer format, and the page's own heap figures |
 | [`repl/`](repl/) | Node's `repl`, a port of `lib/repl.js` over the page's `readline.Interface` and `vm` |
 | [`test-runner/`](test-runner/) | Node's `node:test` and `node:test/reporters`: the test runner, its mock and snapshot, and the five reporters |
+| [`zlib/`](zlib/) | The gzip and deflate engine: Node's zlib as WebAssembly, `pako` behind the same interface, and the binding object Node's streams drive |
 | [`zstd/`](zstd/) | `zlib`'s Zstd members over the reference zstd library compiled to WebAssembly |
 | [`sqlite/`](sqlite/) | Node's `node:sqlite` over the SQLite WebAssembly build, its database files in the app's files |
 | [`brotli/`](brotli/) | The Brotli engine under `zlib`'s Brotli members: the reference library as WebAssembly, and the binding objects Node's streams drive |
@@ -49,9 +57,9 @@ test the page's own classes.
 `path/posix`, never a bare `path`: a page gets the polyfill for both, but the local nodes run the WASI host in a Node process where a bare
 `path` is the platform's own (backslashes on Windows). `tests/guest-paths-posix.test.ts` fails a shim source that imports the bare form.
 
-**`zlib`'s gzip, deflate and raw families are `browserify-zlib`**, which predates brotli and zstd; Node's Brotli and Zstd members
-are the reference libraries compiled to WebAssembly ([`brotli/`](brotli/), [`zstd/`](zstd/)). Why each polyfill package was
-chosen: [`shim-dependency-review.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/planning/shim-dependency-review.md) section Status.
+**`zlib` is Node's own classes over the libraries Node is built with**, compiled to WebAssembly ([`zlib/`](zlib/README.md),
+[`brotli/`](brotli/), [`zstd/`](zstd/)); gzip and deflate run on `pako` where a page compiles no WebAssembly. Why each
+polyfill package was chosen: [`shim-dependency-review.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/planning/shim-dependency-review.md) section Status.
 
 **Breaking an app.** What a working app relies on is a row of Orivon's
 [`test/app-behaviours/catalogue.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/test/app-behaviours/catalogue.md),
@@ -93,6 +101,31 @@ In Orivon, also read [`.claude/skills/orivon-electron/SKILL.md`](https://github.
 
 ## Design notes
 
+**A realm speaks to the app's others over [`origin-channel.ts`](origin-channel.ts), never over a bare `BroadcastChannel`.**
+Orivon runs a site's forked children in a session partition of their own, and `BroadcastChannel` and Web Locks end there: the
+site's tabs and their threads hear each other, its children and theirs hear each other, and nothing passes between. A handed
+socket, `cluster`'s relay, `net` over a path and the notices of `fs` all do pass, over the message link the fork has
+([`worker/origin-link.ts`](worker/origin-link.ts)). Only `worker_threads`' own `BroadcastChannel` stays inside, as in Node it
+stays inside a process.
+
+- *Who carries.* A page with children carries for its partition, and a child for the realms of the children's partition that
+  chose it: its threads and what it forks by its own hand, or, for a realm with no such child (the child host, a child whose
+  tab was closed), the first that answers. They agree over one more channel, `orivon.origin`: a realm says what it has open, a
+  carrier what is open across, and what crosses goes there and not on the name's own channel. A page with no child has that
+  channel and one message on it, and no other cost.
+- *One way to each end.* A child has one parent, a realm in its partition one carrier, a page forwards to its own children
+  only, and what has crossed is not forwarded again. So a message arrives once and in the order it was sent, with nothing to
+  number or compare. Sending over every way and dropping what came before would not hold: a way that opens in mid-stream
+  delivers message 7 while 5 and 6 are still on the other, and the receiver, having had 7, would drop them.
+- *Only what is wanted.* A message goes to the link when the name is open on the other side and not otherwise, and a `pair`
+  (two ends, a random name) whose other end is across posts nothing in its own partition.
+- *Its end.* A name closes on the other side when its last end does, when the child ends, or when its realm is ended without a
+  word, which the carrier hears through a Web Lock the realm holds: `onaway`. There is no lock both partitions see, so what
+  asks one (is that server there, is that end alive) asks across whether the name is open: a path both sides take in the same
+  instant is given to both.
+- *What it needs.* The child's end is in the Worker runtime, which is the browser's: under an Orivon whose child host holds an
+  older version of this package a child never answers the page's offer, and channels stay inside their partition.
+
 **`globals.ts` writes its globals by plain assignment**, never a locked `defineProperty`:
 [`ADR-0021`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0021-page-globals-carry-the-platform-descriptor.md).
 `npm run check:page-globals` and `tests/globals.test.ts` guard it.
@@ -126,7 +159,13 @@ module, so a member that needs one reads its slot.
 it through [`polyfills/module-proxy.ts`](polyfills/module-proxy.ts)'s `nodeModule`. An unbuilt
 member throws a named `OrivonShimError` when **called**, never when read, so feature detection
 (`typeof`, `?.`, destructuring) cannot crash. The cost: `typeof` says `'function'`, which is true
-of real Node for almost all of this surface. A member Node exposes as **data** (`fs.constants`,
+of real Node for almost all of this surface.
+
+**Only a name Node has is stood in for.** Each proxy is given the names its module lacks, from
+`refused-names.generated.ts`; every other name is `undefined`, is not `in` and is not a key, as on
+Node's module, so a library that asks `fs._stat` or `crypto.getFips2` is not handed a function.
+`tests/refused-names.test.ts` generates the list and holds each module's Node exports to the shim's
+own plus the listed ones. A module given a proxy is added to that test's `NODE_PROXIED`. A member Node exposes as **data** (`fs.constants`,
 `dns.promises`) must be listed in `refusingProxy`'s `known` with a real value; a throwing stand-in
 would lie about its type.
 
@@ -165,10 +204,16 @@ lifecycle suites run under the page's stream and under Node's.
 promises, where a throw would only reject the promise: the page would print an unhandled rejection that neither
 `process.on('uncaughtException')` nor the page's window 'error' handler hears. So every promise callback that runs the
 app's code (an emit, an 'error' with no listener among them, a push, a callback the app passed, the callback of an `fs`
-call) runs it through `fromEventLoop`, which keeps its order and throws what it threw again from `process.nextTick`;
-`globals.ts` reports that to an 'uncaughtException' listener, or else to the page's own error handling. A microtask the
-shim queues to run the app's code later goes through `queueFromEventLoop`: the page reports a bare microtask's throw to
-the window's 'error' event alone. What the app's `checkServerIdentity` throws is the same (`net/README.md`).
+call) runs it through `fromEventLoop`, which takes the ticks it queues before the reactions it chains, as Node does, and
+throws what it threw again from `process.nextTick`;
+`globals.ts` reports that to an 'uncaughtException' listener, or else to the page's own error handling. A callback the
+shim runs later goes through `queueFromEventLoop`, on a tick, as Node does. What the app's `checkServerIdentity` throws is the same (`net/README.md`).
+
+**The tick queue** (`globals.ts`) is not the microtask queue. A tick runs after the promise reactions already chained,
+so an event an async function sends on the next tick reaches the listener its caller attaches after `await`. The queue
+waits a fixed 64 microtasks, since a page cannot ask whether its microtask queue is empty; timers, `setImmediate` and
+`fromEventLoop` take an event's ticks first. Shim code that runs the app's callbacks later, where Node uses
+`process.nextTick`, uses it too and never `queueMicrotask`.
 
 **`node-errors.ts` synthesises errnos in Linux numbering** (`d-0078`). Node's differ on macOS and
 Windows, but code branches on `err.code`, and the renderer has no platform table to read.

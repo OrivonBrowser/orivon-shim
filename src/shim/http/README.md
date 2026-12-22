@@ -2,25 +2,38 @@
 
 **What lives here.** Node's `http` client and server.
 
-- **Client** ([`client.ts`](client.ts), [`agent.ts`](agent.ts), [`https.ts`](https.ts)): every
-  request runs over its own real `net.Socket` (a `TLSSocket` for `https`) and is never pooled.
+- **Client** ([`client.ts`](client.ts) `ClientRequest` and the `request`/`get` factory, [`client-socket.ts`](client-socket.ts)
+  what happens on its socket, [`agent.ts`](agent.ts) and [`https-agent.ts`](https-agent.ts) the pools,
+  [`proxy.ts`](proxy.ts) the `proxyEnv` option and [`proxy-tunnel.ts`](proxy-tunnel.ts) its `CONNECT`, [`options.ts`](options.ts) the argument forms,
+  [`https.ts`](https.ts)): Node's `_http_client`, `_http_agent` and `https.Agent` ported, over a `net.Socket` (a
+  `TLSSocket` for `https`) and llhttp ([`../llhttp/`](../llhttp/)).
 - **Server** ([`server.ts`](server.ts), [`server-connection.ts`](server-connection.ts),
   [`server-response.ts`](server-response.ts), [`outgoing-message.ts`](outgoing-message.ts)):
   `http.createServer` over `net.Server`, hence over `orivon.net.listen`. [`https-server.ts`](https-server.ts)
-  is the same server over `../net/tls.ts`'s secure listener, hence over `orivon.net.listenSecure`.
+  is the same server over `../net/tls.ts`'s secure listener, hence over the shim's own TLS on `orivon.net.listen`.
 - **WebSocket** ([`websocket.ts`](websocket.ts), with [`websocket-frames.ts`](websocket-frames.ts) the RFC 6455
   framing, [`websocket-protocol.ts`](websocket-protocol.ts) the handshake and the arguments, and
   [`websocket-events.ts`](websocket-events.ts) the event classes): `http.WebSocket`, `http.CloseEvent` and
   `http.MessageEvent`, over the client above.
-- **Shared** ([`parser.ts`](parser.ts) the message framing, [`request-parser.ts`](request-parser.ts)
-  the request head, [`message.ts`](message.ts) `IncomingMessage`, [`headers.ts`](headers.ts),
+- **Shared** ([`parser.ts`](parser.ts) and [`request-parser.ts`](request-parser.ts), messages read by
+  [`../llhttp/`](../llhttp/), the parser Node embeds; [`message.ts`](message.ts) `IncomingMessage`, [`headers.ts`](headers.ts),
   [`header-validation.ts`](header-validation.ts), [`status-codes.ts`](status-codes.ts)).
 
 **Why the server exists.** Node apps commonly run a small HTTP server of their own on loopback, to
 serve pages or an API to themselves, and a ported one cannot run without `http.createServer`.
 
+**Connections.** A request asks its agent for a socket (`agent.addRequest`), so an agent that overrides `addRequest`,
+`createSocket` or `createConnection`, a proxy agent among them, decides where it goes. The global agents keep
+connections alive (`keepAlive`, 5 s idle), as Node 24's do. `https`
+connects with `tls.connect`, so what the browser's TLS cannot apply goes to the shim's engine; a proxy tunnel
+([`proxy-tunnel.ts`](proxy-tunnel.ts)) runs there, and neither it nor a request to an HTTP proxy is ever sent straight
+out. A connection the browser made resumes no session and reports no `'keylog'` or `'session'` event. A `socketPath`
+reaches a server this app listens on at that path, over `http` or `https`. A socket the agent reuses runs each
+response's events in that request's async context.
+
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
-[`../node-errors.ts`](../node-errors.ts), [`../unimplemented.ts`](../unimplemented.ts),
+[`../node-errors.ts`](../node-errors.ts),
+[`../arg-errors.ts`](../arg-errors.ts), [`../llhttp/`](../llhttp/), [`../polyfills/async-resource.ts`](../polyfills/async-resource.ts), [`../unimplemented.ts`](../unimplemented.ts),
 [`../stream-bytes.ts`](../stream-bytes.ts), [`../uncaught.ts`](../uncaught.ts) and [`../net/`](../net/).
 
 **What it must never import.** `electron`, or [`../../broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker): see the parent
@@ -36,16 +49,19 @@ README's "What it must never import".
 | Response: `ServerResponse`, `OutgoingMessage`, `writeHead` (every overload), the header methods, `write`, `end`, `flushHeaders`, `addTrailers`, `writeContinue`, `writeProcessing`, `writeEarlyHints`, `'finish'`, `'close'`, `'drain'` | Framing, `Date`, `Connection` and `Keep-Alive` follow Node's rules. |
 | Options `IncomingMessage`, `ServerResponse`, `keepAliveTimeout`, `headersTimeout`, `requestTimeout`, `timeout`, `requireHostHeader`, `maxHeaderSize`, `noDelay`, `keepAlive` | Applied. |
 | `http.STATUS_CODES`, `METHODS`, `maxHeaderSize`, `validateHeaderName`, `validateHeaderValue` | |
-| **Stored only:** `maxHeadersCount`, `maxRequestsPerSocket`, `connectionsCheckingInterval`, `insecureHTTPParser`, `joinDuplicateHeaders`, `highWaterMark` and the other options Node lists | No behaviour hangs on them: no header count or per-connection request cap is applied, and the timeouts below run on their own timers instead of a periodic sweep. |
-| `https.createServer([options][, listener])`, `new https.Server()` | The same server over `orivon.net.listenSecure`: its sockets are `TLSSocket`s, so `req.socket.encrypted` is `true`. The TLS options, and those it refuses by name, are in [`../net/README.md`](../net/README.md). |
+| `maxHeadersCount`, `maxRequestsPerSocket` (with `'dropRequest'`), `keepAliveTimeoutBuffer`, `rejectNonStandardBodyWrites`, `shouldUpgradeCallback`, `httpAllowHalfOpen` | Applied. |
+| **Stored only:** `connectionsCheckingInterval` | The timeouts below run on their own timers instead of a periodic sweep. |
+| `https.createServer([options][, listener])`, `new https.Server()` | The same server over the shim's own TLS ([`../tls-engine/`](../tls-engine/README.md)): its sockets are `TLSSocket`s, so `req.socket.encrypted` is `true`, and it takes every option and method `tls.Server` does. |
 | `http.setMaxIdleHTTPParsers(max)` | Checks `max` as Node does and changes nothing: there is no pool of parsers. |
-| **Not built:** `http._connectionListener`, `Server[Symbol.asyncDispose]` | They refuse by name or are absent. |
+| `http._connectionListener` ([`foreign-server.ts`](foreign-server.ts) for an emitter that is no `http.Server`) | Serves HTTP on any duplex stream for the object it is called on, which is what `mitm` and `httpolyglot` do. A `Server` listens to `'connection'` with it. |
 
 ## Design notes
 
-**A connection answers one request at a time** ([`server-connection.ts`](server-connection.ts)).
-Bytes a pipelining client sends behind a request wait, and the socket is paused once they pass 64
-KiB, until the response has finished. A response that finishes before its request body was read
+**Pipelined requests run side by side** ([`server-connection.ts`](server-connection.ts)), as in Node.
+Each is handed to the app once its head is read, and the answers go out in the order the requests
+came: what a response writes before its turn is held. The socket is not read while what is held, or
+what it has not sent, is over its high-water mark. As in Node, handlers that write nothing hold no
+bytes, so requests nobody answers are not counted by that mark. A response that finishes before its request body was read
 throws the rest of the body away, so the next request is reached; a `Connection: close` response
 does not wait for it.
 
@@ -55,16 +71,9 @@ connection ends, and a request cut off part-way goes through `clientError` (400 
 client that sends its request and closes its write side before an asynchronous handler answers
 therefore gets nothing, as it would from Node.
 
-**`close()` waits for requests in flight, where `net.Server.close()` does not.**
-[`../net/server.ts`](../net/server.ts) closes every accepted socket with the listener, because the
-broker closes a server handle's derived sockets. `http.Server` holds that close back until the
-last connection that is answering a request has finished, and closes idle ones at once; the net
-listener stays bound until then, so the port keeps accepting and then closing new connections until
-the last request finishes, where Node would refuse them at the port. `listen()` in that window
-throws `ERR_SERVER_ALREADY_LISTEN` and leaves the pending close alone. Another server's `listen()` on
-that port waits until then, where Node's binds at once, and says so once on the console after three seconds,
-naming the port and the open request ([`../net/README.md`](../net/README.md)). A socket handed over by
-`upgrade` or `connect` counts as connected until it closes.
+**`close()` is `net.Server`'s.** It stops accepting and `'close'` comes once the last connection has
+ended; `http.Server` closes the idle ones at once, and one answering a request is closed after its
+answer ([`../net/README.md`](../net/README.md)).
 
 **The timeouts run on plain timers.** `headersTimeout` and `requestTimeout` answer `408` through
 `clientError`, and `keepAliveTimeout` closes an idle connection, each at the time given, where
@@ -78,10 +87,12 @@ Node's order.
 not built on `OutgoingMessage`, so `req instanceof http.OutgoingMessage` is false for a client
 request.
 
-**A request's `host`, `content-type` and the other single-valued headers keep their first value**
-when repeated, and `cookie` joins with `; `, as a Node server's `req.headers` does
-([`request-parser.ts`](request-parser.ts)); the client's response headers keep the plain
-`, ` join.
+**What is accepted, and every `HPE_*` code, is llhttp's** ([`parser.ts`](parser.ts)), in the server and in the client,
+with Node's default strictness; a server's `insecureHTTPParser` loosens it as Node's does, and the client's does not
+reach the parser. The engine is WebAssembly, so a page needs
+`'wasm-unsafe-eval'` in its policy, without which a message fails by name. Headers combine by Node's rules,
+`joinDuplicateHeaders` included. Bytes that came with a request that closes its connection are
+`HPE_CLOSED_CONNECTION` to the server, as in Node; the client reads nothing behind such a response.
 
 **A throwing request listener is reported as an uncaught error, off the parse loop.** The socket
 callback that fed the parser would otherwise turn it into an unhandled rejection and leave the

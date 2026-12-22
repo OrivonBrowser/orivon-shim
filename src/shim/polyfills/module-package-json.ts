@@ -46,6 +46,7 @@ export interface ResolveFs {
 export interface PackageConfig {
   readonly name?: string
   readonly main?: string
+  readonly type?: 'commonjs' | 'module'
   readonly imports?: unknown
   readonly exports?: unknown
   readonly exists: boolean
@@ -130,6 +131,7 @@ export function readPackage (fs: ResolveFs, jsonPath: string, context?: ReadCont
   return {
     ...(typeof fields.name === 'string' ? { name: fields.name } : {}),
     ...(typeof fields.main === 'string' ? { main: fields.main } : {}),
+    ...(fields.type === 'commonjs' || fields.type === 'module' ? { type: fields.type } : {}),
     ...(imports !== undefined ? { imports } : {}),
     ...(exports !== undefined ? { exports } : {}),
     exists: true,
@@ -161,7 +163,7 @@ export function getNearestParentPackageJSON (fs: ResolveFs, checkPath: string): 
 
 /** Node's `getPackageScopeConfig(resolved)`: the `package.json` that governs a URL, or the path of the last one looked for when there is none. */
 export function getPackageScopeConfig (fs: ResolveFs, resolved: string | URL): PackageConfig {
-  let packageJsonUrl = new URL('./package.json', resolved)
+  let packageJsonUrl = parseUrl('./package.json', resolved)
   for (;;) {
     if (packageJsonUrl.pathname.endsWith('node_modules/package.json')) break
     const path = fileURLToPath(packageJsonUrl)

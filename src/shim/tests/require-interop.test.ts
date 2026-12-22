@@ -45,9 +45,10 @@ function consumer (specifier: string, call: string): string {
 }
 
 describe('a bundled CommonJS require() names the gap (A287)', () => {
-  it('module: require(\'module\').register() refuses by name', async () => {
+  it('module: require(\'module\').register is built, and refuses a call with no specifier', async () => {
     const result = await runBundledConsumer(consumer('module', 'mod.register()'))
-    expect(result).toMatchObject({ name: 'OrivonShimError', api: 'module.register' })
+    expect(result.name).toBe('TypeError')
+    expect(result.message).toContain('specifier')
   })
 
   it('vm: require(\'vm\') hands out the members vm gained: measureMemory answers with a Promise and constants is the frozen pair of symbols', async () => {
@@ -60,9 +61,9 @@ describe('a bundled CommonJS require() names the gap (A287)', () => {
     expect(result).toMatchObject({ name: 'function', api: 'true,true,USE_MAIN_CONTEXT_DEFAULT_LOADER,DONT_CONTEXTIFY' })
   })
 
-  it('net (custom-classify bucket): require(\'net\')._createServerHandle() refuses by name', async () => {
-    const result = await runBundledConsumer(consumer('net', 'mod._createServerHandle()'))
-    expect(result).toMatchObject({ name: 'OrivonShimError', api: 'net._createServerHandle' })
+  it('http: require(\'http\')._connectionListener is there, and asks for its socket as Node\'s does', async () => {
+    const result = await runBundledConsumer(consumer('http', 'mod._connectionListener()'))
+    expect(result).toMatchObject({ name: 'TypeError' })
   })
 
   it('net: require(\'net\').getDefaultAutoSelectFamily() runs and answers as Node does', async () => {

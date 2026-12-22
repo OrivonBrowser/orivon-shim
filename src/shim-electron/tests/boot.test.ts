@@ -441,22 +441,19 @@ describe('an app that stops before its first window', () => {
     expect(error).toHaveBeenCalledTimes(1)
   })
 
-  it('a rejection main leaves unhandled and app.quit() are shown, and a window that loads later starts the page', async () => {
+  it('a rejection main leaves unhandled is shown, and a window that loads later starts the page', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const main = `
       const { app, BrowserWindow } = __orivonElectron.runtime.require('electron')
-      app.whenReady().then(() => { app.quit() })
       window.openLate = () => new BrowserWindow({}).loadURL('app://bundle/index.html')`
     const { held, log } = await site({ files: { 'orivon-electron/main.js': main } })
     const booted = startBoot(held.global, CONFIG)
     held.parsed()
     held.loaded()
     await booted.done
-    await until('app.quit()', () => overlayText(held) !== undefined)
     held.view.dispatchEvent(Object.assign(new held.view.Event('unhandledrejection'), { reason: new RangeError('the settings file is too long') }))
 
     const shown = overlayText(held) ?? ''
-    expect(shown).toContain('ElectronShimError: app.quit() was called before the app\'s first window loaded.')
     expect(shown).toContain('RangeError: the settings file is too long')
     expect(booted.env.page.held).toBe(true)
 
@@ -466,6 +463,19 @@ describe('an app that stops before its first window', () => {
     // Past the first window an error is the app's own to hear.
     held.view.dispatchEvent(Object.assign(new held.view.Event('unhandledrejection'), { reason: new Error('later') }))
     expect(overlayText(held)).toBeUndefined()
+  })
+
+  it('after a quit, the reload shows the screen and runs nothing of the app, once', async () => {
+    const { held, log } = await site({})
+    held.view.sessionStorage.setItem('orivon-electron-quit', 'Example App has quit.')
+    const booted = startBoot(held.global, CONFIG)
+    held.parsed()
+    held.loaded()
+    await booted.done
+    expect(held.document.querySelector('[data-orivon-electron-quit]')?.textContent).toBe('Example App has quit.Reopen')
+    expect(log).toEqual([])
+    expect(booted.env.page.held).toBe(true)
+    expect(held.view.sessionStorage.getItem('orivon-electron-quit')).toBeNull()
   })
 
   it.each([

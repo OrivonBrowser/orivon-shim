@@ -5,10 +5,13 @@ name: CI
 # a scratch project on Linux and Windows. The app-level end-to-end proof, which runs the Orivon browser
 # against the package of this commit, is orivon-e2e.yml. release.yml calls this workflow before it publishes.
 #
-# Two Node versions, each for what it proves. `check` runs on Node 24, the Node Orivon's own tests run on: the unit
+# The unit tests run in four parts a system, beside the guards; `check (<system>)` passes only when every part of `units`
+# and every `guards` job did, so one name a system answers for all of them.
+#
+# Two Node versions, each for what it proves. `guards` and `units` run on Node 24, the Node Orivon's own tests run on: the unit
 # tests of child_process and Worker need the JSPI of Node 24's V8 (Node 22's has none), and the tests that compare the
 # shim with Node's own answers (`node:sqlite` constants, `tls.checkServerIdentity`, the members of `Buffer`) expect
-# those of the release `src/shim/node-builtin-exports.generated.json` names, so `check` runs that exact release: a later
+# those of the release `src/shim/node-builtin-exports.generated.json` names, so both run that exact release: a later
 # 24.x adds members the shim was never measured against. A test there holds the two together. `pack-smoke`
 # stays on Node 22, the older major the package's `engines` (>=22.13.0) allows: it proves a port can install and bundle
 # on it.
@@ -28,8 +31,51 @@ permissions:
   contents: read
 
 jobs:
+  # `always()`: a job skipped because one it needs failed counts as passed for a required check.
   check:
     name: check (${{ matrix.os }})
+    needs: [guards, units]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - name: Every guard and every part of the unit tests passed
+        env:
+          GUARDS: ${{ needs.guards.result }}
+          UNITS: ${{ needs.units.result }}
+        run: |
+          echo "guards: $GUARDS, units: $UNITS"
+          test "$GUARDS" = success && test "$UNITS" = success
+
+  units:
+    name: units (${{ matrix.os }}, ${{ matrix.part }} of 4)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.11.1'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Unit tests
+        run: npx vitest run --shard=${{ matrix.part }}/4
+
+  # Each guard runs whatever the one before it said: one run names every one that fails.
+  guards:
+    name: guards (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -49,35 +95,39 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Unit tests
-        run: npx vitest run
-
       # A dependency that needs a compiler turns `npm install` of this package into a wall on Windows and macOS.
       - name: No dependency requires a compiler
+        if: ${{ !cancelled() }}
         run: npm run check:natives
 
       # A page global stands in for a platform global with the platform's own descriptor.
       - name: No page global is locked against replacement
+        if: ${{ !cancelled() }}
         run: npm run check:page-globals
 
       # src/contracts/ is a copy of Orivon's, and SOURCE.json holds the hash of each file.
       - name: The contracts copy matches SOURCE.json
+        if: ${{ !cancelled() }}
         run: npm run check:contracts-copy
 
       - name: Every relative Markdown link resolves in this repository
+        if: ${{ !cancelled() }}
         run: npm run check:links
 
       # The electron modules of src/shim/support.json are written from src/shim-electron/support-rows.ts.
       - name: support.json follows from the support rows
+        if: ${{ !cancelled() }}
         run: npm run check:support
 
       # The named exports of the electron module are generated from the list of Electron's exports, which follows from the
       # committed excerpt of electron.d.ts.
       - name: The electron module's exports follow from electron-exports.json
+        if: ${{ !cancelled() }}
         run: npm run check:electron-exports
 
       # tls.rootCertificates is the list of the Node this job runs (node-version above), written into a module.
       - name: The root certificates are the list of this Node
+        if: ${{ !cancelled() }}
         run: npm run check:root-certificates
 
   # The package as a consumer gets it: packed, installed beside esbuild, and used to bundle examples/node-server.

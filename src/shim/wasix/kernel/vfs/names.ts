@@ -5,7 +5,7 @@ import { dirname } from 'path/posix'
 import { errnoOf, errnoIn, fail, isErrno } from './errno.js'
 import { ask, statIfPresent } from './host.js'
 import type { MemoryFs } from './memory.js'
-import { createLink, linkAt, removeLinks, renameLinks } from './links.js'
+import { createHardLink, createLink, fileAt, linkAt, sameFile } from './links.js'
 import { expectedFolderAbove } from './places.js'
 import { MAX_PATH } from './walk.js'
 import type { Found, Vfs } from './vfs.js'
@@ -73,7 +73,6 @@ export async function removeDirectory (vfs: Vfs, base: string, path: string): Pr
     if ((await ask(async () => await vfs.fs.readdir(key))).length > 0) fail('ENOTEMPTY')
     await removeEmpty(vfs, key)
     forget(vfs, key, found.path)
-    await removeLinks(key)
     await vfs.rootNames.gone(key)
   })
 }
@@ -132,7 +131,6 @@ export async function unlinkFile (vfs: Vfs, base: string, path: string): Promise
       throw error
     }
     vfs.nodes.drop(key)
-    await removeLinks(key)
     await vfs.rootNames.gone(key)
   })
 }
@@ -170,9 +168,12 @@ export async function renamePath (vfs: Vfs, fromBase: string, from: string, toBa
       } catch (error) {
         throw await renameError(vfs, fromKey, toKey, error)
       }
-      vfs.nodes.move(fromKey, toKey)
+      // Two names of one file: both stay, as rename(2) leaves them.
+      if (sameFile(fromKey, toKey)) return
+      // The record of a file with several names is under none of them.
+      if (fileAt(toKey) === toKey) vfs.nodes.move(fromKey, toKey)
+      else vfs.nodes.drop(toKey)
       vfs.movedFolder(source.path, target.path)
-      await renameLinks(fromKey, toKey)
       await vfs.rootNames.gone(fromKey)
       await vfs.rootNames.made(toKey)
     })
@@ -229,12 +230,12 @@ export async function makeSymlink (vfs: Vfs, target: string, base: string, path:
       if (parent === undefined && expectedFolderAbove(found.path) === undefined) fail('ENOENT')
       if (parent !== undefined && !parent.isDirectory) fail('ENOTDIR')
     }
-    await intoExpected(vfs, found.path, async () => { await createLink(vfs.fs, key, target) })
+    await intoExpected(vfs, found.path, async () => { await createLink(key, target) })
     await vfs.rootNames.made(key)
   })
 }
 
-/** In memory a link is made. orivon.fs has none: it fails as on a volume that has none, after what would be refused first anyway. */
+/** In memory the names are of one node; on the site's files they are the shim's (fs/link-changes.ts), as `fs.link` makes them. */
 export async function makeHardLink (vfs: Vfs, fromBase: string, from: string, follow: boolean, toBase: string, to: string): Promise<void> {
   return await vfs.at(fromBase, from, follow, async (source) => {
     if (source.place.kind === 'memory') {
@@ -252,8 +253,12 @@ export async function makeHardLink (vfs: Vfs, fromBase: string, from: string, fo
       const toKey = changeable(target, 'EEXIST')
       if (await statIfPresent(vfs.fs, toKey) !== undefined) fail('EEXIST')
       const folder = dirname(toKey)
-      if (folder !== '.' && await statIfPresent(vfs.fs, folder) === undefined) fail('ENOENT')
-      return fail('EPERM')
+      if (folder !== '.' && await statIfPresent(vfs.fs, folder) === undefined && expectedFolderAbove(target.path) === undefined) fail('ENOENT')
+      if (target.trailingSlash) fail('ENOENT')
+      // An open file keeps its record, and its number, while its bytes go to where both names lead.
+      vfs.nodes.of(key)
+      await intoExpected(vfs, target.path, async () => { await createHardLink(key, toKey) })
+      await vfs.rootNames.made(toKey)
     })
   })
 }

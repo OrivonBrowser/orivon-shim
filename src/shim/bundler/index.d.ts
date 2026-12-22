@@ -18,7 +18,11 @@ export declare const shimTsconfigRaw: {
         readonly verbatimModuleSyntax: true;
     };
 };
-/** Files a port copies next to its bundle: the engine fetches `sqlite3.wasm` relative to the module that holds its code. */
+/**
+ * Files a port copies next to its bundle and lists in its manifest's `assets`: the SQLite engine fetches `sqlite3.wasm`
+ * relative to the module that holds its code, and `orivon-shim-sync-agent.js` is the page's helper for synchronous calls
+ * past its cap (fs/sync-agent.ts).
+ */
 export declare function shimAssets(): readonly {
     readonly name: string;
     readonly path: string;
@@ -37,6 +41,20 @@ export interface PackageInfo {
 export declare function packageOf(file: string): PackageInfo | undefined;
 /** What a package's `browser` field says about `wanted`: another file, `false` for empty, or undefined. Exported for the plugin's own tests. */
 export declare function browserRule(info: PackageInfo, wanted: string): string | false | undefined;
+/**
+ * For another esbuild plugin whose `onLoad` answers for a file, which this plugin's pass then never sees: the text it is
+ * about to return, with the calls that carry `AsyncLocalStorage`'s store across each `await`. `source` is JavaScript,
+ * or TypeScript with no `enum`, JSX or parameter property; the answer goes under the same loader.
+ */
+export declare function carryContext(source: string, file: string): string;
+export declare function carryMapped(source: string, options: {
+    readonly carrier: string;
+    readonly scripts?: 'require';
+    readonly mappings?: string | undefined;
+}): {
+    readonly code: string;
+    readonly mappings: string;
+} | undefined;
 /** Which code of a built Electron app a bundle holds: the page's own scripts, the main process, the preload, or a utility process. */
 export type BundleRole = 'page' | 'main' | 'preload' | 'process';
 /** One import of a package that `standIns` answered with a module that throws when required. */
@@ -50,8 +68,14 @@ export interface StandIn {
     /** The line of `file` that first names it, from 1; 0 where it was not found. */
     readonly line: number;
 }
-/** Every option is off where it is left out: the plugin made with none resolves and loads exactly what it did before it had any (README.md, "Options"). */
+/** Each option but `asyncContext` is off where it is left out; README.md says what each is for, and what the plugin does with none. */
 export interface ShimPluginOptions {
+    /**
+     * `'node'`: a package with a Node build and a browser build gives the Node one, whatever `platform` says, as a page
+     * with Node integration takes it. `'browser'`: the browser one where `platform` is `'browser'`. Left out, it is
+     * `'node'` under `role: 'main'` and `'process'` and `'browser'` otherwise; `platform: 'node'` always takes Node's.
+     */
+    readonly builds?: 'node' | 'browser';
     /**
      * `'bundled'`, the default: the shim's modules are in the bundle. `'shared'`: the bundle holds none of them. Each
      * built-in and `electron` is a stub that reads the module from the one runtime a built Electron app loads first
@@ -75,6 +99,34 @@ export interface ShimPluginOptions {
      * stand-ins of the build that ran last, in order of file and line. In the app's own files both stay build errors.
      */
     readonly standIns?: StandIn[];
+    /**
+     * Whether the app's async functions are rewritten so that `AsyncLocalStorage`'s store and the ids of async_hooks
+     * follow an `await`. `'auto'`, the default under `modules: 'bundled'`: when the app's own code asks for
+     * `async_hooks`, `domain` or `node:test`. `true`, the default under `modules: 'shared'`, where each bundle is built
+     * alone and cannot know whether another asks, rewrites whatever the app imports. `false` rewrites nothing.
+     */
+    readonly asyncContext?: boolean | 'auto';
+    /**
+     * A `fork` of a file the build can read is bundled beside the output, under `orivon-child/`, for the site to list in
+     * its manifest (child-modules.ts). `false` leaves every child to the build that uses the plugin, where it bundles them
+     * itself; a list names, against the app's folder, the files a program forks by a path it makes only as it runs.
+     */
+    readonly forks?: false | readonly string[];
+    /** Set by the plugin on the build of a child, never by its caller. */
+    readonly shared?: {
+        readonly found: Map<string, {
+            readonly path: string;
+            readonly file: string;
+            guessed: boolean;
+            held?: boolean;
+        }>;
+        readonly from: string;
+    };
+    /** Given a list, the plugin fills it with each child bundle it wrote: its name below the output, and its path. */
+    readonly children?: Array<{
+        readonly name: string;
+        readonly path: string;
+    }> | undefined;
 }
 export declare function orivonShimPlugin(options?: ShimPluginOptions): Plugin;
 export {};

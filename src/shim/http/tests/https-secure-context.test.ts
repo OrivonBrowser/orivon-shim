@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createFakeTcpSocket } from '../../tests/support/fake-tcp-socket.js'
 import type { Orivon } from '../../../contracts/capability-api.js'
+import * as certs from '../../tls-engine/tests/fixtures/certs.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 
@@ -28,13 +29,13 @@ describe('https requests with a secureContext', () => {
     const { secureCalls } = installFakeOrivon()
     const https = await import('../https.js')
     const { createSecureContext } = await import('../../net/tls.js')
-    const secureContext = createSecureContext({ ca: 'CONTEXT-CA', cert: 'CONTEXT-CERT', key: 'CONTEXT-KEY' })
+    const secureContext = createSecureContext({ ca: 'CONTEXT-CA', cert: certs.CLIENT_CERT, key: certs.CLIENT_KEY })
     const req = https.get({ host: 'example.test', path: '/', secureContext, ca: 'REQUEST-CA', cert: 'REQUEST-CERT', key: 'REQUEST-KEY', rejectUnauthorized: false })
     req.on('error', () => {})
     await vi.waitFor(() => expect(secureCalls).toHaveLength(1))
     expect(secureCalls[0]).toEqual({
       host: 'example.test', port: 443, signal: expect.any(AbortSignal),
-      ca: ['CONTEXT-CA'], cert: 'CONTEXT-CERT', key: 'CONTEXT-KEY', rejectUnauthorized: false
+      ca: ['CONTEXT-CA'], cert: certs.CLIENT_CERT, key: certs.CLIENT_KEY, rejectUnauthorized: false
     })
     req.destroy()
   })
@@ -58,16 +59,16 @@ describe('https requests with a secureContext', () => {
     expect(secureCalls).toHaveLength(0)
   })
 
-  it('refuse by name, as the request\'s \'error\', a context that trusts its own ca and the built-in roots', async () => {
+  it('send a context that trusts its own ca and the built-in roots as one ca list', async () => {
     const { secureCalls } = installFakeOrivon()
     const https = await import('../https.js')
-    const { createSecureContext } = await import('../../net/tls.js')
-    const secureContext = createSecureContext({ ca: 'CA' })
+    const { createSecureContext, rootCertificates } = await import('../../net/tls.js')
+    const secureContext = createSecureContext({ ca: 'OWN-CA' })
     secureContext.context.addRootCerts()
     const req = https.get({ host: 'example.test', path: '/', secureContext })
-    const error = await new Promise<Error>((resolve) => req.once('error', resolve))
-    expect(error).toMatchObject({ name: 'OrivonShimError', reason: 'unimplemented' })
-    expect(error.message).toMatch(/trusts its own ca and the built-in roots/)
-    expect(secureCalls).toHaveLength(0)
+    req.on('error', () => {})
+    await vi.waitFor(() => expect(secureCalls).toHaveLength(1))
+    expect((secureCalls[0] as { ca?: string }).ca).toBe([...rootCertificates, 'OWN-CA'].join('\n'))
+    req.destroy()
   })
 })

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import EXPORT_DATA from '../generated/electron-exports.json'
 import { REMOTE_MAIN_SPECIFIER } from '../remote.js'
-import { LEVEL_OF_BEHAVIOUR, MODULE_ABOUT, REMOTE_MAIN_MODULE, SUPPORT_ROWS, levelOf, type SupportRow } from '../support-rows.js'
+import { LEVEL_OF_BEHAVIOUR, MODULE_ABOUT, REMOTE_MAIN_MODULE, SUPPORT_ROWS, WEBVIEW_MODULE, levelOf, type SupportRow } from '../support-rows.js'
 
 const row = (fields: Partial<SupportRow>): SupportRow => ({
   api: 'app.dock', kind: 'static', behaviour: 'inert', note: 'There is no dock.', report: 'does nothing', side: 'main', ...fields
@@ -35,7 +35,7 @@ describe('the Electron support rows', () => {
   it('writes every note and report line as support.json takes them', () => {
     const isAscii = (text: string): boolean => /^[\x20-\x7e]*$/.test(text)
     const wrong: string[] = []
-    for (const each of [...SUPPORT_ROWS, ...REMOTE_MAIN_MODULE.rows]) {
+    for (const each of [...SUPPORT_ROWS, ...REMOTE_MAIN_MODULE.rows, ...WEBVIEW_MODULE.rows]) {
       const silent = levelOf(each) === 'full'
       if (!isAscii(each.note) || (!silent && each.note === '')) wrong.push(`${each.api}: note`)
       if (!isAscii(each.report) || (!silent && each.report === '')) wrong.push(`${each.api}: report`)
@@ -53,12 +53,12 @@ describe('the Electron support rows', () => {
     expect(reports('static app.getVersion', 'static app.getName')).toEqual(['answers from the manifest', 'answers from package.json, else from the manifest'])
     expect(reports('instance BrowserWindow.getSize', 'instance BrowserWindow.getPosition')).toEqual(['the page\'s inner size', 'the browser window\'s place on the screen'])
     expect(reports('instance BrowserWindow.show', 'instance BrowserWindow.focus', 'instance BrowserWindow.setBackgroundColor'))
-      .toEqual(['the tab is already on screen', 'focuses the page as far as a browser lets it', 'paints the page until it runs'])
-    expect(reports('instance webContents.focus', 'instance webContents.reload')).toEqual(['focuses the page as far as a browser lets it', 'reload starts the app over'])
+      .toEqual(['paints a later window; the tab is on screen', 'focuses the window as far as a browser lets it', 'paints behind the page'])
+    expect(reports('instance webContents.focus', 'instance webContents.reload')).toEqual(['focuses the page as far as a browser lets it', 'the tab\'s own page starts the app over'])
     expect(reports('instance webContents.executeJavaScript', 'instance webContents.insertCSS', 'instance webContents.removeInsertedCSS'))
-      .toEqual(['a window\'s one world; a view\'s page has a world of its own', 'a style element of the page', 'a style element of the page'])
+      .toEqual(['a window\'s one world; a view\'s page has a world of its own', 'a style the page\'s policy does not drop', 'a style the page\'s policy does not drop'])
     // A page of a hidden window is among what these answer.
-    expect(reports('static BrowserWindow.fromId', 'static webContents.fromId')).toEqual(['answers among the tab and its hidden windows', 'answers among the pages of the app\'s windows'])
+    expect(reports('static BrowserWindow.fromId', 'static webContents.fromId')).toEqual(['answers among the tab and its later windows', 'answers among the pages of the app\'s windows'])
   })
 
   it('hold the remote module\'s main side apart, under the specifier code imports it with: initialize and enable do nothing', () => {

@@ -102,10 +102,10 @@ describe('process-identity.generated.json', () => {
     expect(text).not.toMatch(/\/home\/|\/Users\/|C:\\\\/)
   })
 
-  it('names the Node release CI\'s check job runs on', () => {
+  it('names the Node release CI\'s guards and unit tests run on', () => {
     const ci = readFileSync(fileURLToPath(new URL('../../../.github/workflows/ci.yml', import.meta.url)), 'utf8')
     const check = ci.slice(ci.indexOf('\n  check:'), ci.indexOf('\n  pack-smoke:'))
-    expect(check.match(/node-version: '([^']+)'/)?.[1]).toBe(recorded.nodeVersion)
+    expect([...new Set(Array.from(check.matchAll(/node-version: '([^']+)'/g), match => match[1]))]).toEqual([recorded.nodeVersion])
   })
 
   // A distribution's own Node may link shared libraries and so differ in `config` and `versions`: the answers are
@@ -116,7 +116,7 @@ describe('process-identity.generated.json', () => {
     const fresh = freshNode()
     expect({ ...fresh, moduleLoadList: undefined }).toEqual({ ...recorded, moduleLoadList: undefined })
     expect(fresh.moduleLoadList).toEqual(recorded.moduleLoadList)
-  }, 30_000)
+  })
 })
 
 describe('NODE_IDENTITY', () => {

@@ -22,6 +22,8 @@ export interface Filestat {
   readonly ino: bigint
   readonly filetype: number
   readonly size: bigint
+  /** How many names the file has: one where not given. */
+  readonly nlink?: bigint
   readonly mtimNs: bigint
   /** The modification time where not given. */
   readonly atimNs?: bigint
@@ -140,7 +142,7 @@ export class GuestMemory {
     this.bytes(ptr, 64).fill(0)
     this.u64(ptr + 8, stat.ino)
     this.u8(ptr + 16, stat.filetype)
-    this.u64(ptr + 24, 1n)
+    this.u64(ptr + 24, stat.nlink ?? 1n)
     this.u64(ptr + 32, stat.size)
     this.u64(ptr + 40, stat.atimNs ?? stat.mtimNs)
     this.u64(ptr + 48, stat.mtimNs)

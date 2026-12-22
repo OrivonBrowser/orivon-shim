@@ -19,6 +19,10 @@ import { environmentDataOf } from '../environment-data.js'
 import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL } from '../symbols.js'
 import { THREAD_HUB_SYMBOL, type ThreadHub } from '../thread-hub.js'
 
+// The page's half and the Worker's are one thread here, where a call that blocks until the page answers would wait for
+// itself: the Worker has no shared memory, as in an app that is not cross-origin isolated, so it makes none.
+vi.mock('../sync-channel.js', async (original) => ({ ...await original<typeof import('../sync-channel.js')>(), hasSharedMemory: () => false }))
+
 let disk: RealDiskFs | undefined
 let server: OrivonServer | undefined
 
@@ -326,7 +330,7 @@ describe('runFork', () => {
       open (_method: string, url: string): void { this.#url = url }
       overrideMimeType (): void {}
       send (): void {
-        const found = new URL(this.#url).pathname === '/orivon/app/native/addon.node.wasm'
+        const found = new URL(this.#url).pathname === '/native/addon.node.wasm'
         this.status = found ? 200 : 404
         this.response = found ? addon.slice().buffer : null
       }

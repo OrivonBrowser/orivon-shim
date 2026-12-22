@@ -1,10 +1,10 @@
 // `nativeTheme`: the person's colour scheme, as the page's media queries tell it.
 //
 // `shouldUseDarkColors` follows `prefers-color-scheme` while `themeSource` is `system`; an app that sets `themeSource`
-// to `light` or `dark` gets that answer back instead. Setting it changes nothing outside this object: the page's own
-// media queries go on matching what the person chose. `updated` fires when one of the answers changes, whether the
+// to `light` or `dark` gets that answer back instead, and the page follows it as far as a page can (`color-scheme.ts`). `updated` fires when one of the answers changes, whether the
 // person changed their settings or the app set `themeSource`. A realm with no `matchMedia` answers `false` throughout.
 
+import { createColorScheme, type SchemeRealm } from './color-scheme.js'
 import { EventEmitter } from './emitter.js'
 
 export type ThemeSource = 'system' | 'light' | 'dark'
@@ -18,7 +18,8 @@ export interface ElectronNativeTheme extends EventEmitter {
   readonly inForcedColorsMode: boolean
   readonly prefersReducedTransparency: boolean
   /** `false`: the setting is one of macOS, and no media query tells it. */
-  readonly shouldDifferentiateWithoutColor: boolean
+  /** macOS only. */
+  readonly shouldDifferentiateWithoutColor: undefined
 }
 
 interface MediaQuery {
@@ -48,6 +49,8 @@ export function createNativeTheme (realm: ThemeRealm): ElectronNativeTheme {
     forced: query('(forced-colors: active)'),
     transparency: query('(prefers-reduced-transparency: reduce)')
   }
+  // After the queries above, which go on answering the person's own setting.
+  const colorScheme = createColorScheme(realm as SchemeRealm)
   let source: ThemeSource = 'system'
   const dark = (): boolean => source === 'system' ? media.dark?.matches === true : source === 'dark'
   /** Every answer, as one value to compare. */
@@ -58,6 +61,7 @@ export function createNativeTheme (realm: ThemeRealm): ElectronNativeTheme {
     set themeSource (value: ThemeSource) {
       if (!SOURCES.includes(value)) throw new TypeError("themeSource must be one of 'system', 'light' or 'dark'")
       source = value
+      colorScheme(value === 'system' ? undefined : value)
       changed()
     }
 
@@ -67,7 +71,7 @@ export function createNativeTheme (realm: ThemeRealm): ElectronNativeTheme {
     get shouldUseInvertedColorScheme (): boolean { return media.inverted?.matches === true }
     get inForcedColorsMode (): boolean { return media.forced?.matches === true }
     get prefersReducedTransparency (): boolean { return media.transparency?.matches === true }
-    get shouldDifferentiateWithoutColor (): boolean { return false }
+    get shouldDifferentiateWithoutColor (): undefined { return undefined }
   }
 
   const theme = new NativeTheme()

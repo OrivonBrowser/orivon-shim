@@ -49,7 +49,8 @@ describe('the names of electron', () => {
     // The file itself, once; a `require()` reaches it through the plugin's one wrapper of it.
     const files = inputs.filter((input) => input.endsWith(ELECTRON_MODULE) && !input.startsWith('orivon-shim-require:'))
     expect(files).toHaveLength(1)
-    expect(inputs.filter((input) => input.startsWith('orivon-shim-require:'))).toEqual([`orivon-shim-require:${ELECTRON_MODULE}`])
+    // In a bundle, `electron` is `page-electron.ts` over the module (its defaults for an app with no boot).
+    expect(inputs.filter((input) => input.startsWith('orivon-shim-require:') && input.includes('electron'))).toEqual(['orivon-shim-require:src/shim/bundler/page-electron.ts'])
     expect(text.split('\n').filter((line) => line.trim() === `// ${files[0] ?? ''}`)).toHaveLength(1)
     // The module reads the `orivon` global as it loads; an empty one is enough to compare what each name answers.
     const ran = runBundles(dir, [{ text: 'globalThis.orivon = {}', format: 'iife' }, { text, format: 'iife' }], 'none')
@@ -83,7 +84,8 @@ describe('@electron/remote/main', () => {
 
   it('is a stub over the runtime\'s own under shared modules, never the Electron module', async () => {
     const { text, inputs } = await bundle('remote-main-shared', { 'main.js': SOURCE }, { modules: 'shared', role: 'main' })
-    expect(inputs.sort()).toEqual(['main.js', 'orivon-shim-free:process', 'orivon-shim-shared:@electron/remote/main'])
+    // Nothing of the package's own but what follows a context through an `await`, which shared mode adds by itself. The stand-in the plugin injects for `Atomics.wait` is empty where the app names none.
+    expect(inputs.filter((input) => input !== 'orivon-shim-entry:only' && !input.replaceAll('\\', '/').endsWith('/src/shim/async-context/carrier.ts')).sort()).toEqual(['main.js', 'orivon-shim-free:process', 'orivon-shim-no-atomics-wait:orivon-shim-wait', 'orivon-shim-shared:@electron/remote/main'])
     const ran = runBundles(dir, [{ text, format: 'iife' }])
     expect(ran.status, ran.stderr).toBe(0)
     expect(ran.out).toEqual(SEEN)

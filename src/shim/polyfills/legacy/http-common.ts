@@ -1,9 +1,13 @@
 // `_http_common` module target (module-map.ts): the constants and the two header checks of Node's `_http_common`, copied
-// (the checks over http/header-tokens.ts), with `prepareError` and `isLenient`. `HTTPParser`, `parsers` and `freeParser`
-// stand on llhttp, a native parser, and stay: http/ parses with its own and has no `HTTPParser` callback protocol to give.
+// (the checks over http/header-tokens.ts), with `prepareError` and `isLenient`, and its parser: `HTTPParser` over llhttp
+// (../../llhttp/), with `parsers` and `freeParser` (http-parsers.ts).
 
 import { HTTP_TOKEN, INVALID_HEADER_CONTENT } from '../../http/header-tokens.js'
 import { kIncomingMessage } from '../../http/server-symbols.js'
+import { HTTPParser } from '../../llhttp/http-parser.js'
+import { kSkipPendingData } from './http-common-symbols.js'
+import { freeParser, parsers } from './http-parsers.js'
+import { REFUSED_NAMES } from '../../refused-names.generated.js'
 import { refusingProxy } from '../../unimplemented.js'
 import { otherHttpCommonMember } from './refusals.js'
 import { pinNames } from '../../pin-names.js'
@@ -59,9 +63,6 @@ export const methods: string[] = [
   'M-SEARCH', 'NOTIFY', 'SUBSCRIBE', 'UNSUBSCRIBE', 'PATCH', 'PURGE', 'MKCALENDAR', 'LINK', 'UNLINK', 'SOURCE', 'QUERY'
 ]
 
-/** A key a parser stores the message it builds under, and the key that marks a message whose pending data is dropped. */
-export const kSkipPendingData: unique symbol = Symbol('SkipPendingData')
-
 export const chunkExpression = /(?:^|\W)chunked(?:$|\W)/i
 export const continueExpression = /(?:^|\W)100-continue(?:$|\W)/i
 export const CRLF = '\r\n'
@@ -78,7 +79,7 @@ export function isLenient (): boolean {
   return false
 }
 
-export { checkInvalidHeaderChar as _checkInvalidHeaderChar, checkIsHttpToken as _checkIsHttpToken, kIncomingMessage }
+export { checkInvalidHeaderChar as _checkInvalidHeaderChar, checkIsHttpToken as _checkIsHttpToken, kIncomingMessage, kSkipPendingData, HTTPParser, freeParser, parsers }
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/http-common.js'
@@ -91,15 +92,17 @@ export default pinNames(refusingProxy({
   continueExpression,
   CRLF,
   methods,
-  // A parser pool is no value this module can hold; the name reads undefined, as the row says.
-  parsers: undefined,
+  HTTPParser,
+  freeParser,
+  parsers,
   kIncomingMessage,
   isLenient,
   prepareError,
   kSkipPendingData
-}, otherHttpCommonMember), {
+}, otherHttpCommonMember, REFUSED_NAMES._http_common ?? []), {
   _checkInvalidHeaderChar: 'checkInvalidHeaderChar',
   _checkIsHttpToken: 'checkIsHttpToken',
   isLenient: 'isLenient',
+  'parsers.ctor': 'parsersCb',
   prepareError: 'prepareError'
 })

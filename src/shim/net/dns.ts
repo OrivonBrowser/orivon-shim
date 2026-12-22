@@ -3,6 +3,7 @@
 // `lookup` in the target graph is k-rpc-socket's `_resolveAndQuery`. `lookup` lives in its own file so that dgram, whose
 // sends resolve a name with it, and the resolver, whose client sends over dgram, do not import each other.
 
+import { REFUSED_NAMES } from '../refused-names.generated.js'
 import { refusingProxy } from '../unimplemented.js'
 import { pinNames } from '../pin-names.js'
 import { refuseShim } from '../errors.js'
@@ -39,14 +40,14 @@ export const promises = refusingProxy({
   setServers: promisesSetServers,
   ...ERROR_CODES,
   ...promiseMembers
-}, otherDnsPromisesMember)
+}, otherDnsPromisesMember, REFUSED_NAMES['dns/promises'] ?? [])
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/dns.js'
 
 // A bundle renames a binding (`lookupPromise`, or `a`), so the lookups and the result order are pinned as Node names them.
 export default pinNames(
-  refusingProxy({ lookup, lookupService, Resolver, promises, getDefaultResultOrder, setDefaultResultOrder, setServers, ...DNS_CONSTANTS, ...callbackMembers }, otherDnsMember),
+  refusingProxy({ lookup, lookupService, Resolver, promises, getDefaultResultOrder, setDefaultResultOrder, setServers, ...DNS_CONSTANTS, ...callbackMembers }, otherDnsMember, REFUSED_NAMES.dns ?? []),
   {
     getDefaultResultOrder: 'getDefaultResultOrder',
     lookup: 'lookup',

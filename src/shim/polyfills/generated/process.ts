@@ -14,11 +14,10 @@ const classify = (prop: string) => nodeModuleRefusal('process', prop)
 export const _disconnect = refusingExport('_disconnect', classify)
 export const _send = refusingExport('_send', classify)
 export const disconnect = refusingExport('disconnect', classify)
-export const dlopen = refusingExport('dlopen', classify)
 export const execve = refusingExport('execve', classify)
 export const send = refusingExport('send', classify)
 
 // Node `process` members this file has no stand-in for: real Node exposes each
 // as DATA, not a function, and a throwing stand-in would misreport its own type (A169).
 // Checked by the freshness test above, so a member that changes shape is still seen.
-// Data members: ["_handleQueue","_pendingMessage","channel","connected","debugPort","execPath","sourceMapsEnabled"]
+// Data members: ["_handleQueue","_pendingMessage","channel","connected","debugPort","sourceMapsEnabled"]

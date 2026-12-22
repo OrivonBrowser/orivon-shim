@@ -30,9 +30,12 @@ const CONFIG: BootConfig = {
 
 /** The exports the real parts, the modules and the support rows give; every other export of Electron is still a stand-in. */
 const BUILT = [
-  'app', 'ipcMain', 'ipcRenderer', 'BrowserWindow', 'MessageChannelMain', 'contextBridge', 'dialog', 'safeStorage', 'clipboard',
+  'app', 'ipcMain', 'ipcRenderer', 'BrowserWindow', 'MessageChannelMain', 'contextBridge', 'dialog', 'safeStorage', 'clipboard', 'ClipboardItem',
   'shell', 'powerSaveBlocker', 'desktopCapturer', 'Menu', 'MenuItem', 'Tray', 'webContents', 'session', 'protocol', 'nativeTheme',
-  'webFrame', 'net', 'screen', 'powerMonitor', 'crashReporter', 'globalShortcut', 'autoUpdater', 'nativeImage', 'View', 'WebContentsView', 'BaseWindow'
+  'webFrame', 'net', 'screen', 'powerMonitor', 'crashReporter', 'globalShortcut', 'autoUpdater', 'nativeImage', 'View', 'WebContentsView', 'BaseWindow',
+  'BrowserView', 'webUtils', 'Notification', 'systemPreferences', 'inAppPurchase', 'pushNotifications', 'netLog', 'contentTracing',
+  'sharedTexture', 'ShareMenu', 'TouchBar', 'ImageView', 'WebSocket', 'parentPort', 'IpcMainServiceWorker',
+  'utilityProcess', 'webFrameMain'
 ]
 
 function thrown (run: () => unknown): { name?: string, reason?: string, api?: string } {
@@ -71,20 +74,21 @@ describe('REAL_FACTORIES', () => {
     expect(electron.app.getVersion()).toBe('1.2.3')
     const window = new electron.BrowserWindow({ show: false })
     expect(electron.BrowserWindow.getAllWindows()).toEqual([window])
-    expect(thrown(() => new electron.BrowserWindow())).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'BrowserWindow' })
+    const later = new electron.BrowserWindow({ show: false })
+    await expect(later.loadURL('app://bundle/index.html')).rejects.toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell' })
     expect(global.__orivonElectron).toBeUndefined()
   })
 
-  it('gives every module of today, and leaves every other export of Electron a stand-in', () => {
+  it('gives every module of today, and leaves every other export of Electron a stand-in', async () => {
     const { electron } = realPage()
     for (const name of BUILT) expect(Object.hasOwn(electron, name), name).toBe(true)
     expect(typeof electron.dialog.showOpenDialog).toBe('function')
     expect(electron.safeStorage.isEncryptionAvailable()).toBe(false)
-    expect(electron.clipboard.readText()).toBe('')
+    await expect(electron.clipboard.readText()).resolves.toBe('')
     expect(electron.powerSaveBlocker.isStarted(1)).toBe(false)
     expect(typeof electron.desktopCapturer.getSources).toBe('function')
     expect(typeof electron.MessageChannelMain).toBe('function')
-    expect(thrown(() => electron.desktopCapturer.somethingElse())).toMatchObject({ name: 'ElectronShimError', api: 'desktopCapturer.somethingElse' })
+    expect(electron.desktopCapturer.somethingElse).toBeUndefined()
     for (const { name, type } of EXPORT_DATA.exports) {
       if (BUILT.includes(name)) continue
       const standIn = electron[name]
@@ -93,7 +97,7 @@ describe('REAL_FACTORIES', () => {
     }
   })
 
-  it('a Menu is built and kept, a Tray is constructed, and neither shows anything', () => {
+  it('a Menu is built and kept and a Tray is constructed, with nothing to draw in a realm with no document', () => {
     const { electron } = realPage()
     const menu = electron.Menu.buildFromTemplate([{ label: 'File', submenu: [new electron.MenuItem({ label: 'Close', role: 'close' })] }])
     electron.Menu.setApplicationMenu(menu)
@@ -101,15 +105,16 @@ describe('REAL_FACTORIES', () => {
     expect([menu.popup(), menu.closePopup()]).toEqual([undefined, undefined])
     const tray = new electron.Tray('/orivon/app/icon.png')
     expect([tray.setContextMenu(menu), tray.setToolTip('Example'), tray.isDestroyed(), tray.destroy()]).toEqual([undefined, undefined, false, undefined])
-    expect(realPage().electron.Menu.getApplicationMenu()).toBeNull()
+    // Each runtime has its own: a fresh one answers Electron's default menu.
+    expect(realPage().electron.Menu.getApplicationMenu().items.map((item: { label: string }) => item.label)).toEqual(['File', 'Edit', 'View', 'Window'])
   })
 
-  it('an export no file builds is made from its rows: its listed members answer, any other throws by name', () => {
+  it('an export no file builds is made from its rows: its listed members answer, a name Electron does not have is undefined', () => {
     const { electron } = realPage()
     expect([electron.crashReporter.start({ submitURL: 'https://example.com/' }), electron.autoUpdater.checkForUpdates()]).toEqual([undefined, undefined])
     expect(electron.powerMonitor.on('suspend', () => {})).toBe(electron.powerMonitor)
-    expect(thrown(() => electron.nativeImage.createFromPath('/orivon/app/icon.png'))).toMatchObject({ name: 'ElectronShimError', reason: 'desktop-shell', api: 'nativeImage.createFromPath' })
-    expect(thrown(() => electron.powerMonitor.somethingElse())).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'powerMonitor.somethingElse' })
+    expect(electron.nativeImage.createFromPath('/orivon/app/icon.png').isEmpty()).toBe(true)
+    expect(electron.powerMonitor.somethingElse).toBeUndefined()
   })
 
   it('globalShortcut answers as Electron does for a key it cannot take: register false, the rest quiet, and no member throws', () => {
@@ -122,18 +127,21 @@ describe('REAL_FACTORIES', () => {
       .toEqual([undefined, undefined, undefined])
     expect([keys.isSuspended(), keys.setSuspended(true)]).toEqual([false, undefined])
     expect(pressed).toBe(0)
-    expect(thrown(() => keys.somethingElse())).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'globalShortcut.somethingElse' })
+    expect(keys.somethingElse).toBeUndefined()
   })
 
-  it('a member of app, a window or a webContents that no row names throws by name, or rejects by name where Electron answers a promise', async () => {
+  it('a member no code gives throws by name, or rejects by name where Electron answers a promise, and a member Linux has not reads undefined', async () => {
     const { electron } = realPage()
     const window = new electron.BrowserWindow()
-    expect(thrown(() => electron.app.showEmojiPanel())).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'app.showEmojiPanel' })
-    expect(thrown(() => window.previewFile('/x'))).toMatchObject({ reason: 'unimplemented', api: 'BrowserWindow.previewFile' })
-    expect(thrown(() => window.webContents.print())).toMatchObject({ reason: 'unimplemented', api: 'webContents.print' })
-    await expect(window.capturePage()).rejects.toMatchObject({ reason: 'unimplemented', api: 'BrowserWindow.capturePage' })
-    await expect(window.webContents.printToPDF({})).rejects.toMatchObject({ reason: 'unimplemented', api: 'webContents.printToPDF' })
-    await expect(electron.session.defaultSession.loadExtension('/x')).rejects.toMatchObject({ reason: 'unimplemented', api: 'session.loadExtension' })
+    // `startDrag` is implemented: an icon it cannot load throws Electron's own `Error`.
+    expect(() => window.webContents.startDrag({ file: '/x', icon: '' })).toThrow("Failed to load image from path ''")
+    // `capturePage` is implemented: a page with nothing to draw rejects with Electron's own `Error`.
+    await expect(window.capturePage()).rejects.toThrow('Current display surface not available for capture')
+    await expect(window.webContents.printToPDF({})).rejects.toThrow('Failed to print to PDF')
+    await expect(window.webContents.printToPDF({ scale: 9 })).rejects.toThrow('scale value must be between 0.1 and 2.0')
+    await expect(window.webContents.takeHeapSnapshot('/x')).rejects.toMatchObject({ reason: 'desktop-shell', api: 'webContents.takeHeapSnapshot' })
+    await expect(electron.session.defaultSession.loadExtension('/x')).rejects.toThrow('Extension directory not found: /x')
+    expect([electron.app.showEmojiPanel, window.addTabbedWindow]).toEqual([undefined, undefined])
     expect([window.neverAMemberOfElectron, electron.app.neverAMemberOfElectron]).toEqual([undefined, undefined])
   })
 
@@ -203,7 +211,8 @@ describe('electron.webContents', () => {
     expect(webContents.getFocusedWebContents()).toBe(tab)
     realm.page.focused = false
     expect(webContents.getFocusedWebContents()).toBeNull()
-    expect(thrown(() => webContents.fromFrame({}))).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'webContents.fromFrame' })
+    // A frame of no page of the app's is in no webContents.
+    expect(webContents.fromFrame({})).toBeUndefined()
   })
 })
 
@@ -251,6 +260,7 @@ describe('the modules a tab backs, over the real parts', () => {
         fs: { promises: {
           readFile: async (path: string) => { const text = files.get(path); if (text === undefined) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return text },
           writeFile: async (path: string, text: string) => { files.set(path, text) },
+          rename: async (from: string, to: string) => { files.set(to, files.get(from)!); files.delete(from) },
           mkdir: async () => undefined
         } }
       }

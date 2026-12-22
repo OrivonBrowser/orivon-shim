@@ -55,8 +55,8 @@ function tableProblems (value: SupportTable): string[] {
     const where = `${module.runtime} ${module.name}`
     if (module.runtime !== 'node' && module.runtime !== 'electron') problems.push(`${where}: runtime`)
     if (!isText(module.name) || !isText(module.about) || !isAscii(module.about)) problems.push(`${where}: name and about`)
-    if (module.runtime === 'electron' && module.name !== 'electron' && !module.name.startsWith('electron.') && module.name !== '@electron/remote/main') {
-      problems.push(`${where}: an electron module is electron, electron.<export> or @electron/remote/main`)
+    if (module.runtime === 'electron' && module.name !== 'electron' && !module.name.startsWith('electron.') && module.name !== '@electron/remote/main' && module.name !== 'webview') {
+      problems.push(`${where}: an electron module is electron, electron.<export>, webview or @electron/remote/main`)
     }
     if (seen.has(where)) problems.push(`${where}: listed twice`)
     seen.add(where)
@@ -115,7 +115,7 @@ describe('support.json', () => {
       'node fs: report line',
       'node fs: absent on a row that is not unsupported',
       'node fs: report line',
-      'electron app: an electron module is electron, electron.<export> or @electron/remote/main'
+      'electron app: an electron module is electron, electron.<export>, webview or @electron/remote/main'
     ])
   })
 })
@@ -148,25 +148,27 @@ describe('the row of util.isDeepStrictEqual', () => {
 describe('the row of crypto.KeyObject', () => {
   const row = table.modules.find((module) => module.runtime === 'node' && module.name === 'crypto')?.rows.find((r) => r.members.includes('KeyObject'))
 
-  it('stays at the security level and says that a KeyObject does not survive structuredClone or postMessage', () => {
+  it('stays at the security level and says where a KeyObject arrives as a key and where it does not', () => {
     expect(row?.level).toBe('security')
-    expect(row?.note).toContain('A `KeyObject` does not survive `structuredClone` or `postMessage`: it arrives as an empty object, where Node\'s arrives as a working key of the same type')
+    expect(row?.note).toContain('A `KeyObject` sent to a thread, in `workerData` or a message of this package\'s `worker_threads`, arrives as a working key, as in Node')
+    expect(row?.note).toContain('The platform\'s `structuredClone`, a bare `postMessage` and a `BroadcastChannel` give an empty object')
   })
 })
 
 describe('the row of child_process.fork', () => {
   const row = table.modules.find((module) => module.runtime === 'node' && module.name === 'child_process')?.rows.find((r) => r.members.includes('fork'))
 
-  it('stays partial', () => {
-    expect(row?.level).toBe('partial')
+  it('is different: the module runs as in Node, in a Web Worker', () => {
+    expect(row?.level).toBe('different')
   })
 
-  it('says what orivon-sdk does for the module, and what a site built without it must do', () => {
-    expect(row?.note).toContain('orivon-sdk bundles it for Orivon, serves it at the address the fork writes and lists it in the manifest\'s assets')
-    expect(row?.note).toContain('A site built without orivon-sdk needs an ES module already bundled for the browser, served at its path on the site and listed in the manifest\'s assets')
+  it('says which modules the plugin bundles, and what a path made at run time needs', () => {
+    expect(row?.note).toContain('The plugin bundles a module whose path the build can read, under `orivon-child/`, and the site lists it in its manifest\'s assets')
+    expect(row?.note).toContain('A path made only as the program runs is named in the plugin\'s `forks` option')
+    expect(row?.note).toContain('`forks: false` leaves the bundling to a tool that already does it')
   })
 
-  it('reports what is partial for a site built with orivon-sdk, not what the tool already does', () => {
+  it('reports what is different, not what the plugin already does', () => {
     expect(row?.report).toMatch(/Web Worker/)
     expect(row?.report).not.toMatch(/bundled|listed|manifest/)
   })
