@@ -9,7 +9,6 @@ import type { SavedStack } from '../../messages.js'
 import { contextStack, inFirstContext } from './contexts.js'
 import { deliverSignals, stackState, switcher } from '../reentry.js'
 import { decodeState, encodeState } from '../saved.js'
-import { contextStack, inFirstContext } from './contexts.js'
 import { SNAPSHOT_STRUCT } from '../snapshots.js'
 import type { Guest, LocalFamily } from '../types.js'
 

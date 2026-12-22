@@ -39,6 +39,12 @@ describe('setjmp and longjmp in the asyncify build', () => {
   it('takes a second setjmp inside the first, and in two calls of one function', async () => {
     expect(await run('twice')).toBe('seen 12\n')
   })
+
+  it('ends a program that jumps to a jmp_buf nobody filled with 79, as Wasmer does', async () => {
+    const program = fixture('fork', 'asyncify')
+    const result = await runProgram(program, { guestSource, args: ['/program.wasm', 'unset'] })
+    expect(result).toMatchObject({ code: 79, stdout: '' })
+  })
 })
 
 describe.skipIf(needs('thread_signal'))('signal handlers that leave their stack', () => {
