@@ -339,7 +339,8 @@ describe('resolve: A and AAAA, and the names Node knows for the rest', () => {
   it.each(['ANY', 'CAA', 'CNAME', 'MX', 'NAPTR', 'NS', 'PTR', 'SOA', 'SRV', 'TLSA', 'TXT'])('fails %s records, given no list, as a resolver whose server is not there fails them in Node, in the callback form and the promise form', async (type) => {
     installFakeOrivon(async () => V4_ONLY)
     const dns = await import('../dns.js')
-    const refused = new nodeDns.Resolver({ tries: 1, timeout: 500 })
+    // A busy machine can take its time to say that nobody listens there: Node asks again until it does.
+    const refused = new nodeDns.Resolver({ tries: 6, timeout: 1000 })
     refused.setServers(['127.0.0.1:1'])
     const expected = (await failureOf((cb) => { refused.resolve('x.example', type, cb) })).error
     expect(expected.code).toBe('ECONNREFUSED')
