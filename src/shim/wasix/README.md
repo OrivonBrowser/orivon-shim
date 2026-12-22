@@ -9,6 +9,7 @@ the preview1 host (`../wasi/`). It translates; it holds no authority.
 | Path | What it is |
 |---|---|
 | `abi.ts`, `channel.ts`, `messages.ts`, `module-info.ts` | What the kernel and a guest share: the calls a program imports, the shared block a thread asks over, the messages between Workers, and what a module's bytes say about it |
+| `memory-bounds.ts` | A module rewritten so that a thread's atomic and bulk memory instructions see what another thread grew |
 | `errno.ts`, `signal-names.ts` | The errno numbers, and the signal names `child_process` reports |
 | `kernel/` | The kernel of one program and every program it starts: processes, threads, descriptors, waiting, signals. `calls/` answers the calls by area |
 | `guest/` | The script of one thread's Worker: links the imports, calls the entry, and answers what needs nobody else (`local/`) |
@@ -31,6 +32,11 @@ other way) or a `node:` module outside `tests/`.
 - **A program with a memory of its own** (an ordinary `wasm32-wasip1` build a shell starts) is rewritten as it is
   compiled, so that it imports that memory, shared (`kernel/programs/own-memory.ts`). The older `wasi_unstable`
   snapshot is translated to preview 1 in the guest (`guest/local/unstable.ts`).
+- **Memory another thread grew.** An engine tells a thread of a shared memory's new size only when it next gets to it,
+  so for a moment its atomic and bulk instructions, and the length of `memory.buffer` in JavaScript, are out of date
+  while plain loads and stores work. Every module is compiled with each such instruction turned into a call that brings
+  the size up to date first (`memory-bounds.ts`), and `GuestMemory` does the same before it says a pointer is bad.
+  `memory.size` is left as it is, so it can answer the size from before.
 - **A folder's number** stays the folder's for paths when a program puts a file of its own there (`exec 3<file`), and
   closing that file puts the folder back (`kernel/descriptors.ts`).
 - **Answered in the guest**: clocks, randomness, futexes. A function nobody answers fails with ENOSYS and one
@@ -63,7 +69,8 @@ other way) or a `node:` module outside `tests/`.
   that cannot be given one is refused with ENOMEM, and the family goes on.
 - **Signals**: the C library keeps the handlers and masks; the kernel marks a signal pending, ends the wait with
   INTR and wakes a futex (`kernel/signals.ts`), and the guest runs the handler and decides what goes on
-  (`guest/local/signals.ts`). The site sends one with `child.kill`.
+  (`guest/local/signals.ts`). A sleep (`thread_sleep`, a `poll_oneoff` of clocks alone) runs the handler and sleeps on,
+  as under Wasmer; a wait that also watches a file answers INTR. The site sends a signal with `child.kill`.
 - **The terminal** a site asks for (`spawn(..., { terminal })`) edits lines and echoes as a Unix one does
   (`kernel/terminal.ts`).
 - **Run it in plain Node**: `node scripts/wasix-run.mjs program.wasm` (`ORIVON_WASIX_TRACE=1` prints each call).

@@ -44,6 +44,8 @@ export class Snapshots {
 
   /** Writes a jmp_buf at `at` and keeps the snapshot it names; false when the table is full. */
   take (memory: WebAssembly.Memory, at: number, user: number, snapshot: Snapshot): boolean {
+    // A jmp_buf, or one the sweep must see, may lie where another thread has just grown the memory.
+    memory.grow(0)
     const id = this.#next++
     const view = new DataView(memory.buffer)
     view.setBigUint64(at, BigInt(user), true)
@@ -60,6 +62,7 @@ export class Snapshots {
 
   /** The snapshot a jmp_buf names, or undefined when it names none of this thread's. */
   find (memory: WebAssembly.Memory, at: number): Snapshot | undefined {
+    memory.grow(0)
     const view = new DataView(memory.buffer)
     if (view.getUint32(at + 16, true) !== this.tag[0] || view.getUint32(at + 20, true) !== this.tag[1]) return undefined
     return this.kept.get(view.getUint32(at + 8, true))

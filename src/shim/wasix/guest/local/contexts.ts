@@ -198,7 +198,8 @@ export const contextsFunctions: LocalFamily = (guest) => {
     const found = signaturesOf(guest).of(slot >>> 0)
     if (found.state !== 'found' || found.type.parameters.length > 0 || found.type.results.length > 0) return Errno.INVAL
     const at = idPointer >>> 0
-    if (at + 8 > guest.run.memory.buffer.byteLength) return Errno.MEMVIOLATION
+    // Asked of GuestMemory, which looks again when another thread may have grown the memory.
+    try { guest.memory.bytes(at, 8) } catch { return Errno.MEMVIOLATION }
     const id = contexts.create(found.fn as () => void)
     if (id === undefined) return Errno.NOMEM
     guest.memory.view.setBigUint64(at, id, true)

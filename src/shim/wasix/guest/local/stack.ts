@@ -33,6 +33,8 @@ function room (guest: Guest): StackRoom {
 
 /** Writes a value in the program's memory, which may have grown since the last look. */
 function view (guest: Guest): DataView {
+  // The engine may not have told this thread yet.
+  memoryOf(guest).grow(0)
   return new DataView(memoryOf(guest).buffer)
 }
 
