@@ -54,7 +54,23 @@ export const PRIVATE_SIGNATURES = {
   /** fork: (where the child's number goes, the saved stack's address, its length). */
   $fork_copy: 'iii',
   /** vfork: (where the child's number goes); the thread is the child until it leaves. */
-  $fork_borrow: 'i'
+  $fork_borrow: 'i',
+  /** A signal's default action ran and the program ends by it: (signal). */
+  $signal_exit: 'i',
+  // Libraries (kernel/calls/libraries.ts): the record of what every thread has to hold, and the files behind it.
+  $dl_lock: '',
+  $dl_unlock: '',
+  $dl_needed: '',
+  $dl_open: 'iiiii',
+  $dl_bytes: 'ii',
+  $dl_place: 'iii',
+  $dl_commit: '',
+  $dl_symbol: 'iii',
+  $dl_slots: 'i',
+  $dl_log: 'i',
+  $dl_applied: 'i',
+  $dl_fail: 'iii',
+  $dl_closure: 'iiiiiii'
 } as const satisfies Readonly<Record<string, string>>
 
 export type CallName = keyof typeof SIGNATURES

@@ -35,6 +35,12 @@ export interface SpawnOptions {
   readonly detached?: boolean
   readonly windowsHide?: boolean
   readonly windowsVerbatimArguments?: boolean
+  /**
+   * Not Node's: shows a WASIX program in a terminal of this size, which makes its descriptors 0, 1 and 2 one terminal
+   * (`isatty`, line editing, Ctrl-C, `\n` written as `\r\n`) whose whole output arrives on `stdout`. Write the keys of a
+   * terminal widget to `stdin`, and tell it of a new size with `child.resize(columns, rows)`. Other programs have none.
+   */
+  readonly terminal?: { readonly columns: number, readonly rows: number }
 }
 
 function invalidArg (name: string, expected: string, value: unknown): TypeError {
@@ -67,6 +73,15 @@ export function normalizeStdio (stdio: SpawnOptions['stdio'], api: string): { mo
     throw refuseShim(`${api} options.stdio`, 'not-applicable', 'a file descriptor or a stream as a child\'s stdio names something only a real process has; use \'pipe\'')
   }
   return { modes: [mode(0), mode(1), mode(2)], ipc }
+}
+
+/** `terminal`, checked: two positive whole numbers. */
+function terminalOption (terminal: SpawnOptions['terminal']): { columns: number, rows: number } | undefined {
+  if (terminal === undefined) return undefined
+  for (const name of ['columns', 'rows'] as const) {
+    if (!Number.isInteger(terminal?.[name]) || terminal[name] <= 0) throw invalidArg(`options.terminal.${name}`, 'a positive integer', terminal?.[name])
+  }
+  return { columns: terminal.columns, rows: terminal.rows }
 }
 
 /** The environment a child gets: `env` as given, or the page's process.env. */
@@ -192,11 +207,15 @@ async function start (child: ChildProcess, command: string, args: readonly strin
     return
   }
   const env = environmentOf(options.env)
+  const extra = {
+    ...(child.pid === undefined ? {} : { pid: child.pid }),
+    ...(options.terminal === undefined ? {} : { terminal: options.terminal })
+  }
   await launchChild(
     child,
     `child_process ${command}`,
-    { type: 'spawn', command, args: child.spawnargs, env, preopens },
-    async () => ({ type: 'spawn', program: await loadProgram(command, args), args: child.spawnargs, env, preopens, ...(child.pid === undefined ? {} : { pid: child.pid }) })
+    { type: 'spawn', command, args: child.spawnargs, env, preopens, ...extra },
+    async () => ({ type: 'spawn', program: await loadProgram(command, args), args: child.spawnargs, env, preopens, ...extra })
   )
 }
 
@@ -226,6 +245,7 @@ export function spawn (command: string, argsOrOptions?: readonly string[] | Spaw
   if (options.uid !== undefined || options.gid !== undefined) {
     throw refuseShim('child_process.spawn options.uid', 'not-applicable', 'a child in an app tab has no operating-system user to run as')
   }
+  const terminal = terminalOption(options.terminal)
   const { modes, refusal } = refusedOption(options)
   const child = new ChildProcess({ spawnfile: command, spawnargs: [options.argv0 ?? command, ...args.map(String)], stdio: modes, ipc: false, serialization: 'json' })
   if (refusal !== undefined) {
@@ -233,6 +253,6 @@ export function spawn (command: string, argsOrOptions?: readonly string[] | Spaw
     return child
   }
   applyLifetime(child, options)
-  void start(child, command, args.map(String), options)
+  void start(child, command, args.map(String), terminal === undefined ? options : { ...options, terminal })
   return child
 }

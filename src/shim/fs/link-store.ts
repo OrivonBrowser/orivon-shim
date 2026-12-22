@@ -8,12 +8,22 @@
 // `fs` does; the `*Sync` ones take the twin the caller already holds. An error is thrown Node-shaped, saying where the
 // shim keeps its links, since the app never named this folder.
 
+import type { OrivonFs } from '../../contracts/capability-api.js'
 import type { FileHandle } from '../../contracts/handles.js'
 import { getOrivon } from '../orivon-global.js'
 import { fsQueue, retryLimited } from '../limit-retry.js'
 import { entryNameFor } from './link-entry-name.js'
 import { toFsError } from './errors.js'
 import { retriedSync, type SyncFileHandleWire, type SyncOrivonFs } from './sync-orivon.js'
+
+/** The orivon.fs a host names for the entry files, where the realm has no `orivon` of its own (a WASIX program's Worker). */
+let named: OrivonFs | undefined
+
+export function useLinkFs (fs: OrivonFs): void {
+  named = fs
+}
+
+const linkFs = (): OrivonFs => named ?? getOrivon().fs
 
 /** The folder of entry files, at the app's root. Nothing lists the root, so no listing shows it. */
 export const LINK_DIR = '.orivon-shim-links'
@@ -84,7 +94,7 @@ const asked = async <T>(run: () => Promise<T>): Promise<T> => await fsQueue(asyn
 /** The entry files in the folder: none when it is not there yet. */
 export async function listEntries (): Promise<string[]> {
   try {
-    return (await asked(async () => await getOrivon().fs.readdir(LINK_DIR))).filter(isEntryName)
+    return (await asked(async () => await linkFs().readdir(LINK_DIR))).filter(isEntryName)
   } catch (error) {
     if (isMissing(error)) return []
     throw storeError(error)
@@ -93,7 +103,7 @@ export async function listEntries (): Promise<string[]> {
 
 async function readRaw (name: string): Promise<LinkEntry | undefined> {
   try {
-    return parseEntry(await asked(async () => await getOrivon().fs.readFile(pathOf(name))))
+    return parseEntry(await asked(async () => await linkFs().readFile(pathOf(name))))
   } catch (error) {
     if (isMissing(error)) return undefined
     throw error
@@ -120,7 +130,7 @@ async function writeAll (handle: FileHandle, data: Uint8Array): Promise<void> {
 
 /** Makes the file with `wx`, so only one realm makes a given name; `false` when the name is taken. */
 async function createFile (name: string, data: Uint8Array): Promise<boolean> {
-  const fs = getOrivon().fs
+  const fs = linkFs()
   let handle: FileHandle
   try {
     handle = await asked(async () => await fs.open(pathOf(name), 'wx'))
@@ -155,7 +165,7 @@ export async function createEntry (key: string, target: string, exclusive: boole
         created = await createFile(name, data)
       } catch (error) {
         if (!isMissing(error) || folderMade) throw error
-        await asked(async () => { await getOrivon().fs.mkdir(LINK_DIR, { recursive: true }) })
+        await asked(async () => { await linkFs().mkdir(LINK_DIR, { recursive: true }) })
         folderMade = true
         index -= 1
         continue
@@ -163,7 +173,7 @@ export async function createEntry (key: string, target: string, exclusive: boole
       if (created) return { name }
       if ((await readRaw(name))?.path !== key) continue
       if (exclusive) return 'taken'
-      await asked(async () => { await getOrivon().fs.writeFile(pathOf(name), data) })
+      await asked(async () => { await linkFs().writeFile(pathOf(name), data) })
       return { name }
     }
     throw new Error('the folder of symbolic link entries holds too many entries for one path')
@@ -176,7 +186,7 @@ export async function createEntry (key: string, target: string, exclusive: boole
 export async function removeEntry (name: string, key: string): Promise<void> {
   try {
     if ((await readRaw(name))?.path !== key) return
-    await asked(async () => { await getOrivon().fs.rm(pathOf(name)) })
+    await asked(async () => { await linkFs().rm(pathOf(name)) })
   } catch (error) {
     if (!isMissing(error)) throw storeError(error)
   }

@@ -4,7 +4,7 @@
 
 import { toErrno } from '../../wasi/host.js'
 import { createWarnOnce } from '../../warn-once.js'
-import { createChannel, Flag, KernelChannel, type PendingCall } from '../channel.js'
+import { canWaitAsync, createChannel, Flag, KernelChannel, type PendingCall } from '../channel.js'
 import type { Entry, FromGuest } from '../messages.js'
 import { Gone, waitFor } from './call.js'
 import { callTable } from './calls/index.js'
@@ -15,7 +15,7 @@ import { LEAVE_MS, LIMITS, REWAKE_MS } from './limits.js'
 import { createMemory, KernelProcess, KernelThread } from './process.js'
 import { findProgram } from './programs/index.js'
 import { providers } from './providers.js'
-import { deliver, SIGABRT, SIGKILL } from './signals.js'
+import { deliver, SIGABRT, SIGCHLD, SIGKILL } from './signals.js'
 import { InputStream, OutputStream } from './stream.js'
 import { WorkerPool } from './workers.js'
 import { NEVER, type Call, type CallFunction, type ExitStatus, type Kernel, type KernelOptions, type NewProcess, type OpenFile, type Process, type Program, type Thread } from './types.js'
@@ -29,6 +29,9 @@ export interface RunningKernel extends Kernel {
   /** Ends every program now, as if the first one had been killed. */
   close (): void
 }
+
+/** The most times a thread's next call is taken without giving other work a turn. */
+const CALLS_BEFORE_A_TURN = 16
 
 /** A thread whose end has been told and whose Worker has not yet said that it left. */
 interface Leaving {
@@ -47,6 +50,10 @@ class FamilyKernel implements RunningKernel {
   readonly #closing: Array<Promise<void>> = []
   readonly #outputs: OpenFile[] = []
   #settle: (status: ExitStatus) => void = () => {}
+  /** True where each thread's bell is waited on; a message is what rings elsewhere. */
+  readonly #waits = canWaitAsync()
+  readonly #turns: Array<() => void> = []
+  #turn: MessageChannel | undefined
   #nextId: number
   #first: Process | undefined
   #threadCount = 0
@@ -68,7 +75,7 @@ class FamilyKernel implements RunningKernel {
     const fds = new Descriptors()
     for (const file of [standard.input, standard.output, standard.error]) fds.add(file)
     this.#outputs.push(standard.output, standard.error)
-    for (const { name, file } of providers.preopens?.(this) ?? []) fds.add(file, { preopenName: name })
+    for (const { name, file } of providers.preopens?.(this, cwd) ?? []) fds.add(file, { preopenName: name })
     return this.startProcess({ program, args, env, cwd, fds, parent: undefined })
   }
 
@@ -80,7 +87,16 @@ class FamilyKernel implements RunningKernel {
     this.processes.set(process.pid, process)
     this.#first ??= process
     start.parent?.children.add(process)
-    if (start.threadless !== true) this.#addThread(process, start.entry ?? { kind: 'main' }, process.pid)
+    if (start.threadless !== true) {
+      try {
+        this.#addThread(process, start.entry ?? { kind: 'main' }, process.pid)
+      } catch (error) {
+        this.processes.delete(process.pid)
+        start.parent?.children.delete(process)
+        if (this.#first === process) this.#first = undefined
+        throw error
+      }
+    }
     return process
   }
 
@@ -91,9 +107,16 @@ class FamilyKernel implements RunningKernel {
   }
 
   #addThread (process: Process, entry: Entry, tid: number): KernelThread {
-    const buffer = createChannel()
+    let buffer: SharedArrayBuffer
     let thread!: KernelThread
-    const worker = this.#pool.take((message) => { this.#hear(thread, message) }, (message) => { this.#crashed(thread, message, '') })
+    let worker: ReturnType<WorkerPool['take']>
+    try {
+      buffer = createChannel()
+      worker = this.#pool.take((message) => { this.#hear(thread, message) }, (message) => { this.#crashed(thread, message, '') })
+    } catch {
+      // No memory or no Worker for another thread.
+      throw fail(E.AGAIN)
+    }
     thread = new KernelThread(tid, process, new KernelChannel(buffer), worker, entry)
     process.threads.set(tid, thread)
     this.#threadCount++
@@ -107,9 +130,40 @@ class FamilyKernel implements RunningKernel {
       tid,
       entry,
       libraries: process.libraries,
-      startedAt: (process as KernelProcess).startedAt
+      startedAt: (process as KernelProcess).startedAt,
+      ...(this.#waits ? {} : { ringByMessage: true })
     })
+    if (this.#waits) this.#listen(thread)
     return thread
+  }
+
+  /** Serves each call the thread writes, until the thread ends. */
+  #listen (thread: KernelThread): void {
+    let served = 0
+    const next = (): void => {
+      for (let taken = 0; !thread.ended; taken++) {
+        const { bell } = thread.channel
+        if (bell !== served) {
+          served = bell
+          this.#serve(thread)
+          if (thread.ended) return
+        }
+        const rung = thread.channel.nextBell(served)
+        if (rung !== undefined) { void rung.then(next); return }
+        if (taken >= CALLS_BEFORE_A_TURN) { this.#later(next); return }
+      }
+    }
+    next()
+  }
+
+  /** Runs `work` after what waits now has had its turn. */
+  #later (work: () => void): void {
+    if (this.#turn === undefined) {
+      this.#turn = new MessageChannel()
+      this.#turn.port1.onmessage = () => { this.#turns.shift()?.() }
+    }
+    this.#turns.push(work)
+    this.#turn.port2.postMessage(0)
   }
 
   #hear (thread: KernelThread, message: FromGuest): void {
@@ -198,6 +252,7 @@ class FamilyKernel implements RunningKernel {
     thread.process.threads.delete(thread.tid)
     this.#threadCount--
     thread.channel.raiseFlag(Flag.END)
+    thread.channel.stopListening()
     for (const abort of [...thread.waits]) abort(new Gone())
     if (thread.channel.read() !== undefined) thread.channel.answer(E.INTR)
     const memory = thread.process.rawMemory
@@ -241,6 +296,8 @@ class FamilyKernel implements RunningKernel {
     own.changed()
     const parent = own.parent as KernelProcess | undefined
     parent?.changed()
+    // After the waits have heard: a parent in waitpid takes the child rather than the signal's EINTR.
+    if (parent !== undefined) this.sendSignal(parent, SIGCHLD)
     if (own === this.#first) void this.#finish(status)
   }
 
@@ -248,6 +305,8 @@ class FamilyKernel implements RunningKernel {
     if (process.status === undefined) return
     process.parent?.children.delete(process)
     this.processes.delete(process.pid)
+    // Another thread waiting for the same child learns that it is gone.
+    ;(process.parent as KernelProcess | undefined)?.changed()
   }
 
   #runCleanups (process: Process): void {
@@ -265,6 +324,7 @@ class FamilyKernel implements RunningKernel {
     await Promise.allSettled(this.#outputs.map(async (file) => { await (file as Partial<{ flushed: () => Promise<void> }>).flushed?.() }))
     for (const [thread, leaving] of this.#leaving) this.#stopWaking(thread, leaving)
     this.#pool.close()
+    this.#turn?.port1.close()
     this.#settle(status)
   }
 
@@ -291,7 +351,12 @@ class FamilyKernel implements RunningKernel {
     own.rawMemory = memory
     own.startedAt = Date.now()
     own.signals.handled = false
-    this.#addThread(own, { kind: 'main' }, own.pid)
+    try {
+      this.#addThread(own, { kind: 'main' }, own.pid)
+    } catch {
+      // The old program is gone and the new one has no thread: the process cannot go on.
+      this.endProcess(own, { signal: SIGKILL })
+    }
   }
 
   sendSignal (process: Process, signal: number, thread?: Thread): void {

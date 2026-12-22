@@ -2,7 +2,8 @@
 // Compiles the WASIX test programs: src/shim/wasix/tests/fixtures/<name>.c to <name>.generated.json beside it, which
 // holds the deflated module in base64 and the hash of the source it was built from, so the tests need no toolchain.
 // The first line of a source says which builds it needs: `// builds: exceptions asyncify` (the default is exceptions).
-// The asyncify build is the one with `fork`; wasixcc is found on PATH, or named by WASIXCC.
+// The asyncify build is the one with `fork`; wasixcc is found on PATH, or named by WASIXCC. `dynamic` is a program that
+// loads libraries, and `shared:<name>` a library of it, compiled from the same source with -DLIB_<name>.
 //
 //   node scripts/wasix-fixtures.mjs <name> [<name>...]
 
@@ -30,11 +31,13 @@ try {
     const builds = /^\/\/ builds:(.*)$/.exec(first)?.[1]?.trim().split(/\s+/) ?? ['exceptions']
     const modules = {}
     for (const build of builds) {
-      if (build !== 'exceptions' && build !== 'asyncify') throw new Error(`${name}.c asks for the unknown build ${build}`)
-      const out = join(scratch, `${name}-${build}.wasm`)
-      execFileSync(compiler, ['-Oz', '-s', join(folder, `${name}.c`), '-o', out], {
+      const library = /^shared:(\w+)$/.exec(build)?.[1]
+      if (build !== 'exceptions' && build !== 'asyncify' && build !== 'dynamic' && library === undefined) throw new Error(`${name}.c asks for the unknown build ${build}`)
+      const out = join(scratch, `${name}-${library ?? build}.wasm`)
+      const extra = library !== undefined ? ['-shared', `-DLIB_${library}`] : build === 'dynamic' ? ['-Wl,-pie'] : []
+      execFileSync(compiler, ['-Oz', '-s', ...extra, join(folder, `${name}.c`), '-o', out], {
         stdio: ['ignore', 'inherit', 'inherit'],
-        env: { ...process.env, ...(build === 'asyncify' ? { WASIXCC_WASM_EXCEPTIONS: 'no' } : {}) }
+        env: { ...process.env, ...(build === 'asyncify' ? { WASIXCC_WASM_EXCEPTIONS: 'no' } : {}), ...(build === 'dynamic' || library !== undefined ? { WASIXCC_PIC: '1' } : {}) }
       })
       modules[build] = deflateRawSync(readFileSync(out), { level: 9 }).toString('base64')
     }

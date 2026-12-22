@@ -1,0 +1,43 @@
+symlink("f", "l") -> ok
+symlink("f", "l") -> EEXIST
+symlink("f", "f") -> EEXIST
+lstat l: link size=1 nlink=1
+cat l: [target] 6
+stat("l", &s) -> ok
+stat l size 6 link 0
+readlink 1 f
+readlink("f", buf, sizeof buf) -> EINVAL
+readlink("missing", buf, sizeof buf) -> ENOENT
+readlink0 -1
+open("l", O_RDONLY | O_NOFOLLOW) -> ELOOP
+open("l", O_RDONLY | O_CREAT | O_EXCL, 0644) -> EEXIST
+symlink("nowhere", "dangling") -> ok
+open("dangling", O_RDONLY) -> ENOENT
+stat("dangling", &s) -> ENOENT
+lstat dangling: link size=7 nlink=1
+create through ok
+lstat nowhere: file size=0 nlink=1
+symlink("loop2", "loop1") -> ok
+symlink("loop1", "loop2") -> ok
+open("loop1", O_RDONLY) -> ELOOP
+stat("loop1", &s) -> ELOOP
+symlink("d", "ld") -> ok
+cat ld/inside: [in] 2
+ls ld: ..:3 .:3 inside:4
+cat ld/../f: [target] 6
+unlink("l") -> ok
+cat f: [target] 6
+rename("ld", "ld2") -> ok
+lstat ld2: link size=1 nlink=1
+ls d: ..:3 .:3 inside:4
+link("f", "hard") -> EPERM
+lstat f: file size=6 nlink=1
+lstat hard: ENOENT
+same file 0
+write(fd, "!", 1) -> EBADF
+cat f: [target] 6
+unlink("f") -> ok
+cat hard: ENOENT
+link("missing", "h2") -> ENOENT
+link("d", "h3") -> EPERM
+link("hard", "d") -> ENOENT
