@@ -139,6 +139,12 @@ its own `onLoad` lists its plugin **before** `orivonShimPlugin()`: listed after,
 changes. Its callback then has the file, and what the shim would have changed in it is not changed. For one of the
 package's own files the notice goes with the file.
 
+## Browser builds in a program written for Node
+
+With `builds` left out, a page bundle whose own files import a system built-in (`fs`, `net`, `readline`,
+`child_process` and the like) and that holds a package's `browser` build warns once, naming those packages
+([`browser-builds.ts`](browser-builds.ts)). `builds: 'node'` takes their Node builds; setting either value ends the warning.
+
 ## A forked module is bundled for the child
 
 A `fork` of a file the build can read, and a `spawn` or `execFile` of `process.execPath` (or `node`) with such a file first in its arguments (a literal path, `__dirname` or `import.meta.dirname` joins, `require.resolve`,

@@ -117,7 +117,8 @@ export function registerChildModules (build: PluginBuild, options: ShimPluginOpt
     children.set(path, child)
     return child
   }
-  const served = (path: string): string => JSON.stringify(`${virtualRoot}/${relative(root, path).replaceAll('\\', '/')}`)
+  // A file above the app's folder is placed as `__dirname` places it (plugin-options.ts).
+  const served = (path: string): string => JSON.stringify(`${virtualRoot}/${relative(root, path).split(/[\\/]/).filter((part) => part !== '..').join('/')}`)
   const esm = build.initialOptions.format === 'esm'
   const base = esm ? 'import.meta.url' : '(globalThis.document?.currentScript?.src||globalThis.location?.href)'
   const entries = (paths: readonly string[]): string => paths.map((path) => `(globalThis[Symbol.for("orivon.shim.served")]??=new Map()).set(${served(path)},new URL(${JSON.stringify(`./${outputName(path, root)}`)},${base}).href);`).join('')
