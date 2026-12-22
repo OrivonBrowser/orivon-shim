@@ -12,10 +12,10 @@
 // so each function below is core.ts's matching do*() with `await` and
 // `confine`'s tmpdir Promise both replaced by their synchronous equivalents.
 
-import { direntNamed, direntOf, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
+import { direntNamed, direntOf, lazyDirent, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
 import { dropTimesUnder, keepTimes, moveTimes } from './times.js'
 import {
-  assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootReaddirError, rootStat
+  assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootStat
 } from './root.js'
 import { asReadlinkError, confineSync, fsError, noSuchLinkError, notALinkError, pathText, toConfinedPath, type PathLike } from './paths.js'
 import {
@@ -25,9 +25,12 @@ import {
 import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestors.js'
 import { entryStatSync } from './entry-kinds.js'
 import { nameIn } from './entry-name.js'
+import { kindOf, rememberStat } from './kind-cache.js'
 import { pickedExistsSync, pickedPresenceSync } from './picked.js'
 import { openHandleSync } from './handle.js'
 import { announce, announceWrite, watchersExist } from './notices.js'
+import { markRoot } from './root-index.js'
+import { listRootSync } from './root-list.js'
 import { guardedSync, syncFs, trySyncFs, tryStatSync, type SyncOrivonFs } from './sync-orivon.js'
 import type { FsCall } from './errors.js'
 import { toNodeError } from '../node-errors.js'
@@ -55,6 +58,7 @@ export function findStatSync (path: PathLike, syscall: string, api: string, foll
       forgetMissing(keyOf(confined))
       throw error
     }
+    markRoot(confined)
     return { stat, identity: confined, linkTarget: linkTargetOfSync(keyOf(confined), stat) }
   }
   const statAt = (at: string): FileStat => guardedSync(() => syncFs(api).stat(at), { syscall, path })
@@ -65,6 +69,8 @@ export function findStatSync (path: PathLike, syscall: string, api: string, foll
     if (isRootPath(confined)) return { stat: rootStat(), identity: confined }
     stat = statAt(confined)
   }
+  markRoot(confined)
+  rememberStat(confined, stat)
   return { stat, identity: confined }
 }
 
@@ -162,14 +168,27 @@ export function doReaddirSync (path: PathLike, options: ReaddirOptions | string 
     return encodingOf(options) === 'buffer' ? [Buffer.from(entry)] : [entry]
   }
   const confined = confineSync(path, syscall, api)
-  if (isRootPath(confined)) rootReaddirError(syscall)
   const fs = syncFs(api)
-  const names = guardedSync(() => fs.readdir(confined), { syscall, path })
+  const root = isRootPath(confined) ? listRootSync(syscall, api) : undefined
+  const names = root === undefined ? guardedSync(() => fs.readdir(confined), { syscall, path }) : [...root.keys()]
+  if (root === undefined) markRoot(confined)
   if (typeof options === 'object' && options?.withFileTypes === true) {
     const parentPath = typeof path === 'string' ? path : confined
     return names.map((name) => {
-      const stat = entryStatSync(() => fs.stat(join(confined, name)), { syscall: 'lstat', path: join(parentPath, name) })
-      const entry = direntOf(name, parentPath, stat, stat !== undefined && linkTargetOfSync(keyOf(join(confined, name)), stat) !== undefined)
+      const at = join(confined, name)
+      const rootStatOfName = root?.get(name)
+      const kind = rootStatOfName === undefined ? kindOf(at) : undefined
+      // What a stat of this listing or an earlier call has already answered is taken; any other entry is asked when it is looked at.
+      const entry = rootStatOfName !== undefined
+        ? direntOf(name, parentPath, rootStatOfName, linkTargetOfSync(keyOf(at), rootStatOfName) !== undefined)
+        : kind !== undefined
+          ? direntOf(name, parentPath, { size: 0, isFile: kind === 'file', isDirectory: kind === 'dir', mtimeMs: 0 })
+          : lazyDirent(name, parentPath, () => {
+            const stat = entryStatSync(() => fs.stat(at), { syscall: 'lstat', path: join(parentPath, name) })
+            const link = stat !== undefined && linkTargetOfSync(keyOf(at), stat) !== undefined
+            if (!link) rememberStat(at, stat)
+            return { stat, link }
+          })
       return direntNamed(entry, nameIn(name, encodingOf(options)), parentPath)
     })
   }
@@ -191,7 +210,7 @@ export function doRmSync (path: PathLike, opts: unknown): void {
   }
   dropTimesUnder(confined)
   forgetLinksUnder(confined)
-  announce(confined, 'rename')
+  announce(confined, 'rename', true)
 }
 
 /** A removal took `confined` and what was inside it: the links the table kept there go too. */
@@ -225,7 +244,7 @@ export function doRmdirSync (path: PathLike, opts: unknown): void {
     guardedSync(() => { fs.rm(confined, { recursive: true }) }, call)
     dropTimesUnder(confined)
     forgetLinksUnder(confined)
-    announce(confined, 'rename')
+    announce(confined, 'rename', true)
     return
   }
   const stat = guardedSync(() => fs.stat(confined), call)
@@ -235,7 +254,7 @@ export function doRmdirSync (path: PathLike, opts: unknown): void {
   guardedSync(() => { fs.rm(confined, { recursive: true }) }, call)
   dropTimesUnder(confined)
   forgetLinksUnder(confined)
-  announce(confined, 'rename')
+  announce(confined, 'rename', true)
 }
 
 /** doRealpath's synchronous twin (core.ts's own doc comment has the detail): confirms the confined path, its links already followed, exists (over the twin's `stat`), then returns its normalised absolute path under the virtual root. */
@@ -260,7 +279,7 @@ export function doRenameSync (from: PathLike, to: PathLike): void {
     moveLinks(oldKey, newKey)
     try { flushTableSync('fs.renameSync') } catch { /* kept for the next write of the table */ }
   }
-  announce(source, 'rename')
+  announce(source, 'rename', true)
   announce(target, 'rename')
 }
 
@@ -273,7 +292,7 @@ export function doUnlinkSync (path: PathLike): void {
     dropLink(keyOf(confined))
     try { flushTableSync('fs.unlinkSync') } catch { /* kept for the next write of the table */ }
   }
-  announce(confined, 'rename')
+  announce(confined, 'rename', true)
 }
 
 export function doAccessSync (path: PathLike, syscall = 'access', api = 'fs.accessSync'): void {

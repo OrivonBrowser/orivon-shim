@@ -63,7 +63,7 @@ function answerFor (request: Request, folder: Folder, entry: NodeDirent): { resu
 
 async function isFolderAt (path: string): Promise<boolean> {
   try {
-    return (await doStat(path)).isDirectory
+    return (await doStat(path)).isDirectory()
   } catch {
     return false
   }
@@ -71,7 +71,7 @@ async function isFolderAt (path: string): Promise<boolean> {
 
 function isFolderAtSync (path: string): boolean {
   try {
-    return doStatSync(path).isDirectory
+    return doStatSync(path).isDirectory()
   } catch {
     return false
   }

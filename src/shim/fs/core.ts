@@ -26,13 +26,16 @@ import { dropTimesUnder, keepTimes, moveTimes } from './times.js'
 import type { FileStat } from '../../contracts/handles.js'
 import { asyncHandleOf, NodeFileHandle, openHandle } from './handle.js'
 import { announce, announceWrite, watchersExist } from './notices.js'
+import { markRoot } from './root-index.js'
+import { listRoot } from './root-list.js'
 import {
-  assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootReaddirError, rootStat
+  assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootStat
 } from './root.js'
 import { asReadlinkError, confine, fsError, guarded, notALinkError, pathText, toConfinedPath, type FsCall, type PathLike } from './paths.js'
 import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestors.js'
 import { createListing } from './entry-kinds.js'
 import { nameIn } from './entry-name.js'
+import { rememberStat } from './kind-cache.js'
 import {
   dropLink, dropLinksUnder, flushTable, forgetMissing, keyOf, linkAt, linkTargetOf, makeLink, meetsNewLink, moveLinks, touchesLinks
 } from './links.js'
@@ -313,7 +316,7 @@ async function folderOrFileExists (spelling: string): Promise<boolean> {
 
 /**
  * `readdir`'s listing, and `opendir`'s: `syscall` is the call Node names in the errors of the one that asked (`scandir`
- * for `readdir`, `opendir`), so a missing path, a file and the root read as Node's for either.
+ * for `readdir`, `opendir`), so a missing path and a file read as Node's for either. The root is listed from the shim's index of it (root-list.ts).
  */
 export async function doReaddir (path: PathLike, options: ReaddirOptions & { withFileTypes: true }, syscall?: string): Promise<readonly NodeDirent[]>
 export async function doReaddir (path: PathLike, options: ReaddirOptions | string | null | undefined, syscall?: string): Promise<ReadonlyArray<string | Uint8Array | NodeDirent>>
@@ -337,12 +340,18 @@ export async function doReaddir (path: PathLike, options: ReaddirOptions | strin
     )
   } else {
     confined = await confine(path, syscall)
-    if (isRootPath(confined)) rootReaddirError(syscall)
     const inApp = confined
-    names = await guarded(async () => await getOrivon().fs.readdir(inApp), { syscall, path })
-    statOf = async (name) => await listing.stat(
-      async () => await getOrivon().fs.stat(join(inApp, name)), { syscall: 'lstat', path: join(typeof path === 'string' ? path : inApp, name) }
-    )
+    if (isRootPath(confined)) {
+      const root = await listRoot(syscall)
+      names = [...root.keys()]
+      statOf = async (name) => root.get(name)
+    } else {
+      names = await guarded(async () => await getOrivon().fs.readdir(inApp), { syscall, path })
+      markRoot(inApp)
+      statOf = async (name) => await listing.stat(
+        async () => await getOrivon().fs.stat(join(inApp, name)), { syscall: 'lstat', path: join(typeof path === 'string' ? path : inApp, name) }
+      )
+    }
     isLink = async (name, stat) => stat !== undefined && await linkTargetOf(keyOf(join(inApp, name)), stat) !== undefined
   }
   if (typeof options === 'object' && options?.withFileTypes === true) {
@@ -350,7 +359,9 @@ export async function doReaddir (path: PathLike, options: ReaddirOptions | strin
     // A bounded number of entries at a time (entry-kinds.ts): a large folder never meets the origin's call budget in one burst.
     return await listing.each(names, async (name) => {
       const stat = await statOf(name)
-      return direntNamed(direntOf(name, parentPath, stat, await isLink(name, stat)), nameIn(name, encodingOf(options)), parentPath)
+      const link = await isLink(name, stat)
+      if (picked === undefined && ancestor === undefined && !link) rememberStat(join(confined, name), stat)
+      return direntNamed(direntOf(name, parentPath, stat, link), nameIn(name, encodingOf(options)), parentPath)
     })
   }
   return names.map((name) => nameIn(name, encodingOf(options)))
@@ -374,13 +385,18 @@ export async function findStat (path: PathLike, syscall: string, follows: boolea
   const statAt = async (at: string): Promise<FileStat> => await guarded(async () => await getOrivon().fs.stat(at), { syscall, path })
     .catch((error: unknown) => { if (!follows) forgetMissing(keyOf(at)); throw error })
   let stat = await statAt(confined)
-  if (!follows) return { stat, identity: confined, linkTarget: await linkTargetOf(keyOf(confined), stat) }
+  if (!follows) {
+    markRoot(confined)
+    return { stat, identity: confined, linkTarget: await linkTargetOf(keyOf(confined), stat) }
+  }
   if (await meetsNewLink(keyOf(confined), stat)) {
     // The empty file is a link another realm made: follow it now that the table names it.
     confined = await confine(path, syscall)
     if (isRootPath(confined)) return { stat: rootStat(), identity: confined }
     stat = await statAt(confined)
   }
+  markRoot(confined)
+  rememberStat(confined, stat)
   return { stat, identity: confined }
 }
 
@@ -441,7 +457,7 @@ export async function doRm (path: PathLike, opts: unknown): Promise<void> {
   if (picked === undefined) {
     dropTimesUnder(confined)
     await forgetLinksUnder(confined)
-    announce(confined, 'rename')
+    announce(confined, 'rename', true)
   }
 }
 
@@ -481,7 +497,7 @@ export async function doRmdir (path: PathLike, opts: unknown, viaPromise = false
     await guarded(async () => { await getOrivon().fs.rm(confined, { recursive: true }) }, call)
     dropTimesUnder(confined)
     await forgetLinksUnder(confined)
-    announce(confined, 'rename')
+    announce(confined, 'rename', true)
     return
   }
   const stat = await guarded(async () => await getOrivon().fs.stat(confined), call)
@@ -491,7 +507,7 @@ export async function doRmdir (path: PathLike, opts: unknown, viaPromise = false
   await guarded(async () => { await getOrivon().fs.rm(confined, { recursive: true }) }, call)
   dropTimesUnder(confined)
   await forgetLinksUnder(confined)
-  announce(confined, 'rename')
+  announce(confined, 'rename', true)
 }
 
 const warnOnce = warnedOnce()
@@ -537,7 +553,7 @@ export async function doRename (from: PathLike, to: PathLike): Promise<void> {
     moveLinks(oldKey, newKey)
     await flushTable().catch(() => {})
   }
-  announce(source, 'rename')
+  announce(source, 'rename', true)
   announce(target, 'rename')
 }
 
@@ -553,7 +569,7 @@ export async function doUnlink (path: PathLike): Promise<void> {
     dropLink(keyOf(confined))
     await flushTable().catch(() => {})
   }
-  announce(confined, 'rename')
+  announce(confined, 'rename', true)
 }
 
 /**

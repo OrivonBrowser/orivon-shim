@@ -177,12 +177,16 @@ describe('stat(\'.\')/readdir(\'.\') -- answered locally, never the broker\'s re
     expect(stat.isDirectory()).toBe(true)
   })
 
-  it('readdir fails EACCES, naming what the broker cannot list', async () => {
+  it('readdir lists the names in the shim\'s index, and never asks orivon.fs to list the root', async () => {
     (globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({
-      fs: { readdir: async (path: string) => { if (isRootPath(path)) throw deniedIsRoot(); return [] } }
+      fs: {
+        readdir: async (path: string) => { if (isRootPath(path)) throw deniedIsRoot(); return path === '.orivon-shim-root' ? ['b', 'a', '.orivon-shim-links'] : [] },
+        stat: async () => ({ size: 0, isFile: true, isDirectory: false, mtimeMs: 0 }),
+        mkdir: async () => {}, writeFile: async () => {}, rm: async () => {}
+      }
     } as unknown as Orivon)
     const { default: promises } = await import('../promises.js')
-    await expect(promises.readdir('.')).rejects.toMatchObject({ code: 'EACCES', syscall: 'scandir' })
+    expect(await promises.readdir('.')).toEqual(['a', 'b'])
   })
 
   it('readFile is EISDIR, as Node gives for a directory', async () => {

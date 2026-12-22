@@ -1,5 +1,6 @@
-// `readdirSync` with `withFileTypes` stats each entry over the synchronous twin. A stat the origin's budget refuses is asked
-// again as every synchronous call is (sync-orivon.ts's `guardedSync`); only an entry that vanished reads as no kind.
+// `readdirSync` with `withFileTypes` asks an entry's kind, a `stat` over the synchronous twin, when the entry is first looked
+// at, or takes it from the cache of what this realm has already met (kind-cache.ts). A stat the origin's budget refuses is
+// asked again as every synchronous call is (sync-orivon.ts's `guardedSync`); only an entry that vanished reads as no kind.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
@@ -58,7 +59,8 @@ describe('readdirSync with withFileTypes', () => {
       return file
     })
     const fs = await import('../fs.js')
-    expect(() => fs.readdirSync('top', { withFileTypes: true })).toThrow(expect.objectContaining({ code: 'denied', syscall: 'lstat', path: 'top/locked' }))
+    const [, locked] = fs.readdirSync('top', { withFileTypes: true }) as readonly Listed[]
+    expect(() => locked?.isFile()).toThrow(expect.objectContaining({ code: 'denied', syscall: 'lstat', path: 'top/locked' }))
   })
 
   it('throws the refusal when a thread that may not block meets it, never a kindless entry', async () => {
@@ -66,7 +68,40 @@ describe('readdirSync with withFileTypes', () => {
     installTwin(['a.txt'], () => { throw failure('limit') })
     const wait = vi.spyOn(Atomics, 'wait').mockImplementation(() => { throw new TypeError('Atomics.wait cannot be called in this context') })
     const fs = await import('../fs.js')
-    expect(() => fs.readdirSync('top', { withFileTypes: true })).toThrow(expect.objectContaining({ code: 'limit' }))
+    const [entry] = fs.readdirSync('top', { withFileTypes: true }) as readonly Listed[]
+    expect(() => entry?.isFile()).toThrow(expect.objectContaining({ code: 'limit' }))
     wait.mockRestore()
+  })
+
+  it('costs one call for 10,000 entries until a kind is asked, then one for each entry asked, once', async () => {
+    const names = Array.from({ length: 10_000 }, (_, index) => `f${index}`)
+    let stats = 0
+    installTwin(names, () => { stats += 1; return file })
+    const fs = await import('../fs.js')
+    const entries = fs.readdirSync('top', { withFileTypes: true }) as readonly Listed[]
+    expect(entries.map((entry) => entry.name)).toEqual(names)
+    expect(stats).toBe(0)
+    expect([entries[7]?.isFile(), entries[7]?.isDirectory(), entries[7]?.isFile()]).toEqual([true, false, true])
+    expect(stats).toBe(1)
+  })
+
+  it('answers a kind it has already met without a stat, until the path is removed or renamed', async () => {
+    let stats = 0
+    const fs = { readdir: () => ['a', 'sub'], stat: (path: string) => { stats += 1; return path.endsWith('sub') ? folder : file }, rm: () => {}, rename: () => {}, mkdir: () => {}, writeFile: () => {} }
+    ;(globalThis as GlobalWithOrivon).orivon = withNoLinksOrivon({ [SYNCHRONOUS]: { fs } } as unknown as Orivon)
+    const shim = await import('../fs.js')
+    const list = (): Array<[boolean, boolean]> => (shim.readdirSync('top', { withFileTypes: true }) as readonly Listed[]).map((entry) => [entry.isFile(), entry.isDirectory()])
+    expect(list()).toEqual([[true, false], [false, true]])
+    expect(stats).toBe(2)
+    expect(list()).toEqual([[true, false], [false, true]])
+    expect(stats).toBe(2)
+    shim.rmSync('top/sub', { recursive: true })
+    stats = 0
+    list()
+    expect(stats).toBe(1)
+    shim.renameSync('top', 'other')
+    stats = 0
+    list()
+    expect(stats).toBe(2)
   })
 })
