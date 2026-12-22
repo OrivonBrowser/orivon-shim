@@ -317,32 +317,36 @@ describe('a synchronous stream', () => {
     try { new side.Utf8Stream({ dest: 'page.txt', sync: true }) } catch (error) { expect((error as { code?: string }).code).toBe('ERR_ORIVON_FS_SYNC_UNSUPPORTED') }
   })
 
-  it('fails EBADF for a descriptor of the asynchronous table, which a synchronous write does not find', async () => {
-    const side = await shimSide(true)
-    const fd = await side.open('mixed.txt')
-    const stream = new side.Utf8Stream({ fd, sync: true })
-    const failed = untilEvent(stream, 'error')
-    stream.write('x')
-    const [error] = await failed as [Error & { code?: string }]
-    expect(error.code).toBe('EBADF')
-    expect(error.message).toMatch(/bad file descriptor/)
+  it('writes to a descriptor fs.open gave, as Node does', async () => {
+    const { node, shim } = await both(async (side) => {
+      const fd = await side.open(side.at('mixed.txt'))
+      const stream = new side.Utf8Stream({ fd, sync: true })
+      const closed = untilEvent(stream, 'close')
+      stream.write('x')
+      stream.end()
+      await closed
+      return side.name === 'node' ? nodeFs.readFileSync(side.at('mixed.txt'), 'utf8') : String((side as Side & { fs: Fs }).fs.readFileSync(side.at('mixed.txt'), 'utf8'))
+    }, true)
+    expect(shim).toBe(node)
+    expect(shim).toBe('x')
   })
 })
 
 describe('descriptors 1 and 2', () => {
-  it('have nothing behind them: a write fails EBADF, and a close ends without closing them', async () => {
+  it('write to process.stdout and process.stderr, and end without closing them', async () => {
     const side = await shimSide()
-    for (const fd of [1, 2]) {
+    for (const [fd, name] of [[1, 'stdout'], [2, 'stderr']] as const) {
+      const written: string[] = []
+      const spy = vi.spyOn(process[name], 'write').mockImplementation((chunk: unknown) => { written.push(String(chunk)); return true })
       const stream = new side.Utf8Stream({ fd })
       await untilEvent(stream, 'ready')
-      const failed = untilEvent(stream, 'error')
+      const closed = untilEvent(stream, 'close')
       stream.write('to the console')
-      const [error] = await failed as [Error & { code?: string, syscall?: string }]
-      expect([error.code, error.syscall]).toEqual(['EBADF', 'write'])
-      const other = new side.Utf8Stream({ fd })
-      const closed = untilEvent(other, 'close')
-      other.destroy()
+      stream.end()
       await closed
+      spy.mockRestore()
+      expect(written).toEqual(['to the console'])
+      expect(await side.fstatCode(fd)).toBe('none')
     }
   })
 })

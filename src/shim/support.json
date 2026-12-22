@@ -16,10 +16,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["readFile", "appendFile"],
-          "note": "`mode` is checked and not kept, as no file here has a mode. A descriptor from `openSync` fails `EBADF`: only one from `open` can be read or appended to.",
-          "report": "a descriptor from openSync fails EBADF",
+          "note": "`mode` is checked and not kept, as no file here has a mode.",
+          "report": "mode is checked and not kept",
           "absent": false
         },
         {
@@ -58,24 +58,24 @@
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["open", "write"],
-          "note": "Descriptors start at 4 and belong to the callback functions only: one from `openSync` fails `EBADF` here, except in `closeSync`, which takes either. `open` checks `mode` and keeps none, and refuses the `O_DIRECT` flag by name.",
-          "report": "descriptors are not shared with openSync",
+          "level": "different",
+          "members": ["open"],
+          "note": "`mode` is checked and not kept, as no file here has a mode. `O_DIRECT` fails `EINVAL`, as on a file system without direct I/O. A descriptor serves the callback, promise and `*Sync` calls with one position; descriptors 0, 1 and 2 are `process.stdin`, `process.stdout` and `process.stderr`. In a Worker of a site whose manifest sets `crossOriginIsolated`, `open` also opens the file for the `*Sync` calls, so it holds two handles of the browser.",
+          "report": "mode is checked and not kept, O_DIRECT fails EINVAL",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["writev"],
-          "note": "Works on a descriptor from `open`, not one from `openSync`. The buffers are joined into one write, so they are held in memory a second time.",
+          "note": "The buffers are joined into one write, so they are held in memory a second time.",
           "report": "the buffers are joined into one write",
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["read"],
-          "note": "Every argument form Node 24 takes works. Descriptors are in two tables: `read` takes only one from `open`, and `readSync` only one from `openSync`.",
-          "report": "descriptors are not shared with openSync",
+          "level": "full",
+          "members": ["read", "write"],
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
@@ -121,14 +121,14 @@
           "members": [
             "appendFileSync", "openSync", "readSync", "writeSync", "writevSync", "fstatSync", "fchmodSync"
           ],
-          "note": "Works only in a Worker of a site whose manifest sets `crossOriginIsolated`. `writevSync` joins the buffers into one write.",
+          "note": "A file opens only in a Worker of a site whose manifest sets `crossOriginIsolated`; descriptors 0, 1 and 2 work on the page too. A page's `fs.open` descriptor cannot be used by these calls. `writevSync` joins the buffers into one write.",
           "report": "works only in a cross-origin isolated Worker",
           "absent": false
         },
         {
           "level": "partial",
           "members": ["closeSync"],
-          "note": "Closes a descriptor from `open` on the page and in a Worker, at once: the descriptor is gone, and the file closes behind the calls already started on it. A failed close is raised later as an uncaught error, not thrown. A descriptor from `openSync` closes in a Worker of a site whose manifest sets `crossOriginIsolated`.",
+          "note": "Closes any descriptor on the page and in a Worker, at once: the descriptor is gone, and the file closes behind the calls already started on it. A failed close is raised later as an uncaught error, not thrown.",
           "report": "a failed close is raised later, not thrown",
           "absent": false
         },
@@ -163,8 +163,8 @@
         {
           "level": "different",
           "members": ["writeFile"],
-          "note": "Creates every missing parent folder, where Node fails `ENOENT`. `mode`, `flush` and `signal` are ignored, and the data must be a string, `TypedArray` or `DataView`.",
-          "report": "missing folders above {0} are created",
+          "note": "Writes what Node writes, a path, a descriptor or a `FileHandle`, with `flag`, `signal` and `flush`, and fails `ENOENT` for a folder that is not there. `mode` is checked and not kept, as no file here has a mode.",
+          "report": "mode is checked and not kept",
           "absent": false
         },
         {
@@ -226,7 +226,7 @@
         {
           "level": "different",
           "members": ["chown", "fchown", "lchown", "chownSync", "fchownSync", "lchownSync"],
-          "note": "Check their arguments and that the path or descriptor exists, then do nothing: no owner is stored, so a call that asks for another user succeeds where Node fails `EPERM`. `lchown` follows a link the shim keeps. `chownSync` and `lchownSync` work on the page, and `fchownSync` needs a descriptor from `openSync`, so a Worker of a site whose manifest sets `crossOriginIsolated`.",
+          "note": "Check their arguments and that the path or descriptor exists, then do nothing: no owner is stored, so a call that asks for another user succeeds where Node fails `EPERM`. `lchown` follows a link the shim keeps. `chownSync` and `lchownSync` work on the page, and `fchownSync` takes any open descriptor.",
           "report": "the owner is checked, never set",
           "absent": false
         },
@@ -240,7 +240,7 @@
         {
           "level": "different",
           "members": ["utimes", "futimes", "lutimes", "utimesSync", "lutimesSync"],
-          "note": "The times are kept in a table of this page or Worker, not on the disk. A `stat` of the file answers them, with the change time set to the call, until the file is written, removed or replaced: the table then finds another size or modification time and drops them. `rename` moves them. Another realm of the site, a WASI program, a child process and the disk never see them, and a reload loses them. The table holds 100000 files. `lutimes` sets the times of a link the shim keeps, `futimes` takes a descriptor from `open`, and a time of `NaN` is left as it is. `utimesSync` and `lutimesSync` work on the page, and in a Worker they need `crossOriginIsolated`.",
+          "note": "The times are kept in a table of this page or Worker, not on the disk. A `stat` of the file answers them, with the change time set to the call, until the file is written, removed or replaced: the table then finds another size or modification time and drops them. `rename` moves them. Another realm of the site, a WASI program, a child process and the disk never see them, and a reload loses them. The table holds 100000 files. `lutimes` sets the times of a link the shim keeps, `futimes` takes any open descriptor, and a time of `NaN` is left as it is. `utimesSync` and `lutimesSync` work on the page, and in a Worker they need `crossOriginIsolated`.",
           "report": "times live in a table of this page or Worker",
           "absent": false
         },
@@ -261,7 +261,7 @@
         {
           "level": "partial",
           "members": ["futimesSync"],
-          "note": "As `futimes`, over a descriptor from `openSync`: it works only in a Worker of a site whose manifest sets `crossOriginIsolated`, since the page has no descriptor of that kind.",
+          "note": "As `futimes`, on a descriptor whose file is open for the `*Sync` calls: one from a Worker of a site whose manifest sets `crossOriginIsolated`.",
           "report": "works only in a cross-origin isolated Worker",
           "absent": false
         },
@@ -282,7 +282,7 @@
         {
           "level": "partial",
           "members": ["ftruncateSync", "fsyncSync", "fdatasyncSync"],
-          "note": "Work on a descriptor from `openSync` only, so in a Worker of a site whose manifest sets `crossOriginIsolated`: on the page no such descriptor exists and they fail `EBADF`.",
+          "note": "Work on a descriptor whose file is open for the `*Sync` calls, so in a Worker of a site whose manifest sets `crossOriginIsolated`: on the page they fail by name on a descriptor from `open`.",
           "report": "works only in a cross-origin isolated Worker",
           "absent": false
         },
@@ -308,16 +308,16 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["readv"],
-          "note": "Works on a descriptor from `open`, not one from `openSync`. The views are read as one `read` into a buffer as long as all of them, which is split across the views, so that buffer is held in memory a second time.",
+          "note": "The views are read as one `read` into a buffer as long as all of them, which is split across the views, so that buffer is held in memory a second time.",
           "report": "the views are read as one read, then split",
           "absent": false
         },
         {
           "level": "partial",
           "members": ["readvSync"],
-          "note": "Works only in a Worker of a site whose manifest sets `crossOriginIsolated`, on a descriptor from `openSync`. The views are read as one `readSync`, then split.",
+          "note": "Works only in a Worker of a site whose manifest sets `crossOriginIsolated`. The views are read as one `readSync`, then split.",
           "report": "works only in a cross-origin isolated Worker",
           "absent": false
         },
@@ -352,8 +352,8 @@
         {
           "level": "partial",
           "members": ["Utf8Stream"],
-          "note": "Node 24.11.1's class over this shim's `open`, `write`, `fsync`, `close` and `mkdir`, and over `options.fs` as in Node. Descriptors 1 and 2 fail `EBADF`, since no descriptor of this shim names them. `sync: true` opens and writes with the `*Sync` calls, so it works only in a Worker of a cross-origin isolated site, and `fsync: true` and a synchronous flush call `fs.fsyncSync`, which works where that does. `contentMode: 'buffer'` fails as it does in Node 24.11.1.",
-          "report": "descriptors 1 and 2 fail EBADF; sync needs a Worker",
+          "note": "Node 24.11.1's class over this shim's `open`, `write`, `fsync`, `close` and `mkdir`, and over `options.fs` as in Node. Descriptors 1 and 2 are `process.stdout` and `process.stderr`. `sync: true` opens and writes with the `*Sync` calls, so it works only in a Worker of a cross-origin isolated site, and `fsync: true` and a synchronous flush call `fs.fsyncSync`, which works where that does. `contentMode: 'buffer'` fails as it does in Node 24.11.1.",
+          "report": "sync needs a Worker",
           "absent": false
         }
       ]
@@ -443,8 +443,8 @@
         {
           "level": "different",
           "members": ["writeFile"],
-          "note": "Creates every missing parent folder, where Node fails `ENOENT`. `mode`, `flush` and `signal` are ignored, and the data must be a string, `TypedArray` or `DataView`.",
-          "report": "missing folders above {0} are created",
+          "note": "Writes what Node writes, a path, a descriptor or a `FileHandle`, with `flag`, `signal` and `flush`, and fails `ENOENT` for a folder that is not there. `mode` is checked and not kept, as no file here has a mode. The data may be an iterable, as in Node.",
+          "report": "mode is checked and not kept",
           "absent": false
         },
         {

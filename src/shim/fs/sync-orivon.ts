@@ -123,6 +123,9 @@ export function syncFs (api: string): SyncOrivonFs {
   return fs
 }
 
+/** Whether a thread here has a blocking channel that can hold a file open. */
+export function syncFsHasOpen (): boolean { return trySyncFs()?.open !== undefined }
+
 /** `syncFs` for the handle-based calls (openSync and what rides it): a Worker's twin has `open`, the page's does not. */
 export function syncFsWithOpen (api: string): SyncOrivonFs & { open: NonNullable<SyncOrivonFs['open']> } {
   const fs = syncFs(api)
