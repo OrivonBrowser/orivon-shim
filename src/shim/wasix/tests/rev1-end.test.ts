@@ -31,9 +31,10 @@ describe('a program that execs while a thread is at work', () => {
   }, 10_000)
 
   it('gives the new program no descriptor from an open under way', async () => {
-    const results = [await run(['exec-opening']), await run(['exec-opening']), await run(['exec-opening'])]
-    for (const result of results) expect(result.stdout).toBe('extra 0\n')
-  }, 15_000)
+    // Which call is under way at the exec is chance, so the exec is tried several times.
+    const results = await Promise.all(Array.from({ length: 8 }, async () => await run(['exec-opening'])))
+    expect(results.map((result) => result.stdout)).toEqual(Array(8).fill('extra 0\n'))
+  }, 14_000)
 })
 
 describe('output nobody reads', () => {

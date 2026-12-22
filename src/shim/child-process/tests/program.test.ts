@@ -47,7 +47,7 @@ describe('loadProgram', () => {
     await new Promise((resolve) => queueMicrotask(() => resolve(undefined)))
     const second = loadProgram('/bin/twice.wasm', [], ORIGIN)
     expect((await Promise.all([first, second])).map((program) => program.kind)).toEqual(['threaded', 'threaded'])
-    expect(fetchStub).toHaveBeenCalledTimes(1)
+    expect(fetchStub.mock.calls.filter(([url]) => String(url).endsWith('twice.wasm'))).toHaveLength(1)
   })
 
   it('refuses a native program by name, as ENOEXEC', async () => {

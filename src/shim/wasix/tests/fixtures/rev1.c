@@ -30,6 +30,11 @@ static pid_t start(const char *what, const char *more) {
   if (posix_spawn(&pid, SELF, NULL, NULL, argv, environ)) return -1;
   return pid;
 }
+/** Files that close on exec, which make the exec take a while: what a call under way does meanwhile shows. */
+static void slow_exec(void) {
+  for (int i = 0; i < 20; i++) { char name[16]; snprintf(name, sizeof name, "/f%d", i); open(name, O_RDWR | O_CREAT | O_CLOEXEC, 0600); }
+}
+
 static void again(const char *what) {
   char *argv[] = { SELF, (char *)what, NULL };
   execv(SELF, argv);
@@ -42,7 +47,7 @@ static void *exec_at_once(void *which) {
   return NULL;
 }
 
-#define AREA (4 << 20)
+#define AREA (8 << 20)
 static unsigned char area[AREA];
 static void *reads(void *fd) { for (;;) pread((int)(long)fd, area, AREA, 0); return NULL; }
 static void *opens(void *p) { for (;;) { int fd = open("/held", O_RDWR | O_CREAT | O_CLOEXEC, 0600); if (fd >= 0) close(fd); } return p; }
@@ -72,6 +77,7 @@ int main(int argc, char **argv) {
   }
   if (!strcmp(what, "race")) {
     pthread_t a, b;
+    slow_exec();
     pthread_barrier_init(&gate, NULL, 2);
     pthread_create(&a, NULL, exec_at_once, "tick-a");
     pthread_create(&b, NULL, exec_at_once, "tick-b");
@@ -88,10 +94,11 @@ int main(int argc, char **argv) {
     if (!strcmp(what, "exec-reading")) {
       int fd = open("/data", O_RDWR | O_CREAT, 0600);
       memset(area, 0xee, AREA); write(fd, area, AREA);
-      pthread_create(&t, NULL, reads, (void *)(long)fd);
-      usleep(50000);
+      for (int i = 0; i < 4; i++) pthread_create(&t, NULL, reads, (void *)(long)fd);
+      usleep(100000);
       again("untouched");
     }
+    slow_exec();
     for (int i = 0; i < 8; i++) pthread_create(&t, NULL, opens, NULL);
     usleep(50000);
     again("descriptors");
@@ -108,7 +115,7 @@ int main(int argc, char **argv) {
     usleep(300000);
     // Everything the threads opened closes on exec, so what is open past the folders came from a call under way.
     int extra = 0;
-    for (int fd = 6; fd < 64; fd++) extra += fcntl(fd, F_GETFD) >= 0;
+    for (int fd = 6; fd < 128; fd++) extra += fcntl(fd, F_GETFD) >= 0;
     printf("extra %d\n", extra);
     return 0;
   }
