@@ -64,9 +64,10 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('BrowserWindow')('throws', 'setContentView', 'Throws an error that names it: a window\'s content is its page, the tab\'s or a hidden ' +
     'one, and views are added to its `contentView`.', 'throws: add views to contentView'),
   ...each('BrowserWindow')('different', 'setMenu removeMenu setMenuBarVisibility isMenuBarVisible setAutoHideMenuBar isMenuBarAutoHide ' +
-    'menuBarVisible autoHideMenuBar', 'The menu bar of the first window is drawn in the page, as `Menu`\'s row says, for a menu the app set: ' +
-    '`setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` shows it over the page on Alt. A frameless ' +
-    'window, or one with a `titleBarStyle`, has none. A hidden window keeps what it is told and draws nothing.', 'a menu bar drawn in the page'),
+    'menuBarVisible autoHideMenuBar', 'The menu bar of the first window lies over the page when asked for, as `Menu`\'s row says, for a menu the ' +
+    'app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A ' +
+    'frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for ' +
+    'what was asked, not whether the bar is on screen now. A hidden window keeps what it is told and draws nothing.', 'a menu bar over the page'),
   ...each('BrowserWindow')('inert',
     'hide showInactive blur center maximize unmaximize minimize restore moveTop moveAbove flashFrame setSize setContentSize setBounds setContentBounds ' +
     'setPosition setMinimumSize setMaximumSize setResizable setMovable setMinimizable setMaximizable setFullScreenable setClosable setFocusable setEnabled ' +

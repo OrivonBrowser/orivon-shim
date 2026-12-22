@@ -63,6 +63,8 @@ interface Host {
   readonly modals: HTMLElement[]
   /** What closes each open layer that has to know the page took it. */
   readonly watched: Set<() => void>
+  /** Told as a modal is about to be shown: what is open would then be behind it, neither pressed nor seen whole. */
+  readonly covered: Set<() => void>
   /** The styles of the root element held while a modal is open: what the page had, to give back. */
   readonly held: Map<string, { ours: string, was: string, priority: string }>
   observer: MutationObserver | undefined
@@ -177,7 +179,7 @@ function hostOf (realm: LayerRealm): Host {
   let host = hosts.get(document)
   if (host === undefined) {
     const element = document.createElement('div')
-    host = { element, shadow: element.attachShadow({ mode: 'closed' }), sheets: new Map(), modals: [], watched: new Set(), held: new Map(), observer: undefined }
+    host = { element, shadow: element.attachShadow({ mode: 'closed' }), sheets: new Map(), modals: [], watched: new Set(), covered: new Set(), held: new Map(), observer: undefined }
     hosts.set(document, host)
     adopt(realm, host, BASE_CSS)
   }
@@ -204,12 +206,24 @@ function trapTab (root: HTMLElement, shadow: ShadowRoot, event: KeyboardEvent): 
   target.focus()
 }
 
+/** Whether a modal of the layer is open in `document`. */
+export function modalOpen (document: Document): boolean {
+  return (hosts.get(document)?.modals.length ?? 0) > 0
+}
+
+/** Calls `tell` each time a modal of the layer is about to be shown in the realm's document. */
+export function onModal (realm: LayerRealm, tell: () => void): void {
+  hostOf(realm).covered.add(tell)
+}
+
 export function createPageLayer (realm: LayerRealm, theme: LayerTheme): PageLayer {
   return {
     open (content, { modal, css, onDismiss, onLost }) {
       const host = hostOf(realm)
       const document = host.element.ownerDocument
       if (css !== undefined) adopt(realm, host, css)
+      // Before the focus is read: what is closed here gives its focus back, and this modal then returns it there.
+      if (modal) for (const tell of Array.from(host.covered)) tell()
       // Focus inside the layer reads as the host from the document, so ask the shadow root first.
       const before = (host.shadow.activeElement ?? document.activeElement) as HTMLElement | null
 
