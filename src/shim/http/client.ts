@@ -55,7 +55,23 @@ function informationOf (head: ParsedResponseHead): Record<string, unknown> {
   }
 }
 
+/** What `netLog` is told of a request, where one is logging (`src/shim-electron/net-observer.ts` says what is set here). */
+type Observed = undefined | {
+  sent: (method: string, url: string, headers: Array<[string, string]>) => void
+  answered: (status: number, statusText: string, httpVersion: string, headers: Array<[string, string]>) => void
+  body: (bytes: Uint8Array) => void
+  done: (error?: unknown) => void
+}
+const observe = (): Observed => (globalThis as { [key: symbol]: { request?: () => Observed } | undefined })[Symbol.for('orivon.net.observer')]?.request?.()
+
+const headerPairs = (raw: readonly string[]): Array<[string, string]> => {
+  const pairs: Array<[string, string]> = []
+  for (let at = 0; at + 1 < raw.length; at += 2) pairs.push([raw[at]!, raw[at + 1]!])
+  return pairs
+}
+
 export class ClientRequest extends Writable {
+  private readonly observed = observe()
   readonly method: string
   readonly path: string
   readonly host: string
@@ -98,7 +114,7 @@ export class ClientRequest extends Writable {
     this.parser = new HttpResponseParser({
       onInformation: (head) => this.onInformation(head),
       onHead: (head) => this.onResponseHead(head),
-      onBody: (chunk) => { if (this.res !== null && !this.res._pushBody(chunk)) this.socket?.pause() },
+      onBody: (chunk) => { this.observed?.body(chunk); if (this.res !== null && !this.res._pushBody(chunk)) this.socket?.pause() },
       onComplete: () => this.onResponseComplete(),
       onError: (error) => this.onParseError(error),
       onUpgrade: (head, rest) => this.onUpgrade(head, rest)
@@ -188,6 +204,8 @@ export class ClientRequest extends Writable {
       this.framing = 'chunked'
     }
     this.headSent = true
+    this.observed?.sent(this.method, `${this.protocol}//${String(this.headers.get('host') ?? this.host)}${this.path}`,
+      this.headers.rawNames().flatMap((name) => [this.headers.get(name) ?? ''].flat().map((value): [string, string] => [name, String(value)])))
     return serializeRequestHead(this.method, this.path, this.headers)
   }
 
@@ -238,12 +256,14 @@ export class ClientRequest extends Writable {
     res._setHead(head)
     res.req = this
     this.res = res
+    this.observed?.answered(head.statusCode, head.statusMessage, head.httpVersion, headerPairs(head.rawHeaders))
     // Node dumps a response nobody listens for, so its socket still drains.
     if (!this.emit('response', res)) res.resume()
   }
 
   private onResponseComplete (): void {
     this.completed = true
+    this.observed?.done()
     this.res?._pushEnd()
     this.detachSocket()
     this.socket?.destroy()
@@ -268,6 +288,8 @@ export class ClientRequest extends Writable {
       return
     }
     this.upgraded = true
+    this.observed?.answered(head.statusCode, head.statusMessage, head.httpVersion, headerPairs(head.rawHeaders))
+    this.observed?.done()
     // Unset "flowing" so the new owner's first 'data' listener starts the
     // flow; until then, bytes wait in the socket's buffer rather than being
     // emitted to nobody.
@@ -306,6 +328,7 @@ export class ClientRequest extends Writable {
       this.detachSocket()
       this.socket?.destroy()
     }
+    this.observed?.done(reported)
     callback(reported)
   }
 

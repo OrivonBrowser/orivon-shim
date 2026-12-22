@@ -213,6 +213,13 @@ with what Chromium escapes written `%XX`), and `fromPath` answers a persistent s
 with `webPreferences.session`, or else `webPreferences.partition`, is in that session: its `webContents.session` is
 that one, and its page's requests to another origin go with that session's cookies and pass its hooks.
 
+**`netLog`, `contentTracing` and `app.importCertificate` work from what the app itself does.** `net-log.ts` records
+through `net-observer.ts`, a global the shim's `http` client and `net` socket call while a log runs, and wraps the pages'
+`fetch`, `XMLHttpRequest` and `WebSocket` for that time. `content-tracing.ts` reads the pages' performance entries.
+`client-certificates.ts` keeps an imported PKCS#12 file (`pkcs12.ts` checks its password and lists its certificates) and
+the shim's `tls` asks it for one where a connection brings none. None of the three reaches the browser's own network log,
+tracing or certificate store.
+
 **What a page gets from its session (`session-pages.ts`).** Every page passes through it as it joins: the tab's, and a
 window's or a view's.
 
@@ -327,7 +334,7 @@ What a member of `electron` does where no file builds it (nothing, a rejection, 
 says every function of it throws (`globalShortcut`), and `support.json` is written from the same rows.
 
 **One refusal mechanism, `unimplemented.ts`'s `refusingProxy`**, reused for an export of Electron no file here
-builds (`systemPreferences`, `contentTracing` and the rest: `runtime.ts`'s stand-ins), for one extra method (`dialog`'s others), and
+builds (`systemPreferences` and the rest: `runtime.ts`'s stand-ins), for one extra method (`dialog`'s others), and
 for a name Electron does not have, read off the module. `src/shim/` reuses it with its own error type.
 
 **Every export name of Electron is a named export (`generated/exports.ts`).** An ES module namespace
