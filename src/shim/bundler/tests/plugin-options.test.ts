@@ -134,7 +134,7 @@ describe('modules: shared', () => {
     // Shared modules carry the async context unasked (`asyncContext`), and a program that names no `Atomics.wait` gets
     // the empty module in its place.
     const added = inputs.filter((input) => input.endsWith('src/shim/async-context/carrier.ts') || input.startsWith('orivon-shim-no-atomics-wait:'))
-    expect(added.map((input) => input.slice(input.lastIndexOf('/') + 1) + (input.startsWith('orivon-shim-no-') ? ' (empty)' : '')).sort()).toEqual(['atomics-wait.ts (empty)', 'carrier.ts'])
+    expect(added.map((input) => input.slice(input.lastIndexOf('/') + 1)).sort()).toEqual(['carrier.ts', 'orivon-shim-no-atomics-wait:orivon-shim-wait'])
     // The module behind the free name `process` is an input of every such build, and in no bundle that never names it.
     // An `import` of a module whose object answers names it does not own goes through the ES module over the module's stub
     // (shared-names.test.ts); neither `fs` nor `path` is one, since each answers every name Node's has.

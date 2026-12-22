@@ -860,7 +860,8 @@ describe('the entry files', () => {
 })
 
 describe('reading only what is needed', () => {
-  it('reads the folder\'s state and each entry once, and a link made since costs one read of the state', async () => {
+  // The calls counted are those of Linux's folder; the stand-in disk is the host's.
+  it.skipIf(process.platform === 'win32')('reads the folder\'s state and each entry once, and a link made since costs one read of the state', async () => {
     notTold()
     const { fs, calls } = await load()
     await fs.promises.writeFile('t', 'x')

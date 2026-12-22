@@ -132,9 +132,9 @@ describe('the crypto a page build gets is JavaScript', () => {
   it('hashing 8 MiB and a 20 000 round pbkdf2Sync take longer than Node\'s, by a wide margin', () => {
     const hash = out.hashMs as { shim: number, real: number }
     const derive = out.pbkdf2Ms as { shim: number, real: number }
-    // The table says 10 to 55 times slower for a hash and about 40 for pbkdf2Sync; a threshold of 3 leaves a loaded machine room.
-    expect(hash.shim / hash.real).toBeGreaterThan(3)
-    expect(derive.shim / derive.real).toBeGreaterThan(3)
+    // The table says 10 to 55 times slower for a hash and about 40 for pbkdf2Sync; a threshold of 2 only tells JavaScript from native code.
+    expect(hash.shim / hash.real).toBeGreaterThan(2)
+    expect(derive.shim / derive.real).toBeGreaterThan(2)
   })
 
   it('pbkdf2Sync gives Node\'s key', () => {

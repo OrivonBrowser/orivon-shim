@@ -124,8 +124,8 @@ describe('the words and the module kind', () => {
     const built = await esbuild.build({ entryPoints: [join(root, 'main.js')], absWorkingDir: root, bundle: true, platform: 'node', write: false, metafile: true, logLevel: 'silent', plugins: [orivonShimPlugin({ modules: 'shared' })] })
     // Shared modules carry the async context unasked (`asyncContext`); the `Atomics.wait` module is the empty stand-in.
     const shim = Object.entries(built.metafile.inputs).filter(([input]) => input.includes('src/shim/'))
-    expect(shim.map(([input]) => input.slice(input.indexOf('src/shim/'))).sort()).toEqual(['src/shim/async-context/carrier.ts', 'src/shim/polyfills/atomics-wait.ts', 'src/shim/polyfills/event-target-listeners.ts'])
-    expect(shim.filter(([input]) => input.includes('atomics-wait')).map(([input, { bytes }]) => [input.startsWith('orivon-shim-no-atomics-wait:'), bytes])).toEqual([[true, 0]])
+    expect(shim.map(([input]) => input.slice(input.indexOf('src/shim/'))).sort()).toEqual(['src/shim/async-context/carrier.ts', 'src/shim/polyfills/event-target-listeners.ts'])
+    expect(Object.entries(built.metafile.inputs).filter(([input]) => input.startsWith('orivon-shim-no-atomics-wait:')).map(([, { bytes }]) => bytes)).toEqual([0])
   })
 
   it('holds node:sqlite for getBuiltinModule only where the file names it', async () => {
