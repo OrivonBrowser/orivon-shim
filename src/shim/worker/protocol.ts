@@ -60,6 +60,8 @@ export interface ThreadStart {
   readonly evalSource?: string
   /** The thread's end of its control channel to the process's thread hub (`./thread-hub.ts`). */
   readonly control?: MessagePort
+  /** The root makes the threads this thread starts, so one it blocks on after starting does run (hosted-workers.ts). */
+  readonly hostsThreads?: boolean
   /** The ids this thread may give the threads it starts, where the site is not cross-origin isolated. */
   readonly idBlock?: ThreadIdBlock
   /** The counter every thread of the process takes ids from, where the site is cross-origin isolated. */
