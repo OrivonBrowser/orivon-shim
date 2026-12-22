@@ -178,7 +178,7 @@ describe('where a member works but not as Node does', () => {
   })
 
   it('crypto.getHashes lists Node\'s names, and createHash takes every one', async () => {
-    const shim = (await import('../polyfills/crypto.js')).default as typeof import('node:crypto')
+    const shim = (await import('../polyfills/crypto.js')).default as unknown as typeof import('node:crypto')
     expect(shim.getHashes()).toEqual(nodeGetHashes())
     for (const name of shim.getHashes()) expect(() => shim.createHash(name), name).not.toThrow()
   })
