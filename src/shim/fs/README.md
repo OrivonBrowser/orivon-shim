@@ -48,7 +48,9 @@ pick and needs none: `sync-target.ts` sends it to what the dialog read ahead (`s
 package's README gives), through the same shape as the synchronous twin, so `core-sync.ts`, `copy-sync.ts` and the descriptor
 calls of `handle.ts` work on a pick on the page and in a Worker alike. A write changes memory at once and is carried out behind;
 `existsSync`, `stat` and `readdir` see it, and so does a later asynchronous call, which waits for it. A descriptor of `openSync`
-on a pick writes what is held, and the changes made before the write's turn comes share one write. What is there and not held is
+on a pick writes what is held, and the changes made before the write's turn comes share one write. The dialog reads contents ahead
+for a program that names a call that reads, and every name and stat for one that names only a call that looks (`statSync`,
+`existsSync`, `readdirSync`; `bundler/sync-agent.ts`). What is there and not held is
 `EAGAIN` and is read behind; a file over the limit or a folder too large to list is `ENOSYS` naming the asynchronous call. `chmodSync`, `chownSync`, `linkSync`, `statfsSync`
 and a sandbox preopen have no picked form and throw `ENOSYS` (`toConfinedPath`), and `symlinkSync` is `EPERM`. A write to a pick is
 not announced to `fs.watch` (`notices.ts`). An id no pick answers (the page reloaded, or it is a Worker whose shim holds a table

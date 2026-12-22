@@ -219,3 +219,34 @@ describe('a path from showSaveDialog', () => {
     }
   })
 })
+
+describe('a program that only asks what is there', () => {
+  it('is answered at once from the names and stats of the whole picked folder, as Node answers, with no contents held', async () => {
+    const root = folder()
+    const picked = await holdPickedDirectory(directoryHandle(root), report, HOLD_LIMITS, 'names')
+    const asked: Array<(on: Fs, r: string) => unknown> = [
+      (on, r) => on.statSync(`${r}/sub/b.txt`).size,
+      (on, r) => on.lstatSync(`${r}/sub`).isDirectory(),
+      (on, r) => [on.existsSync(`${r}/sub/b.txt`), on.existsSync(`${r}/sub/nope`)],
+      (on, r) => on.accessSync(`${r}/sub/b.txt`),
+      (on, r) => (on.readdirSync(r, { recursive: true }) as string[]).sort(),
+      (on, r) => on.readdirSync(r, { recursive: true, withFileTypes: true }).map((entry) => [entry.name, entry.parentPath.slice(r.length), entry.isDirectory()]).sort(),
+      (on, r) => on.readdirSync(`${r}/sub`, { withFileTypes: true }).map((entry) => [entry.name, entry.isFile()]),
+      (on, r) => { const dir = on.opendirSync(`${r}/sub`); const name = dir.readSync()?.name; dir.closeSync(); return name }
+    ]
+    for (const run of asked) expect(run(fs, picked)).toEqual(run(node, root))
+    expect(() => fs.readFileSync(`${picked}/sub/b.txt`)).toThrow(expect.objectContaining({ code: 'EAGAIN' }))
+    await vi.waitFor(() => { expect(fs.readFileSync(`${picked}/sub/b.txt`, 'utf8')).toBe('bee') })
+  })
+
+  it('gets that from the dialog, which reads names and stats for it and no more', async () => {
+    const { createDialog } = await import('../../../shim-electron/dialog.js')
+    const read = vi.fn()
+    const handle = directoryHandle(folder())
+    const orivon = { fs: { userSelected: async () => ({ ...handle, readFile: read }) } } as unknown as Pick<Orivon, 'fs'>
+    const dialog = createDialog(orivon, { readsSync: () => false, looksSync: () => true, warn: () => {} })
+    const { filePaths } = await dialog.showOpenDialog({ properties: ['openDirectory'] })
+    expect(fs.statSync(`${filePaths[0]}/sub/b.txt`).size).toBe(3)
+    expect(read).not.toHaveBeenCalled()
+  })
+})

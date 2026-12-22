@@ -7,7 +7,7 @@
 import { refuse } from './errors.js'
 import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
-import { holdEmptyFile, holdPickedDirectory, holdPickedFile, releasePicked, HOLD_LIMITS } from './picked-sync.js'
+import { holdEmptyFile, holdPickedDirectory, holdPickedFile, releasePicked, HOLD_LIMITS, type Ahead } from './picked-sync.js'
 import { createMessageBoxes, readMessageBox, showBrowserBox, type DialogWindow, type MessageBoxReturnValue } from './message-box.js'
 import type { LayerTheme } from './page-layer.js'
 import { downloadedFileHandle, fileHandleFromWeb, type WebFileHandle } from './web-file-handle.js'
@@ -76,6 +76,8 @@ export interface DialogDeps {
   readonly theme?: LayerTheme
   /** Whether the program names synchronous file calls, so a pick is read before the dialog answers. */
   readonly readsSync?: () => boolean
+  /** Whether it names calls that only look (`statSync`, `readdirSync`), so names and stats are. */
+  readonly looksSync?: () => boolean
 }
 
 /** The name a picked file carries in its stand-in path when its handle reports none. */
@@ -142,7 +144,7 @@ export function createDialog (orivon: Pick<Orivon, 'fs'>, deps: DialogDeps = dia
     raise(error)
   }
   const windowNow = (): DialogWindow | undefined => deps.window?.()
-  const readsSync = (): boolean => deps.readsSync?.() ?? true
+  const ahead = (): Ahead => (deps.readsSync?.() ?? true) ? true : deps.looksSync?.() === true ? 'names' : false
   /** What was read for a window's pick is let go of with the window. */
   const releasedWith = (args: readonly unknown[], paths: readonly string[]): void => {
     const parent = parentOf(args) as { once?: (event: string, listener: () => void) => void } | null
@@ -167,7 +169,7 @@ export function createDialog (orivon: Pick<Orivon, 'fs'>, deps: DialogDeps = dia
       if (directory) {
         const handle = await orivon.fs.userSelected({ directory: true })
         if (handle === null) return { canceled: true, filePaths: [] }
-        const path = await holdPickedDirectory(handle, reportWrite, HOLD_LIMITS, readsSync())
+        const path = await holdPickedDirectory(handle, reportWrite, HOLD_LIMITS, ahead())
         releasedWith(args, [path])
         return { canceled: false, filePaths: [path] }
       }
@@ -188,7 +190,7 @@ export function createDialog (orivon: Pick<Orivon, 'fs'>, deps: DialogDeps = dia
           continue
         }
         const filePaths: string[] = []
-        for (const handle of handles) filePaths.push(await holdPickedFile(handle, handle.name ?? PICKED_FILE_NAME, reportWrite, HOLD_LIMITS, readsSync()))
+        for (const handle of handles) filePaths.push(await holdPickedFile(handle, handle.name ?? PICKED_FILE_NAME, reportWrite, HOLD_LIMITS, ahead()))
         releasedWith(args, filePaths)
         return { canceled: false, filePaths }
       }
@@ -224,7 +226,7 @@ export function createDialog (orivon: Pick<Orivon, 'fs'>, deps: DialogDeps = dia
       }
       throw error
     }
-    const filePath = await holdPickedFile(fileHandleFromWeb(web), web.name, reportWrite, HOLD_LIMITS, readsSync())
+    const filePath = await holdPickedFile(fileHandleFromWeb(web), web.name, reportWrite, HOLD_LIMITS, ahead())
     releasedWith(args, [filePath])
     return { canceled: false, filePath }
   }
@@ -316,6 +318,8 @@ export function dialogDeps (): DialogDeps {
     },
     warn: (message) => { console.warn(message) },
     // Set by the wait the plugin puts before an entry that names such a call (shim/fs/sync-hold.ts).
-    readsSync: () => (globalThis as Record<symbol, unknown>)[Symbol.for('orivon.shim.sync-names')] === true
+    readsSync: () => (globalThis as Record<symbol, unknown>)[Symbol.for('orivon.shim.sync-names')] === true,
+    // Set by shim/fs/sync-looks.ts, which the plugin puts before an entry that names a call that only looks.
+    looksSync: () => (globalThis as Record<symbol, unknown>)[Symbol.for('orivon.shim.sync-looks')] === true
   }
 }
