@@ -140,6 +140,8 @@ export interface Thread extends Waitable {
   readonly worker: GuestWorker
   readonly entry: Entry
   ended: boolean
+  /** Set while a child that has no thread of its own runs on this one (vfork): the calls it makes are that child's. */
+  borrowed?: Process | undefined
   /** Ends the call the thread waits in, if it waits in one, with INTR; true when there was one. */
   interrupt (): boolean
 }

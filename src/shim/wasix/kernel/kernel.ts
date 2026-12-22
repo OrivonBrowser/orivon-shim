@@ -140,7 +140,8 @@ class FamilyKernel implements RunningKernel {
   #callOf (thread: KernelThread): Call {
     return {
       kernel: this,
-      process: thread.process,
+      // A thread borrowed by a child that has not yet left it (vfork) answers as that child, in the memory they share.
+      process: thread.borrowed ?? thread.process,
       thread,
       memory: thread.process.memory,
       wait: async (sources, check, options) => await waitFor(thread, sources, check, options)
@@ -173,6 +174,8 @@ class FamilyKernel implements RunningKernel {
 
   #errnoOf (error: unknown): number | typeof NEVER {
     if (error instanceof Gone) return NEVER
+    // A pointer or length that leaves the program's memory.
+    if (error instanceof RangeError) return E.MEMVIOLATION
     try {
       return toErrno(error)
     } catch {
