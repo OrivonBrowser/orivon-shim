@@ -101,6 +101,10 @@ const LINES: readonly string[] = [
   // `sh`'s `echo` is dash's.
   'echo "a\\nb"; echo \'x\\ty\'; echo -e z', 'echo -n \'a\\tb\'; echo; echo \'cut\\chere\'; echo after', 'echo \'\\0101\' \'\\\\\' \'\\q\'',
   'bash -c \'echo "a\\nb"; echo -e "c\\td"\'', '/bin/echo \'a\\nb\'', 'nohup echo hi; nice echo there; nice -n 5 sh -c \'echo $0\'',
+  // `exec` with redirections alone moves the shell's own output and input for what follows.
+  'exec >> o; echo a; ls; echo b', 'printf \'x\\ny\\n\' > i; exec < i; read a; echo "got $a"; cat', 'x=1; exec > o; x=2; echo $x',
+  'set -e; exec > o; echo before; false; echo never', 'exec > o; exit 3', 'if true; then exec > o; echo in; fi',
+  'exec > o',
   'cd nowhere; echo $?', 'cd nowhere', 'set -e; cd nowhere; echo never', 'cat < nothing; echo $?', 'echo a |', 'echo a &&', 'echo a a | tr " " "\n" | uniq -c'
 ]
 

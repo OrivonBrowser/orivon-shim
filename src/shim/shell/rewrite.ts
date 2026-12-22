@@ -119,7 +119,10 @@ export function rewriteShell (ast: ShellNode, engine: Engine, shell: 'sh' | 'bas
     // `for x; do` walks the arguments as they are, and the engine walks `$@` split at blanks.
     if (node.type === 'For' && node.words === null) node.words = [{ type: 'Word', parts: [{ type: 'DoubleQuoted', parts: [{ type: 'ParameterExpansion', parameter: '@', operation: null }] }] }]
   })
-  if (!functions.has('exec')) replaceAll(ast, false)
+  if (!functions.has('exec')) {
+    replaceAll(ast, false)
+    redirectRest(ast)
+  }
   // Outermost first: what a job or a stage holds is rewritten by the shell that runs it.
   // `captured` is set where the output is not the shell's own (`$( )`, a redirected group, the left of a pipe): a job
   // there runs in turn, since the reader waits for all of it either way.
@@ -181,6 +184,32 @@ function replaceAll (value: unknown, inner: boolean): void {
   const command = literal(first) === undefined ? { ...node, name: word(RUN), args: [first, ...args] } : { ...node, name: first, args }
   const before = inner ? [] : [statement([pipelineOf(simple(REPLACED))])]
   Object.assign(node, { type: 'Group', redirections: [], body: [...before, statement([pipelineOf(command)]), statement([pipelineOf(simple('exit'))])] })
+}
+
+/** The redirections of an `exec` that names no command, which are the shell's own from there on. */
+function ownRedirections (node: ShellNode): ShellNode[] | undefined {
+  if (node.type !== 'Statement' || node.background === true || (node.pipelines as ShellNode[]).length !== 1) return undefined
+  const [command, ...others] = (node.pipelines as ShellNode[])[0]?.commands as ShellNode[]
+  if (others.length > 0 || command?.type !== 'SimpleCommand' || literal(command.name as ShellNode | null) !== 'exec' || (command.args as ShellNode[]).length > 0) return undefined
+  const redirections = command.redirections as ShellNode[]
+  return redirections.length === 0 ? undefined : redirections
+}
+
+/** `exec > log` and what follows it in the same list, as a group of that with the redirections. */
+function redirectRest (value: unknown): void {
+  if (value === null || typeof value !== 'object') return
+  if (Array.isArray(value)) {
+    for (let at = 0; at < value.length; at++) {
+      const redirections = ownRedirections(value[at] as ShellNode)
+      if (redirections === undefined) continue
+      const rest = value.splice(at + 1)
+      const body = rest.length === 0 ? [statement([pipelineOf(simple(':'))])] : rest
+      value[at] = statement([pipelineOf({ type: 'Group', redirections, body })])
+      redirectRest(body)
+      return
+    }
+  }
+  for (const item of Object.values(value)) redirectRest(item)
 }
 
 /** The command, with what `sh` would refuse tried first. */

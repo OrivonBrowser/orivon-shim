@@ -106,6 +106,10 @@ export function needsInput (ast: ShellNode): boolean {
     for (const item of Object.values(node)) visit(item, redirected)
   }
   visit(ast, false)
+  // After `exec < file` what follows reads the file, not the caller.
+  eachNode(ast, (node) => {
+    if (node.type === 'SimpleCommand' && literal(node.name as ShellNode | null) === 'exec' && (node.args as ShellNode[]).length === 0 && (node.redirections as ShellNode[]).some((entry) => redirect(entry).fd === 0)) needs = false
+  })
   return needs
 }
 
