@@ -354,7 +354,10 @@ function readKey (key: unknown, api: string, forPublic: boolean): AsymmetricKey 
   const input = readInput(key, forPublic)
   const { data } = input
   if (isKeyObject(data)) return data
-  if (isCryptoKey(data)) throw refuse(api, 'it reads a CryptoKey, whose key material the platform gives only asynchronously')
+  if (isCryptoKey(data)) {
+    if (!forPublic) throw wrongType('key', 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, or object', data)
+    return KeyObject.from(data)
+  }
   try {
     return decodeInput(input, forPublic)
   } catch (error) {
