@@ -21,6 +21,7 @@
 // sessions' shared prototype, not a member here. Any other member throws by name when called.
 
 import { createConnections, type Connections } from './connections.js'
+import { resolveHost, type Lookup, type ResolvedHost } from './resolve-host.js'
 import { EventEmitter } from './emitter.js'
 import { cookieAccess, createSessionCookies, type CookieStorage, type SessionCookies } from './session-cookies.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
@@ -43,6 +44,10 @@ export interface SessionDeps {
   readonly storage?: ((folder: string) => CookieStorage) | undefined
   /** Where an error goes that no caller is left to catch (a throwing `changed` or `webRequest` listener). */
   readonly report?: ((error: unknown) => void) | undefined
+  /** Told each time a `webRequest` listener is set in any session. */
+  readonly listening?: (() => void) | undefined
+  /** The realm's `dns`, for `resolveHost`. */
+  readonly dns?: (() => Lookup | undefined) | undefined
   /** Where `webRequest` says a filter is written in a deprecated way. */
   readonly warn?: ((message: string) => void) | undefined
   /** The bytes of a request body as a `webRequest` listener reads them: a `Buffer` of the realm's Node layer, where it has one. */
@@ -62,6 +67,7 @@ export interface ElectronSession extends EventEmitter {
   /** Kept, and answered by `getUserAgent`. The requests the shim sends in this session carry it. */
   setUserAgent: (userAgent: string, acceptLanguages?: string) => void
   fetch: Fetch
+  resolveHost: (host: string, options?: { readonly queryType?: unknown }) => Promise<ResolvedHost>
   /**
    * Empties the session's cookie store where `storages` lists `cookies` or is left out; given an `origin`, takes out
    * only the cookies of its host, a domain cookie over that host included. Every other storage is left as it is.
@@ -158,7 +164,7 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
       super()
       const storage = folder === undefined ? undefined : deps.storage?.(folder)
       this.cookies = refusing(createSessionCookies({ storage, report: deps.report }), 'session.cookies')
-      this.webRequest = refusing(createWebRequest({ report, warn, bytes: deps.bytes }), 'session.webRequest')
+      this.webRequest = refusing(createWebRequest({ report, warn, bytes: deps.bytes, listening: deps.listening }), 'session.webRequest')
       this[STATE] = { persistent: folder !== undefined, fetch: deps.fetchOf(this), userAgent: undefined }
     }
 
@@ -167,6 +173,7 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     getUserAgent (): string { return this[STATE].userAgent ?? deps.userAgent() }
     setUserAgent (value: string, _acceptLanguages?: string): void { this[STATE].userAgent = String(value) }
     fetch (...args: unknown[]): Promise<unknown> { return this[STATE].fetch(...args) }
+    async resolveHost (host: string, options?: { readonly queryType?: unknown }): Promise<ResolvedHost> { return await resolveHost(deps.dns?.(), host, options) }
     async clearStorageData (options?: { readonly origin?: unknown, readonly storages?: unknown }): Promise<void> {
       const { origin, storages } = options ?? {}
       if (Array.isArray(storages) && !storages.some((storage) => String(storage).toLowerCase() === 'cookies')) return

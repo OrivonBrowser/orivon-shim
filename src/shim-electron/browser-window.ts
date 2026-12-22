@@ -58,6 +58,8 @@ export interface WindowModelOptions {
    * before it is written, and `page`: the origin that page has in Electron, and whether it keeps web security.
    */
   readonly openToOtherOrigins?: (realm: RealmGlobal, contents: WebContents, page?: { readonly origin: string, readonly cors: boolean }) => void
+  /** A window's page has a realm: the first window's, or a later window's or view's once it joins. */
+  readonly pageRealm?: (realm: RealmGlobal, contents: WebContents) => void
 }
 
 /** The views of each window model, for the `electron` module. */
@@ -194,6 +196,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       this[STATE] = { seat, preload: typeof preload === 'string' ? preload : undefined, webSecurity, shown: given.show !== false }
       windows.push(this)
       if (!webSecurity && ordinal === 1) beside.openToOtherOrigins?.(env.global, this.webContents)
+      if (ordinal === 1) beside.pageRealm?.(env.global, this.webContents)
       if (typeof given.backgroundColor === 'string') this.setBackgroundColor(given.backgroundColor)
       env.app.windowCreated(this)
     }
@@ -325,6 +328,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     }
     waiting.splice(at, 1)
     if (!entry.webSecurity) beside.openToOtherOrigins?.(frame.global, entry.contents)
+    beside.pageRealm?.(frame.global, entry.contents)
     entry.join(frame)
     return { window: entry.owner, ipcRenderer: sideOf(entry.contents).ipcRenderer }
   }
