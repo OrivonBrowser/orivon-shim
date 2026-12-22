@@ -34,6 +34,8 @@ export interface Readiness {
   /** Rises each time new input or new room arrives, so an edge-triggered `epoll` tells a new event from an old one. */
   readonly inputEdge: number
   readonly outputEdge: number
+  /** The other end will send no more, though it may still read: EPOLLRDHUP. */
+  readonly readClosed?: boolean
 }
 
 // ---- Open files ----------------------------------------------------------------------------------------------------
@@ -120,6 +122,8 @@ export interface Process extends Waitable {
   readonly threads: Map<number, Thread>
   libraries: PlacedLibrary[]
   readonly signals: ProcessSignals
+  /** How many of its threads wait for a child to end: a signal from a program then goes to the children. */
+  joining?: number
   /** Set when it has ended; it stays in the parent's `children` until the parent collects it. */
   status: ExitStatus | undefined
   /** Runs when the process ends or is replaced, before its files are closed: a lane's own state goes here. */

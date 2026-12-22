@@ -51,6 +51,12 @@ export const SIGNATURES = {
 export const PRIVATE_SIGNATURES = {
   /** The entry function returned: (kind of ending, value). */
   $ended: 'ii',
+  /** fork: (where the child's number goes, the saved stack's address, its length). */
+  $fork_copy: 'iii',
+  /** vfork: (where the child's number goes); the thread is the child until it leaves. */
+  $fork_borrow: 'i',
+  /** A signal's default action ran and the program ends by it: (signal). */
+  $signal_exit: 'i',
   // Libraries (kernel/calls/libraries.ts): the record of what every thread has to hold, and the files behind it.
   $dl_lock: '',
   $dl_unlock: '',

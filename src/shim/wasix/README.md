@@ -30,6 +30,11 @@ other way) or a `node:` module outside `tests/`.
   It never blocks, so many calls are open at once.
 - **Answered in the guest**: clocks, randomness, futexes. A function nobody answers fails with ENOSYS and one
   console line; one a module imports that is not WASIX's ends the program, naming it, only when called.
+- **Contexts, closures, calls of unknown type** are the guest's too (`guest/local/contexts.ts`,
+  `closures.ts`, `dynamic-call.ts`). A switch suspends the stack with `WebAssembly.Suspending`; each context
+  but the first keeps its C stack in pages the guest grows, 1 MiB for the first 32 and 128 KiB after. A closure
+  and the loading of a call's arguments are small modules the guest writes (`guest/trampoline.ts`), so no
+  JavaScript frame stands between them and the program.
 - **Waiting** in the kernel is one primitive, `call.wait`: a condition variable over `Waitable`s. A signal ends
   any wait with INTR, and the end of the process ends every wait.
 - **Ending** a thread is a wasm trap, never a JavaScript exception: a program's `catch_all` catches the latter.
