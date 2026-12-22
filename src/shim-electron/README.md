@@ -154,7 +154,10 @@ closed shadow root, so the app's styles and queries do not reach it, and put in 
 `z-index` of a view or of the app stands over. Styles are constructed stylesheets (`adoptedStyleSheets`), since a
 page's policy drops a `<style>` element. A modal makes the page behind it inert, so anything opened over one goes inside
 it. Its key and pointer events stop at its own element; a capture listener of the app's on `window` or `document` still
-sees them, the event passing there first.
+sees them, the event passing there first. What opened something with a key or a click goes on to what it drew, so Enter, Space,
+Escape and a click count only when the press began there: not a repeat, not the second click of a double click. While a modal is
+open the root element's own style holds it shown, over any `display: none` or zero opacity of the page's, which shows the page
+behind the box too. A layer the page removes, or loses with its document, closes, and a modal is told.
 
 **One `ElectronShimError` with a closed `reason` union** (`errors.ts`), not a class per refusal:
 every refusal needs the same name, reason and message, and the package's exit criterion is that an
@@ -380,7 +383,8 @@ Node shim does not call these four yet: its synchronous calls on a picked path s
 
 **Message boxes (`message-box.ts`).** `showMessageBox` is a modal of the page layer: the text is set as text, Enter presses the focused button
 (`defaultId` first), Escape and an aborted `signal` answer `cancelId`, which is chosen as Electron chooses it (`tests/facts/message-box.cjs`),
-and `&` marks an access key with `normalizeAccessKeys`. A box waits for the one before it of the same parent window. `showMessageBoxSync` has to
+and `&` marks an access key with `normalizeAccessKeys`. A box waits for the one before it of the same parent window, and one aborted
+while it waits answers at once. A box the page takes away is drawn once more; taken again, it answers `cancelId`. `showMessageBoxSync` has to
 stop the page, which only the browser's own boxes do: `alert` for one button, `confirm` for two, with "OK: label. Cancel: label." after the
 text, and `prompt` listing the buttons by number for three or more, asked again after any other answer. A browser may let the person stop a page's
 boxes, after which each answers its refusal at once, so Cancel is always the button a cancel answers. `showErrorBox` draws a box and returns at

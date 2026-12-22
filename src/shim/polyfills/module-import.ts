@@ -94,15 +94,19 @@ const resolution: EsmContext = { fs: shimResolveFs, canBeRequiredWithoutScheme }
 
 function namespaceObject (): Record<string, unknown> {
   const namespace = Object.create(null) as Record<string, unknown>
+  // orivon:locked-global -- a module namespace this loader builds, never a page global
   Object.defineProperty(namespace, Symbol.toStringTag, { value: 'Module' })
   return namespace
 }
 
 /** Puts `getters` on a namespace, in the order Node lists a module's names, and closes it. */
-function fillNamespace (target: ModuleRecord, getters: ReadonlyMap<string, () => unknown>): void {
-  for (const name of [...getters.keys()].sort()) Object.defineProperty(target.namespace, name, { enumerable: true, get: getters.get(name) as () => unknown })
-  Object.preventExtensions(target.namespace)
-  target.filled = true
+function fillNamespace (record: ModuleRecord, getters: ReadonlyMap<string, () => unknown>): void {
+  for (const name of [...getters.keys()].sort()) {
+    // orivon:locked-global -- a module namespace this loader builds, never a page global
+    Object.defineProperty(record.namespace, name, { enumerable: true, get: getters.get(name) as () => unknown })
+  }
+  Object.preventExtensions(record.namespace)
+  record.filled = true
 }
 
 // ---- resolve
@@ -468,7 +472,10 @@ function requireEsm (content: string, filename: string): unknown {
   // Node tells a transpiled `require` of a default export by this mark, on a namespace of its own.
   const marked = namespaceObject()
   const names = [...Object.keys(namespace), '__esModule'].sort()
-  for (const name of names) Object.defineProperty(marked, name, { enumerable: true, get: name === '__esModule' ? () => true : () => namespace[name] })
+  for (const name of names) {
+    // orivon:locked-global -- a module namespace this loader builds, never a page global
+    Object.defineProperty(marked, name, { enumerable: true, get: name === '__esModule' ? () => true : () => namespace[name] })
+  }
   return Object.preventExtensions(marked)
 }
 

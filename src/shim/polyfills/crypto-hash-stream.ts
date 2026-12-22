@@ -38,6 +38,7 @@ Object.setPrototypeOf(LazyTransform.prototype, Transform.prototype)
 Object.setPrototypeOf(LazyTransform, Transform)
 
 for (const name of ['_readableState', '_writableState'] as const) {
+  // orivon:locked-global -- the prototype of a class this module defines, never a page global
   Object.defineProperty(LazyTransform.prototype, name, {
     get (this: Instance & Record<string, unknown>) {
       ;(Transform as unknown as (this: unknown, options: unknown) => void).call(this, this._options)
@@ -45,6 +46,7 @@ for (const name of ['_readableState', '_writableState'] as const) {
       return this[name]
     },
     set (this: object, value: unknown) {
+      // orivon:locked-global -- a stream this module builds, never a page global
       Object.defineProperty(this, name, { value, enumerable: true, configurable: true, writable: true })
     },
     configurable: true,
@@ -62,6 +64,7 @@ function streamClass (made: object, name: string, methods: Record<string, Method
 }
 
 function start (instance: Instance, state: State, options: unknown): void {
+  // orivon:locked-global -- a stream this module builds, never a page global
   Object.defineProperty(instance, STATE, { value: state, configurable: true })
   ;(LazyTransform as unknown as (this: Instance, options: unknown) => void).call(instance, options)
 }

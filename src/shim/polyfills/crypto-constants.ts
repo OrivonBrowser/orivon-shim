@@ -22,7 +22,10 @@ const values = table.constants as Readonly<Record<string, string | number>>
 let cipherList: unknown = values['defaultCipherList']
 
 export const constants = Object.create(null) as Record<string, string | number>
-for (const name of NAMES) Object.defineProperty(constants, name, { value: values[name], enumerable: true })
+for (const name of NAMES) {
+  // orivon:locked-global -- `constants` is the object this module builds, never a page global
+  Object.defineProperty(constants, name, { value: values[name], enumerable: true })
+}
 Object.defineProperty(constants, 'defaultCipherList', {
   get: () => cipherList,
   set: (value: unknown) => { cipherList = value },
