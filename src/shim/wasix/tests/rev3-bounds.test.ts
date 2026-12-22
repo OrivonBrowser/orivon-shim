@@ -99,9 +99,9 @@ describe('a closed socket', () => {
     expect(events).toEqual(['end', 'closed'])
   })
 
-  // A write in flight holds the abort back, so this peer takes nothing and the reset waits for its own bound.
+  // A write in flight holds the abort back, so the handle is left open until the reset is in.
   it('gives up on a peer that takes nothing for the whole grace, and never with a clean end', async () => {
-    const { handle, events } = slow(undefined)
+    const { handle, events } = slow(60_000)
     const connection = open(handle)
     connection.write(new Uint8Array(10))
     let gone = false
@@ -110,8 +110,9 @@ describe('a closed socket', () => {
     expect(events).toEqual([])
     await vi.advanceTimersByTimeAsync(2000)
     expect(gone).toBe(true)
-    expect(events).not.toContain('end')
-    expect(events).toContain('closed')
+    expect(events).toEqual([])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(events).toEqual(['reset', 'closed'])
   })
 
   it('waits for a writer that was already closing, not for the refusal of a second close', async () => {
