@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 import type { OnResolveArgs, OnResolveResult, Plugin, PluginBuild, TransformFailure } from 'esbuild'
 import { FEATURE_MODULES, namedFeaturesStep } from './named-features.ts'
 import { registerOptions } from './plugin-options.ts'
+import { NODE_EXPORT_EVERYWHERE, nodeExportOf, takesNodeBuilds, useNodeBuilds } from './program-platform.ts'
 import { registerSourcePass } from './source-pass.ts'
 
 interface AliasTable {
@@ -384,6 +385,13 @@ export interface StandIn {
 /** Every option is off where it is left out; README.md says what each is for, and what the plugin does with none. */
 export interface ShimPluginOptions {
   /**
+   * `'node'`: the program is a Node one, so a package with a Node build and a browser build gives the Node one,
+   * whatever `platform` says. `'page'`: the browser one where `platform` is `'browser'`. Left out, `role: 'main'` and
+   * `'process'` are `'node'`, `'page'` and `'preload'` are `'page'`, and with no `role` the build's own files say
+   * (program-platform.ts). `platform: 'node'` is always a Node program's.
+   */
+  readonly program?: 'node' | 'page'
+  /**
    * `'bundled'`, the default: the shim's modules are in the bundle. `'shared'`: the bundle holds none of them. Each
    * built-in and `electron` is a stub that reads the module from the one runtime a built Electron app loads first
    * (`globalThis.__orivonElectron.runtime.require`), so main, the preload and the page share one instance of each,
@@ -412,6 +420,12 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
   return {
     name: 'orivon-shim',
     setup (build) {
+      if (takesNodeBuilds(build.initialOptions, options.program, options.role, PACKAGE_SOURCES)) useNodeBuilds(build.initialOptions)
+      build.onResolve({ filter: NODE_EXPORT_EVERYWHERE }, (args) => {
+        const dir = installedAt(args.path, args.resolveDir)
+        const file = dir === undefined ? undefined : nodeExportOf(dir)
+        return file === undefined ? undefined : { path: file }
+      })
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))
       const optional = registerOptions(build, options, isShimTree, PACKAGE_SOURCES, TABLE.virtualRoot)
       // Every change to an app's own files is a step of this one pass, in the order given.
