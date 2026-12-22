@@ -66,7 +66,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'frame only. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `render-process-gone`, ' +
     '`unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the ' +
     '`select-*` questions, which the browser asks the person itself.',
-    'the page\'s own events are heard in the page; devtools, paint and process events never fire',
+    'devtools, paint and process events never fire',
     { events: ['did-start-loading', 'did-start-navigation', 'did-frame-navigate', 'did-navigate', 'dom-ready', 'did-frame-finish-load', 'did-finish-load',
       'did-stop-loading', 'did-fail-load', 'did-fail-provisional-load', 'will-navigate', 'will-frame-navigate', 'did-navigate-in-page', 'page-title-updated',
       'page-favicon-updated', 'did-change-theme-color', 'before-input-event', 'before-mouse-event', 'input-event', 'context-menu', 'console-message',

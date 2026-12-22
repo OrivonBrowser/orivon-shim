@@ -3680,7 +3680,7 @@
         {
           "level": "partial",
           "members": ["BrowserWindow"],
-          "note": "The first window constructed is the tab: its size, frame and other options are not applied, but for `show`, `backgroundColor` and `webPreferences.webSecurity`, `session` and `partition`. A later window throws an error that names it, unless `orivon.json` lists a page for it: that page runs hidden beside the tab. `webPreferences.session`, or else `partition`, puts the window in that session. With `webSecurity: false` the window's page reads other sites' answers, as in Electron: its `fetch`, and its asynchronous `XMLHttpRequest`, send a request to another origin through the shim's `http` or `https`, which needs the network permission of the host and carries the cookies of the window's session, never the person's, through its `webRequest` hooks. A request body is read whole before it leaves, and `cache`, `integrity` and `keepalive` are not applied. The tab's page is also main's, so main's `fetch` goes the same way.",
+          "note": "The first window constructed is the tab: its size, frame and other options are not applied, but for `show`, `backgroundColor`, `webPreferences.webSecurity`, `session` and `partition`, and `autoHideMenuBar`, `frame` and `titleBarStyle`, which its menu bar reads. A later window throws an error that names it, unless `orivon.json` lists a page for it: that page runs hidden beside the tab. `webPreferences.session`, or else `partition`, puts the window in that session. With `webSecurity: false` the window's page reads other sites' answers, as in Electron: its `fetch`, and its asynchronous `XMLHttpRequest`, send a request to another origin through the shim's `http` or `https`, which needs the network permission of the host and carries the cookies of the window's session, never the person's, through its `webRequest` hooks. A request body is read whole before it leaves, and `cache`, `integrity` and `keepalive` are not applied. The tab's page is also main's, so main's `fetch` goes the same way.",
           "report": "the first window is the tab, another one throws",
           "absent": false,
           "behaviour": "partial",
@@ -3690,8 +3690,8 @@
         {
           "level": "different",
           "members": ["Menu"],
-          "note": "A menu is built and keeps its structure, and is never shown: a tab has no menu bar and no menu of the app's.",
-          "report": "built and never shown",
+          "note": "The application menu an app sets is drawn as a bar at the top of the page, 28 pixels that the page gives up: its root is the box under the bar, or is pushed down where the page scrolls, and `vh` lengths are written to leave the bar out. `window.innerHeight` and the window's sizes still count it, and where a page scrolls its fixed elements lie under it. An app that sets no menu has no bar: Electron's default menu is answered and never drawn, and none of its keys are taken. `popup` draws a menu in the page. Accelerators of the application menu run for a key the page did not take. A key the browser keeps for itself (Ctrl+W, Ctrl+T, Ctrl+N, Ctrl+Tab among them) never reaches the page, and the edit, zoom and developer tools keys are left to the browser.",
+          "report": "drawn in the page",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -3700,8 +3700,8 @@
         {
           "level": "different",
           "members": ["MenuItem"],
-          "note": "An item keeps what it was given. No menu is shown, so nothing calls its `click`.",
-          "report": "kept and never shown",
+          "note": "A click in a drawn menu, or its accelerator, toggles a checkbox or a radio item, then runs the role's action or else `click`, as in Electron. An `icon` is drawn where it has `toDataURL`.",
+          "report": "drawn in the page",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -3766,6 +3766,16 @@
           "behaviour": "different",
           "kind": "static",
           "side": "renderer"
+        },
+        {
+          "level": "full",
+          "members": ["ClipboardItem"],
+          "note": "As in Electron.",
+          "report": "as in Electron",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "static",
+          "side": "both"
         }
       ]
     },
@@ -4387,26 +4397,6 @@
         },
         {
           "level": "different",
-          "members": ["setAboutPanelOptions"],
-          "note": "Do nothing: each sets up the desktop app, and a tab has none of it.",
-          "report": "does nothing",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["showAboutPanel"],
-          "note": "Do nothing: each sets up the desktop app, and a tab has none of it.",
-          "report": "does nothing",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["focus"],
           "note": "Do nothing: each sets up the desktop app, and a tab has none of it.",
           "report": "does nothing",
@@ -4472,6 +4462,26 @@
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["showAboutPanel"],
+          "note": "`showAboutPanel` draws a panel over the page with the app's name and version, or what `setAboutPanelOptions` gave: `applicationName`, `applicationVersion`, `copyright`, `credits` and `website`, as text. The icon and the other options are not drawn.",
+          "report": "an About panel drawn in the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setAboutPanelOptions"],
+          "note": "`showAboutPanel` draws a panel over the page with the app's name and version, or what `setAboutPanelOptions` gave: `applicationName`, `applicationVersion`, `copyright`, `credits` and `website`, as text. The icon and the other options are not drawn.",
+          "report": "an About panel drawn in the page",
+          "absent": false,
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         },
@@ -4592,12 +4602,12 @@
           "side": "main"
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["getFileIcon"],
-          "note": "Rejects with an error that names the function: a page cannot read a file's icon.",
-          "report": "rejects by name",
+          "note": "Answers a drawn sheet with the file's extension on it, at 16, 32 or 48 pixels, not the desktop's icon.",
+          "report": "a drawn icon",
           "absent": false,
-          "behaviour": "rejects",
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         },
@@ -5026,6 +5036,86 @@
         },
         {
           "level": "different",
+          "members": ["setMenu"],
+          "note": "The menu bar of the first window is drawn in the page, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` shows it over the page on Alt. A frameless window, or one with a `titleBarStyle`, has none. A hidden window keeps what it is told and draws nothing.",
+          "report": "a menu bar drawn in the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["removeMenu"],
+          "note": "The menu bar of the first window is drawn in the page, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` shows it over the page on Alt. A frameless window, or one with a `titleBarStyle`, has none. A hidden window keeps what it is told and draws nothing.",
+          "report": "a menu bar drawn in the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setMenuBarVisibility"],
+          "note": "The menu bar of the first window is drawn in the page, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` shows it over the page on Alt. A frameless window, or one with a `titleBarStyle`, has none. A hidden window keeps what it is told and draws nothing.",
+          "report": "a menu bar drawn in the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isMenuBarVisible"],
+          "note": "The menu bar of the first window is drawn in the page, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` shows it over the page on Alt. A frameless window, or one with a `titleBarStyle`, has none. A hidden window keeps what it is told and draws nothing.",
+          "report": "a menu bar drawn in the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setAutoHideMenuBar"],
+          "note": "The menu bar of the first window is drawn in the page, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` shows it over the page on Alt. A frameless window, or one with a `titleBarStyle`, has none. A hidden window keeps what it is told and draws nothing.",
+          "report": "a menu bar drawn in the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isMenuBarAutoHide"],
+          "note": "The menu bar of the first window is drawn in the page, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` shows it over the page on Alt. A frameless window, or one with a `titleBarStyle`, has none. A hidden window keeps what it is told and draws nothing.",
+          "report": "a menu bar drawn in the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["menuBarVisible"],
+          "note": "The menu bar of the first window is drawn in the page, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` shows it over the page on Alt. A frameless window, or one with a `titleBarStyle`, has none. A hidden window keeps what it is told and draws nothing.",
+          "report": "a menu bar drawn in the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["autoHideMenuBar"],
+          "note": "The menu bar of the first window is drawn in the page, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` shows it over the page on Alt. A frameless window, or one with a `titleBarStyle`, has none. A hidden window keeps what it is told and draws nothing.",
+          "report": "a menu bar drawn in the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
           "members": ["hide"],
           "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
           "report": "does nothing: the browser owns the window",
@@ -5296,36 +5386,6 @@
         },
         {
           "level": "different",
-          "members": ["setFullScreen"],
-          "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
-          "report": "does nothing: the browser owns the window",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["setSimpleFullScreen"],
-          "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
-          "report": "does nothing: the browser owns the window",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["setKiosk"],
-          "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
-          "report": "does nothing: the browser owns the window",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["setSkipTaskbar"],
           "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
           "report": "does nothing: the browser owns the window",
@@ -5357,46 +5417,6 @@
         {
           "level": "different",
           "members": ["setProgressBar"],
-          "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
-          "report": "does nothing: the browser owns the window",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["setMenu"],
-          "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
-          "report": "does nothing: the browser owns the window",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["removeMenu"],
-          "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
-          "report": "does nothing: the browser owns the window",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["setMenuBarVisibility"],
-          "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
-          "report": "does nothing: the browser owns the window",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["setAutoHideMenuBar"],
           "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
           "report": "does nothing: the browser owns the window",
           "absent": false,
@@ -5629,51 +5649,7 @@
         },
         {
           "level": "different",
-          "members": ["isKiosk"],
-          "note": "Answer `false`, as a plain tab would. A page cannot tell a minimized window from a hidden tab: `isVisible()` says that.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["isSimpleFullScreen"],
-          "note": "Answer `false`, as a plain tab would. A page cannot tell a minimized window from a hidden tab: `isVisible()` says that.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["isModal"],
-          "note": "Answer `false`, as a plain tab would. A page cannot tell a minimized window from a hidden tab: `isVisible()` says that.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["isMenuBarVisible"],
-          "note": "Answer `false`, as a plain tab would. A page cannot tell a minimized window from a hidden tab: `isVisible()` says that.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["isMenuBarAutoHide"],
           "note": "Answer `false`, as a plain tab would. A page cannot tell a minimized window from a hidden tab: `isVisible()` says that.",
           "report": "always false",
           "absent": false,
@@ -5861,17 +5837,61 @@
         {
           "level": "different",
           "members": ["getNormalBounds"],
-          "note": "Answers an empty rectangle: a page does not know the window's size when it is not maximized.",
-          "report": "always an empty rectangle",
+          "note": "Answers the current bounds, or, while the window is maximized or full screen, the ones last read before it was.",
+          "report": "the bounds last read before filling the screen",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
-          "returns": {
-            "x": 0,
-            "y": 0,
-            "width": 0,
-            "height": 0
-          },
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setFullScreen"],
+          "note": "The tab's window shows its page full screen, or leaves it: at once just after a click or a key, and else at the next one, because the browser allows it only then. `isKiosk` and `isSimpleFullScreen` answer what was set. The person can leave full screen at any time, and a kiosk does not hold them. A hidden window does nothing.",
+          "report": "full screen of the page, after a click or a key",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setSimpleFullScreen"],
+          "note": "The tab's window shows its page full screen, or leaves it: at once just after a click or a key, and else at the next one, because the browser allows it only then. `isKiosk` and `isSimpleFullScreen` answer what was set. The person can leave full screen at any time, and a kiosk does not hold them. A hidden window does nothing.",
+          "report": "full screen of the page, after a click or a key",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setKiosk"],
+          "note": "The tab's window shows its page full screen, or leaves it: at once just after a click or a key, and else at the next one, because the browser allows it only then. `isKiosk` and `isSimpleFullScreen` answer what was set. The person can leave full screen at any time, and a kiosk does not hold them. A hidden window does nothing.",
+          "report": "full screen of the page, after a click or a key",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isSimpleFullScreen"],
+          "note": "The tab's window shows its page full screen, or leaves it: at once just after a click or a key, and else at the next one, because the browser allows it only then. `isKiosk` and `isSimpleFullScreen` answer what was set. The person can leave full screen at any time, and a kiosk does not hold them. A hidden window does nothing.",
+          "report": "full screen of the page, after a click or a key",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isKiosk"],
+          "note": "The tab's window shows its page full screen, or leaves it: at once just after a click or a key, and else at the next one, because the browser allows it only then. `isKiosk` and `isSimpleFullScreen` answer what was set. The person can leave full screen at any time, and a kiosk does not hold them. A hidden window does nothing.",
+          "report": "full screen of the page, after a click or a key",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
           "side": "main"
         },
         {
@@ -6017,12 +6037,12 @@
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["mainFrame"],
-          "note": "Has `url`, `routingId` and `processId`; it is also `event.senderFrame`. Its other members read `undefined`.",
-          "report": "has url, routingId and processId only",
+          "note": "The page as a `WebFrameMain`, also `event.senderFrame`: `url`, `origin`, `name`, `top`, `parent`, `frames`, `framesInSubtree`, `visibilityState`, `detached`, `executeJavaScript`, `reload`, `send`, `postMessage`, `ipc` and `isDestroyed`. Its ids are the shim's own. The frames are the page's `iframe`s; one of another origin runs no code, and none hears `send`, as none has a preload.",
+          "report": "the page and its iframes, with ids of the shim's own",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
@@ -6087,86 +6107,122 @@
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["on"],
-          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`, and `destroyed` when a view's page is closed. A listener for any other event is kept and never called.",
-          "report": "only the load events, ipc-message and destroyed fire",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make the page unload; `did-frame-navigate` and `will-frame-navigate` are of the main frame only. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `render-process-gone`, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself.",
+          "report": "devtools, paint and process events never fire",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "events": [
-            "did-start-loading", "dom-ready", "did-frame-finish-load", "did-finish-load", "did-stop-loading",
-            "ipc-message", "ipc-message-sync", "destroyed"
+            "did-start-loading", "did-start-navigation", "did-frame-navigate", "did-navigate", "dom-ready",
+            "did-frame-finish-load", "did-finish-load", "did-stop-loading", "did-fail-load",
+            "did-fail-provisional-load", "will-navigate", "will-frame-navigate", "did-navigate-in-page",
+            "page-title-updated", "page-favicon-updated", "did-change-theme-color", "before-input-event",
+            "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
+            "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
+            "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
+            "will-attach-webview", "will-prevent-unload", "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["once"],
-          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`, and `destroyed` when a view's page is closed. A listener for any other event is kept and never called.",
-          "report": "only the load events, ipc-message and destroyed fire",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make the page unload; `did-frame-navigate` and `will-frame-navigate` are of the main frame only. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `render-process-gone`, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself.",
+          "report": "devtools, paint and process events never fire",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "events": [
-            "did-start-loading", "dom-ready", "did-frame-finish-load", "did-finish-load", "did-stop-loading",
-            "ipc-message", "ipc-message-sync", "destroyed"
+            "did-start-loading", "did-start-navigation", "did-frame-navigate", "did-navigate", "dom-ready",
+            "did-frame-finish-load", "did-finish-load", "did-stop-loading", "did-fail-load",
+            "did-fail-provisional-load", "will-navigate", "will-frame-navigate", "did-navigate-in-page",
+            "page-title-updated", "page-favicon-updated", "did-change-theme-color", "before-input-event",
+            "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
+            "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
+            "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
+            "will-attach-webview", "will-prevent-unload", "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["addListener"],
-          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`, and `destroyed` when a view's page is closed. A listener for any other event is kept and never called.",
-          "report": "only the load events, ipc-message and destroyed fire",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make the page unload; `did-frame-navigate` and `will-frame-navigate` are of the main frame only. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `render-process-gone`, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself.",
+          "report": "devtools, paint and process events never fire",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "events": [
-            "did-start-loading", "dom-ready", "did-frame-finish-load", "did-finish-load", "did-stop-loading",
-            "ipc-message", "ipc-message-sync", "destroyed"
+            "did-start-loading", "did-start-navigation", "did-frame-navigate", "did-navigate", "dom-ready",
+            "did-frame-finish-load", "did-finish-load", "did-stop-loading", "did-fail-load",
+            "did-fail-provisional-load", "will-navigate", "will-frame-navigate", "did-navigate-in-page",
+            "page-title-updated", "page-favicon-updated", "did-change-theme-color", "before-input-event",
+            "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
+            "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
+            "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
+            "will-attach-webview", "will-prevent-unload", "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["removeListener"],
-          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`, and `destroyed` when a view's page is closed. A listener for any other event is kept and never called.",
-          "report": "only the load events, ipc-message and destroyed fire",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make the page unload; `did-frame-navigate` and `will-frame-navigate` are of the main frame only. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `render-process-gone`, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself.",
+          "report": "devtools, paint and process events never fire",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "events": [
-            "did-start-loading", "dom-ready", "did-frame-finish-load", "did-finish-load", "did-stop-loading",
-            "ipc-message", "ipc-message-sync", "destroyed"
+            "did-start-loading", "did-start-navigation", "did-frame-navigate", "did-navigate", "dom-ready",
+            "did-frame-finish-load", "did-finish-load", "did-stop-loading", "did-fail-load",
+            "did-fail-provisional-load", "will-navigate", "will-frame-navigate", "did-navigate-in-page",
+            "page-title-updated", "page-favicon-updated", "did-change-theme-color", "before-input-event",
+            "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
+            "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
+            "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
+            "will-attach-webview", "will-prevent-unload", "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["off"],
-          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`, and `destroyed` when a view's page is closed. A listener for any other event is kept and never called.",
-          "report": "only the load events, ipc-message and destroyed fire",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make the page unload; `did-frame-navigate` and `will-frame-navigate` are of the main frame only. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `render-process-gone`, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself.",
+          "report": "devtools, paint and process events never fire",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "events": [
-            "did-start-loading", "dom-ready", "did-frame-finish-load", "did-finish-load", "did-stop-loading",
-            "ipc-message", "ipc-message-sync", "destroyed"
+            "did-start-loading", "did-start-navigation", "did-frame-navigate", "did-navigate", "dom-ready",
+            "did-frame-finish-load", "did-finish-load", "did-stop-loading", "did-fail-load",
+            "did-fail-provisional-load", "will-navigate", "will-frame-navigate", "did-navigate-in-page",
+            "page-title-updated", "page-favicon-updated", "did-change-theme-color", "before-input-event",
+            "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
+            "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
+            "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
+            "will-attach-webview", "will-prevent-unload", "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["removeAllListeners"],
-          "note": "The load events fire, in Electron's order: `did-start-loading`, `dom-ready`, `did-frame-finish-load`, `did-finish-load` and `did-stop-loading`; so do `ipc-message` and `ipc-message-sync`, and `destroyed` when a view's page is closed. A listener for any other event is kept and never called.",
-          "report": "only the load events, ipc-message and destroyed fire",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make the page unload; `did-frame-navigate` and `will-frame-navigate` are of the main frame only. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `render-process-gone`, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself.",
+          "report": "devtools, paint and process events never fire",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "events": [
-            "did-start-loading", "dom-ready", "did-frame-finish-load", "did-finish-load", "did-stop-loading",
-            "ipc-message", "ipc-message-sync", "destroyed"
+            "did-start-loading", "did-start-navigation", "did-frame-navigate", "did-navigate", "dom-ready",
+            "did-frame-finish-load", "did-finish-load", "did-stop-loading", "did-fail-load",
+            "did-fail-provisional-load", "will-navigate", "will-frame-navigate", "did-navigate-in-page",
+            "page-title-updated", "page-favicon-updated", "did-change-theme-color", "before-input-event",
+            "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
+            "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
+            "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
+            "will-attach-webview", "will-prevent-unload", "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
@@ -6183,7 +6239,7 @@
         {
           "level": "different",
           "members": ["executeJavaScript"],
-          "note": "`executeJavaScript` runs the code in the page with the page's own `eval`, once it has stopped loading, and answers the value as that page made it, with no copy. In a window's page there is one world, so the code sees what the preload and the page defined. A view's `about:blank` or written page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` adds a `style` element to the page, and `removeInsertedCSS` removes it by the key `insertCSS` answered.",
+          "note": "`executeJavaScript` runs the code in the page with the page's own `eval`, once it has stopped loading, and answers the value as that page made it, with no copy. In a window's page there is one world, so the code sees what the preload and the page defined. A view's `about:blank` or written page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` adds a style the page's own `<meta>` policy does not drop (a constructed sheet; a `<style>` element for CSS with `@import`), and `removeInsertedCSS` removes it by the key `insertCSS` answered. A page whose own `<meta>` policy leaves `'unsafe-eval'` out of `script-src` refuses `eval`, so `executeJavaScript` rejects there with `EvalError` until the policy names it.",
           "report": "a window's one world; a view's page has a world of its own",
           "absent": false,
           "behaviour": "different",
@@ -6193,8 +6249,8 @@
         {
           "level": "different",
           "members": ["insertCSS"],
-          "note": "`executeJavaScript` runs the code in the page with the page's own `eval`, once it has stopped loading, and answers the value as that page made it, with no copy. In a window's page there is one world, so the code sees what the preload and the page defined. A view's `about:blank` or written page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` adds a `style` element to the page, and `removeInsertedCSS` removes it by the key `insertCSS` answered.",
-          "report": "a style element of the page",
+          "note": "`executeJavaScript` runs the code in the page with the page's own `eval`, once it has stopped loading, and answers the value as that page made it, with no copy. In a window's page there is one world, so the code sees what the preload and the page defined. A view's `about:blank` or written page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` adds a style the page's own `<meta>` policy does not drop (a constructed sheet; a `<style>` element for CSS with `@import`), and `removeInsertedCSS` removes it by the key `insertCSS` answered. A page whose own `<meta>` policy leaves `'unsafe-eval'` out of `script-src` refuses `eval`, so `executeJavaScript` rejects there with `EvalError` until the policy names it.",
+          "report": "a style the page's policy does not drop",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -6203,8 +6259,8 @@
         {
           "level": "different",
           "members": ["removeInsertedCSS"],
-          "note": "`executeJavaScript` runs the code in the page with the page's own `eval`, once it has stopped loading, and answers the value as that page made it, with no copy. In a window's page there is one world, so the code sees what the preload and the page defined. A view's `about:blank` or written page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` adds a `style` element to the page, and `removeInsertedCSS` removes it by the key `insertCSS` answered.",
-          "report": "a style element of the page",
+          "note": "`executeJavaScript` runs the code in the page with the page's own `eval`, once it has stopped loading, and answers the value as that page made it, with no copy. In a window's page there is one world, so the code sees what the preload and the page defined. A view's `about:blank` or written page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` adds a style the page's own `<meta>` policy does not drop (a constructed sheet; a `<style>` element for CSS with `@import`), and `removeInsertedCSS` removes it by the key `insertCSS` answered. A page whose own `<meta>` policy leaves `'unsafe-eval'` out of `script-src` refuses `eval`, so `executeJavaScript` rejects there with `EvalError` until the policy names it.",
+          "report": "a style the page's policy does not drop",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -6323,7 +6379,7 @@
         {
           "level": "different",
           "members": ["isDevToolsOpened"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
+          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools.",
           "report": "always false",
           "absent": false,
           "behaviour": "inert",
@@ -6334,7 +6390,7 @@
         {
           "level": "different",
           "members": ["isDevToolsFocused"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
+          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools.",
           "report": "always false",
           "absent": false,
           "behaviour": "inert",
@@ -6345,29 +6401,7 @@
         {
           "level": "different",
           "members": ["isCrashed"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["isAudioMuted"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["isCurrentlyAudible"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
+          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools.",
           "report": "always false",
           "absent": false,
           "behaviour": "inert",
@@ -6378,7 +6412,7 @@
         {
           "level": "different",
           "members": ["isBeingCaptured"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
+          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools.",
           "report": "always false",
           "absent": false,
           "behaviour": "inert",
@@ -6389,12 +6423,42 @@
         {
           "level": "different",
           "members": ["isOffscreen"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
+          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools.",
           "report": "always false",
           "absent": false,
           "behaviour": "inert",
           "kind": "instance",
           "returns": false,
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setAudioMuted"],
+          "note": "Mute the page's own sound and answer what was set. A muted page's `audio` and `video` elements are silent, the ones it has and the ones it plays later, and the page goes on reading the `muted` it set. Web Audio is muted for connections to the speakers made after the first mute: a context connected before it goes on sounding. An `OfflineAudioContext` renders as ever. `isCurrentlyAudible` answers whether an element of the page is playing and not muted; sound made with Web Audio alone reads `false`.",
+          "report": "mutes the page's media, not the tab",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isAudioMuted"],
+          "note": "Mute the page's own sound and answer what was set. A muted page's `audio` and `video` elements are silent, the ones it has and the ones it plays later, and the page goes on reading the `muted` it set. Web Audio is muted for connections to the speakers made after the first mute: a context connected before it goes on sounding. An `OfflineAudioContext` renders as ever. `isCurrentlyAudible` answers whether an element of the page is playing and not muted; sound made with Web Audio alone reads `false`.",
+          "report": "mutes the page's media, not the tab",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isCurrentlyAudible"],
+          "note": "Mute the page's own sound and answer what was set. A muted page's `audio` and `video` elements are silent, the ones it has and the ones it plays later, and the page goes on reading the `muted` it set. Web Audio is muted for connections to the speakers made after the first mute: a context connected before it goes on sounding. An `OfflineAudioContext` renders as ever. `isCurrentlyAudible` answers whether an element of the page is playing and not muted; sound made with Web Audio alone reads `false`.",
+          "report": "mutes the page's media, not the tab",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
           "side": "main"
         },
         {
@@ -6420,7 +6484,7 @@
         {
           "level": "full",
           "members": ["debugger.attach"],
-          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view's page, laying it out at that `width` and `height` and nothing more: `deviceScaleFactor`, `mobile`, `screenWidth`, `screenHeight`, `positionX`, `positionY` and `screenOrientation` are not applied, so the page reads the tab's screen and pixel ratio. It also carries out `Emulation.clearDeviceMetricsOverride`; any other command, or either on a window's page, rejects with an error that names it.",
+          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out what the page can: `Runtime.evaluate` and `callFunctionOn` by value; `Page.navigate`, `reload`, `bringToFront`, `getFrameTree`, the navigation history and `addScriptToEvaluateOnNewDocument` (for loads that follow it); `Network.enable` with its events and `getResponseBody` for the requests of `fetch` and `XMLHttpRequest`, and the session's cookies; `Input` events, which the page reads as untrusted; the user agent overrides; and, on a view's page only, `Emulation.setDeviceMetricsOverride` (`width` and `height` only) and its clearing. Any other command rejects with an error that names it.",
           "report": "",
           "absent": false,
           "behaviour": "works",
@@ -6430,7 +6494,7 @@
         {
           "level": "full",
           "members": ["debugger.detach"],
-          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view's page, laying it out at that `width` and `height` and nothing more: `deviceScaleFactor`, `mobile`, `screenWidth`, `screenHeight`, `positionX`, `positionY` and `screenOrientation` are not applied, so the page reads the tab's screen and pixel ratio. It also carries out `Emulation.clearDeviceMetricsOverride`; any other command, or either on a window's page, rejects with an error that names it.",
+          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out what the page can: `Runtime.evaluate` and `callFunctionOn` by value; `Page.navigate`, `reload`, `bringToFront`, `getFrameTree`, the navigation history and `addScriptToEvaluateOnNewDocument` (for loads that follow it); `Network.enable` with its events and `getResponseBody` for the requests of `fetch` and `XMLHttpRequest`, and the session's cookies; `Input` events, which the page reads as untrusted; the user agent overrides; and, on a view's page only, `Emulation.setDeviceMetricsOverride` (`width` and `height` only) and its clearing. Any other command rejects with an error that names it.",
           "report": "",
           "absent": false,
           "behaviour": "works",
@@ -6440,7 +6504,7 @@
         {
           "level": "full",
           "members": ["debugger.isAttached"],
-          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view's page, laying it out at that `width` and `height` and nothing more: `deviceScaleFactor`, `mobile`, `screenWidth`, `screenHeight`, `positionX`, `positionY` and `screenOrientation` are not applied, so the page reads the tab's screen and pixel ratio. It also carries out `Emulation.clearDeviceMetricsOverride`; any other command, or either on a window's page, rejects with an error that names it.",
+          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out what the page can: `Runtime.evaluate` and `callFunctionOn` by value; `Page.navigate`, `reload`, `bringToFront`, `getFrameTree`, the navigation history and `addScriptToEvaluateOnNewDocument` (for loads that follow it); `Network.enable` with its events and `getResponseBody` for the requests of `fetch` and `XMLHttpRequest`, and the session's cookies; `Input` events, which the page reads as untrusted; the user agent overrides; and, on a view's page only, `Emulation.setDeviceMetricsOverride` (`width` and `height` only) and its clearing. Any other command rejects with an error that names it.",
           "report": "",
           "absent": false,
           "behaviour": "works",
@@ -6450,8 +6514,8 @@
         {
           "level": "partial",
           "members": ["debugger.sendCommand"],
-          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view's page, laying it out at that `width` and `height` and nothing more: `deviceScaleFactor`, `mobile`, `screenWidth`, `screenHeight`, `positionX`, `positionY` and `screenOrientation` are not applied, so the page reads the tab's screen and pixel ratio. It also carries out `Emulation.clearDeviceMetricsOverride`; any other command, or either on a window's page, rejects with an error that names it.",
-          "report": "only width and height of setDeviceMetricsOverride, on a view",
+          "note": "The DevTools protocol is the browser's, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view's page is closed. `sendCommand` carries out what the page can: `Runtime.evaluate` and `callFunctionOn` by value; `Page.navigate`, `reload`, `bringToFront`, `getFrameTree`, the navigation history and `addScriptToEvaluateOnNewDocument` (for loads that follow it); `Network.enable` with its events and `getResponseBody` for the requests of `fetch` and `XMLHttpRequest`, and the session's cookies; `Input` events, which the page reads as untrusted; the user agent overrides; and, on a view's page only, `Emulation.setDeviceMetricsOverride` (`width` and `height` only) and its clearing. Any other command rejects with an error that names it.",
+          "report": "only the commands a page can carry out",
           "absent": false,
           "behaviour": "partial",
           "kind": "instance",
@@ -6469,28 +6533,8 @@
         },
         {
           "level": "different",
-          "members": ["setAudioMuted"],
-          "note": "Do nothing: a page cannot mute, throttle, stop or close its tab.",
-          "report": "does nothing",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["setBackgroundThrottling"],
-          "note": "Do nothing: a page cannot mute, throttle, stop or close its tab.",
-          "report": "does nothing",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["setIgnoreMenuShortcuts"],
-          "note": "Do nothing: a page cannot mute, throttle, stop or close its tab.",
+          "note": "Do nothing: a page cannot throttle, stop or close its tab.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
@@ -6500,7 +6544,7 @@
         {
           "level": "different",
           "members": ["setFrameRate"],
-          "note": "Do nothing: a page cannot mute, throttle, stop or close its tab.",
+          "note": "Do nothing: a page cannot throttle, stop or close its tab.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
@@ -6510,7 +6554,7 @@
         {
           "level": "different",
           "members": ["setImageAnimationPolicy"],
-          "note": "Do nothing: a page cannot mute, throttle, stop or close its tab.",
+          "note": "Do nothing: a page cannot throttle, stop or close its tab.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
@@ -6520,7 +6564,7 @@
         {
           "level": "different",
           "members": ["setWebRTCIPHandlingPolicy"],
-          "note": "Do nothing: a page cannot mute, throttle, stop or close its tab.",
+          "note": "Do nothing: a page cannot throttle, stop or close its tab.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
@@ -6530,10 +6574,20 @@
         {
           "level": "different",
           "members": ["stop"],
-          "note": "Do nothing: a page cannot mute, throttle, stop or close its tab.",
+          "note": "Do nothing: a page cannot throttle, stop or close its tab.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["setIgnoreMenuShortcuts"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
           "kind": "instance",
           "side": "main"
         },
@@ -6729,124 +6783,122 @@
           "side": "main"
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["navigationHistory.restore"],
-          "note": "Rejects with an error that names it: the tab's history is the browser's.",
-          "report": "rejects: the history is the browser's",
+          "note": "Replaces the current entry with the first one given and pushes the others, then goes back to `index`, with `history.pushState`: the entries of the site before the current one stay. Only entries of the page's own site are taken. `pageState` is not put back.",
+          "report": "pushes the entries into the tab's history",
           "absent": false,
-          "behaviour": "rejects",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["navigationHistory.getEntryAtIndex"],
-          "note": "Answers `null`: the web gives a page no title for an entry.",
-          "report": "always null",
+          "note": "The tab's history is the browser's. A page reads the entries of its own site in it, through the Navigation API, and not the ones before and after the site. Answer the address and title of each, or of the one at that index, `null` where there is none. The title of an entry left before the page last loaded is `''`.",
+          "report": "reads the site's entries in the tab's history",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
-          "returns": null,
           "side": "main"
         },
         {
           "level": "different",
           "members": ["navigationHistory.getAllEntries"],
-          "note": "Answers an empty list: the web gives a page no title for an entry.",
-          "report": "always empty",
+          "note": "The tab's history is the browser's. A page reads the entries of its own site in it, through the Navigation API, and not the ones before and after the site. Answer the address and title of each, or of the one at that index, `null` where there is none. The title of an entry left before the page last loaded is `''`.",
+          "report": "reads the site's entries in the tab's history",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
-          "returns": [],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["undo"],
-          "note": "Do nothing: main cannot drive the page's editing. The page's own shortcuts and `document.execCommand` do.",
-          "report": "does nothing: the page edits itself",
+          "note": "Run the document command of that name where the focus is, in the page or in a frame of its own origin. `copy` and `cut` need no click.",
+          "report": "runs the document command",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["redo"],
-          "note": "Do nothing: main cannot drive the page's editing. The page's own shortcuts and `document.execCommand` do.",
-          "report": "does nothing: the page edits itself",
+          "note": "Run the document command of that name where the focus is, in the page or in a frame of its own origin. `copy` and `cut` need no click.",
+          "report": "runs the document command",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["cut"],
-          "note": "Do nothing: main cannot drive the page's editing. The page's own shortcuts and `document.execCommand` do.",
-          "report": "does nothing: the page edits itself",
+          "note": "Run the document command of that name where the focus is, in the page or in a frame of its own origin. `copy` and `cut` need no click.",
+          "report": "runs the document command",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["copy"],
-          "note": "Do nothing: main cannot drive the page's editing. The page's own shortcuts and `document.execCommand` do.",
-          "report": "does nothing: the page edits itself",
+          "note": "Run the document command of that name where the focus is, in the page or in a frame of its own origin. `copy` and `cut` need no click.",
+          "report": "runs the document command",
           "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["paste"],
-          "note": "Do nothing: main cannot drive the page's editing. The page's own shortcuts and `document.execCommand` do.",
-          "report": "does nothing: the page edits itself",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["pasteAndMatchStyle"],
-          "note": "Do nothing: main cannot drive the page's editing. The page's own shortcuts and `document.execCommand` do.",
-          "report": "does nothing: the page edits itself",
-          "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["delete"],
-          "note": "Do nothing: main cannot drive the page's editing. The page's own shortcuts and `document.execCommand` do.",
-          "report": "does nothing: the page edits itself",
+          "note": "Run the document command of that name where the focus is, in the page or in a frame of its own origin. `copy` and `cut` need no click.",
+          "report": "runs the document command",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["selectAll"],
-          "note": "Do nothing: main cannot drive the page's editing. The page's own shortcuts and `document.execCommand` do.",
-          "report": "does nothing: the page edits itself",
+          "note": "Run the document command of that name where the focus is, in the page or in a frame of its own origin. `copy` and `cut` need no click.",
+          "report": "runs the document command",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["unselect"],
-          "note": "Do nothing: main cannot drive the page's editing. The page's own shortcuts and `document.execCommand` do.",
-          "report": "does nothing: the page edits itself",
+          "note": "Run the document command of that name where the focus is, in the page or in a frame of its own origin. `copy` and `cut` need no click.",
+          "report": "runs the document command",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["paste"],
+          "note": "The browser refuses a page the paste command, so the clipboard's text is read and typed in, which works only where the browser lets the site read the clipboard; else nothing is pasted and the console says so.",
+          "report": "pastes only where the site may read the clipboard",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["pasteAndMatchStyle"],
+          "note": "The browser refuses a page the paste command, so the clipboard's text is read and typed in, which works only where the browser lets the site read the clipboard; else nothing is pasted and the console says so.",
+          "report": "pastes only where the site may read the clipboard",
+          "absent": false,
+          "behaviour": "partial",
           "kind": "instance",
           "side": "main"
         },
@@ -6858,6 +6910,33 @@
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
+          "side": "main"
+        }
+      ]
+    },
+    {
+      "runtime": "electron",
+      "name": "electron.webFrameMain",
+      "about": "The frames of the app's pages, as main reaches them",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["fromId"],
+          "note": "Answer a frame of the app's pages: the page of a window or a view, and the `iframe`s in it. The ids are the shim's own, and a frame's token is made from its id.",
+          "report": "answers a frame of the app's pages",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["fromFrameToken"],
+          "note": "Answer a frame of the app's pages: the page of a window or a view, and the `iframe`s in it. The ids are the shim's own, and a frame's token is made from its id.",
+          "report": "answers a frame of the app's pages",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
           "side": "main"
         }
       ]
@@ -7376,12 +7455,12 @@
     {
       "runtime": "electron",
       "name": "electron.dialog",
-      "about": "The file pickers",
+      "about": "The file pickers and message boxes",
       "rows": [
         {
           "level": "partial",
           "members": ["showOpenDialog"],
-          "note": "Opens Orivon's picker, and needs a click or a key press just before. The paths it answers are stand-ins (`/orivon/picked/...`) that the asynchronous `fs` calls read and write. The synchronous ones throw `ENOSYS`, apart from `existsSync`, which says `true` for the picked path and `false` for any other, and `readlinkSync` of the picked path, which answers `EINVAL`, as Node does for a file, or `ENOENT` once the pick is gone, and `symlinkSync` on a picked path, which is `EPERM`, since a pick holds no links. `filters`, `defaultPath`, `title`, `buttonLabel` and `message` are not applied.",
+          "note": "Opens Orivon's picker, and needs a click or a key press just before. The paths it answers are stand-ins (`/orivon/picked/...`) that the asynchronous `fs` calls read and write. The synchronous ones throw `ENOSYS`, apart from `existsSync`, which says `true` for the picked path and `false` for any other, and `readlinkSync` of the picked path, which answers `EINVAL`, as Node does for a file, or `ENOENT` once the pick is gone, and `symlinkSync` on a picked path, which is `EPERM`, since a pick holds no links. A file whose extension is outside `filters` is said to be so, and the picker opens again. `defaultPath`, `title`, `buttonLabel` and `message` are not applied.",
           "report": "opens Orivon's picker; needs a click just before",
           "absent": false,
           "behaviour": "partial",
@@ -7399,60 +7478,60 @@
           "side": "main"
         },
         {
+          "level": "partial",
+          "members": ["showSaveDialogSync"],
+          "note": "Asks for a name with the browser's own box, which stops the page, and answers a stand-in path. What is written to it is kept in memory and saved to Downloads, once for each content; the person is not asked where. The synchronous `fs` calls throw `ENOSYS` on the path. `buttonLabel`, `filters` and the macOS options are not applied.",
+          "report": "asks for a name; what is written is saved to Downloads",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["showMessageBox"],
+          "note": "A box the page draws over itself, with the type's icon, the title, message, detail, buttons, checkbox and `icon`, closed by its `signal`, one at a time for each parent window. It is drawn in the tab, not in a window of the system.",
+          "report": "a box drawn in the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["showMessageBoxSync"],
+          "note": "The browser's own boxes, which stop the page: `alert` for one button, `confirm` for two with their labels named in the text, and `prompt` listing the buttons by number for three or more. There is no icon, and the browser may offer the person to stop further boxes, after which each answers as a cancel.",
+          "report": "the browser's alert, confirm and prompt",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["showErrorBox"],
+          "note": "A box the page draws, which does not stop the code that asked. Before the page is there to draw on it is the browser's `alert`, which does; in a realm with no page it is written to the console, as Electron on Linux does before `ready`.",
+          "report": "a box drawn in the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["showCertificateTrustDialog"],
+          "note": "Throws a `TypeError`, as Electron on Linux does, which has no such dialog.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "static",
+          "side": "main"
+        },
+        {
           "level": "unsupported",
           "members": ["showOpenDialogSync"],
-          "note": "Throw an error that names the function: a page cannot wait on a person. Use the promise forms.",
-          "report": "throws: a page cannot wait on a person",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "unsupported",
-          "members": ["showSaveDialogSync"],
-          "note": "Throw an error that names the function: a page cannot wait on a person. Use the promise forms.",
-          "report": "throws: a page cannot wait on a person",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "unsupported",
-          "members": ["showMessageBoxSync"],
-          "note": "Throw an error that names the function: a page cannot wait on a person. Use the promise forms.",
-          "report": "throws: a page cannot wait on a person",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "unsupported",
-          "members": ["showMessageBox"],
-          "note": "Reject with an error that names the function: there is no system message box. Ask in the page.",
-          "report": "rejects: there is no system message box",
-          "absent": false,
-          "behaviour": "rejects",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "unsupported",
-          "members": ["showCertificateTrustDialog"],
-          "note": "Reject with an error that names the function: there is no system message box. Ask in the page.",
-          "report": "rejects: there is no system message box",
-          "absent": false,
-          "behaviour": "rejects",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "unsupported",
-          "members": ["showErrorBox"],
-          "note": "Throws an error that names it: there is no system message box. Show the error in the page.",
-          "report": "throws: there is no system message box",
+          "note": "Throws an error that names `showOpenDialog`: a page cannot wait for a pick.",
+          "report": "throws: a page cannot wait for a pick",
           "absent": false,
           "behaviour": "throws",
           "kind": "static",
@@ -7540,155 +7619,155 @@
     {
       "runtime": "electron",
       "name": "electron.clipboard",
-      "about": "Text, copied after a click and read during a paste",
+      "about": "Writing to the clipboard, and reading what the app wrote, copied or was pasted",
       "rows": [
         {
-          "level": "partial",
-          "members": ["writeText"],
-          "note": "Works after a click, on a page that has the focus. A refused copy is a warning in the console, never an error.",
-          "report": "copies only after a click",
-          "absent": false,
-          "behaviour": "partial",
-          "kind": "static",
-          "side": "both"
-        },
-        {
           "level": "different",
-          "members": ["readText"],
-          "note": "Answers the text being pasted while a paste is in progress, and `''` at any other time. A page cannot read the clipboard on its own.",
-          "report": "answers text only during a paste",
+          "members": ["writeText"],
+          "note": "Reaches the system clipboard. With no click behind it, it is made at the next click, unless something is copied or the page loses the focus first. From Electron 44 it answers a promise, before that nothing.",
+          "report": "a copy with no click waits for one",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
           "side": "both"
         },
         {
-          "level": "unsupported",
-          "members": ["read"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "unsupported",
-          "members": ["write"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "unsupported",
-          "members": ["has"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "unsupported",
-          "members": ["clear"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "unsupported",
-          "members": ["readHTML"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "unsupported",
+          "level": "different",
           "members": ["writeHTML"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
+          "note": "Reaches the system clipboard. With no click behind it, it is made at the next click, unless something is copied or the page loses the focus first. From Electron 44 it answers a promise, before that nothing.",
+          "report": "a copy with no click waits for one",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "different",
           "kind": "static",
           "side": "both"
         },
         {
-          "level": "unsupported",
-          "members": ["readImage"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
+          "level": "different",
+          "members": ["write"],
+          "note": "Reaches the system clipboard. With no click behind it, it is made at the next click, unless something is copied or the page loses the focus first. From Electron 44 it answers a promise, before that nothing.",
+          "report": "a copy with no click waits for one",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "different",
           "kind": "static",
           "side": "both"
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["writeImage"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
+          "note": "Reaches the system clipboard as a PNG. With no click behind it, it is made at the next click, unless something is copied or the page loses the focus first.",
+          "report": "a copy with no click waits for one",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "different",
           "kind": "static",
           "side": "both"
         },
         {
-          "level": "unsupported",
-          "members": ["readRTF"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
+          "level": "different",
+          "members": ["clear"],
+          "note": "Puts an empty text on the system clipboard, at the next click where it has none behind it.",
+          "report": "leaves an empty text",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "different",
           "kind": "static",
           "side": "both"
         },
         {
-          "level": "unsupported",
+          "level": "partial",
           "members": ["writeRTF"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
+          "note": "Kept for the app's own reads. Other programs get a format only if it is text, HTML, a PNG or named `web <type>`: a page can put no other on the clipboard.",
+          "report": "other programs do not get this format",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "different",
           "kind": "static",
           "side": "both"
         },
         {
-          "level": "unsupported",
-          "members": ["readBuffer"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "unsupported",
+          "level": "partial",
           "members": ["writeBuffer"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
+          "note": "Kept for the app's own reads. Other programs get a format only if it is text, HTML, a PNG or named `web <type>`: a page can put no other on the clipboard.",
+          "report": "other programs do not get this format",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "different",
           "kind": "static",
           "side": "both"
         },
         {
-          "level": "unsupported",
-          "members": ["availableFormats"],
-          "note": "Throw an error that names the function: the clipboard is reached as plain text only, through `writeText` and `readText`.",
-          "report": "throws: the clipboard is plain text only",
+          "level": "partial",
+          "members": ["readText"],
+          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted. From Electron 44 they answer promises.",
+          "report": "does not see what another program copied",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "partial",
+          "members": ["read"],
+          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted. From Electron 44 they answer promises.",
+          "report": "does not see what another program copied",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "partial",
+          "members": ["has"],
+          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted. From Electron 44 they answer promises.",
+          "report": "does not see what another program copied",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "partial",
+          "members": ["readHTML"],
+          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted.",
+          "report": "does not see what another program copied",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "partial",
+          "members": ["readRTF"],
+          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted.",
+          "report": "does not see what another program copied",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "partial",
+          "members": ["readBuffer"],
+          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted.",
+          "report": "does not see what another program copied",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "partial",
+          "members": ["availableFormats"],
+          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted.",
+          "report": "does not see what another program copied",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "partial",
+          "members": ["readImage"],
+          "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted. A pasted image is there a moment after the `paste` event, not inside it.",
+          "report": "does not see what another program copied",
+          "absent": false,
+          "behaviour": "different",
           "kind": "static",
           "side": "both"
         }
@@ -7796,7 +7875,7 @@
         {
           "level": "different",
           "members": ["getSources"],
-          "note": "Needs the `media` permission with `screen`. Opens Orivon's picker and answers with the one source the person chose, never a list. Video only.",
+          "note": "Needs the `media` permission with `screen`. Opens Orivon's picker and answers with the one source the person chose, never a list; asked again before the app takes it, it answers that source with a fresh thumbnail. Video only.",
           "report": "opens Orivon's picker; answers one source",
           "absent": false,
           "behaviour": "different",
@@ -7851,7 +7930,7 @@
         {
           "level": "different",
           "members": ["defaultSession"],
-          "note": "Each partition is a session of its own, as in Electron: its own cookie store, `webRequest` hooks, user agent, `fetch`, permission handlers and downloads, and in a window in it its own `localStorage`, `sessionStorage`, `indexedDB` and `caches`, under a prefix on every name; the same name answers the same session, and `''` answers `defaultSession`. The session of the first window, which is the tab, keeps the plain names, and `defaultSession` shares them where the tab is in another session. A `persist:` partition is back at the next start and any other starts empty. Cookies the site itself sets, service workers, files in the origin private file system and a `<webview>` of another site are not split by session; the tab's own `indexedDB.databases()` and `localStorage` listings show the other partitions' prefixed names, and its `localStorage.clear()` takes their keys. The `cache` option is not read.",
+          "note": "Each partition is a session of its own, as in Electron: its own cookie store, `webRequest` hooks, user agent, `fetch`, permission handlers and downloads, and in a window in it its own `localStorage`, `sessionStorage`, `indexedDB` and `caches`, under a prefix on every name; the same name answers the same session, and `''` answers `defaultSession`. The session of the first window, which is the tab, keeps the plain names, and `defaultSession` shares them where the tab is in another session. A `persist:` partition is back at the next start and any other starts empty. Cookies the site itself sets, service workers, files in the origin private file system and a `<webview>` of another site are not split by session. Once the app has a partition, the tab's session lists, reads and clears its own names alone; a `localStorage` or `sessionStorage` object the page took before then still lists the others' prefixed keys, and `Storage.prototype` methods other than `clear` called on the replacing object throw. The `cache` option is not read.",
           "report": "own cookies, hooks and page storage",
           "absent": false,
           "behaviour": "different",
@@ -7861,7 +7940,7 @@
         {
           "level": "different",
           "members": ["fromPartition"],
-          "note": "Each partition is a session of its own, as in Electron: its own cookie store, `webRequest` hooks, user agent, `fetch`, permission handlers and downloads, and in a window in it its own `localStorage`, `sessionStorage`, `indexedDB` and `caches`, under a prefix on every name; the same name answers the same session, and `''` answers `defaultSession`. The session of the first window, which is the tab, keeps the plain names, and `defaultSession` shares them where the tab is in another session. A `persist:` partition is back at the next start and any other starts empty. Cookies the site itself sets, service workers, files in the origin private file system and a `<webview>` of another site are not split by session; the tab's own `indexedDB.databases()` and `localStorage` listings show the other partitions' prefixed names, and its `localStorage.clear()` takes their keys. The `cache` option is not read.",
+          "note": "Each partition is a session of its own, as in Electron: its own cookie store, `webRequest` hooks, user agent, `fetch`, permission handlers and downloads, and in a window in it its own `localStorage`, `sessionStorage`, `indexedDB` and `caches`, under a prefix on every name; the same name answers the same session, and `''` answers `defaultSession`. The session of the first window, which is the tab, keeps the plain names, and `defaultSession` shares them where the tab is in another session. A `persist:` partition is back at the next start and any other starts empty. Cookies the site itself sets, service workers, files in the origin private file system and a `<webview>` of another site are not split by session. Once the app has a partition, the tab's session lists, reads and clears its own names alone; a `localStorage` or `sessionStorage` object the page took before then still lists the others' prefixed keys, and `Storage.prototype` methods other than `clear` called on the replacing object throw. The `cache` option is not read.",
           "report": "own cookies, hooks and page storage",
           "absent": false,
           "behaviour": "different",
@@ -8654,42 +8733,42 @@
     {
       "runtime": "electron",
       "name": "electron.Menu",
-      "about": "A tab has no menu bar",
+      "about": "Menus drawn in the page",
       "rows": [
         {
           "level": "different",
-          "members": ["buildFromTemplate"],
-          "note": "A menu is built and never shown. It keeps its structure, so an app reads `items` and their submenus back and sets `enabled` and `checked` on them. `getApplicationMenu` answers the menu that was set, and `null` before.",
-          "report": "built and never shown",
-          "absent": false,
-          "behaviour": "different",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["setApplicationMenu"],
-          "note": "A menu is built and never shown. It keeps its structure, so an app reads `items` and their submenus back and sets `enabled` and `checked` on them. `getApplicationMenu` answers the menu that was set, and `null` before.",
-          "report": "built and never shown",
+          "note": "The application menu an app sets is drawn as a bar at the top of the page, 28 pixels that the page gives up: its root is the box under the bar, or is pushed down where the page scrolls, and `vh` lengths are written to leave the bar out. `window.innerHeight` and the window's sizes still count it, and where a page scrolls its fixed elements lie under it. An app that sets no menu has no bar: Electron's default menu is answered and never drawn, and none of its keys are taken. Accelerators of the application menu run for a key the page did not take. A key the browser keeps for itself (Ctrl+W, Ctrl+T, Ctrl+N, Ctrl+Tab among them) never reaches the page, and the edit, zoom and developer tools keys are left to the browser.",
+          "report": "a menu bar drawn in the page",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
           "side": "main"
         },
         {
-          "level": "different",
-          "members": ["getApplicationMenu"],
-          "note": "A menu is built and never shown. It keeps its structure, so an app reads `items` and their submenus back and sets `enabled` and `checked` on them. `getApplicationMenu` answers the menu that was set, and `null` before.",
-          "report": "built and never shown",
+          "level": "full",
+          "members": ["buildFromTemplate"],
+          "note": "Submenus, ids, checkboxes, radio groups and roles are kept as Electron keeps them; `before`, `after` and the group positions of a template are not applied.",
+          "report": "",
           "absent": false,
-          "behaviour": "different",
+          "behaviour": "works",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getApplicationMenu"],
+          "note": "Submenus, ids, checkboxes, radio groups and roles are kept as Electron keeps them; `before`, `after` and the group positions of a template are not applied.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
           "kind": "static",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["sendActionToFirstResponder"],
-          "note": "Does nothing.",
+          "note": "Does nothing, as on Linux.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
@@ -8737,89 +8816,83 @@
           "side": "main"
         },
         {
+          "level": "full",
+          "members": ["closePopup"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
           "level": "different",
           "members": ["popup"],
-          "note": "Do nothing: no menu is shown.",
-          "report": "does nothing: no menu is shown",
+          "note": "The menu is drawn in the page, at `x` and `y` of the page or where the pointer last was, with submenus, the keyboard, and its `callback`. It cannot reach past the page's edges, and `frame`, `window` of a hidden window and `sourceType` are not read. A `role` has Electron's label and accelerator on Linux, and its action: the edit roles, reload, zoom, full screen, minimize, close and quit call the member of that name of the focused window, its `webContents` or `app`, so each does what that member does here.",
+          "report": "drawn in the page",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
-          "members": ["closePopup"],
-          "note": "Do nothing: no menu is shown.",
-          "report": "does nothing: no menu is shown",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "partial",
           "members": ["on"],
-          "note": "A listener is kept and never called: `menu-will-show` and `menu-will-close` never fire.",
-          "report": "kept and never called",
+          "note": "`menu-will-show` and `menu-will-close` fire for the menus drawn here: by `popup` and from the bar.",
+          "report": "fire for the menus drawn in the page",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
-          "events": [],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["once"],
-          "note": "A listener is kept and never called: `menu-will-show` and `menu-will-close` never fire.",
-          "report": "kept and never called",
+          "note": "`menu-will-show` and `menu-will-close` fire for the menus drawn here: by `popup` and from the bar.",
+          "report": "fire for the menus drawn in the page",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
-          "events": [],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["addListener"],
-          "note": "A listener is kept and never called: `menu-will-show` and `menu-will-close` never fire.",
-          "report": "kept and never called",
+          "note": "`menu-will-show` and `menu-will-close` fire for the menus drawn here: by `popup` and from the bar.",
+          "report": "fire for the menus drawn in the page",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
-          "events": [],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["removeListener"],
-          "note": "A listener is kept and never called: `menu-will-show` and `menu-will-close` never fire.",
-          "report": "kept and never called",
+          "note": "`menu-will-show` and `menu-will-close` fire for the menus drawn here: by `popup` and from the bar.",
+          "report": "fire for the menus drawn in the page",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
-          "events": [],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["off"],
-          "note": "A listener is kept and never called: `menu-will-show` and `menu-will-close` never fire.",
-          "report": "kept and never called",
+          "note": "`menu-will-show` and `menu-will-close` fire for the menus drawn here: by `popup` and from the bar.",
+          "report": "fire for the menus drawn in the page",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
-          "events": [],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["removeAllListeners"],
-          "note": "A listener is kept and never called: `menu-will-show` and `menu-will-close` never fire.",
-          "report": "kept and never called",
+          "note": "`menu-will-show` and `menu-will-close` fire for the menus drawn here: by `popup` and from the bar.",
+          "report": "fire for the menus drawn in the page",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
-          "events": [],
           "side": "main"
         }
       ]
@@ -8827,75 +8900,75 @@
     {
       "runtime": "electron",
       "name": "electron.MenuItem",
-      "about": "An item of a menu that is never shown",
+      "about": "An item of a menu drawn in the page",
       "rows": [
         {
-          "level": "different",
+          "level": "full",
           "members": ["label"],
-          "note": "Kept as given, with `enabled`, `visible` and `checked` to set, as are `id`, `role`, `accelerator` and the rest of the template. No menu is shown, so nothing calls `click`; a `role` does nothing and gives the item no label or submenu of its own.",
-          "report": "kept; nothing calls click",
+          "note": "",
+          "report": "",
           "absent": false,
-          "behaviour": "different",
+          "behaviour": "works",
           "kind": "instance",
           "side": "main"
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["enabled"],
-          "note": "Kept as given, with `enabled`, `visible` and `checked` to set, as are `id`, `role`, `accelerator` and the rest of the template. No menu is shown, so nothing calls `click`; a `role` does nothing and gives the item no label or submenu of its own.",
-          "report": "kept; nothing calls click",
+          "note": "",
+          "report": "",
           "absent": false,
-          "behaviour": "different",
+          "behaviour": "works",
           "kind": "instance",
           "side": "main"
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["checked"],
-          "note": "Kept as given, with `enabled`, `visible` and `checked` to set, as are `id`, `role`, `accelerator` and the rest of the template. No menu is shown, so nothing calls `click`; a `role` does nothing and gives the item no label or submenu of its own.",
-          "report": "kept; nothing calls click",
+          "note": "",
+          "report": "",
           "absent": false,
-          "behaviour": "different",
+          "behaviour": "works",
           "kind": "instance",
           "side": "main"
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["visible"],
-          "note": "Kept as given, with `enabled`, `visible` and `checked` to set, as are `id`, `role`, `accelerator` and the rest of the template. No menu is shown, so nothing calls `click`; a `role` does nothing and gives the item no label or submenu of its own.",
-          "report": "kept; nothing calls click",
+          "note": "",
+          "report": "",
           "absent": false,
-          "behaviour": "different",
+          "behaviour": "works",
           "kind": "instance",
           "side": "main"
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["type"],
-          "note": "Kept as given, with `enabled`, `visible` and `checked` to set, as are `id`, `role`, `accelerator` and the rest of the template. No menu is shown, so nothing calls `click`; a `role` does nothing and gives the item no label or submenu of its own.",
-          "report": "kept; nothing calls click",
+          "note": "",
+          "report": "",
           "absent": false,
-          "behaviour": "different",
+          "behaviour": "works",
           "kind": "instance",
           "side": "main"
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["submenu"],
-          "note": "Kept as given, with `enabled`, `visible` and `checked` to set, as are `id`, `role`, `accelerator` and the rest of the template. No menu is shown, so nothing calls `click`; a `role` does nothing and gives the item no label or submenu of its own.",
-          "report": "kept; nothing calls click",
+          "note": "",
+          "report": "",
           "absent": false,
-          "behaviour": "different",
+          "behaviour": "works",
           "kind": "instance",
           "side": "main"
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["click"],
-          "note": "Kept as given, with `enabled`, `visible` and `checked` to set, as are `id`, `role`, `accelerator` and the rest of the template. No menu is shown, so nothing calls `click`; a `role` does nothing and gives the item no label or submenu of its own.",
-          "report": "kept; nothing calls click",
+          "note": "",
+          "report": "",
           "absent": false,
-          "behaviour": "different",
+          "behaviour": "works",
           "kind": "instance",
           "side": "main"
         }
@@ -9519,7 +9592,7 @@
         {
           "level": "different",
           "members": ["executeJavaScript"],
-          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a `style` element to the page and answers the key that removes it. In the page of a hidden window, `webFrame` is the tab's: the code runs in the tab's page, and the style is added there.",
+          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a style the page's own `<meta>` policy does not drop, and answers the key that removes it. A page whose own `<meta>` policy leaves `'unsafe-eval'` out refuses `eval`, so `executeJavaScript` rejects there. In the page of a hidden window, `webFrame` is the tab's: the code runs in the tab's page, and the style is added there.",
           "report": "runs in the page's one world",
           "absent": false,
           "behaviour": "different",
@@ -9529,7 +9602,7 @@
         {
           "level": "different",
           "members": ["executeJavaScriptInIsolatedWorld"],
-          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a `style` element to the page and answers the key that removes it. In the page of a hidden window, `webFrame` is the tab's: the code runs in the tab's page, and the style is added there.",
+          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a style the page's own `<meta>` policy does not drop, and answers the key that removes it. A page whose own `<meta>` policy leaves `'unsafe-eval'` out refuses `eval`, so `executeJavaScript` rejects there. In the page of a hidden window, `webFrame` is the tab's: the code runs in the tab's page, and the style is added there.",
           "report": "runs in the page's one world",
           "absent": false,
           "behaviour": "different",
@@ -9539,7 +9612,7 @@
         {
           "level": "different",
           "members": ["insertCSS"],
-          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a `style` element to the page and answers the key that removes it. In the page of a hidden window, `webFrame` is the tab's: the code runs in the tab's page, and the style is added there.",
+          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a style the page's own `<meta>` policy does not drop, and answers the key that removes it. A page whose own `<meta>` policy leaves `'unsafe-eval'` out refuses `eval`, so `executeJavaScript` rejects there. In the page of a hidden window, `webFrame` is the tab's: the code runs in the tab's page, and the style is added there.",
           "report": "runs in the page's one world",
           "absent": false,
           "behaviour": "different",
@@ -9549,7 +9622,7 @@
         {
           "level": "different",
           "members": ["removeInsertedCSS"],
-          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a `style` element to the page and answers the key that removes it. In the page of a hidden window, `webFrame` is the tab's: the code runs in the tab's page, and the style is added there.",
+          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a style the page's own `<meta>` policy does not drop, and answers the key that removes it. A page whose own `<meta>` policy leaves `'unsafe-eval'` out refuses `eval`, so `executeJavaScript` rejects there. In the page of a hidden window, `webFrame` is the tab's: the code runs in the tab's page, and the style is added there.",
           "report": "runs in the page's one world",
           "absent": false,
           "behaviour": "different",
@@ -9920,75 +9993,76 @@
     {
       "runtime": "electron",
       "name": "electron.nativeImage",
-      "about": "There is no native image",
+      "about": "Images in memory: PNG and JPEG, at each scale factor",
       "rows": [
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["createEmpty"],
-          "note": "Throw an error that names the function: there is no native image here. Use the page's own images.",
-          "report": "throws: use the page's own images",
+          "note": "As in Electron.",
+          "report": "as in Electron",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "works",
           "kind": "static",
           "side": "both"
         },
         {
-          "level": "unsupported",
-          "members": ["createFromPath"],
-          "note": "Throw an error that names the function: there is no native image here. Use the page's own images.",
-          "report": "throws: use the page's own images",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "unsupported",
-          "members": ["createFromBuffer"],
-          "note": "Throw an error that names the function: there is no native image here. Use the page's own images.",
-          "report": "throws: use the page's own images",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "unsupported",
-          "members": ["createFromDataURL"],
-          "note": "Throw an error that names the function: there is no native image here. Use the page's own images.",
-          "report": "throws: use the page's own images",
-          "absent": false,
-          "behaviour": "throws",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "unsupported",
+          "level": "different",
           "members": ["createFromBitmap"],
-          "note": "Throw an error that names the function: there is no native image here. Use the page's own images.",
-          "report": "throws: use the page's own images",
+          "note": "PNG and JPEG are read and written in JavaScript: the bytes `toPNG` and `toJPEG` write are not Electron's, and `resize` is close to Electron's but not the same to the pixel. An interlaced PNG with fewer than 8 bits a channel reads as an empty image.",
+          "report": "encodes and resizes in JavaScript",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "different",
           "kind": "static",
           "side": "both"
         },
         {
-          "level": "unsupported",
+          "level": "different",
+          "members": ["createFromBuffer"],
+          "note": "PNG and JPEG are read and written in JavaScript: the bytes `toPNG` and `toJPEG` write are not Electron's, and `resize` is close to Electron's but not the same to the pixel. An interlaced PNG with fewer than 8 bits a channel reads as an empty image.",
+          "report": "encodes and resizes in JavaScript",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "different",
+          "members": ["createFromDataURL"],
+          "note": "PNG and JPEG are read and written in JavaScript: the bytes `toPNG` and `toJPEG` write are not Electron's, and `resize` is close to Electron's but not the same to the pixel. An interlaced PNG with fewer than 8 bits a channel reads as an empty image.",
+          "report": "encodes and resizes in JavaScript",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "different",
+          "members": ["createFromPath"],
+          "note": "Reads the app's own files through `fs`, the `@2x` and other scales beside them. PNG and JPEG are read in JavaScript, as `createFromBuffer` does.",
+          "report": "encodes and resizes in JavaScript",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both",
+          "permission": "fs"
+        },
+        {
+          "level": "full",
           "members": ["createFromNamedImage"],
-          "note": "Throw an error that names the function: there is no native image here. Use the page's own images.",
-          "report": "throws: use the page's own images",
+          "note": "Answers an empty image, as Electron on Linux does.",
+          "report": "empty, as on Linux",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "works",
           "kind": "static",
           "side": "both"
         },
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["createThumbnailFromPath"],
-          "note": "Rejects with an error that names it.",
-          "report": "rejects by name",
+          "note": "Is `undefined`, as in Electron on Linux.",
+          "report": "undefined, as on Linux",
           "absent": false,
-          "behaviour": "rejects",
+          "behaviour": "inert",
           "kind": "static",
           "side": "both"
         }
@@ -10042,9 +10116,9 @@
   "missing": {
     "node": [],
     "electron": [
-      "BrowserView", "ClipboardItem", "contentTracing", "ImageView", "inAppPurchase", "IpcMainServiceWorker",
-      "netLog", "Notification", "parentPort", "pushNotifications", "sharedTexture", "ShareMenu",
-      "systemPreferences", "TouchBar", "webFrameMain", "WebSocket", "webUtils"
+      "BrowserView", "contentTracing", "ImageView", "inAppPurchase", "IpcMainServiceWorker", "netLog",
+      "Notification", "parentPort", "pushNotifications", "sharedTexture", "ShareMenu", "systemPreferences",
+      "TouchBar", "WebSocket", "webUtils"
     ]
   }
 }
