@@ -4,6 +4,7 @@
 // the site's folder runs in the site's copy of node-runner.js, started as an
 // ordinary fork.
 
+import { servedAddress } from '../polyfills/page-file-url.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import type { ForkStart } from '../worker/protocol.js'
 import type { ChildProcess } from './child.js'
@@ -161,6 +162,9 @@ export async function nodeForkStart (invocation: NodeInvocation, start: NodeStar
   const fork = (url: string, argv: readonly string[]): ForkRequest => ({ type: 'fork', url, argv, env, cwd, serialization })
   let script = invocation.script === undefined ? undefined : resolvePath(cwd, invocation.script)
   if (script !== undefined && !invocation.print && !invocation.check && invocation.requires.length === 0 && invocation.imports.length === 0) {
+    // A script the build bundled for a child (bundler/child-modules.ts): its argv[1] stays the path the program named.
+    const built = servedAddress(script) ?? servedAddress(`${script}.js`)
+    if (built !== undefined) return fork(built, [execPath, script, ...invocation.args])
     if (!await inFolder(script)) {
       const path = servedPath(script)
       for (const candidate of [path, `${path}.js`]) {

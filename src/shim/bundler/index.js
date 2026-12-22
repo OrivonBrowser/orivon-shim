@@ -145,6 +145,7 @@ function registerSourcePass(build, packageSources, steps) {
 // child-modules.ts
 var CHILD_FOLDER = "orivon-child";
 var CALL = /(?<![\w$.]|function\s)fork\s*\(\s*|\b(?:child_process|childProcess|cp)\s*\.\s*fork\s*\(\s*/g;
+var NODE_CALL = /(?<![\w$]|function\s)(?:spawn|spawnSync|execFile|execFileSync)\s*\(\s*(?:(?:[A-Za-z_$][\w$]*\s*\.\s*)*execPath|'node'|"node")\s*,\s*\[\s*/g;
 var LITERAL = String.raw`(?:'[^'\\\n]*'|"[^"\\\n]*"|` + "`[^`\\\\$\\n]*`)";
 var DIR = String.raw`(?:__dirname|import\.meta\.dirname)`;
 var FORMS = [
@@ -172,7 +173,7 @@ function argument(source, mask, from) {
   return "";
 }
 function constant(source, mask, name) {
-  const found = new RegExp(`\\bconst\\s+${name.replace(/\$/g, "\\$")}\\s*(?::[^=\\n]*)?=\\s*`).exec(mask);
+  const found = new RegExp(`\\b(?:const|let|var)\\s+${name.replace(/\$/g, "\\$")}\\s*(?::[^=\\n]*)?=\\s*`).exec(mask);
   if (found === null) return void 0;
   const from = found.index + found[0].length;
   const end = source.indexOf("\n", from);
@@ -180,9 +181,10 @@ function constant(source, mask, name) {
 }
 function forkTargets(source, folder, root) {
   const mask = maskSource(source);
-  if (!/\bchild_process\b/.test(source)) return [];
+  const forks = /\bchild_process\b/.test(source);
   const found = [];
-  for (const call2 of mask.matchAll(CALL)) {
+  const spawned = [...source.matchAll(NODE_CALL)].filter((call2) => mask[call2.index] === source[call2.index]);
+  for (const call2 of [...forks ? mask.matchAll(CALL) : [], ...spawned]) {
     const from = call2.index + call2[0].length;
     const written = argument(source, mask, from);
     let text = written;
@@ -246,7 +248,7 @@ function registerChildModules(build, options, virtualRoot2, signals, plugin) {
   const skips = options.forks === false;
   return {
     step: {
-      wants: (source) => !skips && /\bfork\s*\(/.test(source),
+      wants: (source) => !skips && (/\bfork\s*\(/.test(source) || /\b(?:spawn|execFile)(?:Sync)?\s*\(/.test(source)),
       apply: async (source, file) => {
         const found = forkTargets(source, dirname(file), root).filter(({ path }) => add(path) !== void 0);
         const all = [.../* @__PURE__ */ new Set([...found.map(({ path }) => path), ...listed2])];
@@ -780,6 +782,20 @@ function dirnameStep(build, mode, appRoot) {
     }
   };
 }
+function virtualDirnameStep(build, appRoot, virtualRoot2) {
+  const place = placeIn(build, void 0, appRoot, virtualRoot2);
+  const { format, platform } = build.initialOptions;
+  const nodeRuns = format === "cjs" || platform === "node" && format !== "esm";
+  return {
+    wants: (source, file) => !nodeRuns && build.initialOptions.bundle === true && !/\.m[jt]s$/.test(file) && SCOPED.some((name) => source.includes(name)),
+    apply: async (source, file, loader) => {
+      const free = await freeNames(build, source, loader);
+      if (free.length === 0) return void 0;
+      const at = place(file);
+      return afterPrologue(source, `var ${free.map((name) => `${name} = ${name === "__dirname" ? at.dirname : at.filename}`).join(", ")};`);
+    }
+  };
+}
 function insidePackage(file) {
   return /[\\/]node_modules[\\/]/.test(file);
 }
@@ -1246,7 +1262,7 @@ function orivonShimPlugin(options = {}) {
         isShimTree
       });
       const forked = options.dirname === void 0 ? [registerChildModules(build, options, TABLE.virtualRoot, join5(SHIM_DIR2, "child-signals-install.ts"), (each) => [orivonShimPlugin(each)]).step] : [];
-      registerSourcePass(build, PACKAGE_SOURCES, [...optional.steps, ...forked, namedFeaturesStep(build, options.modules === "shared", isShimTree)]);
+      registerSourcePass(build, PACKAGE_SOURCES, [...optional.steps, ...forked, ...options.dirname === void 0 && options.role !== "preload" ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : [], namedFeaturesStep(build, options.modules === "shared", isShimTree)]);
       build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join5(SHIM_DIR2, FEATURE_MODULES[args.path]) } : void 0);
       const packageRows = {};
       build.onResolve({ filter: /^(orivon-node-shim\/(?:sqlite|sync)-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {

@@ -24,6 +24,16 @@ beforeAll(() => {
   file('src/workers/late.js', "process.send('late')\n")
   file('src/workers/listens.js', "process.on('SIGTERM', () => {})\n")
   file('src/plain.js', "import { fork } from 'node:child_process'\nexport const start = () => fork('src/workers/listens.js')\n")
+  file('node_modules/checker/index.js', [
+    "var path = require('path')",
+    "var { execFile, spawn } = require('child_process')",
+    "var script = path.join(__dirname, 'check.js')",
+    "exports.paths = [__dirname, __filename]",
+    "exports.check = (config) => [spawn(process.execPath, [path.join(__dirname, 'spawned.js'), 'x']), execFile(config.execPath, [script])]"
+  ].join('\n'))
+  file('node_modules/checker/check.js', "process.stdout.write('checked')\n")
+  file('node_modules/checker/spawned.js', "process.stdout.write('spawned')\n")
+  file('src/uses-checker.js', "import checker from 'checker'\nexport default checker\n")
   file('src/main.js', [
     "import { fork } from 'node:child_process'",
     "import path from 'node:path'",
@@ -71,5 +81,16 @@ describe('a child bundle that imports nothing', () => {
     runInContext('globalThis[Symbol.for("orivon.worker.fork-liveness")] = {}', scope)
     runInContext(child.replaceAll('import.meta', '({ url: "https://app.test/child.mjs" })'), scope)
     expect(sent).toEqual([{ cmd: 'NODE_ORIVON_SIGNALS', signal: 'SIGTERM', listening: true }])
+  })
+})
+
+describe('a script a program runs with node', () => {
+  it('is bundled, and __dirname is the folder of the file that reads it', async () => {
+    const children: Array<{ name: string, path: string }> = []
+    const result = await esbuild.build({ entryPoints: ['src/uses-checker.js'], absWorkingDir: root, outdir: 'out', bundle: true, format: 'iife', globalName: 'BUILT', write: false, logLevel: 'silent', plugins: [orivonShimPlugin({ children })] })
+    expect(children.map((child) => child.name).sort()).toEqual(['check', 'spawned'].map((name) => `orivon-child/node_modules/checker/${name}.mjs`))
+    const main = result.outputFiles[0]?.text ?? ''
+    expect(main).toContain('"/orivon/app/node_modules/checker/index.js"')
+    expect(main).toContain('"/orivon/app/node_modules/checker"')
   })
 })

@@ -128,7 +128,7 @@ it is the `Database` function itself, as the package's `module.exports = Databas
 
 ## A forked module is bundled for the child
 
-A `fork` of a file the build can read (a literal path, `__dirname` or `import.meta.dirname` joins, `require.resolve`,
+A `fork` of a file the build can read, and a `spawn` or `execFile` of `process.execPath` (or `node`) with such a file first in its arguments (a literal path, `__dirname` or `import.meta.dirname` joins, `require.resolve`,
 `new URL(..., import.meta.url)`, or a constant holding one) is built as an ES module under `orivon-child/` beside the
 output ([`child-modules.ts`](child-modules.ts)); list each in the manifest's `assets` (the `children` option gives
 them). `forks` names the files a program forks by a path it makes as it runs, and `forks: false` leaves every child to
@@ -161,7 +161,7 @@ for (const { kind, name, file, line } of standIns) console.warn(`${file}:${line}
 |---|---|---|
 | `modules` | `'bundled'`, `'shared'` | `'bundled'`: the shim's modules are in the bundle |
 | `role` | `'page'`, `'main'`, `'preload'`, `'process'` | `'page'`; read only with `modules: 'shared'` |
-| `dirname` | `'main-folder'`, `'source-folder'` | `__dirname` and `__filename` stay the free names esbuild leaves |
+| `dirname` | `'main-folder'`, `'source-folder'` | `__dirname` and `__filename` are the file's place below the app's folder under `/orivon/app`; a CommonJS output, and any but an ES module for `platform: 'node'`, keeps the free names |
 | `appRoot` | a folder | the build's working folder; read only with `dirname: 'source-folder'` |
 | `standIns` | an array the plugin fills | a package's unmapped builtin fails the build |
 | `builds` | `'node'`, `'browser'` | `'node'` under `role: 'main'` and `'process'`, `'browser'` otherwise |

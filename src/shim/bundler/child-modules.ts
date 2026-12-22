@@ -17,6 +17,8 @@ import type { SourceStep } from './source-pass.ts'
 export const CHILD_FOLDER = 'orivon-child'
 
 const CALL = /(?<![\w$.]|function\s)fork\s*\(\s*|\b(?:child_process|childProcess|cp)\s*\.\s*fork\s*\(\s*/g
+/** `spawn` and `execFile` of Node itself, whose script is the first entry of the argument list: up to its `[`. */
+const NODE_CALL = /(?<![\w$]|function\s)(?:spawn|spawnSync|execFile|execFileSync)\s*\(\s*(?:(?:[A-Za-z_$][\w$]*\s*\.\s*)*execPath|'node'|"node")\s*,\s*\[\s*/g
 const LITERAL = String.raw`(?:'[^'\\\n]*'|"[^"\\\n]*"|` + '`[^`\\\\$\\n]*`' + ')'
 const DIR = String.raw`(?:__dirname|import\.meta\.dirname)`
 const FORMS: ReadonlyArray<{ pattern: RegExp, at: (parts: string[], folder: string, root: string) => string, replaced?: true }> = [
@@ -45,7 +47,7 @@ function argument (source: string, mask: string, from: number): string {
 
 /** What `expression` of a constant in `source` is, where it names one. */
 function constant (source: string, mask: string, name: string): string | undefined {
-  const found = new RegExp(`\\bconst\\s+${name.replace(/\$/g, '\\$')}\\s*(?::[^=\\n]*)?=\\s*`).exec(mask)
+  const found = new RegExp(`\\b(?:const|let|var)\\s+${name.replace(/\$/g, '\\$')}\\s*(?::[^=\\n]*)?=\\s*`).exec(mask)
   if (found === null) return undefined
   const from = found.index + found[0].length
   const end = source.indexOf('\n', from)
@@ -62,9 +64,12 @@ export interface ForkTarget {
 /** The files the `fork` calls of `source` name. */
 export function forkTargets (source: string, folder: string, root: string): ForkTarget[] {
   const mask = maskSource(source)
-  if (!/\bchild_process\b/.test(source)) return []
+  // A package may be handed `child_process` by another of its files, and then only the call says so.
+  const forks = /\bchild_process\b/.test(source)
   const found: ForkTarget[] = []
-  for (const call of mask.matchAll(CALL)) {
+  // The mask blanks strings, so `'node'` is matched in the source and checked to be code.
+  const spawned = [...source.matchAll(NODE_CALL)].filter((call) => mask[call.index] === source[call.index])
+  for (const call of [...(forks ? mask.matchAll(CALL) : []), ...spawned]) {
     const from = call.index + call[0].length
     const written = argument(source, mask, from)
     let text = written
@@ -141,7 +146,7 @@ export function registerChildModules (build: PluginBuild, options: ShimPluginOpt
   const skips = options.forks === false
   return {
     step: {
-      wants: (source) => !skips && /\bfork\s*\(/.test(source),
+      wants: (source) => !skips && (/\bfork\s*\(/.test(source) || /\b(?:spawn|execFile)(?:Sync)?\s*\(/.test(source)),
       apply: async (source, file) => {
         const found = forkTargets(source, dirname(file), root).filter(({ path }) => add(path) !== undefined)
         const all = [...new Set([...found.map(({ path }) => path), ...listed])]

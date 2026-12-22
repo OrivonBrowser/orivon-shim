@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import type { OnResolveArgs, OnResolveResult, Plugin, PluginBuild, TransformFailure } from 'esbuild'
 import { registerChildModules } from './child-modules.ts'
 import { FEATURE_MODULES, namedFeaturesStep } from './named-features.ts'
-import { registerOptions } from './plugin-options.ts'
+import { registerOptions, virtualDirnameStep } from './plugin-options.ts'
 import { NODE_EXPORT_EVERYWHERE, nodeExportOf, takesNodeBuilds, useNodeBuilds } from './program-platform.ts'
 import { registerSourcePass } from './source-pass.ts'
 import { registerSyncHold } from './sync-agent.ts'
@@ -446,7 +446,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       // Every change to an app's own files is a step of this one pass, in the order given.
       // An Electron app's processes are listed in its manifest and built by their own builds (`dirname`).
       const forked = options.dirname === undefined ? [registerChildModules(build, options, TABLE.virtualRoot, join(SHIM_DIR, 'child-signals-install.ts'), (each) => [orivonShimPlugin(each)]).step] : []
-      registerSourcePass(build, PACKAGE_SOURCES, [...optional.steps, ...forked, namedFeaturesStep(build, options.modules === 'shared', isShimTree)])
+      registerSourcePass(build, PACKAGE_SOURCES, [...optional.steps, ...forked, ...(options.dirname === undefined && options.role !== 'preload' ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : []), namedFeaturesStep(build, options.modules === 'shared', isShimTree)])
       build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join(SHIM_DIR, FEATURE_MODULES[args.path as keyof typeof FEATURE_MODULES]) } : undefined)
       const packageRows: Record<string, Promise<Awaited<ReturnType<PluginBuild['resolve']>>>> = {}
       build.onResolve({ filter: /^(orivon-node-shim\/(?:sqlite|sync)-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
