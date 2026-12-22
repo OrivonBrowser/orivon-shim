@@ -53,6 +53,7 @@ export function bindingCallback<F extends (...args: never[]) => unknown> (fn: F)
     if (last >= 0) args[last] = boundHere(args[last])
     return Reflect.apply(fn, this, args)
   }
+  // orivon:locked-global -- the properties of a function, copied to its binding made here
   Object.defineProperties(bound, Object.getOwnPropertyDescriptors(fn))
   return bound as unknown as F
 }
