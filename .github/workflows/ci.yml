@@ -73,6 +73,7 @@ jobs:
       - name: Unit tests
         run: npx vitest run --shard=${{ matrix.part }}/4
 
+  # Each guard runs whatever the one before it said: one run names every one that fails.
   guards:
     name: guards (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -96,30 +97,37 @@ jobs:
 
       # A dependency that needs a compiler turns `npm install` of this package into a wall on Windows and macOS.
       - name: No dependency requires a compiler
+        if: ${{ !cancelled() }}
         run: npm run check:natives
 
       # A page global stands in for a platform global with the platform's own descriptor.
       - name: No page global is locked against replacement
+        if: ${{ !cancelled() }}
         run: npm run check:page-globals
 
       # src/contracts/ is a copy of Orivon's, and SOURCE.json holds the hash of each file.
       - name: The contracts copy matches SOURCE.json
+        if: ${{ !cancelled() }}
         run: npm run check:contracts-copy
 
       - name: Every relative Markdown link resolves in this repository
+        if: ${{ !cancelled() }}
         run: npm run check:links
 
       # The electron modules of src/shim/support.json are written from src/shim-electron/support-rows.ts.
       - name: support.json follows from the support rows
+        if: ${{ !cancelled() }}
         run: npm run check:support
 
       # The named exports of the electron module are generated from the list of Electron's exports, which follows from the
       # committed excerpt of electron.d.ts.
       - name: The electron module's exports follow from electron-exports.json
+        if: ${{ !cancelled() }}
         run: npm run check:electron-exports
 
       # tls.rootCertificates is the list of the Node this job runs (node-version above), written into a module.
       - name: The root certificates are the list of this Node
+        if: ${{ !cancelled() }}
         run: npm run check:root-certificates
 
   # The package as a consumer gets it: packed, installed beside esbuild, and used to bundle examples/node-server.
