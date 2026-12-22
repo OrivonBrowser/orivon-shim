@@ -23,6 +23,7 @@ import { createConnections, type Connections } from './connections.js'
 import { resolveHost, type Lookup, type ResolvedHost } from './resolve-host.js'
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
+import { readInterrupted, type Interrupted, type InterruptedOptions } from './interrupted-download.js'
 import type { PermissionHandlers } from './permission-handlers.js'
 import type { SessionContents } from './session-pages.js'
 import { createServiceWorkers } from './session-service-workers.js'
@@ -74,6 +75,7 @@ export interface SessionDeps {
 export interface SessionPagesLike {
   download: (session: unknown, url: string, contents?: SessionContents, options?: { readonly headers?: Record<string, string> | undefined }) => void
   clear: (session: unknown, kinds: readonly StorageKind[], cookies: boolean) => Promise<void>
+  interrupted: (session: unknown, from: Interrupted) => void
   armPermissions: () => void
 }
 
@@ -110,6 +112,8 @@ export interface ElectronSession extends EventEmitter {
   clearCodeCaches: () => Promise<void>
   /** Downloads `url` in the session, as `webContents.downloadURL` does in its page's. */
   downloadURL: (url: string, options?: { readonly headers?: Record<string, string> }) => void
+  /** Hands `will-download` a download of an earlier run as `interrupted`; `resume()` asks for the rest. */
+  createInterruptedDownload: (options: InterruptedOptions) => void
   setDownloadPath: (path: string) => void
   getDownloadPath: () => string | undefined
   /** `direct` and `system` resolve: the browser's own route is the one in use. A proxy rejects. */
@@ -343,6 +347,11 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
 
     downloadURL (url: string, options?: { readonly headers?: Record<string, string> }): void {
       deps.pages?.()?.download(this, String(url), undefined, options)
+    }
+
+    createInterruptedDownload (options: InterruptedOptions): void {
+      const from = readInterrupted(options, Date.now())
+      deps.pages?.()?.interrupted(this, from)
     }
 
     setDownloadPath (path: string): void { this[STATE].downloadPath = String(path) }

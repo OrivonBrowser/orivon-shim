@@ -10650,12 +10650,12 @@
           "side": "main"
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["createInterruptedDownload"],
-          "note": "Throws an error that names the function: a download of an earlier run is not taken up again.",
-          "report": "throws: downloads are not resumed across runs",
+          "note": "As Electron's: `will-download` fires with an `interrupted` item (no `webContents`) whose `resume()` sends `Range` and `If-Range` and writes onto the file at `path`; an answer of 200, a shorter file or no `eTag` or `lastModified` starts it again. The request is the page's or the session's, not the browser's download, and the file is the app's own: it is not handed to the person's downloads.",
+          "report": "resumes into the app's own file",
           "absent": false,
-          "behaviour": "throws",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },

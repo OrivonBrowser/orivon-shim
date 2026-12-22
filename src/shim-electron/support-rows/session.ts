@@ -143,8 +143,10 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('session')('inert', 'disableNetworkEmulation', 'Does nothing: no emulation is ever on.', 'does nothing', { level: 'full' }),
   ...each('session')('inert', 'enableNetworkEmulation', 'Does nothing: a page cannot take its own network offline or slow it.',
     'does nothing: no network is emulated', { level: 'unsupported' }),
-  ...each('session')('throws', 'createInterruptedDownload', 'Throws an error that names the function: a download of an earlier run is not ' +
-    'taken up again.', 'throws: downloads are not resumed across runs'),
+  ...each('session')('different', 'createInterruptedDownload', 'As Electron\'s: `will-download` fires with an `interrupted` item (no `webContents`) ' +
+    'whose `resume()` sends `Range` and `If-Range` and writes onto the file at `path`; an answer of 200, a shorter file or no `eTag` or ' +
+    '`lastModified` starts it again. The request is the page\'s or the session\'s, not the browser\'s download, and the file is the app\'s own: ' +
+    'it is not handed to the person\'s downloads.', 'resumes into the app\'s own file'),
   ...each('session')('different', 'netLog', 'A `netLog` of the session, as the module\'s; its rows say what it records.', 'see netLog'),
   ...each('session')('partial', 'serviceWorkers serviceWorkers.getAllRunning serviceWorkers.getInfoFromVersionID serviceWorkers.getFromVersionID ' +
     'serviceWorkers.getWorkerFromVersionID', 'The browser tells a page no version of its service workers: ' +

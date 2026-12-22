@@ -6,6 +6,7 @@
 import { expireNative, installDocumentCookie, nativeCookie } from './document-cookie.js'
 import { download, type DownloadDeps } from './download-item.js'
 import { isHandOff } from './downloads-out.js'
+import { interruptedDownload, type Interrupted } from './interrupted-download.js'
 import type { EventEmitter } from './emitter.js'
 import { inEveryFrame } from './page-frames.js'
 import { installPermissionHandlers } from './permission-handlers.js'
@@ -33,6 +34,8 @@ export interface SessionPages {
   add: (realm: StorageRealm, contents: SessionContents) => void
   /** `session.downloadURL` and `webContents.downloadURL`: a download of `url` in `session`, from the page of `contents`. */
   download: (session: unknown, url: string, contents?: SessionContents, options?: DownloadOptions) => void
+  /** `session.createInterruptedDownload`: hands `will-download` an interrupted item, asked for from the tab's page. */
+  interrupted: (session: unknown, from: Interrupted) => void
   /** Removes the browser storage `session`'s pages keep, of the kinds named; `cookies`, the browser's own cookies of the site too. */
   clear: (session: unknown, kinds: readonly StorageKind[], cookies: boolean) => Promise<void>
   /** A permission handler was set: every page asks the app first from now on. */
@@ -113,17 +116,23 @@ export function createSessionPages (deps: SessionPagesDeps): SessionPages {
   /** `true` while the app listens for the session's downloads: with no listener the browser keeps its own. */
   const listening = (session: unknown): boolean => ((session as EventEmitter | undefined)?.listenerCount?.('will-download') ?? 0) > 0
 
+  /** `address` read as the page's `fetch` reads it, another origin through the session's. */
+  const ask = async (session: unknown, page: Page, address: string, init: object): Promise<Response> => {
+    const { realm } = page
+    if (address.startsWith('blob:')) return await page.fetch!.call(realm, address, init)
+    const elsewhere = /^https?:/.test(address) && new URL(address).origin !== realm.location?.origin
+    return elsewhere
+      ? await (session as { fetch: (url: string, init: object) => Promise<Response> }).fetch(address, init)
+      : await (realm.fetch as typeof fetch).call(realm, address, init)
+  }
+
   const start = (session: unknown, page: Page, url: string, suggested: string | undefined, userGesture: boolean, contents: unknown, options?: DownloadOptions): void => {
     const { realm } = page
     const address = new URL(url, realm.document?.baseURI ?? realm.location?.href).href
     const open = async (signal: AbortSignal): Promise<Response> => {
       if (address.startsWith('data:')) return fromData(address)
       const init = { signal, ...options?.headers === undefined ? {} : { headers: options.headers } }
-      if (address.startsWith('blob:')) return await page.fetch!.call(realm, address, init)
-      const elsewhere = /^https?:/.test(address) && new URL(address).origin !== realm.location?.origin
-      return elsewhere
-        ? await (session as { fetch: (url: string, init: object) => Promise<Response> }).fetch(address, init)
-        : await (realm.fetch as typeof fetch).call(realm, address, init)
+      return await ask(session, page, address, init)
     }
     void download(deps, session as EventEmitter, contents, {
       url: address,
@@ -216,6 +225,11 @@ export function createSessionPages (deps: SessionPagesDeps): SessionPages {
       const page = pages.find((entry) => entry.contents === contents) ?? pages.find((entry) => entry.realm === deps.tab().realm) ??
         { realm: deps.tab().realm, contents: deps.tab().contents, fetch: deps.tab().realm.fetch as typeof fetch | undefined }
       start(session, page, url, undefined, page.realm.navigator?.userActivation?.isActive === true, contents ?? null, options)
+    },
+    interrupted (session, from) {
+      const page = pages.find((entry) => entry.realm === deps.tab().realm) ??
+        { realm: deps.tab().realm, contents: deps.tab().contents, fetch: deps.tab().realm.fetch as typeof fetch | undefined }
+      void interruptedDownload(deps, session as EventEmitter, from, async (url, init) => await ask(session, page, url, init)).catch(deps.report)
     },
     async clear (session, kinds, cookies) {
       const scope = scopeOf(session)
