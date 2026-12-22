@@ -20,4 +20,5 @@ reads a store it was not given. A callback of the event loop is a scope of its o
 **What is lost** (in this build): a synchronous iterator's `return()` and a `using` disposer reached by a rejected
 `await` run at the root; a function with `await using`, or with a function declaration whose name a `var` or another
 declaration shares, is left as written; a file another esbuild plugin loaded is not rewritten unless that plugin calls
-`carryContext`, and the build names it.
+`carryContext`, and the build names it. A build target below ES2018 rewrites async generators after
+this pass, and their yields then keep the first caller's store.
