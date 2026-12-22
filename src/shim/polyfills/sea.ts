@@ -4,6 +4,7 @@
 
 import { invalidArgType } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
+import { pinNames } from '../pin-names.js'
 
 const notSingleExecutable = (): Error => codedError(Error, 'ERR_NOT_IN_SINGLE_EXECUTABLE_APPLICATION', 'Operation cannot be invoked when not in a single-executable application')
 
@@ -34,4 +35,11 @@ export function getAssetKeys (): never {
   throw notSingleExecutable()
 }
 
-export default { isSea, getAsset, getRawAsset, getAssetAsBlob, getAssetKeys }
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames({ isSea, getAsset, getRawAsset, getAssetAsBlob, getAssetKeys }, {
+  getAsset: 'getAsset',
+  getAssetAsBlob: 'getAssetAsBlob',
+  getAssetKeys: 'getAssetKeys',
+  getRawAsset: 'getRawAsset',
+  isSea: 'isSea'
+})

@@ -3,7 +3,11 @@
 // when it is called or constructed.
 
 import { refuseShim } from '../../errors.js'
+import { pinNames } from '../../pin-names.js'
 
-export default function JSStreamSocket (_stream?: unknown): never {
+function JSStreamSocket (_stream?: unknown): never {
   throw refuseShim('_stream_wrap', 'not-applicable', '_stream_wrap wraps a JavaScript stream in the handle of a libuv socket, and a page has no such handle: use the stream itself, or net.Socket over orivon.net.')
 }
+
+// A bundle renames the binding (`JSStreamSocket2`, a letter when minified), so the name is pinned as Node has it.
+export default pinNames(JSStreamSocket, { '(default)': 'JSStreamSocket' })

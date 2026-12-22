@@ -25,7 +25,10 @@ export function chmod (path: PathLike, mode: unknown, callback: NodeCallback<voi
   )
 }
 
-export const lchmod = chmod
+/** As `chmod`; a function of its own, so it carries Node's name, `lchmod`, where Node has it (macOS). */
+export function lchmod (path: PathLike, mode: unknown, callback: NodeCallback<void>): void {
+  chmod(path, mode, callback)
+}
 
 /**
  * With a synchronous twin (the page's or a Worker's) the mode is kept. Without one, `exists` (fs.existsSync, which works

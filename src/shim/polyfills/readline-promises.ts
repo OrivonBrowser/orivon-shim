@@ -30,6 +30,7 @@ import { addAbortListener } from './events-abort.js'
 import { AbortError, invalidArgType, validateAbortSignal, validateBoolean, validateInteger } from './events-validate.js'
 import { BaseInterface, kQuestion, kQuestionCancel, kQuestionReject } from './readline-interface.js'
 import { CSI } from './readline-utils.js'
+import { pinNames } from '../pin-names.js'
 
 const {
   kClearToLineBeginning,
@@ -256,4 +257,7 @@ export function createInterface (input?: any, output?: any, completer?: any, ter
 Object.defineProperty(Interface, 'name', { __proto__: null, value: 'Interface', configurable: true } as PropertyDescriptor)
 Object.defineProperty(createInterface, 'name', { __proto__: null, value: 'createInterface', configurable: true } as PropertyDescriptor)
 
-export default { Interface, Readline, createInterface }
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames({ Interface, Readline, createInterface }, {
+  Readline: 'Readline'
+})

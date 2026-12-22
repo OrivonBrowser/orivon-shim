@@ -4,6 +4,7 @@
 // each member the object holds, which is every member of Node's `dns/promises`.
 
 import { promises } from './dns.js'
+import { pinNames } from '../pin-names.js'
 
 export { NODATA, FORMERR, SERVFAIL, NOTFOUND, NOTIMP, REFUSED, BADQUERY, BADNAME, BADFAMILY, BADRESP, CONNREFUSED, TIMEOUT, EOF, FILE, NOMEM, DESTRUCTION, BADSTR, BADFLAGS, NONAME, BADHINTS, NOTINITIALIZED, LOADIPHLPAPI, ADDRGETNETWORKPARAMS, CANCELLED } from './dns-constants.js'
 
@@ -29,4 +30,5 @@ export const resolveSrv = promises.resolveSrv
 export const resolveTlsa = promises.resolveTlsa
 export const resolveTxt = promises.resolveTxt
 export const reverse = promises.reverse
-export default promises
+// A bundle renames a binding (`lookupPromise`, or `a`), so the lookups and the result order are pinned as Node names them.
+export default pinNames(promises, { getDefaultResultOrder: 'getDefaultResultOrder', lookup: 'lookup', setDefaultResultOrder: 'setDefaultResultOrder' })

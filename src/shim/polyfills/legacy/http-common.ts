@@ -10,6 +10,7 @@ import { freeParser, parsers } from './http-parsers.js'
 import { REFUSED_NAMES } from '../../refused-names.generated.js'
 import { refusingProxy } from '../../unimplemented.js'
 import { otherHttpCommonMember } from './refusals.js'
+import { pinNames } from '../../pin-names.js'
 
 /** The table Node reads a short token with: one entry per byte, 1 for a character a token may hold. */
 const validTokenChars = new Uint8Array([
@@ -83,7 +84,8 @@ export { checkInvalidHeaderChar as _checkInvalidHeaderChar, checkIsHttpToken as 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/http-common.js'
 
-export default refusingProxy({
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(refusingProxy({
   _checkInvalidHeaderChar: checkInvalidHeaderChar,
   _checkIsHttpToken: checkIsHttpToken,
   chunkExpression,
@@ -97,4 +99,9 @@ export default refusingProxy({
   isLenient,
   prepareError,
   kSkipPendingData
-}, otherHttpCommonMember, REFUSED_NAMES._http_common ?? [])
+}, otherHttpCommonMember, REFUSED_NAMES._http_common ?? []), {
+  _checkInvalidHeaderChar: 'checkInvalidHeaderChar',
+  _checkIsHttpToken: 'checkIsHttpToken',
+  isLenient: 'isLenient',
+  prepareError: 'prepareError'
+})
