@@ -33,8 +33,8 @@ export async function runTestFileInThread (run: FileRun, port: FilePort): Promis
   host.argv.splice(1, host.argv.length, run.file, ...run.argv)
   host.execArgv.push(...run.execArgv)
   let code = 0
-  const reporter = async function * (source: AsyncIterable<{ type: string, data: any }>): AsyncGenerator<string> {
-    for await (const event of source) port.postMessage({ type: 'event', event: serializeEvent(event) })
+  const reporter = async function * (source: AsyncIterable<unknown>): AsyncGenerator<string> {
+    for await (const event of source) port.postMessage({ type: 'event', event: serializeEvent(event as { type: string, data: any }) })
   }
   const options: TestRunnerOptions = {
     commandLine: true,

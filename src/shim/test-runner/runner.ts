@@ -133,7 +133,7 @@ async function runTestFile (harness: Harness, file: string, options: Record<stri
       const error = Object.assign(new ERR_TEST_FAILURE('test failed', subtest.failedSubtests ? kSubtestsFailed : kTestCodeFailure), { exitCode: code, signal: null, stack: undefined })
       throw error
     }
-  })
+  }, {})
   await subtest.start()
 }
 

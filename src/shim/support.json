@@ -3321,20 +3321,20 @@
       "about": "Node's test runner, for an app's own tests",
       "rows": [
         {
-          "level": "partial",
+          "level": "different",
           "members": [
             "test", "it", "describe", "suite", "before", "after", "beforeEach", "afterEach", "skip", "todo",
             "only", "assert"
           ],
-          "note": "Subtests, hooks, `skip`, `todo`, `only`, timeouts, `concurrency`, `t.plan`, `t.assert` and `assert.register` run and report Node's events, with `spec` on `process.stdout`. A test's location is the line in the page's script (the bundle, when the app is bundled) that declared it, and `spec` and the diagnostics print it as the script's URL where Node prints a path. An exception thrown from a timer, `setImmediate` or `process.nextTick` of a running test fails that test, and so does a promise it leaves unhandled, with Node's failure types `uncaughtException` and `unhandledRejection`; one that belongs to a test that has ended is a diagnostic of the run. A page reports a timer's throw once the callback has returned, so one from a timer the shim wrapped is charged to the test that scheduled it, as in Node; any other error the page reports, and every rejection (a native promise keeps no link to the test that made it), is charged to the test that is running then, and is a diagnostic naming none when several tests run at once. The runner leaves the page's `error` and `unhandledrejection` events as they are, so the console and the app's own handlers still see the error (it is one listener among the page's; one from `setImmediate` or `process.nextTick` reaches the runner's `process` listener alone, as the shim delivers it). It listens from the first test to the end of the run, so an error that comes after it reaches the page alone. A page has no command line, so none is read: the options are those `createHarness` takes, `node:test` itself uses the defaults, and `--test-update-snapshots` is read from `process.execArgv` as the `snapshot` row says. Nothing is covered. `process.argv` is empty, so the root has no location and `spec` lists the failed tests with the summary; there is no `exit` event and no exit code beyond `process.exitCode = 1`; the page's `process` never emits `beforeExit`, so a run ends one timer tick after every declared test has settled, and a test declared by a later timer is not part of it. A test declared after an `await` inside a test or suite body belongs to the root, since a page has no context that follows an `await`.",
-          "report": "a flag is not read, a run ends when its tests have settled",
+          "note": "Subtests, hooks, `skip`, `todo`, `only`, timeouts, `concurrency`, `t.plan`, `t.assert` and `assert.register` run and report Node's events, with `spec` on `process.stdout`. A test's location is the line in the page's script (the bundle, when the app is bundled) that declared it, and `spec` and the diagnostics print it as the script's URL where Node prints a path. An exception thrown from a timer, `setImmediate` or `process.nextTick` of a running test fails that test, and so does a promise it leaves unhandled, with Node's failure types `uncaughtException` and `unhandledRejection`; one that belongs to a test that has ended is a diagnostic of the run. A page reports a timer's throw once the callback has returned, so one from a timer the shim wrapped is charged to the test that scheduled it, as in Node; any other error the page reports, and every rejection (a native promise keeps no link to the test that made it), is charged to the test that is running then, and is a diagnostic naming none when several tests run at once. The runner leaves the page's `error` and `unhandledrejection` events as they are, so the console and the app's own handlers still see the error (it is one listener among the page's; one from `setImmediate` or `process.nextTick` reaches the runner's `process` listener alone, as the shim delivers it). It listens from the first test to the end of the run, so an error that comes after it reaches the page alone. The `--test-*` flags are read from `process.execArgv` and `NODE_OPTIONS`. Nothing is covered. `process.argv` is empty, so the root has no location and `spec` lists the failed tests with the summary; there is no `exit` event and no exit code beyond `process.exitCode = 1`. The page's `process` never emits `beforeExit`, so a run ends once every declared test has settled and no timer or handle is left; a `fetch` or a promise that never settles does not hold it, where Node cancels what a settled loop left pending. In an app built through the plugin, a test declared after an `await` belongs to the test it was declared in; in a file loaded at run time it belongs to the root.",
+          "report": "flags come from execArgv and NODE_OPTIONS; no exit event",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["mock"],
-          "note": "`mock.fn`, `method`, `getter`, `setter`, `property`, `reset` and `restoreAll` record calls and restore as Node's do, `t.mock` is reset when its test ends, and `mock.timers` (`enable`, `tick`, `runAll`, `setTime`, `reset`) moves a clock under `setTimeout`, `setInterval`, `setImmediate` and `Date` and the matching members of `timers` and `timers/promises`. The module's own `mock` is reset when the run ends, which Node's never is (its process exits there, and a page keeps running), so a timer or a method a test left mocked, by an assertion that threw before its `reset()`, is the page's own again. `mock.module` refuses by name: it hooks the module loader, and a page has none.",
-          "report": "mock.module refuses by name",
+          "note": "`mock.fn`, `method`, `getter`, `setter`, `property`, `reset` and `restoreAll` record calls and restore as Node's do, `t.mock` is reset when its test ends, and `mock.timers` (`enable`, `tick`, `runAll`, `setTime`, `reset`) moves a clock under `setTimeout`, `setInterval`, `setImmediate` and `Date` and the matching members of `timers` and `timers/promises`. The module's own `mock` is reset when the run ends, which Node's never is (its process exits there, and a page keeps running), so a timer or a method a test left mocked, by an assertion that threw before its `reset()`, is the page's own again. `mock.module` is there under `--experimental-test-module-mocks` and replaces what is loaded at run time (`require`, `import()` of a file), not an `import` the bundle already linked.",
+          "report": "mock.module replaces run-time loads only",
           "absent": false
         },
         {
@@ -3345,10 +3345,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["run"],
-          "note": "Refuses by name: it starts a process per test file, and a page has none.",
-          "report": "starts a process per file: refused",
+          "note": "Runs each file in a `worker_threads` thread, which needs `'unsafe-eval'`, and reports Node's events; `isolation: 'none'` imports the files into the page. A thread's console output does not come back as `test:stdout`, its `execArgv` is not a runtime's flags, and a `test()` made after an `await` in a file loaded this way belongs to the root. `watch` and `coverage` throw by name.",
+          "report": "a thread per file; watch and coverage refused",
           "absent": false
         }
       ]
