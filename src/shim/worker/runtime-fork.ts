@@ -64,10 +64,10 @@ export interface ChildProcessSetup {
 
 /** Standard input holds the child while it is being read and has not ended, as Node's pipe does; `pause()` lets go. */
 function holdWhileRead (stdin: Readable, liveness: Liveness): void {
-  const reference = { held: false }
+  const reference = { held: false, referenced: true }
   const listed = {}
   const sync = (): void => {
-    const wanted = !stdin.readableEnded && !stdin.destroyed && (stdin.readableFlowing === true || stdin.listenerCount('readable') > 0)
+    const wanted = reference.referenced && !stdin.readableEnded && !stdin.destroyed && (stdin.readableFlowing === true || stdin.listenerCount('readable') > 0)
     if (wanted === reference.held) return
     reference.held = wanted
     const resources = (globalThis as unknown as Record<symbol, ProcessResources | undefined>)[Symbol.for('orivon.process.resources')]
@@ -77,6 +77,11 @@ function holdWhileRead (stdin: Readable, liveness: Liveness): void {
   for (const event of ['resume', 'pause', 'end', 'close', 'newListener', 'removeListener'] as const) {
     stdin.on(event, () => { queueMicrotask(sync) })
   }
+  // A pipe's own, which Node's `process.stdin` has.
+  Object.assign(stdin, {
+    ref: () => { reference.referenced = true; sync(); return stdin },
+    unref: () => { reference.referenced = false; sync(); return stdin }
+  })
 }
 
 function serialize (message: unknown, serialization: ForkStart['serialization']): unknown {
@@ -261,7 +266,7 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
     else if (message.type === 'stdin-end') proc.stdin.push(null)
     else if (message.type === 'disconnect') closeChannel()
   }
-  // Held until the module has run, or until it listens for 'message', which a
+  // IPC is held until the module has run, or until it listens for 'message', which a
   // module with top-level await may do before its import settles: in Node a
   // child's top level runs before any IPC message is processed.
   let held: ToWorker[] | undefined = []
@@ -270,7 +275,8 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
     held = undefined
     for (const message of early ?? []) deliver(message)
   }
-  parent.onMessage((message) => { if (held === undefined) deliver(message); else held.push(message) })
+  // Input is a pipe the program reads when it likes, so it is never held: a module may await it at its top.
+  parent.onMessage((message) => { if (held === undefined || message.type === 'stdin' || message.type === 'stdin-end') deliver(message); else held.push(message) })
   for (const method of ['on', 'addListener', 'once', 'prependListener', 'prependOnceListener', 'off', 'removeListener', 'removeAllListeners'] as const) {
     const register = (proc as unknown as Record<string, unknown>)[method] as ((event: string, ...rest: unknown[]) => unknown) | undefined
     if (register === undefined) continue
