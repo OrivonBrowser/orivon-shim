@@ -57,6 +57,7 @@ import {
   throws
 } from './assert/expected-error.js'
 import { partialDeepStrictEqual } from './assert/partial.js'
+import { pinNames } from '../pin-names.js'
 
 /** What `new Assert(options)` makes: the methods, with `equal` and its kin the strict forms unless `strict` is false. */
 export interface AssertInstance {
@@ -229,4 +230,46 @@ export {
   throws
 }
 
-export default assertModule
+// Node's names for the functions and the class, pinned as strings because a bundle renames bindings (`ok` becomes `ok2`, a letter when minified). `strict` and `ok` hold the same functions, so these cover their members too. The module is a function, which Node names `ok`.
+export default pinNames(assertModule, {
+  '(default)': 'ok',
+  Assert: 'Assert',
+  'Assert#deepEqual': 'deepEqual',
+  'Assert#deepStrictEqual': 'deepStrictEqual',
+  'Assert#doesNotMatch': 'doesNotMatch',
+  'Assert#doesNotReject': 'doesNotReject',
+  'Assert#doesNotThrow': 'doesNotThrow',
+  'Assert#equal': 'equal',
+  'Assert#fail': 'fail',
+  'Assert#ifError': 'ifError',
+  'Assert#match': 'match',
+  'Assert#notDeepEqual': 'notDeepEqual',
+  'Assert#notDeepStrictEqual': 'notDeepStrictEqual',
+  'Assert#notEqual': 'notEqual',
+  'Assert#notStrictEqual': 'notStrictEqual',
+  'Assert#partialDeepStrictEqual': 'partialDeepStrictEqual',
+  'Assert#rejects': 'rejects',
+  'Assert#strictEqual': 'strictEqual',
+  'Assert#throws': 'throws',
+  AssertionError: 'AssertionError',
+  CallTracker: 'deprecated',
+  deepEqual: 'deepEqual',
+  deepStrictEqual: 'deepStrictEqual',
+  doesNotMatch: 'doesNotMatch',
+  doesNotReject: 'doesNotReject',
+  doesNotThrow: 'doesNotThrow',
+  equal: 'equal',
+  fail: 'fail',
+  ifError: 'ifError',
+  match: 'match',
+  notDeepEqual: 'notDeepEqual',
+  notDeepStrictEqual: 'notDeepStrictEqual',
+  notEqual: 'notEqual',
+  notStrictEqual: 'notStrictEqual',
+  ok: 'ok',
+  partialDeepStrictEqual: 'partialDeepStrictEqual',
+  rejects: 'rejects',
+  strict: 'strict',
+  strictEqual: 'strictEqual',
+  throws: 'throws'
+})

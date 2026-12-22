@@ -14,6 +14,7 @@ import { makeRequire, parseJson, processOf, type CjsRequire } from './cjs-loader
 import { debug, loaderState, Module, updateChildren, type ExtensionHandler } from './module-class.js'
 import { loadWithHooks, resolveWithHooks, type LoadResult } from './module-hooks.js'
 import { readSource } from './module-resolve.js'
+import { isBuiltinRequest } from './module-resolve-statics.js'
 import { fileURLToPath } from './url.js'
 import { inspect } from './util.js'
 
@@ -53,14 +54,22 @@ function exportsForCircularRequire (module: Module): unknown {
   return exports
 }
 
-/** A `node:` request answered by a builtin, or a refusal naming what is missing; any other request by `Module._resolveFilename`. */
+/**
+ * A `node:` request answered by a builtin, or a refusal naming what is missing; any other request by `Module._resolveFilename`,
+ * whose answer for a bare name that is a builtin this package maps but the bundle does not hold (a module that registers itself
+ * when it is imported) is the same refusal, never a file looked for under that name.
+ */
 function resolveDefault (specifier: string, parent: Module | null | undefined, isMain: boolean | undefined): string {
   if (specifier.startsWith('node:')) {
     const id = specifier.slice('node:'.length)
     if (hasBuiltin(id)) return id
     throw refuseShim(`require('${specifier}')`, 'unimplemented', `${specifier} is not a builtin the shim's require returns`)
   }
-  return Module._resolveFilename(specifier, parent, isMain)
+  const resolved = Module._resolveFilename(specifier, parent, isMain)
+  if (typeof resolved === 'string' && !isAbsolute(resolved) && isBuiltinRequest(resolved) && !hasBuiltin(resolved)) {
+    throw refuseShim(`require('${specifier}')`, 'unimplemented', `${specifier} is not a builtin the shim's require returns`)
+  }
+  return resolved
 }
 
 /** A resolved name that is a builtin's, not a file's. */

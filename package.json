@@ -1,6 +1,6 @@
 {
   "name": "@orivon/shim",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Node's net, fs, http, tls, dns and the core modules rebuilt on orivon.*, so ordinary Node libraries run unmodified in the Orivon browser",
   "license": "MIT",
   "engines": {
@@ -82,6 +82,7 @@
       "@noble/hashes",
       "@sqlite.org/sqlite-wasm",
       "acorn",
+      "acorn-walk",
       "amaro",
       "browserify-zlib",
       "buffer",
@@ -102,6 +103,7 @@
     "@noble/hashes": "^2.5.1",
     "@sqlite.org/sqlite-wasm": "3.53.4-build1",
     "acorn": "8.15.0",
+    "acorn-walk": "8.3.5",
     "amaro": "1.1.4",
     "browserify-zlib": "^0.2.0",
     "buffer": "^6.0.3",

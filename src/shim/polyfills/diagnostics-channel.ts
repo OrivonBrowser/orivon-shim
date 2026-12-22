@@ -4,6 +4,7 @@
 // or a bound store, when it is held strongly. A subscriber that throws does not
 // stop the others: its error surfaces on the next tick as an uncaught one.
 
+import { pinNames } from '../pin-names.js'
 import { nodeModule } from './module-proxy.js'
 
 type Subscriber = (message: unknown, name: string | symbol) => void
@@ -266,4 +267,12 @@ export function tracingChannel (nameOrChannels: string | Record<TraceEvent, Chan
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/diagnostics-channel.js'
 
-export default nodeModule('diagnostics_channel', { channel, hasSubscribers, subscribe, unsubscribe, tracingChannel, Channel })
+// A bundle renames bindings, so the exports carry Node's names as strings.
+export default pinNames(nodeModule('diagnostics_channel', { channel, hasSubscribers, subscribe, unsubscribe, tracingChannel, Channel }), {
+  Channel: 'Channel',
+  channel: 'channel',
+  hasSubscribers: 'hasSubscribers',
+  subscribe: 'subscribe',
+  tracingChannel: 'tracingChannel',
+  unsubscribe: 'unsubscribe'
+})

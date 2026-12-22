@@ -1,0 +1,49 @@
+[
+ {
+  "outcomes": [
+   {"nesting":0,"name":"default","ok":true},
+   {"nesting":0,"name":"replaced default","ok":true},
+   {"nesting":0,"name":"throwing serializer","ok":true},
+   {"nesting":0,"name":"argument errors","ok":true}
+  ],
+  "log": [
+   ["object",{"ok":true}],
+   ["string",{"ok":true}],
+   ["text",{"ok":true}],
+   ["none",{"ok":true}],
+   ["none on an object",{"ok":true}],
+   ["number result",{"ok":true}],
+   ["throws",{"threw":{"name":"Error","code":"ERR_INVALID_STATE","message":"Invalid state: The provided serializers did not generate a string.","keys":["code","input","cause"],"input":1,"cause":{"name":"Error","message":"nope","keys":[]}}}],
+   ["bigint",{"threw":{"name":"Error","code":"ERR_INVALID_STATE","message":"Invalid state: The provided serializers did not generate a string.","keys":["code","input","cause"],"input":"1n","cause":{"name":"TypeError","message":"Do not know how to serialize a BigInt","keys":[]}}}],
+   ["afterwards","ok"],
+   ["default is a string",{"threw":{"name":"TypeError","code":"ERR_INVALID_ARG_TYPE","message":"The \"serializers\" argument must be an instance of Array. Received type string ('x')","keys":["code"]}}],
+   ["default holds a number",{"threw":{"name":"TypeError","code":"ERR_INVALID_ARG_TYPE","message":"The \"serializers[1]\" argument must be of type function. Received type number (1)","keys":["code"]}}],
+   ["default missing",{"threw":{"name":"TypeError","code":"ERR_INVALID_ARG_TYPE","message":"The \"serializers\" argument must be an instance of Array. Received undefined","keys":["code"]}}],
+   ["options is a number",{"threw":{"name":"TypeError","code":"ERR_INVALID_ARG_TYPE","message":"The \"options\" argument must be of type object. Received type number (5)","keys":["code"]}}],
+   ["options is null",{"threw":{"name":"TypeError","code":"ERR_INVALID_ARG_TYPE","message":"The \"options\" argument must be of type object. Received null","keys":["code"]}}],
+   ["options is an array",{"threw":{"name":"TypeError","code":"ERR_INVALID_ARG_TYPE","message":"The \"options\" argument must be of type object. Received an instance of Array","keys":["code"]}}],
+   ["serializers is a string",{"threw":{"name":"TypeError","code":"ERR_INVALID_ARG_TYPE","message":"The \"options.serializers\" property must be an instance of Array. Received type string ('x')","keys":["code"]}}],
+   ["serializers holds a string",{"threw":{"name":"TypeError","code":"ERR_INVALID_ARG_TYPE","message":"The \"options.serializers[1]\" property must be of type function. Received type string ('b')","keys":["code"]}}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports[`default 1`] = `\n{\n  \"a\": 1\n}\n`;\n\nexports[`default 2`] = `\n\"s\"\n`;\n\nexports[`replaced default 1`] = `\n<x>\n`;\n\nexports[`replaced default 2`] = `\ny\n`;\n\nexports[`replaced default 3`] = `\n[object Object]\n`;\n\nexports[`replaced default 4`] = `\n42\n`;\n"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"default","ok":true},
+   {"nesting":0,"name":"replaced default","ok":true}
+  ],
+  "log": [
+   ["object",{"ok":true}],
+   ["string",{"ok":true}],
+   ["text",{"ok":true}],
+   ["none",{"ok":true}],
+   ["none on an object",{"ok":true}],
+   ["number result",{"ok":true}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports[`default 1`] = `\n{\n  \"a\": 1\n}\n`;\n\nexports[`default 2`] = `\n\"s\"\n`;\n\nexports[`replaced default 1`] = `\n<x>\n`;\n\nexports[`replaced default 2`] = `\ny\n`;\n\nexports[`replaced default 3`] = `\n[object Object]\n`;\n\nexports[`replaced default 4`] = `\n42\n`;\n"
+  }
+ }
+]

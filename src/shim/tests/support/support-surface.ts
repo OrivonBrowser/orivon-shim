@@ -98,6 +98,9 @@ export function notARefusal (value: unknown, member: string): string | undefined
 /** Whether a forked child's runtime sets the member on its process: it reads `undefined` on the page. */
 const setInForkedChild = (member: string): boolean => FORK_RUNTIME.includes(`proc.${member} =`)
 
+/** Members that Node itself holds as `undefined` (measured): they are keys of the module that read undefined, and the table files them present. */
+const UNDEFINED_IN_NODE: ReadonlySet<string> = new Set(['cluster._maxListeners'])
+
 /** What is wrong with one member of a Node row, against the surface of its module. */
 export function memberProblems (surface: Surface, module: string, member: string, level: SupportLevel, absent: boolean): string[] {
   const where = `${module}.${member}`
@@ -118,7 +121,7 @@ export function memberProblems (surface: Surface, module: string, member: string
     return problems
   }
   if (absent) return [`${where} is marked absent on a ${level} row`]
-  const exists = member in target && (value !== undefined || module === 'process')
+  const exists = member in target && (value !== undefined || module === 'process' || UNDEFINED_IN_NODE.has(where))
   if (!exists && !(module === 'process' && setInForkedChild(member))) return [`${where} is marked ${level} but reads undefined`]
   if (bodyIsRefusal(value)) return [`${where} is marked ${level} but it is a refusal`]
   return []

@@ -1,0 +1,373 @@
+[
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "times out",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "times out",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "is quick enough",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "subtest times out",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "infinite is none",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "suite timeout reaches tests",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "times out",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "test timed out after 20ms",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testTimeoutFailure",
+   "cause": "test timed out after 20ms"
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "times out"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "times out",
+  "testNumber": 1,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "test timed out after 20ms",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testTimeoutFailure",
+   "cause": "test timed out after 20ms"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "is quick enough",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "is quick enough",
+  "testNumber": 2,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "is quick enough"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "is quick enough",
+  "testNumber": 2,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "subtest times out",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "inner",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "inner",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "inner",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "test timed out after 20ms",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testTimeoutFailure",
+   "cause": "test timed out after 20ms"
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "subtest times out"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "inner"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 1,
+  "name": "inner",
+  "testNumber": 1,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "test timed out after 20ms",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testTimeoutFailure",
+   "cause": "test timed out after 20ms"
+  }
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "subtest times out",
+  "testNumber": 3,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "1 subtest failed",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "subtestsFailed",
+   "cause": "1 subtest failed"
+  }
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 1
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "subtest times out",
+  "testNumber": 3,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "1 subtest failed",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "subtestsFailed",
+   "cause": "1 subtest failed"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "infinite is none",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "infinite is none",
+  "testNumber": 4,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "infinite is none"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "infinite is none",
+  "testNumber": 4,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "suite timeout reaches tests",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "inherits",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "inherits",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "inherits",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "test timed out after 10ms",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testTimeoutFailure",
+   "cause": "test timed out after 10ms"
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "suite timeout reaches tests"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "inherits"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 1,
+  "name": "inherits",
+  "testNumber": 1,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "test timed out after 10ms",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testTimeoutFailure",
+   "cause": "test timed out after 10ms"
+  }
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "suite timeout reaches tests",
+  "testNumber": 5,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "1 subtest failed",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "subtestsFailed",
+   "cause": "1 subtest failed"
+  }
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 1
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "suite timeout reaches tests",
+  "testNumber": 5,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "1 subtest failed",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "subtestsFailed",
+   "cause": "1 subtest failed"
+  }
+ },
+ {
+  "type": "test:plan",
+  "nesting": 0,
+  "count": 5
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "tests 7"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "suites 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "pass 2"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "fail 2"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "cancelled 3"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "skipped 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "todo 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "duration_ms"
+ },
+ {
+  "type": "test:summary",
+  "success": false,
+  "counts": {
+   "tests": 7,
+   "failed": 2,
+   "passed": 2,
+   "cancelled": 3,
+   "skipped": 0,
+   "todo": 0,
+   "topLevel": 5,
+   "suites": 0
+  }
+ }
+]

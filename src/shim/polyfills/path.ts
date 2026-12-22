@@ -3,6 +3,7 @@
 // (path-glob.ts).
 
 import { nodeModule } from './module-proxy.js'
+import { pinNames } from '../pin-names.js'
 import { posix as posixFlavour, win32 } from './path-node.js'
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
@@ -28,4 +29,5 @@ members.posix = path
 win32.posix = path
 
 export const posix = path
-export default path
+// A bundle renames the function `format` is bound from, so the bound function keeps the name Node gives it.
+export default pinNames(path, { format: 'bound _format', 'posix.format': 'bound _format', 'win32.format': 'bound _format' })

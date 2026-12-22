@@ -1,0 +1,16 @@
+{
+ "handle": [
+  "Timeout",
+  100,
+  100
+ ],
+ "at99": 0,
+ "at100": 1,
+ "at350": 3,
+ "runAtAfter": 400,
+ "afterClear": 3,
+ "selfClearing": 3,
+ "runAllWithInterval": [
+  "interval"
+ ]
+}

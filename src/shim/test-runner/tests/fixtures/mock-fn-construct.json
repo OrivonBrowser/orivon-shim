@@ -1,0 +1,80 @@
+{
+ "isThing": true,
+ "isSpy": true,
+ "value": 5,
+ "recorded": [
+  {
+   "keys": [
+    "arguments",
+    "error",
+    "result",
+    "stack",
+    "target",
+    "this"
+   ],
+   "plainObject": true,
+   "arguments": [
+    5
+   ],
+   "result": {
+    "value": 5
+   },
+   "stackIsError": true,
+   "stackName": "Error",
+   "target": "Thing",
+   "thisIs": "object"
+  }
+ ],
+ "resultIsMade": true,
+ "thisIsMade": true,
+ "callWithoutNew": {
+  "threw": {
+   "name": "TypeError",
+   "message": "Class constructor Thing cannot be invoked without 'new'"
+  }
+ },
+ "recordedAfter": [
+  {
+   "keys": [
+    "arguments",
+    "error",
+    "result",
+    "stack",
+    "target",
+    "this"
+   ],
+   "plainObject": true,
+   "arguments": [
+    5
+   ],
+   "result": {
+    "value": 5
+   },
+   "stackIsError": true,
+   "stackName": "Error",
+   "target": "Thing",
+   "thisIs": "object"
+  },
+  {
+   "keys": [
+    "arguments",
+    "error",
+    "result",
+    "stack",
+    "target",
+    "this"
+   ],
+   "plainObject": true,
+   "arguments": [
+    1
+   ],
+   "error": {
+    "name": "TypeError",
+    "message": "Class constructor Thing cannot be invoked without 'new'"
+   },
+   "stackIsError": true,
+   "stackName": "Error",
+   "thisIs": "undefined"
+  }
+ ]
+}

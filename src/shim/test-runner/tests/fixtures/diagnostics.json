@@ -1,0 +1,194 @@
+[
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "reports",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "reports",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "subtest diagnostic",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "reports",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "reports"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "reports",
+  "testNumber": 1,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "one"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "two"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "subtest diagnostic",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "inner",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "inner",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "inner",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "subtest diagnostic"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "inner"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "inner",
+  "testNumber": 1,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 1,
+  "level": "info",
+  "message": "inner diagnostic"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "subtest diagnostic",
+  "testNumber": 2,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 1
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "subtest diagnostic",
+  "testNumber": 2,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "outer diagnostic"
+ },
+ {
+  "type": "test:plan",
+  "nesting": 0,
+  "count": 2
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "tests 3"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "suites 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "pass 3"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "fail 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "cancelled 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "skipped 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "todo 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "duration_ms"
+ },
+ {
+  "type": "test:summary",
+  "success": true,
+  "counts": {
+   "tests": 3,
+   "failed": 0,
+   "passed": 3,
+   "cancelled": 0,
+   "skipped": 0,
+   "todo": 0,
+   "topLevel": 2,
+   "suites": 0
+  }
+ }
+]

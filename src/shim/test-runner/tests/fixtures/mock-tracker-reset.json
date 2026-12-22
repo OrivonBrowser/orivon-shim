@@ -1,0 +1,13 @@
+{
+ "during": [
+  "mocked a",
+  2
+ ],
+ "afterRestoreAll": [
+  "a",
+  1
+ ],
+ "restoreAllAgain": "a",
+ "resetRestores": "a",
+ "resetEmpties": "replaced a third time"
+}

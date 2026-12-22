@@ -1,0 +1,26 @@
+{
+ "before": [
+  false,
+  true
+ ],
+ "during": [
+  "mocked",
+  true,
+  "base",
+  1
+ ],
+ "after": [
+  "base",
+  true,
+  true
+ ],
+ "builtin": [
+  "no max",
+  1
+ ],
+ "builtinRestored": 2,
+ "onFunction": [
+  "mocked helper",
+  1
+ ]
+}

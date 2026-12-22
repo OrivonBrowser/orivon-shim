@@ -1,0 +1,88 @@
+{
+ "optionsFirstCalls": 1,
+ "optionsSecond": [
+  "original",
+  1
+ ],
+ "optionsThird": [
+  "impl",
+  "impl",
+  "original",
+  3
+ ],
+ "errors": {
+  "string": {
+   "threw": {
+    "name": "TypeError",
+    "code": "ERR_INVALID_ARG_TYPE",
+    "message": "The \"original\" argument must be of type function. Received type string ('x')"
+   }
+  },
+  "nullFirst": {
+   "threw": {
+    "name": "TypeError",
+    "code": "ERR_INVALID_ARG_TYPE",
+    "message": "The \"original\" argument must be of type function. Received null"
+   }
+  },
+  "implString": {
+   "threw": {
+    "name": "TypeError",
+    "code": "ERR_INVALID_ARG_TYPE",
+    "message": "The \"implementation\" argument must be of type function. Received type string ('x')"
+   }
+  },
+  "implNull": {
+   "threw": {
+    "name": "TypeError",
+    "code": "ERR_INVALID_ARG_TYPE",
+    "message": "The \"implementation\" argument must be of type function. Received null"
+   }
+  },
+  "optionsString": {
+   "threw": {
+    "name": "TypeError",
+    "code": "ERR_INVALID_ARG_TYPE",
+    "message": "The \"options\" argument must be of type object. Received type string ('x')"
+   }
+  },
+  "optionsNull": {
+   "threw": {
+    "name": "TypeError",
+    "code": "ERR_INVALID_ARG_TYPE",
+    "message": "The \"options\" argument must be of type object. Received null"
+   }
+  },
+  "timesZero": {
+   "threw": {
+    "name": "RangeError",
+    "code": "ERR_OUT_OF_RANGE",
+    "message": "The value of \"options.times\" is out of range. It must be >= 1 && <= 9007199254740991. Received 0"
+   }
+  },
+  "timesFraction": {
+   "threw": {
+    "name": "RangeError",
+    "code": "ERR_OUT_OF_RANGE",
+    "message": "The value of \"options.times\" is out of range. It must be an integer. Received 1.5"
+   }
+  },
+  "timesString": {
+   "threw": {
+    "name": "TypeError",
+    "code": "ERR_INVALID_ARG_TYPE",
+    "message": "The \"options.times\" property must be of type number. Received type string ('1')"
+   }
+  },
+  "timesNegative": {
+   "threw": {
+    "name": "RangeError",
+    "code": "ERR_OUT_OF_RANGE",
+    "message": "The value of \"options.times\" is out of range. It must be >= 1 && <= 9007199254740991. Received -1"
+   }
+  },
+  "timesInfinity": {
+   "returned": true
+  }
+ }
+}

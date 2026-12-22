@@ -3,12 +3,15 @@
 //   node scripts/wasix-run.mjs [--dir <folder>] [--env K=V] [--cwd /p] [--serve <folder>] [--tty] [--argv0 <name>] <program.wasm> [args]
 // The folder is the program's `/` (a new empty one without --dir). ORIVON_WASIX_TRACE=1 prints each call with its
 // arguments and what it answered on stderr.
+// It ends its programs when it is told to end (SIGTERM, SIGINT, SIGHUP) or the process that started it goes, so nothing
+// is left behind holding a port. Windows tells neither.
 
 import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createHash } from 'node:crypto'
+import { Worker } from 'node:worker_threads'
 import esbuild from 'esbuild'
 import { buildGuest } from '../src/shim/wasix/tests/support/guest-bundle.mjs'
 
@@ -87,6 +90,34 @@ const write = (stream) => (data) => new Promise((resolve) => { stream.write(data
 // A reader that goes away must end the program, not crash the runner.
 process.stdout.on('error', () => process.exit(141))
 
+let kernel
+let toldToEnd
+/** Ends every program, so that the run finishes as one whose program ended, and answers `status`. */
+function end (status) {
+  if (toldToEnd !== undefined) return
+  toldToEnd = status
+  kernel?.close()
+  // Output nobody takes must not keep this process.
+  setTimeout(() => process.exit(status), 2000).unref()
+}
+for (const [signal, status] of [['SIGHUP', 129], ['SIGINT', 130], ['SIGTERM', 143]]) process.once(signal, () => end(status))
+
+/** Looks for the parent from a thread of its own, which still ends the process when the first one is too busy to. */
+function watchParent () {
+  const watcher = new Worker(`
+    const { parentPort, workerData } = require('node:worker_threads')
+    const looking = setInterval(() => {
+      if (process.ppid === workerData) return
+      clearInterval(looking)
+      parentPort.postMessage('gone')
+      setTimeout(() => process.kill(process.pid, 'SIGKILL'), 5000)
+    }, 500)
+  `, { eval: true, workerData: process.ppid })
+  watcher.on('message', () => end(129))
+  watcher.unref()
+}
+watchParent()
+
 const { module, guestSource } = await bundledHarness()
 // In a terminal the program's own line editing and Ctrl-C are what run, so this one passes each key as it is typed.
 if (options.terminal !== undefined && process.stdin.isTTY) process.stdin.setRawMode(true)
@@ -95,6 +126,10 @@ try {
   result = await module.runProgram(new Uint8Array(readFileSync(file)), {
     ...options,
     guestSource,
+    onStart: (running) => {
+      kernel = running
+      if (toldToEnd !== undefined) kernel.close()
+    },
     stdin: standardInput(module.InputQueue),
     stdout: write(process.stdout),
     stderr: write(process.stderr),
@@ -110,6 +145,7 @@ try {
 await Promise.all([process.stdout, process.stderr].map((stream) => new Promise((resolve) => { stream.write('', () => resolve()) })))
 process.stdin.destroy()
 if (result !== undefined) process.exitCode = result.signal === null ? result.code : 128 + result.signal
+if (toldToEnd !== undefined) process.exitCode = toldToEnd
 // Node joins its compiler threads before it ends, and the engine may still be optimising a large program that has
 // already ended: seconds of nothing. Replacing this process drops them.
 if (typeof process.execve === 'function' && process.platform !== 'win32') {

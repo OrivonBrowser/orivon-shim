@@ -72,6 +72,26 @@ export const REFUSAL_TARGETS: readonly RefusalTarget[] = [
     classifyImportName: 'otherHttp2Member',
     classifyExpr: 'otherHttp2Member'
   },
+  generic('assert/strict', 'polyfills/assert-strict.js', 'polyfills/generated/assert-strict.ts'),
+  {
+    specifier: '_http_common',
+    sourceModule: 'polyfills/legacy/http-common.js',
+    generatedFile: 'polyfills/legacy/generated/http-common.ts',
+    classifyModule: 'polyfills/legacy/refusals.js',
+    classifyImportName: 'otherHttpCommonMember',
+    classifyExpr: 'otherHttpCommonMember'
+  },
+  {
+    specifier: '_http_server',
+    sourceModule: 'polyfills/legacy/http-server.js',
+    generatedFile: 'polyfills/legacy/generated/http-server.ts',
+    classifyModule: 'polyfills/legacy/refusals.js',
+    classifyImportName: 'otherHttpServerMember',
+    classifyExpr: 'otherHttpServerMember'
+  },
+  generic('cluster', 'cluster/index.js', 'cluster/generated/cluster.ts'),
+  generic('inspector', 'inspector/index.js', 'inspector/generated/inspector.ts'),
+  generic('inspector/promises', 'inspector/promises.js', 'inspector/generated/inspector-promises.ts'),
   generic('child_process', 'child-process/index.js', 'child-process/generated/child-process.ts'),
   generic('wasi', 'wasi/node-wasi.js', 'wasi/generated/wasi.ts'),
   generic('dgram', 'net/dgram.js', 'net/generated/dgram.ts'),

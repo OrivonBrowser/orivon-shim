@@ -1,0 +1,42 @@
+[
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["read",{"ok":true}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports[`one 1`] = `\n\"value\"\n`;\n"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"one","ok":true}
+  ],
+  "log": [
+   ["read",{"ok":true}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports[`one 1`] = `\n\"value\"\n`;\n"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"unrelated","ok":true}
+  ],
+  "log": [],
+  "files": {
+   "suite.mjs.snapshot": "exports[`one 1`] = `\n\"value\"\n`;\n"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"no snapshot taken","ok":true}
+  ],
+  "log": [],
+  "files": {
+   "suite.mjs.snapshot": "exports[`one 1`] = `\n\"value\"\n`;\n"
+  }
+ }
+]

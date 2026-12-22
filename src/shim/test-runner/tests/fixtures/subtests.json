@@ -1,0 +1,633 @@
+[
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "parent",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "parent",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "first",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "first",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "subtests that are not awaited",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "subtests count as a failure",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "parent that ends",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "declares into a parent that ended",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "first",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "parent"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "first"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "first",
+  "testNumber": 1,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "second",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "second",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 2,
+  "name": "deep",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 2,
+  "name": "deep",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 2,
+  "name": "deep",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "second"
+ },
+ {
+  "type": "test:start",
+  "nesting": 2,
+  "name": "deep"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 2,
+  "name": "deep",
+  "testNumber": 1,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 2,
+  "name": "deep failure",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 2,
+  "name": "deep failure",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 2,
+  "name": "deep failure",
+  "testNumber": 2,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "deep",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "Error",
+    "message": "deep"
+   }
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 2,
+  "name": "deep failure"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 2,
+  "name": "deep failure",
+  "testNumber": 2,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "deep",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "Error",
+    "message": "deep"
+   }
+  }
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "second",
+  "testNumber": 2,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "1 subtest failed",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "subtestsFailed",
+   "cause": "1 subtest failed"
+  }
+ },
+ {
+  "type": "test:plan",
+  "nesting": 2,
+  "count": 2
+ },
+ {
+  "type": "test:fail",
+  "nesting": 1,
+  "name": "second",
+  "testNumber": 2,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "1 subtest failed",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "subtestsFailed",
+   "cause": "1 subtest failed"
+  }
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "third",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "third",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "third",
+  "testNumber": 3,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "third"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "third",
+  "testNumber": 3,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "parent",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "1 subtest failed",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "subtestsFailed",
+   "cause": "1 subtest failed"
+  }
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 3
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "parent",
+  "testNumber": 1,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "1 subtest failed",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "subtestsFailed",
+   "cause": "1 subtest failed"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "subtests that are not awaited",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "slow",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "slow",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "fast",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "slow",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "subtests that are not awaited"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "slow"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "slow",
+  "testNumber": 1,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "fast",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "fast",
+  "testNumber": 2,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "fast"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 1,
+  "name": "fast",
+  "testNumber": 2,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "subtests that are not awaited",
+  "testNumber": 2,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 2
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "subtests that are not awaited",
+  "testNumber": 2,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "subtests count as a failure",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 1,
+  "name": "bad",
+  "kind": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 1,
+  "name": "bad",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 1,
+  "name": "bad",
+  "testNumber": 1,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "bad",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "Error",
+    "message": "bad"
+   }
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "subtests count as a failure"
+ },
+ {
+  "type": "test:start",
+  "nesting": 1,
+  "name": "bad"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 1,
+  "name": "bad",
+  "testNumber": 1,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "bad",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "testCodeFailure",
+   "cause": {
+    "name": "Error",
+    "message": "bad"
+   }
+  }
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "subtests count as a failure",
+  "testNumber": 3,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "1 subtest failed",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "subtestsFailed",
+   "cause": "1 subtest failed"
+  }
+ },
+ {
+  "type": "test:plan",
+  "nesting": 1,
+  "count": 1
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "subtests count as a failure",
+  "testNumber": 3,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "1 subtest failed",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "subtestsFailed",
+   "cause": "1 subtest failed"
+  }
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "parent that ends",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "parent that ends",
+  "testNumber": 4,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "parent that ends"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "parent that ends",
+  "testNumber": 4,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "declares into a parent that ended",
+  "kind": "test"
+ },
+ {
+  "type": "test:enqueue",
+  "nesting": 0,
+  "name": "too late",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "declares into a parent that ended",
+  "testNumber": 5,
+  "detailsType": "test",
+  "passed": true
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "declares into a parent that ended"
+ },
+ {
+  "type": "test:pass",
+  "nesting": 0,
+  "name": "declares into a parent that ended",
+  "testNumber": 5,
+  "detailsType": "test"
+ },
+ {
+  "type": "test:dequeue",
+  "nesting": 0,
+  "name": "too late",
+  "kind": "test"
+ },
+ {
+  "type": "test:complete",
+  "nesting": 0,
+  "name": "too late",
+  "testNumber": 6,
+  "detailsType": "test",
+  "passed": false,
+  "error": {
+   "name": "Error",
+   "message": "test could not be started because its parent finished",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "parentAlreadyFinished",
+   "cause": "test could not be started because its parent finished"
+  }
+ },
+ {
+  "type": "test:start",
+  "nesting": 0,
+  "name": "too late"
+ },
+ {
+  "type": "test:fail",
+  "nesting": 0,
+  "name": "too late",
+  "testNumber": 6,
+  "detailsType": "test",
+  "error": {
+   "name": "Error",
+   "message": "test could not be started because its parent finished",
+   "code": "ERR_TEST_FAILURE",
+   "failureType": "parentAlreadyFinished",
+   "cause": "test could not be started because its parent finished"
+  }
+ },
+ {
+  "type": "test:plan",
+  "nesting": 0,
+  "count": 6
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "tests 14"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "suites 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "pass 8"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "fail 6"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "cancelled 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "skipped 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "todo 0"
+ },
+ {
+  "type": "test:diagnostic",
+  "nesting": 0,
+  "level": "info",
+  "message": "duration_ms"
+ },
+ {
+  "type": "test:summary",
+  "success": false,
+  "counts": {
+   "tests": 14,
+   "failed": 6,
+   "passed": 8,
+   "cancelled": 0,
+   "skipped": 0,
+   "todo": 0,
+   "topLevel": 6,
+   "suites": 0
+  }
+ }
+]

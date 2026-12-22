@@ -41,7 +41,8 @@ await build({
 ```
 
 Every Node builtin the shim has a module for (`fs`, `net`, `http`, `child_process`, `events`, ...,
-bare and `node:`-prefixed) now resolves to it. Any other builtin (`cluster`, `v8`, ...) fails the
+bare and `node:`-prefixed) now resolves to it, which is every specifier of Node 24.11.1's
+`module.builtinModules`. A builtin the shim has no module for (one a newer Node adds) fails the
 build with an error naming the specifier and the file that imported it, rather than failing when
 the bundle runs. `virtualRoot` is `/orivon/app`, the one directory that `process.cwd()`,
 `os.homedir()` and the app's files agree on.
@@ -88,12 +89,13 @@ in Node. A bundler needs no plugin of this package, only an alias per name, and 
 ```json
 { "schema": 1,
   "modules": { "fs": "@orivon/shim/node/fs", "node:fs": "@orivon/shim/node/fs", "node:sqlite": "@orivon/shim/node/sqlite", "electron": "@orivon/shim/electron" },
-  "unmapped": ["cluster", "node:test", "v8"] }
+  "unmapped": [] }
 ```
 
 Alias each name exactly: a prefix alias also captures subpaths. A name in `unmapped` is a builtin the shim has no
 module for, as `missing.node` of [`support.json`](src/shim/support.json) lists it (bare, or `node:`-prefixed where only
-that form is one), and a build that imports one should fail naming it. What each bundler needs, as [`scripts/tests/dist-bundlers.test.ts`](scripts/tests/dist-bundlers.test.ts) builds a
+that form is one), and a build that imports one should fail naming it. The list is empty while every builtin of
+Node 24.11.1 has a module, as in this version. What each bundler needs, as [`scripts/tests/dist-bundlers.test.ts`](scripts/tests/dist-bundlers.test.ts) builds a
 page that imports `node:fs` and `http`, requires `path`, and imports a CommonJS package that requires `path` and
 `events`:
 

@@ -36,6 +36,8 @@ import { fetchFrom, rawExchange, stopServers } from './support/http-server-harne
 import { pageStream } from './support/page-stream.js'
 import { shimEsbuildPlugin } from './support/shim-esbuild-plugin.js'
 import { loadSurface } from './support/support-surface.js'
+import { inNode as replInNode, inShim as replInShim, type Context as ReplContext } from '../repl/tests/repl-support.js'
+import { inNode as domainInNode, inShim as domainInShim, withPage as withDomainPage } from '../polyfills/tests/domain-support.js'
 import type { SupportTable, SupportTableRow } from '../support-table.js'
 
 const require = createRequire(import.meta.url)
@@ -59,6 +61,17 @@ async function fate (promise: Promise<unknown>): Promise<'resolved' | 'rejected'
 function eventEmitterRowNote (): string {
   const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ runtime: string, name: string, rows: Array<{ members: string[], note: string }> }> }
   return table.modules.find((module) => module.runtime === 'node' && module.name === 'events')?.rows.find((row) => row.members.includes('once'))?.note ?? ''
+}
+
+/** The note of the `v8` row that holds `member`. */
+function v8RowNote (member: string): string {
+  const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ runtime: string, name: string, rows: Array<{ members: string[], note: string }> }> }
+  return table.modules.find((module) => module.runtime === 'node' && module.name === 'v8')?.rows.find((row) => row.members.includes(member))?.note ?? ''
+}
+
+/** The note of the `v8` row that holds `serialize`. */
+function serializerRowNote (): string {
+  return v8RowNote('serialize')
 }
 
 /** The rows of a Node module in `support.json`, each with the level and the note it holds. */
@@ -706,6 +719,392 @@ describe('where a member works but not as Node does', () => {
     expect(row?.note).toMatch(/timer[^.]*unhandled rejection[^.]*page's own handlers/)
     expect(row?.note).toMatch(/forked child or a thread/)
     expect(row?.note).not.toMatch(/\(a tick, an immediate, an unhandled rejection\)/)
+  })
+})
+
+describe('sys and punycode, the two modules whose deprecation warning the shim does not print', () => {
+  interface Row { level: string, members: string[], note?: string, report?: string }
+  const rowsOf = (name: string): Row[] => {
+    const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ name: string, rows: Row[] }> }
+    return table.modules.find((module) => module.name === name)?.rows ?? []
+  }
+
+  it('sys is util, and each row of it is util\'s: a `full` one is filed `different` for the warning it lacks, the others keep their note and report', async () => {
+    const sys = (await import('../polyfills/sys.js')).default
+    const util = (await import('../polyfills/util.js')).default
+    expect(sys).toBe(util)
+    const utilRows = rowsOf('util')
+    const sysRows = rowsOf('sys')
+    expect(sysRows).toHaveLength(utilRows.length)
+    utilRows.forEach((row, index) => {
+      const own = sysRows[index] as Row
+      expect(own.members).toEqual(row.members)
+      if (row.level === 'full') {
+        expect(own.level).toBe('different')
+        expect(own.note).toContain('DEP0025')
+      } else {
+        expect({ level: own.level, note: own.note, report: own.report }).toEqual({ level: row.level, note: row.note, report: row.report })
+      }
+    })
+    expect(utilRows.some((row) => row.level === 'full')).toBe(true)
+  })
+
+  it('Node prints DEP0025 for sys and DEP0040 for punycode when a file outside node_modules requires them, and the shim prints neither as either loads', async () => {
+    const codes = (script: string): string[] => {
+      const { stdout } = spawnSync(process.execPath, ['-e', `process.on('warning', (w) => console.log(w.code)); ${script}`], { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '' } })
+      return stdout.split('\n').filter((line) => line !== '').sort()
+    }
+    expect(codes("require('node:sys'); require('node:punycode')")).toEqual(['DEP0025', 'DEP0040'])
+
+    const warned: Array<{ code?: string }> = []
+    const handler = (warning: { code?: string }): void => { warned.push(warning) }
+    process.on('warning', handler)
+    try {
+      const { default: punycode } = await import('../polyfills/punycode.js')
+      const { default: sys } = await import('../polyfills/sys.js')
+      expect([typeof punycode.encode, typeof sys.format]).toEqual(['function', 'function'])
+      await sleep(30)
+    } finally {
+      process.off('warning', handler)
+    }
+    expect(warned.map((warning) => warning.code)).toEqual([])
+  })
+
+  it('the punycode row says what differs: the warning', () => {
+    const rows = rowsOf('punycode')
+    expect(rows.map((row) => row.level)).toEqual(['different'])
+    expect(rows[0]?.note).toContain('DEP0040')
+  })
+})
+
+describe('where v8 and trace_events work but not as Node\'s do', () => {
+  const hexOf = (bytes: Uint8Array): string => Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+
+  it('v8.serialize writes a few values in another form than V8, which Node reads back as the same value', async () => {
+    const shim = (await import('../v8/v8.js')).default
+    const { default: nodeV8 } = await import('node:v8')
+    const held = [1.5, 2]
+    const sliced = ('\u0100' + 'a'.repeat(14)).slice(1)
+    const accessor = [1, 2]
+    Object.defineProperty(accessor, '0', { get () { return 5 }, enumerable: true, configurable: true })
+    for (const value of [held, sliced, accessor]) {
+      const ours = shim.serialize(value)
+      expect(hexOf(ours)).not.toBe(nodeV8.serialize(value).toString('hex'))
+      expect(nodeV8.deserialize(Buffer.from(ours))).toEqual(nodeV8.deserialize(nodeV8.serialize(value)))
+    }
+  })
+
+  it('v8.serialize writes an array V8 holds with holes in the dense form, where Node writes it sparse', async () => {
+    const shim = (await import('../v8/v8.js')).default
+    const { default: nodeV8 } = await import('node:v8')
+    const holey = Array<number>(2)
+    holey[0] = 1
+    holey[1] = 2
+    const outOfOrder: number[] = []
+    outOfOrder[1] = 1
+    outOfOrder[0] = 2
+    const deleted = [1, 2, 3]
+    delete deleted[1]
+    deleted[1] = 2
+    for (const array of [holey, outOfOrder, deleted]) {
+      expect(nodeV8.serialize(array).toString('hex').slice(0, 6)).toBe('ff0f61')
+      expect(hexOf(shim.serialize(array)).slice(0, 6)).toBe('ff0f41')
+      expect(nodeV8.deserialize(Buffer.from(shim.serialize(array)))).toEqual(array)
+    }
+    expect(serializerRowNote()).toMatch(/holes in its element store.*sparse form.*dense/)
+  })
+
+  it('v8.serialize writes a Proxy as the object it stands for, where Node refuses it', async () => {
+    const shim = (await import('../v8/v8.js')).default
+    const { default: nodeV8 } = await import('node:v8')
+    expect(() => nodeV8.serialize(new Proxy({ a: 1 }, {}))).toThrow(/could not be cloned/)
+    expect(shim.deserialize(shim.serialize(new Proxy({ a: 1 }, {})))).toEqual({ a: 1 })
+    expect(serializerRowNote()).toContain('`Proxy`')
+  })
+
+  it('v8.serialize writes a platform object of the page as a plain object, where Node refuses it', async () => {
+    const shim = (await import('../v8/v8.js')).default
+    const { default: nodeV8 } = await import('node:v8')
+    const { port1, port2 } = new MessageChannel()
+    try {
+      expect(() => nodeV8.serialize(port1)).toThrow(/Unserializable host object: MessagePort/)
+      expect(hexOf(shim.serialize(port1))).toBe('ff0f6f7b00')
+      expect(shim.deserialize(shim.serialize({ port: port1 }))).toEqual({ port: {} })
+      expect(serializerRowNote()).toContain('platform object')
+      expect(serializerRowNote()).toContain('`MessagePort`')
+    } finally {
+      port1.close()
+      port2.close()
+    }
+  })
+
+  it('v8.deserialize copies a view it cannot align into a slice of the buffer pool, as Node does, and holds the three deserializer names `full`', async () => {
+    const shim = (await import('../v8/v8.js')).default
+    const { default: nodeV8 } = await import('node:v8')
+    // The bytes of a view start at offset 5 of the stream when their length is a one-byte varint and at 7 when it is a
+    // three-byte one (16 KiB or more), which two does not divide; at 6, between, it does.
+    const sizes = [2, 9000]
+    for (const length of sizes) {
+      const written = nodeV8.serialize(new Uint16Array(Array.from({ length }, (_, index) => index)))
+      const own = Buffer.from(new Uint8Array(written).buffer, 0, written.length)
+      const theirs = nodeV8.deserialize(own) as Uint16Array
+      const ours = shim.deserialize(own) as Uint16Array
+      expect(Array.from(ours)).toEqual(Array.from(theirs))
+      // A small copy is a slice of the 8 KiB pool, a copy of 4 KiB or more is a buffer of its own size, in both.
+      expect([ours.buffer.byteLength, ours.byteOffset + ours.byteLength <= ours.buffer.byteLength]).toEqual([theirs.buffer.byteLength, true])
+      expect(ours.buffer.byteLength).toBe(length === 2 ? 8192 : ours.byteLength)
+      expect(ours.buffer.byteLength).toBe(theirs.buffer.byteLength)
+    }
+    for (const member of ['Deserializer', 'DefaultDeserializer', 'deserialize']) expect([member, v8RowNote(member)]).toEqual([member, ''])
+    // A view the stream holds aligned is read in place by both, so nothing differs there.
+    const aligned = nodeV8.serialize(new Uint16Array(100))
+    const alignedOwn = Buffer.from(new Uint8Array(aligned).buffer, 0, aligned.length)
+    const alignedTheirs = nodeV8.deserialize(alignedOwn) as Uint16Array
+    const alignedOurs = shim.deserialize(alignedOwn) as Uint16Array
+    expect([alignedOurs.buffer.byteLength, alignedOurs.byteOffset]).toEqual([alignedTheirs.buffer.byteLength, alignedTheirs.byteOffset])
+  })
+
+  it('v8 heap statistics are the page\'s figures, or zeros under a 2 GiB limit where it has none', async () => {
+    const shim = (await import('../v8/v8.js')).default
+    const { default: nodeV8 } = await import('node:v8')
+    expect((globalThis.performance as { memory?: unknown }).memory).toBeUndefined()
+    expect(shim.getHeapStatistics()).toMatchObject({ used_heap_size: 0, total_heap_size: 0, heap_size_limit: 2 ** 31 })
+    expect(nodeV8.getHeapStatistics().used_heap_size).toBeGreaterThan(0)
+    expect(shim.getHeapSpaceStatistics().filter((space) => space.space_used_size > 0)).toEqual([])
+    expect(shim.getCppHeapStatistics('brief')).toMatchObject({ committed_size_bytes: 0, resident_size_bytes: 0, used_size_bytes: 0 })
+  })
+
+  it('v8.isStringOneByteRepresentation cannot see a string V8 holds in two bytes', async () => {
+    const shim = (await import('../v8/v8.js')).default
+    const { default: nodeV8 } = await import('node:v8')
+    const sliced = ('\u0100' + 'a'.repeat(14)).slice(1)
+    expect(nodeV8.isStringOneByteRepresentation(sliced)).toBe(false)
+    expect(shim.isStringOneByteRepresentation(sliced)).toBe(true)
+  })
+
+  it('v8.GCProfiler records no collections, and the flag and snapshot-limit setters set nothing', async () => {
+    const shim = (await import('../v8/v8.js')).default
+    const profiler = new shim.GCProfiler()
+    profiler.start()
+    expect(Array.from({ length: 2e4 }, () => ({ filler: new Array(50) }))).toHaveLength(2e4)
+    expect(profiler.stop()).toMatchObject({ version: 1, statistics: [] })
+    expect(shim.setFlagsFromString('--no-such-flag')).toBeUndefined()
+    expect(shim.setHeapSnapshotNearHeapLimit(1)).toBeUndefined()
+  })
+
+  it('trace_events enables categories and traces nothing', async () => {
+    const shim = (await import('../polyfills/trace-events.js')).default
+    const tracing = shim.createTracing({ categories: ['node.perf', 'v8'] })
+    tracing.enable()
+    expect(shim.getEnabledCategories()).toBe('node.perf,v8')
+    tracing.disable()
+    expect(shim.getEnabledCategories()).toBeUndefined()
+  })
+})
+
+describe('cluster and inspector', () => {
+  type Sess = { connect (): void, disconnect (): void, post (...args: unknown[]): void, on (name: string, listener: (message: { params: { type: string, args: Array<{ value: unknown }> } }) => void): unknown }
+  const evaluate = (session: Sess, expression: string): { error?: string | undefined, result?: unknown } => {
+    let answer: { error?: string | undefined, result?: unknown } | undefined
+    session.post('Runtime.evaluate', { expression }, (error: { code?: string } | null, result?: unknown) => { answer = error === null ? { result } : { error: error.code } })
+    return answer ?? { error: 'not answered' }
+  }
+
+  it('a page is the cluster\'s primary with Node\'s constants, and fork() with no entry module refuses by name', async () => {
+    const nodeCluster = require('node:cluster') as { isPrimary: boolean, isMaster: boolean, isWorker: boolean, SCHED_NONE: number, SCHED_RR: number, _maxListeners: unknown }
+    const { def } = await loadSurface('cluster')
+    expect([def.isPrimary, def.isMaster, def.isWorker, def.SCHED_NONE, def.SCHED_RR, def._maxListeners]).toEqual([nodeCluster.isPrimary, nodeCluster.isMaster, nodeCluster.isWorker, nodeCluster.SCHED_NONE, nodeCluster.SCHED_RR, nodeCluster._maxListeners])
+    // Node's default `exec` is process.argv[1]; a page has none, and the refusal names the way out.
+    const { createPrimary } = await import('../cluster/primary.js')
+    const page = createPrimary({ env: {}, argv: [], execArgv: [], platform: 'linux', nextTick: process.nextTick.bind(process) })
+    expect(() => page.fork()).toThrow(/setupPrimary\(\{ exec: '\/worker\.js' \}\)/)
+    expect(page.settings).toEqual({ args: [], exec: undefined, execArgv: [], silent: false })
+  })
+
+  it('a named import of settings is the object at load, and setupPrimary gives the cluster a new one', async () => {
+    const { def, ns } = await loadSurface('cluster')
+    const before = (ns as { settings: unknown }).settings
+    ;(def.setupPrimary as (options: unknown) => void)({ exec: '/worker.js' })
+    expect((ns as { settings: unknown }).settings).toBe(before)
+    expect(def.settings).not.toBe(before)
+    expect((def.settings as { exec: string }).exec).toBe('/worker.js')
+  })
+
+  it('inspector answers url, close and waitForDebugger as Node does with no inspector open, and open() refuses by name after Node\'s checks', async () => {
+    const nodeInspector = (await import('node:inspector')).default as unknown as Record<string, (...args: unknown[]) => unknown>
+    const { def } = await loadSurface('inspector') as unknown as { def: Record<string, (...args: unknown[]) => unknown> }
+    expect([def.url!(), def.close!()]).toEqual([nodeInspector.url!(), nodeInspector.close!()])
+    const caught = (run: () => unknown): unknown => { try { run(); return 'no throw' } catch (error) { return [(error as { code?: string }).code, (error as Error).message] } }
+    expect(caught(() => def.waitForDebugger!())).toEqual(caught(() => nodeInspector.waitForDebugger!()))
+    expect(caught(() => def.open!(70000))).toEqual(caught(() => nodeInspector.open!(70000)))
+    expect(caught(() => def.open!(9229))).toMatchObject({ length: 2 })
+    expect(() => def.open!(9229)).toThrow(/orivon-node-shim/)
+  })
+
+  it('Runtime.evaluate is an indirect eval: a let does not outlive its expression, where V8 keeps it for the next call', async () => {
+    const nodeInspector = (await import('node:inspector')).default as unknown as { Session: new () => Sess }
+    const { Session } = await import('../inspector/session.js')
+    const [shim, real] = [new Session() as unknown as Sess, new nodeInspector.Session()]
+    for (const session of [shim, real]) session.connect()
+    try {
+      // Two names: V8's session declares its let in the global scope this test's own page shares.
+      evaluate(shim, 'let claimsKeptByShim = 5')
+      evaluate(real, 'let claimsKeptByNode = 5')
+      expect(evaluate(real, 'claimsKeptByNode')).toMatchObject({ result: { result: { type: 'number', value: 5 } } })
+      expect(evaluate(shim, 'claimsKeptByShim')).toMatchObject({ result: { exceptionDetails: { text: 'Uncaught' } } })
+    } finally {
+      shim.disconnect()
+      real.disconnect()
+    }
+  })
+
+  it('an unknown method fails ERR_INSPECTOR_COMMAND as in Node, and the console reaches a session that enabled Runtime only from then on', async () => {
+    const nodeInspector = (await import('node:inspector')).default as unknown as { Session: new () => Sess }
+    const { Session } = await import('../inspector/session.js')
+    const { console: inspectorConsole } = await import('../inspector/index.js')
+    const sessions = [new Session() as unknown as Sess, new nodeInspector.Session()]
+    for (const session of sessions) session.connect()
+    try {
+      const answers = sessions.map((session) => evaluateMethod(session, 'Nothing.here'))
+      expect(answers[0]).toEqual(answers[1])
+      const heard: unknown[] = []
+      sessions[0]!.on('Runtime.consoleAPICalled', (message) => { heard.push([message.params.type, message.params.args.map((arg) => arg.value)]) })
+      inspectorConsole.log('before')
+      sessions[0]!.post('Runtime.enable')
+      inspectorConsole.log('after', 1)
+      expect(heard).toEqual([['log', ['after', 1]]])
+    } finally {
+      for (const session of sessions) session.disconnect()
+    }
+  })
+})
+
+function evaluateMethod (session: { post (...args: unknown[]): void }, method: string): unknown {
+  let answer: unknown
+  session.post(method, (error: { code?: string, message: string } | null) => { answer = error === null ? 'ok' : [error.code, error.message] })
+  return answer
+}
+
+describe('domain follows what async_hooks reports, and a page reports less than Node', () => {
+  const PROMISES = `
+    const d = domain.create()
+    d.run(() => {
+      Promise.resolve().then(() => log('then carried', domain.active === d))
+      ;(async () => { await null; log('await carried', domain.active === d) })()
+    })`
+
+  it('a promise continuation and an await carry the domain in Node, and in a page they do not', async () => {
+    const node = domainInNode(PROMISES)
+    const page = await domainInShim(PROMISES)
+    expect([...node.log].sort()).toEqual(['await carried true', 'then carried true'])
+    expect([...page.log].sort()).toEqual(['await carried false', 'then carried false'])
+  })
+
+  it('an error thrown from a timer\'s callback is thrown at whoever runs the timer, and no domain hears it', async () => {
+    // The page's timers over a function the test runs by hand: what the callback throws leaves it, where Node hands it to process._fatalException.
+    const callbacks: Array<() => void> = []
+    const heard: string[] = []
+    const thrown = await withDomainPage(async (page) => {
+      const domain = (await import('../polyfills/domain.js')).default
+      const d = domain.create()
+      d.on('error', (e: Error) => heard.push(e.message))
+      d.run(() => { globalThis.setTimeout(() => { throw new Error('from a timer') }, 1) })
+      let error: unknown
+      try { callbacks.at(-1)?.() } catch (e) { error = e }
+      expect(page.crashes).toEqual([])
+      return (error as Error | undefined)?.message
+    }, 0, { setTimeout: (callback: () => void) => callbacks.push(callback), clearTimeout: () => {} })
+    expect(thrown).toBe('from a timer')
+    expect(heard).toEqual([])
+    const node = domainInNode("const d = domain.create(); d.on('error', (e) => log('heard', e.message)); d.run(() => { setTimeout(() => { throw new Error('from a timer') }, 1) })")
+    expect(node.log).toEqual(['heard from a timer'])
+  })
+})
+
+describe('repl runs in the page\'s realm, and says so', () => {
+  const lines = (input: string[], options: Record<string, unknown> = {}) => async ({ repl, input: stream, output, send }: ReplContext): Promise<void> => {
+    repl.start({ input: stream, output, terminal: false, prompt: '> ', ...options })
+    for (const line of input) await send(line + '\n')
+  }
+
+  it('a var and a let outlive their lines, as in Node', async () => {
+    const session = lines(['var keptVar = 1', 'let keptLet = 2', 'keptVar', 'keptLet'])
+    expect((await replInShim(session)).out).toBe((await replInNode(session)).out)
+  })
+
+  it('with useGlobal, a second let of a name is refused by Node only', async () => {
+    const session = lines(['let twice = 1', 'let twice = 3', 'twice'], { useGlobal: true })
+    expect((await replInNode(session)).out).toContain('already been declared')
+    expect((await replInShim(session)).out).toBe('> undefined\n> undefined\n> 1\n> ')
+  })
+
+  it('a strict var prints its value in the page only', async () => {
+    const session = async (context: ReplContext): Promise<void> => { await lines(['var strictKept = 7'], { replMode: context.repl.REPL_MODE_STRICT })(context) }
+    expect((await replInNode(session)).out).toBe('> undefined\n> ')
+    expect((await replInShim(session)).out).toBe('> 7\n> ')
+  })
+
+  it('global is not the globalThis of the code in the page', async () => {
+    const session = lines(['global === globalThis'])
+    expect((await replInNode(session)).out).toBe('> true\n> ')
+    expect((await replInShim(session)).out).toBe('> false\n> ')
+  })
+
+  it('an error a timer throws is printed by Node only', async () => {
+    const page: unknown[] = []
+    const take = (error: unknown): void => { page.push(error) }
+    const session = lines(['setTimeout(() => { throw new Error("from a timer") }, 0), 1', '2'])
+    expect((await replInNode(session)).out).toContain('Uncaught Error: from a timer')
+    const others = process.listeners('uncaughtException')
+    process.removeAllListeners('uncaughtException')
+    process.on('uncaughtException', take)
+    try {
+      expect((await replInShim(session)).out).toBe('> 1\n> 2\n> ')
+    } finally {
+      process.removeListener('uncaughtException', take)
+      for (const listener of others) process.on('uncaughtException', listener)
+    }
+    expect(page).toHaveLength(1)
+  })
+})
+
+describe('node:test and node:test/reporters', () => {
+  it('node:test has all of Node\'s 15 names in Node\'s order', async () => {
+    const { def } = await loadSurface('test')
+    const nodeTest = require('node:test') as Record<string, unknown>
+    const have = Object.keys(def).filter((name) => name !== 'default')
+    expect(have).toEqual(Object.keys(nodeTest))
+    expect(have).toHaveLength(15)
+    expect(typeof def.mock).toBe('object')
+  })
+
+  it('every one of the 15 names has the type Node\'s has, and snapshot its two functions', async () => {
+    const { def } = await loadSurface('test')
+    const nodeTest = require('node:test') as { snapshot: object }
+    for (const name of Object.keys(nodeTest)) expect(typeof def[name], name).toBe(typeof (nodeTest as Record<string, unknown>)[name])
+    const snapshot = def.snapshot as Record<string, unknown>
+    expect(Object.keys(snapshot)).toEqual(Object.keys(nodeTest.snapshot))
+    expect(typeof snapshot.setDefaultSnapshotSerializers).toBe('function')
+    expect(typeof snapshot.setResolveSnapshotPath).toBe('function')
+    expect(() => (snapshot.setResolveSnapshotPath as (fn: unknown) => void)('x')).toThrow('The "fn" argument must be of type function. Received type string (\'x\')')
+  })
+
+  it('mock has fn, method, property and timers, and module refuses by name', async () => {
+    const { def } = await loadSurface('test')
+    const mock = def.mock as { fn: unknown, method: unknown, getter: unknown, setter: unknown, property: unknown, reset: unknown, restoreAll: unknown, timers: { enable: unknown, tick: unknown, runAll: unknown, setTime: unknown, reset: unknown }, module: () => unknown }
+    for (const name of ['fn', 'method', 'getter', 'setter', 'property', 'reset', 'restoreAll'] as const) expect(typeof mock[name]).toBe('function')
+    for (const name of ['enable', 'tick', 'runAll', 'setTime', 'reset'] as const) expect(typeof mock.timers[name]).toBe('function')
+    expect(() => mock.module()).toThrow(/mock\.module\(\) hooks the module loader/)
+  })
+
+  it('run refuses by name: a page starts no process per test file', async () => {
+    const { def } = await loadSurface('test')
+    expect(() => (def.run as () => unknown)()).toThrow(/test\.run\(\) starts a process per test file/)
+  })
+
+  it('node:test/reporters has the five reporters in Node\'s order', async () => {
+    const { def } = await loadSurface('test/reporters')
+    expect(Object.keys(def)).toEqual(Object.keys(require('node:test/reporters') as object))
   })
 })
 

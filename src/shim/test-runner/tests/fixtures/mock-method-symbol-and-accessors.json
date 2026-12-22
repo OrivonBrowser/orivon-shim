@@ -1,0 +1,51 @@
+{
+ "symbol": [
+  "mocked symbol",
+  1
+ ],
+ "getter": [
+  100,
+  1
+ ],
+ "setter": [
+  6,
+  1,
+  [
+   {
+    "keys": [
+     "arguments",
+     "error",
+     "result",
+     "stack",
+     "target",
+     "this"
+    ],
+    "plainObject": true,
+    "arguments": [
+     5
+    ],
+    "stackIsError": true,
+    "stackName": "Error",
+    "thisIs": "accessor"
+   }
+  ]
+ ],
+ "restored": [
+  700,
+  7
+ ],
+ "viaOption": [
+  "viaOption",
+  1
+ ],
+ "defaultGetter": [
+  700,
+  1
+ ],
+ "descriptorAfterReset": [
+  "function",
+  "function",
+  true,
+  true
+ ]
+}

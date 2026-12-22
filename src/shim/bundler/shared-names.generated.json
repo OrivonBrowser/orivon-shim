@@ -1,5 +1,7 @@
 {
   "read": {
+    "_http_common": ["HTTPParser","freeParser"],
+    "_http_server": ["_connectionListener"],
     "child_process": ["_forkChild"],
     "dgram": ["_createSocketHandle"],
     "http": ["_connectionListener"],

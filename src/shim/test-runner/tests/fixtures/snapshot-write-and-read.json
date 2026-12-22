@@ -1,0 +1,90 @@
+[
+ {
+  "outcomes": [
+   {"nesting":0,"name":"basic","ok":true},
+   {"nesting":1,"name":"inner one","ok":true},
+   {"nesting":1,"name":"inner two `quoted` ${x}","ok":true},
+   {"nesting":0,"name":"outer","ok":true},
+   {"nesting":0,"name":"with serializer","ok":true},
+   {"nesting":1,"name":"child","ok":true},
+   {"nesting":1,"name":"child","ok":true},
+   {"nesting":0,"name":"subtests","ok":true},
+   {"nesting":0,"name":"plan","ok":true},
+   {"nesting":0,"name":"detached","ok":true},
+   {"nesting":0,"name":"same name","ok":true},
+   {"nesting":0,"name":"same name","ok":true},
+   {"nesting":0,"name":"quote \" and \\ and \n newline","ok":true},
+   {"nesting":0,"name":"unicode ünï ✓","ok":true},
+   {"nesting":0,"name":"`tick` ${x}","ok":true}
+  ],
+  "log": [
+   ["object",{"ok":true}],
+   ["escapes",{"ok":true}],
+   ["undefined",{"ok":true}],
+   ["null",{"ok":true}],
+   ["number",{"ok":true}],
+   ["empty array",{"ok":true}],
+   ["date",{"ok":true}],
+   ["one",{"ok":true}],
+   ["two",{"ok":true}],
+   ["three",{"ok":true}],
+   ["upper",{"ok":true}],
+   ["first child",{"ok":true}],
+   ["second child",{"ok":true}],
+   ["parent after children",{"ok":true}],
+   ["detached",{"ok":true}],
+   ["first",{"ok":true}],
+   ["second",{"ok":true}],
+   ["quotes",{"ok":true}],
+   ["unicode",{"ok":true}],
+   ["tick",{"ok":true}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports[`\\`tick\\` \\${x} 1`] = `\n\"t\"\n`;\n\nexports[`basic 1`] = `\n{\n  \"a\": 1,\n  \"b\": [\n    1,\n    2,\n    \"x\"\n  ]\n}\n`;\n\nexports[`basic 2`] = `\n\"text with \\`tick\\` and \\${dollar} and \\\\\\\\ backslash\\\\nline2\"\n`;\n\nexports[`basic 3`] = `\nundefined\n`;\n\nexports[`basic 4`] = `\nnull\n`;\n\nexports[`basic 5`] = `\n12\n`;\n\nexports[`basic 6`] = `\n[]\n`;\n\nexports[`basic 7`] = `\n\"1970-01-01T00:00:00.000Z\"\n`;\n\nexports[`detached 1`] = `\n\"d\"\n`;\n\nexports[`outer > inner one 1`] = `\n{\n  \"n\": 1\n}\n`;\n\nexports[`outer > inner two \\`quoted\\` \\${x} 1`] = `\n{\n  \"n\": 2\n}\n`;\n\nexports[`outer > inner two \\`quoted\\` \\${x} 2`] = `\n{\n  \"n\": 3\n}\n`;\n\nexports[`plan 1`] = `\n1\n`;\n\nexports[`plan 2`] = `\n2\n`;\n\nexports[`quote \\\" and \\\\ and \\n newline 1`] = `\n\"q\"\n`;\n\nexports[`same name 1`] = `\n\"one\"\n`;\n\nexports[`same name 2`] = `\n\"two\"\n`;\n\nexports[`subtests 1`] = `\n\"p\"\n`;\n\nexports[`subtests > child 1`] = `\n\"c1\"\n`;\n\nexports[`subtests > child 2`] = `\n\"c2\"\n`;\n\nexports[`unicode ünï ✓ 1`] = `\n\"u\"\n`;\n\nexports[`with serializer 1`] = `\n{\"Z\":1}\n`;\n"
+  }
+ },
+ {
+  "outcomes": [
+   {"nesting":0,"name":"basic","ok":true},
+   {"nesting":1,"name":"inner one","ok":true},
+   {"nesting":1,"name":"inner two `quoted` ${x}","ok":true},
+   {"nesting":0,"name":"outer","ok":true},
+   {"nesting":0,"name":"with serializer","ok":true},
+   {"nesting":1,"name":"child","ok":true},
+   {"nesting":1,"name":"child","ok":true},
+   {"nesting":0,"name":"subtests","ok":true},
+   {"nesting":0,"name":"plan","ok":true},
+   {"nesting":0,"name":"detached","ok":true},
+   {"nesting":0,"name":"same name","ok":true},
+   {"nesting":0,"name":"same name","ok":true},
+   {"nesting":0,"name":"quote \" and \\ and \n newline","ok":true},
+   {"nesting":0,"name":"unicode ünï ✓","ok":true},
+   {"nesting":0,"name":"`tick` ${x}","ok":true}
+  ],
+  "log": [
+   ["object",{"ok":true}],
+   ["escapes",{"ok":true}],
+   ["undefined",{"ok":true}],
+   ["null",{"ok":true}],
+   ["number",{"ok":true}],
+   ["empty array",{"ok":true}],
+   ["date",{"ok":true}],
+   ["one",{"ok":true}],
+   ["two",{"ok":true}],
+   ["three",{"ok":true}],
+   ["upper",{"ok":true}],
+   ["first child",{"ok":true}],
+   ["second child",{"ok":true}],
+   ["parent after children",{"ok":true}],
+   ["detached",{"ok":true}],
+   ["first",{"ok":true}],
+   ["second",{"ok":true}],
+   ["quotes",{"ok":true}],
+   ["unicode",{"ok":true}],
+   ["tick",{"ok":true}]
+  ],
+  "files": {
+   "suite.mjs.snapshot": "exports[`\\`tick\\` \\${x} 1`] = `\n\"t\"\n`;\n\nexports[`basic 1`] = `\n{\n  \"a\": 1,\n  \"b\": [\n    1,\n    2,\n    \"x\"\n  ]\n}\n`;\n\nexports[`basic 2`] = `\n\"text with \\`tick\\` and \\${dollar} and \\\\\\\\ backslash\\\\nline2\"\n`;\n\nexports[`basic 3`] = `\nundefined\n`;\n\nexports[`basic 4`] = `\nnull\n`;\n\nexports[`basic 5`] = `\n12\n`;\n\nexports[`basic 6`] = `\n[]\n`;\n\nexports[`basic 7`] = `\n\"1970-01-01T00:00:00.000Z\"\n`;\n\nexports[`detached 1`] = `\n\"d\"\n`;\n\nexports[`outer > inner one 1`] = `\n{\n  \"n\": 1\n}\n`;\n\nexports[`outer > inner two \\`quoted\\` \\${x} 1`] = `\n{\n  \"n\": 2\n}\n`;\n\nexports[`outer > inner two \\`quoted\\` \\${x} 2`] = `\n{\n  \"n\": 3\n}\n`;\n\nexports[`plan 1`] = `\n1\n`;\n\nexports[`plan 2`] = `\n2\n`;\n\nexports[`quote \\\" and \\\\ and \\n newline 1`] = `\n\"q\"\n`;\n\nexports[`same name 1`] = `\n\"one\"\n`;\n\nexports[`same name 2`] = `\n\"two\"\n`;\n\nexports[`subtests 1`] = `\n\"p\"\n`;\n\nexports[`subtests > child 1`] = `\n\"c1\"\n`;\n\nexports[`subtests > child 2`] = `\n\"c2\"\n`;\n\nexports[`unicode ünï ✓ 1`] = `\n\"u\"\n`;\n\nexports[`with serializer 1`] = `\n{\"Z\":1}\n`;\n"
+  }
+ }
+]

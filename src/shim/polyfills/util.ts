@@ -32,6 +32,7 @@ import { MIMEParams, MIMEType } from './util-mime.js'
 import { parseArgs } from './util-parse-args.js'
 import { styleText } from './util-style.js'
 import { _errnoException, _exceptionWithHostPort, getSystemErrorMap, getSystemErrorMessage, getSystemErrorName } from './util-system-errors.js'
+import { pinNames } from '../pin-names.js'
 
 // Typed as `Function`, matching @types/node's own signature for
 // util.inherits -- callers pass an ordinary pre-ES6-class constructor
@@ -143,7 +144,8 @@ registerPart('util.types', types)
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/util.js'
 
-export default nodeModule('util', {
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(nodeModule('util', {
   ...utilPackage,
   _extend,
   aborted,
@@ -178,4 +180,63 @@ export default nodeModule('util', {
   types,
   _errnoException,
   _exceptionWithHostPort
+}), {
+  MIMEParams: 'MIMEParams',
+  MIMEType: 'MIMEType',
+  _errnoException: '_errnoException',
+  _exceptionWithHostPort: '_exceptionWithHostPort',
+  _extend: 'deprecated',
+  aborted: 'aborted',
+  callbackify: 'callbackify',
+  debuglog: 'debuglog',
+  deprecate: 'deprecate',
+  diff: 'diff',
+  format: 'format',
+  formatWithOptions: 'formatWithOptions',
+  getCallSites: 'getCallSites',
+  getSystemErrorMap: 'getSystemErrorMap',
+  getSystemErrorMessage: 'getSystemErrorMessage',
+  getSystemErrorName: 'getSystemErrorName',
+  inherits: 'inherits',
+  inspect: 'inspect',
+  isArray: 'deprecated',
+  parseArgs: 'parseArgs',
+  parseEnv: 'parseEnv',
+  promisify: 'promisify',
+  setTraceSigInt: 'setTraceSigInt',
+  stripVTControlCharacters: 'stripVTControlCharacters',
+  styleText: 'styleText',
+  toUSVString: 'toUSVString',
+  transferableAbortController: 'transferableAbortController',
+  transferableAbortSignal: 'transferableAbortSignal',
+  'types.isAnyArrayBuffer': 'isAnyArrayBuffer',
+  'types.isArgumentsObject': 'isArgumentsObject',
+  'types.isArrayBufferView': 'isView',
+  'types.isAsyncFunction': 'isAsyncFunction',
+  'types.isBigInt64Array': 'isBigInt64Array',
+  'types.isBigIntObject': 'isBigIntObject',
+  'types.isBigUint64Array': 'isBigUint64Array',
+  'types.isBooleanObject': 'isBooleanObject',
+  'types.isBoxedPrimitive': 'isBoxedPrimitive',
+  'types.isCryptoKey': 'isCryptoKey',
+  'types.isFloat16Array': 'isFloat16Array',
+  'types.isFloat32Array': 'isFloat32Array',
+  'types.isFloat64Array': 'isFloat64Array',
+  'types.isGeneratorFunction': 'isGeneratorFunction',
+  'types.isGeneratorObject': 'isGeneratorObject',
+  'types.isInt16Array': 'isInt16Array',
+  'types.isInt32Array': 'isInt32Array',
+  'types.isInt8Array': 'isInt8Array',
+  'types.isMapIterator': 'isMapIterator',
+  'types.isNativeError': 'isNativeError',
+  'types.isNumberObject': 'isNumberObject',
+  'types.isPromise': 'isPromise',
+  'types.isSetIterator': 'isSetIterator',
+  'types.isStringObject': 'isStringObject',
+  'types.isSymbolObject': 'isSymbolObject',
+  'types.isTypedArray': 'isTypedArray',
+  'types.isUint16Array': 'isUint16Array',
+  'types.isUint32Array': 'isUint32Array',
+  'types.isUint8Array': 'isUint8Array',
+  'types.isUint8ClampedArray': 'isUint8ClampedArray'
 })

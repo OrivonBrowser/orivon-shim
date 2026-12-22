@@ -144,6 +144,15 @@ export interface WorkerLike {
   terminate (): void
 }
 
+const INTERNAL_PREFIX = 'NODE_'
+
+/** A message Node keeps for its own use: an object whose `cmd` is longer than `NODE_` and starts with it reaches `internalMessage` listeners, never `message` ones (cluster talks this way). */
+export function isInternalMessage (message: unknown): boolean {
+  if (message === null || typeof message !== 'object') return false
+  const cmd = (message as { cmd?: unknown }).cmd
+  return typeof cmd === 'string' && cmd.length > INTERNAL_PREFIX.length && cmd.startsWith(INTERNAL_PREFIX)
+}
+
 export function toWireError (error: unknown): WireError {
   if (typeof error !== 'object' || error === null) return { name: 'Error', message: String(error) }
   const { name, message, code, reason, errno, syscall, path, spawnargs } = error as {

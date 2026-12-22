@@ -1,0 +1,32 @@
+{
+ "returnsInstalled": true,
+ "differsFromOriginal": true,
+ "result": 15,
+ "recorded": [
+  {
+   "keys": [
+    "arguments",
+    "error",
+    "result",
+    "stack",
+    "target",
+    "this"
+   ],
+   "plainObject": true,
+   "arguments": [
+    5
+   ],
+   "result": 15,
+   "stackIsError": true,
+   "stackName": "Error",
+   "thisIs": "object"
+  }
+ ],
+ "descriptor": {
+  "writable": true,
+  "enumerable": true,
+  "configurable": true
+ },
+ "restored": true,
+ "afterRestore": 11
+}

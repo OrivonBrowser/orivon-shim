@@ -45,7 +45,7 @@ const lines = (result: RunResult): string[] => result.stdout.split('\n').filter(
 describe('exec and posix_spawn', () => {
   it('pass arguments that hold newlines, spaces and nothing, to a spawned child and to the program it becomes', async () => {
     const block = ['argv[0]=x;', 'argv[1]=child;', 'argv[2]=args;', 'argv[3]=with', 'newline;', 'argv[4]=;', 'argv[5]=sp ace;']
-    expect(lines(await run(['args']))).toEqual(['spawn=0', ...block, 'child=exit 0', ...block])
+    expect(lines(await run(['args']))).toEqual([...block, 'spawn=0', 'child=exit 0', ...block])
   })
 
   it('reads the older newline separated form, keeping a trailing newline out of the arguments', async () => {
@@ -80,19 +80,19 @@ describe('exec and posix_spawn', () => {
 
   it('runs a script through its interpreter and refuses a script that runs itself', async () => {
     const result = await run(['script'], { 'script.tmp': '#!/program.wasm child args\n', 'loop.tmp': '#!./loop.tmp\n' })
-    expect(lines(result)).toEqual(['spawn=0', 'unknown case child args', 'child=exit 2', 'loop=32'])
+    expect(lines(result)).toEqual(['unknown case child args', 'spawn=0', 'child=exit 2', 'loop=32'])
   })
 
   it('searches PATH for a bare name when asked to, and only then', async () => {
     const result = await run(['search'], { 'bin.tmp/tool.tmp': '#!/program.wasm child args\n' })
-    expect(lines(result)).toEqual(['spawnp=0', 'unknown case child args', 'child=exit 2', 'spawn-no-search=44', 'unknown case child args'])
+    expect(lines(result)).toEqual(['unknown case child args', 'spawnp=0', 'child=exit 2', 'spawn-no-search=44', 'unknown case child args'])
   })
 
   it('finds a program the site serves in a folder of PATH, with or without .wasm', async () => {
     const served = folderOf({ 'bin/program.wasm': program, 'bin.tmp/tool.tmp.wasm': program })
     const result = await run(['search', 'served'], {}, { serve: served })
     // The site serves a program where PATH looks, under the name without `.wasm`.
-    expect(lines(result).slice(0, 2)).toEqual(['spawnp=0', 'unknown case '])
+    expect(lines(result).slice(0, 2)).toEqual(['unknown case ', 'spawnp=0'])
   })
 
   it('has no shell unless the site serves one', async () => {
