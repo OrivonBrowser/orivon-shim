@@ -24,6 +24,1125 @@
         "events": []
       }
     },
+    "menu-bar": {
+      "windows": {
+        "plain": {
+          "content": 572,
+          "size": 600,
+          "visible": true,
+          "auto": false
+        },
+        "frameless": {
+          "content": 600,
+          "size": 600,
+          "visible": false,
+          "auto": false
+        },
+        "hiddenTitle": {
+          "content": 600,
+          "size": 600,
+          "visible": false,
+          "auto": false
+        },
+        "autoHide": {
+          "content": 600,
+          "size": 600,
+          "visible": false,
+          "auto": true
+        }
+      },
+      "roleClicks": [
+        "help"
+      ],
+      "radioAfterTwoClicks": true,
+      "radioSetFalse": true
+    },
+    "menus": {
+      "defaultMenu": [
+        {
+          "label": "File",
+          "type": "submenu",
+          "role": "filemenu",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": [
+            {
+              "label": "Quit",
+              "type": "normal",
+              "role": "quit",
+              "accelerator": "CommandOrControl+Q",
+              "roleAccelerator": "CommandOrControl+Q",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            }
+          ]
+        },
+        {
+          "label": "Edit",
+          "type": "submenu",
+          "role": "editmenu",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": [
+            {
+              "label": "Undo",
+              "type": "normal",
+              "role": "undo",
+              "accelerator": "CommandOrControl+Z",
+              "roleAccelerator": "CommandOrControl+Z",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Redo",
+              "type": "normal",
+              "role": "redo",
+              "accelerator": "Shift+CommandOrControl+Z",
+              "roleAccelerator": "Shift+CommandOrControl+Z",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Cut",
+              "type": "normal",
+              "role": "cut",
+              "accelerator": "CommandOrControl+X",
+              "roleAccelerator": "CommandOrControl+X",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Copy",
+              "type": "normal",
+              "role": "copy",
+              "accelerator": "CommandOrControl+C",
+              "roleAccelerator": "CommandOrControl+C",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Paste",
+              "type": "normal",
+              "role": "paste",
+              "accelerator": "CommandOrControl+V",
+              "roleAccelerator": "CommandOrControl+V",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Delete",
+              "type": "normal",
+              "role": "delete",
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Select All",
+              "type": "normal",
+              "role": "selectall",
+              "accelerator": "CommandOrControl+A",
+              "roleAccelerator": "CommandOrControl+A",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            }
+          ]
+        },
+        {
+          "label": "View",
+          "type": "submenu",
+          "role": "viewmenu",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": [
+            {
+              "label": "Reload",
+              "type": "normal",
+              "role": "reload",
+              "accelerator": "CmdOrCtrl+R",
+              "roleAccelerator": "CmdOrCtrl+R",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Force Reload",
+              "type": "normal",
+              "role": "forcereload",
+              "accelerator": "Shift+CmdOrCtrl+R",
+              "roleAccelerator": "Shift+CmdOrCtrl+R",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Toggle Developer Tools",
+              "type": "normal",
+              "role": "toggledevtools",
+              "accelerator": "Ctrl+Shift+I",
+              "roleAccelerator": "Ctrl+Shift+I",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Actual Size",
+              "type": "normal",
+              "role": "resetzoom",
+              "accelerator": "CommandOrControl+0",
+              "roleAccelerator": "CommandOrControl+0",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Zoom In",
+              "type": "normal",
+              "role": "zoomin",
+              "accelerator": "CommandOrControl+Plus",
+              "roleAccelerator": "CommandOrControl+Plus",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Zoom Out",
+              "type": "normal",
+              "role": "zoomout",
+              "accelerator": "CommandOrControl+-",
+              "roleAccelerator": "CommandOrControl+-",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Toggle Full Screen",
+              "type": "normal",
+              "role": "togglefullscreen",
+              "accelerator": "F11",
+              "roleAccelerator": "F11",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            }
+          ]
+        },
+        {
+          "label": "Window",
+          "type": "submenu",
+          "role": "windowmenu",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": [
+            {
+              "label": "Minimize",
+              "type": "normal",
+              "role": "minimize",
+              "accelerator": "CommandOrControl+M",
+              "roleAccelerator": "CommandOrControl+M",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Zoom",
+              "type": "normal",
+              "role": "zoom",
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Close",
+              "type": "normal",
+              "role": "close",
+              "accelerator": "CommandOrControl+W",
+              "roleAccelerator": "CommandOrControl+W",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            }
+          ]
+        }
+      ],
+      "byRole": {
+        "undo": {
+          "label": "Undo",
+          "type": "normal",
+          "role": "undo",
+          "accelerator": "CommandOrControl+Z",
+          "roleAccelerator": "CommandOrControl+Z",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "redo": {
+          "label": "Redo",
+          "type": "normal",
+          "role": "redo",
+          "accelerator": "Shift+CommandOrControl+Z",
+          "roleAccelerator": "Shift+CommandOrControl+Z",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "cut": {
+          "label": "Cut",
+          "type": "normal",
+          "role": "cut",
+          "accelerator": "CommandOrControl+X",
+          "roleAccelerator": "CommandOrControl+X",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "copy": {
+          "label": "Copy",
+          "type": "normal",
+          "role": "copy",
+          "accelerator": "CommandOrControl+C",
+          "roleAccelerator": "CommandOrControl+C",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "paste": {
+          "label": "Paste",
+          "type": "normal",
+          "role": "paste",
+          "accelerator": "CommandOrControl+V",
+          "roleAccelerator": "CommandOrControl+V",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "pasteAndMatchStyle": {
+          "label": "Paste and Match Style",
+          "type": "normal",
+          "role": "pasteandmatchstyle",
+          "accelerator": "Shift+CommandOrControl+V",
+          "roleAccelerator": "Shift+CommandOrControl+V",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "delete": {
+          "label": "Delete",
+          "type": "normal",
+          "role": "delete",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "selectAll": {
+          "label": "Select All",
+          "type": "normal",
+          "role": "selectall",
+          "accelerator": "CommandOrControl+A",
+          "roleAccelerator": "CommandOrControl+A",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "reload": {
+          "label": "Reload",
+          "type": "normal",
+          "role": "reload",
+          "accelerator": "CmdOrCtrl+R",
+          "roleAccelerator": "CmdOrCtrl+R",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "forceReload": {
+          "label": "Force Reload",
+          "type": "normal",
+          "role": "forcereload",
+          "accelerator": "Shift+CmdOrCtrl+R",
+          "roleAccelerator": "Shift+CmdOrCtrl+R",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "toggleDevTools": {
+          "label": "Toggle Developer Tools",
+          "type": "normal",
+          "role": "toggledevtools",
+          "accelerator": "Ctrl+Shift+I",
+          "roleAccelerator": "Ctrl+Shift+I",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "resetZoom": {
+          "label": "Actual Size",
+          "type": "normal",
+          "role": "resetzoom",
+          "accelerator": "CommandOrControl+0",
+          "roleAccelerator": "CommandOrControl+0",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "zoomIn": {
+          "label": "Zoom In",
+          "type": "normal",
+          "role": "zoomin",
+          "accelerator": "CommandOrControl+Plus",
+          "roleAccelerator": "CommandOrControl+Plus",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "zoomOut": {
+          "label": "Zoom Out",
+          "type": "normal",
+          "role": "zoomout",
+          "accelerator": "CommandOrControl+-",
+          "roleAccelerator": "CommandOrControl+-",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "togglefullscreen": {
+          "label": "Toggle Full Screen",
+          "type": "normal",
+          "role": "togglefullscreen",
+          "accelerator": "F11",
+          "roleAccelerator": "F11",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "minimize": {
+          "label": "Minimize",
+          "type": "normal",
+          "role": "minimize",
+          "accelerator": "CommandOrControl+M",
+          "roleAccelerator": "CommandOrControl+M",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "close": {
+          "label": "Close",
+          "type": "normal",
+          "role": "close",
+          "accelerator": "CommandOrControl+W",
+          "roleAccelerator": "CommandOrControl+W",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "quit": {
+          "label": "Quit",
+          "type": "normal",
+          "role": "quit",
+          "accelerator": "CommandOrControl+Q",
+          "roleAccelerator": "CommandOrControl+Q",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "about": {
+          "label": "About",
+          "type": "normal",
+          "role": "about",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "toggleSpellChecker": {
+          "label": "Check Spelling While Typing",
+          "type": "checkbox",
+          "role": "togglespellchecker",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "zoom": {
+          "label": "Zoom",
+          "type": "normal",
+          "role": "zoom",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "front": {
+          "label": "Bring All to Front",
+          "type": "normal",
+          "role": "front",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "hide": {
+          "label": "Hide Electron",
+          "type": "normal",
+          "role": "hide",
+          "accelerator": "Command+H",
+          "roleAccelerator": "Command+H",
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "services": {
+          "label": "Services",
+          "type": "normal",
+          "role": "services",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "fileMenu": {
+          "label": "File",
+          "type": "submenu",
+          "role": "filemenu",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": [
+            {
+              "label": "Quit",
+              "type": "normal",
+              "role": "quit",
+              "accelerator": "CommandOrControl+Q",
+              "roleAccelerator": "CommandOrControl+Q",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            }
+          ]
+        },
+        "editMenu": {
+          "label": "Edit",
+          "type": "submenu",
+          "role": "editmenu",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": [
+            {
+              "label": "Undo",
+              "type": "normal",
+              "role": "undo",
+              "accelerator": "CommandOrControl+Z",
+              "roleAccelerator": "CommandOrControl+Z",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Redo",
+              "type": "normal",
+              "role": "redo",
+              "accelerator": "Shift+CommandOrControl+Z",
+              "roleAccelerator": "Shift+CommandOrControl+Z",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Cut",
+              "type": "normal",
+              "role": "cut",
+              "accelerator": "CommandOrControl+X",
+              "roleAccelerator": "CommandOrControl+X",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Copy",
+              "type": "normal",
+              "role": "copy",
+              "accelerator": "CommandOrControl+C",
+              "roleAccelerator": "CommandOrControl+C",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Paste",
+              "type": "normal",
+              "role": "paste",
+              "accelerator": "CommandOrControl+V",
+              "roleAccelerator": "CommandOrControl+V",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Delete",
+              "type": "normal",
+              "role": "delete",
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Select All",
+              "type": "normal",
+              "role": "selectall",
+              "accelerator": "CommandOrControl+A",
+              "roleAccelerator": "CommandOrControl+A",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            }
+          ]
+        },
+        "viewMenu": {
+          "label": "View",
+          "type": "submenu",
+          "role": "viewmenu",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": [
+            {
+              "label": "Reload",
+              "type": "normal",
+              "role": "reload",
+              "accelerator": "CmdOrCtrl+R",
+              "roleAccelerator": "CmdOrCtrl+R",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Force Reload",
+              "type": "normal",
+              "role": "forcereload",
+              "accelerator": "Shift+CmdOrCtrl+R",
+              "roleAccelerator": "Shift+CmdOrCtrl+R",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Toggle Developer Tools",
+              "type": "normal",
+              "role": "toggledevtools",
+              "accelerator": "Ctrl+Shift+I",
+              "roleAccelerator": "Ctrl+Shift+I",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Actual Size",
+              "type": "normal",
+              "role": "resetzoom",
+              "accelerator": "CommandOrControl+0",
+              "roleAccelerator": "CommandOrControl+0",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Zoom In",
+              "type": "normal",
+              "role": "zoomin",
+              "accelerator": "CommandOrControl+Plus",
+              "roleAccelerator": "CommandOrControl+Plus",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Zoom Out",
+              "type": "normal",
+              "role": "zoomout",
+              "accelerator": "CommandOrControl+-",
+              "roleAccelerator": "CommandOrControl+-",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Toggle Full Screen",
+              "type": "normal",
+              "role": "togglefullscreen",
+              "accelerator": "F11",
+              "roleAccelerator": "F11",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            }
+          ]
+        },
+        "windowMenu": {
+          "label": "Window",
+          "type": "submenu",
+          "role": "windowmenu",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": [
+            {
+              "label": "Minimize",
+              "type": "normal",
+              "role": "minimize",
+              "accelerator": "CommandOrControl+M",
+              "roleAccelerator": "CommandOrControl+M",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Zoom",
+              "type": "normal",
+              "role": "zoom",
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Close",
+              "type": "normal",
+              "role": "close",
+              "accelerator": "CommandOrControl+W",
+              "roleAccelerator": "CommandOrControl+W",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            }
+          ]
+        },
+        "appMenu": {
+          "label": "Electron",
+          "type": "submenu",
+          "role": "appmenu",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": [
+            {
+              "label": "About",
+              "type": "normal",
+              "role": "about",
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Services",
+              "type": "normal",
+              "role": "services",
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Hide Electron",
+              "type": "normal",
+              "role": "hide",
+              "accelerator": "Command+H",
+              "roleAccelerator": "Command+H",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Hide Others",
+              "type": "normal",
+              "role": "hideothers",
+              "accelerator": "Command+Alt+H",
+              "roleAccelerator": "Command+Alt+H",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Show All",
+              "type": "normal",
+              "role": "unhide",
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "",
+              "type": "separator",
+              "role": null,
+              "accelerator": null,
+              "roleAccelerator": null,
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            },
+            {
+              "label": "Quit",
+              "type": "normal",
+              "role": "quit",
+              "accelerator": "CommandOrControl+Q",
+              "roleAccelerator": "CommandOrControl+Q",
+              "enabled": true,
+              "visible": true,
+              "checked": false,
+              "submenu": null
+            }
+          ]
+        },
+        "help": {
+          "label": "Help",
+          "type": "normal",
+          "role": "help",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "window": {
+          "label": "Window",
+          "type": "normal",
+          "role": "window",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "recentDocuments": {
+          "label": "Open Recent",
+          "type": "normal",
+          "role": "recentdocuments",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": null
+        },
+        "shareMenu": {
+          "label": "Share",
+          "type": "submenu",
+          "role": "sharemenu",
+          "accelerator": null,
+          "roleAccelerator": null,
+          "enabled": true,
+          "visible": true,
+          "checked": false,
+          "submenu": []
+        }
+      },
+      "radios": {
+        "checkedAtFirst": [
+          false,
+          false,
+          false,
+          false,
+          true
+        ],
+        "afterSet": [
+          false,
+          true,
+          false,
+          false,
+          true
+        ]
+      },
+      "clicks": [
+        [
+          true,
+          true,
+          "object",
+          []
+        ]
+      ],
+      "bar": {
+        "before": {
+          "inner": [
+            800,
+            600
+          ],
+          "outer": [
+            800,
+            600
+          ],
+          "visible": true,
+          "auto": false
+        },
+        "withMenu": {
+          "inner": [
+            800,
+            572
+          ],
+          "outer": [
+            800,
+            600
+          ],
+          "visible": true,
+          "auto": false
+        },
+        "hidden": {
+          "inner": [
+            800,
+            600
+          ],
+          "outer": [
+            800,
+            600
+          ],
+          "visible": false,
+          "auto": false
+        },
+        "autoHide": {
+          "inner": [
+            800,
+            572
+          ],
+          "outer": [
+            800,
+            600
+          ],
+          "visible": true,
+          "auto": true
+        }
+      },
+      "popupOrder": [
+        "menu-will-show",
+        "popup returned",
+        "menu-will-close",
+        "callback",
+        "closePopup returned"
+      ]
+    },
     "page-clipboard": {
       "copy": true,
       "typesAfterCopy": [

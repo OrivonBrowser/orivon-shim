@@ -3,17 +3,17 @@
 import { each, of, type SupportRow } from '../support-row.ts'
 
 /** The `about` of the export's module in `support.json`. */
-export const ABOUT = 'An item of a menu that is never shown'
+export const ABOUT = 'An item of a menu drawn in the page'
+
+const ITEM = 'A click in a drawn menu, or its accelerator, toggles a checkbox or a radio item, then runs the role\'s action or else `click`, as ' +
+  'in Electron.'
 
 /** The row of the export itself. */
 export const OWN: readonly SupportRow[] = [
-  ...of('')('different', 'MenuItem', 'An item keeps what it was given. No menu is shown, so nothing calls its `click`.', 'kept and never shown')
+  ...of('')('different', 'MenuItem', `${ITEM} An \`icon\` is drawn where it has \`toDataURL\`.`, 'drawn in the page')
 ]
 
 /** The rows of its members. */
 export const MEMBERS: readonly SupportRow[] = [
-  ...each('MenuItem')('different', 'label enabled checked visible type submenu click',
-    'Kept as given, with `enabled`, `visible` and `checked` to set, as are `id`, `role`, `accelerator` and the rest of the template. No menu is ' +
-    'shown, so nothing calls `click`; a `role` does nothing and gives the item no label or submenu of its own.',
-    'kept; nothing calls click')
+  ...each('MenuItem')('works', 'label enabled checked visible type submenu click', '', '')
 ]
