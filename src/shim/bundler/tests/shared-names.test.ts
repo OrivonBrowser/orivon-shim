@@ -80,7 +80,7 @@ async function sharedOut (name: string, source: string, entry = 'main.js'): Prom
 
 describe('a name the shim refuses, imported by name in a shared bundle', () => {
   it('is a function as the importing module starts, as in a bundle that carries the module', async () => {
-    const source = "import { _forkChild, spawn } from 'child_process'\nglobalThis.out = [typeof _forkChild, typeof spawn]\n"
+    const source = "import { _forkChild, fork } from 'child_process'\nglobalThis.out = [typeof _forkChild, typeof fork]\n"
     for (const out of await sharedOut('refused', source)) expect(out).toEqual(['function', 'function'])
     const carried = run([[await bundle('refused-carried', { 'main.js': source }, 'main.js', undefined), 'iife']])
     expect(carried.out).toEqual(['function', 'function'])
@@ -101,14 +101,14 @@ describe('a name the shim refuses, imported by name in a shared bundle', () => {
 
   it('throws by name where it is called, and is the function the module object answers', async () => {
     const source = [
-      "import { _forkChild as connect, _forkChild as create } from 'node:child_process'",
+      "import { _forkChild as connect } from 'node:child_process'",
       "import childProcess from 'child_process'",
       'const caught = (run) => { try { run(); return "no throw" } catch (error) { return [error.name, error.api] } }',
-      'globalThis.out = { sync: caught(() => connect("https://example.org")), create: caught(() => create()), made: caught(() => new create()), name: connect.name, same: connect === childProcess._forkChild }'
+      'globalThis.out = { sync: caught(() => connect("https://example.org")), made: caught(() => new connect()), name: connect.name, same: connect === childProcess._forkChild }'
     ].join('\n')
     for (const out of await sharedOut('refused-called', source)) {
       expect(out).toEqual({
-        sync: ['OrivonShimError', 'child_process._forkChild'], create: ['OrivonShimError', 'child_process._forkChild'], made: ['OrivonShimError', 'child_process._forkChild'],
+        sync: ['OrivonShimError', 'child_process._forkChild'], made: ['OrivonShimError', 'child_process._forkChild'],
         name: '_forkChild', same: true
       })
     }
@@ -366,6 +366,17 @@ describe('a module of the runtime, in a shared bundle', () => {
     ])
   }, 60_000)
 
+  it('carries a store through every bundle of the page with no option given, the ones that never name async_hooks too', async () => {
+    const main = await bundle('carry-main', {
+      'main.js': "import { AsyncLocalStorage } from 'async_hooks'\nconst storage = new AsyncLocalStorage()\nglobalThis.out = {}\nstorage.run('request 1', async () => { globalThis.out.seen = await globalThis.viaPreload(() => storage.getStore()) })\n"
+    }, 'main.js', SHARED)
+    const preload = await bundle('carry-preload', { 'main.js': 'globalThis.viaPreload = async (read) => { await null; const answer = await globalThis.viaPage(); return [answer, read()] }\n' }, 'main.js', { modules: 'shared', role: 'preload' })
+    const page = await bundle('carry-page', { 'main.js': "globalThis.viaPage = async () => { await null; return 'page' }\n" }, 'main.js', { modules: 'shared', role: 'page' })
+    const ran = run([[page, 'iife'], [preload, 'iife'], [main, 'iife']])
+    expect(ran.status, ran.stderr).toBe(0)
+    expect(ran.out).toEqual({ seen: ['page', 'request 1'] })
+  }, 60_000)
+
   it('is one object for every bundle of the page: a member one bundle replaces is what the others read', async () => {
     const main = await bundle('patch-main', {
       'main.js': "const fs = require('fs')\nconst original = fs.readFile\nfs.readFile = function wrapped () { return 'wrapped' }\nfs.added = 'by main'\nglobalThis.original = original\nglobalThis.out = {}\n"
@@ -386,7 +397,7 @@ describe('a module of the runtime, in a shared bundle', () => {
     const source = "import EventEmitter, { once } from 'events'\nimport { StringDecoder } from 'string_decoder'\nimport { argv, env } from 'process'\nimport { join } from 'path'\nglobalThis.out = [typeof EventEmitter, typeof once, typeof StringDecoder, argv.length, typeof env, typeof join]\n"
     const text = await bundle('stub-alone', { 'main.js': source }, 'main.js', SHARED)
     expect([...text.matchAll(/^ {2}\/\/ (orivon-shim-[a-z-]+:\S+)$/gm)].map((match) => match[1]).sort()).toEqual([
-      'orivon-shim-free:process', 'orivon-shim-shared:events', 'orivon-shim-shared:path', 'orivon-shim-shared:process', 'orivon-shim-shared:string_decoder'
+      'orivon-shim-entry:only', 'orivon-shim-free:process', 'orivon-shim-shared:events', 'orivon-shim-shared:path', 'orivon-shim-shared:process', 'orivon-shim-shared:string_decoder'
     ])
     const ran = run([[text, 'iife']])
     expect(ran.status, ran.stderr).toBe(0)

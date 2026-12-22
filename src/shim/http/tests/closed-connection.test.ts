@@ -39,6 +39,6 @@ const CASES: ReadonlyArray<readonly [string, string, object?]> = [
 
 describe('a server, beside Node', () => {
   it.each(CASES)('answers %s as Node does', async (_name, request, options) => {
-    expect(await seen(shim, request, options)).toEqual(await seen(nodeHttp, request, options))
+    expect(await seen(shim, request as string, options as object | undefined)).toEqual(await seen(nodeHttp, request as string, options as object | undefined))
   })
 })

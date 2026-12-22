@@ -5,6 +5,7 @@
 //
 //   body of an async function that awaits   {const $os$=$oc$.n();try{ BODY }catch($oe$){throw $oc$.k($oe$,$os$)}finally{$oc$.e($os$)}}
 //   await E                                 $oc$.r(await $oc$.a(E,$os$),$os$)
+//   await import(E)                         $oc$[($oc$.a(0,$os$),'r')](await import(E),$os$)
 //   catch {, finally {                      $oc$.c($os$); first
 //   yield E, yield* E (async generator)     $oc$.y(yield $oc$.a(E,$os$),$os$), $oc$.r(yield* $oc$.f(E,$os$),$os$)
 //   for await (x of E) B                    try{for await (x of $oc$.f(E,$os$)){$oc$.c($os$);B}}finally{$oc$.c($os$)}
@@ -194,7 +195,12 @@ export function transform (code: string, parse: Parse): Carried | undefined {
         return
       }
       case 'AwaitExpression':
-        if (fn.state) {
+        if (fn.state && node.argument.type === 'ImportExpression') {
+          // The import() stays the await's own operand, which is how esbuild knows a try may answer for a package that
+          // is not installed; the suspension is told of in the callee, which runs first.
+          open(node.start, "$oc$[($oc$.a(0,$os$),'r')](")
+          close(node.end, ',$os$)')
+        } else if (fn.state) {
           open(node.start, '$oc$.r(')
           open(node.start + 5, ' $oc$.a(')
           close(node.end, ',$os$),$os$)')
@@ -351,23 +357,29 @@ export function shiftMappings (mappings: string, text: string, insertions: reado
   }).join(';')
 }
 
-/** The mappings of a map from the transformed text to `text` itself: a segment at each line's start and after each insertion. */
+/**
+ * The mappings of a map from the transformed text to `text` itself: a segment at every word and mark, since a bundler
+ * that reads this map places a name by the segment before it.
+ */
 export function ownMappings (text: string, insertions: readonly Insertion[]): string {
   const lines = byLine(text, insertions)
+  const sources = text.split('\n')
   let sourceLine = 0
   let sourceColumn = 0
   return lines.map((here, n) => {
     let generated = 0
     let added = 0
-    let out = ''
-    for (const [at, length] of [[0, 0] as [number, number], ...here]) {
-      added += length
+    let next = 0
+    const out: string[] = []
+    for (const token of sources[n]!.matchAll(/[\p{ID_Continue}$]+|\S/gu)) {
+      const at = token.index
+      while (next < here.length && here[next]![0] <= at) added += here[next++]![1]
       const mapped = at + added
-      out += `${out === '' ? '' : ','}${encode(mapped - generated)}A${encode(n - sourceLine)}${encode(at - sourceColumn)}`
+      out.push(`${encode(mapped - generated)}A${encode(n - sourceLine)}${encode(at - sourceColumn)}`)
       generated = mapped
       sourceLine = n
       sourceColumn = at
     }
-    return out
+    return out.join(',')
   }).join(';')
 }

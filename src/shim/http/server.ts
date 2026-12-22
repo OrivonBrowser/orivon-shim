@@ -158,7 +158,5 @@ export function _connectionListener (this: unknown, socket: Socket): void {
 Object.defineProperty(_connectionListener, 'name', { value: 'connectionListener' })
 
 export function createServer (optionsOrListener?: HttpServerOptions | RequestListener, listener?: RequestListener): Server {
-  return typeof optionsOrListener === 'function' || optionsOrListener === undefined
-    ? new Server(optionsOrListener)
-    : new Server(optionsOrListener, listener)
+  return typeof optionsOrListener === 'function' ? new Server(optionsOrListener) : new Server(optionsOrListener ?? {}, listener)
 }

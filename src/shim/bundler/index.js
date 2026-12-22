@@ -79,12 +79,6 @@ function namedFeaturesStep(build, shared, skip2) {
   };
 }
 
-// context-step.ts
-import { readFileSync as readFileSync2, realpathSync as realpathSync2 } from "node:fs";
-import { builtinModules, createRequire as createRequire2 } from "node:module";
-import { dirname, join, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
-
 // context-transform.ts
 function mayCarry(code) {
   return /\b(?:async|await)\b|\bnew Promise\b/.test(code);
@@ -230,7 +224,10 @@ function transform(code, parse) {
         return;
       }
       case "AwaitExpression":
-        if (fn.state) {
+        if (fn.state && node.argument.type === "ImportExpression") {
+          open(node.start, "$oc$[($oc$.a(0,$os$),'r')](");
+          close(node.end, ",$os$)");
+        } else if (fn.state) {
           open(node.start, "$oc$.r(");
           open(node.start + 5, " $oc$.a(");
           close(node.end, ",$os$),$os$)");
@@ -372,25 +369,65 @@ function shiftMappings(mappings, text, insertions) {
 }
 function ownMappings(text, insertions) {
   const lines = byLine(text, insertions);
+  const sources = text.split("\n");
   let sourceLine = 0;
   let sourceColumn = 0;
   return lines.map((here, n) => {
     let generated = 0;
     let added = 0;
-    let out = "";
-    for (const [at, length] of [[0, 0], ...here]) {
-      added += length;
+    let next = 0;
+    const out = [];
+    for (const token of sources[n].matchAll(/[\p{ID_Continue}$]+|\S/gu)) {
+      const at = token.index;
+      while (next < here.length && here[next][0] <= at) added += here[next++][1];
       const mapped = at + added;
-      out += `${out === "" ? "" : ","}${encode(mapped - generated)}A${encode(n - sourceLine)}${encode(at - sourceColumn)}`;
+      out.push(`${encode(mapped - generated)}A${encode(n - sourceLine)}${encode(at - sourceColumn)}`);
       generated = mapped;
       sourceLine = n;
       sourceColumn = at;
     }
-    return out;
+    return out.join(",");
   }).join(";");
 }
 
+// carry-mapped.ts
+function headOf(source) {
+  const acorn = loadAcorn();
+  let program;
+  let module = false;
+  try {
+    program = acorn.parse(source, { ecmaVersion: "latest", sourceType: "script", allowHashBang: true, allowReturnOutsideFunction: true });
+  } catch {
+    program = acorn.parse(source, { ecmaVersion: "latest", sourceType: "module", allowHashBang: true });
+    module = true;
+  }
+  let at = source.startsWith("#!") ? source.indexOf("\n") + 1 : 0;
+  if (!module) {
+    for (const statement of program.body) {
+      if (statement.type !== "ExpressionStatement" || statement.directive === void 0) break;
+      at = statement.end;
+    }
+  }
+  return { at, module };
+}
+function carryMapped(source, options) {
+  if (!mayCarry(source)) return void 0;
+  const done = transform(source, loadAcorn().parse);
+  if (done === void 0) return void 0;
+  const head = headOf(source);
+  const request = JSON.stringify(options.carrier);
+  const load = head.module || options.scripts === void 0 ? [head.at, `import ${request};`] : [head.at, head.at === 0 || source.startsWith("#!") ? `require(${request});` : `;require(${request});`];
+  const after = done.insertions.findIndex(([pos]) => pos >= head.at);
+  const insertions = after === -1 ? [...done.insertions, load] : [...done.insertions.slice(0, after), load, ...done.insertions.slice(after)];
+  const mappings = options.mappings === void 0 ? ownMappings(source, insertions) : shiftMappings(options.mappings, source, insertions);
+  return { code: insert(source, insertions), mappings };
+}
+
 // context-step.ts
+import { readFileSync as readFileSync2, realpathSync as realpathSync2 } from "node:fs";
+import { builtinModules, createRequire as createRequire2 } from "node:module";
+import { dirname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 var INJECTED = "orivon-shim-context";
 var EMPTY_NAMESPACE = "orivon-shim-no-context";
 var CARRIER = fileURLToPath(new URL("../async-context/carrier.ts", import.meta.url));
@@ -425,7 +462,16 @@ function carried(code, file, maps) {
   if (done === void 0) return void 0;
   return maps ? withMap(code, done.code, done.insertions, file) : done.code;
 }
+var handedOver = /* @__PURE__ */ new Set();
+var realPath = (file) => {
+  try {
+    return realpathSync2(file);
+  } catch {
+    return file;
+  }
+};
 function carryContext(source, file) {
+  handedOver.add(realPath(file));
   if (!mayCarry(source)) return source;
   let read = source;
   if (/\.[cm]?ts$/.test(file)) read = loadAmaro().transformSync(source, { mode: "strip-only" }).code;
@@ -466,7 +512,7 @@ function registerContext(build, asked, packageSources, shimNames, isShimPlugin) 
         continue;
       }
       if (real.startsWith(packageSources) || !/\bawait\b/.test(source) || source.includes("$os$")) continue;
-      if (!seen.has(real) || unread.has(real)) missed.push(input);
+      if (!seen.has(real) && !handedOver.has(real) || unread.has(real)) missed.push(input);
     }
     if (missed.length === 0) return void 0;
     return { warnings: [{ text: `AsyncLocalStorage does not follow an await in these files, which another plugin loaded or the shim could not parse (hand them to carryContext from @orivon/shim/plugin): ${missed.sort().join(", ")}` }] };
@@ -1377,12 +1423,15 @@ async function viaEsbuild(build, args) {
 function carryContext2(source, file) {
   return carryContext(source, file);
 }
+function carryMapped2(source, options) {
+  return carryMapped(source, options);
+}
 function orivonShimPlugin(options = {}) {
   return {
     name: "orivon-shim",
     setup(build) {
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier));
-      const context = registerContext(build, options.asyncContext ?? "auto", PACKAGE_SOURCES, specifiers, (plugin) => plugin.name === "orivon-shim");
+      const context = registerContext(build, options.asyncContext ?? (options.modules === "shared" ? true : "auto"), PACKAGE_SOURCES, specifiers, (plugin) => plugin.name === "orivon-shim");
       const optional = registerOptions(build, options, isShimTree, PACKAGE_SOURCES, TABLE.virtualRoot);
       registerSourcePass(build, PACKAGE_SOURCES, [...optional.steps, namedFeaturesStep(build, options.modules === "shared", isShimTree), ...context.step === void 0 ? [] : [context.step]]);
       build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join3(SHIM_DIR, FEATURE_MODULES[args.path]) } : void 0);
@@ -1463,6 +1512,7 @@ module.exports = (typeof shaped === 'function' || (typeof shaped === 'object' &&
 export {
   browserRule,
   carryContext2 as carryContext,
+  carryMapped2 as carryMapped,
   orivonShimPlugin,
   packageOf,
   shimAssets,

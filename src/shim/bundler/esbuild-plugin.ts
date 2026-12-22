@@ -11,6 +11,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OnResolveArgs, OnResolveResult, Plugin, PluginBuild, TransformFailure } from 'esbuild'
 import { FEATURE_MODULES, namedFeaturesStep } from './named-features.ts'
+import { carryMapped as mapped } from './carry-mapped.ts'
 import { carryContext as carry, registerContext } from './context-step.ts'
 import { registerOptions } from './plugin-options.ts'
 import { registerSourcePass } from './source-pass.ts'
@@ -374,6 +375,11 @@ export function carryContext (source: string, file: string): string {
   return carry(source, file)
 }
 
+// What `@orivon/shim/vite` and `@orivon/shim/webpack` (vite.js, webpack.js) rewrite a module with.
+export function carryMapped (source: string, options: { readonly carrier: string, readonly scripts?: 'require', readonly mappings?: string | undefined }): { readonly code: string, readonly mappings: string } | undefined {
+  return mapped(source, options)
+}
+
 /** Which code of a built Electron app a bundle holds: the page's own scripts, the main process, the preload, or a utility process. */
 export type BundleRole = 'page' | 'main' | 'preload' | 'process'
 
@@ -416,9 +422,9 @@ export interface ShimPluginOptions {
   readonly standIns?: StandIn[]
   /**
    * Whether the app's async functions are rewritten so that `AsyncLocalStorage`'s store and the ids of async_hooks
-   * follow an `await`. `'auto'`, the default: when the app's own code asks for `async_hooks`, `domain` or `node:test`.
-   * `true` rewrites whatever the app imports: a bundle whose context module another bundle of the program asks for.
-   * `false` rewrites nothing.
+   * follow an `await`. `'auto'`, the default under `modules: 'bundled'`: when the app's own code asks for
+   * `async_hooks`, `domain` or `node:test`. `true`, the default under `modules: 'shared'`, where each bundle is built
+   * alone and cannot know whether another asks, rewrites whatever the app imports. `false` rewrites nothing.
    */
   readonly asyncContext?: boolean | 'auto'
 }
@@ -428,7 +434,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
     name: 'orivon-shim',
     setup (build) {
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))
-      const context = registerContext(build, options.asyncContext ?? 'auto', PACKAGE_SOURCES, specifiers, (plugin) => plugin.name === 'orivon-shim')
+      const context = registerContext(build, options.asyncContext ?? (options.modules === 'shared' ? true : 'auto'), PACKAGE_SOURCES, specifiers, (plugin) => plugin.name === 'orivon-shim')
       const optional = registerOptions(build, options, isShimTree, PACKAGE_SOURCES, TABLE.virtualRoot)
       // Every change to an app's own files is a step of this one pass, in the order given; carrying context reads what the others left.
       registerSourcePass(build, PACKAGE_SOURCES, [...optional.steps, namedFeaturesStep(build, options.modules === 'shared', isShimTree), ...context.step === undefined ? [] : [context.step]])

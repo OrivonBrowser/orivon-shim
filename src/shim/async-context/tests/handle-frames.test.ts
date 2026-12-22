@@ -1,6 +1,6 @@
 // The context each callback of the shim's I/O runs in, beside Node's: one scenario run twice, with Node's modules and
 // with the shim's, each with its own AsyncLocalStorage. The vitest run does not transform `await`, so only calls whose
-// path through the shim holds none are measured here: a file stream and `generateKeyPair` need a transformed build.
+// path through the shim holds none are measured here: `generateKeyPair` needs a transformed build.
 
 import { AsyncLocalStorage as NodeStorage } from 'node:async_hooks'
 import * as nodeCrypto from 'node:crypto'
@@ -198,6 +198,27 @@ describe('the callbacks of a handle, beside Node', () => {
       await wait()
       run('D', () => stream.pipeline(stream.Readable.from(['a']), new stream.Writable({ write (_c: unknown, _e: unknown, done: () => void) { log('write')(); setTimeout(done, 5) } }), log('pipeline')))
       await wait()
+    })
+  })
+
+  it('file streams keep the context Node keeps', async () => {
+    await besideNode(async ({ fs, folder, run, log, wait }) => {
+      const file = join(folder, 'f')
+      await fs.promises.writeFile(file, 'hello world')
+      const reader = run('A', () => fs.createReadStream(file, { highWaterMark: 4 }))
+      run('B', () => { for (const event of ['open', 'data', 'end', 'close']) reader.on(event, log(`read ${event}`)) })
+      await wait(100)
+      const writer = run('A', () => fs.createWriteStream(join(folder, 'o')))
+      run('B', () => { for (const event of ['open', 'finish', 'close']) writer.on(event, log(`write ${event}`)) })
+      run('C', () => writer.write('abc', log('write callback')))
+      run('D', () => writer.end('z', log('end callback')))
+      await wait(100)
+      const later = run('A', () => fs.createWriteStream(join(folder, 'p')))
+      await wait()
+      run('C', () => later.write('abc', log('write after open')))
+      await wait()
+      run('D', () => later.end(log('end after open')))
+      await wait(100)
     })
   })
 

@@ -227,12 +227,13 @@ that is not root, with the virtual root as its home). `getPriority()` and `setPr
 Node does and keep no priority. `os.constants` and `os.devNull` are Node 24's Linux x64 values, written out as data in
 [`os-constants.ts`](os-constants.ts) and built with Node's own attributes, never read from the host.
 
-**`async_hooks` reports what a page can see, and cannot follow an `await`.**
+**`async_hooks` reports what a page can see.**
 [`async-hooks.ts`](async-hooks.ts) holds `AsyncLocalStorage` and the ids of the running code,
 [`async-resource.ts`](async-resource.ts) `AsyncResource`, [`async-hooks-registry.ts`](async-hooks-registry.ts) the
 enabled hooks, the id counter, the context a callback runs in and the functions that tell the hooks, and
-[`async-hooks-timers.ts`](async-hooks-timers.ts) the wrappers of the page's timer functions. A page has no
-per-continuation context, so there is one table of current stores. `AsyncLocalStorage#run` and `enterWith` follow
+[`async-hooks-timers.ts`](async-hooks-timers.ts) the wrappers of the page's timer functions. No engine carries a
+context across an `await`; the running frame is one variable ([`../async-context/`](../async-context/README.md)).
+`AsyncLocalStorage#run` and `enterWith` follow
 Node 24's rules over it (`disable` empties the table of the scope it is called in, for every callback scheduled
 there); `AsyncResource` captures the table when it is made and restores it in `runInAsyncScope` and `bind`, which answers
 Node's function: with a `thisArg` a bound `runInAsyncScope`, and an `asyncResource` accessor that warns DEP0172 once. Neither
@@ -247,14 +248,18 @@ an `AsyncLocalStorage` holds a store, never at import. The last disable puts eac
 global still holds the wrapper: what another party installed since stays, and the wrapper under it passes every call
 through. A function an app took before (`const { setTimeout } = globalThis`) is never seen, nor is a timer scheduled
 before the wrappers went on, nor are the shim's own calls on the originals it holds (`globals.ts`), and a `Timeout`
-ended by `close()` reports no `destroy`. A native
-promise, an `await` and every I/O resource are never reported, `promiseResolve` never fires, and a store does not
-follow an `await`, a `.then` or the callback of an event, a fetch, a stream or a worker message. `destroy` reaches the
+ended by `close()` reports no `destroy`. Of promises,
+a hook hears a `then`, `Promise.resolve` and `Promise.reject` (the replacements of
+[`../async-context/replacements.ts`](../async-context/replacements.ts)) and, in code the plugin reads, `new Promise`,
+an `await` and the promise of a function that awaits ([`../async-context/carrier.ts`](../async-context/carrier.ts)),
+which stand-in promises answer for where the code cannot reach the real one. A promise the engine makes by itself is
+not told, nor an I/O resource unless the shim's handle keeps one. A promise's `destroy` comes when the engine collects
+it, as Node's does. [`../v8/promise-hooks.ts`](../v8/promise-hooks.ts) is `v8.promiseHooks` over the same reports, and
+a rejection nobody handled is delivered in the context the promise failed in. `destroy` of the other resources reaches the
 hooks from a microtask after the call that ended the resource, where Node's comes from a later turn of its loop, and for a
 collected `AsyncResource` through a `FinalizationRegistry`. A hook that throws is reported as an uncaught
 error ([`../uncaught.ts`](../uncaught.ts)) in a later tick and the operation goes on, where Node ends the process.
-`express`'s `on-finished` wraps every response in an `AsyncResource` and needs no more. Provisional: what would
-settle the `await` limit is the platform's `AsyncContext`, which no engine ships.
+`express`'s `on-finished` wraps every response in an `AsyncResource` and needs no more.
 
 **`perf_hooks` is the page's own `performance`, plus what Node adds to it.** The entry classes and `performance` are the platform's;
 `Performance`, `PerformanceObserverEntryList` and `PerformanceResourceTiming` are the platform's classes too. The unit suite runs
@@ -727,15 +732,16 @@ primordials written as the methods they call. Evaluating it does nothing, becaus
 every app starts: the `async_hooks` hook that follows asynchronous work, the capture callback, the `EventEmitter.usingDomains`
 flag, the replacement of `EventEmitter.init` and `emit`, the `process.domain` accessor and the `newListener` handler on
 `process` all come when the first `Domain` is made, so an app that never makes one pays nothing. Implicit binding is that hook,
-so a domain follows an `AsyncResource`, a timer, an immediate, a tick and a microtask, and never a native promise's
-continuation, an `await` or an I/O callback. Node tells `after` only when a timer's, a tick's or an immediate's callback
+so a domain follows an `AsyncResource`, a timer, an immediate, a tick, a microtask, a `then` and an `await` of code the
+plugin reads. A rejection made inside a domain is noted with it, and delivered inside it. Node tells `after` only when a timer's, a tick's or an immediate's callback
 returns, so the domain is still entered when `process._fatalException` takes an error the callback threw; the page's hooks tell
 `after` as the callback unwinds, which would leave the domain first. The `after` that leaves a domain therefore keeps the stack
 it left and the capture callback, and the error, if one comes straight after, puts that stack back before the domain's handler
 runs; the next hook event or the end of the microtask drops it. Only a timer, an immediate, a tick and a microtask do that: an
 `AsyncResource` scope tells `after` from a `finally` in Node as well, so an error thrown inside one is not the domain's. A
-timer's callback that throws is the page's own uncaught error and never reaches `process._fatalException`, so no domain hears
-it; the page's `error` event, which `install` listens for, ends the domains such a throw left entered, as Node's
+timer's callback that throws would be the page's own uncaught error, so the timer wrapper hands it to
+`process._fatalException`; a throw the page does report (a DOM listener's) ends the domains left entered through the
+page's `error` event, which `install` listens for, as Node's
 `_errorHandler` does for every uncaught error. [`tests/domain.test.ts`](tests/domain.test.ts) runs each scenario in a page and in a Node beside it,
 [`tests/domain-page-error.test.ts`](tests/domain-page-error.test.ts) holds the page's `error` event to ending a domain, and
 [`tests/domain-inert.test.ts`](tests/domain-inert.test.ts) holds the evaluation to changing nothing.

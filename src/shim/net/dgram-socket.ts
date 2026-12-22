@@ -38,7 +38,7 @@ import { openAtScope, scopeForHost } from '../bind-scope.js'
 import { listenSpec } from './server-handle.js'
 import { portReleased, releasingPort } from '../port-releases.js'
 import type { BindScope } from '../../contracts/index.js'
-import { fromEventLoop } from '../uncaught.js'
+import { frameHere, fromEventLoop } from '../uncaught.js'
 import { holdHandle } from './handle-ref.js'
 // One of the eight approved core-polyfill packages (module-map.ts) --
 // imported directly rather than relying on a global `Buffer`. bencode
@@ -151,6 +151,8 @@ export class Socket extends EventEmitter {
   private bindPort = 0
   private writer: WritableStreamDefaultWriter<{ data: Uint8Array, address: string, port: number, family: 'IPv4' | 'IPv6' }> | null = null
   private closing = false
+  /** The context the socket was made in, which its messages and errors are told in. */
+  private readonly made = frameHere()
   private refed = true
 
   constructor (bindFn: UdpBindFn, lookupFn: UdpLookupFn = defaultLookup) {
@@ -251,10 +253,10 @@ export class Socket extends EventEmitter {
           if (done) return
           const rinfo: RemoteInfo = { address: value.address, port: value.port, family: value.family, size: value.data.length }
           // A 'message' listener that throws stops neither this loop nor the socket, as in Node.
-          fromEventLoop(() => { this.emit('message', Buffer.from(value.data), rinfo) })
+          fromEventLoop(() => { this.emit('message', Buffer.from(value.data), rinfo) }, this.made)
         }
       } catch (error) {
-        if (!this.closing) fromEventLoop(() => { this.emit('error', toNodeError(error)) })
+        if (!this.closing) fromEventLoop(() => { this.emit('error', toNodeError(error)) }, this.made)
       }
     })()
   }

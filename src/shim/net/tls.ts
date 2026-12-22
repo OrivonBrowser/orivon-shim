@@ -15,6 +15,7 @@
 // translates the options and refuses by name what the listener cannot honour.
 
 import { Socket, kDial, socketOptionsFrom, type NetDialFn, type SocketOptions } from './socket.js'
+import { rootFrame } from './frames.js'
 import { Server as NetServer, kSecureAccept, kListenKind, type NetListenFn, type SecureAcceptFn, type ServerOptions } from './server.js'
 import { normalizeConnectArgs, type ConnectTarget } from './args.js'
 import { getOrivon } from '../orivon-global.js'
@@ -240,6 +241,8 @@ export class TLSSocket extends Socket {
     socket.alpnProtocol = handle.alpnProtocol
     socket.servername = handle.servername
     socket.attachHandle(handle)
+    // Read in the server's context, as Node's TLS handle is made there; closed with the connection under it.
+    socket.closedIn = rootFrame()
     return socket
   }
 
@@ -393,14 +396,15 @@ export interface SecureListener {
  */
 export function secureListener (options: Record<string, unknown>, api: string): SecureListener {
   const state = new SecureListenerState(options, api)
-  const listen: NetListenFn = async ({ port, scope }) => {
+  const listen = async ({ port, scope }: Parameters<NetListenFn>[0]): ReturnType<NetListenFn> => {
     state.listening = true
     if (state.onEngine) return await getOrivon().net.listen({ port, scope })
-    return await getOrivon().net.listenSecure({ ...state.broker!, port, scope })
+    return await getOrivon().net.listenSecure({ ...state.broker, port, scope })
   }
-  // Listeners of the same certificate and options may take over each other's kept handle (listener.ts).
+  // Listeners of the same certificate and options may take over each other's kept handle (server.ts); on the engine
+  // the handle is a plain listener's.
   Object.defineProperty(listen, kListenKind, {
-    get: () => state.onEngine ? undefined : `tls:${JSON.stringify(state.broker, (_key, value: unknown) => value instanceof Uint8Array ? Array.from(value).join(',') : value)}`
+    get: () => state.onEngine ? 'tcp' : `tls:${JSON.stringify(state.broker, (_key, value: unknown) => value instanceof Uint8Array ? Array.from(value).join(',') : value)}`
   })
   return {
     state,
