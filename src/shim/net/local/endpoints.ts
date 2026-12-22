@@ -93,7 +93,16 @@ async function somethingAt (where: LocalPath): Promise<boolean> {
 }
 
 /** Connects to the server of `path`, or rejects as Node does: `ENOENT` where nothing is, `ECONNREFUSED` where no one listens. */
-export async function connectLocal (path: string, signal: AbortSignal): Promise<TcpSocket> {
+export async function connectLocal (path: string, signal: AbortSignal, pending = trackHandle(ownLiveness())): Promise<TcpSocket> {
+  // `pending` holds the thread from the call until the connection, which holds it itself, is there or has failed.
+  try {
+    return await dialLocal(path, signal)
+  } finally {
+    pending.release()
+  }
+}
+
+async function dialLocal (path: string, signal: AbortSignal): Promise<TcpSocket> {
   if (tooLong(path)) throw connectFailure('EINVAL', path)
   const where = await followLinks(localPath(path), true)
   const socket = await connectTo(where.key, signal)

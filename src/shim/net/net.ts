@@ -8,11 +8,12 @@
 import { retryLimited, retryLimitedListen } from '../limit-retry.js'
 import { getOrivon } from '../orivon-global.js'
 import { Socket, createConnectFactory } from './socket.js'
-import { Server, createServerFactory, kListenKind } from './server.js'
+import { Server, createServerFactory, serverArguments, kListenKind } from './server.js'
 import { isIP, isIPv4, isIPv6 } from './isip.js'
 import { BlockList } from './block-list.js'
 import { SocketAddress } from './socket-address.js'
 import { normalizeArgs } from './args.js'
+import { callable } from './callable.js'
 import {
   getDefaultAutoSelectFamily, getDefaultAutoSelectFamilyAttemptTimeout,
   setDefaultAutoSelectFamily, setDefaultAutoSelectFamilyAttemptTimeout
@@ -21,9 +22,7 @@ import { refusingProxy } from '../unimplemented.js'
 import { otherNetMember } from './module-refusals.js'
 import { _createServerHandle } from './server-handle.js'
 
-export { Socket } from './socket.js'
 export { _createServerHandle } from './server-handle.js'
-export { Server } from './server.js'
 export { isIP, isIPv4, isIPv6 } from './isip.js'
 export { BlockList } from './block-list.js'
 export { SocketAddress } from './socket-address.js'
@@ -33,14 +32,16 @@ export {
   getDefaultAutoSelectFamily, getDefaultAutoSelectFamilyAttemptTimeout,
   setDefaultAutoSelectFamily, setDefaultAutoSelectFamilyAttemptTimeout
 } from './auto-select-family.js'
-// Node's net.Stream is a legacy alias for net.Socket, not a separate class.
-export { Socket as Stream } from './socket.js'
-
 const connect = createConnectFactory(async (opts) => await retryLimited(async () => await getOrivon().net.connect(opts)))
 const listen = Object.assign(async (opts: { port: number, scope: 'local' | 'network' }) => await retryLimitedListen(async () => await getOrivon().net.listen(opts)), { [kListenKind]: 'tcp' })
 const createServer = createServerFactory(listen)
+// Node's two are functions: `new net.Server(options, listener)`, `net.Server(listener)` and `net.Socket()` all work.
+const PublicSocket = callable(Socket)
+const PublicServer = callable(Server, (args) => [listen, ...serverArguments(args)])
 
 export { connect, createServer }
+// Node's net.Stream is a legacy alias for net.Socket, not a separate class.
+export { PublicSocket as Socket, PublicSocket as Stream, PublicServer as Server }
 export const createConnection = connect
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs
@@ -51,7 +52,7 @@ export * from './generated/net.js'
 // `require('net')`'s own shape) names the gap instead of reading `undefined`.
 export default refusingProxy(
   {
-    connect, createConnection: connect, Socket, Stream: Socket, createServer, Server, isIP, isIPv4, isIPv6,
+    connect, createConnection: connect, Socket: PublicSocket, Stream: PublicSocket, createServer, Server: PublicServer, isIP, isIPv4, isIPv6,
     BlockList, SocketAddress, _normalizeArgs: normalizeArgs, _createServerHandle,
     getDefaultAutoSelectFamily, setDefaultAutoSelectFamily,
     getDefaultAutoSelectFamilyAttemptTimeout, setDefaultAutoSelectFamilyAttemptTimeout

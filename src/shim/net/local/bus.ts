@@ -7,6 +7,7 @@
 
 import type { TcpSocket } from '../../../contracts/handles.js'
 import { codedError } from '../../node-errors.js'
+import { kHandleRef, ownLiveness, trackHandle } from '../handle-ref.js'
 
 const REGISTRY = 'orivon.net.local'
 /** What a writer may have sent and not yet read before its write waits, as a pipe's kernel buffer does. */
@@ -93,6 +94,8 @@ function endpoint (id: string, wire: BroadcastChannel, side: 'a' | 'b', release:
   let resolveClosed!: () => void
   const closedPromise = new Promise<void>((resolve) => { resolveClosed = resolve })
   const watch = new AbortController()
+  // An open connection keeps a thread or a forked child running, as Node's handle does, until it is closed or unref'd.
+  const reference = trackHandle(ownLiveness())
 
   const send = (message: Message): void => { if (!closed) wire.postMessage(message) }
 
@@ -152,6 +155,7 @@ function endpoint (id: string, wire: BroadcastChannel, side: 'a' | 'b', release:
     watch.abort()
     release()
     wire.close()
+    reference.release()
     for (const waiting of drain) waiting.reject(brokenPipe())
     drain = []
     if (!readDone) { readDone = true; readController.close() }
@@ -181,6 +185,7 @@ function endpoint (id: string, wire: BroadcastChannel, side: 'a' | 'b', release:
   })
 
   return {
+    [kHandleRef]: reference.set,
     id,
     closed: closedPromise,
     close: async () => { finish() },
@@ -192,7 +197,7 @@ function endpoint (id: string, wire: BroadcastChannel, side: 'a' | 'b', release:
     localPort: undefined as unknown as number,
     setNoDelay: async () => {},
     setKeepAlive: async () => {}
-  }
+  } as TcpSocket
 }
 
 export interface LocalRegistration {
