@@ -2,6 +2,7 @@
 // kernel, by its name whichever module it is imported from (the WASIX module also serves every function of preview 1).
 
 import { NO_RESULT, PREVIEW1, SIGNATURES, THREADS, WASIX, type CallName } from '../abi.js'
+import { E } from '../errno.js'
 import { localFunctions } from './local/index.js'
 import type { Guest, ImportFunction } from './types.js'
 
@@ -23,6 +24,16 @@ export function createLink (guest: Guest): Link {
     }
   }
 
+  // A function answered here reads and writes the program's memory itself: a bad pointer is its errno, as in the kernel.
+  const checked = (fn: ImportFunction): ImportFunction => (...args: never[]) => {
+    try {
+      return fn(...args)
+    } catch (error) {
+      if (error instanceof RangeError) return E.MEMVIOLATION
+      throw error
+    }
+  }
+
   // Named only if called: a program may import what it never uses.
   const unknown = (module: string, name: string): ImportFunction => () => {
     throw new Error(`the program called ${module}.${name}, which this host does not have`)
@@ -31,7 +42,7 @@ export function createLink (guest: Guest): Link {
   return (module, name) => {
     if (!MODULES.has(module)) return unknown(module, name)
     const own = local.get(name)
-    if (own !== undefined) return own
+    if (own !== undefined) return typeof own === 'function' ? checked(own) : own
     return Object.hasOwn(SIGNATURES, name) ? kernelCall(name as CallName) : unknown(module, name)
   }
 }
