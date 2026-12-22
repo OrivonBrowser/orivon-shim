@@ -38,6 +38,7 @@ import { createNativeImage, type NativeImageModule } from './native-image.js'
 import { createNativeTheme, type ThemeRealm } from './native-theme.js'
 import { createNetLog, type NetLog } from './net-log.js'
 import type { Streams } from './net-request.js'
+import { emulatePage, emulationOf } from './net-emulation.js'
 import { createNet, createSessionFetch, type MainNetwork, type NetRealm } from './net.js'
 import { openToOtherOrigins } from './other-origins.js'
 import { createPageRequests, type PageContents, type PageRequests } from './page-requests.js'
@@ -301,6 +302,7 @@ function sessionNetwork (global: RealmGlobal, electron: RuntimeEnv['electron'], 
   const of = (): { cookies?: unknown, webRequest?: unknown } | undefined => session() as { cookies?: unknown, webRequest?: unknown } | undefined
   return {
     cookies: () => of()?.cookies,
+    emulation: () => emulationOf(session()),
     node: () => nodeLayer(global),
     userAgent: () => pageUserAgent(global, contents) ?? appUserAgent(of()) ?? fallbackUserAgent(global, electron) ?? browserUserAgent(global.navigator),
     schemes: () => schemesOf(electron),
@@ -344,7 +346,7 @@ const windowModel: CreateWindowModel = (env) => {
   sessionPages.set(env.global, of)
   const model = createWindowModel(env, {
     served: createServedPages(env, identityStep),
-    pageRealm: (realm, contents) => { pages.add(realm, contents); of.add(realm, contents) },
+    pageRealm: (realm, contents) => { emulatePage(realm, () => contents.session); pages.add(realm, contents); of.add(realm, contents) },
     schemes: () => schemesOf(env.electron),
     openToOtherOrigins: (realm, contents, page) => {
       // A view's empty page joins here and nowhere else.
@@ -386,6 +388,10 @@ const sessionModule: ModuleFactory = ({ global, config, electron, app, windows, 
       fs: () => runtimeFs(global),
       folder: () => folder === '' ? sessionData() : folder.startsWith('/') ? folder : `${sessionData()}/${folder}`
     }),
+    wordStorage: (folder) => createCookieStorage({
+      fs: () => runtimeFs(global),
+      folder: () => folder === '' ? sessionData() : folder.startsWith('/') ? folder : `${sessionData()}/${folder}`
+    }, 'Custom Dictionary.txt'),
     sessionData,
     preload: config === null
       ? undefined

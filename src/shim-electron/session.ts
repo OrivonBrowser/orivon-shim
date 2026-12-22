@@ -31,7 +31,9 @@ import { STORAGE_KINDS, type StorageKind } from './session-storage.js'
 import { cookieAccess, createSessionCookies, type CookieStorage, type SessionCookies } from './session-cookies.js'
 import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
+import { createSpellWords, type SpellWords } from './spell-words.js'
 import { createWebRequest, type ElectronWebRequest } from './web-request.js'
+import { disableEmulation, enableEmulation } from './net-emulation.js'
 
 type Fetch = (...args: any[]) => Promise<unknown>
 
@@ -48,6 +50,8 @@ export interface SessionDeps {
    * outlives the page.
    */
   readonly storage?: ((folder: string) => CookieStorage) | undefined
+  /** Where a persistent session keeps the words of its spell checker dictionary, by the same folder. */
+  readonly wordStorage?: ((folder: string) => CookieStorage) | undefined
   /** What the pages of the app do for a session (`session-pages.ts`); a realm with no window model has none. */
   readonly pages?: (() => SessionPagesLike | undefined) | undefined
   /** `app.getPath('sessionData')`, read at each use. */
@@ -246,8 +250,8 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     downloadPath: string | undefined
     handlers: PermissionHandlers
     readonly preloads: PreloadScripts
-    /** The words added to the spell checker's dictionary of the session, for the run. */
-    readonly words: Set<string>
+    /** The words added to the spell checker's dictionary of the session. */
+    readonly words: SpellWords
     spellCheck: boolean
     serviceWorkers: unknown
   }
@@ -283,7 +287,7 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
         const root = deps.sessionData?.() ?? ''
         return folder === '' ? root : `${root}/${folder}`
       }
-      this[STATE] = { persistent, fetch: deps.fetchOf(this), userAgent: undefined, partition: { folder: partition, persistent }, path, downloadPath: undefined, handlers: {}, preloads: createPreloadScripts(deps.preload), words: new Set(), spellCheck: true, serviceWorkers: undefined }
+      this[STATE] = { persistent, fetch: deps.fetchOf(this), userAgent: undefined, partition: { folder: partition, persistent }, path, downloadPath: undefined, handlers: {}, preloads: createPreloadScripts(deps.preload), words: createSpellWords(folder === undefined ? undefined : deps.wordStorage?.(folder), (error) => { deps.report?.(error) }), spellCheck: true, serviceWorkers: undefined }
     }
 
     get protocol (): unknown { return deps.protocol() }
@@ -291,6 +295,8 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     getUserAgent (): string { return this[STATE].userAgent ?? deps.userAgent() }
     setUserAgent (value: string, _acceptLanguages?: string): void { this[STATE].userAgent = String(value) }
     fetch (...args: unknown[]): Promise<unknown> { return this[STATE].fetch(...args) }
+    enableNetworkEmulation (options: unknown): void { enableEmulation(this, options) }
+    disableNetworkEmulation (): void { disableEmulation(this) }
     async resolveHost (host: string, options?: { readonly queryType?: unknown }): Promise<ResolvedHost> { return await resolveHost(deps.dns?.(), host, options) }
     getStoragePath (): string | null { return this[STATE].path() }
     get storagePath (): string | null { return this[STATE].path() }
@@ -364,17 +370,10 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     setPreloads (preloads: readonly string[]): void { this[STATE].preloads.set(preloads) }
     getPreloads (): string[] { return this[STATE].preloads.paths() }
 
-    // The browser checks spelling itself and takes no word from a page, so what is added is kept for the app to read.
-    addWordToSpellCheckerDictionary (word: string): boolean {
-      const { persistent, words } = this[STATE]
-      if (typeof word !== 'string') throw new TypeError('addWordToSpellCheckerDictionary: the word must be a string')
-      if (!persistent || word === '' || word.trim() !== word || words.has(word)) return false
-      words.add(word)
-      return true
-    }
-
-    removeWordFromSpellCheckerDictionary (word: string): boolean { return this[STATE].words.delete(word) }
-    async listWordsInSpellCheckerDictionary (): Promise<string[]> { return [...this[STATE].words] }
+    // The browser checks spelling itself and takes no word from a page, so what is added is kept for the app to read (`spell-words.ts`).
+    addWordToSpellCheckerDictionary (word: string): boolean { return this[STATE].words.add(word) }
+    removeWordFromSpellCheckerDictionary (word: string): boolean { return this[STATE].words.remove(word) }
+    async listWordsInSpellCheckerDictionary (): Promise<string[]> { return await this[STATE].words.list() }
     isSpellCheckerEnabled (): boolean { return this[STATE].spellCheck }
     setSpellCheckerEnabled (enabled: boolean): void { this[STATE].spellCheck = enabled === true }
     get spellCheckerEnabled (): boolean { return this[STATE].spellCheck }

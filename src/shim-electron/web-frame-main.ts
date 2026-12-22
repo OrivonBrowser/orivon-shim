@@ -6,6 +6,8 @@
 
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
+import { elementFrameId, frameToken, ownFrames } from './frame-ids.js'
+import { collectCallStack } from './js-call-stack.js'
 import type { IpcMainLike, RealmGlobal } from './seams.js'
 
 /** What a main frame asks of its `webContents`. */
@@ -19,8 +21,8 @@ export interface FrameOwner {
   readonly ipc: () => IpcMainLike
   readonly execute: (code: string) => Promise<unknown>
   readonly reload: () => void
-  /** `copyVideoFrameAt` or `saveVideoFrameAs` of the `webContents`. */
-  readonly videoFrame: (member: 'copyVideoFrameAt' | 'saveVideoFrameAs', x: number, y: number) => void
+  /** `copyVideoFrameAt` or `saveVideoFrameAs` of the `webContents`, at a point of `document` where one is given. */
+  readonly videoFrame: (member: 'copyVideoFrameAt' | 'saveVideoFrameAs', x: number, y: number, document?: Document) => void
 }
 
 export interface WebFrameMain {
@@ -47,13 +49,12 @@ export interface WebFrameMain {
   copyVideoFrameAt: (x: number, y: number) => void
   saveVideoFrameAs: (x: number, y: number) => void
   printToPDF: (options?: unknown) => Promise<never>
-  collectJavaScriptCallStack: () => Promise<never>
+  collectJavaScriptCallStack: () => Promise<string>
 }
 
-/** A browser renders no PDF for a page and stops no script of one to read its stack. */
+/** A browser renders no PDF for a page. */
 const refused = {
-  printToPDF: async (): Promise<never> => { throw refuse('webFrameMain.printToPDF', 'desktop-shell', 'webFrameMain.printToPDF is not supported in an Orivon tab: a page cannot render itself to a PDF.') },
-  collectJavaScriptCallStack: async (): Promise<never> => { throw refuse('webFrameMain.collectJavaScriptCallStack', 'desktop-shell', 'webFrameMain.collectJavaScriptCallStack is not supported in an Orivon tab: a page cannot read the stack of a running script.') }
+  printToPDF: async (): Promise<never> => { throw refuse('webFrameMain.printToPDF', 'desktop-shell', 'webFrameMain.printToPDF is not supported in an Orivon tab: a page cannot render itself to a PDF.') }
 }
 
 /** The elements of a page's frames that are the app's own, not the shim's hidden windows and views. */
@@ -86,7 +87,7 @@ function realmOf (element: FrameElement): RealmGlobal | undefined {
 
 export function createMainFrame (owner: FrameOwner): WebFrameMain {
   const children = new WeakMap<object, WebFrameMain>()
-  let made = 0
+  ownFrames(owner)
 
   const childFrames = (of: WebFrameMain, realm: RealmGlobal | undefined): WebFrameMain[] => elementsIn(realm).map((element) => {
     let frame = children.get(element)
@@ -100,7 +101,7 @@ export function createMainFrame (owner: FrameOwner): WebFrameMain {
   const subtree = (frame: WebFrameMain): WebFrameMain[] => [frame, ...frame.frames.flatMap(subtree)]
 
   const child = (element: FrameElement, parent: WebFrameMain): WebFrameMain => {
-    const id = owner.id * 1000 + ++made
+    const id = elementFrameId(owner, element)
     const ipc = Object.assign(new EventEmitter(), { handle: () => {}, handleOnce: () => {}, removeHandler: () => {} }) as unknown as IpcMainLike
     const realm = (): RealmGlobal | undefined => realmOf(element)
     const url = (): string => realm()?.location?.href ?? String(element.src ?? '')
@@ -113,7 +114,7 @@ export function createMainFrame (owner: FrameOwner): WebFrameMain {
       processId: owner.id,
       osProcessId: owner.id,
       frameTreeNodeId: id,
-      frameToken: `orivon-frame-${String(id)}`,
+      frameToken: frameToken(id),
       get visibilityState () { return realm()?.document?.visibilityState ?? 'hidden' },
       get detached () { return gone() },
       parent,
@@ -134,9 +135,10 @@ export function createMainFrame (owner: FrameOwner): WebFrameMain {
       },
       send: () => {},
       postMessage: () => {},
-      // A frame's video is not at the page's own point, so only the main frame's is taken.
-      copyVideoFrameAt: () => {},
-      saveVideoFrameAs: () => {},
+      // The point is in the frame's own viewport; a frame of another origin has no document to read.
+      copyVideoFrameAt: (x, y) => { const document = realm()?.document; if (document !== undefined) owner.videoFrame('copyVideoFrameAt', x, y, document) },
+      saveVideoFrameAs: (x, y) => { const document = realm()?.document; if (document !== undefined) owner.videoFrame('saveVideoFrameAs', x, y, document) },
+      collectJavaScriptCallStack: async () => await collectCallStack(realm(), gone),
       ...refused
     }
     return frame
@@ -150,7 +152,7 @@ export function createMainFrame (owner: FrameOwner): WebFrameMain {
     processId: owner.id,
     osProcessId: owner.id,
     frameTreeNodeId: owner.id,
-    frameToken: `orivon-frame-${String(owner.id)}`,
+    frameToken: frameToken(owner.id),
     get visibilityState () { return owner.page()?.document?.visibilityState ?? 'hidden' },
     detached: false,
     parent: null,
@@ -165,6 +167,7 @@ export function createMainFrame (owner: FrameOwner): WebFrameMain {
     postMessage: (channel, message, transfer) => { owner.postMessage(channel, message, transfer) },
     copyVideoFrameAt: (x, y) => { owner.videoFrame('copyVideoFrameAt', x, y) },
     saveVideoFrameAs: (x, y) => { owner.videoFrame('saveVideoFrameAs', x, y) },
+    collectJavaScriptCallStack: async () => await collectCallStack(owner.page(), () => owner.destroyed()),
     ...refused
   }
   return main

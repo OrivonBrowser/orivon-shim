@@ -3843,12 +3843,12 @@
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["ImageView"],
-          "note": "A `View` that draws no image.",
-          "report": "draws no image",
+          "note": "A `View` that draws the image given to `setImage`: at its own size in points, in the middle of the view and cut off at its edges, as Electron does.",
+          "report": "drawn over the tab's page",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         },
@@ -5221,32 +5221,32 @@
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["addWordToSpellCheckerDictionary"],
-          "note": "The words are kept for the run and listed back, and a session kept in memory takes none, as in Electron. The browser's spell checker learns none of them, and the next start has none.",
-          "report": "kept for the run; the browser learns no word",
+          "note": "The words of a persistent session are kept in the app's private files and listed back after a restart; a session kept in memory takes none, as in Electron. The browser's spell checker learns none of them.",
+          "report": "kept; the browser learns no word",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["removeWordFromSpellCheckerDictionary"],
-          "note": "The words are kept for the run and listed back, and a session kept in memory takes none, as in Electron. The browser's spell checker learns none of them, and the next start has none.",
-          "report": "kept for the run; the browser learns no word",
+          "note": "The words of a persistent session are kept in the app's private files and listed back after a restart; a session kept in memory takes none, as in Electron. The browser's spell checker learns none of them.",
+          "report": "kept; the browser learns no word",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["listWordsInSpellCheckerDictionary"],
-          "note": "The words are kept for the run and listed back, and a session kept in memory takes none, as in Electron. The browser's spell checker learns none of them, and the next start has none.",
-          "report": "kept for the run; the browser learns no word",
+          "note": "The words of a persistent session are kept in the app's private files and listed back after a restart; a session kept in memory takes none, as in Electron. The browser's spell checker learns none of them.",
+          "report": "kept; the browser learns no word",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
@@ -5331,22 +5331,22 @@
           "side": "main"
         },
         {
-          "level": "full",
-          "members": ["disableNetworkEmulation"],
-          "note": "Does nothing: no emulation is ever on.",
-          "report": "does nothing",
+          "level": "different",
+          "members": ["enableNetworkEmulation"],
+          "note": "Hold for `net`, the session's `fetch`, and `fetch`, `XMLHttpRequest` and new `WebSocket`s of its pages: `offline` fails them, `latency` delays them, the throughputs pace their bodies (a `WebSocket`'s and an `XMLHttpRequest`'s answer are not paced). Node's `http` and `navigator.onLine` do not change, as in Electron. What the browser loads by itself (images, scripts, styles, frames) is not held back.",
+          "report": "not what the browser loads by itself",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
-          "level": "unsupported",
-          "members": ["enableNetworkEmulation"],
-          "note": "Does nothing: a page cannot take its own network offline or slow it.",
-          "report": "does nothing: no network is emulated",
+          "level": "different",
+          "members": ["disableNetworkEmulation"],
+          "note": "Hold for `net`, the session's `fetch`, and `fetch`, `XMLHttpRequest` and new `WebSocket`s of its pages: `offline` fails them, `latency` delays them, the throughputs pace their bodies (a `WebSocket`'s and an `XMLHttpRequest`'s answer are not paced). Node's `http` and `navigator.onLine` do not change, as in Electron. What the browser loads by itself (images, scripts, styles, frames) is not held back.",
+          "report": "not what the browser loads by itself",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
@@ -9908,12 +9908,12 @@
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["disableDeviceEmulation"],
-          "note": "A page in a frame is laid out at `viewSize` (or the screen size, for a `mobile` position) and drawn at `scale`; scripts and `matchMedia` read the emulated screen, pixel ratio and place. The tab's own page cannot be resized: its root element is held to the size, and `vw` and CSS width media queries do not follow. CSS `@media` rules on `device-width` and `resolution` stay the browser's.",
-          "report": "the tab's own page keeps its CSS media queries",
+          "note": "Puts back the size, scale, screen and pixel ratio `enableDeviceEmulation` changed.",
+          "report": "undoes what was emulated",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
@@ -10735,20 +10735,30 @@
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["copyVideoFrameAt"],
-          "note": "Those of the `webContents` for the main frame; on a child frame they do nothing.",
-          "report": "the main frame only",
+          "note": "As those of the `webContents`, at a point of the frame's own viewport; in a frame of another origin they do nothing.",
+          "report": "not in a frame of another origin",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["saveVideoFrameAs"],
-          "note": "Those of the `webContents` for the main frame; on a child frame they do nothing.",
-          "report": "the main frame only",
+          "note": "As those of the `webContents`, at a point of the frame's own viewport; in a frame of another origin they do nothing.",
+          "report": "not in a frame of another origin",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["collectJavaScriptCallStack"],
+          "note": "A document that did not opt in with `Document-Policy` (read from its address) answers Chromium's sentence saying so. One that did gets what Electron gives a frame running no script, a promise that does not settle: a page cannot stop a script to read its stack.",
+          "report": "no stack is read",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -10757,17 +10767,7 @@
         {
           "level": "unsupported",
           "members": ["printToPDF"],
-          "note": "Reject with an error that names the function: a page cannot render a PDF of itself or read the stack of a running script.",
-          "report": "rejects: the browser does not give a page this",
-          "absent": false,
-          "behaviour": "rejects",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "unsupported",
-          "members": ["collectJavaScriptCallStack"],
-          "note": "Reject with an error that names the function: a page cannot render a PDF of itself or read the stack of a running script.",
+          "note": "Rejects with an error that names the function: a page cannot render a PDF of itself.",
           "report": "rejects: the browser does not give a page this",
           "absent": false,
           "behaviour": "rejects",
@@ -13127,40 +13127,40 @@
           "side": "renderer"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["routingId"],
-          "note": "The ids are the page's own: they find a frame from `webFrame`, and are not the ids main reads from `webFrameMain`.",
-          "report": "ids do not match main's",
+          "note": "The ids are those `webFrameMain` reads for the same frame, so one sent over IPC finds the frame on either side, child frames of the app's own origin included. The numbers and the token's text are the shim's own.",
+          "report": "the shim's own numbers, the same on both sides",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
           "side": "renderer"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["frameToken"],
-          "note": "The ids are the page's own: they find a frame from `webFrame`, and are not the ids main reads from `webFrameMain`.",
-          "report": "ids do not match main's",
+          "note": "The ids are those `webFrameMain` reads for the same frame, so one sent over IPC finds the frame on either side, child frames of the app's own origin included. The numbers and the token's text are the shim's own.",
+          "report": "the shim's own numbers, the same on both sides",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
           "side": "renderer"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["findFrameByRoutingId"],
-          "note": "The ids are the page's own: they find a frame from `webFrame`, and are not the ids main reads from `webFrameMain`.",
-          "report": "ids do not match main's",
+          "note": "The ids are those `webFrameMain` reads for the same frame, so one sent over IPC finds the frame on either side, child frames of the app's own origin included. The numbers and the token's text are the shim's own.",
+          "report": "the shim's own numbers, the same on both sides",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
           "side": "renderer"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["findFrameByToken"],
-          "note": "The ids are the page's own: they find a frame from `webFrame`, and are not the ids main reads from `webFrameMain`.",
-          "report": "ids do not match main's",
+          "note": "The ids are those `webFrameMain` reads for the same frame, so one sent over IPC finds the frame on either side, child frames of the app's own origin included. The numbers and the token's text are the shim's own.",
+          "report": "the shim's own numbers, the same on both sides",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -14539,32 +14539,32 @@
           "side": "main"
         },
         {
-          "level": "partial",
-          "members": ["stopLogging"],
-          "note": "Write a NetLog file (`constants`, `events`) of the app's own requests: the shim's `http`, `https`, `net` and `tls` (and so `net.request` and `net.fetch`), its pages' `fetch`, `XMLHttpRequest` and `WebSocket`, and their other loads from resource timing. `Cookie`, `Set-Cookie` and `Authorization` are stripped unless `captureMode` asks for them. Fewer kinds of event than Chromium's, written whole when logging stops, and a request is not told apart by its session.",
-          "report": "logs the requests the app makes",
-          "absent": false,
-          "behaviour": "partial",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "partial",
+          "level": "full",
           "members": ["currentlyLogging"],
-          "note": "Write a NetLog file (`constants`, `events`) of the app's own requests: the shim's `http`, `https`, `net` and `tls` (and so `net.request` and `net.fetch`), its pages' `fetch`, `XMLHttpRequest` and `WebSocket`, and their other loads from resource timing. `Cookie`, `Set-Cookie` and `Authorization` are stripped unless `captureMode` asks for them. Fewer kinds of event than Chromium's, written whole when logging stops, and a request is not told apart by its session.",
-          "report": "logs the requests the app makes",
+          "note": "",
+          "report": "",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "works",
           "kind": "static",
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["currentlyLoggingPath"],
-          "note": "Write a NetLog file (`constants`, `events`) of the app's own requests: the shim's `http`, `https`, `net` and `tls` (and so `net.request` and `net.fetch`), its pages' `fetch`, `XMLHttpRequest` and `WebSocket`, and their other loads from resource timing. `Cookie`, `Set-Cookie` and `Authorization` are stripped unless `captureMode` asks for them. Fewer kinds of event than Chromium's, written whole when logging stops, and a request is not told apart by its session.",
-          "report": "logs the requests the app makes",
+          "note": "",
+          "report": "",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "works",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["stopLogging"],
+          "note": "Writes the file `startLogging` named, whole, and resolves once it is written; with no log running it rejects as Electron does. What the file holds is `startLogging`'s row.",
+          "report": "the file is written at the stop",
+          "absent": false,
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         }
@@ -14577,18 +14577,8 @@
       "rows": [
         {
           "level": "partial",
-          "members": ["getCategories"],
-          "note": "Write a trace file (`traceEvents`, `metadata`) of what the app's pages can observe: `performance` marks and measures, navigation, resource and paint timing, long tasks, event timing, `console.timeStamp`, and a CPU profile where the page may take one. Nothing of another process, of Chromium's own threads or of `trace_events` categories is in it, and `getCategories` lists only the categories it can write.",
-          "report": "traces what the pages can observe",
-          "absent": false,
-          "behaviour": "partial",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "partial",
           "members": ["startRecording"],
-          "note": "Write a trace file (`traceEvents`, `metadata`) of what the app's pages can observe: `performance` marks and measures, navigation, resource and paint timing, long tasks, event timing, `console.timeStamp`, and a CPU profile where the page may take one. Nothing of another process, of Chromium's own threads or of `trace_events` categories is in it, and `getCategories` lists only the categories it can write.",
+          "note": "Records what the app's pages can observe: `performance` marks and measures, navigation, resource and paint timing, long tasks, event timing, `console.timeStamp`, and a CPU profile where the page may take one. Nothing of another process, of Chromium's own threads or of `trace_events` categories.",
           "report": "traces what the pages can observe",
           "absent": false,
           "behaviour": "partial",
@@ -14596,22 +14586,32 @@
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
+          "members": ["getCategories"],
+          "note": "`getCategories` lists the categories the file can hold. `stopRecording` writes the trace file (`traceEvents`, `metadata`) and resolves with its path. `getTraceBufferUsage` answers how full the shim's own buffer of events is.",
+          "report": "over what the shim records",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
           "members": ["stopRecording"],
-          "note": "Write a trace file (`traceEvents`, `metadata`) of what the app's pages can observe: `performance` marks and measures, navigation, resource and paint timing, long tasks, event timing, `console.timeStamp`, and a CPU profile where the page may take one. Nothing of another process, of Chromium's own threads or of `trace_events` categories is in it, and `getCategories` lists only the categories it can write.",
-          "report": "traces what the pages can observe",
+          "note": "`getCategories` lists the categories the file can hold. `stopRecording` writes the trace file (`traceEvents`, `metadata`) and resolves with its path. `getTraceBufferUsage` answers how full the shim's own buffer of events is.",
+          "report": "over what the shim records",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["getTraceBufferUsage"],
-          "note": "Write a trace file (`traceEvents`, `metadata`) of what the app's pages can observe: `performance` marks and measures, navigation, resource and paint timing, long tasks, event timing, `console.timeStamp`, and a CPU profile where the page may take one. Nothing of another process, of Chromium's own threads or of `trace_events` categories is in it, and `getCategories` lists only the categories it can write.",
-          "report": "traces what the pages can observe",
+          "note": "`getCategories` lists the categories the file can hold. `stopRecording` writes the trace file (`traceEvents`, `metadata`) and resolves with its path. `getTraceBufferUsage` answers how full the shim's own buffer of events is.",
+          "report": "over what the shim records",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         },
@@ -14680,12 +14680,12 @@
       "about": "A view that shows an image",
       "rows": [
         {
-          "level": "partial",
+          "level": "different",
           "members": ["setImage"],
-          "note": "Keeps nothing and draws nothing.",
-          "report": "draws no image",
+          "note": "Draws the `nativeImage`, at the representation nearest the display's scale, when it is set and whenever the view moves or resizes. An empty image draws nothing.",
+          "report": "drawn by the page",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         }

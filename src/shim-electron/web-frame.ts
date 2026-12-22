@@ -10,6 +10,7 @@
 
 import { refuse } from './errors.js'
 import { frameZoom, zoomFrame } from './frame-box.js'
+import { frameToken, windowFrameId } from './frame-ids.js'
 import { addStyle } from './insert-css.js'
 import { insertInto } from './input-events.js'
 import { resourceUsage, type ResourceUsage } from './resource-usage.js'
@@ -54,9 +55,8 @@ export interface ElectronWebFrame {
   readonly nextSibling: ElectronWebFrame | null
 }
 
-/** One `webFrame` for each frame's window, so the same frame answers the same object, and the ids that name it. */
+/** One `webFrame` for each frame's window, so the same frame answers the same object. */
 const frames = new WeakMap<object, ElectronWebFrame>()
-let lastRoutingId = 0
 
 /** The frames of a page that are the app's own, each with its window where the page may read it. */
 const childWindows = (realm: RealmGlobal): RealmGlobal[] => Array.from((realm.document?.querySelectorAll?.(OWN_FRAMES) ?? []) as ArrayLike<{ contentWindow?: RealmGlobal | null }>)
@@ -69,20 +69,21 @@ const childWindows = (realm: RealmGlobal): RealmGlobal[] => Array.from((realm.do
     }
   })
 
+/** The frame above `page`, where the app's own page holds it: the page of a window or a view is a main frame. */
+function aboveOf (page: RealmGlobal): RealmGlobal | undefined {
+  const view = page as { parent?: RealmGlobal, frameElement?: { hasAttribute?: (name: string) => boolean } | null }
+  const element = view.frameElement
+  if (element === null || element === undefined || element.hasAttribute?.(FRAME_MARK) === true || element.hasAttribute?.('data-orivon-electron-view') === true) return undefined
+  return view.parent
+}
+
 /** A level is a power of this factor, as Chromium's zoom levels are. */
 const LEVEL_STEP = 1.2
 
 export function createWebFrame (page: RealmGlobal): ElectronWebFrame {
   const before = frames.get(page)
   if (before !== undefined) return before
-  const routingId = ++lastRoutingId
-  /** The frame above, where the app's own page holds this one: the page of a window or a view is a main frame. */
-  const above = (): RealmGlobal | undefined => {
-    const view = page as { parent?: RealmGlobal, frameElement?: { hasAttribute?: (name: string) => boolean } | null }
-    const element = view.frameElement
-    if (element === null || element === undefined || element.hasAttribute?.(FRAME_MARK) === true || element.hasAttribute?.('data-orivon-electron-view') === true) return undefined
-    return view.parent
-  }
+  const above = (): RealmGlobal | undefined => aboveOf(page)
   const styles = new Map<string, () => void>()
   let inserted = 0
   let zoom = 1
@@ -153,8 +154,8 @@ export function createWebFrame (page: RealmGlobal): ElectronWebFrame {
     isWordMisspelled: () => false,
     // There is one world, the page's own.
     setIsolatedWorldInfo: () => {},
-    get routingId () { return routingId },
-    get frameToken () { return `orivon-web-frame-${String(routingId)}` },
+    get routingId () { return windowFrameId(page) },
+    get frameToken () { return frameToken(windowFrameId(page)) },
     get top () {
       const parent = known.parent
       return parent === null ? self : parent.top
@@ -177,7 +178,10 @@ export function createWebFrame (page: RealmGlobal): ElectronWebFrame {
     }
   }
   const search = (matches: (frame: ElectronWebFrame, window: RealmGlobal) => boolean): ElectronWebFrame | null => {
-    const queue = childWindows(page)
+    // Electron finds any frame of the renderer: this one, those above it, and everything under the highest.
+    let highest = page
+    for (let up = above(); up !== undefined; up = aboveOf(up)) highest = up
+    const queue = [highest]
     for (let at = 0; at < queue.length; at++) {
       const window = queue[at]!
       const frame = createWebFrame(window)
