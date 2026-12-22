@@ -238,8 +238,8 @@ describe('WebContentsView', () => {
     webContents.close({ waitForBeforeUnload: false })
     webContents.close()
     expect([frameOf(held, webContents.id), destroyed, webContents.isDestroyed()]).toEqual([null, 1, true])
-    await expect(webContents.executeJavaScript('1')).rejects.toMatchObject({ name: 'ElectronShimError', api: 'webContents.executeJavaScript' })
-    await expect(webContents.loadURL('about:blank')).rejects.toMatchObject({ name: 'ElectronShimError', api: 'webContents.loadURL' })
+    expect(() => webContents.executeJavaScript('1')).toThrow(new TypeError('Object has been destroyed'))
+    expect(() => webContents.loadURL('about:blank')).toThrow(new TypeError('Object has been destroyed'))
     expect(electron.webContents.getAllWebContents()).not.toContain(webContents)
 
     window.webContents.close()

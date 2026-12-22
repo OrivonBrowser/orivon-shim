@@ -287,7 +287,8 @@ function scriptingOf (env: ExtensionEnv, loaded: Loaded, context: Context): Reco
 }
 
 function tabsOf (env: ExtensionEnv, loaded: Loaded, context: Context): Record<string, unknown> {
-  const all = (): Contents[] => env.contentsOf(loaded.session)
+  // A window that was destroyed leaves its tab here; its `webContents` refuses every call.
+  const all = (): Contents[] => env.contentsOf(loaded.session).filter((contents) => (contents as { isDestroyed?: () => boolean }).isDestroyed?.() !== true)
   const sender = (): Context => ({ ...context, sender: () => extensionSender(loaded) })
   // The tab's page is the one on the screen; a later window of the app runs hidden. Electron reads `active` alone:
   // `currentWindow` and `lastFocusedWindow` narrow nothing.

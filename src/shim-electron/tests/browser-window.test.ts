@@ -241,6 +241,21 @@ describe('the first BrowserWindow', () => {
     expect([fired, window.isDestroyed(), BrowserWindow.getAllWindows()]).toEqual([['close', 'closed'], true, []])
   })
 
+  it('then refuses its methods and its webContents\' methods, as Electron does', () => {
+    const { BrowserWindow } = make()
+    const window = new BrowserWindow()
+    const contents = window.webContents
+    let destroyed = 0
+    contents.on('destroyed', () => { destroyed++ })
+    window.destroy()
+    const gone = new TypeError('Object has been destroyed')
+    expect(() => contents.send('note')).toThrow(gone)
+    expect(() => contents.executeJavaScript('1')).toThrow(gone)
+    for (const call of [() => window.send('note'), () => window.getTitle(), () => window.show(), () => window.close()]) expect(call).toThrow(gone)
+    expect(() => window.destroy()).not.toThrow()
+    expect([window.isDestroyed(), contents.isDestroyed(), destroyed]).toEqual([true, true, 1])
+  })
+
   it('is found by the statics: every window, the focused one, by webContents, by id', () => {
     const { realm, windows, BrowserWindow } = make()
     expect([BrowserWindow.getAllWindows(), BrowserWindow.getFocusedWindow(), BrowserWindow.fromWebContents(windows.tab), BrowserWindow.fromId(1)]).toEqual([[], null, null, null])

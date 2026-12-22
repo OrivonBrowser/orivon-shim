@@ -8,6 +8,7 @@
 // What other files add to `electron` (`session`, `webFrame`) is read off the realm's `electron` module, which the
 // env answers, at each use: a part imports no other file's exports.
 
+import { refuseDestroyed } from './destroyed.js'
 import { documentStarting } from './document-starting.js'
 import { cookieAccess } from './session-cookies.js'
 import { runEditCommand, type EditCommand } from './edit-commands.js'
@@ -315,7 +316,6 @@ export class WebContents extends EventEmitter implements WebContentsLike {
    * reads `baseURLForDataURL` of the options (`view-frame.ts`); no other option is read.
    */
   loadURL (url: string, options?: unknown): Promise<void> {
-    if (this[STATE].destroyed) return Promise.reject(destroyedError('webContents.loadURL'))
     return this[STATE].load.load(String(url), options)
   }
 
@@ -324,14 +324,12 @@ export class WebContents extends EventEmitter implements WebContentsLike {
    * The app path is what `app.getAppPath()` answers, so the address agrees with one the app builds from it itself.
    */
   loadFile (path: string, options?: unknown): Promise<void> {
-    const { env, load, destroyed } = this[STATE]
-    if (destroyed) return Promise.reject(destroyedError('webContents.loadFile'))
+    const { env, load } = this[STATE]
     return load.load(fileAddress(env.app.app.getAppPath(), String(path), (options ?? {}) as LoadFileOptions))
   }
 
   /** A download of `url` in the window's session, as a click on a download link of the page makes one. */
   downloadURL (url: string, options?: { readonly headers?: Record<string, string> }): void {
-    if (this[STATE].destroyed) throw destroyedError('webContents.downloadURL')
     const session = this.session as { [DOWNLOAD_FOR]?: (url: string, contents: WebContents, options?: object) => void }
     session[DOWNLOAD_FOR]?.(String(url), this, options)
   }
@@ -342,7 +340,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   /** As `isLoading`: the page is one frame, the main one. */
   isLoadingMainFrame (): boolean { return this.isLoading() }
 
-  /** `true` once a view's `webContents` was closed. Every other page lives as long as the tab does. */
+  /** `true` once a view's `webContents` was closed, or a window's window destroyed. */
   isDestroyed (): boolean { return this[STATE].destroyed }
 
   /**
@@ -353,15 +351,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   close (_options?: unknown): void {
     const state = this[STATE]
     if (state.seat.close === undefined || state.destroyed) return
-    state.destroyed = true
-    state.events?.stop()
-    state.seat.close()
-    try {
-      state.debug?.closed()
-      this.emit('destroyed')
-    } catch (error) {
-      state.env.report(error)
-    }
+    destroyContents(this)
   }
 
   /** The page's DevTools protocol, as far as a page in a tab carries it out (`web-contents-debugger.ts`). */
@@ -379,7 +369,6 @@ export class WebContents extends EventEmitter implements WebContentsLike {
    */
   async executeJavaScript (code: string, _userGesture?: boolean): Promise<unknown> {
     const { env, seat, load } = this[STATE]
-    if (this[STATE].destroyed) throw destroyedError('webContents.executeJavaScript')
     await new Promise<void>((resolve) => { env.task(resolve) })
     // After a load that failed with no page there, no load is coming to wait for.
     const stuck = (): boolean => load.failed && !load.loading && seat.host()?.held !== false
@@ -513,9 +502,21 @@ function heard<T extends WebContents> (contents: T): T {
   return contents
 }
 
-/** What a closed view's `webContents` refuses with. */
-function destroyedError (api: string): Error {
-  return refuse(api, 'invalid-usage', 'this webContents was closed: its page is gone. A view that needs a page again is made anew.')
+/** `contents` goes, with its view or its window: its page's frame where it has one of its own, then `destroyed`. */
+export function destroyContents (contents: WebContents): void {
+  const state = contents[STATE]
+  if (state.destroyed) return
+  state.destroyed = true
+  state.events?.stop()
+  state.seat.close?.()
+  try {
+    state.debug?.closed()
+    // `close()` again stays a call that does nothing.
+    refuseDestroyed(contents, ['close'])
+    contents.emit('destroyed')
+  } catch (error) {
+    state.env.report(error)
+  }
 }
 
 /** Ends the document of `contents`'s page, as a crash does; `false` for the tab's own page, which only loses its messages. */

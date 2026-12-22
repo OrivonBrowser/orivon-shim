@@ -198,6 +198,9 @@ close itself, so the end of a quit reloads it with a word in `sessionStorage`, a
 starting the app: nothing of the app runs behind it. The instance is the tab that holds a Web Lock of the origin, asked
 for by `load()` so that `requestSingleInstanceLock` can answer at once.
 
+A destroyed window and its `webContents` refuse their methods (`destroyed.ts`): `isDestroyed()` answers `true`,
+they stay emitters, and any other method throws `TypeError: Object has been destroyed`.
+
 What runs as a page goes is bounded by the browser: a reload or a navigation that unloads the page runs `beforeunload`
 and `pagehide`, and a synchronous write made there reaches the disk. A tab, window or browser the person closes runs
 only `visibilitychange`, from which a synchronous call never arrives and only `localStorage` is kept, so no quit event
