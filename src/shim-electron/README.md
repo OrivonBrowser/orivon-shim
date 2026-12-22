@@ -196,8 +196,8 @@ and the site's network permission for the host. And the page of a window opened 
 request to the site's own origin is the page's `fetch` untouched, and images, frames, `document.cookie` and the `fetch`
 of a page that keeps web security neither send these cookies nor change the jar. The client sends the browser's own user
 agent, or the one the app gave `session.setUserAgent`, asks for `identity` encoding and decodes an answer that comes
-compressed anyway; it does not know the public suffix list. Electron's `net.request` is not built, so nothing else
-sends. Each request the client sends is shown to the session's `webRequest` hooks (below).
+compressed anyway; it does not know the public suffix list. `net.request` sends the session's cookies with `useSessionCookies`.
+Each request the client sends is shown to the session's `webRequest` hooks (below).
 
 **A window opened with `webPreferences.webSecurity: false` has a page without the same-origin policy
 (`other-origins.ts`, `other-origins-xhr.ts`).** In Electron such a page reads any site's answers and its requests carry the
@@ -210,19 +210,29 @@ is. A request to the page's own origin, any other address, a synchronous `XMLHtt
 no Node layer stay the browser's. The tab's realm is main's too, so main's `fetch` takes the same way once such a first
 window exists.
 
-**`session.webRequest` holds the app's hooks, and the shim's own client calls them (`web-request.ts`,
-`web-request-filter.ts`).** In Electron every request of a session passes the listeners an app set on
-`onBeforeRequest`, `onBeforeSendHeaders`, `onSendHeaders`, `onHeadersReceived`, `onResponseStarted`,
-`onBeforeRedirect`, `onCompleted` and `onErrorOccurred`, each held to its filter's `urls`, `excludeUrls` and `types`,
-and a listener may cancel a request, send it elsewhere, or rewrite its headers or the answer's. Here the requests that
-pass them are the ones `client-fetch.ts` sends in that session (`net.fetch` and `session.fetch` to another origin, the
-page of a window without web security), in Electron's order and with Electron's details: a cancelled one fails as one
-the browser blocked, a `Set-Cookie` is kept only once `onHeadersReceived` has had its say, and what the hooks leave is
-what is sent and read. The patterns are Chromium's match patterns. A request the browser sends itself (one to the site's
-own origin, a page's `fetch` under web security, an image, a script, a frame) is never shown to the page, so it passes
-no hook. The client speaks HTTP/1.1 and reads a page's headers back in
-lower case, so `requestHeaders` names are written as HTTP/1.1 writes them, `responseHeaders` names in lower case as
-Chromium shows an answer that came over HTTP/2, and what a hook gives back is read without regard to case.
+**`session.webRequest` holds the app's hooks (`web-request.ts`, `web-request-filter.ts`).** Listeners are held to their
+filter's `urls`, `excludeUrls` and `types`, and may cancel a request, send it elsewhere, or rewrite its headers or the
+answer's, in Electron's order and with Electron's details: a cancelled one fails as one the browser blocked, a
+`Set-Cookie` is kept only once `onHeadersReceived` has had its say, and what the hooks leave is what is sent and read. A
+request the shim's client sends passes them: `net.fetch`, `session.fetch`, `net.request`, the page of a window without
+web security, and, once a first listener is set, the other-origin requests of every page that a filter takes
+(`page-requests.ts`): `fetch` and `XMLHttpRequest` under the browser's CORS rule, judged after `onHeadersReceived`, and
+the elements that load an address. A request to the site's own origin, a navigation, a stylesheet's `url()` and a
+WebSocket pass no hook. The client speaks HTTP/1.1, so `requestHeaders` names are written as HTTP/1.1 writes them,
+`responseHeaders` names in lower case as Chromium shows an HTTP/2 answer, and what a hook gives back is read without
+regard to case.
+
+**The schemes of an app are served in the page (`protocol.ts`, `protocol-callbacks.ts`, `scheme-fetch.ts`,
+`scheme-elements.ts`, `file-response.ts`).** A service worker sees only http(s), so nothing of the browser can ask an
+app's handler; the shim asks it instead, at the places a page asks for an address. `fetch` and `XMLHttpRequest` are
+wrapped, and an element whose `src`, `href`, `poster` or `srcset` names a served scheme has the attribute taken off in
+the same task it was written (a browser would fire `error` for an unknown scheme), is given a `blob:` of the answer, and
+still reads back what the page wrote. A `file:` answer of the app's own files keeps the site's address, which answers
+ranges, so a long video streams. Nothing is wrapped until a first scheme is served or a first listener set, so an app
+that uses neither pays nothing. A navigation to a scheme, a stylesheet's `url()` and a worker's script are not served.
+
+**`net.request` is `net-request.ts`,** Electron's `ClientRequest` and `IncomingMessage` over the realm's `Writable` and
+`Readable` and the shim's client, in the request's session. The body is read whole before it leaves.
 
 **`app-links.ts` backs the links half of `app` on `orivon.app`, and answers differently from Electron where the person
 decides.** `setAsDefaultProtocolClient(scheme)` returns at once, as Electron's does, but the answer is `true` only when the

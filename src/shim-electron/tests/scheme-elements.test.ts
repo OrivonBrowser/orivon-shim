@@ -18,8 +18,8 @@ function page (answer: (url: URL) => Response | Promise<Response> = (url) => new
     MutationObserver: window.MutationObserver,
     Event: window.Event,
     URL: class extends URL {
-      static createObjectURL (): string { return `blob:http://site.test/${String(++made)}` }
-      static revokeObjectURL (url: string): void { revoked.push(url) }
+      static override createObjectURL (): string { return `blob:http://site.test/${String(++made)}` }
+      static override revokeObjectURL (url: string): void { revoked.push(url) }
     },
     HTMLImageElement: window.HTMLImageElement,
     HTMLVideoElement: window.HTMLVideoElement,
