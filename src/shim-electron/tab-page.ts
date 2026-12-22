@@ -68,6 +68,10 @@ type Target =
   | { readonly kind: 'served', readonly url: string, readonly posted?: PostedForm | undefined }
   | { readonly kind: 'extension', readonly page: WrittenPage }
 
+/** Resolves once the document of `realm` is parsed. */
+const parsedDocument = async ({ document }: RealmGlobal): Promise<void> => {
+  while (document?.readyState === 'loading') await new Promise<void>((resolve) => { document.addEventListener('readystatechange', () => { resolve() }, { once: true }) })
+}
 const parsed = (address: string): URL | undefined => { try { return new URL(address) } catch { return undefined } }
 const bare = (address: string): string => address.replace(/#.*$/s, '')
 const LOOPBACK = /^(localhost|127(\.\d+){3}|\[::1\])$/
@@ -269,6 +273,8 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   /** The page of another site, under the `web.embed` grant. */
   const showSite = async (next: Target, url: string): Promise<void> => {
     await refuseUnlisted(options.orivon, url)
+    // The browser gives the tab its `<webview>` once the document is parsed.
+    await parsedDocument(tab)
     if (closed || target !== next) return
     const page = openShownPage(tab, url, (made) => { dress(made); layFrame(made) })
     page.listen?.((name, args) => { if (shown === page) for (const listener of heard) listener(name, args) })

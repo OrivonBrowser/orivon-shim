@@ -86,6 +86,7 @@ describe('the first window of an app with two pages', () => {
     await until('the leaving', () => log.includes('main: did-start-loading'))
     await nextDocument(app, tab, 'static/main.html', page('main'))
     await until('the page\'s own navigation', () => log.includes('main: did-finish-load'))
+    await until('the page\'s message', () => hellos(log).length > 0)
     expect(win.webContents.getURL()).toBe(`file://${APP}/static/main.html`)
 
     // What the gone page listened with is gone with it.

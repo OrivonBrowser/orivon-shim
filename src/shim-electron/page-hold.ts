@@ -18,6 +18,10 @@
 // browser's (its `isTrusted` is `false`) and passes. `document.readyState` is an own getter on the document, over
 // the browser's, that answers how far the page has been shown to have come.
 //
+// Discarding. A page that is never run (the first window shows a document in a frame over it) reads the browser's own
+// `readyState` again, and a `readystatechange` that passed under the hold is told once more, by the listeners that were
+// there before the host: they heard it while `readyState` read `loading`.
+//
 // Releasing. A browser runs a script element once, when it is first connected, so a held element can never run: it
 // is replaced, in its place, by a fresh element with its real type and every other attribute. The fresh elements
 // are inserted by a script, and the order is kept with what a browser promises for those:
@@ -328,6 +332,8 @@ function holdingHost (env: HostEnv & { readonly config: BootConfig }, document: 
       letGo()
       // What waits for this page to be drawn over, the menu bar among them, goes on.
       dom.open()
+      // The browser defines `<webview>` at a `readystatechange` that does not read `loading`: the ones that passed under the hold did.
+      if (document.readyState !== 'loading') fire(document, new view.Event('readystatechange'))
     },
     release: () => {
       if (!held) return

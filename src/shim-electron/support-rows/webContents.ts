@@ -41,9 +41,9 @@ export const MEMBERS: readonly SupportRow[] = [
     'main it answers the page\'s own address until a window loads another.',
     'the address the window was loaded with'),
   ...each('webContents')('different', 'loadURL loadFile',
-    `A load shows a page the build lists, matched by the path the address ends with, or writes an \`about:blank\` or \`data:\` HTML document, or ` +
+    `A load shows a page the build lists, matched by the path the address ends with, or an empty \`about:blank\`, or a \`data:\` HTML document, or ` +
     'shows another site\'s page in a `<webview>` under the `web.embed` grant (with no preload and no Node), and fires the load events; where the ' +
-    'page has no `<webview>` that loads, which is so in Orivon today for a page that starts with the boot, it refuses by name. A load asked while ' +
+    'tab has no `<webview>` it refuses by name. A load asked while ' +
     'one is under way ends it, and its promise rejects with `ERR_ABORTED` (-3), as in Electron (a change of hash alone waits its turn); after a ' +
     'load that failed with no page, `executeJavaScript` rejects. ' + FRAMED +
     ' There a load of another page, or the same one again, opens a new document, whose preload and scripts run anew, and only a change of hash keeps ' +
