@@ -6,7 +6,7 @@
 
 import { doAccess } from './core.js'
 import { callbackArgument, validatedOwner, validatedPath } from './argument-checks.js'
-import { assertFd, asyncHandleOf, syncHandleOf, type NodeCallback } from './handle.js'
+import { assertFd, asyncHandleOf, openFileOf, type NodeCallback } from './handle.js'
 import { confineSync, fsError, pathText, type PathLike } from './paths.js'
 import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
 
@@ -59,10 +59,9 @@ export function fchown (fd: number, uid: number, gid: number, callback: NodeCall
   queueFromEventLoop(() => { done(handle instanceof Error ? handle : null) })
 }
 
-/** The descriptor must come from `openSync`, so this works in a Worker only, as every call on a descriptor of that family does. */
 export function fchownSync (fd: number, uid: number, gid: number): void {
   validatedOwner(uid, 'uid')
   validatedOwner(gid, 'gid')
   assertFd(fd)
-  syncHandleOf(fd, 'fchown')
+  openFileOf(fd, 'fchown')
 }

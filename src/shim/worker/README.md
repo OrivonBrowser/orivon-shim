@@ -310,3 +310,17 @@ A web channel cannot carry an `AbortSignal`. A signal `util.transferableAbortSig
 own, into which the source posts its abort and reason; the receiving end makes a signal from it, marked in turn.
 `node-port.ts`, `thread-messages.ts` and `../child-process/thread.ts` pass every message and transfer list through it.
 The platform's `structuredClone` and the page's own `postMessage` do not.
+
+## A child's stdin
+
+A web message reaches a thread only between turns, so a child blocked in `readFileSync(0)` would never see one. In a
+cross-origin isolated app a child's input is a ring in shared memory (`stdin-pipe.ts`), 64 KiB as a pipe holds:
+
+- **One writer:** the parent (`../child-process/child-input.ts`), or the child host for a child it runs, since a
+  `SharedArrayBuffer` cannot cross to it from the page. `write` calls back once the bytes are in the ring, so the
+  parent's stream answers false while the child is behind. The host's children get no such backpressure.
+- **Several readers, one position:** `process.stdin` (`stdin-stream.ts`) takes from the ring only when it is read, and
+  synchronous reads take what the stream already holds first. A child given `stdin: 'inherit'`, and every thread, gets
+  the same buffer as its descriptor 0 and takes from the same position.
+- **Without shared memory** input crosses as `stdin` and `stdin-end` messages, and a synchronous read with nothing
+  arrived is `EAGAIN`.

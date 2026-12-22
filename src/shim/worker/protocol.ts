@@ -19,6 +19,8 @@ export interface SpawnStart {
   readonly args: readonly string[]
   readonly env: Readonly<Record<string, string>>
   readonly preopens: Readonly<Record<string, string>>
+  /** The shared-memory pipe descriptor 0 reads (stdin-pipe.ts), in a cross-origin isolated app; without one, input comes as messages. */
+  readonly stdinPipe?: SharedArrayBuffer
   readonly orivon: MessagePort
 }
 
@@ -34,6 +36,8 @@ export interface ForkStart {
   /** The child's own pid and its parent's, as `child.pid` names it there. Without them the Worker keeps its own. */
   readonly pid?: number
   readonly ppid?: number
+  /** The shared-memory pipe descriptor 0 reads (stdin-pipe.ts), in a cross-origin isolated app; without one, input comes as messages. */
+  readonly stdinPipe?: SharedArrayBuffer
   readonly orivon: MessagePort
 }
 
@@ -57,6 +61,8 @@ export interface ThreadStart {
   /** A thread is its parent's process: the same pid and ppid. */
   readonly pid?: number
   readonly ppid?: number
+  /** The shared-memory pipe descriptor 0 reads (stdin-pipe.ts), in a cross-origin isolated app; without one, input comes as messages. */
+  readonly stdinPipe?: SharedArrayBuffer
   readonly orivon: MessagePort
   /** Whether the matching `Worker` option was set: false routes that stream to the parent's own instead of piping it. */
   readonly stdin: boolean
