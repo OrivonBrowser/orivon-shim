@@ -4808,12 +4808,12 @@
           "side": "main"
         },
         {
-          "level": "unsupported",
+          "level": "partial",
           "members": ["importCertificate"],
-          "note": "Calls back with `net::ERR_FAILED` (`-2`): a page adds no certificate.",
-          "report": "always fails",
+          "note": "Keeps a PKCS#12 file for the run, and answers `0`, a wrong password `-701`, a bad file `-708` and a missing one `-1`. The shim's TLS connections that bring no certificate of their own offer it through `select-client-certificate`, which fires as each is made whether or not the server asks, with no `webContents`; the browser's own requests do not use it.",
+          "report": "kept for the run, for the shim's own connections",
           "absent": false,
-          "behaviour": "different",
+          "behaviour": "partial",
           "kind": "static",
           "side": "main"
         },
@@ -12522,42 +12522,42 @@
       "about": "The browser's network log",
       "rows": [
         {
-          "level": "different",
-          "members": ["currentlyLogging"],
-          "note": "Read `false` and `''`: nothing is logged.",
-          "report": "never logging",
-          "absent": false,
-          "behaviour": "different",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["currentlyLoggingPath"],
-          "note": "Read `false` and `''`: nothing is logged.",
-          "report": "never logging",
-          "absent": false,
-          "behaviour": "different",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "unsupported",
+          "level": "partial",
           "members": ["startLogging"],
-          "note": "Reject with an error that names the function: the network log is the browser's.",
-          "report": "rejects: the log is the browser's",
+          "note": "Write a NetLog file (`constants`, `events`) of the app's own requests: the shim's `http`, `https`, `net` and `tls` (and so `net.request` and `net.fetch`), its pages' `fetch`, `XMLHttpRequest` and `WebSocket`, and their other loads from resource timing. `Cookie`, `Set-Cookie` and `Authorization` are stripped unless `captureMode` asks for them. Fewer kinds of event than Chromium's, written whole when logging stops, and a request is not told apart by its session.",
+          "report": "logs the requests the app makes",
           "absent": false,
-          "behaviour": "rejects",
+          "behaviour": "partial",
           "kind": "static",
           "side": "main"
         },
         {
-          "level": "unsupported",
+          "level": "partial",
           "members": ["stopLogging"],
-          "note": "Reject with an error that names the function: the network log is the browser's.",
-          "report": "rejects: the log is the browser's",
+          "note": "Write a NetLog file (`constants`, `events`) of the app's own requests: the shim's `http`, `https`, `net` and `tls` (and so `net.request` and `net.fetch`), its pages' `fetch`, `XMLHttpRequest` and `WebSocket`, and their other loads from resource timing. `Cookie`, `Set-Cookie` and `Authorization` are stripped unless `captureMode` asks for them. Fewer kinds of event than Chromium's, written whole when logging stops, and a request is not told apart by its session.",
+          "report": "logs the requests the app makes",
           "absent": false,
-          "behaviour": "rejects",
+          "behaviour": "partial",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["currentlyLogging"],
+          "note": "Write a NetLog file (`constants`, `events`) of the app's own requests: the shim's `http`, `https`, `net` and `tls` (and so `net.request` and `net.fetch`), its pages' `fetch`, `XMLHttpRequest` and `WebSocket`, and their other loads from resource timing. `Cookie`, `Set-Cookie` and `Authorization` are stripped unless `captureMode` asks for them. Fewer kinds of event than Chromium's, written whole when logging stops, and a request is not told apart by its session.",
+          "report": "logs the requests the app makes",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["currentlyLoggingPath"],
+          "note": "Write a NetLog file (`constants`, `events`) of the app's own requests: the shim's `http`, `https`, `net` and `tls` (and so `net.request` and `net.fetch`), its pages' `fetch`, `XMLHttpRequest` and `WebSocket`, and their other loads from resource timing. `Cookie`, `Set-Cookie` and `Authorization` are stripped unless `captureMode` asks for them. Fewer kinds of event than Chromium's, written whole when logging stops, and a request is not told apart by its session.",
+          "report": "logs the requests the app makes",
+          "absent": false,
+          "behaviour": "partial",
           "kind": "static",
           "side": "main"
         }
@@ -12569,52 +12569,52 @@
       "about": "The browser's tracing",
       "rows": [
         {
-          "level": "unsupported",
-          "members": ["enableHeapProfiling"],
-          "note": "Reject with an error that names the function: tracing is the browser's.",
-          "report": "rejects: tracing is the browser's",
-          "absent": false,
-          "behaviour": "rejects",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "unsupported",
+          "level": "partial",
           "members": ["getCategories"],
-          "note": "Reject with an error that names the function: tracing is the browser's.",
-          "report": "rejects: tracing is the browser's",
+          "note": "Write a trace file (`traceEvents`, `metadata`) of what the app's pages can observe: `performance` marks and measures, navigation, resource and paint timing, long tasks, event timing, `console.timeStamp`, and a CPU profile where the page may take one. Nothing of another process, of Chromium's own threads or of `trace_events` categories is in it, and `getCategories` lists only the categories it can write.",
+          "report": "traces what the pages can observe",
           "absent": false,
-          "behaviour": "rejects",
+          "behaviour": "partial",
           "kind": "static",
           "side": "main"
         },
         {
-          "level": "unsupported",
-          "members": ["getTraceBufferUsage"],
-          "note": "Reject with an error that names the function: tracing is the browser's.",
-          "report": "rejects: tracing is the browser's",
-          "absent": false,
-          "behaviour": "rejects",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "unsupported",
+          "level": "partial",
           "members": ["startRecording"],
-          "note": "Reject with an error that names the function: tracing is the browser's.",
-          "report": "rejects: tracing is the browser's",
+          "note": "Write a trace file (`traceEvents`, `metadata`) of what the app's pages can observe: `performance` marks and measures, navigation, resource and paint timing, long tasks, event timing, `console.timeStamp`, and a CPU profile where the page may take one. Nothing of another process, of Chromium's own threads or of `trace_events` categories is in it, and `getCategories` lists only the categories it can write.",
+          "report": "traces what the pages can observe",
           "absent": false,
-          "behaviour": "rejects",
+          "behaviour": "partial",
           "kind": "static",
           "side": "main"
         },
         {
-          "level": "unsupported",
+          "level": "partial",
           "members": ["stopRecording"],
-          "note": "Reject with an error that names the function: tracing is the browser's.",
-          "report": "rejects: tracing is the browser's",
+          "note": "Write a trace file (`traceEvents`, `metadata`) of what the app's pages can observe: `performance` marks and measures, navigation, resource and paint timing, long tasks, event timing, `console.timeStamp`, and a CPU profile where the page may take one. Nothing of another process, of Chromium's own threads or of `trace_events` categories is in it, and `getCategories` lists only the categories it can write.",
+          "report": "traces what the pages can observe",
           "absent": false,
-          "behaviour": "rejects",
+          "behaviour": "partial",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["getTraceBufferUsage"],
+          "note": "Write a trace file (`traceEvents`, `metadata`) of what the app's pages can observe: `performance` marks and measures, navigation, resource and paint timing, long tasks, event timing, `console.timeStamp`, and a CPU profile where the page may take one. Nothing of another process, of Chromium's own threads or of `trace_events` categories is in it, and `getCategories` lists only the categories it can write.",
+          "report": "traces what the pages can observe",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["enableHeapProfiling"],
+          "note": "Resolves and records nothing: a page does not reach Chromium's allocators.",
+          "report": "records no heap profile",
+          "absent": false,
+          "behaviour": "inert",
           "kind": "static",
           "side": "main"
         }

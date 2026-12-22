@@ -24,9 +24,7 @@ export function addAppMembers (app: object, defaultSession: () => unknown): void
     setProxy: async (config: object) => {
       const session = defaultSession() as SessionShape | undefined
       await session?.setProxy?.(config)
-    },
-    // Linux has no certificate store a page can write: the callback hears a failure, `net::ERR_FAILED`.
-    importCertificate: (_options: unknown, callback?: (result: number) => void) => { callback?.(-2) }
+    }
   }
   const holder = app as Record<string, unknown>
   for (const [name, member] of Object.entries(members)) if (!(name in holder)) holder[name] = member

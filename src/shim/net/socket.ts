@@ -64,6 +64,7 @@ export class Socket extends Duplex {
   localPort: number | undefined
   connecting = false
   bytesRead = 0
+  private observed: { connected: () => void, closed: (error: unknown, received: number, sent: number) => void } | undefined
   /** Node's `socket.timeout`: the idle timeout last set with setTimeout(), undefined until one is. */
   timeout: number | undefined
   /** The `address:port` of every address a connect that resolved its host tried, once it tried several; absent otherwise, as in Node. */
@@ -132,12 +133,15 @@ export class Socket extends Duplex {
       ? this.dialHost(host, port, abandon.signal, screen)
       : dialResolved(this.connectContext(host, port, options.port, abandon.signal, screen), plan)
     this.connectPromise = promise
+    // Told to `netLog` where one is logging (`src/shim-electron/net-observer.ts`).
+    this.observed = (globalThis as { [key: symbol]: { socket?: (host: string, port: number) => Socket['observed'] } | undefined })[Symbol.for('orivon.net.observer')]?.socket?.(host, port)
     // Two-argument then(): a throw from a 'connect' listener is the app's own
     // uncaught exception (../uncaught.ts), never caught here to destroy the socket.
     promise.then((handle) => {
       this.dialAbort = undefined
       if (this.destroyed) { handle.close().catch(() => {}); return }
       this.attachHandle(handle)
+      this.observed?.connected()
       this.connecting = false
       this.refreshIdleTimer()
       fromEventLoop(() => { this.onConnected() })
@@ -330,6 +334,8 @@ export class Socket extends Duplex {
 
   override _destroy (error: Error | null, callback: (error?: Error | null) => void): void {
     this.clearIdleTimer()
+    this.observed?.closed(error, this.bytesRead, this.bytesWritten)
+    this.observed = undefined
     this.hadError = error !== null
     this.connecting = false
     this.dialAbort?.abort()
