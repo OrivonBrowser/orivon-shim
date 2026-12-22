@@ -154,6 +154,9 @@ export function parseModule (source: string): Program {
 /** `export default` as far as the keyword `default`, whatever space and comments lie between. */
 const EXPORT_DEFAULT = /^export(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*default/
 
+/** A function declaration as far as the `(` of its parameters: a comment between may hold one too. */
+const PARAMETERS = /(?:async|function|\*|\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*(?=\()/y
+
 /** The module rewritten. Throws acorn's `SyntaxError` for a text that is not an ES module. */
 export function transformModule (source: string): TransformedModule {
   const program = parseModule(source) as unknown as AnyNode
@@ -224,7 +227,9 @@ export function transformModule (source: string): TransformedModule {
         edits.replace(node.start, prefix, '')
         if (declaration.id === null) {
           // An anonymous function is hoisted and named `default`, so it is given a binding in place.
-          edits.insert(source.indexOf('(', declaration.start), ' __ovDefault')
+          PARAMETERS.lastIndex = declaration.start
+          PARAMETERS.exec(source)
+          edits.insert(PARAMETERS.lastIndex, ' __ovDefault')
           hoisted.push('Object.defineProperty(__ovDefault,"name",{value:"default",configurable:true});')
           locals.push(['default', '__ovDefault'])
         } else {

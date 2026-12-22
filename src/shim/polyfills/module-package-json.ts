@@ -44,6 +44,7 @@ export interface ResolveFs {
 export interface PackageConfig {
   readonly name?: string
   readonly main?: string
+  readonly type?: 'commonjs' | 'module'
   readonly imports?: unknown
   readonly exports?: unknown
   readonly exists: boolean
@@ -128,6 +129,7 @@ export function readPackage (fs: ResolveFs, jsonPath: string, context?: ReadCont
   return {
     ...(typeof fields.name === 'string' ? { name: fields.name } : {}),
     ...(typeof fields.main === 'string' ? { main: fields.main } : {}),
+    ...(fields.type === 'commonjs' || fields.type === 'module' ? { type: fields.type } : {}),
     ...(imports !== undefined ? { imports } : {}),
     ...(exports !== undefined ? { exports } : {}),
     exists: true,
