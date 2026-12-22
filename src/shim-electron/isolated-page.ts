@@ -112,6 +112,8 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
   let gone = false
   let count = 0
   let title = ''
+  let icon: string | undefined
+  let theme: string | undefined
   let hash = ''
   const waiting = new Map<number, { resolve: (value: unknown) => void, reject: (error: unknown) => void }>()
   const sending = new Map<number, AbortController>()
@@ -140,6 +142,9 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
     },
     document: {
       get title () { return title },
+      // What `webContents` reads of the head: the page says it, as it says its title.
+      querySelector: (selector: string) => selector.includes('theme-color') && theme !== undefined ? { content: theme } : null,
+      querySelectorAll: (selector: string) => selector.includes('icon') && icon !== undefined ? [{ href: icon }] : [],
       hasFocus: () => document.activeElement === element && document.hasFocus()
     },
     fetch: refuseFetch,
@@ -260,7 +265,12 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
       case 'painted': painted.open(); break
       case 'loaded': loaded.open(); fire('load'); break
       case 'printed': fire('afterprint'); break
-      case 'title': title = String(data.title); fire('orivon-title'); break
+      case 'title':
+        title = String(data.title)
+        icon = data.icon === undefined ? undefined : String(data.icon)
+        theme = data.theme === undefined ? undefined : String(data.theme)
+        fire('orivon-title')
+        break
       case 'hash': {
         const now = String(data.hash)
         // It ends the address the app knows the page by, and may not lengthen the rest of it.

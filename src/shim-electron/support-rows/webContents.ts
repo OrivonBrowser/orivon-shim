@@ -78,7 +78,7 @@ export const MEMBERS: readonly SupportRow[] = [
     '`select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: ' +
     '`will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, ' +
     '`did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` ' +
-    'answers where it is. A `<webview>` written in a page works only where the browser gives it to that page\'s document: in a page that ' +
+    'answers where it is. A `data:` page, or one an `http` handler makes, runs apart and tells of its title, icon and theme colour alone: its `console-message` and media events do not fire. A `<webview>` written in a page works only where the browser gives it to that page\'s document: in a page that ' +
     'runs in a frame (one a scheme of the app serves, a later window\'s, a view\'s) it is an unknown element, with no `getURL`, and loads nothing.',
     'devtools and dialog events never fire',
     { events: ['did-start-loading', 'did-start-navigation', 'did-frame-navigate', 'did-navigate', 'dom-ready', 'did-frame-finish-load', 'did-finish-load',

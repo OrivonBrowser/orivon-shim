@@ -174,7 +174,8 @@ export function createContentsEvents (to: EventTargets): ContentsEvents {
     }
     const Observer = page.MutationObserver as (new (run: () => void) => { observe: (node: unknown, options: object) => void, disconnect: () => void }) | undefined
     const root = page.document?.head ?? page.document?.documentElement
-    if (Observer === undefined || root == null) return { undo: nothing, check }
+    // A page apart has no document here: it says so when its head changes (`isolated-page.ts`).
+    if (Observer === undefined || root == null) return { undo: hear(page, 'orivon-title', check), check }
     const observer = new Observer(check)
     observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['href', 'content', 'rel', 'name'] })
     return { undo: () => { observer.disconnect() }, check }

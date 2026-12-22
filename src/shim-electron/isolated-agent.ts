@@ -187,13 +187,15 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
   const title = (): void => {
     const { title } = document
     const icon = document.querySelector<HTMLLinkElement>('link[rel~="icon" i]')?.href
-    if (shown === `${title}\n${icon ?? ''}`) return
-    shown = `${title}\n${icon ?? ''}`
-    tell({ say: 'title', title, icon })
+    const theme = document.querySelector<HTMLMetaElement>('meta[name="theme-color" i]')?.content
+    const now = JSON.stringify([title, icon, theme])
+    if (shown === now) return
+    shown = now
+    tell({ say: 'title', title, icon, theme })
   }
   void host.whenDomReady().then(() => {
     title()
-    new view.MutationObserver(title).observe(document.head ?? document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['href', 'rel'] })
+    new view.MutationObserver(title).observe(document.head ?? document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['href', 'rel', 'content', 'name'] })
     tell({ say: 'dom' })
   })
   void host.whenPainted().then(() => { tell({ say: 'painted' }) })
