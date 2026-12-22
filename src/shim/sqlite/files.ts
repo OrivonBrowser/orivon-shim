@@ -1,6 +1,7 @@
 // The database's file calls: the app's files over the Worker's synchronous
 // twin (fs/sync-orivon.ts), the same channel `fs.openSync` uses. Only vfs.ts
-// calls this; it has no idea it serves a database.
+// calls this (the lock folder included), through `SqliteFiles`: another route
+// to the app's files implements that interface.
 
 import { refuseShim } from '../errors.js'
 import { confineSync } from '../fs/paths.js'
@@ -31,6 +32,18 @@ export interface SqliteFiles {
   rename (from: string, to: string): void
   /** Whether two paths name the same file of the app's files. */
   isSameFile (first: string, second: string): boolean
+  /** One name for every spelling of a path: what the connections to one file are kept by. */
+  identity (path: string): string
+  /** Makes one folder, never its parents: false when something is already there. Only one caller can win it. */
+  makeFolder (path: string): boolean
+  /** Removes a folder and what is in it; throws when there is none. */
+  removeFolder (path: string): void
+  /** The names in a folder; throws when there is none. */
+  list (path: string): readonly string[]
+  /** When what is at `path` was last written, in milliseconds since the epoch, or `undefined` when nothing is there. */
+  modified (path: string): number | undefined
+  /** Writes a small file, so its modification time is now. */
+  touch (path: string): void
   /** A path for a file SQLite wants only while it is open (`VACUUM`'s copy, a large sort). */
   temporaryPath (): string
 }
@@ -98,6 +111,27 @@ export function orivonSqliteFiles (): SqliteFiles {
     rename: (from, to) => { guardedSync(() => { fs.rename(confined(from), confined(to)) }) },
     isSameFile: (first, second) => normalized(confined(first)) === normalized(confined(second)),
     remove: (path) => { guardedSync(() => { fs.rm(confined(path)) }) },
+    identity: (path) => normalized(confined(path)),
+    makeFolder: (path) => {
+      try {
+        guardedSync(() => { fs.mkdir(confined(path)) })
+        return true
+      } catch (error) {
+        if ((error as { code?: string }).code === 'EEXIST') return false
+        throw error
+      }
+    },
+    removeFolder: (path) => { guardedSync(() => { fs.rm(confined(path), { recursive: true }) }) },
+    list: (path) => guardedSync(() => fs.readdir(confined(path))),
+    modified: (path) => {
+      try {
+        return guardedSync(() => fs.stat(confined(path)).mtimeMs)
+      } catch (error) {
+        if ((error as { code?: string }).code === 'ENOENT') return undefined
+        throw error
+      }
+    },
+    touch: (path) => { guardedSync(() => { fs.writeFile(confined(path), new Uint8Array(1)) }) },
     temporaryPath: () => `${VIRTUAL_TMPDIR}/etilqs_${randomHex(16)}`
   }
 }

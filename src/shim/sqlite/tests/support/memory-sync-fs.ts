@@ -8,7 +8,7 @@ import type { SyncFileHandleWire, SyncOrivonFs } from '../../../fs/sync-orivon.j
 
 const SYNCHRONOUS = Symbol.for('orivon.synchronous')
 
-interface MemoryFile { bytes: Uint8Array, length: number }
+interface MemoryFile { bytes: Uint8Array, length: number, mtimeMs?: number }
 
 function orivonError (code: 'notFound' | 'exists', platformCode: string): Error {
   return Object.assign(new Error(`${platformCode} failure`), { name: 'OrivonError', code, platformCode })
@@ -16,6 +16,8 @@ function orivonError (code: 'notFound' | 'exists', platformCode: string): Error 
 
 export interface MemorySyncFs {
   readonly files: Map<string, MemoryFile>
+  /** The calls themselves, for a test that plays another holder of the files. */
+  readonly orivonFs: { stat (path: string): unknown, mkdir (path: string): void, rm (path: string, opts?: { recursive?: boolean }): void }
   /** One entry per call: `open:<path>:<flags>`, `read`, `write`, `truncate`, `sync`, `stat`, `close`, `rm:<path>`. */
   readonly calls: string[]
   /** Bytes handed to `write`, in total. */
@@ -32,7 +34,10 @@ export interface MemorySyncFs {
 
 export function createMemorySyncFs (): MemorySyncFs {
   const files = new Map<string, MemoryFile>()
-  const directories = new Set<string>()
+  /** Each folder made, with when an entry of it last changed. */
+  const directories = new Map<string, number>()
+  const parentOf = (path: string): string => path.slice(0, Math.max(path.lastIndexOf('/'), 0))
+  const changed = (path: string): void => { const parent = parentOf(path); if (directories.has(parent)) directories.set(parent, Date.now()) }
   /** The broker names a file by its canonical path, so two spellings of one path are one file here too. */
   const canonical = (path: string): string => path.split('/').reduce<string[]>((kept, part) => {
     if (part === '..') kept.pop()
@@ -60,6 +65,7 @@ export function createMemorySyncFs (): MemorySyncFs {
       if (position > file.length) file.bytes.fill(0, file.length, position)
       file.bytes.set(data, position)
       file.length = Math.max(file.length, end)
+      file.mtimeMs = Date.now()
       return data.length
     },
     stat: () => { record('stat'); return { size: file.length, isFile: true, isDirectory: false, mtimeMs: 0 } },
@@ -78,16 +84,33 @@ export function createMemorySyncFs (): MemorySyncFs {
 
   const fs = {
     /** The shim lists the folder of its symbolic links' entry files at the first path call (fs/links.ts): there is none here, and the listing is not a call the database made, so it is not recorded. */
-    readdir: (_path: string) => { throw orivonError('notFound', 'ENOENT') },
+    readdir: (given: string) => {
+      const path = canonical(given)
+      if (!directories.has(path)) throw orivonError('notFound', 'ENOENT')
+      record(`readdir:${path}`)
+      return [...new Set([...directories.keys(), ...files.keys()].filter((key) => parentOf(key) === path).map((key) => key.slice(path.length + 1)))]
+    },
     stat: (given: string) => {
       record(`stat:${given}`)
       const path = canonical(given)
       const file = files.get(path)
-      if (file === undefined && (directories.has(path) || [...files.keys()].some((key) => key.startsWith(`${path}/`)))) return { size: 0, isFile: false, isDirectory: true, mtimeMs: 0 }
+      if (file === undefined && (directories.has(path) || [...files.keys()].some((key) => key.startsWith(`${path}/`)))) return { size: 0, isFile: false, isDirectory: true, mtimeMs: directories.get(path) ?? 0 }
       if (file === undefined) throw orivonError('notFound', 'ENOENT')
-      return { size: file.length, isFile: true, isDirectory: false, mtimeMs: 0 }
+      return { size: file.length, isFile: true, isDirectory: false, mtimeMs: file.mtimeMs ?? 0 }
     },
-    mkdir: (path: string) => { record('mkdir'); directories.add(canonical(path)) },
+    mkdir: (given: string, opts?: { recursive?: boolean }) => {
+      record(`mkdir:${given}`)
+      const path = canonical(given)
+      if ((directories.has(path) || files.has(path)) && opts?.recursive !== true) throw orivonError('exists', 'EEXIST')
+      directories.set(path, Date.now())
+      changed(path)
+    },
+    writeFile: (given: string, data: Uint8Array) => {
+      record(`writeFile:${given}`)
+      const path = canonical(given)
+      if (!files.has(path)) changed(path)
+      files.set(path, { bytes: data.slice(), length: data.length, mtimeMs: Date.now() })
+    },
     rename: (from: string, to: string) => {
       record(`rename:${from}:${to}`)
       const file = files.get(canonical(from))
@@ -95,9 +118,13 @@ export function createMemorySyncFs (): MemorySyncFs {
       files.delete(canonical(from))
       files.set(canonical(to), file)
     },
-    rm: (path: string) => {
-      record(`rm:${path}`)
-      if (!files.delete(canonical(path))) throw orivonError('notFound', 'ENOENT')
+    rm: (given: string, opts?: { recursive?: boolean }) => {
+      record(`rm:${given}`)
+      const path = canonical(given)
+      if (opts?.recursive === true && directories.has(path)) {
+        for (const map of [directories, files]) for (const key of [...map.keys()]) if (key === path || key.startsWith(`${path}/`)) map.delete(key)
+      } else if (!files.delete(path)) throw orivonError('notFound', 'ENOENT')
+      changed(path)
     },
     open: (given: string, flags: string) => {
       record(`open:${given}:${flags}`)
@@ -118,6 +145,7 @@ export function createMemorySyncFs (): MemorySyncFs {
   return {
     files,
     calls,
+    orivonFs: fs,
     get bytesWritten () { return self.bytesWritten },
     set bytesWritten (value) { self.bytesWritten = value },
     get hook () { return self.hook },

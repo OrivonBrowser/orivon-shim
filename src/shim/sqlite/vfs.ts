@@ -1,18 +1,25 @@
 // A SQLite VFS over the app's files (files.ts), registered through the
-// package's JavaScript VFS interface. No locking, like SQLite's own
-// `unix-none`: one connection uses a database file at a time. The rollback
-// journal is a real file beside the database, so a commit is durable and only
-// the pages a transaction changed are written.
+// package's JavaScript VFS interface. The connections to one database share
+// its handle and its locks (database-file.ts); every other file (a journal, a
+// temporary file) is one opening's own. The rollback journal is a real file
+// beside the database, so a commit is durable and only the pages a transaction
+// changed are written.
 
 import { bufferedFile, type BufferedFile } from './buffered-file.js'
-import { orivonSqliteFiles, type SqliteFile, type SqliteOpenMode } from './files.js'
+import { DatabaseFile, LOCK_SHARED, type Connection } from './database-file.js'
+import { orivonSqliteFiles, type SqliteOpenMode } from './files.js'
+import { busyHandler, pause } from './lock-timing.js'
 import type { Sqlite3 } from './engine.js'
 
 export const ORIVON_VFS_NAME = 'orivon-fs'
 
 const SECTOR_SIZE = 4096
 const MAX_PATHNAME = 1024
-const LOCK_SHARED = 1
+/** `sqlite3_open_v2`'s flag for the file that holds a database, the only kind SQLite locks. */
+const OPEN_MAIN_DB = 0x100
+const SQLITE_BUSY = 5
+const SQLITE_IOERR_LOCK = 10 | (15 << 8)
+const SQLITE_IOERR_UNLOCK = 10 | (8 << 8)
 const FCNTL_COMMIT_PHASETWO = 22
 /** The journal header's fields: the bytes SQLite rewrites at offset 0 to mark records valid or, in exclusive mode, the journal finished. */
 const JOURNAL_HEADER_FIELDS = 28
@@ -21,6 +28,17 @@ interface OpenFile {
   readonly file: BufferedFile
   readonly path: string
   readonly deleteOnClose: boolean
+  /** Set for a database: the file its connections share, and this one's lock on it. */
+  readonly database: DatabaseFile | undefined
+  readonly connection: Connection
+}
+
+/** The database files open in this realm, by `identity`. One module instance serves one realm. */
+const databases = new Map<string, DatabaseFile>()
+
+/** For a caller that replaces a database file behind the VFS: connections open now keep the old one, later ones open the new one. */
+export function forgetDatabaseFile (path: string): void {
+  databases.delete(orivonSqliteFiles().identity(path))
 }
 
 const installed = new WeakSet<object>()
@@ -34,6 +52,36 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
   let lastError = ''
   // What a path is known to be while some file of this VFS is open: SQLite asks after a journal and a WAL before every read transaction.
   const accessed = new Map<string, boolean>()
+
+  const isJournalOf = (path: string, database: string): boolean => path.endsWith('-journal') && orivonSqliteFiles().identity(path) === `${database}-journal`
+  /** A journal is about to stop protecting its database: the database's bytes are written out first, and only by the lock's holder. */
+  const commitPoint = (path: string): void => {
+    if (!path.endsWith('-journal') || databases.size === 0) return
+    const database = databases.get(orivonSqliteFiles().identity(path.slice(0, -'-journal'.length)))
+    database?.verify()
+    database?.file.flush()
+  }
+  const events = {
+    acquired: (database: string): void => {
+      for (const known of accessed.keys()) if (isJournalOf(known, database)) accessed.delete(known)
+    },
+    beforeWrite: (database: string): void => {
+      for (const entry of open.values()) if (entry.database === undefined && isJournalOf(entry.path, database)) entry.file.flush()
+    }
+  }
+  /** The shared file of the database at `path`, opened when it is not, or when it was removed while connections held it. */
+  const databaseAt = (path: string, mode: SqliteOpenMode): DatabaseFile => {
+    const files = orivonSqliteFiles()
+    const id = files.identity(path)
+    let database = databases.get(id)
+    if (database !== undefined && !files.exists(id)) database = undefined
+    if (database === undefined) {
+      database = new DatabaseFile(id, files, mode, events)
+      databases.set(id, database)
+    }
+    database.join(mode)
+    return database
+  }
 
   const fail = (error: unknown, code: number): number => {
     lastError = error instanceof Error ? error.message : String(error)
@@ -61,7 +109,19 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
           if (entry === undefined) return 0
           open.delete(pFile)
           try {
-            entry.file.close()
+            const { database } = entry
+            if (database === undefined) entry.file.close()
+            else {
+              try {
+                entry.file.flush()
+              } finally {
+                database.unlock(entry.connection, 0)
+                if (--database.connections === 0) {
+                  if (databases.get(database.path) === database) databases.delete(database.path)
+                  database.close()
+                }
+              }
+            }
             if (entry.deleteOnClose) {
               orivonSqliteFiles().remove(entry.path)
               accessed.set(entry.path, false)
@@ -88,9 +148,11 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
         xWrite (pFile: number, pSrc: number, amount: number, offset: number | bigint) {
           try {
             const entry = open.get(pFile)!
+            const header = Number(offset) === 0 && amount <= JOURNAL_HEADER_FIELDS && entry.path.endsWith('-journal')
+            if (header) commitPoint(entry.path)
             entry.file.write(Number(offset), wasm.heap8u().slice(Number(pSrc), Number(pSrc) + amount))
             // A connection that keeps its lock ends a transaction by zeroing the journal header, after every signal a commit gives.
-            if (Number(offset) === 0 && amount <= JOURNAL_HEADER_FIELDS && entry.path.endsWith('-journal')) entry.file.flush()
+            if (header) entry.file.flush()
             return 0
           } catch (error) {
             return fail(error, capi.SQLITE_IOERR_WRITE)
@@ -100,6 +162,7 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
           const pending = flushed(pFile)
           if (pending !== 0) return pending
           try {
+            commitPoint(open.get(pFile)!.path)
             open.get(pFile)!.file.truncate(Number(size))
             return 0
           } catch (error) {
@@ -126,11 +189,28 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
             return fail(error, capi.SQLITE_IOERR_FSTAT)
           }
         },
-        xLock: () => 0,
-        // SQLite unlocks when a transaction ends, even where nothing is locked: the moment what it wrote must be in the file.
-        xUnlock: (pFile: number, level: number) => level <= LOCK_SHARED ? flushed(pFile) : 0,
-        xCheckReservedLock (_pFile: number, pOut: number) {
-          wasm.poke32(pOut, 0)
+        xLock (pFile: number, level: number) {
+          const entry = open.get(pFile)
+          if (entry?.database === undefined) return 0
+          try {
+            return entry.database.lock(entry.connection, level) ? 0 : SQLITE_BUSY
+          } catch (error) {
+            return fail(error, SQLITE_IOERR_LOCK)
+          }
+        },
+        // SQLite unlocks when a transaction ends: the moment what it wrote must be in the file.
+        xUnlock (pFile: number, level: number) {
+          const written = level <= LOCK_SHARED ? flushed(pFile) : 0
+          const entry = open.get(pFile)
+          try {
+            entry?.database?.unlock(entry.connection, level)
+          } catch (error) {
+            return fail(error, SQLITE_IOERR_UNLOCK)
+          }
+          return written
+        },
+        xCheckReservedLock (pFile: number, pOut: number) {
+          wasm.poke32(pOut, open.get(pFile)?.database?.reserved === true ? 1 : 0)
           return 0
         },
         // The end of a commit is also announced here, which is the only signal when the connection keeps its lock (exclusive mode).
@@ -149,7 +229,6 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
   vfs.$mxPathname = MAX_PATHNAME
   if (defaultVfs !== undefined) {
     vfs.$xRandomness = defaultVfs.$xRandomness as never
-    vfs.$xSleep = defaultVfs.$xSleep as never
     defaultVfs.dispose()
   }
   sqlite3.vfs.installVfs({
@@ -167,9 +246,11 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
             else if (!(flags & capi.SQLITE_OPEN_CREATE)) mode = 'readwrite'
             else mode = (flags & capi.SQLITE_OPEN_EXCLUSIVE) || !named ? 'create-exclusive' : 'create'
             if (open.size === 0) accessed.clear()
-            const file = bufferedFile(files.open(path, mode))
+            const deleteOnClose = !named || (flags & capi.SQLITE_OPEN_DELETEONCLOSE) !== 0
+            const database = (flags & OPEN_MAIN_DB) !== 0 && !deleteOnClose ? databaseAt(path, mode) : undefined
+            const file = database?.file ?? bufferedFile(files.open(path, mode))
             accessed.set(path, true)
-            open.set(pFile, { file, path, deleteOnClose: !named || (flags & capi.SQLITE_OPEN_DELETEONCLOSE) !== 0 })
+            open.set(pFile, { file, path, deleteOnClose, database, connection: { level: 0 } })
             const sqliteFile = new capi.sqlite3_file(pFile)
             sqliteFile.$pMethods = ioMethods.pointer
             sqliteFile.dispose()
@@ -182,6 +263,7 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
         xDelete (_pVfs: number, zName: number) {
           try {
             const path = cString(zName)
+            commitPoint(path)
             orivonSqliteFiles().remove(path)
             accessed.set(path, false)
             return 0
@@ -205,6 +287,12 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
         },
         xFullPathname: (_pVfs: number, zName: number, nOut: number, zOut: number) =>
           wasm.cstrncpy(zOut, zName, nOut) < nOut ? 0 : capi.SQLITE_CANTOPEN,
+        // What the busy handler waits with: `timeout` is honoured by it.
+        xSleep (_pVfs: number, microseconds: number) {
+          busyHandler.slept = true
+          pause(microseconds / 1000)
+          return microseconds
+        },
         xGetLastError (_pVfs: number, nOut: number, pOut: number) {
           if (lastError === '' || nOut <= 0) return 0
           const scope = wasm.scopedAllocPush()

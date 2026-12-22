@@ -3,6 +3,7 @@
 
 import { exportDatabase, type DatabaseSync } from './database.js'
 import { orivonSqliteFiles, type SqliteFiles } from './files.js'
+import { forgetDatabaseFile } from './vfs.js'
 import { guarded, notOpen, SqliteError } from './better-sqlite3-errors.js'
 
 export interface BackupInfo {
@@ -91,6 +92,7 @@ export async function backupDatabase (source: DatabaseSync, destination: unknown
     const info = { totalPages, remainingPages: 0 }
     request.progress?.(info)
     files.rename(copy, request.destination)
+    forgetDatabaseFile(request.destination)
     return info
   } catch (error) {
     try { files.remove(copy) } catch { /* the copy was never made, or is gone */ }

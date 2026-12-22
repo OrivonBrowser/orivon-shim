@@ -2,6 +2,7 @@
 // memory (`:memory:`, or an empty name) or in a file of the app's own files
 // (vfs.ts). Everything is synchronous, as Node's is.
 
+import { codedError } from '../node-errors.js'
 import { installOrivonVfs, ORIVON_VFS_NAME } from './vfs.js'
 import { sqliteEngine, type Sqlite3 } from './engine.js'
 import { invalidArgType, invalidState, sqliteError, unbuilt } from './errors.js'
@@ -115,7 +116,9 @@ export function importDatabase (database: DatabaseSync, bytes: Uint8Array, readO
   if (rc !== 0) throw sqliteError(sqlite3, pointer)
 }
 
-export class DatabaseSync {
+class DatabaseSyncClass {
+  readonly #allowExtension: boolean
+  #extensions: boolean
   readonly #location: string
   readonly #readOnly: boolean
   readonly #foreignKeys: boolean
@@ -127,7 +130,8 @@ export class DatabaseSync {
     const location = pathText(path)
     if (typeof options !== 'object' || options === null) throw invalidArgType('The "options" argument must be an object.')
     const settings = options as Record<string, unknown>
-    if (booleanOption(settings, 'allowExtension', false)) throw unbuilt('DatabaseSync', 'extensions are WebAssembly-only here and cannot be loaded')
+    this.#allowExtension = booleanOption(settings, 'allowExtension', false)
+    this.#extensions = this.#allowExtension
     const timeout = settings.timeout ?? 0
     if (typeof timeout !== 'number' || !Number.isInteger(timeout)) throw invalidArgType('The "options.timeout" argument must be an integer.')
     this.#location = location
@@ -267,6 +271,32 @@ export class DatabaseSync {
   createSession (): never { throw unbuilt('DatabaseSync.createSession', 'the package exposes no session API') }
   applyChangeset (): never { throw unbuilt('DatabaseSync.applyChangeset', 'the package exposes no session API') }
   createTagStore (): never { throw unbuilt('DatabaseSync.createTagStore', 'SQL tag stores are not built') }
-  loadExtension (): never { throw unbuilt('DatabaseSync.loadExtension', 'a native extension cannot be loaded into WebAssembly') }
-  enableLoadExtension (): never { throw unbuilt('DatabaseSync.enableLoadExtension', 'a native extension cannot be loaded into WebAssembly') }
+  /** Node's checks, then SQLite's own error for a library that cannot be opened: WebAssembly loads no native one. */
+  loadExtension (path?: unknown): never {
+    live(this.#state())
+    if (!this.#extensions) throw invalidState('extension loading is not allowed')
+    if (typeof path !== 'string') throw invalidArgType('The "path" argument must be a string.')
+    throw codedError(Error, 'ERR_LOAD_SQLITE_EXTENSION', `${path}.so: cannot open shared object file: No such file or directory`)
+  }
+
+  enableLoadExtension (allow?: unknown): void {
+    live(this.#state())
+    if (typeof allow !== 'boolean') throw invalidArgType('The "allow" argument must be a boolean.')
+    if (allow && !this.#allowExtension) throw invalidState('Cannot enable extension loading because it was disabled at database creation.')
+    this.#extensions = allow
+  }
 }
+
+export type DatabaseSync = DatabaseSyncClass
+
+/** A function, as Node's constructor is: its `prototype` can be written, and a call without `new` has Node's code. */
+export const DatabaseSync = function (...args: [path?: string | Uint8Array | URL, options?: DatabaseSyncOptions]) {
+  if (new.target === undefined) throw codedError(TypeError, 'ERR_CONSTRUCT_CALL_REQUIRED', 'Cannot call constructor without `new`')
+  return Reflect.construct(DatabaseSyncClass, args, new.target) as DatabaseSyncClass
+} as unknown as {
+  new (path: string | Uint8Array | URL, options?: DatabaseSyncOptions): DatabaseSyncClass
+  prototype: DatabaseSyncClass
+}
+Object.defineProperty(DatabaseSync, 'name', { value: 'DatabaseSync', configurable: true })
+DatabaseSync.prototype = DatabaseSyncClass.prototype
+Object.defineProperty(DatabaseSyncClass.prototype, 'constructor', { value: DatabaseSync, writable: true, configurable: true })

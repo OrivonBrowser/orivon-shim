@@ -245,7 +245,7 @@ function step (state: StatementState): number {
   throw error
 }
 
-export class StatementSync {
+class StatementSyncClass {
   constructor (token?: symbol) {
     if (token !== CONSTRUCT) throw codedError(Error, 'ERR_ILLEGAL_CONSTRUCTOR', 'Illegal constructor')
   }
@@ -301,7 +301,7 @@ export class StatementSync {
     bindAll(state, args)
     const names = columnNames(state)
     // The generator reads its state through the statement, so a running iterator keeps the statement (and its database) alive.
-    const statement: StatementSync = this
+    const statement: StatementSyncClass = this
     return (function * () {
       try {
         while (live(stateOf(statement)) && step(state) === SQLITE_ROW) yield readRow(state, names)
@@ -331,3 +331,14 @@ export class StatementSync {
     })
   }
 }
+
+export type StatementSync = StatementSyncClass
+
+/** A function, as Node's is: called with or without `new`, it is an illegal constructor. */
+export const StatementSync = function (token?: symbol) {
+  if (new.target === undefined) throw codedError(Error, 'ERR_ILLEGAL_CONSTRUCTOR', 'Illegal constructor')
+  return Reflect.construct(StatementSyncClass, [token], new.target) as StatementSyncClass
+} as unknown as { new (token?: symbol): StatementSyncClass, prototype: StatementSyncClass }
+Object.defineProperty(StatementSync, 'name', { value: 'StatementSync', configurable: true })
+StatementSync.prototype = StatementSyncClass.prototype
+Object.defineProperty(StatementSyncClass.prototype, 'constructor', { value: StatementSync, writable: true, configurable: true })
