@@ -82,14 +82,18 @@ const NEVER = new Set(['about:', 'blob:', 'data:', 'file:', 'filesystem:', 'java
 /** What nothing relative can be read against, as nothing can against a `data:` address. */
 const NO_BASE = 'about:blank'
 
+/** A text of the page's. Another value is no agent's, and turning it into one could throw, as an error of the app's. */
+const textOf = (value: unknown): string => typeof value === 'string' ? value : ''
+
 /** What a form of the page posts, as the request that carries it. */
 function postedOf ({ fields, kind }: AskedForm): PostedForm {
   const form = new FormData()
-  for (const [name, value] of Array.isArray(fields) ? fields as AskedForm['fields'] : []) {
-    if (value instanceof Blob) form.append(String(name), value)
-    else form.append(String(name), String(value))
+  for (const field of Array.isArray(fields) ? fields as unknown[] : []) {
+    const [name, value] = Array.isArray(field) ? field as unknown[] : []
+    if (value instanceof Blob) form.append(textOf(name), value)
+    else if (typeof value === 'string') form.append(textOf(name), value)
   }
-  return postedForm(form, String(kind))
+  return postedForm(form, textOf(kind))
 }
 
 /** The document's text: its scripts held, its base, and the agent first. A `srcdoc` with no base of its own would read a relative address against the tab's. */
@@ -239,7 +243,7 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
   /** A message of the page's `ipcRenderer`, sent on as the window's own. Answered on the port it came by: the document may have gone. */
   const relay = async ({ ipcRenderer }: IpcSide, data: FromRenderer, ports: readonly MessagePort[]): Promise<void> => {
     const from = port
-    const channel = String(data.channel)
+    const channel = textOf(data.channel)
     const args = Array.isArray(data.args) ? data.args : []
     // What the bus refuses to carry, the agent has refused at the send: a page that writes such a message by hand hears nothing.
     try {
@@ -277,10 +281,16 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
       else frame.go?.(to.href, postedOf(asked))
     }
   }
-  /** A pointer pressed in the page. The page may say so by hand, so it counts once the frame has the keyboard, which a press gives it. */
+  /**
+   * A pointer pressed in the page. The page may say so by hand, so it counts where the tab sees it too: the frame has the
+   * keyboard, or the person pressed something in the tab just now with the pointer over the frame (a frame the browser runs
+   * in a process of its own takes the keyboard with the tab still naming the frame that had it before). Either shows some
+   * time after the page hears the press, with no event here.
+   */
   const pressed = (tries: number): void => {
     if (gone) return
-    if (document.activeElement === element) fire('pointerdown', { composedPath: () => [] })
+    const person = (tab as { navigator?: { userActivation?: { isActive: boolean } } }).navigator?.userActivation?.isActive === true && element.matches(':hover')
+    if (person || document.activeElement === element) fire('pointerdown', { composedPath: () => [] })
     else if (tries > 0) setTimeout(() => { pressed(tries - 1) }, 20)
   }
   const open = (address: string, name: string, features: string): void => {
@@ -297,9 +307,9 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
       case 'painted': painted.open(); break
       case 'loaded': loaded.open(); fire('load'); break
       case 'printed': fire('afterprint'); break
-      case 'title': title = String(data.title); fire('orivon-title'); break
+      case 'title': title = textOf(data.title); fire('orivon-title'); break
       case 'hash': {
-        const now = String(data.hash)
+        const now = textOf(data.hash)
         // It ends the address the app knows the page by, and may not lengthen the rest of it.
         if ((now !== '' && !now.startsWith('#')) || now === hash) break
         leaves(at().href.replace(/#.*$/s, '') + now, true)
@@ -309,17 +319,17 @@ export function openIsolatedPage (frame: IsolatedFrame, given: IsolatedDocument)
         break
       }
       case 'close': page.close?.(); break
-      case 'open': open(String(data.url), String(data.name), String(data.features)); break
-      case 'go': go(String(data.url), typeof data.posted === 'object' && data.posted !== null ? data.posted : undefined); break
+      case 'open': open(textOf(data.url), textOf(data.name), textOf(data.features)); break
+      case 'go': go(textOf(data.url), typeof data.posted === 'object' && data.posted !== null ? data.posted : undefined); break
       case 'reload': if (frame.reload === undefined) tell({ say: 'again' }); else frame.reload(); break
-      case 'pressed': pressed(5); break
+      case 'pressed': pressed(25); break
       case 'stop': sending.get(data.id)?.abort(); break
       case 'send': case 'post': case 'invoke':
         if (frame.ipc !== undefined) void relay(frame.ipc, data, ports)
         break
       case 'ask':
         if ('request' in data) void answerRequest(data.id, data.request)
-        else void scriptOf(String(data.script)).then((value) => { tell({ say: 'answer', id: data.id, value }) })
+        else void scriptOf(textOf(data.script)).then((value) => { tell({ say: 'answer', id: data.id, value }) })
         break
       case 'answer': {
         const held = waiting.get(data.id)

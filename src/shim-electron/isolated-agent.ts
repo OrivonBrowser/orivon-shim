@@ -38,6 +38,8 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
   const { port1: port, port2 } = new view.MessageChannel()
   view.parent.postMessage({ [HELLO]: key }, '*', [port2])
   const tell = (message: FromFrame, transfer: Transferable[] = []): void => { port.postMessage(message, transfer) }
+  /** The page goes in a later task, as in a browser: what main asked of it in this one is answered first. */
+  const depart = (message: FromFrame): void => { view.setTimeout(() => { tell(message) }, 0) }
 
   let asked = 0
   const waiting = new Map<number, { resolve: (value: unknown) => void, reject: (error: unknown) => void }>()
@@ -87,7 +89,7 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
     const text = (value: unknown): string => value === undefined || value === null ? '' : String(value)
     let address = text(url)
     if (address !== '') { try { address = new view.URL(address, document.baseURI).href } catch {} }
-    if (OWN_TARGETS.has(text(name).toLowerCase())) tell({ say: 'go', url: address })
+    if (OWN_TARGETS.has(text(name).toLowerCase())) depart({ say: 'go', url: address })
     else tell({ say: 'open', url: address, name: text(name), features: text(features) })
     return null
   }) as typeof view.open
@@ -97,11 +99,11 @@ export function startIsolatedAgent (view: View, tag: HTMLScriptElement): void {
   placeLocation(view, {
     address: known,
     base: () => document.baseURI === 'about:blank' ? undefined : document.baseURI,
-    go: (url) => { tell({ say: 'go', url }) },
-    reload: () => { tell({ say: 'reload' }) }
+    go: (url) => { depart({ say: 'go', url }) },
+    reload: () => { depart({ say: 'reload' }) }
   })
   const lead = (url: string, target: string, posted?: AskedForm): void => {
-    if (target === '' || OWN_TARGETS.has(target.toLowerCase())) tell({ say: 'go', url, posted })
+    if (target === '' || OWN_TARGETS.has(target.toLowerCase())) depart({ say: 'go', url, posted })
     else if (posted === undefined) tell({ say: 'open', url, name: target, features: '' })
     else view.reportError(new view.Error(`A form of this page posts to a window of its own at '${url}', which this runtime does not carry.`))
   }

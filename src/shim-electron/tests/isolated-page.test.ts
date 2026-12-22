@@ -96,11 +96,15 @@ describe('a window an isolated page asks for', () => {
 
 describe('what an isolated page says of itself', () => {
   it('a hash ends its address and changes nothing before it, and a message that is no command is not heard', async () => {
-    const { say, window } = await show('http://made.test')
+    const { say, window } = await show('http://made.test', { nodeIntegration: true, contextIsolation: false })
     await say({ say: 'hash', hash: '.other.test/' })
     expect(window.webContents.getURL()).toBe('http://made.test/')
     await say({ say: 'hash', hash: '#there' })
     expect(window.webContents.getURL()).toBe('http://made.test/#there')
+    // None of them turns into a text: an error here would be one of the app's own.
+    const odd = { toString: null, valueOf: null }
+    const written = { url: odd, name: odd, features: odd, title: odd, hash: odd, channel: odd, args: odd, script: odd, id: odd, error: odd, posted: { fields: [odd, 1, [odd, odd]], kind: odd } }
+    for (const command of ['open', 'go', 'title', 'hash', 'ask', 'send', 'post', 'invoke', 'stop', 'answer', 'reloaded']) await say({ ...written, say: command })
     for (const message of [null, 'go', 1, [], {}]) await say(message)
     await expect(window.webContents.executeJavaScript('1 + 1')).resolves.toBe(2)
   })
@@ -132,6 +136,20 @@ describe('a pointer pressed in an isolated page', () => {
     Object.defineProperty(tab.document, 'activeElement', { configurable: true, get: () => frame })
     await say({ say: 'pressed' })
     expect([tabFocus() === frame, BrowserWindow.getFocusedWindow() === two, heard.mock.calls.length]).toEqual([true, true, 1])
+
+    // The tab may name another frame as the one with the keyboard: then a press somewhere, with the pointer over this frame, is one in it.
+    Object.defineProperty(tab.document, 'activeElement', { configurable: true, get: () => null })
+    window.focus()
+    let [isActive, over] = [true, false]
+    Object.defineProperty(tab.view.navigator, 'userActivation', { configurable: true, get: () => ({ isActive }) })
+    frame.matches = (selector) => selector === ':hover' && over
+    await say({ say: 'pressed' })
+    ;[isActive, over] = [false, true]
+    await new Promise((resolve) => { setTimeout(resolve, 600) })
+    expect(heard).toHaveBeenCalledTimes(1)
+    isActive = true
+    await say({ say: 'pressed' })
+    expect(heard).toHaveBeenCalledTimes(2)
   })
 })
 

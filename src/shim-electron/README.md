@@ -189,9 +189,10 @@ sandboxed, so another site's document in one fails; a picture, a video or a PDF 
 
 What such a page posts to a window in its reach is heard by nobody (`apart-messages.ts`): the first listener of the tab, of
 each window and each view, and of the frames those have, stops a message whose sender is in an isolated frame, by its chain
-of windows. The page's greeting alone goes on, to the frame that waits for it. A page may write on its port by hand, so
+of windows. A frame that a page of the app's has itself is reached once it has loaded, so a listener its scripts add before
+that hears such a message. The page's greeting alone goes on, to the frame that waits for it. A page may write on its port by hand, so
 `isolated-page.ts` checks each command as if no agent had: it opens only the web, never takes its window to `data:`, which
-only `loadURL` does, and a press in it focuses its window only while its frame has the keyboard. A request of such a page
+only `loadURL` does, and a press in it focuses its window only where the tab sees one too. A request of such a page
 that a form could not send asks another origin first, the app's own handler too (`cors-preflight.ts`).
 
 **A view's page runs in a frame of the tab too (`web-contents-view.ts`, `view-frame.ts`).** `View` and

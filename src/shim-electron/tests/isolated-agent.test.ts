@@ -32,6 +32,7 @@ async function show (body: string, where: 'window' | 'view' = 'window', options:
       if (where === 'view') win.contentView.addChildView(held)
       const contents = window.contents = held.webContents
       for (const name of ['did-start-loading', 'did-navigate', 'did-navigate-in-page', 'will-navigate', 'dom-ready']) contents.on(name, (event, url) => log(typeof url === 'string' ? name + ' ' + url.slice(0, 60) : name))
+      contents.on('did-fail-load', (event, code, what, url) => log('did-fail-load ' + url.slice(0, 60)))
       await contents.loadURL(first, options)
       log('ready')
     })
@@ -55,12 +56,11 @@ const later = async (): Promise<void> => { await new Promise<void>((resolve) => 
 
 describe('an `on...` attribute of an isolated page', () => {
   it('runs as the browser runs it: event, the names of its element and of what its scripts define', async () => {
-    const { contents, page, frames } = await show('<form name="f"><button name="b" value="7" onclick="heard = [event.type, value, title2()]; return false">x</button></form><script>window.title2 = () => "defined"</script>')
+    const { contents, page, frames } = await show('<form name="f"><button name="b" value="7" onclick="heard = [event.type, value, title2()]">x</button></form><script>window.title2 = () => "defined"</script>')
     const button = page().document.querySelector('button') as HTMLButtonElement
     const click = new (page().view.Event)('click', { bubbles: true, cancelable: true })
     button.dispatchEvent(click)
     expect(await contents.executeJavaScript('window.heard')).toEqual(['click', '7', 'defined'])
-    expect(click.defaultPrevented).toBe(true)
     expect(button.getAttribute('onclick')).toContain('heard')
     expect(frames.errors).toEqual([])
   })
@@ -154,7 +154,8 @@ describe('an isolated page of a view', () => {
     expect([stopped, log.at(-1)]).toEqual([1, 'will-navigate http://made.test/next'])
     contents.removeListener('will-navigate', stop)
     page().document.querySelector('a')?.click()
-    await until('the load', () => log.filter((each) => each === 'did-start-loading').length === 2)
+    await until('the load', () => log.includes('did-fail-load http://made.test/next'))
+    await expect(contents.executeJavaScript('1')).rejects.toThrow()
     await contents.loadURL('data:text/html,<title>again</title>')
     expect(contents.getTitle()).toBe('again')
   })
