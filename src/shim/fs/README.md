@@ -158,11 +158,11 @@ paths, never the confined ones.
 **`fs.ReadStream` and `fs.WriteStream` are functions, not classes** (`streams.ts`). graceful-fs, and so fs-extra, takes `fs.ReadStream`,
 makes `Object.create(ReadStream.prototype)` its own class, replaces `open()` and starts the base with `ReadStream.apply(this, arguments)`;
 an ES `class` cannot be called that way, so each is a function that may be called with or without `new`, and an ES `class` may still
-extend it. `FileReadStream` and `FileWriteStream` are the same objects, as in Node. A function constructor called with `apply` cannot
-give its class a `_construct`, which is where Node opens the file, so the constructor starts `begin`: it opens the file itself, or, when `open` is not the
-one the class has, calls the replaced one and waits for its `open` or `error` event, one microtask later so a subclass has finished its own
-constructor. The same stream has `autoDestroy` off, so each class destroys itself at the end, at `finish` and on an error unless
-`autoClose` is false. `tests/streams-constructors.test.ts` runs the graceful-fs shape, an ES `class`, and the fields, events and
+extend it. `FileReadStream` and `FileWriteStream` are the same objects, as in Node. The file is opened by `_construct` on the prototype,
+which calls a replaced `open()` and waits for its `open` or `error` event. What a stream asks of a file is a table of calls, as in Node:
+the `fs` option, or one over the descriptor or `FileHandle` itself. `tests/streams-fs-option.test.ts` holds each call, event and error of the
+`fs` and `signal` options beside Node's.
+`tests/streams-constructors.test.ts` runs the graceful-fs shape, an ES `class`, and the fields, events and
 argument errors beside Node's.
 
 **A `Dir` reads one listing per folder, and a recursive one walks as Node's does** (`dir.ts`). `orivon.fs` has no open directory, so `opendir`,
@@ -195,7 +195,7 @@ check their arguments and set nothing, `utimes` keeps the times as `futimes` doe
 handles, since there are no async hooks behind it. `tests/handle-members.test.ts`, `handle-closed.test.ts`, `handle-web-stream.test.ts`,
 `handle-streams.test.ts` and `handle-read-lines.test.ts` run each member beside Node's.
 
-**`fs.createReadStream`/`fs.createWriteStream` run over the local cursor, not the handle's
+**Without the `fs` option, `fs.createReadStream`/`fs.createWriteStream` run over the local cursor, not the handle's
 `readable()`/`writable()`.** Provisional, AI recommendation: the page's streams are positional
 reads and writes underneath too, and the cursor also works on an Orivon build whose handle has no
 streams; `@seald-io/nedb` calls both on every load and compaction (`streams.ts`). The cost is one
@@ -454,3 +454,6 @@ which throws on every beat; both are the version's own, and the tests run Node's
 and confined as any other path, so `..` after a `chdir('sub')` can never leave the app's files. The directory is `process.cwd()`
 when that names a folder below the root; at the root, or outside it (a `process` that is not the shim's, as under Node's own test
 runner), a relative path is read from the root. `watch-file.ts` takes the directory from `paths.ts`'s `workingDirectory`, so `watchFile` and `unwatchFile` follow a `chdir` as `path.resolve` does in Node. `glob.ts` and `cp-options.ts` resolve a relative path from the root themselves, so a `glob` pattern and `cp`'s check of a folder copied into itself do not follow a `chdir`.
+
+**`rm` and a recursive `rmdir` retry as Node does** (`core.ts`): `EBUSY`, `EMFILE`, `ENFILE`, `ENOTEMPTY` and `EPERM` are asked again
+`maxRetries` times, `retryDelay` milliseconds longer each time. A tree is one broker call, so the retries are of the whole removal.
