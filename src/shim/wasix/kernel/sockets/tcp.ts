@@ -9,13 +9,24 @@ import { openAtScope } from '../../../bind-scope.js'
 import { portReleased, releasingPort } from '../../../port-releases.js'
 import type { Call, Readiness } from '../types.js'
 import { AcceptQueue } from './accept-queue.js'
-import { type Endpoint, anyAddress, familyOf, isHere, loopbackAddress } from './address.js'
+import { type Endpoint, anyAddress, bytesOfAddress, familyOf, isHere, loopbackAddress } from './address.js'
 import { Connection } from './connection.js'
 import { E, fail, failWith, socketErrno } from './errnos.js'
 import type { FamilyNet, Target } from './family.js'
 import { loopbackPair } from './loopback.js'
 import { Option, SocketOptions } from './options.js'
 import { type ReceiveFlags, type Received, type SendFlags, NONBLOCK, SOCKET_STREAM, STATUS, Socket } from './socket.js'
+
+function joined (parts: readonly Uint8Array[], length: number): Uint8Array {
+  if (parts.length === 1) return parts[0] as Uint8Array
+  const out = new Uint8Array(length)
+  let at = 0
+  for (const part of parts) {
+    out.set(part, at)
+    at += part.length
+  }
+  return out
+}
 
 type State = 'idle' | 'bound' | 'listening' | 'connecting' | 'connected'
 
@@ -197,6 +208,9 @@ export class TcpSocket extends Socket {
     if (this.#state === 'listening') fail('ISCONN')
     if (familyOf(to.address) !== family) fail('AFNOSUPPORT')
     if (to.port === 0) fail('CONNREFUSED')
+    // No stream reaches a broadcast or multicast address, which Linux says at once.
+    const first = bytesOfAddress(to.address)[0] as number
+    if (family === 4 ? first >= 224 : first === 0xff) fail('NETUNREACH')
     this.#failed = false
     this.pending = 0
     const before = this.#state
@@ -234,7 +248,7 @@ export class TcpSocket extends Socket {
       const local: Endpoint = { address: loopbackAddress(family), port: this.#local?.port ?? this.net.virtualPort('tcp') }
       const remote: Endpoint = { address: isHere(to.address) ? loopbackAddress(family) : to.address, port: to.port }
       const [client, server] = loopbackPair(local, remote)
-      await own.queue.offer(server)
+      await own.queue.offer(server, signal)
       return { handle: client, local, remote }
     }
     const address = isHere(to.address) ? loopbackAddress(family) : to.address
@@ -248,22 +262,30 @@ export class TcpSocket extends Socket {
     this.errorIfReleased()
     const connection = await this.#established(call, flags.dontWait)
     if (max === 0) return { data: new Uint8Array(0) }
-    const wanted = flags.waitAll === true && flags.dontWait !== true && (this.flags & NONBLOCK) === 0
-      ? max
-      : Math.min(max, Math.max(1, Number(this.options.sizes.get(Option.RECV_LOWAT))))
+    const whole = flags.waitAll === true && flags.dontWait !== true && flags.peek !== true && (this.flags & NONBLOCK) === 0
+    const wanted = whole ? max : Math.min(max, Math.max(1, Number(this.options.sizes.get(Option.RECV_LOWAT))))
     const timeoutMs = this.options.milliseconds(Option.RECV_TIMEOUT)
-    try {
-      await this.waitFor(call, () => connection.available >= Math.min(wanted, this.options.buffer(Option.RECV_BUF_SIZE)) || connection.ended || connection.error !== 0 ? true : undefined, { dontWait: flags.dontWait, timeoutMs })
-    } catch (error) {
-      // What has arrived is better than the errno of the wait that ended.
-      if (connection.available === 0) throw error
-    }
-    if (connection.available === 0 && connection.error !== 0 && !connection.readShut) {
+    const parts: Uint8Array[] = []
+    let got = 0
+    do {
+      try {
+        await this.waitFor(call, () => connection.available >= Math.min(wanted - got, this.options.buffer(Option.RECV_BUF_SIZE)) || connection.ended || connection.error !== 0 ? true : undefined, { dontWait: flags.dontWait, timeoutMs })
+      } catch (error) {
+        // What has arrived is better than the errno of the wait that ended.
+        if (connection.available === 0 && got === 0) throw error
+        if (connection.available === 0) break
+      }
+      if (connection.available === 0) break
+      const part = connection.take(max - got, flags.peek === true)
+      parts.push(part)
+      got += part.length
+    } while (whole && got < max && !connection.ended && connection.error === 0)
+    if (got === 0 && connection.error !== 0 && !connection.readShut) {
       const errno = connection.error
       connection.error = 0
       failWith(errno)
     }
-    return { data: connection.take(max, flags.peek === true) }
+    return { data: joined(parts, got) }
   }
 
   async #established (call: Call, dontWait: boolean | undefined): Promise<Connection> {

@@ -25,6 +25,8 @@ const MOST_REFUSED = 64
 interface Queued { readonly data: Uint8Array, readonly from: Endpoint }
 
 interface Reachable extends Target {
+  /** The socket's outside writer, which another that shares its port sends through. */
+  readonly writer: () => WritableStreamDefaultWriter<Datagram> | undefined
   readonly deliver: (data: Uint8Array, from: Endpoint) => void
 }
 
@@ -43,6 +45,7 @@ export class UdpSocket extends Socket {
   #releaseHold: (() => void) | undefined
   #withdraw: (() => void) | undefined
   #binding: Promise<void> | undefined
+  #readShut = false
 
   constructor (net: FamilyNet, family: 4 | 6 | 'unix', options?: SocketOptions) {
     super(net, family, options)
@@ -106,9 +109,14 @@ export class UdpSocket extends Socket {
         address = addressGot(at.address, handle.localAddress)
       } catch (error) {
         const errno = socketErrno(error)
+        // A port the family shares is held by the first socket's outside socket, which this one sends through.
+        const sharing = errno === E.ADDRINUSE && reusePort ? this.net.find<Reachable>('udp', { address: loopbackAddress(familyOf(at.address)), port }) : undefined
+        if (sharing !== undefined) {
+          this.#writer = sharing.writer()
+          refused = 0
+        } else
         // A port the program asked for and may not have is its error; one it did not ask for stays in the family.
-        if (errno !== E.ACCES || (!automatic && !isLoopback(at.address))) { release?.(); throw error }
-        refused = errno
+        if (errno !== E.ACCES || (!automatic && !isLoopback(at.address))) { release?.(); throw error } else refused = errno
       }
     }
     if (this.released) {
@@ -124,7 +132,7 @@ export class UdpSocket extends Socket {
     this.#handle = handle
     const reachable: Reachable = {
       protocol: 'udp', local: this.#local, owner: this, reusePort, onlyV6: this.options.flag(Option.ONLY_V6),
-      deliver: (data, from) => { this.#arrived(data, from) }
+      deliver: (data, from) => { this.#arrived(data, from) }, writer: () => this.#writer
     }
     this.#withdraw = this.net.offer(reachable)
     if (handle !== undefined) this.#attach(handle)
@@ -186,8 +194,9 @@ export class UdpSocket extends Socket {
   async recv (call: Call, max: number, flags: ReceiveFlags): Promise<Received> {
     this.errorIfReleased()
     if (this.#binding !== undefined) await this.#binding
-    await this.waitFor(call, () => this.#queue.length > 0 || this.pending !== 0 ? true : undefined, { dontWait: flags.dontWait, timeoutMs: this.options.milliseconds(Option.RECV_TIMEOUT) })
+    await this.waitFor(call, () => this.#queue.length > 0 || this.pending !== 0 || this.#readShut ? true : undefined, { dontWait: flags.dontWait, timeoutMs: this.options.milliseconds(Option.RECV_TIMEOUT) })
     const next = this.#queue[0]
+    if (next === undefined && this.#readShut) return { data: new Uint8Array(0), from: this.#peer }
     if (next === undefined) return failWith(this.takeError())
     if (flags.peek !== true) {
       this.#queue.shift()
@@ -229,8 +238,11 @@ export class UdpSocket extends Socket {
     return data.length
   }
 
-  override shutdown (_read: boolean, _write: boolean): void {
+  override shutdown (read: boolean, _write: boolean): void {
     if (this.#peer === undefined) fail('NOTCONN')
+    if (!read) return
+    this.#readShut = true
+    this.newInput()
   }
 
   readiness (): Readiness {
@@ -238,7 +250,7 @@ export class UdpSocket extends Socket {
     return {
       inputEdge: this.inputEdge,
       outputEdge: this.outputEdge,
-      readable: first !== undefined || this.pending !== 0,
+      readable: first !== undefined || this.pending !== 0 || this.#readShut,
       writable: this.#inFlight < SEND_WINDOW,
       hangup: false,
       error: this.pending,
