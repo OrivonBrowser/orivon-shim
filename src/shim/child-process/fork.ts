@@ -22,6 +22,11 @@ export interface ForkOptions extends SpawnOptions {
   readonly serialization?: 'json' | 'advanced'
 }
 
+/** The address a script is loaded from, for a caller that needs only that. */
+export function moduleUrl (modulePath: string | URL, origin: string, api: string, subject: string): string {
+  return moduleAddress(modulePath, undefined, origin, api, subject).url
+}
+
 let started: Promise<unknown> = Promise.resolve()
 
 export function fork (modulePath: string | URL, argsOrOptions?: readonly string[] | ForkOptions, maybeOptions?: ForkOptions): ChildProcess {
@@ -60,7 +65,7 @@ export function fork (modulePath: string | URL, argsOrOptions?: readonly string[
       if (!written || file === undefined) return forkStart
       const invocation = { execArgv: [], script: file, args, print: false, check: false, module: false, requires: [], imports: [] }
       const run = await nodeForkStart(invocation, { command: node, args: [node, file, ...args], env, cwd: forkStart.cwd, ipc: true, serialization })
-      return { ...run, pid: forkStart.pid, ppid: forkStart.ppid }
+      return { ...run, pid: forkStart.pid, ppid: forkStart.ppid } as typeof forkStart
     }).then(start, (error: unknown) => { child.fail(error as Error) })
   }
   if (options.cwd === undefined) launch()
