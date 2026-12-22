@@ -44,11 +44,13 @@ import { tabFocusMoved } from './tab-window-events.js'
 import { addStyle } from './insert-css.js'
 import { siteUrl } from './page-hold.js'
 import { createReplaceableSeat } from './page-seat.js'
+import { heardBy } from './scheme-hooks.js'
 import type { ServedPages } from './served-page.js'
+import { webRequestHooks } from './web-request.js'
 import type { BrowserWindowLike, CreateWindowModel, FrameJoin, FrameSeat, PageHost, RealmGlobal, WindowModel } from './seams.js'
 import type { SchemeTable } from './protocol.js'
 import { createFramedSeat, listedPage, otherSite, written } from './tab-page.js'
-import { WebContents, chooseSession, sideOf, type WindowEnv } from './web-contents.js'
+import { WebContents, chooseSession, destroyContents, sideOf, type WindowEnv } from './web-contents.js'
 import { createViews, type ViewLike, type Views } from './web-contents-view.js'
 import { arrivedAddress, electronEvent, failedLoad, matchPage, type PageSeat, type PageWindow } from './window-load.js'
 import { createPageOpens } from './window-open.js'
@@ -249,7 +251,11 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     pages: listed,
     same: tabPage,
     window: () => window,
-    schemes: beside.schemes,
+    // The served page's own requests are heard by the hooks of the window's session, which it may choose after this.
+    schemes: () => {
+      const table = beside.schemes?.()
+      return table === undefined ? undefined : heardBy(table, () => webRequestHooks((window.webContents as { session?: { webRequest?: unknown } }).session?.webRequest), window.webContents)
+    },
     served: beside.served,
     runtime: runtimeAddress,
     ipc: () => pageHasNode((window[STATE].options as WindowOptions).webPreferences) ? sideOf(window.webContents) : undefined,
@@ -338,7 +344,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     forget: (window) => {
       windows.splice(windows.indexOf(window), 1)
       for (let at = waiting.length - 1; at >= 0; at--) if (waiting[at]?.owner === window as unknown) waiting.splice(at, 1)
-      if (window instanceof BrowserWindow) window.webContents.close()
+      if (window instanceof BrowserWindow) destroyContents(window.webContents)
     },
     // Only a `BrowserWindow` was announced as created.
     closed: (window) => { if (window instanceof BrowserWindow) env.app.windowClosed(window) }
@@ -451,7 +457,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
         painted(this)
       }
       // The page's own `window.close()` closes its window, as in Electron; a browser refuses it for a tab.
-      if (ordinal === 1 && env.global.document !== undefined) (env.global as { close?: () => void }).close = () => { this.close() }
+      if (ordinal === 1 && env.global.document !== undefined) (env.global as { close?: () => void }).close = () => { if (!this.isDestroyed()) this.close() }
       if (!webSecurity && ordinal === 1) beside.openToOtherOrigins?.(env.global, this.webContents)
       if (ordinal === 1) beside.pageRealm?.(env.global, this.webContents)
       if (typeof given.backgroundColor === 'string') this.setBackgroundColor(given.backgroundColor)
@@ -618,7 +624,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     if (!entry.webSecurity) beside.openToOtherOrigins?.(frame.global, entry.contents)
     // What the page's own `window.close()` closes is its window, as in Electron.
     const owner = entry.owner as BrowserWindowLike & { close?: () => void }
-    if (owner.close !== undefined) (frame.global as { close?: () => void }).close = () => { owner.close?.() }
+    if (owner.close !== undefined) (frame.global as { close?: () => void }).close = () => { if ((entry.owner as { isDestroyed?: () => boolean }).isDestroyed?.() !== true) owner.close?.() }
     const opener = opens.openerOf(entry.owner)
     if (opener !== undefined) Object.defineProperty(frame.global, 'opener', { configurable: true, enumerable: true, writable: true, value: opener })
     beside.pageRealm?.(frame.global, entry.contents)

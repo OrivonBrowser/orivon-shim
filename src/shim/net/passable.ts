@@ -25,6 +25,7 @@ const CLASSES = Symbol.for('orivon-node-shim.handle-classes')
  * runtime's, so a received handle is `instanceof` the class the app imported.
  */
 export function registerHandleClass (type: HandleType, made: { prototype: object }): void {
+  // orivon:locked-global -- a mark on the prototype of a shim class, which is no page global
   Object.defineProperty(made.prototype, kHandleType, { value: type, configurable: true })
   const slot = globalThis as unknown as Record<symbol, Classes | undefined>
   const classes = slot[CLASSES] ?? {}

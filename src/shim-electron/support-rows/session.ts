@@ -11,7 +11,9 @@ const HOOKED = 'Once a listener is set, a request for another origin than the si
   'script of the page\'s own file that the build holds. An image, stylesheet or medium in the page\'s own file is asked for by the browser as it ' +
   'reads the file: only `onBeforeRequest` hears it, and a cancelled one is taken off the page, already fetched. A frame of another site is ' +
   'loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. ' +
-  'Never shown: one to the site\'s own origin, a navigation, a stylesheet\'s `url()` and a WebSocket. The filter\'s `urls`, `excludeUrls` and ' +
+  'A request of a page for a scheme the app serves is shown around its handler: `fetch`, `XMLHttpRequest`, the elements the shim loads and ' +
+  'a document the handler serves (`mainFrame`). ' +
+  'Never shown: one to the site\'s own origin that no handler answers, a navigation of the web, a stylesheet\'s `url()` and a WebSocket. The filter\'s `urls`, `excludeUrls` and ' +
   '`types` apply; the details are Electron\'s, without `frame` and `ip`.'
 
 /** The `about` of the export's module in `support.json`. */
@@ -97,7 +99,7 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('session')('different', 'webRequest.onResponseStarted', HOOKED, 'called for other origins only'),
   ...each('session')('different', 'webRequest.onBeforeRedirect', `${HOOKED} A \`redirectURL\` of \`onBeforeRequest\` is one too, a 307 Internal ` +
     'Redirect.', 'called for other origins only'),
-  ...each('session')('different', 'webRequest.onCompleted', `${HOOKED} It is called once the body has been read whole.`,
+  ...each('session')('different', 'webRequest.onCompleted', `${HOOKED} It is called once the body has been read whole; for a scheme the app serves, as the answer is handed over.`,
     'called for other origins only'),
   ...each('session')('different', 'webRequest.onErrorOccurred', `${HOOKED} \`error\` is Chromium's name for why: \`net::ERR_BLOCKED_BY_CLIENT\` ` +
     'for a request a hook cancelled, `net::ERR_ACCESS_DENIED` for a host the site was not granted.', 'called for other origins only'),

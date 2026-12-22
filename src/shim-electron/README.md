@@ -212,6 +212,9 @@ close itself, so the end of a quit reloads it with a word in `sessionStorage`, a
 starting the app: nothing of the app runs behind it. The instance is the tab that holds a Web Lock of the origin, asked
 for by `load()` so that `requestSingleInstanceLock` can answer at once.
 
+A destroyed window and its `webContents` refuse their methods (`destroyed.ts`): `isDestroyed()` answers `true`,
+they stay emitters, and any other method throws `TypeError: Object has been destroyed`.
+
 What runs as a page goes is bounded by the browser: a reload or a navigation that unloads the page runs `beforeunload`
 and `pagehide`, and a synchronous write made there reaches the disk. A tab, window or browser the person closes runs
 only `visibilitychange`, from which a synchronous call never arrives and only `localStorage` is kept, so no quit event
@@ -340,8 +343,9 @@ request the shim's client sends passes them: `net.fetch`, `session.fetch`, `net.
 web security, and, once a first listener is set, the other-origin requests of every page that a filter takes
 (`page-requests.ts`): `fetch` and `XMLHttpRequest` under the browser's CORS rule, judged after `onHeadersReceived`, and
 the elements that load an address. Of an element the browser's parser made, and of a frame of another site, only
-`onBeforeRequest` hears: the browser has asked for it, or loads it itself. A request to the site's own origin, a navigation, a stylesheet's `url()` and a
-WebSocket pass no hook. The client speaks HTTP/1.1, so `requestHeaders` names are written as HTTP/1.1 writes them,
+`onBeforeRequest` hears: the browser has asked for it, or loads it itself. A request of a page for a scheme the app serves passes them too, around its handler
+(`scheme-hooks.ts`), where `onCompleted` is called as the answer is handed over. A request to the site's own origin that no
+handler answers, a navigation of the web, a stylesheet's `url()` and a WebSocket pass no hook. The client speaks HTTP/1.1, so `requestHeaders` names are written as HTTP/1.1 writes them,
 `responseHeaders` names in lower case as Chromium shows an HTTP/2 answer, and what a hook gives back is read without
 regard to case.
 

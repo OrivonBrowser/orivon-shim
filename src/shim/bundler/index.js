@@ -1,7 +1,7 @@
 // Generated from esbuild-plugin.ts and the files it imports, which hold the comments, by tests/plugin-js.test.ts (ORIVON_WRITE_PLUGIN_JS=1). Do not edit.
 // esbuild-plugin.ts
 import { existsSync as existsSync5, readFileSync as readFileSync9, realpathSync as realpathSync7, statSync as statSync5 } from "node:fs";
-import { builtinModules as builtinModules4, createRequire as createRequire4 } from "node:module";
+import { builtinModules as builtinModules4, createRequire as createRequire5 } from "node:module";
 import { dirname as dirname10, join as join8, relative as relative4, resolve as resolve7, sep as sep3 } from "node:path";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
 
@@ -748,9 +748,9 @@ function mapOf(text, file) {
     return void 0;
   }
 }
-function withMap(read2, made, insertions, file, source) {
-  const own = mapOf(read2, file);
-  const map = own === void 0 ? { version: 3, sources: [file.split(sep).join("/")], sourcesContent: [source], names: [], mappings: ownMappings(read2, insertions) } : { ...own, mappings: shiftMappings(own.mappings, read2, insertions) };
+function withMap(read3, made, insertions, file, source) {
+  const own = mapOf(read3, file);
+  const map = own === void 0 ? { version: 3, sources: [file.split(sep).join("/")], sourcesContent: [source], names: [], mappings: ownMappings(read3, insertions) } : { ...own, mappings: shiftMappings(own.mappings, read3, insertions) };
   const comment = `//# sourceMappingURL=data:application/json;base64,${Buffer.from(JSON.stringify(map)).toString("base64")}`;
   return MAP_COMMENT.test(made) ? made.replace(MAP_COMMENT, () => comment) : `${made}
 ${comment}
@@ -846,14 +846,14 @@ function registerContext(build, asked, packageSources, shimNames, isShimPlugin) 
       if (!await isNeeded()) return void 0;
       const notes = { left: [] };
       let made;
-      let read2 = false;
+      let read3 = false;
       if (loader === "js" || loader === "ts") {
         try {
           made = carried(loader === "ts" ? blanked(source) : source, file, maps(), notes, source);
-          read2 = true;
+          read3 = true;
         } catch {
         }
-        if (read2 && !notes.left.some(({ why }) => why === AWAIT_USING)) {
+        if (read3 && !notes.left.some(({ why }) => why === AWAIT_USING)) {
           left.set(real, places(source, notes.left));
           return made;
         }
@@ -865,7 +865,7 @@ function registerContext(build, asked, packageSources, shimNames, isShimPlugin) 
         left.set(real, compiled.left.map(({ why }) => `a function ${why}`));
         return done === void 0 ? void 0 : { contents: done, loader: loader === "ts" || loader === "tsx" ? "ts" : "js" };
       } catch {
-        if (read2) left.set(real, places(source, notes.left));
+        if (read3) left.set(real, places(source, notes.left));
         else unread.add(real);
         return made;
       }
@@ -1440,12 +1440,12 @@ function stubSource(specifier) {
 `;
 }
 var SHARED_NAMES = fileURLToPath2(new URL("./shared-names.generated.json", import.meta.url));
-function namesSource(specifier, read2, none) {
+function namesSource(specifier, read3, none) {
   const from = JSON.stringify(specifier);
   return [
     `export * from ${from}`,
     `export default require(${from})`,
-    ...read2.length > 0 ? [`export const { ${read2.join(", ")} } = require(${from}) ?? {}`] : [],
+    ...read3.length > 0 ? [`export const { ${read3.join(", ")} } = require(${from}) ?? {}`] : [],
     ...none.length > 0 ? [`export const ${none.map((name) => `${name} = void 0`).join(", ")}`] : [],
     ""
   ].join("\n");
@@ -1656,7 +1656,8 @@ function registerBrowserBuildsWarning(build, shimTree) {
 
 // child-modules.ts
 import { realpathSync as realpathSync5 } from "node:fs";
-import { dirname as dirname6, join as join5, relative as relative3, resolve as resolve4 } from "node:path";
+import { createRequire as createRequire3 } from "node:module";
+import { dirname as dirname6, join as join5, posix as posix2, relative as relative3, resolve as resolve4 } from "node:path";
 
 // program-platform.ts
 import { existsSync as existsSync2, readFileSync as readFileSync5, statSync as statSync2 } from "node:fs";
@@ -1692,21 +1693,35 @@ function nodeExportOf(dir) {
 // child-modules.ts
 var CHILD_FOLDER = "orivon-child";
 var CALL = /(?<![\w$.]|function\s)fork\s*\(\s*|\b(?:child_process|childProcess|cp)\s*\.\s*fork\s*\(\s*/g;
+var WORKER_CALL = /\bnew\s+(?:[A-Za-z_$][\w$]*\s*\.\s*)?Worker\s*\(\s*/g;
 var NODE_CALL = /(?<![\w$]|function\s)(?:spawn|spawnSync|execFile|execFileSync)\s*\(\s*(?:(?:[A-Za-z_$][\w$]*\s*\.\s*)*execPath|'node'|"node")\s*,\s*\[\s*/g;
 var LITERAL = String.raw`(?:'[^'\\\n]*'|"[^"\\\n]*"|` + "`[^`\\\\$\\n]*`)";
-var DIR = String.raw`(?:__dirname|import\.meta\.dirname)`;
-var FORMS = [
-  // './child.js' and 'child.js': against the working folder, which is the app's root.
-  { pattern: new RegExp(`^(${LITERAL})$`), at: ([name], _folder, root) => resolve4(root, name) },
+var RELATIVE_LITERAL = String.raw`(?:'\.\.?\/[^'\\\n]*'|"\.\.?\/[^"\\\n]*")`;
+var JOIN = String.raw`(?:\(\s*0\s*,\s*[\w$]+\s*\.\s*(?:join|resolve)\s*\)|(?<![\w$.])(?:[\w$]+\s*\.\s*)?(?:join|resolve))`;
+var DIR = String.raw`(?:__dirname|import\.meta\.dirname|(?:path\s*\.\s*)?dirname\s*\(\s*fileURLToPath\s*\(\s*import\.meta\.url\s*\)\s*\))`;
+var ANYWHERE = [
   // join(__dirname, 'a', 'b.js'), path.resolve(import.meta.dirname, '../b.js')
-  { pattern: new RegExp(`^(?:path\\s*\\.\\s*)?(?:join|resolve)\\s*\\(\\s*${DIR}\\s*,\\s*(${LITERAL}(?:\\s*,\\s*${LITERAL})*)\\s*,?\\s*\\)$`), at: ([list], folder) => join5(folder, ...list.split("\0")) },
+  { pattern: `${JOIN}\\s*\\(\\s*${DIR}\\s*,\\s*(${LITERAL}(?:\\s*,\\s*${LITERAL})*)\\s*,?\\s*\\)`, at: (parts, { folder }) => join5(folder, ...parts) },
   // __dirname + '/b.js' and `${__dirname}/b.js`
-  { pattern: new RegExp(`^${DIR}\\s*\\+\\s*(${LITERAL})$`), at: ([name], folder) => join5(folder, name) },
-  { pattern: new RegExp(`^\`\\$\\{${DIR}\\}([^\`$]*)\`$`), at: ([name], folder) => join5(folder, name) },
+  { pattern: `${DIR}\\s*\\+\\s*(${LITERAL})`, at: ([name], { folder }) => join5(folder, name) },
+  { pattern: `\`\\$\\{${DIR}\\}([^\`$]*)\``, at: ([name], { folder }) => join5(folder, name) },
   // require.resolve('./b'), new URL('./b.js', import.meta.url), and fileURLToPath of it
-  { pattern: new RegExp(`^require\\s*\\.\\s*resolve\\s*\\(\\s*(${LITERAL})\\s*\\)$`), at: ([name], folder) => resolve4(folder, name), replaced: true },
-  { pattern: new RegExp(`^(?:fileURLToPath\\s*\\(\\s*)?new\\s+URL\\s*\\(\\s*(${LITERAL})\\s*,\\s*import\\.meta\\.url\\s*\\)\\s*\\)?$`), at: ([name], folder) => resolve4(folder, name), replaced: true }
+  { pattern: `require\\s*\\.\\s*resolve\\s*\\(\\s*(${RELATIVE_LITERAL})\\s*\\)`, at: ([name], { folder }) => resolve4(folder, name), replaced: "path" },
+  { pattern: `new\\s+URL\\s*\\(\\s*(${LITERAL})\\s*,\\s*import\\.meta\\.url\\s*\\)`, at: ([name], { folder }) => resolve4(folder, name), replaced: "url" },
+  // fileURLToPath(import.meta.url + '/../b.js')
+  { pattern: `fileURLToPath\\s*\\(\\s*import\\.meta\\.url\\s*\\+\\s*(${LITERAL})\\s*\\)`, at: ([name], { file }) => join5(file, name), replaced: "path" }
 ];
+var AS_ARGUMENT = [
+  ...ANYWHERE.slice(0, 3),
+  // './child.js' and 'child.js': against the working folder, which is the app's root.
+  { pattern: `(${LITERAL})`, at: ([name], { root }) => resolve4(root, name) },
+  { pattern: `(?:path\\s*\\.\\s*)?resolve\\s*\\(\\s*(${LITERAL})\\s*\\)`, at: ([name], { root }) => resolve4(root, name), replaced: "path" },
+  { pattern: "__filename", at: (_parts, { file }) => file },
+  { pattern: `require\\s*\\.\\s*resolve\\s*\\(\\s*(${LITERAL})\\s*\\)`, at: ([name], { folder }) => resolve4(folder, name), replaced: "path" },
+  { pattern: `(?:fileURLToPath\\s*\\(\\s*)?new\\s+URL\\s*\\(\\s*(${LITERAL})\\s*,\\s*import\\.meta\\.url\\s*\\)\\s*\\)?`, at: ([name], { folder }) => resolve4(folder, name), replaced: "path" }
+];
+var THREADED = /worker|thread|child_process|piscina|tinypool|synckit/i;
+var TARGET = /\btarget\s*:\s*(['"])((?:@[\w.-]+\/)?[\w.-]+(?:\/[\w./-]+)?)\1/g;
 function argument(source, mask, from) {
   let depth = 0;
   for (let at = from; at < mask.length; at++) {
@@ -1726,31 +1741,73 @@ function constant(source, mask, name) {
   const end = source.indexOf("\n", from);
   return source.slice(from, end === -1 ? void 0 : end).replace(/;\s*$/, "").trim();
 }
-function forkTargets(source, folder, root) {
+function read2(form, match, place) {
+  const list = [...(match[1] ?? "").matchAll(new RegExp(LITERAL, "g"))].map((part) => part[0].slice(1, -1));
+  return form.at(list, place);
+}
+function forkTargets(source, file, root) {
   const mask = maskSource(source);
+  const place = { folder: dirname6(file), root, file };
+  const isCode = (at) => mask[at] === source[at];
   const forks = /\bchild_process\b/.test(source);
+  const threads = /['"](?:node:)?worker_threads['"]/.test(source);
+  const fromFolder = /['"]threads(?:\/[\w./-]+)?['"]/.test(source);
   const found = [];
-  const spawned = [...source.matchAll(NODE_CALL)].filter((call) => mask[call.index] === source[call.index]);
-  for (const call of [...forks ? mask.matchAll(CALL) : [], ...spawned]) {
+  const taken = [];
+  const spawned = [...source.matchAll(NODE_CALL)].filter((call) => isCode(call.index));
+  const workers = threads || fromFolder ? [...mask.matchAll(WORKER_CALL)] : [];
+  for (const call of [...forks ? mask.matchAll(CALL) : [], ...workers, ...spawned]) {
     const from = call.index + call[0].length;
     const written = argument(source, mask, from);
     let text = written;
-    if (/^[\w$]+$/.test(text)) text = constant(source, mask, text) ?? text;
-    for (const form of FORMS) {
-      const match = form.pattern.exec(text);
+    if (/^[\w$]+$/.test(text) && text !== "__filename") text = constant(source, mask, text) ?? text;
+    for (const form of AS_ARGUMENT) {
+      const match = new RegExp(`^(?:${form.pattern})$`).exec(text);
       if (match === null) continue;
-      const list = [...match[1].matchAll(new RegExp(LITERAL, "g"))].map((part) => part[0].slice(1, -1));
-      const path = form.at(list.length === 0 ? [match[1]] : [list.join("\0")], folder, root);
+      const relative5 = fromFolder && /^['"`]\./.test(text);
+      const path = relative5 ? resolve4(place.folder, text.slice(1, -1)) : read2(form, match, place);
+      if (path === void 0) break;
       const at = source.indexOf(written, from);
-      found.push(form.replaced === true ? { path, span: [at, at + written.length] } : { path });
+      const replaced = relative5 ? "path" : form.replaced;
+      taken.push([at, at + written.length]);
+      found.push(replaced === void 0 ? { path } : { path, span: [at, at + written.length], as: replaced });
       break;
+    }
+  }
+  if (!THREADED.test(source)) return found;
+  for (const form of ANYWHERE) {
+    for (const match of source.matchAll(new RegExp(form.pattern, "g"))) {
+      const start = match.index;
+      const end = start + match[0].length;
+      if (!isCode(start) && source[start] !== "`") continue;
+      if (taken.some(([a, b]) => start < b && end > a)) continue;
+      const path = read2(form, match, place);
+      if (path === void 0) continue;
+      taken.push([start, end]);
+      found.push(form.replaced === void 0 ? { path, guessed: true } : { path, span: [start, end], as: form.replaced, guessed: true });
+    }
+  }
+  if (/['"]pino['"]/.test(source)) {
+    for (const match of source.matchAll(TARGET)) {
+      const name = match[2];
+      if (name.startsWith("pino/") || !isCode(match.index)) continue;
+      let path;
+      try {
+        path = createRequire3(file).resolve(name);
+      } catch {
+        continue;
+      }
+      const at = match.index + match[0].indexOf(match[1]);
+      found.push({ path, span: [at, at + name.length + 2], as: "path", guessed: true });
     }
   }
   return found;
 }
+var BASE = "orivon-output-address";
 function outputName(path, root) {
   return `${CHILD_FOLDER}/${relative3(root, path).replaceAll("\\", "/").replace(/(?:^|\/)\.\.(?=\/)/g, "/up").replace(/^\//, "").replace(/\.[cm]?[jt]sx?$/, "")}.mjs`;
 }
+var DATA = "orivon-child-data";
 function registerChildModules(build, options, virtualRoot2, signals, plugin) {
   const given = resolve4(options.appRoot ?? build.initialOptions.absWorkingDir ?? process.cwd());
   let root = given;
@@ -1758,35 +1815,71 @@ function registerChildModules(build, options, virtualRoot2, signals, plugin) {
     root = realpathSync5(given);
   } catch {
   }
-  const children = /* @__PURE__ */ new Map();
+  const shared = options.shared;
+  const children = shared?.found ?? /* @__PURE__ */ new Map();
+  const from = shared?.from ?? "";
   const listed2 = (options.forks || []).map((name) => resolve4(root, name));
-  const add = (path) => {
+  const add = (path, guessed = false) => {
     const file = fileAt(path);
     if (file === void 0 || !/\.[cm]?[jt]sx?$/.test(file)) return void 0;
-    const child = { path, file };
+    const known = children.get(path);
+    const child = known ?? { path, file, guessed };
+    if (!guessed) child.guessed = false;
     children.set(path, child);
     return child;
   };
-  const served = (path) => JSON.stringify(`${virtualRoot2}/${relative3(root, path).split(/[\\/]/).filter((part) => part !== "..").join("/")}`);
+  const servedPath = (path) => `${virtualRoot2}/${relative3(root, path).split(/[\\/]/).filter((part) => part !== "..").join("/")}`;
+  const served = (path) => JSON.stringify(servedPath(path));
   const esm = build.initialOptions.format === "esm";
-  const base = esm ? "import.meta.url" : "(globalThis.document?.currentScript?.src||globalThis.location?.href)";
-  const entries = (paths) => paths.map((path) => `(globalThis[Symbol.for("orivon.shim.served")]??=new Map()).set(${served(path)},new URL(${JSON.stringify(`./${outputName(path, root)}`)},${base}).href);`).join("");
+  const base = esm ? `require("${BASE}").address` : "(globalThis.document?.currentScript?.src||globalThis.location?.href)";
+  const address = (path) => {
+    const name = posix2.relative(posix2.dirname(from), outputName(path, root));
+    return `new URL(${JSON.stringify(name.startsWith(".") ? name : `./${name}`)},${base}).href`;
+  };
+  const entries = (paths) => paths.map((path) => `(globalThis[Symbol.for("orivon.shim.served")]??=new Map()).set(${served(path)},${address(path)});`).join("");
+  const data = (own) => ({
+    name: DATA,
+    setup(child) {
+      child.onResolve({ filter: new RegExp(`^${DATA}$`) }, () => ({ path: DATA, namespace: DATA }));
+      child.onLoad({ filter: /.*/, namespace: DATA }, () => {
+        const others = [...children.values()].filter((one) => one.path !== own && !one.guessed).concat([...children.values()].filter((one) => one.path !== own && one.guessed && !/[\\/]node_modules[\\/]/.test(one.path)));
+        const lines = others.map((one) => `held.set(${served(one.path)}, () => require(${JSON.stringify(one.file)}))`);
+        const contents = lines.length === 0 ? "" : [
+          "import { createRequire } from 'node:module'",
+          'const held = (globalThis[Symbol.for("orivon.module.bundled")] ??= new Map())',
+          ...lines,
+          // A `require()` of a path made as the program runs reaches the global, which a thread of Node's has not: it answers only here.
+          `globalThis.require ??= (id) => held.get(String(id).replace(/^file:\\/\\//, ''))?.() ?? createRequire(${JSON.stringify(`${virtualRoot2}/index.js`)})(id)`
+        ].join("\n");
+        return { contents, loader: "js", resolveDir: root };
+      });
+    }
+  });
+  build.onResolve({ filter: new RegExp(`^${BASE}$`) }, () => ({ path: BASE, namespace: BASE }));
+  build.onLoad({ filter: /.*/, namespace: BASE }, () => ({ contents: "export const address = import.meta.url\n", loader: "js" }));
   build.onStart(() => {
-    children.clear();
+    if (shared === void 0) children.clear();
     for (const path of listed2) add(path);
   });
   build.onEnd(async (result) => {
-    if (result.errors.length > 0) return;
+    if (result.errors.length > 0 || shared !== void 0) return;
     const { outdir, outfile, absWorkingDir } = build.initialOptions;
     const folder = outdir ?? (outfile === void 0 ? void 0 : dirname6(outfile));
     if (folder === void 0) return;
     const into = resolve4(absWorkingDir ?? process.cwd(), folder);
     for (const child of children.values()) {
       const name = outputName(child.path, root);
-      const { entryPoints: _entries, stdin: _stdin, outdir: _outdir, outfile: _outfile, inject: _inject, plugins: _plugins, metafile: _metafile, splitting: _splitting, ...shared } = build.initialOptions;
+      const { entryPoints: _entries, stdin: _stdin, outdir: _outdir, outfile: _outfile, inject: _inject, plugins: _plugins, metafile: _metafile, splitting: _splitting, ...inherited } = build.initialOptions;
       const { children: _children, forks: _forks, ...each } = options;
-      const settings = { ...shared, entryPoints: [child.file], outfile: join5(into, name), bundle: true, format: "esm", inject: [signals], plugins: plugin({ ...each, builds: "node" }) };
-      const built = await build.esbuild.build(settings);
+      const settings = { ...inherited, entryPoints: [child.file], outfile: join5(into, name), bundle: true, format: "esm", inject: [signals, DATA], loader: { ...inherited.loader, ".node": "empty" }, plugins: [data(child.path), ...plugin({ ...each, builds: "node", standIns: [], shared: { found: children, from: name } }) ?? []], ...child.guessed ? { logLevel: "silent" } : {} };
+      let built;
+      try {
+        built = await build.esbuild.build(settings);
+      } catch (failure) {
+        if (!child.guessed) throw failure;
+        result.warnings.push({ id: "", pluginName: "orivon-shim", text: `${child.file} may be run by a thread or a child, and does not bundle: ${String(failure.message)}`, location: null, notes: [], detail: void 0 });
+        continue;
+      }
       result.warnings.push(...built.warnings);
       if (built.outputFiles !== void 0) result.outputFiles?.push(...built.outputFiles);
       options.children?.push({ name, path: join5(into, name) });
@@ -1795,14 +1888,16 @@ function registerChildModules(build, options, virtualRoot2, signals, plugin) {
   const skips = options.forks === false;
   return {
     step: {
-      wants: (source) => !skips && (/\bfork\s*\(/.test(source) || /\b(?:spawn|execFile)(?:Sync)?\s*\(/.test(source)),
+      wants: (source) => !skips && (THREADED.test(source) || /['"]pino['"]/.test(source) || /\b(?:spawn|execFile)(?:Sync)?\s*\(|\bfork\s*\(/.test(source)),
       apply: async (source, file) => {
-        const found = forkTargets(source, dirname6(file), root).filter(({ path }) => add(path) !== void 0);
+        const found = forkTargets(source, file, root).filter(({ path, guessed }) => add(path, guessed) !== void 0);
         const all = [.../* @__PURE__ */ new Set([...found.map(({ path }) => path), ...listed2])];
         if (all.length === 0) return void 0;
         let text = source;
-        for (const { path, span } of [...found].reverse()) {
-          if (span !== void 0) text = `${text.slice(0, span[0])}${served(path)}${text.slice(span[1])}`;
+        for (const { path, span, as } of [...found].sort((a, b) => (b.span?.[0] ?? 0) - (a.span?.[0] ?? 0))) {
+          if (span === void 0) continue;
+          const written = as === "url" ? `new URL(${JSON.stringify(`file://${encodeURI(servedPath(path))}`)})` : served(path);
+          text = `${text.slice(0, span[0])}${written}${text.slice(span[1])}`;
         }
         return afterPrologue(text, entries(all));
       }
@@ -1812,7 +1907,7 @@ function registerChildModules(build, options, virtualRoot2, signals, plugin) {
 
 // require-members.ts
 import { readFileSync as readFileSync6, statSync as statSync3 } from "node:fs";
-import { builtinModules as builtinModules3, createRequire as createRequire3 } from "node:module";
+import { builtinModules as builtinModules3, createRequire as createRequire4 } from "node:module";
 import { dirname as dirname7, extname as extname3, resolve as resolve5 } from "node:path";
 var HELPER = "__orivonRequireOf";
 var RUNTIME = "orivon-node-shim/bundle-require";
@@ -1837,7 +1932,7 @@ function nodeResolve(request, file) {
     return tried.find(isFile);
   }
   try {
-    const found = createRequire3(file).resolve(request);
+    const found = createRequire4(file).resolve(request);
     return isFile(found) ? found : void 0;
   } catch {
     return void 0;
@@ -1855,7 +1950,7 @@ function programReadsCache(entries, shimTree) {
     const reads = [...source.matchAll(READS_CACHE)];
     if (reads.length > 0) {
       const mask = maskSource(source);
-      if (reads.some((read2) => mask[read2.index] !== " ")) return true;
+      if (reads.some((read3) => mask[read3.index] !== " ")) return true;
     }
     for (const match of source.matchAll(REQUESTS)) {
       const found = BUILTINS2.has(match[2]) || match[2].startsWith("node:") ? void 0 : nodeResolve(match[2], file);
@@ -2111,7 +2206,7 @@ async function readSource(build, file) {
   return { child: CHILD.test(code), need: ALWAYS.test(code) ? "always" : LARGE.test(code) ? "large" : void 0, waits: WAITS.test(code), database: DATABASE.test(code), imports, exportsDefault: /\bexport\s*default\b|\bas default\b/.test(code) };
 }
 async function needOfEntry(build, entry, isShimTree2, sources) {
-  const read2 = (file) => {
+  const read3 = (file) => {
     let source = sources.get(file);
     if (source === void 0) sources.set(file, source = readSource(build, file));
     return source;
@@ -2126,7 +2221,7 @@ async function needOfEntry(build, entry, isShimTree2, sources) {
   while (level.length > 0 && !(need === "always" && waits && threads && database && runsChild)) {
     const next = [];
     await Promise.all(level.map(async (file) => {
-      const source = await read2(file);
+      const source = await read3(file);
       runsChild ||= source.child;
       if (source.need === "always" || need === void 0) need = source.need ?? need;
       waits ||= source.waits;
@@ -2143,7 +2238,7 @@ async function needOfEntry(build, entry, isShimTree2, sources) {
     level = next;
   }
   const spare = waits && threads;
-  return need === void 0 && !spare ? void 0 : { need, spare, database, runsChild, exportsDefault: (await read2(entry)).exportsDefault };
+  return need === void 0 && !spare ? void 0 : { need, spare, database, runsChild, exportsDefault: (await read3(entry)).exportsDefault };
 }
 var slotsOf = (entry) => [...entry.need === void 0 ? [] : ["orivon-node-shim/sync-slot"], ...entry.spare ? ["orivon-node-shim/spare-slot"] : []];
 function heldEntry(file, entry, format, shared) {
@@ -2290,7 +2385,7 @@ var lookups = /* @__PURE__ */ new Map();
 function lookupPaths(fromDir) {
   let found = lookups.get(fromDir);
   if (found === void 0) {
-    found = createRequire4(join8(fromDir, "orivon-shim-lookup.js")).resolve.paths(PROBE) ?? [];
+    found = createRequire5(join8(fromDir, "orivon-shim-lookup.js")).resolve.paths(PROBE) ?? [];
     lookups.set(fromDir, found);
   }
   return found;
