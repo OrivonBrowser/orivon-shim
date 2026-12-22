@@ -313,14 +313,16 @@ describe('futimes', () => {
     await handle.close()
   })
 
-  it('futimesSync does the same for a descriptor of openSync, and a descriptor of the other family is EBADF', async () => {
+  it('futimesSync does the same for a descriptor of openSync, and for one that fs.open made', async () => {
     const { fs } = await load()
     fs.writeFileSync('f', 'abc')
     const fd = fs.openSync('f', 'r')
     expect(fs.futimesSync(fd, 110, 120)).toBeUndefined()
     expect(timesOf(fs.fstatSync(fd))).toEqual({ atimeMs: 110_000, mtimeMs: 120_000 })
     const asynchronous = await new Promise<number>((resolve, reject) => { fs.open('f', 'r', (error, descriptor) => { if (error !== null) reject(error); else resolve(descriptor as number) }) })
-    expect(failure(() => { fs.futimesSync(asynchronous, 1, 1) })?.code).toBe('EBADF')
+    expect(fs.futimesSync(asynchronous, 130, 140)).toBeUndefined()
+    expect(timesOf(fs.fstatSync(fd))).toEqual({ atimeMs: 130_000, mtimeMs: 140_000 })
+    fs.closeSync(asynchronous)
     expect(shown(failure(() => { fs.futimesSync(999, 1, 1) }))).toMatchObject({ name: 'Error', code: 'EBADF', message: 'EBADF: bad file descriptor, futime', syscall: 'futime' })
     fs.closeSync(fd)
     expect(failure(() => { fs.futimesSync(fd, 1, 1) })?.code).toBe('EBADF')
