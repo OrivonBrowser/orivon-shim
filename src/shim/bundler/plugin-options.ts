@@ -7,7 +7,7 @@ import { basename, dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Loader, OnResolveArgs, OnResolveResult, PluginBuild } from 'esbuild'
 import type { BundleRole, ShimPluginOptions, StandIn } from './esbuild-plugin.ts'
-import { afterPrologue, registerSourcePass } from './source-pass.ts'
+import { afterPrologue } from './source-pass.ts'
 import type { SourceStep } from './source-pass.ts'
 
 /** The one global of the Electron runtime: `{ env, runtime }`, as `src/shim-electron/seams.ts` declares it. */
@@ -28,6 +28,8 @@ const STAND_IN_NAMESPACE = 'orivon-shim-stand-in'
 const NEVER_SHARED: ReadonlySet<string> = new Set(['node:sqlite'])
 
 export interface OptionHooks {
+  /** The changes the options make to an app's files, for the source pass. */
+  readonly steps: readonly SourceStep[]
   /**
    * Under `modules: 'shared'`, what a module of the runtime resolves to for the import `args` describes: one of its
    * two stubs, or undefined for a module that stays in the bundle. `specifier` is the name the runtime holds the
@@ -38,12 +40,10 @@ export interface OptionHooks {
   readonly standIn: ((args: OnResolveArgs) => OnResolveResult | undefined) | undefined
 }
 
-/** Registers what `options` asks for on `build`. `packageSources` is the real path of this package's `src/`, with a trailing separator. */
-export function registerOptions (build: PluginBuild, options: ShimPluginOptions, packageSources: string): OptionHooks {
-  const steps: SourceStep[] = []
-  if (options.dirname !== undefined) steps.push(dirnameStep(build, options.dirname, options.appRoot))
-  registerSourcePass(build, packageSources, steps)
+/** Registers what `options` asks for on `build`, and answers the steps they add to the source pass. */
+export function registerOptions (build: PluginBuild, options: ShimPluginOptions): OptionHooks {
   return {
+    steps: options.dirname === undefined ? [] : [dirnameStep(build, options.dirname, options.appRoot)],
     shared: options.modules === 'shared' ? registerShared(build, options.role ?? 'page') : undefined,
     standIn: options.standIns === undefined ? undefined : registerStandIns(build, options.standIns)
   }

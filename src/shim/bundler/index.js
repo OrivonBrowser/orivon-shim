@@ -5,11 +5,6 @@ import { builtinModules, createRequire } from "node:module";
 import { dirname as dirname2, join, relative as relative2, resolve as resolve2, sep } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
-// plugin-options.ts
-import { readFileSync as readFileSync2, realpathSync as realpathSync2 } from "node:fs";
-import { basename, dirname, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-
 // source-pass.ts
 import { readFileSync, realpathSync } from "node:fs";
 import { extname } from "node:path";
@@ -41,7 +36,49 @@ function registerSourcePass(build, packageSources, steps) {
   });
 }
 
+// named-features.ts
+var FEATURE_MODULES = {
+  "orivon-node-shim/builtins-all": "polyfills/cjs-builtins-all.ts",
+  "orivon-node-shim/builtins-sqlite": "polyfills/cjs-builtins-sqlite.ts",
+  "orivon-node-shim/addon": "addon/index.ts",
+  "orivon-node-shim/fs": "fs/fs.ts",
+  "orivon-node-shim/util": "polyfills/util.ts",
+  "orivon-node-shim/process-bindings": "polyfills/process-bindings.ts",
+  "orivon-node-shim/event-target-listeners": "polyfills/event-target-listeners.ts"
+};
+var FEATURES = [
+  { words: [/\bgetBuiltinModule\b/], modules: ["orivon-node-shim/builtins-all"] },
+  { words: [/\bgetBuiltinModule\b/, /\bnode:sqlite\b/], modules: ["orivon-node-shim/builtins-sqlite"] },
+  { words: [/\bdlopen\b/], modules: ["orivon-node-shim/addon"] },
+  { words: [/\bloadEnvFile\b/], modules: ["orivon-node-shim/fs", "orivon-node-shim/util"] },
+  { words: [/\bprocess(?:(?:\?\.|\.)binding\b|(?:\?\.)?\[\s*(['"`])binding\1\s*\])/], modules: ["orivon-node-shim/process-bindings"] },
+  { words: [/\bgetEventListeners\b/], modules: ["orivon-node-shim/event-target-listeners"], inShared: true }
+];
+var wanted = (source, shared) => FEATURES.filter((feature) => (!shared || feature.inShared === true) && feature.words.every((word) => word.test(source))).flatMap((feature) => feature.modules);
+async function isModule(build, source, loader) {
+  try {
+    const built = await build.esbuild.build({ stdin: { contents: source, loader, sourcefile: "file" }, metafile: true, write: false, bundle: false, logLevel: "silent" });
+    return Object.values(built.metafile.inputs)[0]?.format === "esm";
+  } catch {
+    return void 0;
+  }
+}
+function namedFeaturesStep(build, shared, skip) {
+  return {
+    wants: (source, file) => wanted(source, shared).length > 0 && !skip(file),
+    apply: async (source, _file, loader) => {
+      const module = await isModule(build, source, loader);
+      if (module === void 0) return void 0;
+      const added = wanted(source, shared).map((name) => module ? `import ${JSON.stringify(name)};` : `require(${JSON.stringify(name)});`);
+      return afterPrologue(source, added.join(""));
+    }
+  };
+}
+
 // plugin-options.ts
+import { readFileSync as readFileSync2, realpathSync as realpathSync2 } from "node:fs";
+import { basename, dirname, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 var RUNTIME_GLOBAL = "globalThis.__orivonElectron";
 var SHARED_NAMESPACE = "orivon-shim-shared";
 var NAMES_NAMESPACE = "orivon-shim-shared-names";
@@ -49,11 +86,9 @@ var FREE_NAMESPACE = "orivon-shim-free";
 var FREE_PROCESS = "orivon-shim-free-process";
 var STAND_IN_NAMESPACE = "orivon-shim-stand-in";
 var NEVER_SHARED = /* @__PURE__ */ new Set(["node:sqlite"]);
-function registerOptions(build, options, packageSources) {
-  const steps = [];
-  if (options.dirname !== void 0) steps.push(dirnameStep(build, options.dirname, options.appRoot));
-  registerSourcePass(build, packageSources, steps);
+function registerOptions(build, options) {
   return {
+    steps: options.dirname === void 0 ? [] : [dirnameStep(build, options.dirname, options.appRoot)],
     shared: options.modules === "shared" ? registerShared(build, options.role ?? "page") : void 0,
     standIn: options.standIns === void 0 ? void 0 : registerStandIns(build, options.standIns)
   };
@@ -286,11 +321,11 @@ function isFileKey(info, key) {
   }
   return known;
 }
-function browserRule(info, wanted) {
+function browserRule(info, wanted2) {
   for (const [key, value] of info.browser) {
     if (isFileKey(info, key)) {
-      if (forms(resolve2(info.dir, key)).includes(wanted)) return value === false ? false : resolve2(info.dir, value);
-    } else if (key === wanted) {
+      if (forms(resolve2(info.dir, key)).includes(wanted2)) return value === false ? false : resolve2(info.dir, value);
+    } else if (key === wanted2) {
       return value === false ? false : value.startsWith(".") ? resolve2(info.dir, value) : value;
     }
   }
@@ -342,8 +377,8 @@ async function resolveBrowserField(build, args) {
   let request = args.path;
   if (from !== void 0 && from.browser.length > 0) {
     const rule2 = browserRule(from, isRelative ? resolve2(dirname2(args.importer), request) : request);
-    const wanted = isRelative ? resolveFile(resolve2(dirname2(args.importer), request)) : void 0;
-    const byFile = wanted === void 0 ? void 0 : browserRule(from, wanted);
+    const wanted2 = isRelative ? resolveFile(resolve2(dirname2(args.importer), request)) : void 0;
+    const byFile = wanted2 === void 0 ? void 0 : browserRule(from, wanted2);
     const found = rule2 ?? byFile;
     if (found === false) return { path: EMPTY_MODULE };
     if (found !== void 0) request = found;
@@ -394,7 +429,9 @@ function orivonShimPlugin(options = {}) {
     name: "orivon-shim",
     setup(build) {
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier));
-      const optional = registerOptions(build, options, PACKAGE_SOURCES);
+      const optional = registerOptions(build, options);
+      registerSourcePass(build, PACKAGE_SOURCES, [...optional.steps, namedFeaturesStep(build, options.modules === "shared", isShimTree)]);
+      build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join(SHIM_DIR, FEATURE_MODULES[args.path]) } : void 0);
       const packageRows = {};
       build.onResolve({ filter: /^(orivon-node-shim\/sqlite-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
         const shimPath = SHIM_SUBPATHS[args.path];

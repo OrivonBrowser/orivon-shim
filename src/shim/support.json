@@ -1763,9 +1763,16 @@
         },
         {
           "level": "partial",
-          "members": ["getEventListeners", "getMaxListeners", "setMaxListeners"],
-          "note": "A platform `EventTarget` keeps its listeners where a page cannot read them, so `getEventListeners` answers `[]` for one. It also never warns of a leak: `setMaxListeners` keeps the number on the target and `getMaxListeners` reads it back (0 for an `AbortSignal`, else the default of every emitter), but nothing counts against it. An emitter is answered exactly.",
-          "report": "an EventTarget's listeners cannot be listed or counted",
+          "members": ["getMaxListeners", "setMaxListeners"],
+          "note": "A platform `EventTarget` never warns of a leak: `setMaxListeners` keeps the number on the target and `getMaxListeners` reads it back (0 for an `AbortSignal`, else the default of every emitter), but nothing counts against it. An emitter is answered exactly.",
+          "report": "an EventTarget is never warned of a listener leak",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["getEventListeners"],
+          "note": "A platform `EventTarget` keeps its listeners where a page cannot read them, so a bundle whose code names `getEventListeners` records them from the moment that file loads: one added before then, by a module evaluated earlier or by the engine itself, is not listed. What is listed, and when a listener leaves the list, is Node's.",
+          "report": "listeners added before it is recording are not listed",
           "absent": false
         },
         {
@@ -2554,10 +2561,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["dlopen"],
-          "note": "Loads an addon's WebAssembly build. It exists only in a bundle that includes the addon loader.",
-          "report": "only where the addon loader is bundled",
+          "note": "Loads an addon's WebAssembly build; a native binary fails with `ERR_DLOPEN_FAILED`, as one built for another platform does. Present in a bundle whose code names `dlopen` or imports `module`.",
+          "report": "a native addon needs its WebAssembly build",
           "absent": false
         },
         {
@@ -2681,9 +2688,23 @@
         },
         {
           "level": "partial",
-          "members": ["binding", "getBuiltinModule", "loadEnvFile"],
-          "note": "`binding` answers `config` and the `trace` and `internal` tables of `constants` in every bundle. `util`, `os` and `constants` are answered from the modules the bundle holds, which hand over what each reads as they load: `util` (the sixteen predicates), `os` (the functions a page can give) and, as the groups of `constants`, the tables of `os`, `fs`, `crypto` and `zlib`. A group whose module the bundle does not hold is `undefined`, and a bundle with none of `util`, `os`, `fs`, `crypto` and `zlib` throws Node's `Error: No such module` for those three names, as every other name, `natives` and `fs` among them, does. `getBuiltinModule` returns the module for an id Node has, with or without `node:` (`sqlite`, `test`, `sea` and `test/reporters` only with it), from the registry a run-time `require` answers from: it holds nothing the bundle did not load, so `child_process`, `wasi`, `worker_threads` and the modules that are missing answer `undefined` until imported. A bundle that never loads that registry (nothing in it does a run-time `require`, imports `module` or starts a forked child) answers `undefined` for every id, `fs` and `os` among them, even when it holds the module. `loadEnvFile` reads the file with the synchronous `fs` and parses it with `util.parseEnv`: a page without the synchronous twin, or whose bundle holds no `fs`, throws the ENOENT of an unreadable path; a bundle that holds no `util` reads the file and throws a refusal that names the parser (`ERR_ORIVON_PROCESS_NO_PARSER`), since `util` is where the parser comes from.",
-          "report": "only what the bundle's modules can answer",
+          "members": ["loadEnvFile"],
+          "note": "`loadEnvFile` reads the file with the synchronous `fs` and parses it with `util.parseEnv`, both of which a bundle whose code names `loadEnvFile` holds. A page without the synchronous twin throws the ENOENT of an unreadable path.",
+          "report": "needs the synchronous fs",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["binding"],
+          "note": "In a bundle whose code calls `process.binding`, it answers the bindings that are data or plain calls: `config`, `constants`, `util`, `os`, `uv`, `natives` (Node's ids, each value a line naming it and not Node's source), `buffer`, `icu`, `tty_wrap`, `zlib`, `cares_wrap`, `spawn_sync` and the synchronous path calls of `fs`, several with fewer members than Node's own object. The bindings that are libuv handles (`tcp_wrap`, `pipe_wrap`, `udp_wrap`, `tls_wrap`, `stream_wrap`, `js_stream`, `process_wrap`, `fs_event_wrap`), `contextify` and `inspector` throw Node's own `No such module`.",
+          "report": "no handle bindings, and some members are left out",
+          "absent": false
+        },
+        {
+          "level": "full",
+          "members": ["getBuiltinModule"],
+          "note": "A bundle whose code names it holds every built-in, each evaluated when first asked for. `node:sqlite` is in it where the same file names `node:sqlite`, and opens a database once the app has imported `orivon-node-shim/sqlite-ready`, as with `require`.",
+          "report": "",
           "absent": false
         },
         {
@@ -2731,10 +2752,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "full",
           "members": ["_maxListeners"],
-          "note": "Holds what `setMaxListeners` set, `undefined` until then, as in Node. `getMaxListeners()` answers 10 for `undefined` and does not follow a change to `EventEmitter.defaultMaxListeners`.",
-          "report": "getMaxListeners ignores EventEmitter.defaultMaxListeners",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {

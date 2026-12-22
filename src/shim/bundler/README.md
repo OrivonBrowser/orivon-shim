@@ -337,3 +337,21 @@ files here that are not build tooling: they run in the page. The first composes 
 [`runtime.ts`](../../shim-electron/runtime.ts) over the real parts ([`factories.ts`](../../shim-electron/factories.ts)),
 and reaches every builtin by a `require()` that the plugin resolves; no test imports it, it is only ever bundled. The
 second gives a hidden window's frame Node's globals with [`../globals.ts`](../globals.ts) and the `buffer` package.
+
+## Words that bring a module in
+
+A file of an app or of an installed package that names one of these words loads the module that serves it, before the
+rest of the file (`named-features.ts`), so a bundle holds the module exactly when its code asks. The file gets an `import`
+where esbuild reads it as an ES module and a `require` otherwise, on the line its code starts on. Under
+`modules: 'shared'` the runtime script holds them already, but for the recorder of listeners, which has to run as the
+app's code does.
+
+| Word | What the bundle holds |
+|---|---|
+| `getBuiltinModule` | every built-in, each evaluated when asked for (`polyfills/cjs-builtins-all.ts`); `node:sqlite` where the file names it too |
+| `dlopen` | the addon loader, which sets `process.dlopen` |
+| `loadEnvFile` | `fs` and `util` |
+| `process.binding` | the bindings that are data or plain calls (`polyfills/process-bindings.ts`) |
+| `getEventListeners` | a recorder of the listeners added to a platform `EventTarget` |
+
+A word built while the program runs is not seen.
