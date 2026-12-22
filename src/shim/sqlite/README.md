@@ -312,7 +312,9 @@ holds the numbers):
 | A `SELECT` on a warm cache in write-ahead mode | 3, and after another realm's commit the log, 256 KiB at a time | 0 |
 
 Calls that name a path draw on a much smaller budget of the host's (100 a second after a burst of 200), so a thread
-committing one row at a time without pause settles near 20 commits a second, or 50 in write-ahead mode. A transaction of many statements pays all
+committing one row at a time without pause settles near 20 commits a second, or 50 in write-ahead mode. There the two
+calls are the renames that take `w` and give it back: no call on an open handle can be won by one realm only, and `w`
+kept between commits would refuse another realm's write while nobody writes. A transaction of many statements pays all
 of this once, so batch inserts in `BEGIN` ... `COMMIT`. Opening a database also makes the lock folder, and closing its
 last connection removes it.
 `locking_mode = exclusive` skips the change check and keeps other connections out until this one closes, as in Node.

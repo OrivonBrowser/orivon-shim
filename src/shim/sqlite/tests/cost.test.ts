@@ -52,6 +52,19 @@ describe('the cost of a statement, in synchronous file calls', () => {
     db.close()
   })
 
+  it('without a write-ahead log, a commit names as many paths as its journal needs, however many rows it has', () => {
+    for (const [mode, paths] of [['delete', 5], ['truncate', 6], ['persist', 6], ['memory', 3]] as const) {
+      const db = new DatabaseSync(`/orivon/app/data/${mode}.sqlite3`)
+      db.exec(`pragma journal_mode = ${mode}; create table t (id integer primary key, body text); insert into t (body) values ('warm')`)
+      for (const rows of [1, 100]) {
+        fs.calls.length = 0
+        db.exec(`begin; ${"insert into t (body) values ('x');".repeat(rows)} commit`)
+        expect({ mode, rows, paths: byPath(fs.calls) }).toEqual({ mode, rows, paths })
+      }
+      db.close()
+    }
+  })
+
   it('in write-ahead mode, one committed INSERT and a SELECT on a warm cache', () => {
     const db = seeded()
     db.exec('pragma journal_mode = wal')
