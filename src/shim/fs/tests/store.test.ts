@@ -130,7 +130,7 @@ describe('the mode a file or folder is made with, and a copy\'s', () => {
 })
 
 describe('utimes to now', () => {
-  it('moves the disk\'s own time too, and stat answers exactly the time set', async () => {
+  it('moves a folder\'s time on the disk too, a file\'s never, and stat answers exactly the time set', async () => {
     const fs = await load()
     await fs.promises.mkdir('lock')
     await fs.promises.writeFile('f', 'abc')
@@ -139,7 +139,10 @@ describe('utimes to now', () => {
       nodeFs.utimesSync(real, 100, 100)
       const at = new Date(Math.floor(Date.now() / 1000) * 1000 + 5)
       await fs.promises.utimes(path, at, at)
-      expect(Math.abs(nodeFs.statSync(real).mtimeMs - Date.now())).toBeLessThan(10_000)
+      // A file's time cannot be moved on the disk without writing its bytes (touch.ts), so it stays where it was.
+      const onDisk = nodeFs.statSync(real).mtimeMs
+      if (path === 'lock') expect(Math.abs(onDisk - Date.now())).toBeLessThan(10_000)
+      else expect(onDisk).toBe(100_000)
       expect((await fs.promises.stat(path)).mtime.getTime()).toBe(at.getTime())
       expect((await (await another()).promises.stat(path)).mtime.getTime()).toBe(at.getTime())
     }
