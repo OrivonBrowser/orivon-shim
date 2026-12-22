@@ -3885,80 +3885,92 @@
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["on"],
-          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created` and `open-url` fire. A listener for any other event is kept and never called: a tab has no dock and no second instance, and it closes without telling the page, so `window-all-closed`, `before-quit`, `will-quit` and `quit` never fire.",
-          "report": "only ready, open-url and the created events fire",
+          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `open-url`, `second-instance`, `browser-window-focus` and `browser-window-blur` fire. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its window, and as the page is reloaded or left. A tab, window or browser that the person closes runs no script of the page, so none of them fires then: save what must be kept as it changes. `activate`, `open-file` and the other events of macOS never fire, and nor do the ones only a dock or a file association gives.",
+          "report": "closing the tab or browser fires no quit event",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "events": [
-            "will-finish-launching", "ready", "web-contents-created", "browser-window-created", "open-url"
+            "will-finish-launching", "ready", "web-contents-created", "browser-window-created", "open-url",
+            "second-instance", "browser-window-focus", "browser-window-blur", "before-quit", "will-quit",
+            "quit", "window-all-closed"
           ],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["once"],
-          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created` and `open-url` fire. A listener for any other event is kept and never called: a tab has no dock and no second instance, and it closes without telling the page, so `window-all-closed`, `before-quit`, `will-quit` and `quit` never fire.",
-          "report": "only ready, open-url and the created events fire",
+          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `open-url`, `second-instance`, `browser-window-focus` and `browser-window-blur` fire. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its window, and as the page is reloaded or left. A tab, window or browser that the person closes runs no script of the page, so none of them fires then: save what must be kept as it changes. `activate`, `open-file` and the other events of macOS never fire, and nor do the ones only a dock or a file association gives.",
+          "report": "closing the tab or browser fires no quit event",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "events": [
-            "will-finish-launching", "ready", "web-contents-created", "browser-window-created", "open-url"
+            "will-finish-launching", "ready", "web-contents-created", "browser-window-created", "open-url",
+            "second-instance", "browser-window-focus", "browser-window-blur", "before-quit", "will-quit",
+            "quit", "window-all-closed"
           ],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["addListener"],
-          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created` and `open-url` fire. A listener for any other event is kept and never called: a tab has no dock and no second instance, and it closes without telling the page, so `window-all-closed`, `before-quit`, `will-quit` and `quit` never fire.",
-          "report": "only ready, open-url and the created events fire",
+          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `open-url`, `second-instance`, `browser-window-focus` and `browser-window-blur` fire. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its window, and as the page is reloaded or left. A tab, window or browser that the person closes runs no script of the page, so none of them fires then: save what must be kept as it changes. `activate`, `open-file` and the other events of macOS never fire, and nor do the ones only a dock or a file association gives.",
+          "report": "closing the tab or browser fires no quit event",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "events": [
-            "will-finish-launching", "ready", "web-contents-created", "browser-window-created", "open-url"
+            "will-finish-launching", "ready", "web-contents-created", "browser-window-created", "open-url",
+            "second-instance", "browser-window-focus", "browser-window-blur", "before-quit", "will-quit",
+            "quit", "window-all-closed"
           ],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["removeListener"],
-          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created` and `open-url` fire. A listener for any other event is kept and never called: a tab has no dock and no second instance, and it closes without telling the page, so `window-all-closed`, `before-quit`, `will-quit` and `quit` never fire.",
-          "report": "only ready, open-url and the created events fire",
+          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `open-url`, `second-instance`, `browser-window-focus` and `browser-window-blur` fire. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its window, and as the page is reloaded or left. A tab, window or browser that the person closes runs no script of the page, so none of them fires then: save what must be kept as it changes. `activate`, `open-file` and the other events of macOS never fire, and nor do the ones only a dock or a file association gives.",
+          "report": "closing the tab or browser fires no quit event",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "events": [
-            "will-finish-launching", "ready", "web-contents-created", "browser-window-created", "open-url"
+            "will-finish-launching", "ready", "web-contents-created", "browser-window-created", "open-url",
+            "second-instance", "browser-window-focus", "browser-window-blur", "before-quit", "will-quit",
+            "quit", "window-all-closed"
           ],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["off"],
-          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created` and `open-url` fire. A listener for any other event is kept and never called: a tab has no dock and no second instance, and it closes without telling the page, so `window-all-closed`, `before-quit`, `will-quit` and `quit` never fire.",
-          "report": "only ready, open-url and the created events fire",
+          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `open-url`, `second-instance`, `browser-window-focus` and `browser-window-blur` fire. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its window, and as the page is reloaded or left. A tab, window or browser that the person closes runs no script of the page, so none of them fires then: save what must be kept as it changes. `activate`, `open-file` and the other events of macOS never fire, and nor do the ones only a dock or a file association gives.",
+          "report": "closing the tab or browser fires no quit event",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "events": [
-            "will-finish-launching", "ready", "web-contents-created", "browser-window-created", "open-url"
+            "will-finish-launching", "ready", "web-contents-created", "browser-window-created", "open-url",
+            "second-instance", "browser-window-focus", "browser-window-blur", "before-quit", "will-quit",
+            "quit", "window-all-closed"
           ],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["removeAllListeners"],
-          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created` and `open-url` fire. A listener for any other event is kept and never called: a tab has no dock and no second instance, and it closes without telling the page, so `window-all-closed`, `before-quit`, `will-quit` and `quit` never fire.",
-          "report": "only ready, open-url and the created events fire",
+          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `open-url`, `second-instance`, `browser-window-focus` and `browser-window-blur` fire. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its window, and as the page is reloaded or left. A tab, window or browser that the person closes runs no script of the page, so none of them fires then: save what must be kept as it changes. `activate`, `open-file` and the other events of macOS never fire, and nor do the ones only a dock or a file association gives.",
+          "report": "closing the tab or browser fires no quit event",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "events": [
-            "will-finish-launching", "ready", "web-contents-created", "browser-window-created", "open-url"
+            "will-finish-launching", "ready", "web-contents-created", "browser-window-created", "open-url",
+            "second-instance", "browser-window-focus", "browser-window-blur", "before-quit", "will-quit",
+            "quit", "window-all-closed"
           ],
           "side": "main"
         },
@@ -4175,8 +4187,8 @@
         {
           "level": "different",
           "members": ["requestSingleInstanceLock"],
-          "note": "`requestSingleInstanceLock` answers `true`: a tab is the one instance as far as the app can tell, and `second-instance` never fires.",
-          "report": "always the one instance",
+          "note": "One tab of the site is the instance. `requestSingleInstanceLock` answers `true` for it, and `false` for a later tab, which the first hears as `second-instance` with the later tab's `argv`, `cwd` and `additionalData`. A later tab that calls `app.quit()` shows that the app is open in another tab, with a button that quits there and takes over.",
+          "report": "one tab of the site is the instance",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -4185,8 +4197,8 @@
         {
           "level": "different",
           "members": ["hasSingleInstanceLock"],
-          "note": "`requestSingleInstanceLock` answers `true`: a tab is the one instance as far as the app can tell, and `second-instance` never fires.",
-          "report": "always the one instance",
+          "note": "One tab of the site is the instance. `requestSingleInstanceLock` answers `true` for it, and `false` for a later tab, which the first hears as `second-instance` with the later tab's `argv`, `cwd` and `additionalData`. A later tab that calls `app.quit()` shows that the app is open in another tab, with a button that quits there and takes over.",
+          "report": "one tab of the site is the instance",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -4195,8 +4207,8 @@
         {
           "level": "different",
           "members": ["releaseSingleInstanceLock"],
-          "note": "`requestSingleInstanceLock` answers `true`: a tab is the one instance as far as the app can tell, and `second-instance` never fires.",
-          "report": "always the one instance",
+          "note": "One tab of the site is the instance. `requestSingleInstanceLock` answers `true` for it, and `false` for a later tab, which the first hears as `second-instance` with the later tab's `argv`, `cwd` and `additionalData`. A later tab that calls `app.quit()` shows that the app is open in another tab, with a button that quits there and takes over.",
+          "report": "one tab of the site is the instance",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -4205,7 +4217,7 @@
         {
           "level": "different",
           "members": ["setAsDefaultProtocolClient"],
-          "note": "The person chooses which site opens a link. `setAsDefaultProtocolClient` asks them, after `ready`, after a click and for a scheme the manifest lists under `protocols`; it answers `true` only when the site already is the default, and before `ready` it answers `false` and asks nobody. `removeAsDefaultProtocolClient` answers `false`.",
+          "note": "The person chooses which site opens a link. `setAsDefaultProtocolClient` asks them, after `ready`, after a click and for a scheme the manifest lists under `protocols`; it answers `true` only when the site already is the default, and else `false`. A call before `ready`, or with no click behind it, asks at the next click or key press. `removeAsDefaultProtocolClient` answers `false`.",
           "report": "the person chooses which site opens {0} links",
           "absent": false,
           "behaviour": "different",
@@ -4216,7 +4228,7 @@
         {
           "level": "different",
           "members": ["isDefaultProtocolClient"],
-          "note": "The person chooses which site opens a link. `setAsDefaultProtocolClient` asks them, after `ready`, after a click and for a scheme the manifest lists under `protocols`; it answers `true` only when the site already is the default, and before `ready` it answers `false` and asks nobody. `removeAsDefaultProtocolClient` answers `false`.",
+          "note": "The person chooses which site opens a link. `setAsDefaultProtocolClient` asks them, after `ready`, after a click and for a scheme the manifest lists under `protocols`; it answers `true` only when the site already is the default, and else `false`. A call before `ready`, or with no click behind it, asks at the next click or key press. `removeAsDefaultProtocolClient` answers `false`.",
           "report": "the person chooses which site opens {0} links",
           "absent": false,
           "behaviour": "different",
@@ -4227,7 +4239,7 @@
         {
           "level": "different",
           "members": ["removeAsDefaultProtocolClient"],
-          "note": "The person chooses which site opens a link. `setAsDefaultProtocolClient` asks them, after `ready`, after a click and for a scheme the manifest lists under `protocols`; it answers `true` only when the site already is the default, and before `ready` it answers `false` and asks nobody. `removeAsDefaultProtocolClient` answers `false`.",
+          "note": "The person chooses which site opens a link. `setAsDefaultProtocolClient` asks them, after `ready`, after a click and for a scheme the manifest lists under `protocols`; it answers `true` only when the site already is the default, and else `false`. A call before `ready`, or with no click behind it, asks at the next click or key press. `removeAsDefaultProtocolClient` answers `false`.",
           "report": "the person chooses which site opens {0} links",
           "absent": false,
           "behaviour": "different",
@@ -4338,8 +4350,8 @@
         {
           "level": "different",
           "members": ["quit"],
-          "note": "A tab cannot close or restart itself: nothing quits, no quit event fires, and the app goes on running. Called before the first window has loaded, the page shows an error that names the call.",
-          "report": "does nothing: a tab cannot close or restart itself",
+          "note": "Run as Electron's: `quit` asks `before-quit` and each window's `close`, which can stop it, then `closed`, `will-quit` and `quit`; `exit` asks nothing. A tab cannot close itself, so it reloads into a screen that says the app has quit, where nothing of the app runs, with a button to open it again; after `relaunch`, it reloads into the app.",
+          "report": "the tab shows that the app has quit",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -4348,8 +4360,8 @@
         {
           "level": "different",
           "members": ["exit"],
-          "note": "A tab cannot close or restart itself: nothing quits, no quit event fires, and the app goes on running. Called before the first window has loaded, the page shows an error that names the call.",
-          "report": "does nothing: a tab cannot close or restart itself",
+          "note": "Run as Electron's: `quit` asks `before-quit` and each window's `close`, which can stop it, then `closed`, `will-quit` and `quit`; `exit` asks nothing. A tab cannot close itself, so it reloads into a screen that says the app has quit, where nothing of the app runs, with a button to open it again; after `relaunch`, it reloads into the app.",
+          "report": "the tab shows that the app has quit",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -4358,8 +4370,8 @@
         {
           "level": "different",
           "members": ["relaunch"],
-          "note": "A tab cannot close or restart itself: nothing quits, no quit event fires, and the app goes on running. Called before the first window has loaded, the page shows an error that names the call.",
-          "report": "does nothing: a tab cannot close or restart itself",
+          "note": "Run as Electron's: `quit` asks `before-quit` and each window's `close`, which can stop it, then `closed`, `will-quit` and `quit`; `exit` asks nothing. A tab cannot close itself, so it reloads into a screen that says the app has quit, where nothing of the app runs, with a button to open it again; after `relaunch`, it reloads into the app.",
+          "report": "the tab shows that the app has quit",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -4699,69 +4711,93 @@
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["on"],
-          "note": "`ready-to-show` fires once the page has painted, and `show` when a window created with `show: false` is shown. A listener for any other event is kept and never called, because the browser owns the tab's window and does not tell the page: `close`, `closed`, `focus`, `blur`, `resize`, `move`, `minimize`, `maximize`, `enter-full-screen`, `leave-full-screen`, `enter-html-full-screen` and `leave-html-full-screen` among them.",
-          "report": "only ready-to-show and show fire",
+          "note": "On the first window, which is the tab: `ready-to-show`, `show` and `hide` (the tab coming into sight and leaving it), `focus`, `blur`, `resize`, `resized`, `maximize`, `unmaximize`, `move`, `moved`, the full screen events, `page-title-updated`, `close` and `closed` fire. `close` comes from the app closing its window or quitting, and from the page being reloaded or left, never from the person closing the tab, the window or the browser, which run no script of the page. `resize` comes as the browser tells the page, `move` is read every 250 ms while somebody listens, and `minimize`, `restore`, `will-resize`, `will-move` and `always-on-top-changed` never fire. A hidden window has `close` and `closed` only.",
+          "report": "closing the tab or browser fires no close",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
-          "events": ["ready-to-show", "show"],
+          "events": [
+            "ready-to-show", "show", "hide", "focus", "blur", "resize", "resized", "maximize", "unmaximize",
+            "move", "moved", "enter-full-screen", "leave-full-screen", "enter-html-full-screen",
+            "leave-html-full-screen", "page-title-updated", "close", "closed"
+          ],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["once"],
-          "note": "`ready-to-show` fires once the page has painted, and `show` when a window created with `show: false` is shown. A listener for any other event is kept and never called, because the browser owns the tab's window and does not tell the page: `close`, `closed`, `focus`, `blur`, `resize`, `move`, `minimize`, `maximize`, `enter-full-screen`, `leave-full-screen`, `enter-html-full-screen` and `leave-html-full-screen` among them.",
-          "report": "only ready-to-show and show fire",
+          "note": "On the first window, which is the tab: `ready-to-show`, `show` and `hide` (the tab coming into sight and leaving it), `focus`, `blur`, `resize`, `resized`, `maximize`, `unmaximize`, `move`, `moved`, the full screen events, `page-title-updated`, `close` and `closed` fire. `close` comes from the app closing its window or quitting, and from the page being reloaded or left, never from the person closing the tab, the window or the browser, which run no script of the page. `resize` comes as the browser tells the page, `move` is read every 250 ms while somebody listens, and `minimize`, `restore`, `will-resize`, `will-move` and `always-on-top-changed` never fire. A hidden window has `close` and `closed` only.",
+          "report": "closing the tab or browser fires no close",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
-          "events": ["ready-to-show", "show"],
+          "events": [
+            "ready-to-show", "show", "hide", "focus", "blur", "resize", "resized", "maximize", "unmaximize",
+            "move", "moved", "enter-full-screen", "leave-full-screen", "enter-html-full-screen",
+            "leave-html-full-screen", "page-title-updated", "close", "closed"
+          ],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["addListener"],
-          "note": "`ready-to-show` fires once the page has painted, and `show` when a window created with `show: false` is shown. A listener for any other event is kept and never called, because the browser owns the tab's window and does not tell the page: `close`, `closed`, `focus`, `blur`, `resize`, `move`, `minimize`, `maximize`, `enter-full-screen`, `leave-full-screen`, `enter-html-full-screen` and `leave-html-full-screen` among them.",
-          "report": "only ready-to-show and show fire",
+          "note": "On the first window, which is the tab: `ready-to-show`, `show` and `hide` (the tab coming into sight and leaving it), `focus`, `blur`, `resize`, `resized`, `maximize`, `unmaximize`, `move`, `moved`, the full screen events, `page-title-updated`, `close` and `closed` fire. `close` comes from the app closing its window or quitting, and from the page being reloaded or left, never from the person closing the tab, the window or the browser, which run no script of the page. `resize` comes as the browser tells the page, `move` is read every 250 ms while somebody listens, and `minimize`, `restore`, `will-resize`, `will-move` and `always-on-top-changed` never fire. A hidden window has `close` and `closed` only.",
+          "report": "closing the tab or browser fires no close",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
-          "events": ["ready-to-show", "show"],
+          "events": [
+            "ready-to-show", "show", "hide", "focus", "blur", "resize", "resized", "maximize", "unmaximize",
+            "move", "moved", "enter-full-screen", "leave-full-screen", "enter-html-full-screen",
+            "leave-html-full-screen", "page-title-updated", "close", "closed"
+          ],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["removeListener"],
-          "note": "`ready-to-show` fires once the page has painted, and `show` when a window created with `show: false` is shown. A listener for any other event is kept and never called, because the browser owns the tab's window and does not tell the page: `close`, `closed`, `focus`, `blur`, `resize`, `move`, `minimize`, `maximize`, `enter-full-screen`, `leave-full-screen`, `enter-html-full-screen` and `leave-html-full-screen` among them.",
-          "report": "only ready-to-show and show fire",
+          "note": "On the first window, which is the tab: `ready-to-show`, `show` and `hide` (the tab coming into sight and leaving it), `focus`, `blur`, `resize`, `resized`, `maximize`, `unmaximize`, `move`, `moved`, the full screen events, `page-title-updated`, `close` and `closed` fire. `close` comes from the app closing its window or quitting, and from the page being reloaded or left, never from the person closing the tab, the window or the browser, which run no script of the page. `resize` comes as the browser tells the page, `move` is read every 250 ms while somebody listens, and `minimize`, `restore`, `will-resize`, `will-move` and `always-on-top-changed` never fire. A hidden window has `close` and `closed` only.",
+          "report": "closing the tab or browser fires no close",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
-          "events": ["ready-to-show", "show"],
+          "events": [
+            "ready-to-show", "show", "hide", "focus", "blur", "resize", "resized", "maximize", "unmaximize",
+            "move", "moved", "enter-full-screen", "leave-full-screen", "enter-html-full-screen",
+            "leave-html-full-screen", "page-title-updated", "close", "closed"
+          ],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["off"],
-          "note": "`ready-to-show` fires once the page has painted, and `show` when a window created with `show: false` is shown. A listener for any other event is kept and never called, because the browser owns the tab's window and does not tell the page: `close`, `closed`, `focus`, `blur`, `resize`, `move`, `minimize`, `maximize`, `enter-full-screen`, `leave-full-screen`, `enter-html-full-screen` and `leave-html-full-screen` among them.",
-          "report": "only ready-to-show and show fire",
+          "note": "On the first window, which is the tab: `ready-to-show`, `show` and `hide` (the tab coming into sight and leaving it), `focus`, `blur`, `resize`, `resized`, `maximize`, `unmaximize`, `move`, `moved`, the full screen events, `page-title-updated`, `close` and `closed` fire. `close` comes from the app closing its window or quitting, and from the page being reloaded or left, never from the person closing the tab, the window or the browser, which run no script of the page. `resize` comes as the browser tells the page, `move` is read every 250 ms while somebody listens, and `minimize`, `restore`, `will-resize`, `will-move` and `always-on-top-changed` never fire. A hidden window has `close` and `closed` only.",
+          "report": "closing the tab or browser fires no close",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
-          "events": ["ready-to-show", "show"],
+          "events": [
+            "ready-to-show", "show", "hide", "focus", "blur", "resize", "resized", "maximize", "unmaximize",
+            "move", "moved", "enter-full-screen", "leave-full-screen", "enter-html-full-screen",
+            "leave-html-full-screen", "page-title-updated", "close", "closed"
+          ],
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["removeAllListeners"],
-          "note": "`ready-to-show` fires once the page has painted, and `show` when a window created with `show: false` is shown. A listener for any other event is kept and never called, because the browser owns the tab's window and does not tell the page: `close`, `closed`, `focus`, `blur`, `resize`, `move`, `minimize`, `maximize`, `enter-full-screen`, `leave-full-screen`, `enter-html-full-screen` and `leave-html-full-screen` among them.",
-          "report": "only ready-to-show and show fire",
+          "note": "On the first window, which is the tab: `ready-to-show`, `show` and `hide` (the tab coming into sight and leaving it), `focus`, `blur`, `resize`, `resized`, `maximize`, `unmaximize`, `move`, `moved`, the full screen events, `page-title-updated`, `close` and `closed` fire. `close` comes from the app closing its window or quitting, and from the page being reloaded or left, never from the person closing the tab, the window or the browser, which run no script of the page. `resize` comes as the browser tells the page, `move` is read every 250 ms while somebody listens, and `minimize`, `restore`, `will-resize`, `will-move` and `always-on-top-changed` never fire. A hidden window has `close` and `closed` only.",
+          "report": "closing the tab or browser fires no close",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
-          "events": ["ready-to-show", "show"],
+          "events": [
+            "ready-to-show", "show", "hide", "focus", "blur", "resize", "resized", "maximize", "unmaximize",
+            "move", "moved", "enter-full-screen", "leave-full-screen", "enter-html-full-screen",
+            "leave-html-full-screen", "page-title-updated", "close", "closed"
+          ],
           "side": "main"
         },
         {
@@ -4987,8 +5023,8 @@
         {
           "level": "different",
           "members": ["close"],
-          "note": "A later window closes: `close` fires (not from `destroy`) and a listener may prevent it, then its page goes, `closed` fires, `isDestroyed()` answers `true` and `getAllWindows` leaves it out. Its page's `window.close()` does the same. The first window is the tab, which a page cannot close: these do nothing there, and `close` and `closed` never fire.",
-          "report": "the first window cannot close",
+          "note": "`close` fires (not from `destroy`) and a listener may prevent it, then the window goes, `closed` fires, `isDestroyed()` answers `true` and `getAllWindows` leaves it out; the page's `window.close()` does the same. The first window is the tab, which stays: it shows that the app closed its window, and with no other window left the app gets `window-all-closed`, or quits where nothing listens for it.",
+          "report": "the tab stays when the first window closes",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -4997,8 +5033,8 @@
         {
           "level": "different",
           "members": ["destroy"],
-          "note": "A later window closes: `close` fires (not from `destroy`) and a listener may prevent it, then its page goes, `closed` fires, `isDestroyed()` answers `true` and `getAllWindows` leaves it out. Its page's `window.close()` does the same. The first window is the tab, which a page cannot close: these do nothing there, and `close` and `closed` never fire.",
-          "report": "the first window cannot close",
+          "note": "`close` fires (not from `destroy`) and a listener may prevent it, then the window goes, `closed` fires, `isDestroyed()` answers `true` and `getAllWindows` leaves it out; the page's `window.close()` does the same. The first window is the tab, which stays: it shows that the app closed its window, and with no other window left the app gets `window-all-closed`, or quits where nothing listens for it.",
+          "report": "the tab stays when the first window closes",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",

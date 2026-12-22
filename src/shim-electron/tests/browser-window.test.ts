@@ -230,14 +230,14 @@ describe('the first BrowserWindow', () => {
     expect([window.openDevTools(), window.closeDevTools(), window.toggleDevTools(), window.isDevToolsOpened()]).toEqual([undefined, undefined, undefined, false])
   })
 
-  it('never closes: close() and destroy() do nothing, and close and closed never fire', () => {
+  it('closes: close() asks, closed fires, and the window is gone', () => {
     const { BrowserWindow } = make()
     const window = new BrowserWindow()
     const fired: string[] = []
     window.on('close', () => { fired.push('close') }).on('closed', () => { fired.push('closed') })
     window.close()
     window.destroy()
-    expect([fired, window.isDestroyed(), BrowserWindow.getAllWindows()]).toEqual([[], false, [window]])
+    expect([fired, window.isDestroyed(), BrowserWindow.getAllWindows()]).toEqual([['close', 'closed'], true, []])
   })
 
   it('is found by the statics: every window, the focused one, by webContents, by id', () => {

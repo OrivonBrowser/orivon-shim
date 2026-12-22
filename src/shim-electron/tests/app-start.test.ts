@@ -136,7 +136,7 @@ describe('the start of a desktop app\'s main process', () => {
     expect([realm.rootStyle.zoom, window.webContents.getZoomFactor()]).toEqual(['1.1', 1.1])
 
     // What a running app asks of its window later.
-    expect([window.minimize(), window.restore(), window.close(), window.isDestroyed(), app.quit()]).toEqual([undefined, undefined, undefined, false, undefined])
+    expect([window.minimize(), window.restore(), window.isDestroyed()]).toEqual([undefined, undefined, false])
     expect(reported).toEqual([])
   })
 

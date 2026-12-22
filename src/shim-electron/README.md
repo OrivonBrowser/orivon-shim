@@ -141,6 +141,18 @@ takes a view's frame away and destroys its `webContents`. Of the DevTools protoc
 `webContents.debugger` carries out `Emulation.setDeviceMetricsOverride` (the frame's size) and its clear, and refuses
 every other command by name (`web-contents-debugger.ts`).
 
+**Quitting, a second tab, and the first window's events (`app-quit.ts`, `instance-lock.ts`, `quit-screen.ts`,
+`tab-window-events.ts`).** `app` and the window model drive these: the app core keeps the windows it is told of,
+`windowClosed` is called as one is destroyed, and the tab's events are read only while somebody listens. A tab cannot
+close itself, so the end of a quit reloads it with a word in `sessionStorage`, and the boot draws the screen instead of
+starting the app: nothing of the app runs behind it. The instance is the tab that holds a Web Lock of the origin, asked
+for by `load()` so that `requestSingleInstanceLock` can answer at once.
+
+What runs as a page goes is bounded by the browser: a reload or a navigation that unloads the page runs `beforeunload`
+and `pagehide`, and a synchronous write made there reaches the disk. A tab, window or browser the person closes runs
+only `visibilitychange`, from which a synchronous call never arrives and only `localStorage` is kept, so no quit event
+fires there.
+
 **`support-rows.ts` holds, as rows, what a member of `electron` does here** where that is not simply the real thing,
 one file for each export in `support-rows/<export>.ts`, joined in the order of `support.json` by `support-rows.ts`,
 with `support-row.ts` for the shape of a row and `support-rows/shared.ts` for sentences two exports share. The rows are the source of the `electron.*` modules of [`support.json`](../shim/support.json).

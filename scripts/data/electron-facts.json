@@ -2,6 +2,43 @@
   "electron": "44.9.3",
   "platform": "linux",
   "facts": {
+    "lifecycle": {
+      "windowClosed": [
+        "close",
+        "close() returned",
+        "closed",
+        "window-all-closed"
+      ],
+      "windowDestroyed": [
+        "closed",
+        "window-all-closed",
+        "destroy() returned"
+      ],
+      "appQuit": [
+        "before-quit",
+        "close",
+        "close",
+        "quit() returned",
+        "closed",
+        "closed",
+        "will-quit"
+      ],
+      "quitWithCloseRefused": [
+        "before-quit",
+        "close",
+        "refused"
+      ],
+      "quitRefused": [
+        "before-quit"
+      ],
+      "lock": [
+        false,
+        true,
+        true,
+        true,
+        false
+      ]
+    },
     "linux-names": {
       "types": {
         "clipboard.readHTML": "undefined",

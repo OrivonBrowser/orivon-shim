@@ -3,7 +3,8 @@
 // The first window an app constructs is the tab. It wraps the tab's own `webContents`, which exists from the start
 // whether or not main ever constructs a window, and its load lets the tab's page go. What it answers about itself
 // comes from the document: its size is the page's, its title the document's, and it is focused when the document
-// is. It cannot be closed: `close` and `closed` never fire.
+// is. Closing it gives `close` and `closed` as Electron does, and quits the app where nothing listens for
+// `window-all-closed` (`app-quit.ts`); the tab stays, under a screen that says so.
 //
 // The first window's page is the tab's own unless the app has more pages than one: the build lists more than one that is
 // not hidden, or the first load asks for another page than the tab's, for `about:blank` or a `data:` address, or for
@@ -246,6 +247,8 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
         normal: undefined
       }
       windows.push(this)
+      // The page's own `window.close()` closes its window, as in Electron; a browser refuses it for a tab.
+      if (ordinal === 1 && env.global.document !== undefined) (env.global as { close?: () => void }).close = () => { this.close() }
       if (!webSecurity && ordinal === 1) beside.openToOtherOrigins?.(env.global, this.webContents)
       if (typeof given.backgroundColor === 'string') this.setBackgroundColor(given.backgroundColor)
       env.app.windowCreated(this)
@@ -362,9 +365,9 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     toggleDevTools (): void { this.webContents.toggleDevTools() }
     isDevToolsOpened (): boolean { return this.webContents.isDevToolsOpened() }
 
-    /** A later window closes: `close`, which a listener may prevent, then its page goes and `closed` fires. A page cannot close its tab, so the first window's does nothing. */
+    /** `close`, which a listener may prevent, then the window goes and `closed` fires. */
     close (): void {
-      if (this.id === 1 || this[STATE].destroyed) return
+      if (this[STATE].destroyed) return
       const event = electronEvent()
       this.emit('close', event)
       if (!event.defaultPrevented) this.destroy()
@@ -373,12 +376,13 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     /** As `close`, with no `close` event to prevent it. */
     destroy (): void {
       const state = this[STATE]
-      if (this.id === 1 || state.destroyed) return
+      if (state.destroyed) return
       state.destroyed = true
       windows.splice(windows.indexOf(this), 1)
       for (let at = waiting.length - 1; at >= 0; at--) if (waiting[at]?.owner === this) waiting.splice(at, 1)
       this.webContents.close()
       this.emit('closed')
+      env.app.windowClosed(this)
     }
 
     /** A `WebContentsView` whose `webContents` is the window's: the views added to it are drawn over the tab's page where the window is the tab. */
@@ -433,7 +437,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     if (!entry.webSecurity) beside.openToOtherOrigins?.(frame.global, entry.contents)
     // What the page's own `window.close()` closes is its window, as in Electron.
     const owner = entry.owner as BrowserWindowLike & { close?: () => void }
-    if (owner.id > 1 && owner.close !== undefined) (frame.global as { close?: () => void }).close = () => { owner.close?.() }
+    if (owner.close !== undefined) (frame.global as { close?: () => void }).close = () => { owner.close?.() }
     entry.join(frame)
     return { window: entry.owner, ipcRenderer: sideOf(entry.contents).ipcRenderer }
   }
