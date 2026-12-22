@@ -1796,6 +1796,50 @@
       },
       "partition": 2
     },
+    "first-window-closed": {
+      "close": {
+        "events": [
+          "first:close",
+          "child:closed",
+          "first:closed"
+        ],
+        "listed": 1,
+        "second": {
+          "destroyed": false,
+          "visible": true,
+          "maximized": false,
+          "sameSize": true
+        },
+        "child": {
+          "destroyed": true
+        },
+        "first": {
+          "destroyed": true,
+          "contentsDestroyed": true
+        }
+      },
+      "destroy": {
+        "events": [
+          "first:closed"
+        ],
+        "listed": 2,
+        "second": {
+          "destroyed": false,
+          "visible": true,
+          "maximized": false,
+          "sameSize": true
+        },
+        "child": {
+          "destroyed": false,
+          "visible": true,
+          "parent": null
+        },
+        "first": {
+          "destroyed": true,
+          "contentsDestroyed": true
+        }
+      }
+    },
     "later-windows": {
       "titleBefore": "Given",
       "titleAfter": "Paged",

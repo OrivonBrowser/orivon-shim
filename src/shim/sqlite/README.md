@@ -294,6 +294,11 @@ protecting them ([`tests/lock-threads.test.ts`](tests/lock-threads.test.ts) stop
 falls back to `r+`; a temporary file (a `VACUUM` copy or a sort that spills, under `pragma temp_store = file`) is a file in `os.tmpdir()`, removed on
 close.
 
+**A call the host refuses is not an answer.** A site's calls that name a path have a budget, and one refused for it is asked
+again: for about 7 seconds in a thread or a child, for a minute on a page. After that it is an I/O error to SQLite, never
+"no such file", which would leave a killed program's journal unread. Where the call only clears what a dead realm left, the
+answer is `database is locked`.
+
 **Three things cut round trips**, each safe because a file is written only under its database's lock:
 [`buffered-file.ts`](buffered-file.ts) merges writes that continue where the last ended (SQLite writes a journal
 record as three small writes) and flushes before any read, size, truncate, sync or close, and where a transaction

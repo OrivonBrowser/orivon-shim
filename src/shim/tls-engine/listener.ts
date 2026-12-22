@@ -29,11 +29,15 @@ function checkServerOptions (options: Record<string, unknown>): void {
   if (pskIdentityHint && typeof pskIdentityHint !== 'string') throw invalidArgType('options.pskIdentityHint', 'of type string', pskIdentityHint)
 }
 
+function copyOf (keys: ArrayBufferView): Buffer {
+  return Buffer.from(keys.buffer.slice(keys.byteOffset, keys.byteOffset + keys.byteLength))
+}
+
 export class SecureListenerState {
   /** The options a connection reads. */
   options: Record<string, unknown>
   private context: SecureContextInstance
-  private keys: Buffer | undefined
+  private keys = Buffer.alloc(0)
   private readonly names: Array<{ pattern: RegExp, context: SecureContextInstance }> = []
 
   constructor (options: Record<string, unknown>) {
@@ -44,12 +48,11 @@ export class SecureListenerState {
 
   /** A server builds its context from `cert`, `key` and the rest: Node's ignores a `secureContext` option. */
   private build (options: Record<string, unknown>): SecureContextInstance {
-    return createSecureContext({ ...options, honorCipherOrder: options.honorCipherOrder === undefined ? true : Boolean(options.honorCipherOrder), ticketKeys: options.ticketKeys ?? this.ticketKeys() })
-  }
-
-  private ticketKeys (): Buffer {
-    if (this.keys === undefined) this.keys = Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(48)))
-    return this.keys
+    // Keys nobody gave are new with each context, as Node's are.
+    const ticketKeys = options.ticketKeys ?? globalThis.crypto.getRandomValues(new Uint8Array(48))
+    const context = createSecureContext({ ...options, honorCipherOrder: options.honorCipherOrder === undefined ? true : Boolean(options.honorCipherOrder), ticketKeys })
+    this.keys = copyOf(ticketKeys as ArrayBufferView) // The context has checked them.
+    return context
   }
 
   secureContext (): SecureContextInstance {
@@ -94,11 +97,11 @@ export class SecureListenerState {
   setTicketKeys (keys: unknown): void {
     if (!ArrayBuffer.isView(keys)) throw invalidArgType('buffer', 'an instance of Buffer, TypedArray, or DataView', keys)
     if (keys.byteLength !== 48) throw codedError(RangeError, 'ERR_OUT_OF_RANGE', 'Session ticket keys must be a 48-byte buffer')
-    this.keys = Buffer.from(keys.buffer.slice(keys.byteOffset, keys.byteOffset + keys.byteLength))
+    this.keys = copyOf(keys)
     this.context.context.setTicketKeys(this.keys)
   }
 
   getTicketKeys (): Buffer {
-    return Buffer.from(this.ticketKeys())
+    return Buffer.from(this.keys)
   }
 }

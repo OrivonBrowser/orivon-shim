@@ -19,7 +19,7 @@
 // two sees the other. A mark cleared for its age is moved first and its age read
 // again after: one that woke up either finds its mark gone, or is seen awake.
 
-import type { SqliteFile, SqliteFiles } from './files.js'
+import { isUnanswered, type SqliteFile, type SqliteFiles } from './files.js'
 import { lockTiming, pause } from './lock-timing.js'
 import { LAST_CALL_MS, hasEnded, holderLock, lastCallsLeft, ownRealm, webLocks } from './realm-presence.js'
 import { carriedOutBefore } from '../worker/call-deadline.js'
@@ -619,6 +619,16 @@ export class FolderLock {
 
   /** Whether `name`, not this one, is dead: a mark nobody writes again, whatever else its realm has open. If so what it held is cleared. */
   #clearIfDead (name: string): boolean {
+    try {
+      return this.#clearDead(name)
+    } catch (error) {
+      // A call the host did not carry out leaves it as it was: held, for now, and tried again.
+      if (isUnanswered(error)) return false
+      throw error
+    }
+  }
+
+  #clearDead (name: string): boolean {
     if (name === this.#mine?.name) return false
     const its = this.#marksOf((other) => realmOf(other) === realmOf(name))
     const isStale = ([, written]: [string, number]): boolean => Date.now() - written > lockTiming.staleMs
