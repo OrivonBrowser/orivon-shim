@@ -11,6 +11,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { shimEsbuildPlugin } from '../../tests/support/shim-esbuild-plugin.js'
 import { openRunPage, type RunPage } from './support/page-run.js'
 
+// A first call compiles what it loads, which a loaded machine takes seconds over.
+vi.setConfig({ testTimeout: 30_000 })
+
 let page: RunPage
 let folder: string
 let cp: typeof import('../index.js')

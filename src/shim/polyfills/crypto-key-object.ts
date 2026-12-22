@@ -12,7 +12,7 @@ import { type AsymmetricKey, UnrecognisedKeyError, UnsupportedKeyError, decodeAs
 import { BadDecryptError, UnknownCipherError, decryptPem, decryptPkcs8, encryptPem, encryptPkcs8 } from './crypto-key-encryption.js'
 import { PqKeyError } from './crypto-pq-encoding.js'
 import { readPemBlocks, toBase64Url, writePem } from './crypto-asn1.js'
-import { markKeyObject } from './key-object-check.js'
+import { markKeyObject, registerKeyReviver } from './key-object-check.js'
 
 type Material = { type: 'secret', bytes: Uint8Array } | { type: 'public' | 'private', key: AsymmetricKey }
 
@@ -448,3 +448,9 @@ export const secretKeyObject = (bytes: Uint8Array): KeyObject => makeKeyObject({
 
 /** A public or private `KeyObject` over a key the caller made. */
 export const asymmetricKeyObject = (type: 'public' | 'private', key: AsymmetricKey): KeyObject => makeKeyObject({ type, key })
+
+registerKeyReviver((type, bytes) => {
+  if (type === 'secret') return createSecretKey(bytes)
+  const input = { key: bytes, format: 'der', type: type === 'public' ? 'spki' : 'pkcs8' }
+  return type === 'public' ? createPublicKey(input) : createPrivateKey(input)
+})

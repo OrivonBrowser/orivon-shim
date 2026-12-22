@@ -2,8 +2,8 @@
 // files it leaves. The paths differ (a temporary folder here, the app's root there), so a line prints none of them.
 
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { constants, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
@@ -45,6 +45,67 @@ const LINES: readonly string[] = [
   'yes | sed s/y/n/ | head -n 2', 'i=0; while [ $i -lt 5 ]; do i=$((i+1)); echo $i; done | sort -r', 'sh -c "echo a; echo b" | tr a-z A-Z', 'sh -c "echo a; echo b" | grep -q a && echo yes',
   'sh -c "echo a >&2; echo b" 2>&1 | cat', 'sh -c "exit 3" | cat; echo $?', 'echo z | sh -c "cat" | cat',
   // Statuses sh gives.
+  // What a command run by a utility writes goes where the utility's own output goes.
+  'echo hi > f; find . -name f -exec cat {} \\; > out; wc -c < out', 'echo hi > f; echo f | xargs cat > out; wc -c < out', 'echo hi > f; timeout 5 cat f > out; wc -c < out',
+  'echo hi > f; echo "cat f" > s.sh; sh s.sh > out; wc -c < out', 'echo hi > f; x=$(sh -c "cat f"); echo "[$x]"', 'echo hi > f; find . -name f -exec /bin/cat {} \\; | wc -l',
+  'echo hi > f; x=$(find . -name f -exec cat {} +); echo "[$x]"', 'echo hi > f; find . -name f -exec cat {} \\; ; echo after',
+  // `xargs` splits as GNU's does, since its items are often the files a command removes; `env` sets the one command's environment.
+  'touch "a b" a b; ls "a b" | xargs -I {} rm {}; ls', 'printf \'a b\\n  c d  \\n\\n e\\n\' | xargs -I {} echo "[{}]"', 'printf \'a b\\n\' | xargs -I{} echo "<{}>" {}',
+  'printf \'a b c d e\\n\' | xargs -n1', 'printf \'a b c d e\\n\' | xargs -n 2 echo x', 'printf \'a b\\0c\\0\\0d\\0\' | xargs -0 -n1 printf \'[%s]\\n\'',
+  'printf \'a b:c d:e\' | xargs -d : -n1 printf \'[%s]\\n\'', 'printf \'a b\\nc\\n\' | xargs -d \'\\n\' printf \'[%s]\\n\'', 'printf \'\' | xargs echo hi',
+  'printf \'\' | xargs -r echo hi', 'printf \'  \\n\\n\' | xargs -r echo hi', 'printf \'\' | xargs -I {} echo "[{}]"',
+  'printf \'"a b" c\\\\ d \'\\\'\'e f\'\\\'\'\\n\' | xargs -n1 printf \'[%s]\\n\'', 'printf \'"a b\\n\' | xargs echo; echo $?', 'printf \'x\\na "b\\n\' | xargs -n1 echo; echo $?',
+  'printf \'a\\nb\\nc\\n\' | xargs -L 2', 'printf \'a \\nb\\nc\\n\' | xargs -L 1', 'printf \'a b\\nc\\n\' | xargs -l',
+  'printf \'1 2 3\' | xargs -P 2 -n 1 echo | sort', 'printf \'1 2 3\' | xargs -P0 -n1 true; echo $?', 'printf \'a b\' | xargs -t echo',
+  'printf \'a b\' | xargs false; echo $?', 'printf \'a b\' | xargs -n1 sh -c \'echo $0; exit 3\'; echo $?', 'printf \'a b\' | xargs -n1 sh -c \'exit 255\'; echo $?',
+  'printf \'a\' | xargs nosuch; echo $?', 'printf \'a b c\' | xargs -E b echo', 'printf \'a b c\' | xargs -E b -n1 echo',
+  'printf \'é ü\\n\' | xargs -n1 printf \'[%s]\\n\'', 'printf \'a b\' | xargs --max-args=1 echo z', 'printf \'a b\' | xargs --no-run-if-empty --max-args 1 echo',
+  'echo "a b" > list; xargs -a list -n1 echo', 'printf \'a b\' | xargs -s 8 echo', 'printf \'a b\' | xargs -Z; echo $?',
+  'printf \'a b\' | xargs -n 0; echo $?', 'printf \'a b\' | xargs -i echo "[{}]"', 'printf \'a\\n\' | xargs -I x echo xx x',
+  'env A=1 sh -c \'echo $A\'', 'A=0; export A; env A=1 sh -c \'echo $A\'; echo $A', 'env -i B=2 sh -c \'echo "$B:$A"\'',
+  'env A=1 printenv A', 'export Q=1; env -u Q sh -c \'echo ${Q-unset}\'', 'env A=1 nosuch; echo $?',
+  'env -z; echo $?', 'env --bogus; echo $?', 'mkdir d; env -C d pwd | sed \'s,.*/,,\'',
+  'env A=1 B=x=y env | grep \'^[AB]=\' | sort', 'echo in | env A=1 cat', 'env A=1 sh -c \'echo $A\'; echo next',
+  'env -u; echo $?',
+  // A loop takes its turns between the page's, and `$?` in it stays what it was.
+  'i=0; while [ $i -lt 300 ]; do i=$((i+1)); echo $i > /dev/null; done; echo $i', 'false; for i in 1 2; do echo $?; done',
+  'i=0; until [ $i -ge 2 ]; do echo $?; i=$((i+1)); done', 'set -e; for i in 1 2; do ! true; echo $?; done; echo end',
+  'timeout 1 sh -c \'while :; do :; done\'; echo $?', 'while :; do :; done & sleep 0.2; kill $!; wait $!; echo $?',
+  'timeout 1 sh -c \'i=0; while :; do i=$((i+1)); done\'; echo $?', 'for i in 1 2 3; do if [ $i = 2 ]; then continue; fi; echo $i; done',
+  // A shell by name takes its options as `sh` and `bash` do.
+  'bash -o pipefail -c \'false|true; echo $?\'', 'bash -eu -c \'echo $UNSETX; echo no\' 2>/dev/null; echo $?', 'printf \'false\\necho after\\n\' > x.sh; bash --noprofile --norc x.sh',
+  'printf \'false\\necho after\\n\' > x.sh; bash -e x.sh; echo $?', 'printf \'echo "$1 $2"\\n\' > x.sh; sh -e x.sh a b', 'printf \'echo "$0 $1"\\n\' > x.sh; bash -l x.sh -e',
+  'sh -c; echo $?', 'bash -c; echo $?', 'sh --bogus -c true; echo $?',
+  'sh -z -c true; echo $?', 'printf \'echo $2\\n\' | sh -s a b', 'printf \'echo in\\n\' | bash --norc',
+  'echo \'echo $-\' | sh -e | grep -c e', 'bash -o errexit -c \'false; echo no\'; echo $?', 'sh -c -e \'false; echo no\'; echo $?',
+  'sh -ec \'echo "$0 $1"\' name one', 'env A=1 sh -c \'echo $A\'; echo next', 'sh -x -c \'echo a\'',
+  'bash --norc -eu -o pipefail -c \'false|true; echo no\'; echo $?',
+  // `for x; do` keeps each argument whole, and `exec` ends the shell with the command's status.
+  'set -- "a b" c; for x; do echo "<$x>"; done', 'f() { for x; do echo "<$x>"; done; }; f "d e" f ""', 'set --; for x; do echo never; done; echo end',
+  'for x in; do echo never; done; echo end', 'exec echo a; echo b', 'if true; then exec echo A; fi; exec echo B',
+  'exec sh -c \'exit 3\'; echo never', '(exec echo sub); echo after', 'x=$(exec echo in; echo no); echo "[$x]"',
+  'f() { exec echo in-f; echo no; }; f; echo no', 'set -- echo hi there; exec "$@"; echo never', 'A=1 exec sh -c \'echo $A\'; echo never',
+  'exec echo out > o; echo never', 'trap \'echo bye\' EXIT; exec echo gone', 'trap \'echo bye\' EXIT; (exec true); echo still',
+  'false || exec false; echo never', 'set -- sh -c \'echo z\'; exec "$@"', 'set -- printf "%s|" a b; exec "$@"',
+  // A utility refuses an option it does not have, in GNU's words and status.
+  'printf \'a\\n\' > f; sed -i.bak s/a/b/ f; cat f f.bak', 'printf \'a\\n\' > f; sed --in-place=.orig s/a/b/ f; cat f f.orig', 'printf \'a\\n\' > f; sed -n -i.o -e p -e p f; cat f f.o',
+  'mkdir -p s/t o; echo x > s/t/u; tar -cf t.tar s; tar -xf t.tar -C o --strip-components=1; ls -R o', 'mkdir s o; echo x > s/a; echo y > s/b; tar -cf t.tar s; tar -xf t.tar -C o --exclude=b; ls -R o', 'mkdir s; echo x > s/a; tar -czf t.tgz s; tar -xzOf t.tgz',
+  'mkdir s; echo x > s/a; tar --create --file=t.tar s; tar --list --file t.tar', 'tar --bogus; echo $?', 'ls --bogus; echo $?',
+  'ls -% 2>/dev/null; echo $?', 'grep -% a </dev/null 2>/dev/null; echo $?', 'sort --bogus </dev/null 2>/dev/null; echo $?',
+  'diff --bogus </dev/null 2>/dev/null; echo $?', 'env --bogus 2>/dev/null; echo $?', 'timeout --bogus 2>/dev/null; echo $?',
+  'chmod --bogus 2>/dev/null; echo $?', 'echo x > f; chmod -w f; echo $?; chmod +w f', 'printf --bogus 2>/dev/null; echo $?',
+  'printf -x 2>/dev/null; echo $?', 'pwd -x 2>/dev/null; echo $?', 'printenv --bogus 2>/dev/null; echo $?',
+  'sleep -x 2>/dev/null; echo $?', 'seq -x 3 2>/dev/null; echo $?', 'seq -1 1',
+  'seq -s , 3; seq -w 8 10', 'tac -x 2>/dev/null; echo $?', 'whoami -x 2>/dev/null; echo $?',
+  'basename -s .c a.c; basename -a x/y z',
+  // `sh`'s `echo` is dash's.
+  'echo "a\\nb"; echo \'x\\ty\'; echo -e z', 'echo -n \'a\\tb\'; echo; echo \'cut\\chere\'; echo after', 'echo \'\\0101\' \'\\\\\' \'\\q\'',
+  'bash -c \'echo "a\\nb"; echo -e "c\\td"\'', '/bin/echo \'a\\nb\'', 'nohup echo hi; nice echo there; nice -n 5 sh -c \'echo $0\'',
+  // `exec` with redirections alone moves the shell's own output and input for what follows.
+  'exec >> o; echo a; ls; echo b', 'printf \'x\\ny\\n\' > i; exec < i; read a; echo "got $a"; cat', 'x=1; exec > o; x=2; echo $x',
+  'set -e; exec > o; echo before; false; echo never', 'exec > o; exit 3', 'if true; then exec > o; echo in; fi',
+  'exec > o',
+  'mkdir d; rmdir d; ls', 'mkdir d; touch d/a; rmdir d 2>/dev/null; echo $?; ls d', 'mkdir d; rm d 2>/dev/null; echo $?', 'mkdir -p a/b; rmdir -p a/b; ls',
   'cd nowhere; echo $?', 'cd nowhere', 'set -e; cd nowhere; echo never', 'cat < nothing; echo $?', 'echo a |', 'echo a &&', 'echo a a | tr " " "\n" | uniq -c'
 ]
 
@@ -81,9 +142,24 @@ function files (root: string, at = ''): string[] {
 
 function shim (line: string): Promise<{ stdout: string, stderr: string, code: number }> {
   return new Promise((done) => {
-    exec(line, { cwd: '/orivon/app/w', env: { PATH: '/usr/bin:/bin' } }, (error, stdout, stderr) => { done({ stdout: String(stdout), stderr: String(stderr), code: Number(error?.code ?? 0) }) })
+    exec(line, { cwd: '/orivon/app/w', env: { PATH: '/usr/bin:/bin' } }, (error, stdout, stderr) => { done({ stdout: String(stdout), stderr: String(stderr), code: error?.signal != null ? ended(error.signal) : Number(error?.code ?? 0) }) })
   })
 }
+
+/** A sandbox where this computer has `bwrap`: the line can write only in its own folder, and reaches no network. */
+const SANDBOX = spawnSync('bwrap', ['--ro-bind', '/', '/', '--', 'true']).status === 0
+
+function realShell (line: string, folder: string): { stdout: string, stderr: string, status: number | null } {
+  const cwd = join(folder, 'w')
+  const [command, args] = SANDBOX
+    ? ['bwrap', ['--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--bind', folder, folder, '--unshare-net', '--chdir', cwd, '/bin/sh', '-c', line]]
+    : ['/bin/sh', ['-c', line]]
+  const ran = spawnSync(command, args, { cwd, env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8' })
+  return { stdout: ran.stdout, stderr: ran.stderr, status: ran.signal === null ? ran.status : ended(ran.signal) }
+}
+
+/** The status a shell gives a command a signal ended, which is also what `bwrap` answers for one. */
+const ended = (signal: string): number => 128 + (constants.signals[signal as NodeJS.Signals] ?? 0)
 
 describe('exec beside /bin/sh', () => {
   it('reads what the caller writes to the child', { timeout: 60_000 }, async () => {
@@ -94,14 +170,49 @@ describe('exec beside /bin/sh', () => {
     expect(written).toBe('ABC\n')
   })
 
+  it('gives the page its turn in a loop of builtins, so `timeout` and `kill()` end it', { timeout: 60_000 }, async () => {
+    let turns = 0
+    const clock = setInterval(() => { turns++ }, 20)
+    const ended = async (start: (done: (error: unknown) => void) => void): Promise<unknown> => await new Promise((done) => { start(done) })
+    const timedOut = await ended((done) => { exec('cd w; while :; do :; done', { timeout: 500 }, done) }) as { killed: boolean, signal: string }
+    const killed = await ended((done) => {
+      const child = exec('i=0; while :; do i=$((i+1)); done', done)
+      setTimeout(() => { child.kill() }, 300)
+    }) as { signal: string }
+    clearInterval(clock)
+    expect([timedOut.killed, timedOut.signal, killed.signal]).toEqual([true, 'SIGTERM', 'SIGTERM'])
+    expect(turns).toBeGreaterThan(10)
+  })
+
+  it('runs `options.shell` only where it is a shell, and fails as Node does where it is another program', { timeout: 60_000 }, async () => {
+    const ran = async (shell: string): Promise<unknown> => await new Promise((done) => {
+      exec('echo hi', { shell }, (error, stdout) => { done(error === null ? String(stdout) : (error as { code?: unknown }).code) })
+    })
+    expect(await Promise.all(['/bin/bash', 'sh', '/usr/bin/python3', '/nonexistent/sh'].map(ran))).toEqual(['hi\n', 'hi\n', 'ENOENT', 'ENOENT'])
+  })
+
+  it('gives a shell the input its `-s` or bare form reads', { timeout: 60_000 }, async () => {
+    const written = await new Promise<string>((done) => {
+      const child = exec('sh -e', (_error, stdout) => { done(String(stdout)) })
+      child.stdin?.end('echo read\nfalse\necho no\n')
+    })
+    expect(written).toBe('read\n')
+  })
+
+  it('unpacks a link in an archive as a link', { timeout: 60_000 }, async () => {
+    symlinkSync('target', join(folder, 'link'))
+    writeFileSync(join(disk.root, 'w', 't.tar'), spawnSync('tar', ['-cf', '-', '-C', folder, 'link']).stdout)
+    expect(await shim('tar -xf t.tar && readlink link')).toEqual({ stdout: 'target\n', stderr: '', code: 0 })
+  })
+
   it.each(LINES)('%j', { timeout: 60_000 }, async (line) => {
-    const node = spawnSync('/bin/sh', ['-c', line], { cwd: join(folder, 'w'), env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8' })
+    const node = realShell(line, folder)
     const ours = await shim(line)
     const expected = { stdout: node.stdout, stderr: node.stderr, code: node.status ?? 0 }
     if (OWN_WORDS.has(line)) expect({ ...ours, stderr: '' }).toEqual({ ...expected, stderr: '' })
     else expect(ours, line).toEqual(expected)
     // tar archives carry times, so they are compared by name alone.
-    const listed = (entries: string[]): string[] => entries.map((entry) => entry.replace(/^(.*\.tar)=.*$/, '$1'))
+    const listed = (entries: string[]): string[] => entries.map((entry) => entry.replace(/^(.*\.(?:tar|tgz))=.*$/, '$1'))
     expect(listed(files(disk.root))).toEqual(listed(files(folder)))
   })
 })

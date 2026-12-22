@@ -258,7 +258,11 @@ export class ChildProcess extends EventEmitter {
         err.spawnargs === undefined ? {} : { spawnargs: err.spawnargs }
       ))
       this.#finish(err.errno ?? -8, null, false)
-    } else if (message.type === 'exit') this.#finish(message.code, message.signal, true)
+    } else if (message.type === 'exit') {
+      // As 'crash': only worker_threads.Worker listens, which then waits for the thread's last message.
+      if (message.endMarked === true) this.emit('endmarked')
+      this.#finish(message.code, message.signal, true)
+    }
   }
 
   #output (stream: StreamName, data: Uint8Array): void {

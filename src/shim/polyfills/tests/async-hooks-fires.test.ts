@@ -1,8 +1,7 @@
 // `createHook` tells an enabled hook about the resources the shim can see: an `AsyncResource` and what a page's timer
 // functions schedule (`Timeout`, `Immediate`, `TickObject`, `Microtask`), as Node does. Each scenario below runs under
-// Node's `async_hooks` and under the shim's, and the two lists of events read the same. A native promise, an `await`
-// and every I/O resource are never reported by the shim, which Node does report: that is the difference the
-// `createHook` row names.
+// Node's `async_hooks` and under the shim's, and the two lists of events read the same. A `then` is reported too;
+// a `new Promise`, an `await` no build rewrote and every I/O resource are not, which Node does report.
 
 import nodeHooks from 'node:async_hooks'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -149,16 +148,14 @@ describe('async_hooks.createHook over the timer functions', () => {
     expect(new Set(types)).toEqual(new Set(['Timeout', 'Immediate', 'TickObject', 'Microtask']))
   })
 
-  it('reports no PROMISE resource and no I/O resource, where Node reports a promise', async () => {
-    const scenario = (): void => {
-      void Promise.resolve(1).then(() => { events.push('then') })
-      void (async () => { await null; events.push('await') })()
-    }
-    const nodeList = await recordEvents(node, scenario)
-    const shimList = await recordEvents(shim, scenario)
-    expect(nodeList.some((line) => line.startsWith('init PROMISE'))).toBe(true)
-    expect(shimList.some((line) => line.includes('PROMISE') || line.includes('promise-'))).toBe(false)
-    expect(shimList.filter((line) => line.startsWith('init'))).toEqual([])
+  it('reports the resource of a then, as Node does, and none for an await no build rewrote', async () => {
+    const chained = (): void => { void Promise.resolve(1).then(() => {}) }
+    const awaited = (): void => { void (async () => { await null })() }
+    const promised = (lines: string[]): boolean => lines.some((line) => line.startsWith('init PROMISE'))
+    expect(promised(await recordEvents(node, chained))).toBe(true)
+    expect(promised(await recordEvents(shim, chained))).toBe(true)
+    expect(promised(await recordEvents(node, awaited))).toBe(true)
+    expect((await recordEvents(shim, awaited)).filter((line) => line.startsWith('init'))).toEqual([])
   })
 })
 

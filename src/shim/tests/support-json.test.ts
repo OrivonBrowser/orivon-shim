@@ -148,9 +148,10 @@ describe('the row of util.isDeepStrictEqual', () => {
 describe('the row of crypto.KeyObject', () => {
   const row = table.modules.find((module) => module.runtime === 'node' && module.name === 'crypto')?.rows.find((r) => r.members.includes('KeyObject'))
 
-  it('stays at the security level and says that a KeyObject does not survive structuredClone or postMessage', () => {
+  it('stays at the security level and says where a KeyObject arrives as a key and where it does not', () => {
     expect(row?.level).toBe('security')
-    expect(row?.note).toContain('A `KeyObject` does not survive `structuredClone` or `postMessage`: it arrives as an empty object, where Node\'s arrives as a working key of the same type')
+    expect(row?.note).toContain('A `KeyObject` sent to a thread, in `workerData` or a message of this package\'s `worker_threads`, arrives as a working key, as in Node')
+    expect(row?.note).toContain('The platform\'s `structuredClone`, a bare `postMessage` and a `BroadcastChannel` give an empty object')
   })
 })
 

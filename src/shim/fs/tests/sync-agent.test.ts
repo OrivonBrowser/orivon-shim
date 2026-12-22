@@ -107,7 +107,8 @@ describe('before the helper is up', () => {
     const data = bytes(size)
     fs.writeFileSync('file', data)
     expect(onDisk('file').equals(data)).toBe(true)
-    expect(node.readdirSync(root)).toEqual(['file'])
+    // The root's index is the shim's own folder, beside what the program wrote.
+    expect(node.readdirSync(root).filter((name) => name !== '.orivon-shim-root')).toEqual(['file'])
   })
 
   it('reports a missing folder and a folder in the way as Node does, touching nothing', async () => {

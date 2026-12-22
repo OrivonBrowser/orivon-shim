@@ -10,6 +10,7 @@ import type { ShellNode } from './engine.generated.mjs'
 
 export const DIRECT = '__orivon_direct'
 export const PROGRAM = '__orivon_program'
+export const BREATHE = '__orivon_breathe'
 
 /** Builtins of the interpreter that write to standard output, or run text the rewrite cannot read. */
 const WRITING_BUILTINS = new Set(['eval', 'source', '.', 'builtin', 'command', 'type', 'declare', 'typeset', 'export', 'set', 'trap', 'shopt', 'dirs', 'pushd', 'popd', 'alias', 'history', 'help'])
@@ -48,7 +49,7 @@ export function eachNode (value: unknown, visit: (node: ShellNode) => void): voi
 }
 
 /** A name with a slash is a program or a script by its path; `spawn` gives `/bin/ls` the utility where the app ships no program there. */
-function rewritePaths (ast: ShellNode): void {
+export function rewritePaths (ast: ShellNode): ShellNode {
   eachNode(ast, (node) => {
     if (node.type !== 'SimpleCommand') return
     const name = literal(node.name as ShellNode | null)
@@ -56,6 +57,7 @@ function rewritePaths (ast: ShellNode): void {
     node.args = [word(name), ...node.args as ShellNode[]]
     node.name = word(PROGRAM)
   })
+  return ast
 }
 
 export function redirect (node: ShellNode): { fd: number, operator: string, target: string | undefined } {
@@ -76,6 +78,8 @@ function reads (command: ShellNode): boolean {
   if (name === 'bash' || name === 'sh') return args.length === 0
   const free = Object.hasOwn(INPUT_READERS, name) ? INPUT_READERS[name] : undefined
   if (free === undefined) return false
+  // `xargs -a file` takes its items from the file, and leaves the input alone.
+  if (name === 'xargs' && args.some((arg) => /^(-a|--arg-file)/.test(literal(arg) ?? ''))) return false
   const operands = args.map(literal).filter((arg) => arg === undefined || arg === '-' || !arg.startsWith('-'))
   return operands.includes('-') || operands.length <= free
 }
@@ -102,6 +106,10 @@ export function needsInput (ast: ShellNode): boolean {
     for (const item of Object.values(node)) visit(item, redirected)
   }
   visit(ast, false)
+  // After `exec < file` what follows reads the file, not the caller.
+  eachNode(ast, (node) => {
+    if (node.type === 'SimpleCommand' && literal(node.name as ShellNode | null) === 'exec' && (node.args as ShellNode[]).length === 0 && (node.redirections as ShellNode[]).some((entry) => redirect(entry).fd === 0)) needs = false
+  })
   return needs
 }
 
@@ -152,8 +160,21 @@ function rewriteDirect (ast: ShellNode): void {
   }
 }
 
+/**
+ * A turn for the page in each turn of a loop: a loop of builtins alone never leaves the microtask queue, so no timer,
+ * `kill()` or `timeout` would be reached while it runs.
+ */
+function paceLoops (ast: ShellNode): void {
+  eachNode(ast, (node) => {
+    if (node.type !== 'While' && node.type !== 'Until' && node.type !== 'For' && node.type !== 'CStyleFor') return
+    const command = { type: 'SimpleCommand', name: word(BREATHE), args: [], assignments: [], redirections: [], line: 1 }
+    ;(node.body as ShellNode[]).unshift({ type: 'Statement', pipelines: [{ type: 'Pipeline', commands: [command], negated: false }], operators: [], background: false })
+  })
+}
+
 export function prepareScript (ast: ShellNode): ShellNode {
   rewritePaths(ast)
   rewriteDirect(ast)
+  paceLoops(ast)
   return ast
 }

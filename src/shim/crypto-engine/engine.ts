@@ -4,7 +4,7 @@
 // Every pointer here is an unsigned address into the module's memory, and a view of that memory is taken again after
 // every call into the module, because a call may grow the memory and detach the old buffer.
 
-import browserifyZlib from 'browserify-zlib'
+import { inflateRaw } from 'pako'
 import { CRYPTO_ENGINE_DEFLATED_BASE64 } from './engine-wasm.generated.js'
 
 /** What the module exports (./glue.c). */
@@ -76,10 +76,12 @@ function importsFor (memoryOf: () => WebAssembly.Memory): WebAssembly.Imports {
   }
 }
 
-/** The module's bytes: its raw-deflated form inflated through the page's own zlib. */
+/** The module's bytes: the generated file's base64 text, decoded and inflated. */
 function engineBytes (): Uint8Array {
-  const sample = browserifyZlib.deflateSync('') as unknown as { constructor: { from: (text: string, encoding: string) => Uint8Array } }
-  return browserifyZlib.inflateRawSync(sample.constructor.from(CRYPTO_ENGINE_DEFLATED_BASE64, 'base64') as unknown as Buffer)
+  const text = atob(CRYPTO_ENGINE_DEFLATED_BASE64)
+  const deflated = new Uint8Array(text.length)
+  for (let i = 0; i < text.length; i++) deflated[i] = text.charCodeAt(i)
+  return inflateRaw(deflated)
 }
 
 /** A cipher context of the library, and what passes through it. `free` wipes the key schedule. */
