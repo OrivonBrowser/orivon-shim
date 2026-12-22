@@ -208,7 +208,7 @@ async function shimServer (options: Record<string, unknown>, handler?: (socket: 
 }
 
 /** A connect by Node that writes `hi` and collects the answer. */
-async function nodeConnect (options: nodeTls.ConnectionOptions): Promise<{ data: string, cn?: string | string[], protocol: string | null, alpn: string | false | null, error?: string, reused: boolean, session?: Buffer }> {
+async function nodeConnect (options: nodeTls.ConnectionOptions): Promise<{ data: string, cn?: string | string[] | undefined, protocol: string | null, alpn: string | false | null, error?: string | undefined, reused: boolean, session?: Buffer }> {
   return await new Promise((resolve) => {
     const socket = nodeTls.connect({ host: '127.0.0.1', servername: 'localhost', ca: certs.CA, ...options })
     const out: Awaited<ReturnType<typeof nodeConnect>> = { data: '', protocol: null, alpn: null, reused: false }

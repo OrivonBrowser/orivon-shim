@@ -944,7 +944,7 @@
           "level": "partial",
           "members": ["createServer", "Server"],
           "note": "An `http.Server` that answers `instanceof tls.Server`. Its TLS is `tls.createServer`'s: see that row. `blockList` works as there.",
-          "report": "replacing the certificate while listening needs an option set at createServer",
+          "report": "a listening plain server cannot replace its certificate",
           "absent": false
         }
       ]
