@@ -94,7 +94,10 @@ export const ioCalls: CallFamily = {
   fd_fdstat_get: (call, fd: number, statPtr: number) => {
     const descriptor = call.process.fds.need(fd)
     const rights = rightsOf(descriptor)
-    call.memory.fdstat(statPtr, { filetype: descriptor.file.filetype, flags: descriptor.file.flags, rightsBase: rights.base, rightsInheriting: rights.inheriting })
+    // The C library opens a path from a folder's number with the rights that number passes on, also when the program
+    // has put a file of its own there.
+    const passed = call.process.fds.preopens.get(fd)?.file.rights.inheriting ?? 0n
+    call.memory.fdstat(statPtr, { filetype: descriptor.file.filetype, flags: descriptor.file.flags, rightsBase: rights.base, rightsInheriting: rights.inheriting | passed })
     return E.SUCCESS
   },
   fd_fdstat_set_flags: (call, fd: number, flags: number) => {
@@ -111,14 +114,14 @@ export const ioCalls: CallFamily = {
     return E.SUCCESS
   },
   fd_prestat_get: (call, fd: number, statPtr: number) => {
-    const name = call.process.fds.need(fd).preopenName
+    const name = call.process.fds.preopens.get(fd)?.name
     if (name === undefined) throw fail(E.BADF)
     call.memory.bytes(statPtr, 8).fill(0)
     call.memory.u32(statPtr + 4, new TextEncoder().encode(name).length)
     return E.SUCCESS
   },
   fd_prestat_dir_name: (call, fd: number, namePtr: number, length: number) => {
-    const name = call.process.fds.need(fd).preopenName
+    const name = call.process.fds.preopens.get(fd)?.name
     if (name === undefined) throw fail(E.BADF)
     const bytes = new TextEncoder().encode(name)
     if (unsigned(length) < bytes.length) throw fail(E.NAMETOOLONG)

@@ -4,10 +4,18 @@ import { PathError } from '../../../wasi/fds.js'
 import { MalformedModule, type ModuleInfo, readModuleInfo } from '../../module-info.js'
 import { E } from '../errno.js'
 import { Recent } from './lru.js'
+import { importOwnMemory } from './own-memory.js'
 
 export interface Compiled {
   readonly module: WebAssembly.Module
   readonly info: ModuleInfo
+}
+
+/** NOEXEC, saying why no engine here runs these bytes: what the site is told. */
+export function notAProgram (reason: string): PathError {
+  const refused = new PathError(E.NOEXEC)
+  refused.message = reason
+  return refused
 }
 
 /** A program can write as many distinct modules as it likes, so only the last ones are kept. */
@@ -23,7 +31,7 @@ export class Compiler {
     this.#wasm = wasm
   }
 
-  /** Fails with NOEXEC for a module no engine here reads: cut off, or written wrong. */
+  /** Fails with NOEXEC for a module no engine here reads: cut off, written wrong, or using what it lacks. */
   async compile (bytes: Uint8Array): Promise<Compiled> {
     let key = this.#known.get(bytes)
     if (key === undefined) {
@@ -42,10 +50,11 @@ export class Compiler {
 
   async #compileNew (bytes: Uint8Array): Promise<Compiled> {
     try {
-      const info = readModuleInfo(bytes)
-      return { info, module: await this.#wasm.compile(bytes as Uint8Array<ArrayBuffer>) }
+      const runnable = importOwnMemory(bytes)
+      const info = readModuleInfo(runnable)
+      return { info, module: await this.#wasm.compile(runnable as Uint8Array<ArrayBuffer>) }
     } catch (error) {
-      if (error instanceof MalformedModule || error instanceof this.#wasm.CompileError) throw new PathError(E.NOEXEC)
+      if (error instanceof MalformedModule || error instanceof this.#wasm.CompileError) throw notAProgram(error.message)
       throw error
     }
   }

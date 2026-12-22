@@ -165,6 +165,9 @@ export class Session {
     for (;;) {
       const entries = JSON.parse(decoder.decode(ask(this.#guest, '$dl_log', this.#applied).data)) as LinkEntry[]
       if (entries.length === 0) break
+      // Another thread may have grown the memory to place these. The engine tells a thread of that when it gets to it,
+      // which can be after the thread writes there; asking for no more pages brings this thread's bounds level now.
+      this.#guest.run.memory.grow(0)
       for (const entry of entries) {
         if (entry.op === 'load') {
           const sources = entry.libraries.map((placed: Placed) => this.#source(placed))

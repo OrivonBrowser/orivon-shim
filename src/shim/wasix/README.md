@@ -28,6 +28,11 @@ other way) or a `node:` module outside `tests/`.
   its number and arguments in the thread's channel, adds to a word there that the kernel waits on with
   `Atomics.waitAsync` (where there is none, it posts a message too), and blocks in `Atomics.wait`. The kernel reads the arguments, works, writes the program's memory, and stores the errno.
   It never blocks, so many calls are open at once.
+- **A program with a memory of its own** (an ordinary `wasm32-wasip1` build a shell starts) is rewritten as it is
+  compiled, so that it imports that memory, shared (`kernel/programs/own-memory.ts`). The older `wasi_unstable`
+  snapshot is translated to preview 1 in the guest (`guest/local/unstable.ts`).
+- **A folder's number** stays the folder's for paths when a program puts a file of its own there (`exec 3<file`), and
+  closing that file puts the folder back (`kernel/descriptors.ts`).
 - **Answered in the guest**: clocks, randomness, futexes. A function nobody answers fails with ENOSYS and one
   console line; one a module imports that is not WASIX's ends the program, naming it, only when called.
 - **Contexts, closures, calls of unknown type** are the guest's too (`guest/local/contexts.ts`,
@@ -35,6 +40,11 @@ other way) or a `node:` module outside `tests/`.
   but the first keeps its C stack in pages the guest grows, 1 MiB for the first 32 and 128 KiB after. A closure
   and the loading of a call's arguments are small modules the guest writes (`guest/trampoline.ts`), so no
   JavaScript frame stands between them and the program. From a signal handler a switch answers ENOTSUP.
+  JavaScript frame stands between them and the program.
+- **Libraries** (`dlopen`, and a program linked with shared libraries) are linked in each thread, over the shared
+  memory and its own table (`guest/dynamic/`). The kernel finds and reads the files and keeps a record of what was
+  placed where; every thread repeats it in order, so all agree. A change to a table waits until every other thread
+  that runs has repeated it, which a thread that only computes does at its next call. Nothing is ever unloaded.
 - **Waiting** in the kernel is one primitive, `call.wait`: a condition variable over `Waitable`s. A signal ends
   any wait with INTR, and the end of the process ends every wait.
 - **Ending** a thread is a wasm trap, never a JavaScript exception: a program's `catch_all` catches the latter.
@@ -46,6 +56,9 @@ other way) or a `node:` module outside `tests/`.
 - **Programs** are found through the same files a program sees (links, `/tmp`, `/dev/fd/N`). What the site serves in a
   folder of PATH also looks like a read-only file there to `stat`, `access`, `open` and a listing, which can only name
   the served programs already looked up.
+- **A regular file** read on from where the last read ended is asked for 64 KiB at once, and its stat is kept
+  (`kernel/vfs/fresh.ts`): both until the kernel writes the file, until anything from outside reaches the family (a
+  message, a path looked up, a signal), or for 20 ms. Writes go to the store before the call answers.
 - **Limits** are in `kernel/limits.ts`. A browser holds only so many shared memories at once, so a program
   that cannot be given one is refused with ENOMEM, and the family goes on.
 - **Signals**: the C library keeps the handlers and masks; the kernel marks a signal pending, ends the wait with

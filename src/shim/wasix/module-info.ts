@@ -63,7 +63,7 @@ const HEADER = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]
 /** The most bytes a 64-bit number takes. */
 const LEB_BYTES = 10
 
-class Reader {
+export class Reader {
   readonly bytes: Uint8Array
   at: number
   readonly end: number

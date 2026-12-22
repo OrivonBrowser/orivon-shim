@@ -155,7 +155,7 @@ export const librariesCalls: CallFamily = {
     return E.SUCCESS
   },
   $dl_needed: needed,
-  $dl_open: async (call, pathPtr: number, pathLength: number, libraryPathPtr: number, libraryPathLength: number, flags: number) => {
+  $dl_open: async (call, pathPtr: number, pathLength: number, libraryPathPtr: number, libraryPathLength: number, flags: number): Promise<number | typeof NEVER> => {
     const state = stateOf(call.process)
     const name = call.memory.string(pathPtr, pathLength)
     const libraryPath = libraryPathLength === 0 ? libraryPathOf(call.process.env) : call.memory.string(libraryPathPtr, libraryPathLength).split(':')
@@ -222,7 +222,7 @@ export const librariesCalls: CallFamily = {
     await record(call, state, entry)
     return E.SUCCESS
   },
-  $dl_log: async (call, from: number) => {
+  $dl_log: async (call, from: number): Promise<number | typeof NEVER> => {
     const state = stateOf(call.process)
     // A thread that starts before the program's own libraries are recorded waits for them.
     if (from === 0 && call.thread.tid !== call.process.pid) await until(call, () => state.log.length > 0)
@@ -240,7 +240,7 @@ export const librariesCalls: CallFamily = {
     stateOf(call.process).applied.set(call.thread, count >>> 0)
     return E.SUCCESS
   },
-  $dl_fail: async (call, ptr: number, length: number, code: number) => {
+  $dl_fail: async (call, ptr: number, length: number, code: number): Promise<number | typeof NEVER> => {
     await complain(call, decoder.decode(call.memory.bytes(ptr, length).slice()))
     call.kernel.endProcess(call.process, { code })
     return NEVER

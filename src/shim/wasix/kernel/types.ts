@@ -70,7 +70,16 @@ export interface Descriptor {
   rights?: { readonly base: bigint, readonly inheriting: bigint }
 }
 
+/** A folder a program started with, by the number it keeps. */
+export interface Preopen {
+  /** The name `fd_prestat_dir_name` reports. */
+  readonly name: string
+  readonly file: OpenFile
+}
+
 export interface DescriptorTable {
+  /** By number, still there when the program has put something else on the number or closed that. */
+  readonly preopens: ReadonlyMap<number, Preopen>
   get (fd: number): Descriptor | undefined
   /** The descriptor, or a failure with BADF. */
   need (fd: number): Descriptor

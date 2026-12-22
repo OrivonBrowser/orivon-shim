@@ -42,6 +42,8 @@ export interface Guest {
   end (): never
   /** Set by the part that answers it; called by `attend`. */
   onSignals: (signals: readonly number[]) => void
+  /** Set by the part that runs signal handlers: the signal that ends the program when it now exits with `code`. */
+  endedBy?: (code: number) => number | undefined
   onLibraries: () => void
   /**
    * The function table and the stack pointer of a program that imports them rather than exporting them (a dynamically

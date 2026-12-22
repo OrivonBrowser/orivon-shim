@@ -4,10 +4,13 @@
 #include <dlfcn.h>
 #include <pthread.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
+#include <wasix/closure.h>
 
 #if defined(LIB_one)
 
@@ -68,6 +71,44 @@ static void *late(void *unused) {
   return NULL;
 }
 
+static void adds(uint8_t *arguments, uint8_t *results, void *amount) {
+  *(int *)results = *(int *)arguments + *(int *)amount;
+}
+
+static int (*make(int *amount))(int) {
+  static const wasix_value_type_t i32[] = {WASIX_VALUE_TYPE_I32};
+  wasix_function_pointer_t slot;
+  wasix_closure_allocate(&slot);
+  wasix_closure_prepare((wasix_function_pointer_t)adds, slot, i32, 1, i32, 1, amount);
+  return (int (*)(int))(uintptr_t)slot;
+}
+
+static int ten = 10, hundred = 100, thousand = 1000;
+static int (*_Atomic later)(int);
+static int (*from_thread)(int);
+
+static void *calls_closures(void *early) {
+  printf("thread calls the one made before it: %d\n", ((int (*)(int))early)(1));
+  atomic_store(&turn, 1);
+  while (atomic_load(&later) == NULL) {
+    sched_yield();
+  }
+  printf("thread calls the one made while it ran: %d\n", atomic_load(&later)(2));
+  from_thread = make(&thousand);
+  return NULL;
+}
+
+static atomic_int caught;
+
+static void catch_signal(int number) { atomic_store(&caught, number); }
+
+static void *waits_for_signal(void *unused) {
+  while (atomic_load(&caught) == 0) {
+    sched_yield();
+  }
+  return NULL;
+}
+
 int main(int argc, char **argv) {
   const char *what = argc > 1 ? argv[1] : "basic";
   setvbuf(stdout, NULL, _IONBF, 0);
@@ -117,6 +158,25 @@ int main(int argc, char **argv) {
     pthread_create(&thread, NULL, late, NULL);
     pthread_join(thread, NULL);
     printf("main bump: %d, value %d\n", bump(), *(int *)dlsym(h, "shared_value"));
+  } else if (strcmp(what, "closures") == 0) {
+    int (*first)(int) = make(&ten);
+    printf("main: %d\n", first(5));
+    pthread_t thread;
+    pthread_create(&thread, NULL, calls_closures, (void *)first);
+    while (atomic_load(&turn) == 0) {
+      sched_yield();
+    }
+    atomic_store(&later, make(&hundred));
+    pthread_join(thread, NULL);
+    printf("main calls the one the thread made: %d\n", from_thread(3));
+    printf("free: %d\n", wasix_closure_free((wasix_function_pointer_t)(uintptr_t)first));
+  } else if (strcmp(what, "signal") == 0) {
+    signal(SIGUSR1, catch_signal);
+    pthread_t thread;
+    pthread_create(&thread, NULL, waits_for_signal, NULL);
+    pthread_kill(thread, SIGUSR1);
+    pthread_join(thread, NULL);
+    printf("caught while starting: %d\n", atomic_load(&caught) == SIGUSR1);
   } else if (strcmp(what, "unresolved") == 0) {
     void *h = dlopen("./one.so", RTLD_NOW);
     puts("opened");
