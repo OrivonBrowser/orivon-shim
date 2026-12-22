@@ -2,6 +2,51 @@
   "electron": "44.9.3",
   "platform": "linux",
   "facts": {
+    "later-windows": {
+      "titleBefore": "Given",
+      "titleAfter": "Paged",
+      "untitled": "the app name",
+      "baseTitle": "Base",
+      "sizes": {
+        "given": [
+          400,
+          300
+        ],
+        "content": [
+          400,
+          300
+        ],
+        "untouched": [
+          800,
+          600
+        ],
+        "afterSetSizeWhileHidden": [
+          500,
+          350
+        ]
+      },
+      "lists": {
+        "browserWindows": 3,
+        "baseWindows": 4
+      },
+      "visible": {
+        "shownByDefault": true,
+        "child": true,
+        "hidden": false
+      },
+      "childList": 1,
+      "afterParent": {
+        "childDestroyed": true,
+        "events": [
+          "child:hide",
+          "child:show",
+          "child:resize",
+          "parent:close",
+          "child:closed",
+          "parent:closed"
+        ]
+      }
+    },
     "linux-names": {
       "types": {
         "clipboard.readHTML": "undefined",
