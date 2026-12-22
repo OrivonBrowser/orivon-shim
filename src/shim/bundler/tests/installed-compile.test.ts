@@ -70,8 +70,9 @@ afterAll(() => {
 
 /** Bundles `source` as the entry of the checkout or of the installed layout, and answers the bundle as text with its paths made layout-neutral (`text`) and as esbuild wrote it (`raw`). */
 function compile (layout: 'checkout' | 'installed', source: string, format: Format, target: string, extra: Partial<Probe> = {}): { text: string, raw: string, map?: string, errors?: string[] } {
-  const root = layout === 'checkout' ? REPOSITORY_ROOT : consumer
-  const entry = join(layout === 'checkout' ? join(dir, 'checkout') : consumer, `compile-entry-${format}.js`)
+  // The entry lies in its project's folder in both, so its name under the virtual root is the same.
+  const root = layout === 'checkout' ? join(dir, 'checkout') : consumer
+  const entry = join(root, `compile-entry-${format}.js`)
   writeFileSync(entry, source)
   const probe: Probe & { esbuild: string, plugin: string, cwd: string } = {
     entry, format, target, ...extra,

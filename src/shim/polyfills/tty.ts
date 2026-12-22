@@ -14,6 +14,7 @@ import { otherTtyMember } from './module-refusals.js'
 import { nodeModule } from './module-proxy.js'
 import { registeredFormat } from './process-slots.js'
 import { Duplex } from './stream.js'
+import { pinNames } from '../pin-names.js'
 
 export function isatty (_fd?: number): boolean {
   return false
@@ -365,4 +366,11 @@ export * from './generated/tty.js'
 
 export { ReadStreamClass as ReadStream, WriteStreamClass as WriteStream }
 
-export default nodeModule('tty', { isatty, ReadStream: ReadStreamClass, WriteStream: WriteStreamClass }, otherTtyMember)
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(nodeModule('tty', { isatty, ReadStream: ReadStreamClass, WriteStream: WriteStreamClass }, otherTtyMember), {
+  ReadStream: 'ReadStream',
+  WriteStream: 'WriteStream',
+  'WriteStream#getColorDepth': 'getColorDepth',
+  'WriteStream#hasColors': 'hasColors',
+  isatty: 'isatty'
+})

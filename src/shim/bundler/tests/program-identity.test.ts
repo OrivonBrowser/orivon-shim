@@ -238,12 +238,12 @@ describe('the program identity step', () => {
     expect(await bundled(root, 'main.js', { format: 'iife' })).toEqual(['a 1\n', 'b\n'])
   })
 
-  it('keeps the served path of a forked script out of process.argv[1], and remembers it', async () => {
+  it('leaves process.argv[1] of a forked script as it was forked, and remembers where it is served', async () => {
     const root = write('forked', { 'worker.js': "globalThis.out = { argv: process.argv.slice(1), served: globalThis[Symbol.for('orivon.shim.served')].get('/orivon/app/worker.js') }\n" })
     const built = await esbuild.build({ entryPoints: ['worker.js'], absWorkingDir: root, bundle: true, format: 'iife', platform: 'browser', write: false, plugins: [orivonShimPlugin()] })
-    const boot = "globalThis.location = { origin: 'https://app.test' }; process.argv = ['node', '/dist/worker.js', '--flag']"
+    const boot = "globalThis[Symbol.for('orivon.shim.forked')] = true; globalThis.location = { origin: 'https://app.test' }; process.argv = ['node', '/dist/worker.js', '--flag']"
     const ran = runBundles(dir, [{ text: boot, format: 'iife' }, { text: built.outputFiles[0]!.text, format: 'iife' }], 'none')
-    expect(ran.out).toEqual({ argv: ['/orivon/app/worker.js', '--flag'], served: 'https://app.test/dist/worker.js' })
+    expect(ran.out).toEqual({ argv: ['/dist/worker.js', '--flag'], served: 'https://app.test/dist/worker.js' })
   })
 
   it('names each entry point of a build that has several', async () => {

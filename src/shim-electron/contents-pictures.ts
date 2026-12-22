@@ -8,6 +8,7 @@ import type { Pixels } from './image-codecs.js'
 import type { PageView } from './page-picture-copy.js'
 import { picturePage, type Area } from './page-picture.js'
 import type { ReadAddress } from './page-read.js'
+import { sourceOf, type PictureSource } from './picture-source.js'
 import { printToPdf, readPdfOptions } from './print-pdf.js'
 
 type FrameCallback = (image: unknown, dirty: Area) => void
@@ -68,16 +69,25 @@ export function addContentsPictures (prototype: Record<PropertyKey, any>, curren
     const color = BrowserWindow?.fromWebContents?.(contents)?.getBackgroundColor?.()
     return color === undefined ? undefined : cssColor(color)
   }
+  const pageOf = (contents: Contents, realm = current().realmOf(contents)): PictureSource | undefined => sourceOf(realm, current().readerOf(contents))
   const take = async (contents: Contents, area?: Partial<Area>): Promise<Pixels | null> => {
-    const view = viewOf(contents)
-    if (view === undefined) return null
-    return await picturePage({ view, read: current().readerOf(contents) }, area, under(contents), pictureOptionsOf(contents).offscreen?.scale)
+    const page = pageOf(contents)
+    if (page === undefined) return null
+    return await picturePage(page, area, under(contents), pictureOptionsOf(contents).offscreen?.scale)
+  }
+  /** A picture for a subscription, which outlives the document that went while it was taken. */
+  const frameOf = async (contents: Contents): Promise<Pixels | null> => {
+    const realm = current().realmOf(contents)
+    try { return await take(contents) } catch (error) {
+      if (current().realmOf(contents) === realm) throw error
+      return null
+    }
   }
 
   prototype['capturePage'] = async function (this: Contents, area?: Partial<Area>, _options?: unknown): Promise<unknown> {
     if (this.isDestroyed()) throw new TypeError('Object has been destroyed')
     const given = typeof area === 'object' && area !== null ? area : undefined
-    if (current().realmOf(this) !== undefined && viewOf(this) === undefined) throw new Error('Current display surface not available for capture')
+    if (current().realmOf(this) !== undefined && pageOf(this) === undefined) throw new Error('Current display surface not available for capture')
     return imageOf(await take(this, given))
   }
 
@@ -86,10 +96,10 @@ export function addContentsPictures (prototype: Record<PropertyKey, any>, curren
     if (this.isDestroyed()) throw new TypeError('Object has been destroyed')
     const settings = readPdfOptions(options)
     const made = (prints.get(this) ?? Promise.resolve()).catch(() => {}).then(async () => {
-      const view = frame === undefined ? viewOf(this) : drawn(frame() as PageView | undefined)
+      const page = frame === undefined ? pageOf(this) : pageOf(this, frame() as object | undefined)
       const host = current().global.document as Document | undefined
-      if (view === undefined || host === undefined) throw new Error('Failed to print to PDF: the page has no document this app can read.')
-      return current().bytes(await printToPdf({ view, host, read: current().readerOf(this) }, settings))
+      if (page === undefined || host === undefined) throw new Error('Failed to print to PDF: the page has no document this app can read.')
+      return current().bytes(await printToPdf({ page, host }, settings))
     })
     prints.set(this, made)
     return await made
@@ -104,7 +114,8 @@ export function addContentsPictures (prototype: Record<PropertyKey, any>, curren
     subscriptions.get(this)?.stop()
     subscriptions.set(this, watchFrames({
       view: () => viewOf(this),
-      take: async () => await take(this),
+      apart: () => pageOf(this)?.apart === true,
+      take: async () => await frameOf(this),
       rate: () => SUBSCRIPTION_RATE,
       report: current().report,
       deliver: (pixels, dirty) => { (callback as FrameCallback)(imageOf(first === true ? partOf(pixels, dirty) : pixels), dirty) }
@@ -129,7 +140,8 @@ export function addContentsPictures (prototype: Record<PropertyKey, any>, curren
     if (!wanted) { state.watch?.stop(); state.watch = undefined; return }
     state.watch ??= watchFrames({
       view: () => viewOf(contents),
-      take: async () => await take(contents),
+      apart: () => pageOf(contents)?.apart === true,
+      take: async () => await frameOf(contents),
       rate: () => state.rate,
       report: current().report,
       deliver: (pixels, dirty) => { contents.emit('paint', { preventDefault: () => {}, defaultPrevented: false }, dirty, imageOf(pixels)) }

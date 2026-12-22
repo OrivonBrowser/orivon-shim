@@ -76,7 +76,8 @@ export function reduceOutcomes (events: Array<{ type: string, data: any }>): unk
 export function listFiles (dir: string): Record<string, string> {
   const files: Record<string, string> = {}
   const walk = (folder: string): void => {
-    for (const entry of readdirSync(folder).sort()) {
+    // The shim's fs keeps its marks of the app's root in a folder its own `readdir` never shows (../../../fs/root-index.ts).
+    for (const entry of readdirSync(folder).sort().filter((name) => name !== '.orivon-shim-root')) {
       const full = join(folder, entry)
       if (statSync(full).isDirectory()) walk(full)
       else if (relative(dir, full) !== ENTRY_FILE) files[relative(dir, full).split(sep).join('/')] = readFileSync(full, 'utf8')

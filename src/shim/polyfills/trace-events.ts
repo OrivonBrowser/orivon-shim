@@ -7,6 +7,7 @@ import { invalidArgType, invalidOption } from '../arg-errors.js'
 import { registerBuiltin } from './cjs-builtins.js'
 import { nodeModule } from './module-proxy.js'
 import { format } from './util.js'
+import { pinNames } from '../pin-names.js'
 
 const MAX_TRACING_COUNT = 10
 
@@ -119,4 +120,8 @@ export function getEnabledCategories (): string | undefined {
 const traceEvents = nodeModule('trace_events', { createTracing, getEnabledCategories })
 registerBuiltin('trace_events', traceEvents)
 
-export default traceEvents
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(traceEvents, {
+  createTracing: 'createTracing',
+  getEnabledCategories: 'getEnabledCategories'
+})

@@ -4,6 +4,7 @@
 // holds what a socket announces with 'session', which only an engine socket does.
 
 import { Agent, kDefaultServername, type AgentConstructor, type AgentOptions, type ConnectionOptions, type OnCreate } from './agent.js'
+import { pinNames } from '../pin-names.js'
 import { connectTls, kOwnListener } from '../net/tls.js'
 import { connectNeedsEngine } from '../tls-engine/route.js'
 import { kDial, type NetDialFn } from '../net/socket.js'
@@ -137,5 +138,13 @@ proto._evictSession = function _evictSession (this: HttpsAgent, key: string): vo
 }
 
 Object.defineProperty(HttpsAgent, 'name', { value: 'Agent' })
+// A minified bundle drops a function expression's name, and a bundle renames one that collides, so each is pinned.
+pinNames({ HttpsAgent }, {
+  'HttpsAgent#_cacheSession': '_cacheSession',
+  'HttpsAgent#_evictSession': '_evictSession',
+  'HttpsAgent#_getSession': '_getSession',
+  'HttpsAgent#createConnection': 'createConnection',
+  'HttpsAgent#getName': 'getName'
+})
 
 export const httpsGlobalAgent: HttpsAgent = new HttpsAgent({ keepAlive: true, scheduling: 'lifo', timeout: 5000 })

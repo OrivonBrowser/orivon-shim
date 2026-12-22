@@ -7,6 +7,8 @@ Node's `http2` over the shim's sockets. The module itself is `../polyfills/http2
 | `core.js`, `compat.js`, `util.js` | Node 24.11.1's `lib/internal/http2`, with the module plumbing replaced |
 | `binding.ts` | The `Http2Session` and `Http2Stream` handles those files drive (what `src/node_http2.cc` is in Node) |
 | `turns.ts` | The callbacks of one read, delivered one to a turn of the loop, as `MakeCallback` separates them in Node |
+| `frames-out.ts` | How each frame is written to the socket: in parts, or one buffer for a socket of `net`'s |
+| `resources.ts` | The `async_hooks` resources of `http2`, under Node's names |
 | `internals.ts`, `errors.ts` | The internals of Node the three files require |
 | `engine.ts`, `engine-wasm.generated.ts`, `glue.c` | nghttp2 1.66.0, the version Node embeds, compiled to WebAssembly |
 

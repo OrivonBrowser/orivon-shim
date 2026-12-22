@@ -4,8 +4,10 @@
 
 import { cutPages, measure, type Cut, type Measured } from './print-breaks.js'
 import { writePdf, type PdfLink, type PdfPage, type PdfPicture, type PdfWord } from './pdf-writer.js'
-import { copyOfPage, loadSvg, type PictureDeps } from './page-picture.js'
+import { loadSvg } from './page-picture.js'
 import type { PageView } from './page-picture-copy.js'
+import type { PictureSource } from './picture-source.js'
+import { PAPERS, type Sides } from './print-paper.js'
 
 /** The pixels of an inch of the page's pictures, over the 96 CSS has. */
 const SHARPNESS = 216 / 96
@@ -15,15 +17,6 @@ const SLIGHT = 1e-6
 const MOST_SHRUNK = 2
 /** A picture of a page past this many bytes is written as a JPEG where that is smaller. */
 const LARGE_PICTURE = 1024 * 1024
-
-const PAPERS: Readonly<Record<string, readonly [number, number]>> = {
-  letter: [8.5, 11], legal: [8.5, 14], tabloid: [11, 17], ledger: [17, 11], a0: [33.1, 46.8], a1: [23.4, 33.1], a2: [16.54, 23.4], a3: [11.7, 16.54], a4: [8.27, 11.7], a5: [5.83, 8.27], a6: [4.13, 5.83]
-}
-
-/** The sheets as `@page` names them, in millimetres: the sizes above are rounded. */
-const SHEETS: Readonly<Record<string, readonly [number, number]>> = { a0: [841, 1189], a1: [594, 841], a2: [420, 594], a3: [297, 420], a4: [210, 297], a5: [148, 210], a6: [105, 148] }
-
-interface Sides { readonly top: number, readonly right: number, readonly bottom: number, readonly left: number }
 
 export interface PdfSettings {
   readonly width: number
@@ -100,54 +93,19 @@ export function pagesOf (ranges: string, count: number): number[] {
   return [...wanted].sort((a, b) => a - b)
 }
 
-const UNITS: Readonly<Record<string, number>> = { in: 1, cm: 1 / 2.54, mm: 1 / 25.4, q: 1 / 101.6, pt: 1 / 72, pc: 1 / 6, px: 1 / 96 }
-const inches = (value: string): number | undefined => {
-  const [, amount, unit] = /^(-?[\d.]+)(in|cm|mm|q|pt|pc|px)$/i.exec(value.trim()) ?? []
-  return amount === undefined || unit === undefined ? undefined : Number(amount) * (UNITS[unit.toLowerCase()] ?? 0)
-}
+/** What a copy holds none of, or nothing in: taken out of one that another site's page has written. */
+const NEVER = 'script, iframe, frame, object, embed, link, meta, base'
+/** The document such a copy is put in: nothing loads there but the pictures and the fonts the copy holds. */
+const EMPTY = '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; font-src data:; style-src \'unsafe-inline\'">'
 
-/** A media query as paper of the size of `frame` answers it. */
-export function onPaper (query: string, frame: { matchMedia: (query: string) => { readonly matches: boolean } }): boolean {
-  if (query.trim() === '') return true
-  return query.split(',').some((part) => {
-    const text = part.trim().replace(/\(\s*prefers-color-scheme\s*:\s*(\w+)\s*\)/gi, (_whole, scheme: string) => scheme.toLowerCase() === 'dark' ? '(max-width: -1px)' : '(min-width: 0px)')
-    const [, not, type] = /^(not\s+|only\s+)?(screen|speech|tty|tv|projection|handheld)\b/i.exec(text) ?? []
-    if (type !== undefined) return /^not/i.test(not ?? '')
-    return frame.matchMedia(text.replace(/^((?:not\s+|only\s+)?)print\b/i, '$1all')).matches
-  })
-}
-
-/** What the page's `@page` rules say of every page. */
-function pageRule (view: PageView, media: (query: string) => boolean): { size?: readonly [number, number] | 'landscape' | 'portrait', margins: Partial<Record<keyof Sides, number>> } {
-  const found: { size?: readonly [number, number] | 'landscape' | 'portrait', margins: Partial<Record<keyof Sides, number>> } = { margins: {} }
-  const look = (rules: CSSRuleList): void => {
-    for (const rule of Array.from(rules)) {
-      if (rule.constructor.name === 'CSSMediaRule') { if (media((rule as CSSMediaRule).media.mediaText)) look((rule as CSSMediaRule).cssRules); continue }
-      if (rule.constructor.name !== 'CSSPageRule') { const inner = (rule as CSSGroupingRule).cssRules; if (inner !== undefined && rule.constructor.name !== 'CSSStyleRule') look(inner); continue }
-      const { selectorText, style } = rule as CSSPageRule
-      if (selectorText !== '') continue
-      for (const side of ['top', 'right', 'bottom', 'left'] as const) { const value = inches(style.getPropertyValue(`margin-${side}`).replace(/^0$/, '0px')); if (value !== undefined) found.margins[side] = value }
-      const size = style.getPropertyValue('size').trim()
-      if (size === '') continue
-      const lengths = size.split(/\s+/).map(inches).filter((value) => value !== undefined)
-      const name = (/\b(a[0-6]|letter|legal|ledger|tabloid)\b/i.exec(size)?.[1] ?? '').toLowerCase()
-      const named = SHEETS[name]?.map((side) => side / 25.4) ?? PAPERS[name]
-      const turned = /\blandscape\b/i.test(size)
-      if (lengths.length > 0) found.size = [lengths[0] as number, lengths[1] ?? lengths[0] as number]
-      else if (named !== undefined) found.size = turned ? [Math.max(...named), Math.min(...named)] : [Math.min(...named), Math.max(...named)]
-      else if (turned || /\bportrait\b/i.test(size)) found.size = turned ? 'landscape' : 'portrait'
-    }
-  }
-  for (const sheet of [...Array.from(view.document.styleSheets), ...(view.document.adoptedStyleSheets ?? [])]) {
-    try { if (!sheet.disabled && media(sheet.media.mediaText)) look(sheet.cssRules) } catch { /* another site's: it says nothing of the paper */ }
-  }
-  return found
-}
-
-/** Lays an SVG document out in a hidden frame of the app's own origin, and hands its first element to `use`. */
-async function laidOut<T> (host: Document, svg: string, width: number, height: number, use: (view: PageView, root: Element) => T): Promise<T> {
+/**
+ * Lays an SVG document out in a hidden frame of the app's own origin, and hands its first element to `use`. One whose text is
+ * not the app's (`apart`) has no address there, since whatever opened that outside the frame would have the origin: its
+ * elements are put into the frame's empty document.
+ */
+async function laidOut<T> (host: Document, svg: string, width: number, height: number, apart: boolean, use: (view: PageView, root: Element) => T): Promise<T> {
   const view = host.defaultView ?? globalThis
-  const address = view.URL.createObjectURL(new view.Blob([svg], { type: 'image/svg+xml' }))
+  const address = apart ? undefined : view.URL.createObjectURL(new view.Blob([svg], { type: 'image/svg+xml' }))
   const frame = host.createElement('iframe')
   frame.setAttribute('data-orivon-electron-print', '')
   frame.setAttribute('aria-hidden', 'true')
@@ -158,19 +116,27 @@ async function laidOut<T> (host: Document, svg: string, width: number, height: n
   try {
     await new Promise<void>((resolve) => {
       frame.addEventListener('load', () => { resolve() }, { once: true })
-      frame.src = address
+      if (address === undefined) frame.srcdoc = EMPTY
+      else frame.src = address
       host.documentElement.appendChild(frame)
     })
     const inner = frame.contentWindow as PageView | null
+    if (apart && inner !== null) {
+      const { documentElement } = new view.DOMParser().parseFromString(svg, 'image/svg+xml')
+      for (const element of Array.from(documentElement.querySelectorAll(NEVER))) element.remove()
+      for (const node of Array.from(inner.document.childNodes)) inner.document.removeChild(node)
+      inner.document.append(inner.document.importNode(documentElement, true))
+    }
     let root: Element | null | undefined
     try { root = inner?.document.querySelector('foreignObject')?.firstElementChild } catch { /* the browser's own page, in place of one the policy refused */ }
+    if (apart && (root === null || root === undefined)) throw new Error('Failed to print to PDF: the page answered with no copy of itself that can be laid out.')
     if (inner === null || root === null || root === undefined) throw new Error("The page could not be laid out for paper: its Content-Security-Policy must let a frame be loaded from 'blob:' (frame-src).")
     await inner.document.fonts.ready
     await Promise.all(Array.from(inner.document.images, async (image) => { await image.decode().catch(() => {}) }))
     return use(inner, root)
   } finally {
     frame.remove()
-    view.URL.revokeObjectURL(address)
+    if (address !== undefined) view.URL.revokeObjectURL(address)
   }
 }
 
@@ -220,7 +186,8 @@ function apart (svg: string, view: PageView, fixed: readonly Element[]): { svg: 
   return { svg: styled(`[${PAGED}]{opacity:0!important}`), every: { behind, svg: styled(`foreignObject *{visibility:hidden!important}foreignObject [${PAGED}],foreignObject [${PAGED}] *{visibility:visible!important}`) } }
 }
 
-export interface PrintDeps extends PictureDeps {
+export interface PrintDeps {
+  readonly page: PictureSource
   /** The document a hidden frame is put in for the time of the layout. */
   readonly host: Document
 }
@@ -249,10 +216,10 @@ function marginPage (host: Document, templates: { readonly top: string, readonly
 }
 
 export async function printToPdf (deps: PrintDeps, settings: PdfSettings): Promise<Uint8Array> {
-  const { view, host } = deps
-  const { document } = view
+  const { page, host } = deps
+  const { document } = page
   let paper: readonly [number, number] = settings.landscape ? [settings.height, settings.width] : [settings.width, settings.height]
-  const ruled = pageRule(view, (query) => onPaper(query, { matchMedia: () => ({ matches: true }) }))
+  const ruled = await page.rule()
   // In points, and the margins in the page's pixels, rounded as Chromium rounds them.
   const own = Array.isArray(ruled.size) && settings.cssSize ? ruled.size as readonly [number, number] : undefined
   if (own !== undefined) paper = [Math.round(own[0] * 72), Math.round(own[1] * 72)]
@@ -277,10 +244,8 @@ export async function printToPdf (deps: PrintDeps, settings: PdfSettings): Promi
   const layout = async (shrink: number): Promise<{ svg: string, every: Every | undefined, measured: Measured, width: number, height: number }> => {
     const width = Math.floor(area.width / settings.scale * shrink)
     const height = Math.floor(area.height / settings.scale * shrink)
-    const asked = (feature: string): boolean => paperMatches(view, feature, width, height)
-    const copy = await copyOfPage(deps, (query) => onPaper(query, { matchMedia: (text) => ({ matches: asked(text) }) }), { width, height, backgrounds: settings.backgrounds })
-    const svg = await copy.svg
-    return await laidOut(host, svg, width, height, (inner, root) => {
+    const { svg } = await page.copy({ width, height, backgrounds: settings.backgrounds })
+    return await laidOut(host, svg, width, height, page.apart, (inner, root) => {
       const measured = measure(inner, root)
       return { width, height, measured, ...apart(svg, inner, measured.fixed) }
     })
@@ -313,7 +278,7 @@ export async function printToPdf (deps: PrintDeps, settings: PdfSettings): Promi
   }
   const linkOf = (href: string): PdfLink['to'] | undefined => {
     if (href.startsWith('#')) { const top = measured.targets.get(decodeURIComponent(href.slice(1))); return top === undefined ? undefined : placeOf(top) }
-    try { return new URL(href, document.baseURI).href } catch { return undefined }
+    try { return new URL(href, ruled.base).href } catch { return undefined }
   }
 
   const drawPage = async (cut: Cut): Promise<Pick<PdfPage, 'pictures' | 'words' | 'links'>> => {
@@ -357,9 +322,9 @@ export async function printToPdf (deps: PrintDeps, settings: PdfSettings): Promi
   /** The header and the footer: each a picture of its own, so that neither covers the page. */
   const drawMargins = async (number: number): Promise<Pick<PdfPage, 'pictures' | 'words'>> => {
     if (settings.header === undefined) return { pictures: [], words: [] }
-    const date = new Intl.DateTimeFormat(view.navigator.language, { dateStyle: 'short', timeStyle: 'short' }).format(new Date())
-    const svg = marginPage(host, settings.header, { date, title: document.title, url: view.location.href, pageNumber: String(number + 1), totalPages: String(cuts.length) }, across, down, margins)
-    const found = await laidOut(host, svg, across, down, measure)
+    const date = new Intl.DateTimeFormat(page.navigator.language, { dateStyle: 'short', timeStyle: 'short' }).format(new Date())
+    const svg = marginPage(host, settings.header, { date, title: page.title, url: page.url, pageNumber: String(number + 1), totalPages: String(cuts.length) }, across, down, margins)
+    const found = await laidOut(host, svg, across, down, false, measure)
     const drawn = await loadSvg(document, svg)
     const pictures: PdfPicture[] = []
     for (const [from, long] of [[0, margins.top], [down - margins.bottom, margins.bottom]] as const) {
@@ -380,27 +345,5 @@ export async function printToPdf (deps: PrintDeps, settings: PdfSettings): Promi
     pages.push({ width: paper[0], height: paper[1], links: page.links, pictures: [...around.pictures, ...page.pictures], words: [...page.words, ...around.words] })
   }
   const outline = settings.outline ? measured.headings.flatMap(({ title, level, top }) => { const place = placeOf(top); return place === undefined ? [] : [{ title, level, ...place }] }) : []
-  return await writePdf({ title: document.title, creator: view.navigator.userAgent, date: new Date(), pages, outline })
-}
-
-/** A media query without a type, asked of paper `width` by `height`: the page's own window answers what is not of size. */
-function paperMatches (view: PageView, query: string, width: number, height: number): boolean {
-  const sized = query.replace(/\(\s*(min-|max-)?(width|height)\s*:\s*([^)]+)\)/gi, (whole, bound: string | undefined, side: string, value: string) => {
-    const wanted = lengthOf(value)
-    if (wanted === undefined) return whole
-    const has = side.toLowerCase() === 'width' ? width : height
-    return truth(bound === undefined ? Math.abs(has - wanted) < 0.5 : bound.toLowerCase() === 'min-' ? has >= wanted : has <= wanted)
-  }).replace(/\(\s*(width|height)\s*(<=?|>=?|=)\s*([^)]+)\)/gi, (whole, side: string, sign: string, value: string) => {
-    const wanted = lengthOf(value)
-    if (wanted === undefined) return whole
-    const has = side.toLowerCase() === 'width' ? width : height
-    return truth(sign === '<' ? has < wanted : sign === '<=' ? has <= wanted : sign === '>' ? has > wanted : sign === '>=' ? has >= wanted : has === wanted)
-  }).replace(/\(\s*orientation\s*:\s*(\w+)\s*\)/gi, (_whole, way: string) => truth((way.toLowerCase() === 'landscape') === width > height))
-  return view.matchMedia(sized).matches
-}
-const truth = (value: boolean): string => value ? '(min-width: 0px)' : '(max-width: -1px)'
-const lengthOf = (value: string): number | undefined => {
-  const font = /^([\d.]+)r?em$/.exec(value.trim())?.[1]
-  const read = font === undefined ? inches(value.trim().replace(/^0$/, '0px')) : Number(font) / 6
-  return read === undefined ? undefined : read * 96
+  return await writePdf({ title: page.title, creator: page.navigator.userAgent, date: new Date(), pages, outline })
 }

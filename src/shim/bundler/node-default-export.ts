@@ -6,12 +6,14 @@
 
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import type { PluginBuild } from 'esbuild'
 import { maskSource } from './source-mask.ts'
 
 const NAMESPACE = 'orivon-node-default'
 const MARK = 'orivon-node-default'
+/** What the wrapper imports the module by: no path is written into it, so none has to be spelled as a system spells it. */
+const REAL = './orivon-default-real'
 
 /** The folder's nearest package.json, as parsed. */
 function manifestAbove (file: string): { type?: string, exports?: unknown } | undefined {
@@ -71,11 +73,14 @@ export function registerNodeDefaultExport (build: PluginBuild): void {
     const resolved = await build.resolve(args.path, { kind: args.kind, resolveDir: args.resolveDir, importer: args.importer, pluginData: MARK })
     if (resolved.errors.length > 0 || resolved.external || resolved.namespace !== 'file' || !/\.m?js$/.test(resolved.path)) return undefined
     if (!hasNodeCondition(resolved.path) || !isEsmWithoutDefault(resolved.path) || !commonjsInNode(args.path, args.importer)) return undefined
-    return { path: `${resolved.path}?default.mjs`, namespace: NAMESPACE, pluginData: resolved.path, sideEffects: resolved.sideEffects }
+    // A bundle names each module by its path: one from the build's own folder, so that it names none of the machine's.
+    const named = relative(build.initialOptions.absWorkingDir ?? process.cwd(), resolved.path).replaceAll('\\', '/')
+    return { path: `${named}?default.mjs`, namespace: NAMESPACE, pluginData: resolved.path, sideEffects: resolved.sideEffects }
   })
+  build.onResolve({ filter: /^\.\/orivon-default-real$/, namespace: NAMESPACE }, (args) => ({ path: args.pluginData as string, namespace: 'file' }))
   build.onLoad({ filter: /.*/, namespace: NAMESPACE }, (args) => {
     const file = args.pluginData as string
-    const real = JSON.stringify(file)
-    return { contents: `import * as namespace from ${real}\nexport * from ${real}\nexport default namespace\n`, loader: 'js', resolveDir: dirname(file) }
+    const real = JSON.stringify(REAL)
+    return { contents: `import * as namespace from ${real}\nexport * from ${real}\nexport default namespace\n`, loader: 'js', resolveDir: dirname(file), pluginData: file }
   })
 }
