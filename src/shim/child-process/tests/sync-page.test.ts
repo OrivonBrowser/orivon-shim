@@ -2,11 +2,13 @@
 // page spins while the synchronous helper runs the child (../sync-page.ts).
 
 import { Buffer } from 'buffer'
+import esbuild from 'esbuild'
 import { execFileSync as nodeExecFileSync, execSync as nodeExecSync, spawnSync as nodeSpawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { shimEsbuildPlugin } from '../../tests/support/shim-esbuild-plugin.js'
 import { openRunPage, type RunPage } from './support/page-run.js'
 
 let page: RunPage
@@ -133,4 +135,18 @@ describe('spawnSync and execFileSync beside Node', () => {
     expect(mine.error).toMatchObject({ code: theirs.error && (theirs.error as NodeJS.ErrnoException).code, syscall: (theirs.error as NodeJS.ErrnoException).syscall, spawnargs: ['x'] })
     expect([mine.status, mine.signal]).toEqual([theirs.status, theirs.signal])
   })
+})
+
+describe('the bundle of a program that names a synchronous child', () => {
+  it('gets the module the helper loads beside it, and is told to list it', async () => {
+    const out = mkdtempSync(join(tmpdir(), 'orivon-shim-bundle-'))
+    try {
+      writeFileSync(join(out, 'app.js'), "import { execSync } from 'child_process'\nexecSync('true')\n")
+      const built = await esbuild.build({ entryPoints: [join(out, 'app.js')], outdir: join(out, 'dist'), bundle: true, format: 'esm', platform: 'browser', plugins: [shimEsbuildPlugin()], logLevel: 'silent' })
+      expect(existsSync(join(out, 'dist', 'orivon-shim-sync-run.js'))).toBe(true)
+      expect(built.warnings.map((warning) => warning.text).join('\n')).toContain('orivon-shim-sync-run.js')
+    } finally {
+      rmSync(out, { recursive: true, force: true })
+    }
+  }, 60_000)
 })

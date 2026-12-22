@@ -503,9 +503,12 @@ var SYNC_NAMES = {
 };
 var ALWAYS_PACKAGES = ["better-sqlite3"];
 var ALWAYS = new RegExp(`\\b(?:${SYNC_NAMES.always.join("|")})\\b|['"](?:${ALWAYS_PACKAGES.join("|")})['"]`);
+var CHILD = /\b(?:spawnSync|execSync|execFileSync)\b/;
 var LARGE = new RegExp(`\\b(?:${SYNC_NAMES.large.join("|")})\\b`);
 var SHIM_DIR = fileURLToPath2(new URL("../", import.meta.url));
 var AGENT_NAME = "orivon-shim-sync-agent.js";
+var RUN_NAME = "orivon-shim-sync-run.js";
+var RUN_ENTRY = join2(SHIM_DIR, "child-process", "sync-run.ts");
 var SCRIPT = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 var LOADERS = { ".js": "js", ".cjs": "js", ".mjs": "js", ".jsx": "jsx", ".ts": "ts", ".cts": "ts", ".mts": "ts", ".tsx": "tsx" };
 var ENTRY_SUFFIX = "?orivon-sync";
@@ -528,7 +531,7 @@ async function readSource(build, file) {
   try {
     source = readFileSync3(file, "utf8");
   } catch {
-    return { need: void 0, imports: [], exportsDefault: false };
+    return { child: false, need: void 0, imports: [], exportsDefault: false };
   }
   let code = source;
   try {
@@ -537,7 +540,7 @@ async function readSource(build, file) {
   } catch {
   }
   const imports = [...code.matchAll(IMPORTS)].map((match) => [match[2], match[0].startsWith("require") ? "require-call" : "import-statement"]);
-  return { need: ALWAYS.test(code) ? "always" : LARGE.test(code) ? "large" : void 0, imports, exportsDefault: /\bexport\s*default\b|\bas default\b/.test(code) };
+  return { child: CHILD.test(code), need: ALWAYS.test(code) ? "always" : LARGE.test(code) ? "large" : void 0, imports, exportsDefault: /\bexport\s*default\b|\bas default\b/.test(code) };
 }
 async function needOfEntry(build, entry, isShimTree2, sources) {
   const read = (file) => {
@@ -547,11 +550,13 @@ async function needOfEntry(build, entry, isShimTree2, sources) {
   };
   const seen = /* @__PURE__ */ new Set([entry]);
   let need;
+  let runsChild = false;
   let level = [entry];
-  while (level.length > 0 && need !== "always") {
+  while (level.length > 0 && !(need === "always" && runsChild)) {
     const next = [];
     await Promise.all(level.map(async (file) => {
       const source = await read(file);
+      runsChild ||= source.child;
       if (source.need === "always" || need === void 0) need = source.need ?? need;
       await Promise.all(source.imports.map(async ([specifier, kind]) => {
         const found = await build.resolve(specifier, { kind, resolveDir: dirname3(file), importer: file, namespace: "file" });
@@ -563,7 +568,7 @@ async function needOfEntry(build, entry, isShimTree2, sources) {
     }));
     level = next;
   }
-  return need === void 0 ? void 0 : { need, exportsDefault: (await read(entry)).exportsDefault };
+  return need === void 0 ? void 0 : { need, runsChild, exportsDefault: (await read(entry)).exportsDefault };
 }
 function heldEntry(file, entry, format, shared) {
   const held = JSON.stringify(HELD + file);
@@ -584,13 +589,13 @@ function heldEntry(file, entry, format, shared) {
     ""
   ].join("\n");
 }
-function listed(outDir) {
+function listed(outDir, name) {
   for (const dir of [outDir, dirname3(outDir), dirname3(dirname3(outDir))]) {
     const manifest = join2(dir, ".well-known", "orivon.json");
     if (!existsSync2(manifest)) continue;
     try {
       const { assets } = JSON.parse(readFileSync3(manifest, "utf8"));
-      return Array.isArray(assets) && assets.some((asset) => typeof asset === "string" && asset.split("/").pop() === AGENT_NAME);
+      return Array.isArray(assets) && assets.some((asset) => typeof asset === "string" && asset.split("/").pop() === name);
     } catch {
       return false;
     }
@@ -634,24 +639,39 @@ function registerSyncHold(build, options) {
     const format = build.initialOptions.format ?? (build.initialOptions.platform === "node" ? "cjs" : "iife");
     return { contents: heldEntry(args.path, entry, format, options.shared), loader: "js", resolveDir: dirname3(args.path), watchFiles: [args.path] };
   });
-  build.onEnd((result) => {
+  build.onEnd(async (result) => {
     if (held.size === 0) return;
     const { outdir, outfile, write, absWorkingDir } = build.initialOptions;
     const target = outdir ?? (outfile === void 0 ? void 0 : dirname3(outfile));
     if (target === void 0) return;
     const outDir = resolve3(absWorkingDir ?? process.cwd(), target);
+    const runs = [...held.values()].some((entry) => entry.runsChild);
     if (write !== false) {
       mkdirSync(outDir, { recursive: true });
       copyFileSync(join2(SHIM_DIR, "fs", "sync-agent-worker.js"), join2(outDir, AGENT_NAME));
+      if (runs && result.errors.length === 0) {
+        await build.esbuild.build({
+          entryPoints: [RUN_ENTRY],
+          outfile: join2(outDir, RUN_NAME),
+          bundle: true,
+          format: "esm",
+          platform: "browser",
+          minify: true,
+          legalComments: "eof",
+          logLevel: "silent",
+          plugins: [options.plugin()]
+        });
+      }
     }
-    if (!listed(outDir)) {
+    for (const name of runs ? [AGENT_NAME, RUN_NAME] : [AGENT_NAME]) {
+      if (listed(outDir, name)) continue;
       result.warnings.push({
         id: "orivon-shim-sync-agent",
         pluginName: "orivon-shim",
         location: null,
         notes: [],
         detail: void 0,
-        text: `This program makes synchronous calls that need ${AGENT_NAME}: add "${AGENT_NAME}" to "assets" in the app's .well-known/orivon.json, and serve it beside the bundle.`
+        text: `This program makes synchronous calls that need ${name}: add "${name}" to "assets" in the app's .well-known/orivon.json, and serve it beside the bundle.`
       });
     }
   });
@@ -720,7 +740,9 @@ var PACKAGE_REPLACEMENTS = {
 function shimAssets() {
   return [
     { name: "sqlite3.wasm", path: join3(shimPackageDir("@sqlite.org/sqlite-wasm"), "dist", "sqlite3.wasm") },
-    { name: "orivon-shim-sync-agent.js", path: join3(SHIM_DIR2, "fs", "sync-agent-worker.js") }
+    { name: "orivon-shim-sync-agent.js", path: join3(SHIM_DIR2, "fs", "sync-agent-worker.js") },
+    // What `node -e` and a script of the site's folder run in (child-process/node-program.ts).
+    { name: "orivon-node.js", path: join3(SHIM_DIR2, "child-process", "node-runner.js") }
   ];
 }
 var OWN_TREE_ROWS = {
@@ -883,10 +905,13 @@ function orivonShimPlugin(options = {}) {
     setup(build) {
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier));
       const optional = registerOptions(build, options, PACKAGE_SOURCES, TABLE.virtualRoot);
+      if (options.modules !== "shared") build.initialOptions.inject = [...build.initialOptions.inject ?? [], join3(SHIM_DIR2, "child-process", "signal-client.ts")];
       registerSyncHold(build, {
         shared: options.modules === "shared",
         skip: options.role === "preload" || options.role === "process",
-        isShimTree
+        isShimTree,
+        // The module the helper loads to run a synchronous child is built with the same plugin.
+        plugin: () => orivonShimPlugin()
       });
       registerSourcePass(build, PACKAGE_SOURCES, [...optional.steps, namedFeaturesStep(build, options.modules === "shared", isShimTree)]);
       build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join3(SHIM_DIR2, FEATURE_MODULES[args.path]) } : void 0);

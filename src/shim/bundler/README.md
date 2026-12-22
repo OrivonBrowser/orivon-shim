@@ -73,7 +73,7 @@ on large files holds only where the site is known to hold one. An ES module entr
 classic script runs from a callback, and either still hears `DOMContentLoaded` and `load`. A program that names none is
 built as without this. The plugin writes the helper's file beside the bundle and warns where the app's manifest does not
 list it. A file that names
-`loadEnvFile` is given `fs` and `util` (`named-features.ts`). A program whose synchronous calls hold every load also gets
+`loadEnvFile` is given `fs` and `util` (`named-features.ts`). A program that names a synchronous child also gets
 `orivon-shim-sync-run.js` written beside its bundle, the module the helper loads to run `spawnSync`, `execSync` and
 `execFileSync`; the manifest lists it too.
 

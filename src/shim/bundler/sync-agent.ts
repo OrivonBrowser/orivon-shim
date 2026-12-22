@@ -25,6 +25,8 @@ export const SYNC_NAMES: Readonly<Record<SyncNeed, readonly string[]>> = {
 const ALWAYS_PACKAGES = ['better-sqlite3']
 
 const ALWAYS = new RegExp(`\\b(?:${SYNC_NAMES.always.join('|')})\\b|['"](?:${ALWAYS_PACKAGES.join('|')})['"]`)
+/** The names that run a child while the page waits: the helper loads `RUN_NAME` for them. */
+const CHILD = /\b(?:spawnSync|execSync|execFileSync)\b/
 const LARGE = new RegExp(`\\b(?:${SYNC_NAMES.large.join('|')})\\b`)
 
 const SHIM_DIR = fileURLToPath(new URL('../', import.meta.url))
@@ -43,7 +45,7 @@ const MODULES: Readonly<Record<string, string>> = {
   'orivon-node-shim/sync-hold': join('fs', 'sync-hold.ts')
 }
 
-interface Entry { readonly need: SyncNeed, readonly exportsDefault: boolean }
+interface Entry { readonly need: SyncNeed, readonly exportsDefault: boolean, readonly runsChild: boolean }
 
 export interface SyncHoldOptions {
   /** `modules: 'shared'`: the helper's code is the shared runtime's, so the bundle gets the wait alone. */
@@ -65,21 +67,21 @@ function entryFile (build: PluginBuild, path: string): string | undefined {
   return found === undefined ? undefined : realpathSync(found)
 }
 
-interface Source { readonly need: SyncNeed | undefined, readonly imports: readonly (readonly [string, ImportKind])[], readonly exportsDefault: boolean }
+interface Source { readonly child: boolean, readonly need: SyncNeed | undefined, readonly imports: readonly (readonly [string, ImportKind])[], readonly exportsDefault: boolean }
 
 const IMPORTS = /(?:\brequire\s*\(\s*|\bimport\s*\(\s*|\bimport\s*|\bfrom\s*)(["'])((?:(?!\1)[^\n\\])+)\1/g
 
 /** What a file names and imports, read with its comments left out. A file esbuild cannot compile alone is read as it is. */
 async function readSource (build: PluginBuild, file: string): Promise<Source> {
   let source: string
-  try { source = readFileSync(file, 'utf8') } catch { return { need: undefined, imports: [], exportsDefault: false } }
+  try { source = readFileSync(file, 'utf8') } catch { return { child: false, need: undefined, imports: [], exportsDefault: false } }
   let code = source
   try {
     const loader = build.initialOptions.loader?.[extname(file)] ?? LOADERS[extname(file)] ?? 'js'
     code = (await build.esbuild.transform(source, { loader, minifyWhitespace: true, legalComments: 'none', logLevel: 'silent' })).code
   } catch {}
   const imports = [...code.matchAll(IMPORTS)].map((match) => [match[2]!, match[0].startsWith('require') ? 'require-call' : 'import-statement'] as const)
-  return { need: ALWAYS.test(code) ? 'always' : LARGE.test(code) ? 'large' : undefined, imports, exportsDefault: /\bexport\s*default\b|\bas default\b/.test(code) }
+  return { child: CHILD.test(code), need: ALWAYS.test(code) ? 'always' : LARGE.test(code) ? 'large' : undefined, imports, exportsDefault: /\bexport\s*default\b|\bas default\b/.test(code) }
 }
 
 /**
@@ -94,11 +96,13 @@ async function needOfEntry (build: PluginBuild, entry: string, isShimTree: (file
   }
   const seen = new Set<string>([entry])
   let need: SyncNeed | undefined
+  let runsChild = false
   let level = [entry]
-  while (level.length > 0 && need !== 'always') {
+  while (level.length > 0 && !(need === 'always' && runsChild)) {
     const next: string[] = []
     await Promise.all(level.map(async (file) => {
       const source = await read(file)
+      runsChild ||= source.child
       if (source.need === 'always' || need === undefined) need = source.need ?? need
       await Promise.all(source.imports.map(async ([specifier, kind]) => {
         const found = await build.resolve(specifier, { kind, resolveDir: dirname(file), importer: file, namespace: 'file' })
@@ -110,7 +114,7 @@ async function needOfEntry (build: PluginBuild, entry: string, isShimTree: (file
     }))
     level = next
   }
-  return need === undefined ? undefined : { need, exportsDefault: (await read(entry)).exportsDefault }
+  return need === undefined ? undefined : { need, runsChild, exportsDefault: (await read(entry)).exportsDefault }
 }
 
 /** The entry in place of `file`: the wait, then the program. */
@@ -192,8 +196,7 @@ export function registerSyncHold (build: PluginBuild, options: SyncHoldOptions):
     const target = outdir ?? (outfile === undefined ? undefined : dirname(outfile))
     if (target === undefined) return
     const outDir = resolve(absWorkingDir ?? process.cwd(), target)
-    // A program that holds every load may run a synchronous child, which the helper loads its own module for.
-    const runs = [...held.values()].some((entry) => entry.need === 'always')
+    const runs = [...held.values()].some((entry) => entry.runsChild)
     if (write !== false) {
       mkdirSync(outDir, { recursive: true })
       copyFileSync(join(SHIM_DIR, 'fs', 'sync-agent-worker.js'), join(outDir, AGENT_NAME))
