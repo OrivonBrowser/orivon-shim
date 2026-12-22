@@ -166,7 +166,7 @@ describe('what the build tells a person', () => {
   const printed = async (dir: string, entry: string, options: BuildOptions, shim: ShimPluginOptions = {}): Promise<{ lines: string[], warnings: string[] }> => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      const { warnings } = await bundle(dir, entry, { external: ['async_hooks'], ...options }, shim)
+      const { warnings } = await bundle(dir, entry, options, shim)
       return { lines: warn.mock.calls.map(([line]) => String(line)), warnings: warnings.map(({ text }) => text) }
     } finally {
       warn.mockRestore()
@@ -189,7 +189,7 @@ describe('what the build tells a person', () => {
 
   it('leaves a build that bundles nothing as it is, and says that the store is lost there', async () => {
     const dir = app({ 'entry.mjs': `${STORE}als.run('S', async () => { await 0; console.log(JSON.stringify(als.getStore() === 'S')) })\n` })
-    const { lines } = await printed(dir, 'entry.mjs', { bundle: false, external: undefined, logLevel: 'warning' })
+    const { lines } = await printed(dir, 'entry.mjs', { bundle: false, logLevel: 'warning' })
     expect(lines.join()).toContain('bundle: true')
     expect(output(dir)).not.toContain('$oc$')
     expect(run(join(dir, 'out.mjs'))).toBe(true)
