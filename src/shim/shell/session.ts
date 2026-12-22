@@ -7,13 +7,15 @@ import { resolve } from 'path/posix'
 import fsp from '../fs/promises.js'
 import { loadEngine, type CommandContext, type Engine, type ShellResult } from './engine.js'
 import type { Bash, ShellCommand } from './engine.generated.mjs'
+import { env } from './env.js'
 import { shellFiles } from './files.js'
 import { notFound, shellWords } from './messages.js'
 import { Jobs, SIGNALS, trap } from './jobs.js'
 import { pipeline, type Io } from './pipe.js'
 import { BACKGROUND, CANNOT_OPEN, LAST_JOB, PIPELINE, SNAPSHOT, STATUS, endsOpen, rewriteShell, type Job, type Stage, type Tables } from './rewrite.js'
-import { DIRECT, PROGRAM, hasSyntaxError, needsInput, prepareScript, word } from './script.js'
+import { DIRECT, PROGRAM, hasSyntaxError, needsInput, prepareScript, rewritePaths, word } from './script.js'
 import { tar, uname } from './tools.js'
+import { xargs } from './xargs.js'
 import { shellStart, type ShellStart } from '../child-process/shell.js'
 import type { ProgramStarter, ShellRequest } from './run.js'
 
@@ -67,10 +69,8 @@ class Session {
     this.io = { ...outer, signal: this.controller.signal }
     const bundled = bash.commands
     this.#bundled = bundled
-    for (const name of ['env', 'printenv']) {
-      const own = bundled.get(name) as ShellCommand
-      bundled.set(name, { ...own, execute: async (args, context) => await own.execute(args, { ...context, exportedEnv: environment(context) }) })
-    }
+    const printenv = bundled.get('printenv') as ShellCommand
+    bundled.set('printenv', { ...printenv, execute: async (args, context) => await printenv.execute(args, { ...context, exportedEnv: environment(context) }) })
     // GNU's count is seven columns wide, which scripts cut by column.
     const uniq = bundled.get('uniq') as ShellCommand
     bundled.set('uniq', {
@@ -83,6 +83,8 @@ class Session {
     })
     const add = (name: string, execute: ShellCommand['execute']): void => { bundled.set(name, { name, trusted: true, execute }) }
     const { engine, request } = line
+    add('env', async (args, context) => await env(args, context, environment(context)))
+    add('xargs', async (args, context) => await xargs(args, context, environment(context)))
     add('uname', async (args) => uname(args))
     add('umask', async (args) => ({ stdout: args.length === 0 ? '0022\n' : '', stderr: '', exitCode: 0 }))
     add('ulimit', async (args) => ({ stdout: args.length < 2 ? 'unlimited\n' : '', stderr: '', exitCode: 0 }))
@@ -142,7 +144,9 @@ class Session {
     const result = await own.execute(args, context)
     if (result.stdout !== '') this.io.write(out, bytesOf(result))
     if (errors !== undefined && result.stderr !== '') this.io.write(errors, Buffer.from(this.words(result.stderr)))
-    return { ...result, stdout: '', stderr: errors === undefined ? result.stderr : '' }
+    // The engine's count of what a result holds no longer fits one that is emptied, which it refuses.
+    const { internalOutputAccounting: _counted, ...rest } = result as ShellResult & { internalOutputAccounting?: unknown }
+    return { ...rest, stdout: '', stderr: errors === undefined ? result.stderr : '' }
   }
 
   /** Where a shell inside this one writes and reads, and what hands its output back where it is not written now. */
@@ -374,9 +378,14 @@ async function interpret (line: Line, io: Io, run: Script): Promise<number> {
   if (found !== undefined) {
     const known = new Set(engine.getCommandNames())
     for (const name of [...SHELL_WORDS, DIRECT]) known.add(name)
+    // The engine parses again for each command a utility runs (`find -exec`, `xargs`, `timeout`), and what that command
+    // writes goes where the utility's own output goes: only the line itself is rewritten to write at once.
+    let ofLine = true
     bash.registerTransformPlugin({
       name: 'orivon',
       transform: ({ ast }) => {
+        if (!ofLine) return { ast: rewritePaths(ast) }
+        ofLine = false
         session.tables = rewriteShell(ast, engine, request.shell, known)
         const prepared = prepareScript(ast)
         if (run.reached !== undefined) (prepared.statements as unknown[]).push({ type: 'Statement', pipelines: [{ type: 'Pipeline', commands: [{ type: 'SimpleCommand', name: word('__orivon_reached'), args: [], assignments: [], redirections: [], line: 1 }], negated: false }], operators: [], background: false })

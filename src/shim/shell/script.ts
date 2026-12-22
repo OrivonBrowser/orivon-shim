@@ -48,7 +48,7 @@ export function eachNode (value: unknown, visit: (node: ShellNode) => void): voi
 }
 
 /** A name with a slash is a program or a script by its path; `spawn` gives `/bin/ls` the utility where the app ships no program there. */
-function rewritePaths (ast: ShellNode): void {
+export function rewritePaths (ast: ShellNode): ShellNode {
   eachNode(ast, (node) => {
     if (node.type !== 'SimpleCommand') return
     const name = literal(node.name as ShellNode | null)
@@ -56,6 +56,7 @@ function rewritePaths (ast: ShellNode): void {
     node.args = [word(name), ...node.args as ShellNode[]]
     node.name = word(PROGRAM)
   })
+  return ast
 }
 
 export function redirect (node: ShellNode): { fd: number, operator: string, target: string | undefined } {
@@ -76,6 +77,8 @@ function reads (command: ShellNode): boolean {
   if (name === 'bash' || name === 'sh') return args.length === 0
   const free = Object.hasOwn(INPUT_READERS, name) ? INPUT_READERS[name] : undefined
   if (free === undefined) return false
+  // `xargs -a file` takes its items from the file, and leaves the input alone.
+  if (name === 'xargs' && args.some((arg) => /^(-a|--arg-file)/.test(literal(arg) ?? ''))) return false
   const operands = args.map(literal).filter((arg) => arg === undefined || arg === '-' || !arg.startsWith('-'))
   return operands.includes('-') || operands.length <= free
 }
