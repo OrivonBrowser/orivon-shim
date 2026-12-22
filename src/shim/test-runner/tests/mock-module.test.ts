@@ -26,7 +26,7 @@ const BODY = `async (mock, imp, req, at) => {
   try { mock.module(at('dep.mjs'), {}) } catch (e) { out.push(e.code) }
   esm.restore()
   out.push((await imp(at('dep.mjs'))).a)
-  const cjs = mock.module('./dep.cjs', { namedExports: { a: 2, b: 3 } })
+  const cjs = mock.module(at('dep.cjs'), { namedExports: { a: 2, b: 3 } })
   out.push(req('./dep.cjs'))
   cjs.restore()
   out.push(req('./dep.cjs'))

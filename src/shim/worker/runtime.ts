@@ -23,10 +23,10 @@ const parent: ParentChannel = {
 // Imported where the thread starts, not here: `worker_threads` reads the thread's identity as it evaluates, which the
 // runtime publishes only once a thread's start has arrived.
 const loadThreadBuiltins: LoadThreadBuiltins = async () => {
-  const [workerThreads, childProcess, wasi] = await Promise.all([
-    import('../polyfills/worker-threads.js'), import('../child-process/index.js'), import('../wasi/node-wasi.js')
+  const [workerThreads, childProcess, wasi, test] = await Promise.all([
+    import('../polyfills/worker-threads.js'), import('../child-process/index.js'), import('../wasi/node-wasi.js'), import('../test-runner/index.js')
   ])
-  return { worker_threads: workerThreads.default, child_process: childProcess.default, wasi: wasi.default }
+  return { worker_threads: workerThreads.default, child_process: childProcess.default, wasi: wasi.default, 'node:test': test.default }
 }
 
 scope.onmessage = (event) => {

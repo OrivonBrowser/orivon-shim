@@ -26,7 +26,7 @@ test.only('beta one', () => {})
 test('beta two', () => { throw new Error('x') })
 describe('group', () => { it('alpha inner', () => {}); it.only('other', async () => { await new Promise((r) => setTimeout(r, 30)) }) })`
 
-const scrub = (text: string): string => text.replace(/duration_ms:? .*/g, 'duration_ms').replace(/location: .*|at .*:\d+:\d+.*|stack:.*\n(\s{4,}.*\n)*/g, '').replace(/^\s*\n/gm, '')
+const scrub = (text: string): string => text.replace(/duration_ms:? .*/g, 'duration_ms').replace(/^ *location: .*\n/gm, '').replace(/^( *)stack: \|-\n(\1 +.*\n)*/gm, '')
 
 async function both (name: string, execArgv: string[], nodeOptions = ''): Promise<void> {
   const file = join(disk.root, `${name}.test.cjs`)
@@ -95,13 +95,11 @@ describe('the --test-* flags beside Node', () => {
     const names: string[] = []
     const harness = createHarness({ processEvents: false, reporters: [], setExitCode: () => {}, activeResources: () => Array<string>(pending).fill('Timeout') })
     harness.reporter.on('data', (event: { type: string, data: { name: string } }) => { if (event.type === 'test:pass') names.push(event.data.name) })
-    void harness.test('first', () => {
-      pending++
-      setTimeout(() => {
-        pending--
-        void harness.test('later', () => {})
-      }, 40)
-    })
+    void harness.test('first', () => { pending = 1 })
+    setTimeout(() => {
+      pending = 0
+      void harness.test('later', () => {})
+    }, 40)
     await harness.finished()
     expect(names).toEqual(['first', 'later'])
   })

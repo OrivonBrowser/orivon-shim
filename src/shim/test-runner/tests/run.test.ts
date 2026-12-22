@@ -12,6 +12,7 @@ import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
 import type { FileThread, StartFileThread } from '../runner.js'
 import { runWith } from '../runner.js'
+import '../index.js'
 
 const files: Record<string, string> = {
   'a.test.js': "const { test } = require('node:test')\ntest('alpha', () => {})\ntest.only('beta only', () => {})\ntest('gamma', () => {})\n",
@@ -38,6 +39,8 @@ afterAll(() => {
 
 const startThread: StartFileThread = async (run) => {
   vi.resetModules()
+  // As the thread's script does first: `require('node:test')`.
+  await import('../index.js')
   const { runTestFileInThread } = await import('../file-child.js')
   const listeners = new Map<string, (value: unknown) => void>()
   const thread: FileThread = { on: (event, listener) => listeners.set(event, listener), terminate: () => {} }
@@ -81,21 +84,22 @@ const shimLines = async (options: object): Promise<string[]> => await lines(runW
 describe('run() beside Node', () => {
   const list = ['a.test.js', 'b.test.js', 'c.test.js', 'd.test.js', 'e.test.mjs']
 
-  it('isolation process, failing files included', async () => {
-    expect(await shimLines({ files: list })).toEqual(nodeLines({ files: list }))
-  }, 30_000)
-
+  // First: the thread stand-in resets the module registry, which the loader of a later in-page run would then share.
   it('isolation none', async () => {
     expect(await shimLines({ files: list.filter((name) => name !== 'a.test.js'), isolation: 'none' })).toEqual(nodeLines({ files: list.filter((name) => name !== 'a.test.js'), isolation: 'none' }))
+  }, 30_000)
+
+  it('finds the files the default patterns name', async () => {
+    expect(await shimLines({ isolation: 'none', testNamePatterns: 'nothing' })).toEqual(nodeLines({ isolation: 'none', testNamePatterns: 'nothing' }))
+  }, 30_000)
+
+  it('isolation process, failing files included', async () => {
+    expect(await shimLines({ files: list })).toEqual(nodeLines({ files: list }))
   }, 30_000)
 
   it('only, and a shard, in isolation process', async () => {
     const options = { files: list, only: true, shard: { index: 1, total: 2 } }
     expect(await shimLines(options)).toEqual(nodeLines(options))
-  }, 30_000)
-
-  it('finds the files the default patterns name', async () => {
-    expect(await shimLines({ isolation: 'none', testNamePatterns: 'nothing' })).toEqual(nodeLines({ isolation: 'none', testNamePatterns: 'nothing' }))
   }, 30_000)
 
   it('refuses what Node refuses, and watch and coverage by name', () => {

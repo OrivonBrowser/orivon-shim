@@ -29,7 +29,7 @@ export function serializeValue (value: unknown, seen = new Set<unknown>()): unkn
     seen.add(value)
     const props: Record<string, unknown> = { message: value.message, stack: value.stack }
     if (value.name !== Object.getPrototypeOf(value)?.name) props.name = value.name
-    for (const key of [...Object.keys(value), 'cause']) {
+    for (const key of new Set([...Object.keys(value), 'cause'])) {
       if (!(key in value)) continue
       props[key] = serializeValue((value as unknown as Record<string, unknown>)[key], seen)
     }
