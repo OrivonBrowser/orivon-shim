@@ -8,10 +8,13 @@
 // What other files add to `electron` (`session`, `webFrame`) is read off the realm's `electron` module, which the
 // env answers, at each use: a part imports no other file's exports.
 
+import { runEditCommand, type EditCommand } from './edit-commands.js'
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
+import { addStyle } from './insert-css.js'
 import { createNavigationHistory, createPageHistory, type NavigationHistory, type PageHistory } from './navigation-history.js'
 import { createDebugger, type ElectronDebugger } from './web-contents-debugger.js'
+import { createPageAudio, type PageAudio } from './page-audio.js'
 import type { CreateWindowModel, IpcMainLike, IpcSide, RealmGlobal, SenderFrame, WebContentsLike } from './seams.js'
 import { unimplementedMember } from './unimplemented.js'
 import { createPageLoad, fileAddress, type LoadFileOptions, type PageLoad, type PageSeat, type PageWindow } from './window-load.js'
@@ -33,7 +36,8 @@ interface State {
   /** The moves and counts of the page's history (`navigation-history.ts`). */
   readonly history: PageHistory
   /** What `insertCSS` added, by the key it answered. */
-  readonly styles: Map<string, { remove: () => void }>
+  readonly styles: Map<string, () => void>
+  readonly audio: PageAudio
   opener: OpenHandler | undefined
   /** The realm whose `open` and clicks are put to `opener`. */
   watched: RealmGlobal | undefined
@@ -202,6 +206,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       side,
       url,
       history: createPageHistory(() => seat.realm()),
+      audio: createPageAudio(() => seat.realm()),
       load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open }),
       styles: new Map(),
       opener: undefined,
@@ -214,12 +219,17 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       chosen: {}
     }
     this[STATE] = state
-    this.navigationHistory = createNavigationHistory(() => seat.realm())
+    this.navigationHistory = createNavigationHistory(() => seat.realm(), url)
+    seat.onMove?.(() => {
+      state.watched = undefined
+      watchOpens(state)
+      state.audio.moved()
+    })
     // A page nothing holds loads by itself, whether or not main ever loads a window: what it is sent flows from its own DOM ready.
     const host = seat.host()
     if (host !== undefined && !host.held) void host.whenDomReady().then(open)
     // A handler set before the frame of a later window exists takes effect as the frame joins, ahead of the frame's scripts.
-    if (seat.foreign) void seat.whenHost().then(() => { watchOpens(state) })
+    if (seat.foreign) void seat.whenHost().then(() => { watchOpens(state); state.audio.moved() })
   }
 
   /**
@@ -321,25 +331,38 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     return await page.eval(String(code))
   }
 
-  /** Adds `css` to the page as a style element at the end of its head, and answers the key that removes it. The options are not read. */
+  /** Adds `css` to the page, past any policy of its own (`insert-css.ts`), and answers the key that removes it. The options are not read. */
   async insertCSS (css: string, _options?: unknown): Promise<string> {
     const state = this[STATE]
-    const document = state.seat.realm()?.document
-    if (document === undefined) throw refuse('webContents.insertCSS', 'invalid-usage', 'this webContents has no page yet to add the style to.')
-    const style = document.createElement('style')
-    style.textContent = String(css)
-    ;(document.head ?? document.documentElement).appendChild(style)
+    const remove = addStyle(state.seat.realm(), String(css))
+    if (remove === undefined) throw refuse('webContents.insertCSS', 'invalid-usage', 'this webContents has no page yet to add the style to.')
     const key = `orivon-css-${String(++inserted)}`
-    state.styles.set(key, style)
+    state.styles.set(key, remove)
     return key
   }
 
   /** Removes what `insertCSS` added under `key`. A key it never answered removes nothing. */
   async removeInsertedCSS (key: string): Promise<void> {
     const { styles } = this[STATE]
-    styles.get(key)?.remove()
+    styles.get(key)?.()
     styles.delete(key)
   }
+
+  /** The editing commands of the page's focused document (`edit-commands.ts`). */
+  undo (): void { edit(this, 'undo') }
+  redo (): void { edit(this, 'redo') }
+  cut (): void { edit(this, 'cut') }
+  copy (): void { edit(this, 'copy') }
+  paste (): void { edit(this, 'paste') }
+  pasteAndMatchStyle (): void { edit(this, 'pasteAndMatchStyle') }
+  delete (): void { edit(this, 'delete') }
+  selectAll (): void { edit(this, 'selectAll') }
+  unselect (): void { edit(this, 'unselect') }
+
+  /** The page's own sound (`page-audio.ts`). */
+  setAudioMuted (muted: boolean): void { this[STATE].audio.setMuted(Boolean(muted)) }
+  isAudioMuted (): boolean { return this[STATE].audio.isMuted() }
+  isCurrentlyAudible (): boolean { return this[STATE].audio.isAudible() }
 
   /** The browser's DevTools are the person's to open: these four do nothing, and none is ever open. */
   openDevTools (_options?: unknown): void {}
@@ -415,6 +438,8 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     return state.noSession
   }
 }
+
+function edit (contents: WebContents, command: EditCommand): void { runEditCommand(contents[STATE].seat.realm(), command) }
 
 /** What a closed view's `webContents` refuses with. */
 function destroyedError (api: string): Error {

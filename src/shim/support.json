@@ -5296,36 +5296,6 @@
         },
         {
           "level": "different",
-          "members": ["setFullScreen"],
-          "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
-          "report": "does nothing: the browser owns the window",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["setSimpleFullScreen"],
-          "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
-          "report": "does nothing: the browser owns the window",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["setKiosk"],
-          "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
-          "report": "does nothing: the browser owns the window",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["setSkipTaskbar"],
           "note": "Do nothing: the browser owns the tab's window, so a page cannot size, move, stack, hide or decorate it.",
           "report": "does nothing: the browser owns the window",
@@ -5629,28 +5599,6 @@
         },
         {
           "level": "different",
-          "members": ["isKiosk"],
-          "note": "Answer `false`, as a plain tab would. A page cannot tell a minimized window from a hidden tab: `isVisible()` says that.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["isSimpleFullScreen"],
-          "note": "Answer `false`, as a plain tab would. A page cannot tell a minimized window from a hidden tab: `isVisible()` says that.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["isModal"],
           "note": "Answer `false`, as a plain tab would. A page cannot tell a minimized window from a hidden tab: `isVisible()` says that.",
           "report": "always false",
@@ -5861,17 +5809,61 @@
         {
           "level": "different",
           "members": ["getNormalBounds"],
-          "note": "Answers an empty rectangle: a page does not know the window's size when it is not maximized.",
-          "report": "always an empty rectangle",
+          "note": "Answers the current bounds, or, while the window is maximized or full screen, the ones last read before it was.",
+          "report": "the bounds last read before filling the screen",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
-          "returns": {
-            "x": 0,
-            "y": 0,
-            "width": 0,
-            "height": 0
-          },
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setFullScreen"],
+          "note": "The tab's window shows its page full screen, or leaves it: at once just after a click or a key, and else at the next one, because the browser allows it only then. `isKiosk` and `isSimpleFullScreen` answer what was set. The person can leave full screen at any time, and a kiosk does not hold them. A hidden window does nothing.",
+          "report": "full screen of the page, after a click or a key",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setSimpleFullScreen"],
+          "note": "The tab's window shows its page full screen, or leaves it: at once just after a click or a key, and else at the next one, because the browser allows it only then. `isKiosk` and `isSimpleFullScreen` answer what was set. The person can leave full screen at any time, and a kiosk does not hold them. A hidden window does nothing.",
+          "report": "full screen of the page, after a click or a key",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setKiosk"],
+          "note": "The tab's window shows its page full screen, or leaves it: at once just after a click or a key, and else at the next one, because the browser allows it only then. `isKiosk` and `isSimpleFullScreen` answer what was set. The person can leave full screen at any time, and a kiosk does not hold them. A hidden window does nothing.",
+          "report": "full screen of the page, after a click or a key",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isSimpleFullScreen"],
+          "note": "The tab's window shows its page full screen, or leaves it: at once just after a click or a key, and else at the next one, because the browser allows it only then. `isKiosk` and `isSimpleFullScreen` answer what was set. The person can leave full screen at any time, and a kiosk does not hold them. A hidden window does nothing.",
+          "report": "full screen of the page, after a click or a key",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isKiosk"],
+          "note": "The tab's window shows its page full screen, or leaves it: at once just after a click or a key, and else at the next one, because the browser allows it only then. `isKiosk` and `isSimpleFullScreen` answer what was set. The person can leave full screen at any time, and a kiosk does not hold them. A hidden window does nothing.",
+          "report": "full screen of the page, after a click or a key",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
           "side": "main"
         },
         {
@@ -6183,7 +6175,7 @@
         {
           "level": "different",
           "members": ["executeJavaScript"],
-          "note": "`executeJavaScript` runs the code in the page with the page's own `eval`, once it has stopped loading, and answers the value as that page made it, with no copy. In a window's page there is one world, so the code sees what the preload and the page defined. A view's `about:blank` or written page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` adds a `style` element to the page, and `removeInsertedCSS` removes it by the key `insertCSS` answered.",
+          "note": "`executeJavaScript` runs the code in the page with the page's own `eval`, once it has stopped loading, and answers the value as that page made it, with no copy. In a window's page there is one world, so the code sees what the preload and the page defined. A view's `about:blank` or written page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` adds a style the page's own `<meta>` policy does not drop (a constructed sheet; a `<style>` element for CSS with `@import`), and `removeInsertedCSS` removes it by the key `insertCSS` answered. A page whose own `<meta>` policy leaves `'unsafe-eval'` out of `script-src` refuses `eval`, so `executeJavaScript` rejects there with `EvalError` until the policy names it.",
           "report": "a window's one world; a view's page has a world of its own",
           "absent": false,
           "behaviour": "different",
@@ -6193,8 +6185,8 @@
         {
           "level": "different",
           "members": ["insertCSS"],
-          "note": "`executeJavaScript` runs the code in the page with the page's own `eval`, once it has stopped loading, and answers the value as that page made it, with no copy. In a window's page there is one world, so the code sees what the preload and the page defined. A view's `about:blank` or written page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` adds a `style` element to the page, and `removeInsertedCSS` removes it by the key `insertCSS` answered.",
-          "report": "a style element of the page",
+          "note": "`executeJavaScript` runs the code in the page with the page's own `eval`, once it has stopped loading, and answers the value as that page made it, with no copy. In a window's page there is one world, so the code sees what the preload and the page defined. A view's `about:blank` or written page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` adds a style the page's own `<meta>` policy does not drop (a constructed sheet; a `<style>` element for CSS with `@import`), and `removeInsertedCSS` removes it by the key `insertCSS` answered. A page whose own `<meta>` policy leaves `'unsafe-eval'` out of `script-src` refuses `eval`, so `executeJavaScript` rejects there with `EvalError` until the policy names it.",
+          "report": "a style the page's policy does not drop",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -6203,8 +6195,8 @@
         {
           "level": "different",
           "members": ["removeInsertedCSS"],
-          "note": "`executeJavaScript` runs the code in the page with the page's own `eval`, once it has stopped loading, and answers the value as that page made it, with no copy. In a window's page there is one world, so the code sees what the preload and the page defined. A view's `about:blank` or written page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` adds a `style` element to the page, and `removeInsertedCSS` removes it by the key `insertCSS` answered.",
-          "report": "a style element of the page",
+          "note": "`executeJavaScript` runs the code in the page with the page's own `eval`, once it has stopped loading, and answers the value as that page made it, with no copy. In a window's page there is one world, so the code sees what the preload and the page defined. A view's `about:blank` or written page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` adds a style the page's own `<meta>` policy does not drop (a constructed sheet; a `<style>` element for CSS with `@import`), and `removeInsertedCSS` removes it by the key `insertCSS` answered. A page whose own `<meta>` policy leaves `'unsafe-eval'` out of `script-src` refuses `eval`, so `executeJavaScript` rejects there with `EvalError` until the policy names it.",
+          "report": "a style the page's policy does not drop",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -6323,7 +6315,7 @@
         {
           "level": "different",
           "members": ["isDevToolsOpened"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
+          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools.",
           "report": "always false",
           "absent": false,
           "behaviour": "inert",
@@ -6334,7 +6326,7 @@
         {
           "level": "different",
           "members": ["isDevToolsFocused"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
+          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools.",
           "report": "always false",
           "absent": false,
           "behaviour": "inert",
@@ -6345,29 +6337,7 @@
         {
           "level": "different",
           "members": ["isCrashed"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["isAudioMuted"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["isCurrentlyAudible"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
+          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools.",
           "report": "always false",
           "absent": false,
           "behaviour": "inert",
@@ -6378,7 +6348,7 @@
         {
           "level": "different",
           "members": ["isBeingCaptured"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
+          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools.",
           "report": "always false",
           "absent": false,
           "behaviour": "inert",
@@ -6389,12 +6359,42 @@
         {
           "level": "different",
           "members": ["isOffscreen"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools or sound.",
+          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools.",
           "report": "always false",
           "absent": false,
           "behaviour": "inert",
           "kind": "instance",
           "returns": false,
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setAudioMuted"],
+          "note": "Mute the page's own sound and answer what was set. A muted page's `audio` and `video` elements are silent, the ones it has and the ones it plays later, and the page goes on reading the `muted` it set. Web Audio is muted for connections to the speakers made after the first mute: a context connected before it goes on sounding. `isCurrentlyAudible` answers whether an element of the page is playing and not muted; sound made with Web Audio alone reads `false`.",
+          "report": "mutes the page's media, not the tab",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isAudioMuted"],
+          "note": "Mute the page's own sound and answer what was set. A muted page's `audio` and `video` elements are silent, the ones it has and the ones it plays later, and the page goes on reading the `muted` it set. Web Audio is muted for connections to the speakers made after the first mute: a context connected before it goes on sounding. `isCurrentlyAudible` answers whether an element of the page is playing and not muted; sound made with Web Audio alone reads `false`.",
+          "report": "mutes the page's media, not the tab",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isCurrentlyAudible"],
+          "note": "Mute the page's own sound and answer what was set. A muted page's `audio` and `video` elements are silent, the ones it has and the ones it plays later, and the page goes on reading the `muted` it set. Web Audio is muted for connections to the speakers made after the first mute: a context connected before it goes on sounding. `isCurrentlyAudible` answers whether an element of the page is playing and not muted; sound made with Web Audio alone reads `false`.",
+          "report": "mutes the page's media, not the tab",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
           "side": "main"
         },
         {
@@ -6469,18 +6469,8 @@
         },
         {
           "level": "different",
-          "members": ["setAudioMuted"],
-          "note": "Do nothing: a page cannot mute, throttle, stop or close its tab.",
-          "report": "does nothing",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["setBackgroundThrottling"],
-          "note": "Do nothing: a page cannot mute, throttle, stop or close its tab.",
+          "note": "Do nothing: a page cannot throttle, stop or close its tab.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
@@ -6490,7 +6480,7 @@
         {
           "level": "different",
           "members": ["setIgnoreMenuShortcuts"],
-          "note": "Do nothing: a page cannot mute, throttle, stop or close its tab.",
+          "note": "Do nothing: a page cannot throttle, stop or close its tab.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
@@ -6500,7 +6490,7 @@
         {
           "level": "different",
           "members": ["setFrameRate"],
-          "note": "Do nothing: a page cannot mute, throttle, stop or close its tab.",
+          "note": "Do nothing: a page cannot throttle, stop or close its tab.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
@@ -6510,7 +6500,7 @@
         {
           "level": "different",
           "members": ["setImageAnimationPolicy"],
-          "note": "Do nothing: a page cannot mute, throttle, stop or close its tab.",
+          "note": "Do nothing: a page cannot throttle, stop or close its tab.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
@@ -6520,7 +6510,7 @@
         {
           "level": "different",
           "members": ["setWebRTCIPHandlingPolicy"],
-          "note": "Do nothing: a page cannot mute, throttle, stop or close its tab.",
+          "note": "Do nothing: a page cannot throttle, stop or close its tab.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
@@ -6530,7 +6520,7 @@
         {
           "level": "different",
           "members": ["stop"],
-          "note": "Do nothing: a page cannot mute, throttle, stop or close its tab.",
+          "note": "Do nothing: a page cannot throttle, stop or close its tab.",
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
@@ -6729,124 +6719,122 @@
           "side": "main"
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["navigationHistory.restore"],
-          "note": "Rejects with an error that names it: the tab's history is the browser's.",
-          "report": "rejects: the history is the browser's",
+          "note": "Replaces the current entry with the first one given and pushes the others, then goes back to `index`, with `history.pushState`: the entries of the site before the current one stay. Only entries of the page's own site are taken. `pageState` is not put back.",
+          "report": "pushes the entries into the tab's history",
           "absent": false,
-          "behaviour": "rejects",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["navigationHistory.getEntryAtIndex"],
-          "note": "Answers `null`: the web gives a page no title for an entry.",
-          "report": "always null",
+          "note": "The tab's history is the browser's. A page reads the entries of its own site in it, through the Navigation API, and not the ones before and after the site. Answer the address and title of each, or of the one at that index, `null` where there is none. The title of an entry left before the page last loaded is `''`.",
+          "report": "reads the site's entries in the tab's history",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
-          "returns": null,
           "side": "main"
         },
         {
           "level": "different",
           "members": ["navigationHistory.getAllEntries"],
-          "note": "Answers an empty list: the web gives a page no title for an entry.",
-          "report": "always empty",
+          "note": "The tab's history is the browser's. A page reads the entries of its own site in it, through the Navigation API, and not the ones before and after the site. Answer the address and title of each, or of the one at that index, `null` where there is none. The title of an entry left before the page last loaded is `''`.",
+          "report": "reads the site's entries in the tab's history",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
-          "returns": [],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["undo"],
-          "note": "Do nothing: main cannot drive the page's editing. The page's own shortcuts and `document.execCommand` do.",
-          "report": "does nothing: the page edits itself",
+          "note": "Run the document command of that name where the focus is, in the page or in a frame of its own origin. `copy` and `cut` need no click.",
+          "report": "runs the document command",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["redo"],
-          "note": "Do nothing: main cannot drive the page's editing. The page's own shortcuts and `document.execCommand` do.",
-          "report": "does nothing: the page edits itself",
+          "note": "Run the document command of that name where the focus is, in the page or in a frame of its own origin. `copy` and `cut` need no click.",
+          "report": "runs the document command",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["cut"],
-          "note": "Do nothing: main cannot drive the page's editing. The page's own shortcuts and `document.execCommand` do.",
-          "report": "does nothing: the page edits itself",
+          "note": "Run the document command of that name where the focus is, in the page or in a frame of its own origin. `copy` and `cut` need no click.",
+          "report": "runs the document command",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["copy"],
-          "note": "Do nothing: main cannot drive the page's editing. The page's own shortcuts and `document.execCommand` do.",
-          "report": "does nothing: the page edits itself",
+          "note": "Run the document command of that name where the focus is, in the page or in a frame of its own origin. `copy` and `cut` need no click.",
+          "report": "runs the document command",
           "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["paste"],
-          "note": "Do nothing: main cannot drive the page's editing. The page's own shortcuts and `document.execCommand` do.",
-          "report": "does nothing: the page edits itself",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["pasteAndMatchStyle"],
-          "note": "Do nothing: main cannot drive the page's editing. The page's own shortcuts and `document.execCommand` do.",
-          "report": "does nothing: the page edits itself",
-          "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["delete"],
-          "note": "Do nothing: main cannot drive the page's editing. The page's own shortcuts and `document.execCommand` do.",
-          "report": "does nothing: the page edits itself",
+          "note": "Run the document command of that name where the focus is, in the page or in a frame of its own origin. `copy` and `cut` need no click.",
+          "report": "runs the document command",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["selectAll"],
-          "note": "Do nothing: main cannot drive the page's editing. The page's own shortcuts and `document.execCommand` do.",
-          "report": "does nothing: the page edits itself",
+          "note": "Run the document command of that name where the focus is, in the page or in a frame of its own origin. `copy` and `cut` need no click.",
+          "report": "runs the document command",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["unselect"],
-          "note": "Do nothing: main cannot drive the page's editing. The page's own shortcuts and `document.execCommand` do.",
-          "report": "does nothing: the page edits itself",
+          "note": "Run the document command of that name where the focus is, in the page or in a frame of its own origin. `copy` and `cut` need no click.",
+          "report": "runs the document command",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["paste"],
+          "note": "The browser refuses a page the paste command, so the clipboard's text is read and typed in, which works only where the browser lets the site read the clipboard; else nothing is pasted and the console says so.",
+          "report": "pastes only where the site may read the clipboard",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["pasteAndMatchStyle"],
+          "note": "The browser refuses a page the paste command, so the clipboard's text is read and typed in, which works only where the browser lets the site read the clipboard; else nothing is pasted and the console says so.",
+          "report": "pastes only where the site may read the clipboard",
+          "absent": false,
+          "behaviour": "partial",
           "kind": "instance",
           "side": "main"
         }
@@ -9406,7 +9394,7 @@
         {
           "level": "different",
           "members": ["executeJavaScript"],
-          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a `style` element to the page and answers the key that removes it. In the page of a hidden window, `webFrame` is the tab's: the code runs in the tab's page, and the style is added there.",
+          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a style the page's own `<meta>` policy does not drop, and answers the key that removes it. A page whose own `<meta>` policy leaves `'unsafe-eval'` out refuses `eval`, so `executeJavaScript` rejects there. In the page of a hidden window, `webFrame` is the tab's: the code runs in the tab's page, and the style is added there.",
           "report": "runs in the page's one world",
           "absent": false,
           "behaviour": "different",
@@ -9416,7 +9404,7 @@
         {
           "level": "different",
           "members": ["executeJavaScriptInIsolatedWorld"],
-          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a `style` element to the page and answers the key that removes it. In the page of a hidden window, `webFrame` is the tab's: the code runs in the tab's page, and the style is added there.",
+          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a style the page's own `<meta>` policy does not drop, and answers the key that removes it. A page whose own `<meta>` policy leaves `'unsafe-eval'` out refuses `eval`, so `executeJavaScript` rejects there. In the page of a hidden window, `webFrame` is the tab's: the code runs in the tab's page, and the style is added there.",
           "report": "runs in the page's one world",
           "absent": false,
           "behaviour": "different",
@@ -9426,7 +9414,7 @@
         {
           "level": "different",
           "members": ["insertCSS"],
-          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a `style` element to the page and answers the key that removes it. In the page of a hidden window, `webFrame` is the tab's: the code runs in the tab's page, and the style is added there.",
+          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a style the page's own `<meta>` policy does not drop, and answers the key that removes it. A page whose own `<meta>` policy leaves `'unsafe-eval'` out refuses `eval`, so `executeJavaScript` rejects there. In the page of a hidden window, `webFrame` is the tab's: the code runs in the tab's page, and the style is added there.",
           "report": "runs in the page's one world",
           "absent": false,
           "behaviour": "different",
@@ -9436,7 +9424,7 @@
         {
           "level": "different",
           "members": ["removeInsertedCSS"],
-          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a `style` element to the page and answers the key that removes it. In the page of a hidden window, `webFrame` is the tab's: the code runs in the tab's page, and the style is added there.",
+          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a style the page's own `<meta>` policy does not drop, and answers the key that removes it. A page whose own `<meta>` policy leaves `'unsafe-eval'` out refuses `eval`, so `executeJavaScript` rejects there. In the page of a hidden window, `webFrame` is the tab's: the code runs in the tab's page, and the style is added there.",
           "report": "runs in the page's one world",
           "absent": false,
           "behaviour": "different",

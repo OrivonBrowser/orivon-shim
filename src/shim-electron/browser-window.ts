@@ -25,7 +25,9 @@
 
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
+import { createFullScreen, type FullScreen } from './full-screen.js'
 import { openHiddenFrame } from './hidden-frame.js'
+import { createReplaceableSeat } from './page-seat.js'
 import type { BrowserWindowLike, CreateWindowModel, FrameJoin, FrameSeat, PageHost, RealmGlobal, WindowModel } from './seams.js'
 import { WebContents, chooseSession, sideOf, type WindowEnv } from './web-contents.js'
 import { createViews, type ViewLike, type Views } from './web-contents-view.js'
@@ -75,6 +77,12 @@ interface State {
   /** `false` where the app turned the same-origin policy off for the page. */
   readonly webSecurity: boolean
   shown: boolean
+  /** What was asked of `setFullScreen`, `setSimpleFullScreen` and `setKiosk`, and what carries them out: the tab's window only. */
+  readonly screen: FullScreen | undefined
+  simple: boolean
+  kiosk: boolean
+  /** The bounds last read while the window was neither maximised nor full screen. */
+  normal: Rectangle | undefined
 }
 
 // Under a symbol, for the reason `web-contents.ts` gives.
@@ -101,14 +109,15 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
   let contentsMade = 1
 
   const tabHost = Promise.resolve(env.page)
-  const tabSeat: PageSeat = {
+  // The first window's page, which `replace` can move to another seat.
+  const tabSeat = createReplaceableSeat({
     foreign: false,
     realm: () => env.global,
     host: () => env.page,
     whenHost: () => tabHost,
     window: () => windows[0],
     accept: () => {}
-  }
+  })
   const tab = new WebContents(env, 1, tabSeat)
 
   /**
@@ -191,7 +200,16 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       this.id = ordinal
       this.webContents = ordinal === 1 ? tab : new WebContents(env, ++contentsMade, seat)
       chooseSession(this.webContents, given.webPreferences)
-      this[STATE] = { seat, preload: typeof preload === 'string' ? preload : undefined, webSecurity, shown: given.show !== false }
+      this[STATE] = {
+        seat,
+        preload: typeof preload === 'string' ? preload : undefined,
+        webSecurity,
+        shown: given.show !== false,
+        screen: ordinal === 1 ? createFullScreen(() => seat.realm()) : undefined,
+        simple: false,
+        kiosk: false,
+        normal: undefined
+      }
       windows.push(this)
       if (!webSecurity && ordinal === 1) beside.openToOtherOrigins?.(env.global, this.webContents)
       if (typeof given.backgroundColor === 'string') this.setBackgroundColor(given.backgroundColor)
@@ -201,7 +219,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     /** `false` for a window created with `show: false` until `show()`, for a later window (it runs hidden), and while the tab is in the background. */
     isVisible (): boolean {
       const { seat, shown } = this[STATE]
-      return shown && !seat.foreign && seat.realm()?.document?.visibilityState !== 'hidden'
+      return shown && this.id === 1 && seat.realm()?.document?.visibilityState !== 'hidden'
     }
 
     /** Whether the document has the focus. */
@@ -215,7 +233,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     isMaximized (): boolean {
       const { seat } = this[STATE]
       const page = seat.realm() as PageWindow | undefined
-      if (seat.foreign || page?.screen === undefined || typeof page.outerWidth !== 'number' || typeof page.outerHeight !== 'number') return false
+      if (this.id !== 1 || page?.screen === undefined || typeof page.outerWidth !== 'number' || typeof page.outerHeight !== 'number') return false
       return page.outerWidth >= page.screen.availWidth && page.outerHeight >= page.screen.availHeight
     }
 
@@ -227,9 +245,33 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
 
     /** The page's inner size, at the browser window's place on the screen. A tab has no frame, so the content bounds are the same. */
     getBounds (): Rectangle {
-      const page = this[STATE].seat.realm() as PageWindow | undefined
-      return { x: whole(page?.screenX), y: whole(page?.screenY), width: whole(page?.innerWidth), height: whole(page?.innerHeight) }
+      const state = this[STATE]
+      const page = state.seat.realm() as PageWindow | undefined
+      const bounds = { x: whole(page?.screenX), y: whole(page?.screenY), width: whole(page?.innerWidth), height: whole(page?.innerHeight) }
+      if (!this.isMaximized() && !this.isFullScreen()) state.normal = { ...bounds }
+      return bounds
     }
+
+    /** The bounds the window had before it filled the screen, as last read; the current ones where it never was smaller. */
+    getNormalBounds (): Rectangle {
+      const bounds = this.getBounds()
+      return { ...this[STATE].normal ?? bounds }
+    }
+
+    /** The tab's window shows its page full screen, at once after a click or a key and else at the next one. A later window does nothing. */
+    setFullScreen (flag: boolean): void { this[STATE].screen?.set(Boolean(flag)) }
+    setSimpleFullScreen (flag: boolean): void {
+      this[STATE].simple = Boolean(flag)
+      this.setFullScreen(flag)
+    }
+
+    isSimpleFullScreen (): boolean { return this[STATE].simple }
+    setKiosk (flag: boolean): void {
+      this[STATE].kiosk = Boolean(flag)
+      this.setFullScreen(flag)
+    }
+
+    isKiosk (): boolean { return this[STATE].kiosk }
 
     getContentBounds (): Rectangle { return this.getBounds() }
 
@@ -257,7 +299,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     /** Nothing appears: the tab is already on screen. A window created with `show: false` turns visible and emits `show`; a later window stays hidden. */
     show (): void {
       const state = this[STATE]
-      if (state.shown || state.seat.foreign) return
+      if (state.shown || this.id !== 1) return
       state.shown = true
       this.emit('show', electronEvent())
     }

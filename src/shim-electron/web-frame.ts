@@ -4,9 +4,10 @@
 // factor 1.2 raised to it, as in Electron. This object is the one keeper of that zoom: `webContents.setZoomFactor`
 // goes through it. `executeJavaScript` runs code with the page's own `eval`. There is one world, so the code sees what
 // the preload and the page defined, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the
-// world id. `insertCSS` adds a `style` element. Any other member throws by name when called.
+// world id. `insertCSS` adds a style the page's own policy does not drop (`insert-css.ts`). Any other member throws by name when called.
 
 import { refuse } from './errors.js'
+import { addStyle } from './insert-css.js'
 import type { RealmGlobal } from './seams.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
@@ -21,7 +22,7 @@ export interface ElectronWebFrame {
   executeJavaScript: (code: string, userGesture?: boolean, callback?: Callback) => Promise<unknown>
   /** Runs each script in order and resolves with the value of the last. */
   executeJavaScriptInIsolatedWorld: (worldId: number, scripts: ReadonlyArray<{ readonly code: string }>, userGesture?: boolean, callback?: Callback) => Promise<unknown>
-  /** Adds `css` as a style element at the end of the page's head, and answers the key that removes it. */
+  /** Adds `css` to the page, and answers the key that removes it. */
   insertCSS: (css: string, options?: unknown) => string
   /** Removes what `insertCSS` added under `key`. A key it never answered removes nothing. */
   removeInsertedCSS: (key: string) => void
@@ -31,7 +32,7 @@ export interface ElectronWebFrame {
 const LEVEL_STEP = 1.2
 
 export function createWebFrame (page: RealmGlobal): ElectronWebFrame {
-  const styles = new Map<string, { remove: () => void }>()
+  const styles = new Map<string, () => void>()
   let inserted = 0
   let zoom = 1
 
@@ -62,17 +63,14 @@ export function createWebFrame (page: RealmGlobal): ElectronWebFrame {
       return last
     })(), callback),
     insertCSS: (css) => {
-      const document = page.document
-      if (document === undefined) throw refuse('webFrame.insertCSS', 'invalid-usage', 'this realm has no document to add the style to.')
-      const style = document.createElement('style')
-      style.textContent = String(css)
-      ;(document.head ?? document.documentElement).appendChild(style)
+      const remove = addStyle(page, String(css))
+      if (remove === undefined) throw refuse('webFrame.insertCSS', 'invalid-usage', 'this realm has no document to add the style to.')
       const key = `orivon-frame-css-${String(++inserted)}`
-      styles.set(key, style)
+      styles.set(key, remove)
       return key
     },
     removeInsertedCSS: (key) => {
-      styles.get(key)?.remove()
+      styles.get(key)?.()
       styles.delete(key)
     }
   }

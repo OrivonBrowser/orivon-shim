@@ -8,20 +8,32 @@
 // nothing happens there. An offset of 0 does nothing, where `history.go(0)` would reload the page and start the app
 // over. A realm with no Navigation API (a Worker, a test's) has one entry, the page itself, and moves nowhere.
 //
-// What a page cannot do through the web is read another entry's title, remove an entry, clear the history or give it
-// a list to restore: those do nothing, answer nothing or reject, as their rows say.
+// An entry's address is read off that list. Its title is the document's as it was left, kept from then on by the
+// entry's key; an entry left before this page loaded has `''`. `restore` puts a list back by replacing the current
+// entry with the first and pushing the others, then going back to the one asked for.
+//
+// What a page cannot do through the web is remove an entry or clear the history: those do nothing, as their rows say.
 
 import { refuse } from './errors.js'
 import type { RealmGlobal } from './seams.js'
 
+interface EntryLike {
+  readonly key?: string
+  readonly url?: string | null
+}
+
 interface NavigationLike {
   readonly canGoBack?: boolean
   readonly canGoForward?: boolean
-  readonly currentEntry?: { readonly index: number } | null
-  entries?: () => readonly unknown[]
+  readonly currentEntry?: (EntryLike & { readonly index: number }) | null
+  entries?: () => readonly EntryLike[]
+  addEventListener?: (type: 'currententrychange', listener: (event: { readonly from?: EntryLike }) => void) => void
 }
 
 interface HistoryLike {
+  readonly state?: unknown
+  pushState?: (state: unknown, unused: string, url: string) => void
+  replaceState?: (state: unknown, unused: string, url: string) => void
   back?: () => void
   forward?: () => void
   go?: (delta: number) => void
@@ -44,12 +56,15 @@ export interface PageHistory {
   goToIndex (index: number): void
 }
 
-/** `webContents.navigationHistory`: the moves above, the counts the list gives, and the members the web gives no way to do. */
+/** One entry as `getEntryAtIndex` and `getAllEntries` answer it. */
+export interface NavigationEntry { url: string, title: string }
+
+/** `webContents.navigationHistory`: the moves above, the entries the list gives, and `restore`. */
 export interface NavigationHistory extends PageHistory {
   length (): number
   getActiveIndex (): number
-  getEntryAtIndex (index: number): null
-  getAllEntries (): never[]
+  getEntryAtIndex (index: number): NavigationEntry | null
+  getAllEntries (): NavigationEntry[]
   removeEntryAtIndex (index: number): boolean
   clear (): void
   restore (options?: unknown): Promise<void>
@@ -79,20 +94,85 @@ export function createPageHistory (realm: () => RealmGlobal | undefined): PageHi
   }
 }
 
-export function createNavigationHistory (realm: () => RealmGlobal | undefined): NavigationHistory {
+const bare = (address: string): string => address.replace(/#.*$/s, '')
+
+/**
+ * `shown` answers `webContents.getURL()`: where the page was loaded under another address than its own, an entry of
+ * the current document answers that address with the entry's own hash, as `getURL` does.
+ */
+export function createNavigationHistory (realm: () => RealmGlobal | undefined, shown: () => string = () => ''): NavigationHistory {
   const moves = createPageHistory(realm)
   const page = (): HistoryRealm => (realm() ?? {}) as HistoryRealm
+  const titles = new Map<string, string>()
+  let watched: NavigationLike | undefined
+  const watch = (): void => {
+    const { navigation } = page()
+    if (navigation === undefined || watched === navigation) return
+    watched = navigation
+    navigation.addEventListener?.('currententrychange', (event) => {
+      const key = event.from?.key
+      if (key !== undefined) titles.set(key, page().document?.title ?? '')
+    })
+  }
+  watch()
+  /** An entry's address as the app knows it. */
+  const appAddress = (address: string): string => {
+    const own = page().location?.href
+    const given = shown()
+    if (own === undefined || given === '' || bare(address) !== bare(own)) return address
+    return bare(given) + address.slice(bare(address).length)
+  }
+  /** The page's own address for one the app gives, or `undefined` for one of another site. */
+  const pageAddress = (address: string): string | undefined => {
+    const own = page().location?.href
+    const given = shown()
+    if (own === undefined) return undefined
+    if (given !== '' && bare(address) === bare(given)) return bare(own) + address.slice(bare(address).length)
+    try {
+      const url = new URL(address)
+      const here = new URL(own)
+      return url.protocol === here.protocol && url.host === here.host ? url.href : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const getAllEntries = (): NavigationEntry[] => {
+    watch()
+    const current = page().navigation?.currentEntry
+    return (page().navigation?.entries?.() ?? [{ url: page().location?.href }]).map((entry, index) => ({
+      url: appAddress(String(entry.url ?? '')),
+      title: index === (current?.index ?? 0) ? page().document?.title ?? '' : titles.get(entry.key ?? '') ?? ''
+    }))
+  }
   return {
     ...moves,
     length: () => page().navigation?.entries?.().length ?? 1,
-    getActiveIndex: () => page().navigation?.currentEntry?.index ?? 0,
-    getEntryAtIndex: () => null,
-    getAllEntries: () => [],
+    getActiveIndex: () => { watch(); return page().navigation?.currentEntry?.index ?? 0 },
+    getEntryAtIndex: (index) => getAllEntries()[index] ?? null,
+    getAllEntries,
     removeEntryAtIndex: () => false,
     clear: () => {},
-    restore: async () => {
-      throw refuse('webContents.navigationHistory.restore', 'desktop-shell',
-        "webContents.navigationHistory.restore is not supported in an Orivon tab: the tab's history is the browser's.")
+    restore: async (options) => {
+      const api = 'webContents.navigationHistory.restore'
+      const { entries, index } = (options ?? {}) as { entries?: unknown, index?: unknown }
+      if (!Array.isArray(entries) || entries.length === 0) throw refuse(api, 'invalid-usage', "'entries' must be a list with at least one entry.")
+      const at = index === undefined ? entries.length - 1 : index
+      if (typeof at !== 'number' || !Number.isInteger(at) || at < 0 || at >= entries.length) throw refuse(api, 'invalid-usage', "'index' must name one of the entries.")
+      watch()
+      const { history } = page()
+      const to = (entries as Array<{ url?: unknown, title?: unknown }>).map((entry) => ({ address: pageAddress(String(entry.url)), title: String(entry.title ?? '') }))
+      if (history?.pushState === undefined || history.replaceState === undefined || to.some((entry) => entry.address === undefined)) {
+        throw refuse(api, 'desktop-shell', 'only entries of the page\'s own site can be put into the tab\'s history.')
+      }
+      for (const [position, entry] of to.entries()) {
+        if (position === 0) history.replaceState(history.state ?? null, '', entry.address as string)
+        else history.pushState(null, '', entry.address as string)
+        const key = page().navigation?.currentEntry?.key
+        if (key !== undefined) titles.set(key, entry.title)
+      }
+      if (at !== to.length - 1) history.go?.(at - (to.length - 1))
+      const view = realm() as { dispatchEvent?: (event: Event) => boolean, PopStateEvent?: new (type: string, init: { state: unknown }) => Event } | undefined
+      if (at === to.length - 1 && typeof view?.PopStateEvent === 'function') view.dispatchEvent?.(new view.PopStateEvent('popstate', { state: null }))
     }
   }
 }

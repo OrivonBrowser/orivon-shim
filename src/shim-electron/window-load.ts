@@ -48,6 +48,8 @@ export interface PageSeat {
   close?: (() => void) | undefined
   /** Lays the page out at a size other than its bounds, or back at them: a view's (`webContents.debugger`). */
   emulate?: ((size: { readonly width: number, readonly height: number } | undefined) => void) | undefined
+  /** Calls `listener` each time the page moves to another realm: the first window's seat (`page-seat.ts`). */
+  onMove?: ((listener: () => void) => void) | undefined
 }
 
 /** What Electron hands a listener first. */

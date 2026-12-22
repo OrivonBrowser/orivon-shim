@@ -5,7 +5,9 @@ import { LISTEN, each, of, type SupportRow } from '../support-row.ts'
 const CONTENTS_CODE = '`executeJavaScript` runs the code in the page with the page\'s own `eval`, once it has stopped loading, and answers the value as ' +
   'that page made it, with no copy. In a window\'s page there is one world, so the code sees what the preload and the page defined. A view\'s ' +
   '`about:blank` or written page is a realm of its own, with no preload and no Node, so the code sees only what that page defined. `insertCSS` ' +
-  'adds a `style` element to the page, and `removeInsertedCSS` removes it by the key `insertCSS` answered.'
+  'adds a style the page\'s own `<meta>` policy does not drop (a constructed sheet; a `<style>` element for CSS with `@import`), and ' +
+  '`removeInsertedCSS` removes it by the key `insertCSS` answered. A page whose own `<meta>` policy leaves `\'unsafe-eval\'` out of ' +
+  '`script-src` refuses `eval`, so `executeJavaScript` rejects there with `EvalError` until the policy names it.'
 const HISTORY_LIST = 'The tab\'s history is the browser\'s. A page reads the entries of its own site in it, through the Navigation API, and not the ones ' +
   'before and after the site.'
 const CONTENTS_FOCUS = '`focus` focuses the page as far as a browser lets a page take focus. `reload` reloads the tab, which starts the app ' +
@@ -57,7 +59,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'leaves the window to the browser, which opens a tab: no `BrowserWindow` is made for it.',
     'allow opens a browser tab, not a BrowserWindow'),
   ...each('webContents')('different', 'executeJavaScript', CONTENTS_CODE, 'a window\'s one world; a view\'s page has a world of its own'),
-  ...each('webContents')('different', 'insertCSS removeInsertedCSS', CONTENTS_CODE, 'a style element of the page'),
+  ...each('webContents')('different', 'insertCSS removeInsertedCSS', CONTENTS_CODE, 'a style the page\'s policy does not drop'),
   ...each('webContents')('different', 'getUserAgent setUserAgent', '`setUserAgent` is kept and answered by `getUserAgent`; requests leave with the ' +
     'browser\'s own user agent.', 'kept; requests use the browser\'s user agent'),
   ...each('webContents')('different', 'getZoomFactor setZoomFactor getZoomLevel setZoomLevel', 'Set and read a CSS zoom of the page, the one ' +
@@ -66,8 +68,13 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('webContents')('different', 'reload', CONTENTS_FOCUS, 'reload starts the app over'),
   ...each('webContents')('inert', 'openDevTools closeDevTools toggleDevTools', 'Do nothing: the browser\'s DevTools are the person\'s to open.',
     'does nothing: DevTools are the person\'s to open'),
-  ...each('webContents')('inert', 'isDevToolsOpened isDevToolsFocused isCrashed isAudioMuted isCurrentlyAudible isBeingCaptured isOffscreen',
-    'Answer `false`: the page lives as long as the tab, and a page cannot see the tab\'s DevTools or sound.', 'always false', { returns: false }),
+  ...each('webContents')('inert', 'isDevToolsOpened isDevToolsFocused isCrashed isBeingCaptured isOffscreen',
+    'Answer `false`: the page lives as long as the tab, and a page cannot see the tab\'s DevTools.', 'always false', { returns: false }),
+  ...each('webContents')('different', 'setAudioMuted isAudioMuted isCurrentlyAudible', 'Mute the page\'s own sound and answer what was set. A muted ' +
+    'page\'s `audio` and `video` elements are silent, the ones it has and the ones it plays later, and the page goes on reading the `muted` it set. ' +
+    'Web Audio is muted for connections to the speakers made after the first mute: a context connected before it goes on sounding. ' +
+    '`isCurrentlyAudible` answers whether an element of the page is playing and not muted; sound made with Web Audio alone reads `false`.',
+    'mutes the page\'s media, not the tab'),
   ...each('webContents')('works', 'isDestroyed', '', ''),
   ...each('webContents')('different', 'close', 'Closes a view\'s page: its frame goes, `destroyed` fires, `isDestroyed()` answers `true`, and a load ' +
     'or `executeJavaScript` rejects with an error that names it. The page of a window does nothing: a page cannot close its tab. ' +
@@ -76,9 +83,9 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('webContents')('partial', 'debugger.sendCommand', DEBUGGER, 'only width and height of setDeviceMetricsOverride, on a view'),
   ...each('webContents')('different', 'isFocused', 'Answers whether the page\'s document has the focus, as `BrowserWindow.isFocused` does: a window and its ' +
     'page are one here.', 'reads the page\'s focus'),
-  ...each('webContents')('inert', 'setAudioMuted setBackgroundThrottling setIgnoreMenuShortcuts setFrameRate setImageAnimationPolicy ' +
+  ...each('webContents')('inert', 'setBackgroundThrottling setIgnoreMenuShortcuts setFrameRate setImageAnimationPolicy ' +
     'setWebRTCIPHandlingPolicy stop',
-    'Do nothing: a page cannot mute, throttle, stop or close its tab.', 'does nothing'),
+    'Do nothing: a page cannot throttle, stop or close its tab.', 'does nothing'),
   ...each('webContents')('different', 'canGoBack canGoForward canGoToOffset navigationHistory.canGoBack navigationHistory.canGoForward ' +
     'navigationHistory.canGoToOffset', HISTORY_LIST + ' Answer whether it has an entry to go back to, forward to, or by that offset.',
     'reads the site\'s entries in the tab\'s history'),
@@ -94,11 +101,15 @@ export const MEMBERS: readonly SupportRow[] = [
     'does nothing: the history is the browser\'s'),
   ...each('webContents')('inert', 'navigationHistory.removeEntryAtIndex', 'Answers `false`: a page cannot remove an entry of the tab\'s history.',
     'always false', { returns: false }),
-  ...each('webContents')('rejects', 'navigationHistory.restore', 'Rejects with an error that names it: the tab\'s history is the browser\'s.',
-    'rejects: the history is the browser\'s'),
-  ...each('webContents')('inert', 'navigationHistory.getEntryAtIndex', 'Answers `null`: the web gives a page no title for an entry.', 'always null', { returns: null }),
-  ...each('webContents')('inert', 'navigationHistory.getAllEntries', 'Answers an empty list: the web gives a page no title for an entry.', 'always empty',
-    { returns: [] }),
-  ...each('webContents')('inert', 'undo redo cut copy paste pasteAndMatchStyle delete selectAll unselect',
-    'Do nothing: main cannot drive the page\'s editing. The page\'s own shortcuts and `document.execCommand` do.', 'does nothing: the page edits itself')
+  ...each('webContents')('different', 'navigationHistory.restore', 'Replaces the current entry with the first one given and pushes the others, ' +
+    'then goes back to `index`, with `history.pushState`: the entries of the site before the current one stay. Only entries of the page\'s own ' +
+    'site are taken. `pageState` is not put back.', 'pushes the entries into the tab\'s history'),
+  ...each('webContents')('different', 'navigationHistory.getEntryAtIndex navigationHistory.getAllEntries', HISTORY_LIST + ' Answer the address ' +
+    'and title of each, or of the one at that index, `null` where there is none. The title of an entry left before the page last loaded is `\'\'`.',
+    'reads the site\'s entries in the tab\'s history'),
+  ...each('webContents')('different', 'undo redo cut copy delete selectAll unselect', 'Run the document command of that name where the focus ' +
+    'is, in the page or in a frame of its own origin. `copy` and `cut` need no click.', 'runs the document command'),
+  ...each('webContents')('partial', 'paste pasteAndMatchStyle', 'The browser refuses a page the paste command, so the clipboard\'s text is read ' +
+    'and typed in, which works only where the browser lets the site read the clipboard; else nothing is pasted and the console says so.',
+    'pastes only where the site may read the clipboard')
 ]
