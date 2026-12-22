@@ -72,7 +72,7 @@ function serialize (message: unknown, serialization: ForkStart['serialization'])
  * caller's own ref counts as still open (an IPC channel for a fork, a ref'd
  * parentPort listener for a thread).
  */
-export function setupChildProcess (scope: ForkScope, parent: ParentChannel, start: { type: 'fork' | 'thread', argv: readonly string[], env: Readonly<Record<string, string>>, cwd: string, orivon: MessagePort }): ChildProcessSetup {
+export function setupChildProcess (scope: ForkScope, parent: ParentChannel, start: { type: 'fork' | 'thread', argv: readonly string[], env: Readonly<Record<string, string>>, cwd: string, pid?: number, ppid?: number, orivon: MessagePort }): ChildProcessSetup {
   // The runtime installed these before its polyfills loaded (early-globals.ts); a test scope has none yet.
   if (scope.process === undefined) installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, scope)
   const proc = scope.process as BaseProcess
@@ -109,6 +109,7 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
     return true
   }
 
+  if (start.pid !== undefined) Object.assign(proc, { pid: start.pid, ppid: start.ppid })
   proc.argv = [...start.argv]
   proc.env = { ...start.env }
   proc.stdout.write = write('stdout') as typeof proc.stdout.write

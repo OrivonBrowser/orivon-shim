@@ -89,14 +89,14 @@ describe('process.emitWarning and the line it prints, beside Node 24', () => {
     const { process, chunks } = pageProcess()
     process.emitWarning('first', 'Custom', 'C1')
     await new Promise((resolve) => setTimeout(resolve, 5))
-    expect(chunks).toEqual(['(node:1) [C1] Custom: first\n(Use `node --trace-warnings ...` to show where the warning was created)\n'])
+    expect(chunks).toEqual([`(node:${process.pid}) [C1] Custom: first\n(Use \`node --trace-warnings ...\` to show where the warning was created)\n`])
   })
 
   it('prints the pid of the page process, and names the hint after the deprecation when the first warning is one', async () => {
     const { process, chunks } = pageProcess()
     process.emitWarning('old', 'DeprecationWarning')
     await new Promise((resolve) => setTimeout(resolve, 5))
-    expect(chunks).toEqual(['(node:1) DeprecationWarning: old\n(Use `node --trace-deprecation ...` to show where the warning was created)\n'])
+    expect(chunks).toEqual([`(node:${process.pid}) DeprecationWarning: old\n(Use \`node --trace-deprecation ...\` to show where the warning was created)\n`])
   })
 
   it('looks stderr.write up as each warning prints, so a patched one hears it, and a console.error does not', async () => {
