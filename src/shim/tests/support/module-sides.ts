@@ -2,7 +2,7 @@
 // Node), one scenario run on both sides and the two answers compared. A test file calls `moduleSides()` once at its top.
 
 import NodeModule from 'node:module'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, vi } from 'vitest'
@@ -130,7 +130,8 @@ export function moduleSides (): {
   })
 
   function both (tree: Record<string, string>): [Side, Side] {
-    const root = mkdtempSync(join(tmpdir(), 'module-sides-'))
+    // The folder's real path: Node's loader names a file by its real path (a macOS temporary folder is a link, /var to /private/var).
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'module-sides-')))
     roots.push(root)
     for (const [path, text] of Object.entries(tree)) {
       files.set(path, text)

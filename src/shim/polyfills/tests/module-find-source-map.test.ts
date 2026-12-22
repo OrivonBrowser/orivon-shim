@@ -3,7 +3,7 @@
 // reads them through a fake `orivon.fs`, and `observeSourceMap` stands in for the loader that is about to evaluate each.
 
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -67,7 +67,8 @@ const QUERIES: string[] = [
   'node:fs', 'fs', '', 'file://%', 'foo://bar', '{base}/missing-file.js', '{base}/node_modules/dep/index.js'
 ]
 
-const directory = mkdtempSync(join(tmpdir(), 'shim-find-source-map-'))
+// The folder's real path: Node names a file it loaded by its real path (a macOS temporary folder is a link, /var to /private/var).
+const directory = realpathSync(mkdtempSync(join(tmpdir(), 'shim-find-source-map-')))
 afterAll(() => { rmSync(directory, { recursive: true, force: true }) })
 for (const [name, text] of Object.entries(FIXTURES)) {
   mkdirSync(dirname(join(directory, name)), { recursive: true })
