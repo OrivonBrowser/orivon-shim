@@ -30,7 +30,7 @@ describe('module._preloadModules beside Node\'s', () => {
     return JSON.parse(run.stdout) as Record<string, unknown>
   }
 
-  it('loads inspector, node:test, node:sea and an ES module package in Node, and fails each here', () => {
+  it('loads inspector, node:test, node:sea and an ES module package in Node, and fails each here but node:sea', () => {
     const [shim, node] = both(tree)
     expect(nodeOutcomes(node.root)).toEqual({
       inspector: 'loaded',
@@ -43,9 +43,10 @@ describe('module._preloadModules beside Node\'s', () => {
     vi.spyOn(process, 'cwd').mockReturnValue(shim.root)
     const outcomes = Object.fromEntries(requests.map((request) => [request, thrown(() => shim.Module._preloadModules([request]))]))
     expect(outcomes).toMatchObject({
-      inspector: { name: 'Error', code: 'MODULE_NOT_FOUND' },
+      // The package maps inspector and test, but a run-time require returns only a module the bundle imported, and those two register themselves when imported.
+      inspector: { name: 'OrivonShimError' },
       'node:test': { name: 'OrivonShimError' },
-      'node:sea': { name: 'OrivonShimError' },
+      'node:sea': 'did not throw',
       'node:nonesuch': { name: 'OrivonShimError' },
       esmpkg: { name: 'SyntaxError' }
     })
@@ -55,7 +56,8 @@ describe('module._preloadModules beside Node\'s', () => {
     const row = rowOf('_preloadModules')
     expect(row?.members).toEqual(['_preloadModules'])
     expect(row?.level).toBe('different')
-    for (const word of ['inspector', 'node:test', 'node:sea', 'ERR_UNKNOWN_BUILTIN_MODULE', '"type": "module"', 'SyntaxError']) expect(row?.note, word).toContain(word)
+    for (const word of ['inspector', 'node:test', 'ERR_UNKNOWN_BUILTIN_MODULE', '"type": "module"', 'SyntaxError']) expect(row?.note, word).toContain(word)
+    expect(row?.note).toContain('`node:sea` loads, as in Node')
   })
 })
 

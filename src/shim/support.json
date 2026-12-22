@@ -3152,8 +3152,8 @@
         {
           "level": "different",
           "members": ["_preloadModules"],
-          "note": "Requires each request from the working directory as Node does, with the same `isPreloading` and dummy `internal/preload` parent, through `_load`, so it has `_load`'s differences. `inspector`, `node:test` and `node:sea` load in Node and fail here: this package does not map them, so `inspector` is `MODULE_NOT_FOUND` and the other two throw a named refusal. A `node:` name Node does not have throws a named refusal, not `ERR_UNKNOWN_BUILTIN_MODULE`. A package of `\"type\": \"module\"` throws a `SyntaxError`, where Node requires the ES module.",
-          "report": "has _load's differences: unmapped builtins, ES modules",
+          "note": "Requires each request from the working directory as Node does, with the same `isPreloading` and dummy `internal/preload` parent, through `_load`, so it has `_load`'s differences. `inspector` and `node:test` load in Node and fail here: this package maps them, but a `require` at run time returns a module only when the bundle imported it, and these two register themselves when imported, so each throws a named refusal (`node:sea` loads, as in Node). A `node:` name Node does not have throws a named refusal, not `ERR_UNKNOWN_BUILTIN_MODULE`. A package of `\"type\": \"module\"` throws a `SyntaxError`, where Node requires the ES module.",
+          "report": "has _load's differences: builtins not bundled, ES modules",
           "absent": false
         },
         {

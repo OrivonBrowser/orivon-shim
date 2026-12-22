@@ -310,7 +310,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 Covers:
   src/shim/polyfills/punycode.ts
 
-Source: the header of the file named above.
+Source: the header of src/shim/polyfills/punycode.ts, which Node.js v24.11.1 carries in lib/punycode.js (punycode.js 2.1.0).
 
 punycode.js, Copyright Mathias Bynens <https://mathiasbynens.be/>
 
