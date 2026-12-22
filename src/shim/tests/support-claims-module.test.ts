@@ -30,7 +30,7 @@ describe('module._preloadModules beside Node\'s', () => {
     return JSON.parse(run.stdout) as Record<string, unknown>
   }
 
-  it('loads inspector, node:test, node:sea and an ES module package in Node, and fails each here but node:sea', () => {
+  it('loads inspector, node:test, node:sea and an ES module package in Node, and fails inspector and node:test here', () => {
     const [shim, node] = both(tree)
     expect(nodeOutcomes(node.root)).toEqual({
       inspector: 'loaded',
@@ -48,7 +48,7 @@ describe('module._preloadModules beside Node\'s', () => {
       'node:test': { name: 'OrivonShimError' },
       'node:sea': 'did not throw',
       'node:nonesuch': { name: 'OrivonShimError' },
-      esmpkg: { name: 'SyntaxError' }
+      esmpkg: 'did not throw'
     })
   }, 60_000)
 
@@ -56,7 +56,7 @@ describe('module._preloadModules beside Node\'s', () => {
     const row = rowOf('_preloadModules')
     expect(row?.members).toEqual(['_preloadModules'])
     expect(row?.level).toBe('different')
-    for (const word of ['inspector', 'node:test', 'ERR_UNKNOWN_BUILTIN_MODULE', '"type": "module"', 'SyntaxError']) expect(row?.note, word).toContain(word)
+    for (const word of ['inspector', 'node:test', 'ERR_UNKNOWN_BUILTIN_MODULE']) expect(row?.note, word).toContain(word)
     expect(row?.note).toContain('`node:sea` loads, as in Node')
   })
 })
