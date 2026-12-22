@@ -128,7 +128,9 @@ function same (scenario: (given: Scenario) => unknown): void {
 
 const target = (given: Scenario, file: string): string => `file://${given.root}/${file}`
 
-describe('the hooks of registerHooks, through require', () => {
+// On Windows the running Node's hooks are given `file:///C:/` URLs and Windows paths, which the shim's guest, a POSIX machine, never
+// has: the comparison is made on Linux and macOS (module-sides.ts, `itBesideNode`).
+describe.skipIf(process.platform === 'win32')('the hooks of registerHooks, through require', () => {
   it('see the request as written, the importer as a file URL, Node\'s conditions, and answer a null-prototype result', () => {
     same((given) => {
       const handle = given.register({

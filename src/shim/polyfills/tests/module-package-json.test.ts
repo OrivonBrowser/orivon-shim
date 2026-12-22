@@ -3,6 +3,7 @@
 // byte-equal to Node's on a corpus of folders.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { itBesideNode } from '../../tests/support/module-sides.js'
 import { nodeModulePaths } from '../module-resolution.js'
 import { PACKAGE_JSON_CASES, NODE_MODULE_PATH_CORPUS } from './module-resolve-fixture.js'
 import { labelOf, nodeModule, Sides } from './module-resolve-harness.js'
@@ -45,7 +46,8 @@ describe.skipIf(process.platform === 'win32')('findPackageJSON against Node 24',
 })
 
 describe('_nodeModulePaths', () => {
-  it.each(NODE_MODULE_PATH_CORPUS.map((from) => [JSON.stringify(from), from] as const))('%s', (_label, from) => {
+  // Not on Windows, where Node's own answers are Windows paths, with a drive and backslashes (module-sides.ts, `itBesideNode`).
+  itBesideNode.each(NODE_MODULE_PATH_CORPUS.map((from) => [JSON.stringify(from), from] as const))('%s', (_label, from) => {
     expect(nodeModulePaths(from)).toEqual(nodeModule._nodeModulePaths(from))
   })
 

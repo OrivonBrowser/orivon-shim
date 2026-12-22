@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { Script } from 'node:vm'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
+import { itBesideNode } from '../../tests/support/module-sides.js'
 import { VIRTUAL_ROOT } from '../../virtual-root.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
@@ -144,7 +145,8 @@ async function shimRun (mode: Mode): Promise<Run> {
 }
 
 describe('findSourceMap answers as Node does for the files the loader ran', () => {
-  it.each(['on', 'nodeModules', 'late', 'off after'] as Mode[])('support %s: every file, every way of asking', async (mode) => {
+  // Not on Windows: Node's own answer names the sources as `file:///C:/` URLs with the `~` of a short name escaped (module-sides.ts, `itBesideNode`).
+  itBesideNode.each(['on', 'nodeModules', 'late', 'off after'] as Mode[])('support %s: every file, every way of asking', async (mode) => {
     const node = nodeRun(mode)
     const shim = await shimRun(mode)
     expect(shim.threw).toStrictEqual(node.threw)
