@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { Socket, createConnectFactory, kDial, type NetDialFn } from '../socket.js'
 import { createFakeTcpSocket, type FakeTcpSocket } from '../../tests/support/fake-tcp-socket.js'
 import { socketLifecycleSuite } from '../../tests/support/socket-lifecycle-suite.js'
-import { OrivonShimError } from '../../errors.js'
 
 describe('net.Socket over a fake TcpSocket', () => {
   it('emits "connect" once the dial promise resolves, and exposes remoteAddress/remotePort synchronously after', async () => {
@@ -251,14 +250,12 @@ describe('new net.Socket(options) then .connect(...)', () => {
     expect(calls).toHaveLength(0)
   })
 
-  it('connect(path) refuses by name through "error", never dialling', async () => {
+  it('connect(path) of a socket no part of the app holds is ENOENT through "error", never dialling', async () => {
     const { calls, dial } = fakeDialer()
     const socket = new Socket({ [kDial]: dial })
     const error = new Promise<unknown>((resolve) => socket.once('error', resolve))
     socket.connect('/tmp/app.sock')
-    const refusal = await error
-    expect(refusal).toBeInstanceOf(OrivonShimError)
-    expect((refusal as OrivonShimError).reason).toBe('not-applicable')
+    expect(await error).toMatchObject({ code: 'ENOENT', errno: -2, syscall: 'connect', address: '/tmp/app.sock' })
     expect(calls).toHaveLength(0)
   })
 

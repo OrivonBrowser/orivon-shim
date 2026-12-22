@@ -23,13 +23,16 @@
 import { Buffer } from 'buffer'
 import stream from 'readable-stream/lib/stream.js'
 import { abortError } from '../node-errors.js'
+import { bindingCallback } from '../async-context/handle-frame.js'
 import { registerStreamClasses } from './process-slots.js'
 import { installChunkChecks } from './stream-chunks.js'
 import { duplexPair } from './stream-duplex-pair.js'
 import { readableFrom, type FromReadableClass } from './stream-from.js'
 import { installWebAdapters } from './stream-web.js'
 
-const { Duplex, Readable, Writable, finished } = stream
+const { Duplex, Readable, Writable } = stream
+const finished = bindingCallback(stream.finished)
+stream.finished = finished
 
 stream.setDefaultHighWaterMark(false, 64 * 1024)
 installChunkChecks()

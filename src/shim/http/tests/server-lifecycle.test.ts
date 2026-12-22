@@ -45,9 +45,11 @@ describe('createServer and listen', () => {
     }
   })
 
-  it('listens on a loopback host, and refuses one other address by name, as net.Server does', async () => {
+  it('listens on a loopback host, and reports one other address as EADDRNOTAVAIL, as net.Server does', async () => {
     const server = createServer({ [kListen]: listenViaRealSocket() })
-    expect(() => server.listen(0, '192.168.1.5')).toThrow(/192\.168\.1\.5/)
+    const unavailable = new Promise<Error & { code?: string }>((resolve) => server.once('error', resolve))
+    server.listen(0, '192.168.1.5')
+    expect((await unavailable).code).toBe('EADDRNOTAVAIL')
     await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
     expect(server.address()).toMatchObject({ address: '127.0.0.1' })
     await new Promise<void>((resolve) => { server.close(() => { resolve() }) })

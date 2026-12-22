@@ -14,6 +14,7 @@ import { registerChild, releaseChild } from './pids.js'
 import { CHILD_PIPE, readFrom, writeTo, type Redirect } from './stdio.js'
 import { isSignalReport, signalMessage } from '../child-signals.js'
 import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
+import { handleFrame, type HandleFrame } from '../async-context/handle-frame.js'
 import type { OrivonServer } from '../worker/orivon-server.js'
 import { isInternalMessage, type FromWorker, type StreamName, type ToWorker, type WorkerLike } from '../worker/protocol.js'
 
@@ -92,6 +93,7 @@ export class ChildProcess extends EventEmitter {
   /** Node's handle of the IPC channel: an object while it is open, `null` after, absent for a child made with none. */
   channel?: { ref (): void, unref (): void, refCounted (): void, unrefCounted (): void } | null
   readonly #options: ChildOptions
+  readonly #frame: HandleFrame
   #worker: WorkerLike | undefined
   /** What the child reads on descriptor 0: the launch says how it gets there (spawn.ts). */
   readonly input: ChildInput
@@ -109,6 +111,7 @@ export class ChildProcess extends EventEmitter {
   constructor (options: ChildOptions) {
     super()
     this.#options = options
+    this.#frame = handleFrame(options.thread === true ? 'WORKER' : 'PROCESSWRAP', this)
     this.spawnfile = options.spawnfile
     this.spawnargs = options.spawnargs
     this.connected = options.ipc
@@ -137,14 +140,16 @@ export class ChildProcess extends EventEmitter {
   attach (worker: WorkerLike, server: OrivonServer): void {
     this.#worker = worker
     this.#server = server
-    worker.onmessage = (event: MessageEvent<FromWorker>) => { this.#receive(event.data) }
+    worker.onmessage = (event: MessageEvent<FromWorker>) => { this.#frame.call(() => { this.#receive(event.data) }) }
     worker.onerror = (event) => {
       event.preventDefault()
       // Before 'started', the Worker never ran the child: a spawn failure, with its reason.
-      if (!this.#started) {
-        this.emit('error', Object.assign(new Error(failedStart(event.message, this.#options.script)), { code: 'ENOEXEC' }))
-        this.#finish(-8, null, false)
-      } else this.#finish(null, 'SIGABRT')
+      this.#frame.call(() => {
+        if (!this.#started) {
+          this.emit('error', Object.assign(new Error(failedStart(event.message, this.#options.script)), { code: 'ENOEXEC' }))
+          this.#finish(-8, null, false)
+        } else this.#finish(null, 'SIGABRT')
+      })
     }
     for (const message of this.#queued) worker.postMessage(message)
     this.#queued = []
@@ -153,9 +158,11 @@ export class ChildProcess extends EventEmitter {
   /** The child never started: Node's order is 'error', then 'close'. */
   fail (error: Error): void {
     queueFromEventLoop(() => {
-      if (this.#ended) return
-      this.emit('error', error)
-      this.#finish((error as { errno?: number }).errno ?? -1, null, false)
+      this.#frame.run(() => {
+        if (this.#ended) return
+        this.emit('error', error)
+        this.#finish((error as { errno?: number }).errno ?? -1, null, false)
+      })
     })
   }
 
@@ -172,7 +179,7 @@ export class ChildProcess extends EventEmitter {
     this.#killing = true
     this.killed = true
     this.#worker?.terminate()
-    queueFromEventLoop(() => { this.#finish(null, name) })
+    queueFromEventLoop(() => { this.#frame.run(() => { this.#finish(null, name) }) })
     return true
   }
 
@@ -300,8 +307,8 @@ export class ChildProcess extends EventEmitter {
     if (emitExit) this.emit('exit', code, signal)
     const outputs = [this.stdout, this.stderr].filter((stream): stream is Readable => stream !== null)
     let open = outputs.length
-    const closed = (): void => { if (--open === 0) this.emit('close', code, signal) }
-    if (open === 0) queueFromEventLoop(() => { this.emit('close', code, signal) })
+    const closed = (): void => { if (--open === 0) { this.#frame.call(() => { this.emit('close', code, signal) }); this.#frame.end() } }
+    if (open === 0) queueFromEventLoop(() => { this.#frame.run(() => { this.emit('close', code, signal) }); this.#frame.end() })
     for (const stream of outputs) {
       stream.once('close', closed)
       stream.push(null)

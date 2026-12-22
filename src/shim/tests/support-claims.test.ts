@@ -111,28 +111,38 @@ afterEach(async () => {
 })
 
 describe('net.Server#close() and the port', () => {
-  it('frees the port at once and closes every socket it accepted, so listen, close, listen works', async () => {
+  it('stops accepting and leaves open connections alone, as in Node, and closes at once a connection made while one is open', async () => {
     const port = await freePort()
     const create = createServerFactory(listenViaRealSocket())
     const first = create()
-    const accepted: unknown[] = []
+    const accepted: Array<{ destroy: () => void }> = []
     first.on('connection', (socket) => accepted.push(socket))
     await new Promise<void>((resolve) => first.listen(port, resolve))
 
     const client = connect(port, '127.0.0.1')
     await once(client, 'connect')
     while (accepted.length === 0) await sleep(5)
-    await new Promise<void>((resolve) => first.close(() => resolve()))
-    await once(client, 'close')
-    expect(client.destroyed).toBe(true)
+    let closedAt = 0
+    const closing = new Promise<void>((resolve) => first.close(() => { closedAt = 1; resolve() }))
+    await sleep(40)
+    expect(client.destroyed).toBe(false)
+    expect(closedAt).toBe(0)
 
+    const late = connect(port, '127.0.0.1')
+    late.on('error', () => {})
+    late.resume()
+    await once(late, 'close')
+    expect(accepted).toHaveLength(1)
+
+    client.destroy()
+    await closing
     const second = create()
     await new Promise<void>((resolve) => second.listen(port, resolve))
     expect((second.address() as { port: number }).port).toBe(port)
     await new Promise<void>((resolve) => second.close(() => resolve()))
   })
 
-  it("keeps Node's own server open for its accepted sockets, which is the difference the row names", async () => {
+  it("keeps Node's own server open for its accepted sockets", async () => {
     const real = createRealServer()
     closed.push(real)
     await new Promise<void>((resolve) => real.listen(0, '127.0.0.1', resolve))
@@ -625,7 +635,7 @@ describe('where a member works but not as Node does', () => {
       const channel = new shim.BroadcastChannel('claims') as unknown as { ref?: unknown, unref?: unknown }
       expect([(channel.ref as () => unknown).call(channel) === channel, (channel.unref as () => unknown).call(channel) === channel]).toEqual([true, true])
       // Whatever the platform's channel reaches, this one reaches: it is a subclass, so it is no narrower than the platform's.
-      expect(Object.getPrototypeOf(shim.BroadcastChannel)).toBe(PageBroadcastChannel)
+      expect(shim.BroadcastChannel.prototype).toBeInstanceOf(PageBroadcastChannel)
     } finally {
       vi.unstubAllGlobals()
       vi.resetModules()
@@ -985,31 +995,28 @@ describe('domain follows what async_hooks reports, and a page reports less than 
       ;(async () => { await null; log('await carried', domain.active === d) })()
     })`
 
-  it('a promise continuation and an await carry the domain in Node, and in a page they do not', async () => {
+  it('a then carries the domain as in Node, and an await no build rewrote does not', async () => {
     const node = domainInNode(PROMISES)
     const page = await domainInShim(PROMISES)
     expect([...node.log].sort()).toEqual(['await carried true', 'then carried true'])
-    expect([...page.log].sort()).toEqual(['await carried false', 'then carried false'])
+    expect([...page.log].sort()).toEqual(['await carried false', 'then carried true'])
   })
 
-  it('an error thrown from a timer\'s callback is thrown at whoever runs the timer, and no domain hears it', async () => {
-    // The page's timers over a function the test runs by hand: what the callback throws leaves it, where Node hands it to process._fatalException.
+  it('an error thrown from a timer\'s callback reaches the domain it was set in, as in Node', async () => {
+    // The page's timers over a function the test runs by hand.
     const callbacks: Array<() => void> = []
     const heard: string[] = []
-    const thrown = await withDomainPage(async (page) => {
+    await withDomainPage(async (page) => {
       const domain = (await import('../polyfills/domain.js')).default
       const d = domain.create()
       d.on('error', (e: Error) => heard.push(e.message))
       d.run(() => { globalThis.setTimeout(() => { throw new Error('from a timer') }, 1) })
-      let error: unknown
-      try { callbacks.at(-1)?.() } catch (e) { error = e }
+      callbacks.at(-1)?.()
       expect(page.crashes).toEqual([])
-      return (error as Error | undefined)?.message
     }, 0, { setTimeout: (callback: () => void) => callbacks.push(callback), clearTimeout: () => {} })
-    expect(thrown).toBe('from a timer')
-    expect(heard).toEqual([])
     const node = domainInNode("const d = domain.create(); d.on('error', (e) => log('heard', e.message)); d.run(() => { setTimeout(() => { throw new Error('from a timer') }, 1) })")
     expect(node.log).toEqual(['heard from a timer'])
+    expect(heard).toEqual(['from a timer'])
   })
 })
 

@@ -685,10 +685,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["connect", "createConnection", "Socket", "Stream"],
-          "note": "A name with no `lookup` and no `family` is resolved and dialled by the browser, which picks the address and tries the others itself. `lookup` and `family` work as in Node, and the address they pick is dialled: a permission that names the host and not that address refuses it, and a `family`, or a `lookup` that answers one of the host's own addresses, then goes on by the name, so the browser picks either family: the family is kept only under a permission that covers the address (`*`, or the address itself), and an address the name does not resolve to stays refused. `localAddress` and `localPort` are checked and ignored, as the browser binds no local end. `blockList` works as in Node for every address the shim can see: an IP address, the one `lookup` or `family` picked, and each address of a name, which the shim looks up itself first; a listed one ends the connect with `ERR_IP_BLOCKED` before it is dialled. The address the browser picks for a name is checked once connected, and a listed one is closed before the app sees `connect`: its TCP handshake did happen. `localhost` is refused when the list holds either loopback address. When a name has an address on the list the others are dialled by address, so a permission that names only the host refuses them, and neither a `family` nor a refused address goes on by the name. `tls.connect` ignores the option, as Node does. There are no Unix sockets, and `bufferSize`, `destroySoon` and `server` read `undefined`; the stream members Node 24 added, such as `map`, `toArray`, `closed` and `writableEnded`, are on a `Socket`.",
-          "report": "no Unix sockets; a local address or port is ignored",
+          "note": "A name with no `lookup` and no `family` is resolved and dialled by the browser, which picks the address and tries the others itself. `lookup` and `family` work as in Node, and the address they pick is dialled: a permission that names the host and not that address refuses it, and a `family`, or a `lookup` that answers one of the host's own addresses, then goes on by the name, so the browser picks either family: the family is kept only under a permission that covers the address (`*`, or the address itself), and an address the name does not resolve to stays refused. `localAddress` and `localPort` are checked and not applied, as the browser binds no local end: `socket.localPort` reads the port the connection has. `blockList` works as in Node for every address the shim can see; the address the browser picks for a name is checked once connected, and a listed one is closed before the app sees `connect`: its TCP handshake did happen. When a name has an address on the list the others are dialled by address, so a permission that names only the host refuses them. `tls.connect` ignores the option, as Node does. A path or a Windows pipe name reaches a server of the app's own (its page, Workers and forked children); no program of the computer is reachable that way, so its path is `ENOENT`, and TLS over a path is refused. `bufferSize`, `destroySoon` and `server` read `undefined`.",
+          "report": "no local address or port; a path is the app's own server",
           "absent": false
         },
         {
@@ -702,10 +702,10 @@
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["createServer", "Server"],
-          "note": "The port must be 1024 or higher and declared in the manifest. Binds only loopback or every interface, and IPv4 only. `close()` frees the port at once and closes every accepted socket, where Node only stops accepting. `blockList` works as in Node: a connection from an address the list holds is closed with no `connection` and no `drop`.",
-          "report": "binds IPv4 only; the port must be declared",
+          "note": "The port must be 1024 or higher (a lower one is `EACCES`, as on Linux without root) and declared in the manifest. Binds loopback or every interface, IPv4 only: with no host, `::` or `0.0.0.0` it listens on every interface and `address()` answers `0.0.0.0`, and `::1` or `localhost` binds `127.0.0.1`. Any other host is `EADDRNOTAVAIL`, as an address of no interface here, and `{ fd }` is `EINVAL`. `close()` stops accepting and leaves open connections alone, as in Node; while one is open the browser still holds the port, so a connection made meanwhile is accepted and closed at once where Node refuses it, and a listen on that port with another host or other TLS options waits for the last one to end. A listen on a path or a Windows pipe name serves the app's own parts (its page, Workers and forked children): a path in the app's files has a socket entry there, and one outside them, such as under `/tmp`, has none, so `fs.existsSync` answers false for it. `blockList` works as in Node.",
+          "report": "binds IPv4 loopback or all; the port must be declared",
           "absent": false
         },
         {
@@ -730,10 +730,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["_createServerHandle"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "Answers a handle that `server.listen` takes, or Node's error number for a port under 1024, an address of no interface or a descriptor. The handle binds at `listen`, so a port in use is the server's `error` event, where Node answers its number here.",
+          "report": "a taken port is reported at listen",
           "absent": false
         }
       ]
@@ -751,10 +751,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["_createSocketHandle"],
-          "note": "A Node internal.",
-          "report": "not built: a call throws by name",
+          "note": "Answers a handle that `socket.bind` takes, with `send` and `recvStart`, or Node's error number for a port under 1024, an address of no interface or a descriptor. The handle binds at first use, so a port in use is reported then.",
+          "report": "a taken port is reported at bind",
           "absent": false
         }
       ]
@@ -924,16 +924,16 @@
           "absent": false
         },
         {
-          "level": "security",
+          "level": "different",
           "members": ["request", "get", "Agent", "ClientRequest", "globalAgent"],
-          "note": "Proxy agents have no effect: a request you meant to send through a proxy goes straight out. Also one connection per request, no pooling, and trailers come back empty. `blockList` is passed to the socket as in Node, an agent's overriding the request's: a listed address ends the request with `ERR_IP_BLOCKED`, and the address the browser picks for a name is checked once connected.",
-          "report": "a proxy agent is ignored: the request goes straight out",
+          "note": "Needs the site's net grant, as every connection does. A request asks its agent for the connection, a proxy agent among them, and the global agent keeps connections alive, as Node's does. `socket.ref()` and `unref()` do nothing, a socket has no `parser` or native handle, and `socketPath` reaches only a server this app itself listens on at that path, as `net.connect` by path does. `proxyEnv` sends `http` requests to the proxy; an `https` request it would send there fails, and is never sent straight out. `blockList` is passed to the socket as in Node, an agent's overriding the request's; the address the browser picks for a name is checked once connected.",
+          "report": "socket.unref() does nothing; socketPath is in-app only",
           "absent": false
         },
         {
           "level": "different",
           "members": ["createServer", "Server"],
-          "note": "Pipelined requests wait. `close()` waits for requests in flight and closes idle connections at once; the port is freed when the last one ends, and until then it keeps accepting connections and then drops them.",
+          "note": "Pipelined requests wait. `close()` is `net.Server`'s, and closes idle connections at once; while a request is in flight the browser still holds the port, so a connection made meanwhile is accepted and dropped where Node refuses it.",
           "report": "close() frees the port only after requests end",
           "absent": false
         },
@@ -975,15 +975,15 @@
         {
           "level": "security",
           "members": ["request", "get", "Agent", "globalAgent"],
-          "note": "The browser makes the TLS connection, not your code: see `tls.connect`. The `http` client's limits apply too. `blockList` is ignored, as in Node.",
+          "note": "The browser makes the TLS connection, not your code, unless an option it cannot honour is named: see `tls.connect`. An agent is used as `http`'s is. The `http` client's limits apply too. `blockList` is ignored, as in Node.",
           "report": "the browser checks the certificate, not your code",
           "absent": false
         },
         {
           "level": "partial",
           "members": ["createServer", "Server"],
-          "note": "Serves the site's own certificate and key over a listener it holds a grant for. It is an `http.Server`, not a `tls.Server`, and refuses `SNICallback`, `secureContext`, session-ticket options and a second certificate. `blockList` works as `tls.createServer`'s does, and a listed client completes its handshake before it is closed, where Node closes it before any byte.",
-          "report": "one certificate only; no SNICallback",
+          "note": "An `http.Server` that answers `instanceof tls.Server`. Its TLS is `tls.createServer`'s: see that row. `blockList` works as there.",
+          "report": "a listening plain server cannot replace its certificate",
           "absent": false
         }
       ]
@@ -994,10 +994,10 @@
       "about": "The module of http's Agent",
       "rows": [
         {
-          "level": "security",
+          "level": "different",
           "members": ["Agent", "globalAgent"],
-          "note": "Proxy agents have no effect: a request you meant to send through a proxy goes straight out. Also one connection per request, no pooling, and trailers come back empty. `blockList` is passed to the socket as in Node, an agent's overriding the request's: a listed address ends the request with `ERR_IP_BLOCKED`, and the address the browser picks for a name is checked once connected.",
-          "report": "a proxy agent is ignored: the request goes straight out",
+          "note": "Needs the site's net grant, as every connection does. A request asks its agent for the connection, a proxy agent among them, and the global agent keeps connections alive, as Node's does. `socket.ref()` and `unref()` do nothing, a socket has no `parser` or native handle, and `socketPath` reaches only a server this app itself listens on at that path, as `net.connect` by path does. `proxyEnv` sends `http` requests to the proxy; an `https` request it would send there fails, and is never sent straight out. `blockList` is passed to the socket as in Node, an agent's overriding the request's; the address the browser picks for a name is checked once connected.",
+          "report": "socket.unref() does nothing; socketPath is in-app only",
           "absent": false
         }
       ]
@@ -1008,10 +1008,10 @@
       "about": "The module of http's ClientRequest",
       "rows": [
         {
-          "level": "security",
+          "level": "different",
           "members": ["ClientRequest"],
-          "note": "Proxy agents have no effect: a request you meant to send through a proxy goes straight out. Also one connection per request, no pooling, and trailers come back empty. `blockList` is passed to the socket as in Node, an agent's overriding the request's: a listed address ends the request with `ERR_IP_BLOCKED`, and the address the browser picks for a name is checked once connected.",
-          "report": "a proxy agent is ignored: the request goes straight out",
+          "note": "Needs the site's net grant, as every connection does. A request asks its agent for the connection, a proxy agent among them, and the global agent keeps connections alive, as Node's does. `socket.ref()` and `unref()` do nothing, a socket has no `parser` or native handle, and `socketPath` reaches only a server this app itself listens on at that path, as `net.connect` by path does. `proxyEnv` sends `http` requests to the proxy; an `https` request it would send there fails, and is never sent straight out. `blockList` is passed to the socket as in Node, an agent's overriding the request's; the address the browser picks for a name is checked once connected.",
+          "report": "socket.unref() does nothing; socketPath is in-app only",
           "absent": false
         }
       ]
@@ -1131,22 +1131,22 @@
         {
           "level": "security",
           "members": ["connect", "TLSSocket"],
-          "note": "The browser runs the handshake and checks the certificate, not your code. `minVersion` and `ciphers` are dropped silently, so a pin such as `minVersion: 'TLSv1.3'` is not enforced. A `secureContext` from `createSecureContext` supplies `ca`, `cert`, `key` and `pfx`, but one that trusts its own `ca` and the built-in roots at once refuses. STARTTLS does not work, and `getCipher`, `exportKeyingMaterial` and other members read `undefined`.",
-          "report": "minVersion is dropped: the browser negotiates TLS",
+          "note": "With nothing but `ca`, `cert`, `key`, `pfx`, `servername`, ALPN, `rejectUnauthorized` and `checkServerIdentity`, the browser runs the handshake, and `getCipher`, `getSession`, `getFinished` and `getProtocol` answer nothing. Versions, ciphers, curves, `session`, PSK, OCSP, a `'session'` or `'keylog'` listener, an existing `socket` or `new TLSSocket(socket)` run on OpenSSL 3.5.4 in the page over `net.connect`, so the site declares `net.tcp.connect` for the host; `getCipher`, `getPeerCertificate(true)`, `exportKeyingMaterial`, resumption and the other members answer as Node's there. That side verifies against Node's root certificates, not the browser's store, and sends no SNI without `servername`, as Node does.",
+          "report": "the browser checks the certificate, not your code",
           "absent": false
         },
         {
           "level": "partial",
           "members": ["createServer", "Server"],
-          "note": "Serves the site's own certificate and key over a listener it holds a grant for. One certificate only: `SNICallback`, `secureContext` and session-ticket options refuse. `minVersion` and `ciphers` are dropped. `blockList` works as `net.createServer`'s does, but a listed client completes its handshake before it is closed, where Node closes it before any byte.",
-          "report": "one certificate only; version pins are dropped",
+          "note": "A plain server (one certificate, ALPN, client certificates) is served by the browser's TLS: there `'connection'` carries the secured socket, `'tlsClientError'` never fires, `getCipher` and `getProtocol` answer nothing, and `addContext`, `setSecureContext` and the ticket-key methods refuse once it listens. With `SNICallback`, `ALPNCallback`, version, cipher or session options, several certificates, `handshakeTimeout`, or one of those methods called before `listen()`, it runs on OpenSSL 3.5.4 in the page over `net.listen`, under the same `net.tcp.listen` grant, and behaves as Node's.",
+          "report": "a listening plain server cannot replace its certificate",
           "absent": false
         },
         {
-          "level": "security",
+          "level": "different",
           "members": ["createSecureContext", "SecureContext"],
-          "note": "Holds the options of a context, checked as Node checks them, and hands `ca`, `cert`, `key`, `pfx` and `passphrase` to `tls.connect` and `https` requests as `secureContext`. `minVersion`, `maxVersion`, `ciphers`, `ecdhCurve`, `sigalgs`, `crl` and the other options are kept and not applied, so a version pin or a revocation list is not enforced. A certificate, key or bundle is not parsed until a connection uses it, and an OpenSSL engine refuses. `cert: [a, b], key: [k1, k2]`, Node's RSA plus ECDSA pair, is accepted when the context is built and refused when a connection uses it, because the browser takes one certificate and one key. `context` has the methods that configure it, not `getCertificate` or `getIssuer`.",
-          "report": "version, cipher and crl options are kept, not enforced",
+          "note": "Checks the options as Node does and applies all of them to connections: see `tls.connect`. A certificate, key or bundle is not parsed until a connection uses it, so a bad one is that connection's `'error'`, not a throw here. An OpenSSL engine refuses, and `context` has the methods that configure it, not `getCertificate` or `getIssuer`.",
+          "report": "a bad certificate is reported at the connection",
           "absent": false
         },
         {
@@ -1159,7 +1159,7 @@
         {
           "level": "different",
           "members": ["getCiphers"],
-          "note": "Node 24.11.1's list, fixed. The browser picks the cipher of a connection, so a name here may never be used.",
+          "note": "Node 24.11.1's list, fixed. A connection the browser makes picks its own cipher.",
           "report": "lists Node's ciphers, not the browser's",
           "absent": false
         },
@@ -1169,14 +1169,14 @@
             "DEFAULT_CIPHERS", "DEFAULT_ECDH_CURVE", "DEFAULT_MIN_VERSION", "DEFAULT_MAX_VERSION",
             "CLIENT_RENEG_LIMIT", "CLIENT_RENEG_WINDOW"
           ],
-          "note": "Node's values, writable as Node's are. `createSecureContext` reads the four `DEFAULT_*` values as Node does, but the browser's handshake reads none of them, so assigning one does not change what a connection negotiates.",
-          "report": "assigning a default changes no connection",
+          "note": "Node's values, writable as Node's are. Assigning one of the four `DEFAULT_*` values moves later connections and servers to the shim's own TLS, which applies it. `CLIENT_RENEG_LIMIT` and `CLIENT_RENEG_WINDOW` are not enforced.",
+          "report": "client renegotiation limits are not enforced",
           "absent": false
         },
         {
           "level": "different",
           "members": ["rootCertificates", "getCACertificates", "setDefaultCACertificates"],
-          "note": "`rootCertificates` and `getCACertificates('bundled')` are Node 24.11.1's 146 roots, frozen: a bundle that uses `tls` as an object carries about 210 KB more. The browser verifies against its own store, which a page cannot read, so `getCACertificates('system')` and `('extra')` answer an empty list and `('default')` is the bundled list until `setDefaultCACertificates` sets one. That call reads the certificates and rejects what Node rejects, keeps them in the order given (Node answers in its store's order), and from then on `tls.connect` and `https.request` send the list as `ca` when a call names none; the browser then also checks each address the name resolves to against the site's permission, as it does for any connection that names its own `ca`. A `secureContext` holds the list that stood when it was made, as in Node: one made before the call is verified by the browser's own store, one made after keeps the list when it is replaced. `createServer` is not affected. The browser accepts a `ca` of 64 entries and 512 KiB at most, so `[...rootCertificates, mine]` is refused: join the PEMs into one string.",
+          "note": "`rootCertificates` and `getCACertificates('bundled')` are Node 24.11.1's 146 roots, frozen: a bundle that uses `tls` as an object carries about 210 KB more. The browser verifies against its own store, which a page cannot read, so `getCACertificates('system')` and `('extra')` answer an empty list and `('default')` is the bundled list until `setDefaultCACertificates` sets one. That call reads the certificates and rejects what Node rejects, keeps them in the order given (Node answers in its store's order), and from then on `tls.connect` and `https.request` send the list as `ca` when a call names none; the browser then also checks each address the name resolves to against the site's permission, as it does for any connection that names its own `ca`. A `secureContext` holds the list that stood when it was made, as in Node: one made before the call is verified by the browser's own store, one made after keeps the list when it is replaced. `createServer` is not affected. A `ca` of more than 64 entries, such as `[...rootCertificates, mine]`, is sent to the browser as one string.",
           "report": "the browser's own store decides; the system list is empty",
           "absent": false
         }
@@ -1801,8 +1801,8 @@
         {
           "level": "different",
           "members": ["Domain", "create", "createDomain", "active", "_stack"],
-          "note": "Names are Node's lib/domain.js, and run, bind, intercept, add, remove, enter, exit and the 'error' event of a domain, the properties it puts on an error (domain, domainThrown, domainEmitter, domainBound) and an emitter made inside a domain keeping it as emitter.domain are measured equal. A domain follows what the page's async_hooks tells: an AsyncResource, a tick, an immediate, a timer and a microtask made inside run carry it, and an error thrown from a tick, an immediate or an event handler reaches its 'error' event. It does not follow a native promise's continuation, an await or an I/O callback (fs, net, http, child_process), and a throw from a timer's callback is the page's uncaught error, not the domain's, because the page's timers do not hand it to process._fatalException (the page's error event does end any domain such a throw left entered, as Node does for every uncaught error, so the next uncaught error is the program's). An error thrown inside AsyncResource#runInAsyncScope is the program's, as in Node. Nothing is installed when the module loads: process.domain stays null and EventEmitter.usingDomains false until the first Domain is made, so an app that never makes one pays nothing; an app that took process.setUncaughtExceptionCaptureCallback first hears the error from new Domain(), where Node throws it from require. The DEP0097 warning of MakeCallback has no counterpart.",
-          "report": "promises, I/O callbacks and a timer's throw are not carried",
+          "note": "Names are Node's lib/domain.js, and run, bind, intercept, add, remove, enter, exit and the 'error' event of a domain, the properties it puts on an error (domain, domainThrown, domainEmitter, domainBound) and an emitter made inside a domain keeping it as emitter.domain are measured equal. A domain follows what the page's async_hooks tells: an AsyncResource, a tick, an immediate, a timer, a microtask, a then and, in code the plugin reads, an await; an error thrown from a tick, an immediate, an event handler or a timer callback, and a rejection nobody handled that was made inside it, reach its 'error' event, and process.domain is the domain after an await. A promise made in another realm (vm) carries none, and an I/O callback carries one only where the shim's handle keeps its context. An async function that never awaits and throws is not attributed to a domain. An error thrown inside AsyncResource#runInAsyncScope or a queueMicrotask callback is the program's, as in Node. Nothing is installed when the module loads: process.domain stays null and EventEmitter.usingDomains false until the first Domain is made, so an app that never makes one pays nothing; an app that took process.setUncaughtExceptionCaptureCallback first hears the error from new Domain(), where Node throws it from require. The DEP0097 warning of MakeCallback has no counterpart.",
+          "report": "a few errors inside a domain are the program's",
           "absent": false
         }
       ]
@@ -3120,10 +3120,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["promiseHooks"],
-          "note": "Data in Node, but it reads as a function that refuses when called, and each of its hooks refuses too.",
-          "report": "reads a function, not the value",
+          "note": "`createHook`, `onInit`, `onBefore`, `onAfter` and `onSettled` with Node's argument checks and stop functions, told of a `then`, `Promise.resolve`, `Promise.reject` and, in code the plugin reads, `new Promise`, an `await` and the promise of a function that awaits. Those last three are stand-in promises: the hooks agree with each other about them, not with the promise the caller holds. A function with no `await` is not told.",
+          "report": "some promises are stand-ins or not told",
           "absent": false
         }
       ]
@@ -3447,8 +3447,8 @@
         {
           "level": "different",
           "members": ["createHook"],
-          "note": "Tells `init`, `before`, `after` and `destroy` for an `AsyncResource` and, while a hook holds a callback, for the page's timers, immediates, ticks and microtasks (their global functions are wrapped, so one an app took earlier is not seen). A native promise, an `await` and every I/O resource are never reported and `promiseResolve` never fires. `destroy` arrives from a microtask. A hook that throws is reported as an uncaught error and the operation goes on, where Node ends the process.",
-          "report": "never reports a promise or an I/O resource",
+          "note": "Tells `init`, `before`, `after`, `destroy` and `promiseResolve` for an `AsyncResource`, for the page's timers, immediates, ticks and microtasks (their global functions are wrapped, so one an app took earlier is not seen), and for promises: a `then`, `Promise.resolve`, `Promise.reject` and, in code the plugin reads, `new Promise`, an `await` and the promise of a function that awaits. The resource of those last three is a stand-in promise, not the one the caller holds, and a function with no `await`, or a `Promise.all` and its like by themselves, adds none of Node's inner promises, so ids and counts differ while each `before` keeps its `init`, `after` and trigger. An I/O resource is told only where the shim's handle keeps one. `destroy` arrives from a microtask, and for a promise when the engine collects it. A hook that throws is reported as an uncaught error and the operation goes on, where Node ends the process.",
+          "report": "some promises are stand-ins or not told",
           "absent": false
         },
         {

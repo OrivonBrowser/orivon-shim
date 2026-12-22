@@ -153,7 +153,13 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
     end(1)
   }
   scope.addEventListener('error', (event) => { event.preventDefault(); crash((event as ErrorEvent).error) })
-  scope.addEventListener('unhandledrejection', (event) => { event.preventDefault(); crash((event as PromiseRejectionEvent).reason, true) })
+  scope.addEventListener('unhandledrejection', (event) => {
+    event.preventDefault()
+    const { reason } = event as PromiseRejectionEvent
+    const carrier = (globalThis as { $oc$?: { inFailureFrame: (reason: unknown, fn: () => void) => void } }).$oc$
+    if (carrier === undefined) crash(reason, true)
+    else carrier.inFailureFrame(reason, () => { crash(reason, true) })
+  })
 
   return { proc, liveness, write, end, crash }
 }

@@ -2,6 +2,7 @@
 // of `vm.createContext` (vm-context.ts). Code strings run only where the served policy admits `'unsafe-eval'`: under a
 // policy that does not, the engine's own EvalError reaches the caller untouched.
 
+import { carried } from '../async-context/run-time.js'
 import { invalidArgType } from '../arg-errors.js'
 import { Buffer } from './buffer.js'
 import { evaluateInPage } from './vm-page-lexicals.js'
@@ -88,7 +89,7 @@ export class Script extends ContextifyScript {
   runInThisContext (options?: unknown): unknown {
     const { timeout } = runOptions(options)
     const { source, analysis } = timeout === undefined ? { source: this.#source, analysis: this.#analysis } : this.#withChecks()
-    const run = (): unknown => evaluateInPage(analysis, source, (text) => indirectEval(frameText(text, this.#options, this.#analysis.sourceURL !== undefined)))
+    const run = (): unknown => evaluateInPage(analysis, source, (text) => indirectEval(frameText(carried(text), this.#options, this.#analysis.sourceURL !== undefined)))
     return timeout === undefined ? run() : runWithTimeout(timeout, run)
   }
 

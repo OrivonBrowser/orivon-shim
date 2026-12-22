@@ -1,7 +1,6 @@
 {
   "read": {
-    "dgram": ["_createSocketHandle"],
-    "net": ["_createServerHandle"]
+    "child_process": ["_forkChild"]
   },
   "none": {
 

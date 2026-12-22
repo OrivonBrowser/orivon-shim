@@ -15,6 +15,7 @@ import { queueFromEventLoop } from '../uncaught.js'
 import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import { pickedPresenceSync, pickedTarget, type PickedTarget } from './picked.js'
 import { pollPicked } from './watch-picked.js'
+import { handleFrame } from '../async-context/handle-frame.js'
 
 export interface WatchOptions {
   persistent?: boolean
@@ -46,6 +47,7 @@ export class FSWatcher extends EventEmitter {
   readonly #watched: string
   readonly #recursive: boolean
   readonly #buffer: boolean
+  readonly #frame = handleFrame('FSEVENTWRAP', this)
   #unsubscribe: (() => void) | undefined
   #referenced = false
   #closed = false
@@ -55,7 +57,7 @@ export class FSWatcher extends EventEmitter {
     this.#watched = watched
     this.#recursive = options.recursive === true
     this.#buffer = options.encoding === 'buffer'
-    const tell = (kind: WatchKind, filename: string): void => { this.emit('change', kind, this.#buffer ? Buffer.from(filename) : filename) }
+    const tell = (kind: WatchKind, filename: string): void => { this.#frame.call(() => { this.emit('change', kind, this.#buffer ? Buffer.from(filename) : filename) }) }
     this.#unsubscribe = picked !== undefined
       ? pollPicked(picked, this.#recursive, watched.split('/').pop() ?? watched, (kind, name) => { queueFromEventLoop(() => { if (!this.#closed) tell(kind, name) }) })
       : subscribe((path, kind) => {
@@ -93,6 +95,7 @@ export class FSWatcher extends EventEmitter {
     this.#closed = true
     this.#unsubscribe?.()
     this.#unsubscribe = undefined
+    this.#frame.end()
     queueFromEventLoop(() => { this.emit('close') })
   }
 }

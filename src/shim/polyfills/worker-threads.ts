@@ -20,6 +20,7 @@ import { moveMessagePortToContext } from './vm-port.js'
 import { lockManager } from './worker-locks.js'
 // The page's `BroadcastChannel`, which this module's extends, gets Node's `ref` and `unref`.
 import '../node-globals/ports.js'
+import { framedBroadcastChannel } from '../worker/framed-broadcast-channel.js'
 
 const registered = (globalThis as unknown as Record<symbol, WorkerThreadsGlobals | undefined>)[WORKER_THREADS_SYMBOL]
 // The copy the runtime imports for a run-time `require`, ahead of the thread's own module, leaves the thread's ports to
@@ -81,7 +82,7 @@ const PlatformBroadcastChannel = globalThis.BroadcastChannel as typeof globalThi
 /** The platform's, refusing a value that holds an object marked uncloneable before it posts, as Node's does; the platform's own `postMessage` and `structuredClone` never read the mark. */
 export const BroadcastChannel = (PlatformBroadcastChannel === undefined
   ? undefined
-  : class BroadcastChannel extends PlatformBroadcastChannel {
+  : class BroadcastChannel extends framedBroadcastChannel(PlatformBroadcastChannel) {
     override postMessage (message: unknown): void {
       refuseUncloneable(message)
       super.postMessage(message)

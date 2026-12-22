@@ -107,6 +107,20 @@ page that imports `node:fs` and `http`, requires `path`, and imports a CommonJS 
   needs nothing more. Vite 7 leaves a `require()` in a page's own ES module as it is: the page's file goes in
   `build.commonjsOptions.include`, with `transformMixedEsModules: true`.
 
+No engine carries `AsyncLocalStorage`'s store, or the ids of `async_hooks`, across an `await`: the code that awaits
+has to. The esbuild plugin rewrites it (its `asyncContext` option). A site that uses either with another bundler adds
+one line, and a site that adds none reads an empty store after an `await`:
+
+- **Vite 7 and 8**: `plugins: [orivonShim()]`, from `@orivon/shim/vite`. It rewrites the app and its packages in a
+  build, in the dev server, its pre-bundled dependencies included, and in Workers. A site that sets its own
+  `worker.plugins` lists it there too.
+- **webpack 5**: `module.rules: [{ test: /\.[cm]?[jt]sx?$/, enforce: 'post', use: '@orivon/shim/webpack' }]`.
+
+Each names, in a warning, a file it could not read.
+[`scripts/tests/dist-bundlers-context.test.ts`](scripts/tests/dist-bundlers-context.test.ts) builds and serves one
+program with each and reads the stores Node reads. Code run at run time (`require`, `import()`, `vm`) is rewritten
+where the shim loads it; the page's own `eval` and `new Function` are not, and lose the store across an `await`.
+
 `@orivon/shim/electron` is the Electron module under the `browser` condition; under `node`, where a framework renders
 the page on a server, it is a stub whose members throw an `ElectronShimError` when called. `@electron/remote/main` maps
 to `@orivon/shim/electron/remote-main`, whose `initialize` and `enable` do nothing: main and the page share one realm. `node:sqlite` fetches

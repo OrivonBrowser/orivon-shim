@@ -41,6 +41,20 @@ export interface PackageInfo {
 export declare function packageOf(file: string): PackageInfo | undefined;
 /** What a package's `browser` field says about `wanted`: another file, `false` for empty, or undefined. Exported for the plugin's own tests. */
 export declare function browserRule(info: PackageInfo, wanted: string): string | false | undefined;
+/**
+ * For another esbuild plugin whose `onLoad` answers for a file, which this plugin's pass then never sees: the text it is
+ * about to return, with the calls that carry `AsyncLocalStorage`'s store across each `await`. `source` is JavaScript,
+ * or TypeScript with no `enum`, JSX or parameter property; the answer goes under the same loader.
+ */
+export declare function carryContext(source: string, file: string): string;
+export declare function carryMapped(source: string, options: {
+    readonly carrier: string;
+    readonly scripts?: 'require';
+    readonly mappings?: string | undefined;
+}): {
+    readonly code: string;
+    readonly mappings: string;
+} | undefined;
 /** Which code of a built Electron app a bundle holds: the page's own scripts, the main process, the preload, or a utility process. */
 export type BundleRole = 'page' | 'main' | 'preload' | 'process';
 /** One import of a package that `standIns` answered with a module that throws when required. */
@@ -54,7 +68,7 @@ export interface StandIn {
     /** The line of `file` that first names it, from 1; 0 where it was not found. */
     readonly line: number;
 }
-/** Every option is off where it is left out; README.md says what each is for, and what the plugin does with none. */
+/** Each option but `asyncContext` is off where it is left out; README.md says what each is for, and what the plugin does with none. */
 export interface ShimPluginOptions {
     /**
      * `'node'`: the program is a Node one, so a package with a Node build and a browser build gives the Node one,
@@ -86,6 +100,13 @@ export interface ShimPluginOptions {
      * stand-ins of the build that ran last, in order of file and line. In the app's own files both stay build errors.
      */
     readonly standIns?: StandIn[];
+    /**
+     * Whether the app's async functions are rewritten so that `AsyncLocalStorage`'s store and the ids of async_hooks
+     * follow an `await`. `'auto'`, the default under `modules: 'bundled'`: when the app's own code asks for
+     * `async_hooks`, `domain` or `node:test`. `true`, the default under `modules: 'shared'`, where each bundle is built
+     * alone and cannot know whether another asks, rewrites whatever the app imports. `false` rewrites nothing.
+     */
+    readonly asyncContext?: boolean | 'auto';
 }
 export declare function orivonShimPlugin(options?: ShimPluginOptions): Plugin;
 export {};

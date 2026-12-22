@@ -4,6 +4,7 @@
 bundle's Node builtins (`fs`, `net`, `http`, `child_process`, `events`, ...) at this shim;
 [`plugin-options.ts`](plugin-options.ts), what its options add for the bundles of a built Electron app;
 [`source-pass.ts`](source-pass.ts), the one `onLoad` over an app's sources that every change to them is a step of;
+[`context-step.ts`](context-step.ts) and [`context-transform.ts`](context-transform.ts), the `asyncContext` option;
 [`alias-table.generated.json`](alias-table.generated.json), the table it reads;
 [`shared-names.generated.json`](shared-names.generated.json), the names it gives an `import` of a shared module; and
 [`shared-runtime.ts`](shared-runtime.ts), the entry of the script those bundles share their modules through. The
@@ -179,6 +180,7 @@ for (const { kind, name, file, line } of standIns) console.warn(`${file}:${line}
 | `dirname` | `'main-folder'`, `'source-folder'` | `__dirname` and `__filename` stay the free names esbuild leaves |
 | `appRoot` | a folder | the build's working folder; read only with `dirname: 'source-folder'` |
 | `standIns` | an array the plugin fills | a package's unmapped builtin fails the build |
+| `asyncContext` | `'auto'` (the default when `modules` is `'bundled'`; `true` is the default when `'shared'`, since one bundle cannot see what another imports): an app that asks for `async_hooks`, `domain` or `node:test` has its async functions rewritten, so a store follows an `await` ([`../async-context/`](../async-context/README.md)); `true` rewrites any app, `false` none | `'auto'` |
 
 **`modules: 'shared'`: the bundle holds no builtin and no `electron`.** Every row of the table, and
 `@electron/remote/main`, resolves to a stub whose whole body is

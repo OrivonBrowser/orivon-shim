@@ -4,7 +4,7 @@
 
 import { refuseShim, type OrivonShimError } from '../errors.js'
 
-/** A135: every OTHER net member -- `_createServerHandle`, ... -- is real Node net surface this shim has not implemented and has not decided whether it will (compatibility-matrix.md Table 3). `connect`/`createServer`/`Socket`/`Server` are the decided, built surface; this is everything else. */
+/** A135: every OTHER net member -- `_setSimultaneousAccepts`, ... -- is real Node net surface this shim has not implemented and has not decided whether it will (compatibility-matrix.md Table 3). `connect`/`createServer`/`Socket`/`Server` are the decided, built surface; this is everything else. */
 export function otherNetMember (prop: string): OrivonShimError {
   return refuseShim(
     `net.${prop}`, 'unimplemented',

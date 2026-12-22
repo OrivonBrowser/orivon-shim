@@ -7,7 +7,8 @@
 import { EventEmitter } from 'events'
 import { resolve } from 'path/posix'
 import { invalidArgType } from '../arg-errors.js'
-import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
+import { queueFromEventLoop } from '../uncaught.js'
+import { handleFrame } from '../async-context/handle-frame.js'
 import { doStat } from './core.js'
 import { pathText, type PathLike } from './errors.js'
 import { workingDirectory } from './paths.js'
@@ -67,6 +68,7 @@ const kCleanAllRefs = Symbol('kFSStatWatcherCleanAllRefs')
 export class StatWatcher extends EventEmitter {
   readonly #bigint: boolean
   #poll: Poll | undefined
+  readonly #frame = handleFrame('STATWATCHER', this)
   #referenced = true
   #refCount = 1
   #maxRefCount = 1
@@ -94,6 +96,7 @@ export class StatWatcher extends EventEmitter {
     const poll = this.#poll
     if (poll === undefined) return
     this.#poll = undefined
+    this.#frame.end()
     clearTimeout(poll.timer as Parameters<typeof clearTimeout>[0])
     queueFromEventLoop(() => { this.emit('stop') })
   }
@@ -169,7 +172,7 @@ export class StatWatcher extends EventEmitter {
   /** Tells the listeners, as the app's own code run from the event loop. A path that is not there is the zeroed `Stats`. */
   #report (previous: NodeStats | undefined, current: NodeStats | undefined): void {
     const shape = (stats: NodeStats | undefined): NodeStats | NodeBigIntStats => stats === undefined ? zeroedStats(this.#bigint) : statsFor(stats, this.#bigint)
-    fromEventLoop(() => { this.emit('change', shape(current), shape(previous)) })
+    this.#frame.call(() => { this.emit('change', shape(current), shape(previous)) })
   }
 }
 
