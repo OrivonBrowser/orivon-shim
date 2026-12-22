@@ -57,8 +57,7 @@ describe('a later window', () => {
   })
 
   it('answers what a window of Electron answers about its title, its size and the lists it is in', () => {
-    const { electron, main } = page()
-    main.destroy()
+    const { electron } = page()
     const titled = new electron.BrowserWindow({ title: 'Given', show: false, width: 400, height: 300 })
     const untitled = new electron.BrowserWindow({ show: false })
     const base = new electron.BaseWindow({ show: false, title: 'Base' })

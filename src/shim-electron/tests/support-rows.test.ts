@@ -58,7 +58,7 @@ describe('the Electron support rows', () => {
     expect(reports('instance webContents.executeJavaScript', 'instance webContents.insertCSS', 'instance webContents.removeInsertedCSS'))
       .toEqual(['a window\'s one world; a view\'s page has a world of its own', 'a style the page\'s policy does not drop', 'a style the page\'s policy does not drop'])
     // A page of a hidden window is among what these answer.
-    expect(reports('static BrowserWindow.fromId', 'static webContents.fromId')).toEqual(['answers among the tab and its hidden windows', 'answers among the pages of the app\'s windows'])
+    expect(reports('static BrowserWindow.fromId', 'static webContents.fromId')).toEqual(['answers among the tab and its later windows', 'answers among the pages of the app\'s windows'])
   })
 
   it('hold the remote module\'s main side apart, under the specifier code imports it with: initialize and enable do nothing', () => {
