@@ -227,7 +227,7 @@ describe('process as an event emitter', () => {
     process.on('uncaughtException', handler)
     const boom = new Error('boom')
     process.nextTick(() => { throw boom })
-    await Promise.resolve()
+    await new Promise<void>((resolve) => { process.nextTick(resolve) })
     expect(handler).toHaveBeenCalledWith(boom, 'uncaughtException')
     expect(pageReportError).not.toHaveBeenCalled()
   })

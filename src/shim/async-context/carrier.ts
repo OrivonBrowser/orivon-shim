@@ -1,4 +1,4 @@
-// What the running code's execution context is, and how it crosses an `await`. The build half (transform.ts) rewrites
+// What the running code's execution context is, and how it crosses an `await`. The build half (../bundler/context-../bundler/context-transform.ts) rewrites
 // an app's async functions to call the short methods of `$oc$` below at each suspension and resumption; async_hooks
 // reads and writes the same frame. No engine carries context across a native `await`, so the code that awaits does.
 //
@@ -242,7 +242,9 @@ function create (): Carrier {
       if (users++ > 0) return
       for (const { target, name, wrap } of replacements()) {
         const holder = target as Record<string, unknown>
-        const original = holder[name] as Callable
+        const original = holder[name] as Callable | undefined
+        // A build lowered below ES2018 has no async generators of the engine's own to replace the methods of.
+        if (typeof original !== 'function') continue
         const wrapper = wrap(original, () => carrier.active && hidden === 0)
         Object.defineProperty(wrapper, 'name', { value: original.name, configurable: true })
         Object.defineProperty(wrapper, 'length', { value: original.length, configurable: true })

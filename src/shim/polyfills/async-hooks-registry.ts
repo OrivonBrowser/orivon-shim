@@ -40,11 +40,14 @@ export function runWithStore<R> (key: object, store: unknown, prior: unknown, fn
   const saved = carrier.current()
   const made: Frame = { ...saved, stores: new Map(saved.stores).set(key, store) }
   carrier.put(made)
+  const size = made.stores.size
   try {
     return fn()
   } finally {
     const now = carrier.current()
-    carrier.put(now === made ? saved : { ...now, stores: new Map(now.stores).set(key, prior) })
+    // `fn` entered no store and disabled none: the context from before is the answer, and no task is left to clean.
+    if (now === made && made.stores.size === size) carrier.put(saved)
+    else carrier.enter({ ...now, stores: new Map(now.stores).set(key, prior) })
   }
 }
 

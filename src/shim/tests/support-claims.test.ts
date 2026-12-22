@@ -606,7 +606,7 @@ describe('where a member works but not as Node does', () => {
     expect(JSON.parse(JSON.stringify(shim))).toEqual(JSON.parse(node.stdout))
   })
 
-  it('process.emitWarning emits its event in a microtask, in order with promise continuations, where a CommonJS script of Node runs it first', async () => {
+  it('process.emitWarning emits its event on the next tick, after the promise reactions, where a CommonJS script of Node runs it first', async () => {
     // The same lines on both sides: a promise continuation, the warning, a nextTick, as text so both run them. The log is
     // read once every task has had its turn. The default listener is removed so nothing is printed.
     const body = "const log = []; process.removeAllListeners('warning'); process.on('warning', () => log.push('warning')); Promise.resolve().then(() => log.push('promise')); process.emitWarning('w'); process.nextTick(() => log.push('tick')); return new Promise((resolve) => setTimeout(() => resolve(log), 30))"
@@ -614,17 +614,17 @@ describe('where a member works but not as Node does', () => {
     installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, target)
     const shim = await (new Function('process', 'setTimeout', body)(target.process, target.setTimeout) as Promise<string[]>)
     // Node's CommonJS script drains its tick queue before any promise continuation: the listener comes first. Node's ES
-    // module runs the continuation first, as the page does. The page's order is Chromium's too: nextTick is a microtask there.
+    // module runs the continuation first, as the page does. A page's top level is ordered as the module's.
     const commonjs = spawnSync(process.execPath, ['-e', `(() => {${body}})().then((log) => console.log(JSON.stringify(log)))`], { encoding: 'utf8' })
     const module = spawnSync(process.execPath, ['--input-type=module', '-e', `console.log(JSON.stringify(await (() => {${body}})()))`], { encoding: 'utf8' })
     expect(JSON.parse(commonjs.stdout)).toEqual(['warning', 'tick', 'promise'])
     expect(JSON.parse(module.stdout)).toEqual(['promise', 'warning', 'tick'])
     expect(shim).toEqual(['promise', 'warning', 'tick'])
-    // The row says so: `different`, with the microtask named.
+    // The row says so: `different`, with the tick named.
     const table = JSON.parse(readFileSync(new URL('../support.json', import.meta.url), 'utf8')) as { modules: Array<{ name: string, runtime: string, rows: Array<{ level: string, members: string[], note: string }> }> }
     const row = table.modules.find((entry) => entry.runtime === 'node' && entry.name === 'process')?.rows.find((entry) => entry.members.includes('emitWarning'))
     expect(row?.level).toBe('different')
-    expect(row?.note).toMatch(/microtask/)
+    expect(row?.note).toMatch(/next tick/)
   })
 
   it('on a page the capture callback takes what a nextTick or setImmediate callback throws, and a timer\'s throw and an unhandled rejection reach the page\'s own handlers', async () => {
@@ -932,11 +932,11 @@ describe('domain follows what async_hooks reports, and a page reports less than 
       ;(async () => { await null; log('await carried', domain.active === d) })()
     })`
 
-  it('a promise continuation and an await carry the domain in Node, and in a page they do not', async () => {
+  it('a then carries the domain as in Node, and an await no build rewrote does not', async () => {
     const node = domainInNode(PROMISES)
     const page = await domainInShim(PROMISES)
     expect([...node.log].sort()).toEqual(['await carried true', 'then carried true'])
-    expect([...page.log].sort()).toEqual(['await carried false', 'then carried false'])
+    expect([...page.log].sort()).toEqual(['await carried false', 'then carried true'])
   })
 
   it('an error thrown from a timer\'s callback is thrown at whoever runs the timer, and no domain hears it', async () => {

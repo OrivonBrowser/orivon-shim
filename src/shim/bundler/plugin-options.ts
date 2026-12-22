@@ -41,13 +41,14 @@ export interface OptionHooks {
 
 /**
  * Registers the source pass and what `options` asks for on `build`. `packageSources` is the real path of this package's
- * `src/`, with a trailing separator; `shimTree` says which files are the shim's or a package it stands on.
+ * `src/`, with a trailing separator; `shimTree` says which files are the shim's or a package it stands on; `last` are
+ * the steps that rewrite what the others left.
  */
-export function registerOptions (build: PluginBuild, options: ShimPluginOptions, packageSources: string, shimTree: (file: string) => boolean): OptionHooks {
+export function registerOptions (build: PluginBuild, options: ShimPluginOptions, packageSources: string, shimTree: (file: string) => boolean, last: readonly SourceStep[] = []): OptionHooks {
   const steps: SourceStep[] = []
   if (options.dirname !== undefined) steps.push(dirnameStep(build, options.dirname, options.appRoot))
   steps.push(runtimeImportStep(build, shimTree))
-  registerSourcePass(build, packageSources, steps)
+  registerSourcePass(build, packageSources, [...steps, ...last])
   return {
     shared: options.modules === 'shared' ? registerShared(build, options.role ?? 'page') : undefined,
     standIn: options.standIns === undefined ? undefined : registerStandIns(build, options.standIns)

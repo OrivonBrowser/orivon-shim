@@ -245,7 +245,7 @@ export class Dir {
     }
     const failure = this.#closed ? dirClosed() : null
     this.#shut()
-    queueMicrotask(() => { settled(failure) })
+    process.nextTick(() => { settled(failure) })
     return undefined
   }
 
