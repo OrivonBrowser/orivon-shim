@@ -10,6 +10,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import facts from '../../../scripts/data/electron-facts.json'
 import { createExtensions } from '../extensions/extensions.js'
 import { extensionFiles } from '../extensions/module.js'
+import { readPage } from '../extensions/pages.js'
 import { idOf, matchPattern } from '../extensions/manifest.js'
 import { createStore } from '../extensions/storage.js'
 import type { Contents } from '../extensions/host.js'
@@ -63,8 +64,7 @@ function host (): { model: ReturnType<typeof createExtensions>, session: object,
       task: (run) => { setImmediate(run) },
       report: (error) => { errors.push(error) },
       language: () => 'en-US',
-      contentsOf: (which) => which === session ? pages.map((each) => each.contents) : [],
-      siteAddress: () => undefined
+      contentsOf: (which) => which === session ? pages.map((each) => each.contents) : []
     },
     realmOf: (contents) => pages.find((each) => each.contents === contents)?.global as RealmGlobal | undefined,
     folder: () => path.join(top, `user${String(made)}`),
@@ -231,7 +231,7 @@ describe('content scripts and the background', () => {
     expect(out.port).toEqual(content.port)
     expect(out.storage).toEqual(content.storage)
     expect(out.defaults).toEqual(content.storageDefaults)
-    expect(out.state).toEqual({ log: ['install'], toTab: { got: 'content', sender: 'id origin url' }, exec: 't:undefined', sync: '"sync" is not available in this instance of Chrome', bad: 'No tab with id: 99.', tabs: 1 })
+    expect(out.state).toEqual({ log: ['install'], toTab: { got: 'content', sender: 'id origin url' }, exec: 't:undefined', sync: '"sync" is not available in this instance of Chrome', bad: 'Could not establish connection. Receiving end does not exist.', tabs: 1 })
     expect(out.global).toBe(true)
   })
 
@@ -261,6 +261,21 @@ describe('content scripts and the background', () => {
     await at.model.of(at.session).loadExtension(root)
     await settle()
     expect(at.frames.map((frame) => [...frame.log as string[]])).toEqual([['installed'], ['startup']])
+  })
+})
+
+describe('an extension page', () => {
+  it('takes its styles and images inline and its scripts out, in order', async () => {
+    const at = host()
+    const root = folder({
+      'manifest.json': manifest(),
+      'p.html': '<link rel="stylesheet" href="s.css"><img src="/i.svg"><script src="a.js"></script><script>inline()</script><script src="b.js" type="module"></script>',
+      's.css': 'p { color: red }', 'i.svg': '<svg/>', 'a.js': 'A', 'b.js': 'B'
+    })
+    const loaded = await at.model.of(at.session).loadExtension(root)
+    const page = readPage({ files: extensionFiles(() => fs, () => nodeCrypto) }, { extension: loaded } as never, `${root}/p.html`)
+    expect(page.scripts.map((each) => [each.code, each.module])).toEqual([['A', false], ['B', true]])
+    expect(page.html).toBe(`<style>p { color: red }</style><img src="data:image/svg+xml;base64,${btoa('<svg/>')}">`)
   })
 })
 

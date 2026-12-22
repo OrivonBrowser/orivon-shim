@@ -41,7 +41,7 @@ const originOf = (address: string): string => { try { const url = new URL(addres
 /** The `Tab` of a `webContents`, with Electron's fields. */
 export function tabOfContents (contents: Contents): Record<string, unknown> {
   return {
-    active: false, audible: false, autoDiscardable: false, discarded: false, frozen: false, groupId: -1, highlighted: false,
+    active: false, audible: false, autoDiscardable: false, discarded: false, frozen: false, groupId: 0, highlighted: false,
     id: contents.id, incognito: false, index: 0, lastAccessed: 0, mutedInfo: { muted: contents.isAudioMuted?.() === true, reason: 'user' },
     pinned: false, selected: false, splitViewId: -1, title: contents.getTitle(), url: contents.getURL(), windowId: 0
   }
@@ -114,8 +114,13 @@ function runtimeOf (env: ExtensionEnv, loaded: Loaded, context: Context): Record
   }
   for (const name of ['onInstalled', 'onStartup', 'onSuspend', 'onSuspendCanceled']) events(name)
   runtime['getPlatformInfo'] = method(context, () => ({ os: 'linux', arch: 'x86-64', nacl_arch: 'x86-64' }))
-  runtime['getBackgroundPage'] = method(context, () => null)
-  runtime['reload'] = () => { void loaded.dispose.length }
+  // The window itself, never a copy: a manifest of version 3 has a service worker and no page.
+  runtime['getBackgroundPage'] = (callback?: (page: unknown) => void): unknown => {
+    if (callback === undefined) return Promise.resolve(loaded.backgroundWindow ?? null)
+    context.task(() => { callback(loaded.backgroundWindow ?? null) })
+    return undefined
+  }
+  runtime['reload'] = () => { loaded.reload() }
   return runtime
 }
 
@@ -297,7 +302,6 @@ function tabsOf (env: ExtensionEnv, loaded: Loaded, context: Context): Record<st
       const callback = typeof args.at(-1) === 'function' ? [args.pop()] : []
       const [tabId, message, options] = args
       return method(context, async () => {
-        contentsOfTab(env, loaded, tabId)
         return await sendMessage(sender(), inTab(loaded, tabId as number, (options as { frameId?: unknown } | undefined)?.frameId), message)
       })(...callback)
     },
@@ -364,7 +368,7 @@ export function createChrome (env: ExtensionEnv, loaded: Loaded, context: Contex
   const runtime = chrome['runtime'] as Runtime & { getURL: unknown }
   chrome['extension'] = {
     getURL: runtime.getURL,
-    getBackgroundPage: () => null,
+    getBackgroundPage: () => loaded.backgroundWindow ?? null,
     isAllowedFileSchemeAccess: method(context, () => loaded.allowFileAccess),
     isAllowedIncognitoAccess: method(context, () => false),
     inIncognitoContext: false,

@@ -2,7 +2,6 @@
 // `webContents` of the app and the members a session has for extensions.
 
 import { onDocumentStarting, setWrittenPages } from '../document-starting.js'
-import { USER_DATA_PATH } from '../app.js'
 import { createExtensions, type ElectronExtensions, type ExtensionModel } from './extensions.js'
 import type { Contents } from './host.js'
 import type { ExtensionFiles } from './manifest.js'
@@ -11,7 +10,7 @@ import type { RealmGlobal } from '../seams.js'
 interface FsModule {
   readonly existsSync: (path: string) => boolean
   readonly statSync: (path: string) => { isDirectory: () => boolean }
-  readonly readFileSync: (path: string, encoding: 'utf8') => string
+  readonly readFileSync: ((path: string, encoding: 'utf8') => string) & ((path: string) => Uint8Array)
   readonly mkdirSync: (path: string, options: { recursive: true }) => void
   readonly writeFileSync: (path: string, text: string) => void
 }
@@ -44,6 +43,7 @@ export function extensionFiles (fs: () => unknown, crypto: () => unknown): Exten
     exists: (path) => attempt(() => own().existsSync(path), false),
     isDirectory: (path) => attempt(() => own().statSync(path).isDirectory(), false),
     read: (path) => attempt<string | undefined>(() => own().readFileSync(path, 'utf8'), undefined),
+    bytes: (path) => attempt<Uint8Array | undefined>(() => own().readFileSync(path), undefined),
     sha256: (data) => (crypto() as CryptoModule).createHash('sha256').update(data).digest(),
     write: (path, text) => {
       const files = own()
@@ -67,11 +67,7 @@ export function installExtensions (deps: ExtensionModuleDeps): ExtensionModel | 
       task: deps.task,
       report: deps.report,
       language: () => deps.tab.navigator?.language ?? 'en-US',
-      contentsOf: (session) => (deps.contents() as Contents[]).filter((contents) => contents.session === session),
-      siteAddress: (path) => {
-        const origin = deps.tab.location?.origin
-        return origin !== undefined && path.startsWith(`${USER_DATA_PATH}/`) ? origin + encodeURI(path) : undefined
-      }
+      contentsOf: (session) => (deps.contents() as Contents[]).filter((contents) => contents.session === session)
     },
     realmOf: (contents) => deps.realmOf(contents),
     folder: () => deps.app.getPath('userData'),

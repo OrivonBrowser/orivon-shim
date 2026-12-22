@@ -5,10 +5,12 @@
 
 import { EventEmitter } from '../emitter.js'
 import { electronEvent } from '../window-load.js'
+import { tabOfContents } from './chrome-api.js'
 import type { ExtensionEnv, Loaded, PageTarget, Contents } from './host.js'
 import { injectPage, ownFrames } from './inject.js'
 import { documentContext, extensionPath, startBackground, writeExtensionPage } from './pages.js'
 import { readExtension } from './manifest.js'
+import { dataAddress } from './resources.js'
 import { createStore, storeFile } from './storage.js'
 import type { RealmGlobal } from '../seams.js'
 import type { PageWindow } from '../window-load.js'
@@ -99,6 +101,14 @@ export function createExtensions (deps: ExtensionsDeps): ExtensionModel {
     }, true)
     const Observer = (realm as unknown as { MutationObserver?: typeof MutationObserver }).MutationObserver
     if (Observer === undefined) return
+    const picture = (element: HTMLImageElement): void => {
+      const address = element.getAttribute('src') ?? ''
+      for (const loaded of forSession(contents.session)) {
+        const path = extensionPath(address, loaded)
+        const data = path === undefined ? undefined : dataAddress(env.files, path)
+        if (data !== undefined) element.setAttribute('src', data)
+      }
+    }
     const show = (element: HTMLIFrameElement): void => {
       const address = element.getAttribute('src') ?? ''
       const page = model.pageAt(address)
@@ -111,7 +121,10 @@ export function createExtensions (deps: ExtensionsDeps): ExtensionModel {
       for (const record of records) {
         const found = record.type === 'attributes' ? [record.target as Element] : [...record.addedNodes].filter((node) => (node as Element).querySelectorAll !== undefined) as Element[]
         for (const node of found) {
-          for (const element of node.matches?.('iframe') === true ? [node] : [...node.querySelectorAll?.('iframe') ?? []]) show(element as HTMLIFrameElement)
+          for (const element of node.matches?.('iframe, img') === true ? [node] : [...node.querySelectorAll?.('iframe, img') ?? []]) {
+            if (element.tagName === 'IMG') picture(element as HTMLImageElement)
+            else show(element as HTMLIFrameElement)
+          }
         }
       }
     }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] })
@@ -122,8 +135,16 @@ export function createExtensions (deps: ExtensionsDeps): ExtensionModel {
     const ready = new Promise<void>((resolve) => { done = resolve })
     const context = documentContext(env, loaded, frame as never, 'page', ready, () => forSession(loaded.session), address)
     ;(frame as unknown as { addEventListener?: (type: string, listener: () => void) => void }).addEventListener?.('pagehide', () => { context.dead = true })
-    const tabId = (): number | undefined => env.contentsOf(loaded.session).find((contents) => deps.realmOf(contents) === (frame as unknown))?.id
-    Object.defineProperty(context, 'tab', { get: tabId })
+    // A page shown in a window or in a frame of a page is in that tab, as Chrome says of a sender.
+    const where = (): PageTarget | undefined => env.contentsOf(loaded.session).flatMap(pagesOf).find((each) => each.realm === (frame as unknown))
+    const sender = context.sender
+    Object.defineProperty(context, 'tab', { get: () => where()?.contents.id })
+    Object.defineProperty(context, 'sender', {
+      value: () => {
+        const found = where()
+        return found === undefined ? sender() : { ...sender(), tab: tabOfContents(found.contents), frameId: found.frameId }
+      }
+    })
     return writeExtensionPage(env, loaded, frame, path).finally(done)
   }
 
@@ -175,6 +196,8 @@ export function createExtensions (deps: ExtensionsDeps): ExtensionModel {
       contexts: new Set(),
       registered: new Map(),
       background: undefined,
+      backgroundWindow: undefined,
+      reload: () => { env.task(() => { void load(session, path, options).catch(env.report) }) },
       dispose: []
     }
     let state = sessions.get(session)

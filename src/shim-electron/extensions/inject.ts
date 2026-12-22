@@ -6,10 +6,12 @@ import { addStyle } from '../insert-css.js'
 import type { ExtensionEnv, Loaded, PageTarget } from './host.js'
 import { joined, matchPattern, type ContentScript } from './manifest.js'
 import { createChrome, contentContext } from './chrome-api.js'
+import { extensionPath } from './pages.js'
+import { fetchWith } from './resources.js'
 import type { RealmGlobal } from '../seams.js'
 
 /** The scope's `eval`, run in the page's realm. It is sloppy code, so a script's `var` and functions stay in the scope. */
-const WORLD = '(function (chrome, browser) { var next = (function* () { var code = yield; for (;;) { try { code = yield { value: eval(code) } } ' +
+const WORLD = '(function (chrome, browser, fetch) { var next = (function* () { var code = yield; for (;;) { try { code = yield { value: eval(code) } } ' +
   'catch (error) { code = yield { error: error } } } })(); next.next(); return function (code) { return next.next(code).value } })'
 
 export interface World {
@@ -29,8 +31,9 @@ export function worldOf (env: ExtensionEnv, loaded: Loaded, page: PageTarget): W
   if (world === undefined) {
     const context = contentContext(env, loaded, page)
     const chrome = createChrome(env, loaded, context)
-    const make = realmEval(page.realm)(WORLD) as (chrome: unknown, browser: unknown) => (code: string) => { value?: unknown, error?: unknown }
-    const step = make(chrome, chrome)
+    const make = realmEval(page.realm)(WORLD) as (chrome: unknown, browser: unknown, fetch: unknown) => (code: string) => { value?: unknown, error?: unknown }
+    const own = (page.realm as unknown as { fetch?: unknown }).fetch
+    const step = make(chrome, chrome, fetchWith(page.realm as object, own, (address) => extensionPath(address, loaded), env.files))
     world = {
       run: (code) => {
         // `window.chrome` in an isolated world is the extension's: the page's own is not that object.

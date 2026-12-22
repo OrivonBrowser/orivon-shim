@@ -4,6 +4,7 @@
 /** What an extension is read and hashed with: the realm's Node layer, which reads the app's own files. */
 export interface ExtensionFiles {
   readonly read: (path: string) => string | undefined
+  readonly bytes: (path: string) => Uint8Array | undefined
   readonly exists: (path: string) => boolean
   readonly isDirectory: (path: string) => boolean
   readonly sha256: (text: string | Uint8Array) => Uint8Array

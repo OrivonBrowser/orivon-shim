@@ -1,11 +1,13 @@
 // An extension's own contexts that are documents: the background (a service worker, a list of scripts or a page) in a
-// hidden frame of the tab, and its `chrome-extension://` pages written into a frame. A page's scripts load from the
-// site's own address of the extension's files where it has one, and are inlined where it has none.
+// hidden frame of the tab, and its `chrome-extension://` pages written into a frame. The site's policy blocks a script
+// or a stylesheet of the app's files loaded by address there, and every inline script: a page is written with its
+// styles and images inlined and without its scripts, which are then run by `eval` in the order of the page.
 
 import { createChrome } from './chrome-api.js'
 import type { ExtensionEnv, Loaded } from './host.js'
 import { fire, newContext, type Context } from './hub.js'
 import { joined } from './manifest.js'
+import { dataAddress, fetchWith } from './resources.js'
 import { writePage } from '../view-frame.js'
 import type { PageWindow } from '../window-load.js'
 
@@ -25,6 +27,9 @@ export function extensionPath (address: string, loaded: Loaded): string | undefi
   return joined(loaded.extension.path, decodeURIComponent(path))
 }
 
+/** `each` as the page at `address` means it: a relative address is under the extension's root. */
+const absolute = (each: string, address: string): string => { try { return new URL(each, address).href } catch { return each } }
+
 /** A context of an extension's own page or background, with its `chrome` set on the frame. */
 export function documentContext (env: ExtensionEnv, loaded: Loaded, frame: Frame, kind: 'background' | 'page', ready: Promise<void>, siblings: () => Loaded[], address: string): Context {
   const context = newContext({
@@ -40,29 +45,56 @@ export function documentContext (env: ExtensionEnv, loaded: Loaded, frame: Frame
   const chrome = createChrome(env, loaded, context, siblings)
   frame['chrome'] = chrome
   frame['browser'] = chrome
+  if (typeof frame['fetch'] === 'function') frame['fetch'] = fetchWith(frame, frame['fetch'], (each) => extensionPath(absolute(each, address), loaded), env.files)
   return context
 }
 
-/** The HTML of the page at `path`, its scripts inlined where the site serves no address for them. */
-function markup (env: ExtensionEnv, path: string): { html: string, base: string | undefined } {
+const attribute = (tag: string, name: string): string | undefined => new RegExp(`\\s${name}\\s*=\\s*(["'])(.*?)\\1`, 'i').exec(tag)?.[2]
+
+/** The page at `path`: its markup with styles and images inlined, and its scripts, taken out, in order. */
+export function readPage (env: Pick<ExtensionEnv, 'files'>, loaded: Loaded, path: string): { html: string, scripts: Array<{ code: string, name: string, module: boolean }> } {
   const text = env.files.read(path)
   if (text === undefined) throw new Error(`ERR_FILE_NOT_FOUND (-6) loading '${path}'`)
   const folder = path.slice(0, path.lastIndexOf('/'))
-  const base = env.siteAddress(`${folder}/`)
-  if (base !== undefined) return { html: text, base }
-  const html = text.replace(/<script([^>]*)\ssrc\s*=\s*(["'])(.*?)\2([^>]*)>\s*<\/script>/gi, (whole, before: string, _quote, source: string, after: string) => {
-    const code = env.files.read(joined(folder, source))
-    return code === undefined ? whole : `<script${before}${after}>${code.replace(/<\/script/gi, '<\\/script')}</script>`
-  })
-  return { html, base: undefined }
+  const file = (address: string): string | undefined => extensionPath(address, loaded) ??
+    (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(address) ? undefined : joined(address.startsWith('/') ? loaded.extension.path : folder, address.replace(/[?#].*$/s, '')))
+  const scripts: Array<{ code: string, name: string, module: boolean }> = []
+  const html = text
+    .replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (_whole, tag: string) => {
+      const source = attribute(tag, 'src')
+      const found = source === undefined ? undefined : file(source)
+      // An inline script of an extension page is refused by Chrome's own policy for extensions, so it is dropped.
+      if (found !== undefined) scripts.push({ code: env.files.read(found) ?? '', name: found, module: /\stype\s*=\s*["']module["']/i.test(tag) })
+      return ''
+    })
+    .replace(/<link\b[^>]*>/gi, (tag) => {
+      const found = /\srel\s*=\s*["']stylesheet["']/i.test(tag) ? file(attribute(tag, 'href') ?? '') : undefined
+      const css = found === undefined ? undefined : env.files.read(found)
+      return css === undefined ? tag : `<style>${css.replace(/<\/style/gi, '<\\/style')}</style>`
+    })
+    .replace(/(<img\b[^>]*?\ssrc\s*=\s*)(["'])(.*?)\2/gi, (whole, before: string, quote: string, source: string) => {
+      const found = file(source)
+      const data = found === undefined ? undefined : dataAddress(env.files, found)
+      return data === undefined ? whole : `${before}${quote}${data}${quote}`
+    })
+  return { html, scripts }
 }
 
-/** Writes the extension page at `path` into `frame`, and answers once it has loaded. */
+/** Writes the extension page at `path` into `frame` and runs its scripts. */
 export async function writeExtensionPage (env: ExtensionEnv, loaded: Loaded, frame: PageWindow, path: string): Promise<void> {
-  const { html, base } = markup(env, path)
-  writePage(frame, html, base)
-  if (frame.document?.readyState === 'complete') return
-  await new Promise<void>((resolve) => { frame.addEventListener?.('load', () => { resolve() }) })
+  const { html, scripts } = readPage(env, loaded, path)
+  writePage(frame, html, undefined)
+  const document = frame.document as Document | undefined
+  const parsed = document?.readyState !== 'loading'
+  for (const script of scripts) {
+    if (script.module) { env.report(new Error(`a module script cannot run in an extension page here: '${script.name}'`)); continue }
+    try { (frame as unknown as Frame).eval(script.code) } catch (error) { env.report(error) }
+  }
+  if (document === undefined || !parsed) return
+  // The events of the written page fired before its scripts could listen: they hear them now.
+  const Made = (frame as unknown as Frame).Event
+  document.dispatchEvent(new Made('DOMContentLoaded', { bubbles: true }))
+  ;(frame as unknown as EventTarget).dispatchEvent(new Made('load'))
 }
 
 function newFrame (env: ExtensionEnv, loaded: Loaded): { element: HTMLIFrameElement, frame: Frame } {
@@ -86,19 +118,6 @@ async function lifecycle (env: ExtensionEnv, frame: Frame, type: 'install' | 'ac
   await Promise.all(waits).catch(env.report)
 }
 
-async function moduleScript (env: ExtensionEnv, frame: Frame, path: string): Promise<void> {
-  const address = env.siteAddress(path)
-  if (address === undefined) throw new Error(`a module background script must be a file the site serves: '${path}'`)
-  const script = frame.document!.createElement('script') as HTMLScriptElement
-  script.type = 'module'
-  await new Promise<void>((resolve, reject) => {
-    script.addEventListener('load', () => { resolve() })
-    script.addEventListener('error', () => { reject(new Error(`could not load the background module '${path}'`)) })
-    script.src = address
-    ;(frame.document as Document).documentElement.appendChild(script)
-  })
-}
-
 /** Runs the background of `loaded`: the context is there at once, so a message sent meanwhile waits for it. */
 export function startBackground (env: ExtensionEnv, loaded: Loaded, installed: { reason: 'install' | 'update', previousVersion?: string } | undefined, siblings: () => Loaded[]): void {
   const background = loaded.read.manifest['background'] as { service_worker?: string, scripts?: string[], page?: string, type?: string } | undefined
@@ -108,6 +127,7 @@ export function startBackground (env: ExtensionEnv, loaded: Loaded, installed: {
   const ready = new Promise<void>((resolve) => { done = resolve })
   const context = documentContext(env, loaded, frame, 'background', ready, siblings, `${loaded.extension.url}_generated_background_page.html`)
   loaded.background = context
+  if (loaded.read.manifest['manifest_version'] === 2) loaded.backgroundWindow = frame
   loaded.dispose.push(() => { context.dead = true; element.remove() })
   const base = loaded.extension.path
   const read = (name: string): string => {
@@ -119,8 +139,8 @@ export function startBackground (env: ExtensionEnv, loaded: Loaded, installed: {
     if (background.service_worker !== undefined) {
       frame['importScripts'] = (...names: unknown[]) => { for (const name of names) frame.eval(read(String(name).replace(loaded.extension.url, ''))) }
       frame['skipWaiting'] = async () => {}
-      if (background.type === 'module') await moduleScript(env, frame, joined(base, background.service_worker))
-      else frame.eval(read(background.service_worker))
+      if (background.type === 'module') throw new Error('a module service worker cannot run here: the site\'s policy blocks a script loaded by address, and `eval` takes no module')
+      frame.eval(read(background.service_worker))
       await lifecycle(env, frame, 'install')
       await lifecycle(env, frame, 'activate')
     } else if (background.page !== undefined) {

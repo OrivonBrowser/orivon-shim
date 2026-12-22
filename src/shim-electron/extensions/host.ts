@@ -41,6 +41,10 @@ export interface Loaded {
   readonly registered: Map<string, Registered>
   /** Messages for this extension's content scripts in other realms; see `inject.ts`. */
   background: Context | undefined
+  /** The window of the background, which `getBackgroundPage` answers for a manifest of version 2. */
+  backgroundWindow: unknown
+  /** `chrome.runtime.reload`: loads the folder again. */
+  readonly reload: () => void
   dispose: Array<() => void>
 }
 
@@ -54,6 +58,4 @@ export interface ExtensionEnv {
   readonly contentsOf: (session: unknown) => Contents[]
   /** The pages of `contents`, the top one first. */
   readonly pagesOf: (contents: Contents) => PageTarget[]
-  /** The site's address of a file of the app's, which a `<script src>` of an extension page loads; `undefined` for one the site does not serve. */
-  readonly siteAddress: (path: string) => string | undefined
 }
