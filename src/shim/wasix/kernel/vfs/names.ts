@@ -4,6 +4,7 @@
 import { dirname } from 'path/posix'
 import { errnoOf, errnoIn, fail, isErrno } from './errno.js'
 import { ask, statIfPresent } from './host.js'
+import type { MemoryFs } from './memory.js'
 import { createLink, linkAt, removeLinks, renameLinks, targetOf } from './links.js'
 import { expectedFolderAbove } from './places.js'
 import type { Found, Vfs } from './vfs.js'
@@ -29,8 +30,16 @@ function changeable (found: Found, atRoot: 'EEXIST' | 'EBUSY'): string {
   return found.place.key
 }
 
+/** Both ends of a rename or a link are in one memory file system, or neither is in any: else EXDEV. */
+function inMemory (vfs: Vfs, source: Found, target: Found): { memory: MemoryFs, from: string, to: string } | undefined {
+  if (source.place.kind !== 'memory' && target.place.kind !== 'memory') return undefined
+  if (source.place.kind !== 'memory' || target.place.kind !== 'memory' || source.place.mount !== target.place.mount) fail('EXDEV')
+  return { memory: vfs.memory(source.place), from: source.place.key, to: target.place.key }
+}
+
 export async function makeDirectory (vfs: Vfs, base: string, path: string): Promise<void> {
   await vfs.at(base, path.replace(/(.)\/+$/, '$1'), false, async (found) => {
+    if (found.place.kind === 'memory') return vfs.memory(found.place).mkdir(found.place.key)
     const key = changeable(found, 'EEXIST')
     // `/tmp` is there whether or not the site has made it.
     if (found.place.kind === 'files' && found.place.expected === true) fail('EEXIST')
@@ -43,6 +52,10 @@ export async function removeDirectory (vfs: Vfs, base: string, path: string): Pr
   await vfs.at(base, path, false, async (found) => {
     if (found.lastPart === '.') fail('EINVAL')
     if (found.lastPart === '..') fail('ENOTEMPTY')
+    if (found.place.kind === 'memory') {
+      vfs.memory(found.place).rmdir(found.place.key)
+      return vfs.removedDirectory(found.path)
+    }
     const key = changeable(found, 'EBUSY')
     if (linkAt(key) !== undefined) fail('ENOTDIR')
     const stat = await statIfPresent(vfs.fs, key) ?? fail('ENOENT')
@@ -58,6 +71,11 @@ export async function removeDirectory (vfs: Vfs, base: string, path: string): Pr
 
 export async function unlinkFile (vfs: Vfs, base: string, path: string): Promise<void> {
   await vfs.at(base, path, false, async (found) => {
+    if (found.place.kind === 'memory') {
+      const memory = vfs.memory(found.place)
+      if (found.trailingSlash) fail(memory.need(found.place.key).kind === 'directory' ? 'EISDIR' : 'ENOTDIR')
+      return memory.unlink(found.place.key)
+    }
     const key = changeable(found, 'EBUSY')
     if (found.trailingSlash) {
       const stat = await statIfPresent(vfs.fs, key) ?? fail('ENOENT')
@@ -79,13 +97,19 @@ export async function unlinkFile (vfs: Vfs, base: string, path: string): Promise
 /** A folder that no longer is: what had it open has no folder to resolve a path in. */
 function forget (vfs: Vfs, key: string, path: string): void {
   vfs.nodes.drop(key)
-  for (const directory of vfs.directories) if (directory.path === path) directory.path = undefined
+  vfs.removedDirectory(path)
 }
 
 export async function renamePath (vfs: Vfs, fromBase: string, from: string, toBase: string, to: string): Promise<void> {
   await vfs.at(fromBase, from, false, async (source) => {
     await vfs.at(toBase, to, false, async (target) => {
       for (const found of [source, target]) if (found.lastPart === '.' || found.lastPart === '..') fail('EBUSY')
+      const held = inMemory(vfs, source, target)
+      if (held !== undefined) {
+        if ((source.trailingSlash || target.trailingSlash) && held.memory.need(held.from).kind !== 'directory') fail('ENOTDIR')
+        if (held.memory.rename(held.from, held.to)) vfs.movedDirectories(source.path, target.path)
+        return
+      }
       const fromKey = changeable(source, 'EBUSY')
       const toKey = changeable(target, 'EBUSY')
       if (source.trailingSlash || target.trailingSlash) {
@@ -103,11 +127,7 @@ export async function renamePath (vfs: Vfs, fromBase: string, from: string, toBa
         throw await renameError(vfs, fromKey, toKey, error)
       }
       vfs.nodes.move(fromKey, toKey)
-      for (const directory of vfs.directories) {
-        if (directory.path === source.path || directory.path?.startsWith(`${source.path}/`) === true) {
-          directory.path = `${target.path}${directory.path.slice(source.path.length)}`
-        }
-      }
+      vfs.movedDirectories(source.path, target.path)
       await renameLinks(fromKey, toKey)
       await vfs.rootNames.gone(fromKey)
       await vfs.rootNames.made(toKey)
@@ -128,6 +148,7 @@ async function renameError (vfs: Vfs, from: string, to: string, error: unknown):
 export async function makeSymlink (vfs: Vfs, target: string, base: string, path: string): Promise<void> {
   if (target === '') fail('ENOENT')
   await vfs.at(base, path.replace(/(.)\/+$/, '$1'), false, async (found) => {
+    if (found.place.kind === 'memory') return vfs.memory(found.place).symlink(target, found.place.key)
     const key = changeable(found, 'EEXIST')
     if (await statIfPresent(vfs.fs, key) !== undefined) fail('EEXIST')
     const folder = dirname(key)
@@ -141,14 +162,21 @@ export async function makeSymlink (vfs: Vfs, target: string, base: string, path:
   })
 }
 
-/** orivon.fs has no hard link: it fails as on a volume that has none, after what would be refused first anyway. */
-export async function makeHardLink (vfs: Vfs, fromBase: string, from: string, follow: boolean, toBase: string, to: string): Promise<never> {
+/** In memory a link is made. orivon.fs has none: it fails as on a volume that has none, after what would be refused first anyway. */
+export async function makeHardLink (vfs: Vfs, fromBase: string, from: string, follow: boolean, toBase: string, to: string): Promise<void> {
   return await vfs.at(fromBase, from, follow, async (source) => {
+    if (source.place.kind === 'memory') {
+      return await vfs.at(toBase, to, false, async (target) => {
+        const held = inMemory(vfs, source, target)
+        held?.memory.link(held.from, held.to)
+      })
+    }
     const key = changeable(source, 'EBUSY')
     const stat = await statIfPresent(vfs.fs, key) ?? fail('ENOENT')
     if (follow && await targetOf(key, stat) !== undefined) return await makeHardLink(vfs, fromBase, from, follow, toBase, to)
     if (stat.isDirectory) fail('EPERM')
     return await vfs.at(toBase, to, false, async (target) => {
+      if (target.place.kind === 'memory') fail('EXDEV')
       const toKey = changeable(target, 'EEXIST')
       if (await statIfPresent(vfs.fs, toKey) !== undefined) fail('EEXIST')
       const folder = dirname(toKey)

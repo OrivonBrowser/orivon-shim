@@ -14,8 +14,9 @@ import { FILES_DEVICE, Filetypes, type FullFilestat } from './filestat.js'
 import { fileStatOf } from './file.js'
 import { ask, statIfPresent } from './host.js'
 import { linkAt, linksOver, loadLinks, targetOf } from './links.js'
+import { MemoryFs } from './memory.js'
 import { type Times, Nodes, timesOf } from './nodes.js'
-import { ABOVE_ROOT, DEVICE_NAMES, EXPECTED_FOLDERS, type Place, placeOf } from './places.js'
+import { ABOVE_ROOT, DEVICE_NAMES, EXPECTED_FOLDERS, MEMORY_MOUNTS, type Place, placeOf } from './places.js'
 import { RootNames } from './root-names.js'
 import { type Walked, walk } from './walk.js'
 
@@ -64,6 +65,7 @@ export class Vfs {
   readonly nodes = new Nodes()
   readonly rootNames: RootNames
   readonly directories = new Set<DirectoryFile>()
+  readonly #memory = new Map(MEMORY_MOUNTS.map((mount) => [mount, new MemoryFs()]))
 
   constructor (fs: WasiFs) {
     this.fs = fs
@@ -71,9 +73,32 @@ export class Vfs {
     linksOver(fs)
   }
 
+  memory (place: { readonly mount: string }): MemoryFs {
+    return this.#memory.get(place.mount) as MemoryFs
+  }
+
+  /** The folders open at `from`, and in it, are now at `to`. */
+  movedDirectories (from: string, to: string): void {
+    for (const directory of this.directories) {
+      if (directory.path === from || directory.path?.startsWith(`${from}/`) === true) {
+        directory.path = `${to}${directory.path.slice(from.length)}`
+      }
+    }
+  }
+
+  /** The folder at `path` is gone: what had it open has no folder to resolve a path in. */
+  removedDirectory (path: string): void {
+    for (const directory of this.directories) if (directory.path === path) directory.path = undefined
+  }
+
+  #linkTarget (place: Place): string | undefined {
+    if (place.kind === 'memory') return this.memory(place).targetOf(place.key)
+    return place.kind === 'files' ? linkAt(place.key) : undefined
+  }
+
   async resolve (base: string, path: string, followLast: boolean): Promise<Found> {
     await loadLinks()
-    const walked = walk(base, path, followLast, linkAt)
+    const walked = walk(base, path, followLast, (place) => this.#linkTarget(place))
     return { ...walked, place: placeOf(walked.path) }
   }
 
@@ -132,6 +157,10 @@ export class Vfs {
         return await descriptor.file.stat(call as Call)
       }
       case 'none': return fail('ENOENT')
+      case 'memory': {
+        const memory = this.memory(place)
+        return memory.statOf(memory.need(place.key))
+      }
     }
     const { key } = place
     if (key === '.') return this.#directoryStat(key, rootStat())
@@ -165,6 +194,10 @@ export class Vfs {
     return await this.at(base, path, false, async ({ place }) => {
       if (place.kind === 'exe') return call.process.program.path
       if (place.kind === 'none') fail('ENOENT')
+      if (place.kind === 'memory') {
+        const node = this.memory(place).need(place.key)
+        return node.kind === 'link' ? node.target : fail('EINVAL')
+      }
       if (place.kind !== 'files' || place.key === '.') fail('EINVAL')
       const stat = await statIfPresent(this.fs, place.key)
       if (stat === undefined) fail(place.expected === true ? 'EINVAL' : 'ENOENT')
@@ -176,6 +209,11 @@ export class Vfs {
   async setTimes (base: string, path: string, follow: boolean, set: NewTimes): Promise<void> {
     await this.at(base, path, follow, async ({ place }) => {
       if (place.kind === 'none') fail('ENOENT')
+      if (place.kind === 'memory') {
+        const node = this.memory(place).need(place.key)
+        node.times = timesAsked(node.times, set)
+        return
+      }
       if (place.kind !== 'files' || place.key === '.') return
       const stat = await statIfPresent(this.fs, place.key)
       if (stat === undefined) {
@@ -197,6 +235,7 @@ export class Vfs {
     ]
     const place = placeOf(path)
     if (place.kind === 'virtual') return [...dots, ...this.#virtualNames(path, call).map((name) => entry(name))]
+    if (place.kind === 'memory') return [...dots, ...this.memory(place).names(place.key).map((name) => entry(name))]
     if (place.kind !== 'files') fail('ENOTDIR')
     if (place.key !== '.') {
       const names = await ask(async () => await this.fs.readdir(place.key)).catch((error: unknown) => {

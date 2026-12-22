@@ -77,9 +77,10 @@ export const filePathCalls: CallFamily = {
   },
   async path_link (call: Call, oldFd: number, lookup: number, oldPath: number, oldLen: number,
     newFd: number, newPath: number, newLen: number) {
-    return await makeHardLink(vfsFor(call.kernel),
+    await makeHardLink(vfsFor(call.kernel),
       baseOf(call, oldFd), readPath(call.memory, oldPath, oldLen), (lookup & FOLLOW) !== 0,
       baseOf(call, newFd), readPath(call.memory, newPath, newLen))
+    return SUCCESS
   },
   async path_symlink (call: Call, target: number, targetLen: number, fd: number, path: number, pathLen: number) {
     await makeSymlink(vfsFor(call.kernel), readPath(call.memory, target, targetLen), baseOf(call, fd), readPath(call.memory, path, pathLen))

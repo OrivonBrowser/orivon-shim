@@ -10,7 +10,7 @@ import { fixture } from './support/fixture.js'
 import { buildGuest } from './support/guest-bundle.mjs'
 import { runProgram } from './support/run-program.js'
 
-const CASES = ['open', 'position', 'append', 'gone', 'names', 'listing', 'links', 'times', 'cwd', 'preopens', 'dirfd', 'devices']
+const CASES = ['open', 'position', 'append', 'gone', 'names', 'listing', 'links', 'times', 'cwd', 'preopens', 'dirfd', 'devices', 'shm']
 
 let guestSource = ''
 const made: string[] = []
