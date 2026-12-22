@@ -510,6 +510,7 @@ type ReaddirEntries = ReadonlyArray<string | Uint8Array | NodeDirent>
 export function readdir (path: PathLike, callback: NodeCallback<ReaddirEntries>): void
 export function readdir (path: PathLike, options: ReaddirOptions | string | null, callback: NodeCallback<ReaddirEntries>): void
 export function readdir (path: PathLike, ...args: readonly unknown[]): void {
+  pathText(path) // Node throws for a path of the wrong type before any call, never through the callback
   const { options, callback } = splitTail<ReaddirOptions | string | null>(args)
   const listed = wantsRecursive(options, true) ? readdirRecursiveCallback(path, options) : doReaddir(path, options)
   listed.then(
