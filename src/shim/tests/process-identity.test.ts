@@ -116,7 +116,7 @@ describe('process-identity.generated.json', () => {
     const fresh = freshNode()
     expect({ ...fresh, moduleLoadList: undefined }).toEqual({ ...recorded, moduleLoadList: undefined })
     expect(fresh.moduleLoadList).toEqual(recorded.moduleLoadList)
-  }, 30_000)
+  })
 })
 
 describe('NODE_IDENTITY', () => {

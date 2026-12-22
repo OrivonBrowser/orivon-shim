@@ -1,3 +1,4 @@
+// Reference: Node on Linux.
 // `readdir` with `recursive`, in its three forms, run beside Node 24.11.1 over one tree with a link to a folder: the same
 // names, kinds and parents in the same order, the same refusals, over a real directory (tests/support/real-disk-fs.ts).
 

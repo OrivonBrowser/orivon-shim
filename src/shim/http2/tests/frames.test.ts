@@ -38,4 +38,4 @@ async function storesSeen (module: any, Storage: any): Promise<string[]> {
 it('runs a stream\'s callbacks in the context of its request, as Node does', async () => {
   const expected = await storesSeen(nodeHttp2, NodeStorage)
   expect(await storesSeen(shim, AsyncLocalStorage)).toEqual(expected)
-}, 30_000)
+})

@@ -1,3 +1,4 @@
+// Reference: Node on Linux.
 // The same line run by this computer's `/bin/sh` and by the shim's `exec`: what it writes, its exit status and the
 // files it leaves. The paths differ (a temporary folder here, the app's root there), so a line prints none of them.
 

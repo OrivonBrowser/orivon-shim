@@ -149,7 +149,7 @@ describe('every code the broker answers with an errno Node has a sentence for', 
   ]
   for (const [code, platformCode, run, message, errno] of cases) {
     // A `limit` is asked again for about four seconds first, as a busy limiter is (limit-retry.ts).
-    it(`${platformCode} (${code})`, { timeout: 20_000 }, async () => {
+    it(`${platformCode} (${code})`, async () => {
       installFailingOrivon(() => brokerError(code, platformCode))
       const fs = await loadFs()
       const error = await failureOf(async () => await run(fs))

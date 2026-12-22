@@ -47,7 +47,7 @@ describe('a REPL\'s context, beside Node 24.11.1', () => {
     const shim = await inShim(session)
     expect(withoutFrames(shim)).toEqual(withoutFrames(node))
     expect(node.out.length + node.log.length).toBeGreaterThan(0)
-  }, 30000)
+  })
 })
 
 describe('a REPL with useGlobal, beside Node 24.11.1', () => {
@@ -56,5 +56,5 @@ describe('a REPL with useGlobal, beside Node 24.11.1', () => {
     const lines = ['let _a = 1', '_a', 'let _a = 2', 'const _b = 2', 'const _b = 3', 'var _a = 3', 'class _C {}', 'class _C {}', 'typeof _C', 'var _v = 1', 'let _v = 2', '_a = 7', '_a']
     const out = async (side: typeof inNode, tag: string): Promise<string> => withoutFrames(await side(typed(lines.map((line) => line.replace(/_([abCv])\b/g, `${tag}$1`)), { useGlobal: true }))).out.replaceAll(tag, '_')
     expect(await out(inShim, 'shimRepl')).toBe(await out(inNode, 'nodeRepl'))
-  }, 30000)
+  })
 })

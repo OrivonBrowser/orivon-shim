@@ -24,8 +24,8 @@ interface Side {
 
 let folder: string
 let fs: MemorySyncFs
-/** The file databases of this module a test opened and did not close. */
-const leftOpen: DatabaseSync[] = []
+/** The file databases a test opened and did not close: Windows removes no folder that holds an open file. */
+const leftOpen: Database[] = []
 
 const mine: Side = {
   name: 'this module',
@@ -97,7 +97,7 @@ function both (label: string, scenario: (side: Side) => Promise<unknown>): void 
 /** A database in memory with `rows` rows, in a table with a primary key. */
 function filled (side: Side, rows = 50, path = ':memory:'): Database {
   const db = new side.Database(path)
-  if (side === mine && path !== ':memory:') leftOpen.push(db as DatabaseSync)
+  if (path !== ':memory:') leftOpen.push(db)
   db.exec('create table t (id integer primary key, body text)')
   db.exec('begin')
   const insert = db.prepare('insert into t (body) values (?)')

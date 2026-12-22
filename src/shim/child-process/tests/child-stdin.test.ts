@@ -143,7 +143,8 @@ describe('a child reading its piped stdin', () => {
     expect(out.split(' ')[1]).toBe(String((10240 * 10239) / 2))
   }, 60_000)
 
-  it('reads /dev/stdin, as Node does from a shell\'s pipe', async () => {
+  // Windows has no /dev/stdin.
+  it.skipIf(process.platform === 'win32')('reads /dev/stdin, as Node does from a shell\'s pipe', async () => {
     const expected = nodeCp.execSync(`printf 'by name' | "${process.execPath}" "${join(folder, 'path.node.mjs')}"`).toString()
     const child = onShim('path')
     const done = outcome(child)

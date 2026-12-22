@@ -107,7 +107,7 @@ describe.skipIf(!available)('a real k-rpc-socket instance against this shim\'s d
     })
     expect((error as Error & { code?: string }).code).toBe('ETIMEDOUT')
     a.rpc.destroy()
-  }, 10_000)
+  })
 })
 
 const bittorrentDhtPath = resolveEsm('bittorrent-dht')

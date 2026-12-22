@@ -5,13 +5,15 @@ import * as nodeCrypto from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import crypto, { getCipherInfo } from '../crypto.js'
 import { outcomeOf } from './support/crypto-outcome.js'
+import { ABSENT_HERE } from './support/absent-ciphers.js'
 
 type Info = (...args: unknown[]) => unknown
 const shimInfo = getCipherInfo as unknown as Info
 const realInfo = nodeCrypto.getCipherInfo as unknown as Info
 
 // The names createCipheriv takes, and the ciphers OpenSSL knows and Node does not set up.
-const SERVED = (crypto as unknown as { getCiphers: () => string[] }).getCiphers()
+const LISTED = (crypto as unknown as { getCiphers: () => string[] }).getCiphers()
+const SERVED = LISTED.filter((name) => !ABSENT_HERE.includes(name))
 const LEGACY = ['des', 'des-cbc', 'des-ecb', 'desx-cbc', 'bf', 'bf-cbc', 'cast5-cbc', 'rc2-cbc', 'rc4', 'rc4-40', 'idea-cbc', 'seed-cbc', 'rc4-hmac-md5']
 const OTHER_NAMES = ['2.16.840.1.101.3.4.1.2', '2.16.840.1.101.3.4.1.6', '1.3.14.3.2.7', 'blowfish', 'cast', 'des-ede-ecb']
 const NAMES = [...SERVED, ...LEGACY, ...OTHER_NAMES]
@@ -30,7 +32,8 @@ describe('crypto.getCipherInfo', () => {
   })
 
   it('answers for every number as Node does, and is undefined for a name or number Node has no cipher for', () => {
-    for (let nid = -1; nid < 2000; nid++) expect(outcomeOf(() => shimInfo(nid)), String(nid)).toEqual(outcomeOf(() => realInfo(nid)))
+    const absent = new Set(ABSENT_HERE.map((name) => (shimInfo(name) as { nid: number }).nid))
+    for (let nid = -1; nid < 2000; nid++) if (!absent.has(nid)) expect(outcomeOf(() => shimInfo(nid)), String(nid)).toEqual(outcomeOf(() => realInfo(nid)))
     for (const name of ['nope', '', '419', 'aes-128-cbc-cts', 'aes-128-siv', 'camellia-128-gcm', 'sha256']) {
       expect(shimInfo(name), name).toBeUndefined()
       expect(realInfo(name), name).toBeUndefined()

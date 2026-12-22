@@ -1,3 +1,4 @@
+// Reference: Node on Linux.
 // A page, two threads and two forked children that write and read one database
 // at once, any of them killed at random and replaced. Every commit that
 // returned is in the file at the end, no snapshot is torn, and nothing fails

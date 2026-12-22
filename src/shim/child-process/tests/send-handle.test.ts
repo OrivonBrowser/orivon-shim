@@ -1,3 +1,4 @@
+// Reference: Node on Linux.
 // `child.send(message, handle)` and `process.send(message, handle)`: each documented use (support/send-handle.cjs) runs
 // against a real Node child and against a forked Worker, and both observe the same. The child Worker holds a copy of the
 // shim's modules of its own, as a real Worker does, over real loopback connections and datagrams.
@@ -98,7 +99,7 @@ describe.skipIf(!hasJspi)('a handle sent to the other end of a fork', () => {
     it(`behaves as in Node: ${name}`, async () => {
       const real = await inNode(name)
       expect(await inShim(name)).toEqual(real)
-    }, 20_000)
+    })
   }
 })
 
@@ -125,6 +126,6 @@ describe.skipIf(!hasJspi)('a pipe past stderr', () => {
         extra.child(scope.process, { fs: (await import('../../fs/fs.js')).default, net: (await import('../../net/net.js')).default })
       })
       expect(await run(fork('/child.js', [], { stdio: [...stdio] }), { fs: shimFs, net: shimNet })).toEqual(real)
-    }, 20_000)
+    })
   }
 })

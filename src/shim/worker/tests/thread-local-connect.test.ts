@@ -72,11 +72,12 @@ async function onShim (): Promise<unknown[]> {
 }
 
 describe('a thread whose only work is a connect by path', () => {
-  it('runs until the connection has ended, as Node\'s does', async () => {
+  // Node connects to no socket file on Windows.
+  it.skipIf(process.platform === 'win32')('runs until the connection has ended, as Node\'s does', async () => {
     const node = await onNode()
     expect(node).toEqual(['accepted', 'exit', 0, 'hello'])
     expect(await onShim()).toEqual(node)
-  }, 30_000)
+  })
 
   it('lets the thread end once the socket is unref\'d, while it is still connecting', async () => {
     const path = '/tmp/thread-local-unref.sock'
@@ -90,5 +91,5 @@ describe('a thread whose only work is a connect by path', () => {
     const worker = new Worker('/app.js')
     expect(await new Promise((resolve) => { worker.on('exit', resolve) })).toBe(0)
     server.close()
-  }, 30_000)
+  })
 })

@@ -47,7 +47,7 @@ it('node-builtin-exports.generated.json names every module-map.ts specifier, sor
     const overlap = entry.functions.filter((name) => entry.data.includes(name))
     expect(overlap, `${specifier} names one member as both callable and data`).toEqual([])
   }
-}, 30_000)
+})
 
 it('names the Node release CI\'s guards and unit tests run on, so the tests that compare the shim with Node\'s own answers compare with it', () => {
   const ci = readFileSync(fileURLToPath(new URL('../../../.github/workflows/ci.yml', import.meta.url)), 'utf8')

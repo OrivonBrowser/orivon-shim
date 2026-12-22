@@ -16,4 +16,4 @@ it('guest.generated.json is the current bundle of guest/entry.ts', async () => {
   const fresh = `${JSON.stringify({ source })}\n`
   if (process.env.ORIVON_WRITE_WASIX_GUEST === '1') writeFileSync(GENERATED, fresh)
   expect(readFileSync(GENERATED, 'utf8'), 'stale: rerun with ORIVON_WRITE_WASIX_GUEST=1').toBe(fresh)
-}, 30_000)
+})

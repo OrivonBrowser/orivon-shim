@@ -1,3 +1,4 @@
+// Reference: Node on Linux.
 // Threads in two tabs that link, unlink, rename, remove, read and write the same files for a while, any of them, or a whole
 // tab, killed at random and replaced (support/link-stress-loops.ts says what each does). No answered write may be lost, no
 // name may vanish that nobody removed, and a name many go for has one winner. STRESS_MS sets how long they run.

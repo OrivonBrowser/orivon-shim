@@ -96,7 +96,7 @@ describe('checkPrimeSync', () => {
     expect(checkPrimeSync(number)).toBe(false)
     // Such a number is a strong liar for a large share of the bases, so a few rounds are asked of it, not one.
     expect(checkPrimeSync(number, { checks: 24 })).toBe(false)
-  }, 30_000)
+  })
 
   it('agrees with Node on random numbers of 64 and 160 bits, and accepts the primes Node draws', () => {
     for (let round = 0; round < 40; round++) {
@@ -141,7 +141,7 @@ describe('checkPrimeSync', () => {
     expect(checkPrimeSync(2n ** 127n - 1n, { checks: 1 })).toBe(true)
     expect(checkPrimeSync(2n ** 127n - 1n, { checks: 2 ** 31 - 1 })).toBe(true)
     expect(checkPrimeSync(561n, { checks: 1 })).toBe(false)
-  }, 30_000)
+  })
 })
 
 describe('checkPrime', () => {
@@ -184,7 +184,7 @@ describe('checkPrime', () => {
     setTimeout(() => order.push('timer'), 0)
     expect(await finished).toBe(true)
     expect(order).toEqual(['timer', 'callback'])
-  }, 30_000)
+  })
 
   it('makes a throw of the callback the process\'s uncaught exception', async () => {
     const capture = await capturing(async () => {
