@@ -2,6 +2,7 @@
 // scheme they do not know, so those requests are handed to the app's handler. Every other request goes to what the
 // realm had, untouched.
 
+import { markFetched } from './answer-source.js'
 import { otherOriginXhr, type XhrDeps } from './other-origins-xhr.js'
 import type { SchemeTable } from './protocol.js'
 import type { RealmGlobal } from './seams.js'
@@ -46,7 +47,7 @@ export function openToSchemes (realm: SchemeRealm, table: SchemeTable): void {
 
   realm.fetch = function fetch (input: unknown, ...rest: unknown[]): Promise<Response> {
     const url = addressIn(realm, input)
-    if (url === undefined || !takes(url)) return own.apply(realm, [input, ...rest])
+    if (url === undefined || !takes(url)) return own.apply(realm, [input, ...rest]).then((answer) => markFetched(answer, realm.location?.origin))
     return (async () => {
       // The page's Request reads the arguments as the browser's fetch would.
       const request = new PageRequest(typeof input === 'object' && input !== null && 'url' in input ? input as Request : url.href, rest[0] as RequestInit | undefined)

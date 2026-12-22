@@ -5,6 +5,7 @@
 // module keeps. The site's own origin is never intercepted: the app's own files are served by the site. A navigation
 // to a scheme, a stylesheet's `url()` and a worker's script are the browser's, which has no such scheme.
 
+import { markFetched, markServed } from './answer-source.js'
 import { CALLBACK_KINDS, fromCallback, type CallbackDeps, type OldHandler } from './protocol-callbacks.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
@@ -89,6 +90,8 @@ export function createProtocol (deps: ProtocolDeps = unconfigured): ElectronProt
         if (!(answer instanceof Response) || answer.type === 'error') throw new TypeError('net::ERR_FAILED')
         const location = REDIRECTS.includes(answer.status) ? answer.headers.get('location') : null
         if (location === null || first.redirect === 'manual') {
+          markFetched(answer, deps.origin())
+          markServed(answer, url.href)
           if (answer.url !== '') return answer
           Object.defineProperty(answer, 'url', { configurable: true, value: url.href })
           return answer
@@ -96,7 +99,11 @@ export function createProtocol (deps: ProtocolDeps = unconfigured): ElectronProt
         if (first.redirect === 'error' || hops >= MAX_REDIRECTS) throw new TypeError('net::ERR_TOO_MANY_REDIRECTS')
         const to = new URL(location, url).href
         const keepMethod = answer.status === 307 || answer.status === 308
-        request = new Request(to, { method: keepMethod ? request.method : 'GET', headers: request.headers, signal: request.signal })
+        const headers = new Headers(request.headers)
+        const next = new URL(to)
+        // What was written for the address it leaves is not sent on to another.
+        if (next.protocol !== url.protocol || next.host !== url.host) headers.delete('authorization')
+        request = new Request(to, { method: keepMethod ? request.method : 'GET', headers, signal: request.signal })
         if (!table.handles(new URL(to))) return await deps.http(to, { method: request.method, headers: request.headers })
       }
     },

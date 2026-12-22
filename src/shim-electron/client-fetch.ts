@@ -18,6 +18,7 @@
 // answers is what is sent, and what the answer is taken to be: a `Set-Cookie` is kept only once `onHeadersReceived`
 // has had its say, and a request a hook cancels fails as one the browser blocked.
 
+import { markOtherSite } from './answer-source.js'
 import type { Connections } from './connections.js'
 import type { CookieAccess } from './session-cookies.js'
 import type { SchemeTable } from './protocol.js'
@@ -142,8 +143,9 @@ function send (node: NodeLayer, url: URL, method: string, headers: ReadonlyMap<s
   })
 }
 
-/** `response` with `fields` read off it, its clones too: a `Response` the realm makes carries no address and no type of its own. */
-function dress (response: Response, fields: Readonly<Record<string, unknown>>): Response {
+/** `response` with `fields` read off it, its clones too: a `Response` the realm makes carries no address and no type of its own. Each is marked as the answer of the site at `fields.url`. */
+function dress (response: Response, fields: Readonly<Record<string, unknown>> & { readonly url: string }): Response {
+  if (fields.url !== '') markOtherSite(response, fields.url)
   const clone = response.clone.bind(response)
   const own: PropertyDescriptorMap = { clone: { value: () => dress(clone(), fields), configurable: true, writable: true } }
   for (const [name, value] of Object.entries(fields)) own[name] = { value, configurable: true }
@@ -242,7 +244,15 @@ export async function clientFetch (options: ClientOptions, first: URL, request: 
   base.set('accept-encoding', 'identity')
   if (page) base.delete('cookie')
   // A Cookie header the app wrote itself is sent as written, and the session's are not added to it.
-  const explicit = base.has('cookie')
+  let explicit = base.has('cookie')
+  /** The request goes on to `next`: what the app wrote for the origin it leaves is not sent to another, where the session's own cookies apply. */
+  const goTo = (next: URL): void => {
+    if (next.origin !== url.origin) {
+      for (const name of ['authorization', 'cookie']) base.delete(name)
+      explicit = false
+    }
+    url = next
+  }
   const trip: HookTrip | undefined = options.hooks?.hooks.trip(options.hooks.asker, signal)
   let url = first
   const outgoing = (): Outgoing => ({ url, method, body })
@@ -267,7 +277,7 @@ export async function clientFetch (options: ClientOptions, first: URL, request: 
         if (instead.protocol !== 'http:' && instead.protocol !== 'https:') throw fail(refused('a redirect to an address that is not http or https', 'net::ERR_UNSAFE_REDIRECT'))
         if (hops >= MAX_REDIRECTS) throw fail(refused(`more than ${MAX_REDIRECTS} redirects`, 'net::ERR_TOO_MANY_REDIRECTS'))
         trip.beforeRedirect(outgoing(), internalRedirect(instead.href), instead.href)
-        url = instead
+        goTo(instead)
         continue
       }
     }
@@ -326,7 +336,6 @@ export async function clientFetch (options: ClientOptions, first: URL, request: 
       body = undefined
       for (const name of ['content-type', 'content-encoding', 'content-language', 'content-location']) base.delete(name)
     }
-    if (next.origin !== url.origin) base.delete('authorization')
-    url = next
+    goTo(next)
   }
 }
