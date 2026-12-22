@@ -339,8 +339,8 @@ const windowModel: CreateWindowModel = (env) => {
     pageRealm: (realm, contents) => { pages.add(realm, contents); of.add(realm, contents) },
     schemes: () => schemesOf(env.electron),
     openToOtherOrigins: (realm, contents, page) => {
-      // A view's written page joins here and nowhere else.
-      if (page !== undefined) of.add(realm, contents)
+      // A view's empty page joins here and nowhere else.
+      if (page !== undefined && page.apart !== true) of.add(realm, contents)
       const sent = network(contents)
       openToOtherOrigins(realm, {
         node: sent.node,

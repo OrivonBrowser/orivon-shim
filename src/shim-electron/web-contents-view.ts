@@ -13,14 +13,16 @@
 //
 // A view's `webContents` is a `webContents` as every window's is (`web-contents.ts`), in the session its
 // `webPreferences.session` is, or else the partition `webPreferences.partition` names. Its `close()` takes the frame
-// away and destroys it. A page with no boot gets, before it is written, the network the window model is given for it
+// away and destroys it. A page with no boot gets, before any of it runs, the network the window model is given for it
 // (`WindowModelOptions.openToOtherOrigins`): its requests leave as a page of the origin it has in Electron would send
 // them, in the view's session.
 
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
+import type { SchemeTable } from './protocol.js'
 import type { BrowserWindowLike, FrameJoin, PageHost, RealmGlobal } from './seams.js'
-import { addViewFrame, frameHost, placeFrame, readViewAddress, writePage, type FramePlace, type ViewLoadOptions } from './view-frame.js'
+import { openIsolatedPage } from './isolated-page.js'
+import { addViewFrame, frameHost, placeFrame, readViewAddress, VIEW_MARK, type FramePlace, type ViewLoadOptions } from './view-frame.js'
 import type { WebContents } from './web-contents.js'
 import type { PageSeat, PageWindow } from './window-load.js'
 
@@ -55,7 +57,11 @@ export interface ViewDeps {
   /** Waits for the boot of a listed page's frame to join the app, as a later window's does. */
   readonly join: (frame: ListedFrame) => Promise<FrameJoin>
   /** Called with the realm of a page no boot holds, before any of it is written: the origin it has in Electron, and whether it keeps web security. */
-  readonly openPage?: ((realm: RealmGlobal, contents: WebContents, page: { readonly origin: string, readonly cors: boolean }) => void) | undefined
+  readonly openPage?: ((realm: RealmGlobal, contents: WebContents, page: { readonly origin: string, readonly cors: boolean, readonly apart?: boolean }) => void) | undefined
+  /** The address of the runtime script, which a page with an origin of its own starts with. */
+  readonly runtime?: string | undefined
+  /** The schemes the app's `protocol` serves. */
+  readonly schemes?: (() => SchemeTable | undefined) | undefined
   /** The first window, whose content view is drawn in the tab. */
   readonly first: () => BrowserWindowLike | undefined
   /** The content size of `window`. */
@@ -76,7 +82,7 @@ interface ViewState {
   /** The window whose content view this is. */
   window: BrowserWindowLike | undefined
   /** The frame of a `WebContentsView`'s page, once its first load made one. */
-  frame: HTMLIFrameElement | undefined
+  frame: HTMLElement | undefined
   /** The size the page is laid out at in place of its bounds' (`webContents.debugger`). */
   emulated: { readonly width: number, readonly height: number } | undefined
 }
@@ -242,6 +248,7 @@ export function createViews (deps: ViewDeps): Views {
     let realm: () => RealmGlobal | undefined = () => undefined
     let host: PageHost | undefined
     let opened = (_host: PageHost): void => {}
+    let gone = (): void => {}
     const joined = new Promise<PageHost>((resolve) => { opened = (given) => { host = given; resolve(given) } })
     const webSecurity = preferences?.webSecurity !== false
     return {
@@ -253,6 +260,25 @@ export function createViews (deps: ViewDeps): Views {
       accept: (address, options) => {
         const page = readViewAddress(address, options as ViewLoadOptions | undefined, deps.listed)
         const contents = view.webContents
+        if (page.kind === 'isolated') {
+          const shown = openIsolatedPage({
+            tab: deps.tab,
+            runtime: deps.runtime,
+            lay: (made) => {
+              made.setAttribute(VIEW_MARK, String(contents.id))
+              view[VIEW].frame = made
+              framed.add(view)
+              layout()
+            },
+            network: (global, origin) => { deps.openPage?.(global, contents, { origin, cors: webSecurity, apart: true }) },
+            schemes: deps.schemes,
+            report: deps.report
+          }, page.page)
+          gone = () => { shown.gone?.() }
+          realm = () => shown.global
+          opened(shown.host)
+          return
+        }
         const element = addViewFrame(deps.tab, contents.id, page.kind === 'listed' ? page.path : undefined)
         view[VIEW].frame = element
         framed.add(view)
@@ -266,10 +292,9 @@ export function createViews (deps: ViewDeps): Views {
           return
         }
         const frame = element.contentWindow as unknown as PageWindow | null
-        if (frame === null) throw refuse('webContents.loadURL', 'desktop-shell', 'the frame of this view has no page to write.')
+        if (frame === null) throw refuse('webContents.loadURL', 'desktop-shell', 'the frame of this view has no page.')
         realm = () => frame
-        deps.openPage?.(frame, contents, { origin: page.kind === 'written' ? page.origin : 'null', cors: webSecurity })
-        if (page.kind === 'written') writePage(frame, page.html, page.base)
+        deps.openPage?.(frame, contents, { origin: 'null', cors: webSecurity })
         opened(frameHost(frame, deps.report))
       },
       emulate: (size) => {
@@ -281,6 +306,7 @@ export function createViews (deps: ViewDeps): Views {
         view[VIEW].frame = undefined
         framed.delete(view)
         realm = () => undefined
+        gone()
         frame?.remove()
       }
     }

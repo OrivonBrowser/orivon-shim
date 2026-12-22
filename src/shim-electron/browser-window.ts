@@ -33,6 +33,7 @@ import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
 import { createFullScreen, type FullScreen } from './full-screen.js'
 import { addStyle } from './insert-css.js'
+import { siteUrl } from './page-hold.js'
 import { createReplaceableSeat } from './page-seat.js'
 import type { ServedPages } from './served-page.js'
 import type { BrowserWindowLike, CreateWindowModel, FrameJoin, FrameSeat, PageHost, RealmGlobal, WindowModel } from './seams.js'
@@ -66,9 +67,10 @@ export interface WindowModelOptions {
    * Called once with the realm of the page of each window constructed with `webPreferences.webSecurity: false`, and
    * that window's `webContents`, before any script of that page runs: the tab's, as the first window is constructed;
    * a frame's, as it joins. Called too with the page of a view that no boot holds (`about:blank`, a `data:` address),
-   * before it is written, and `page`: the origin that page has in Electron, and whether it keeps web security.
+   * before any of it runs, and `page`: the origin that page has in Electron, whether it keeps web security, and whether
+   * it runs apart from the app, `realm` being what the tab holds of it (`isolated-page.ts`).
    */
-  readonly openToOtherOrigins?: (realm: RealmGlobal, contents: WebContents, page?: { readonly origin: string, readonly cors: boolean }) => void
+  readonly openToOtherOrigins?: (realm: RealmGlobal, contents: WebContents, page?: { readonly origin: string, readonly cors: boolean, readonly apart?: boolean }) => void
   /** A window's page has a realm: the first window's, or a later window's or view's once it joins. */
   readonly pageRealm?: (realm: RealmGlobal, contents: WebContents) => void
   /** The schemes the app's `protocol` serves. */
@@ -183,6 +185,9 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     return page !== undefined && (manyPages || page !== listed[0])
   }
 
+  /** The script a page that is not the app's own starts with. */
+  const runtimeAddress = env.config === null ? undefined : siteUrl(env.global, env.config.runtime)
+
   /** The seat of a window's page in a frame: empty until the window's first address is accepted. */
   const framedSeat = (window: BrowserWindow, full: boolean, size: Pick<WindowOptions, 'width' | 'height'>, pages: FramedSeatOptions['pages']): PageSeat => createFramedSeat({
     tab: env.global,
@@ -194,6 +199,8 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     window: () => window,
     schemes: beside.schemes,
     served: beside.served,
+    runtime: runtimeAddress,
+    network: (page, origin) => { beside.openToOtherOrigins?.(page, window.webContents, { origin, cors: window[STATE].webSecurity, apart: true }) },
     register: (element, path, join) => {
       frames.set(element, { owner: window, contents: window.webContents, webSecurity: window[STATE].webSecurity, path, join })
       return () => { frames.delete(element) }
@@ -429,6 +436,8 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
         () => { failedLoad(contents, contents.getURL(), contents.mainFrame, env.report) })
     }),
     openPage: beside.openToOtherOrigins === undefined ? undefined : (realm, contents, page) => { beside.openToOtherOrigins?.(realm, contents, page) },
+    runtime: runtimeAddress,
+    schemes: beside.schemes,
     first: () => windows[0],
     sizeOf: (window) => {
       const [width = 0, height = 0] = (window as BrowserWindow).getContentSize()

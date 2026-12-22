@@ -18,8 +18,11 @@ export interface ShownPage {
   readonly element: HTMLElement
   readonly global: RealmGlobal
   readonly host: PageHost
-  reload (): void
-  style (css: string): () => void
+  /** Absent where the page is made anew to reload it. */
+  reload? (): void
+  style? (css: string): () => void
+  /** Called as the page is taken away. */
+  gone? (): void
 }
 
 /** Whether `origin` is one the grant lists: exactly, `*`, or a `*.` pattern of a `localhost` name. */

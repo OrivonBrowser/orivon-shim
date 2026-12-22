@@ -16,7 +16,12 @@ export const MEMBERS: readonly SupportRow[] = [
     'that path loads from there, modules, `import()` and `url()` included; a classic script made at run time or inline is evaluated (top-level `let` ' +
     'is its own), a stylesheet or image made at run time is put in as `<style>` or `data:`, and a module made at run time does not run unless it ' +
     'imports nothing. A form that posts is not sent, and a worker\'s script of a scheme address is not served. `handle` of `http`, `https` or ' +
-    '`file` intercepts it, never the site\'s own origin, which the site serves.', 'a served page has the Web3site\'s origin'),
+    '`file` intercepts it, never the site\'s own origin, which the site serves. A document the app did not make under a scheme of its own never has ' +
+    'the Web3site\'s origin: an answer of another site given back as it came is that site\'s page, in a `<webview>` under the `web.embed` grant, ' +
+    'or in an `<iframe>` a frame sandboxed without `allow-same-origin`; a page a handler of `http` or `https` makes itself is shown with an origin ' +
+    'of its own, with no preload, no Node and no storage, so an app that intercepts `http://localhost` or an `https` address to serve its own ' +
+    'pages (`next-electron-rsc` is one) needs those pages listed by the build or served under a scheme of its own.',
+    'a page of the app\'s scheme has the site\'s origin'),
   ...of('protocol')('different', 'registerSchemesAsPrivileged', 'Does nothing before `ready`, and throws after it as Electron does: every scheme is ' +
     'served the same, so no privilege changes what a page may do with it.', 'privileges change nothing'),
   ...of('protocol')('works', 'unhandle isProtocolHandled isProtocolRegistered isProtocolIntercepted unregisterProtocol uninterceptProtocol', '', ''),
