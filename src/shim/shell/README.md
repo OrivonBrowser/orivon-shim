@@ -34,7 +34,8 @@ beside another is an engine of its own over the same files, given the variables 
 - `trap` keeps the command; the one for `EXIT` runs with the variables the shell ended with. A signal reaches a trap only
   from the line's own `kill`; `child.kill()` ends the shell and everything in it at once.
 
-`eval` and `source` hand their text to the engine alone: a `&` in it runs in turn.
+`eval` and `source` hand their text to the engine alone: a `&` in it runs in turn, as one does where the output is not the
+shell's own (`$( )`, a redirected group, the left side of a pipe).
 
 **Standard input is taken whole** where a utility of the line reads it, since the engine reads it as one string; a program of
 the app that the line runs takes it as it arrives.

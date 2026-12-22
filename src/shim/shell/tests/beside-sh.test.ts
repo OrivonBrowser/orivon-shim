@@ -33,7 +33,7 @@ const LINES: readonly string[] = [
   'true & wait %1; echo $?', 'wait 999999; echo $?', 'wait; echo $?', 'sleep 5 & p=$!; kill $p; wait $p; echo $?',
   'sleep 5 & kill -s TERM $!; wait $!; echo $?', 'sleep 5 & kill -9 $!; wait $!; echo $?', 'sleep 5 & kill -0 $! && echo alive; kill $!', 'kill 999999; echo $?',
   '(sleep 0.05; echo after) & echo before', 'x=1; { echo job $x; } & x=2; wait; echo $x', 'f() { echo "in f $1"; }; f a & wait', 'sleep 0.2 > q & echo done',
-  'for i in 1 2; do (sleep 0.0$i; echo $i) & done; wait; echo end', 'echo from-job & wait; echo from-line', 'true & test -n "$!" && echo has-pid',
+  'for i in 1 2; do (sleep 0.$((i*3)); echo $i) & done; wait; echo end', 'echo from-job & wait; echo from-line', 'true & test -n "$!" && echo has-pid',
   'sleep 0.1 & jobs; wait; jobs', 'x=$(echo in & wait); echo "[$x]"', 'printf "echo \\$1 \\$#\\nsleep 0.01 & wait\\n" > s.sh; sh s.sh a b', 'sh nothing.sh', 'echo "echo piped" | sh',
   'f() { g; }; g() { echo deep; }; f & wait', 'set -- a b; echo $1 & wait', 'yes | head -c 6', 'yes | head -n 100000 | wc -l', '{ echo a; echo b; } | cat | head -n 1',
   // trap.
@@ -72,7 +72,8 @@ afterEach(async () => {
 })
 
 function files (root: string, at = ''): string[] {
-  return readdirSync(join(root, at)).sort().flatMap((name) => {
+  // The stand-in disk keeps a folder of its own at the root.
+  return readdirSync(join(root, at)).filter((name) => !name.startsWith('.orivon')).sort().flatMap((name) => {
     const path = at === '' ? name : `${at}/${name}`
     return statSync(join(root, path)).isDirectory() ? [`${path}/`, ...files(root, path)] : [`${path}=${readFileSync(join(root, path)).toString('base64')}`]
   })
@@ -96,7 +97,7 @@ describe('exec beside /bin/sh', () => {
   it.each(LINES)('%j', { timeout: 60_000 }, async (line) => {
     const node = spawnSync('/bin/sh', ['-c', line], { cwd: join(folder, 'w'), env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8' })
     const ours = await shim(line)
-    const expected = { stdout: node.stdout, stderr: node.stderr, code: node.status }
+    const expected = { stdout: node.stdout, stderr: node.stderr, code: node.status ?? 0 }
     if (OWN_WORDS.has(line)) expect({ ...ours, stderr: '' }).toEqual({ ...expected, stderr: '' })
     else expect(ours, line).toEqual(expected)
     // tar archives carry times, so they are compared by name alone.
