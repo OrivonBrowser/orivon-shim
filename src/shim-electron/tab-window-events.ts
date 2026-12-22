@@ -3,7 +3,7 @@
 // place on the screen, which nothing reports, is read only while somebody listens for `move` or `moved`. A browser
 // window is moved, sized and minimized by the person, so there is no `always-on-top-changed`, and a `will-resize` or a
 // `will-move` comes too late to be asked. `focus` and `blur` of the window are `browser-window-focus` and `-blur` of
-// `app`.
+// `app`, and a window painted over the tab takes the focus from the first one (`tabFocusMoved`).
 
 import type { EventEmitter } from './emitter.js'
 import type { BrowserWindowLike, RealmGlobal } from './seams.js'
@@ -14,10 +14,17 @@ export type TabWindow = BrowserWindowLike & {
   isMaximized?: () => boolean
   isFullScreen?: () => boolean
   isDestroyed?: () => boolean
+  isFocused?: () => boolean
   getPosition?: () => number[]
   getTitle?: () => string
   setTitle?: (title: string) => void
 }
+
+/** What reads the focus of a first window whose `focus` and `blur` somebody listens for. */
+const focusChecks = new WeakMap<object, () => void>()
+
+/** A painted window took the focus from the first window `window`, or gave it back: its `blur` or `focus` fires at once. */
+export function tabFocusMoved (window: object): void { focusChecks.get(window)?.() }
 
 const SETTLE_MS = 200
 const POLL_MS = 250
@@ -45,16 +52,17 @@ export function watchTabWindow (global: RealmGlobal, app: EventEmitter, window: 
   }
 
   const focus = (): void => {
-    let focused = document.hasFocus()
-    const check = (): void => {
-      // A frame of the tab taking the focus blurs the page, but the window keeps it: read a task later.
-      setTimeout(() => {
-        const now = document.hasFocus()
-        if (now === focused) return
-        focused = now
-        tell(now ? 'focus' : 'blur')
-      }, 0)
+    const read = (): boolean => window.isFocused?.() ?? document.hasFocus()
+    let focused = read()
+    const compare = (): void => {
+      const now = read()
+      if (now === focused) return
+      focused = now
+      tell(now ? 'focus' : 'blur')
     }
+    focusChecks.set(window, compare)
+    // A frame of the tab taking the focus blurs the page, but the window keeps it: read a task later.
+    const check = (): void => { setTimeout(compare, 0) }
     view.addEventListener('focus', check)
     view.addEventListener('blur', check)
   }

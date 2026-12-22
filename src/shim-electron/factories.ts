@@ -10,7 +10,7 @@
 
 import { createAppCore } from './app.js'
 import { addSessionMembers } from './app-session-members.js'
-import { createWindowModel, viewsOf, windowOptions } from './browser-window.js'
+import { createWindowModel, placesOf, viewsOf, windowOptions } from './browser-window.js'
 import { createServedPages } from './served-page.js'
 import { ClipboardItem } from './clipboard-item.js'
 import { createClipboard, ASYNC_FROM } from './clipboard.js'
@@ -57,7 +57,8 @@ import { Tray } from './tray.js'
 import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import { createUnlisted } from './unlisted.js'
-import { utilityProcessModule } from './utility-process.js'
+import { listedProcesses, unlistedPreload, utilityProcessModule } from './utility-process.js'
+import { refuse } from './errors.js'
 import { realmOf, dropDocument } from './web-contents.js'
 import { createWebFrame } from './web-frame.js'
 import { createWebFrameMain, type WebFrameMain } from './web-frame-main.js'
@@ -74,13 +75,13 @@ const fileUrlsModule: ModuleFactory = ({ global }) => {
   return {}
 }
 
-/** Boxes are drawn in this realm's page, in the colours of its `nativeTheme`, which is read when one is up. */
-const dialogModule: ModuleFactory = ({ orivon, global, electron }) => {
+/** Boxes are drawn over the page of the painted window they are given, else in this realm's page, in the colours of its `nativeTheme`, which is read when one is up. */
+const dialogModule: ModuleFactory = ({ orivon, global, electron, windows }) => {
   const nativeTheme = (): LayerTheme => electron().nativeTheme as LayerTheme
   return {
     dialog: createDialog(orivon, {
       ...dialogDeps(),
-      window: () => global.document === undefined ? undefined : global as unknown as DialogWindow,
+      window: (parent) => (placesOf(windows)?.realm(parent) ?? (global.document === undefined ? undefined : global)) as DialogWindow | undefined,
       theme: {
         get shouldUseDarkColors () { return nativeTheme().shouldUseDarkColors },
         on: (event, listener) => nativeTheme().on(event, listener),
@@ -192,6 +193,7 @@ const menuModule: ModuleFactory = ({ global, windows, app, page, electron, repor
     theme: () => electron().nativeTheme as ReturnType<Parameters<typeof createMenuHost>[0]['theme']>,
     page,
     options: windowOptions,
+    places: placesOf(windows),
     report
   })
 })
@@ -370,7 +372,7 @@ const windowModel: CreateWindowModel = (env) => {
  * realm's `electron` when used. The cookies with an expiry of a persistent session are kept in the session folder of
  * the app's own files, a partition's in its folder there.
  */
-const sessionModule: ModuleFactory = ({ global, electron, app, windows, task, report }) => {
+const sessionModule: ModuleFactory = ({ global, config, electron, app, windows, task, report }) => {
   const created = (session: ElectronSession): void => { app.app.emit('session-created', session) }
   const sessionData = (): string => (electron().app as { getPath: (name: string) => string }).getPath('sessionData').replace(/\/+$/, '')
   const module = addSessionMembers(createSession({
@@ -385,6 +387,14 @@ const sessionModule: ModuleFactory = ({ global, electron, app, windows, task, re
       folder: () => folder === '' ? sessionData() : folder.startsWith('/') ? folder : `${sessionData()}/${folder}`
     }),
     sessionData,
+    preload: config === null
+      ? undefined
+      : (api, path) => {
+          const listed = { ...config, processes: config.preloads ?? {} }
+          const found = listedProcesses(listed, path)
+          if (found.length !== 1) throw refuse(api, 'desktop-shell', unlistedPreload(api, path, listed, found))
+          return listed.processes[found[0]!]!
+        },
     pages: () => sessionPages.get(global),
     ownOrigin: () => global.location?.origin,
     report,
@@ -487,7 +497,9 @@ const webContentsModule: ModuleFactory = ({ windows, global }) => {
     webContents: refusingProxy({
       getAllWebContents: all,
       fromId: (id: number) => all().find((contents) => (contents as { id: number }).id === id),
-      getFocusedWebContents: () => global.document?.hasFocus?.() === true ? windows.tab : null
+      getFocusedWebContents: () => global.document?.hasFocus?.() === true ? windows.tab : null,
+      fromDevToolsTargetId: (id: string) => all().find((contents) => (contents as { getOrCreateDevToolsTargetId: () => string }).getOrCreateDevToolsTargetId() === id),
+      fromFrame: (frame: unknown) => all().find((contents) => (contents as { mainFrame: WebFrameMain }).mainFrame.framesInSubtree.includes(frame as WebFrameMain))
     }, (member) => notConsidered(`webContents.${member}`), REFUSED_MEMBERS.webContents ?? [])
   }
 }
@@ -517,6 +529,7 @@ const unlistedModule: ModuleFactory = ({ global, app, windows, electron, task, r
   views: viewsOf(windows),
   BrowserWindow: windows.BrowserWindow,
   defaultSession: () => defaultSession(electron),
+  menu: () => electron().Menu as ReturnType<Parameters<typeof createUnlisted>[0]['menu']>,
   global: global as Parameters<typeof createUnlisted>[0]['global'],
   contents: { tab: windows.tab, realmOf, fs: () => runtimeFs(global), electron, readFile: (path) => readAppFile(global, path), drop: (contents) => dropDocument(contents as never), task, report },
   theme: () => electron().nativeTheme as ReturnType<Parameters<typeof createUnlisted>[0]['theme']>,

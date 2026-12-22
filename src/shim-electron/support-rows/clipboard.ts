@@ -30,5 +30,8 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('clipboard', 'both')('different', 'readHTML readRTF readBuffer availableFormats', MIRROR,
     'does not see what another program copied', { level: 'partial' }),
   ...of('clipboard', 'both')('different', 'readImage', MIRROR + ' A pasted image is there a moment after the `paste` event, not inside it.',
-    'does not see what another program copied', { level: 'partial' })
+    'does not see what another program copied', { level: 'partial' }),
+  ...of('clipboard', 'both')('different', 'selection', 'The selection clipboard of Linux, as a clipboard of its own over what is selected in the page: it ' +
+    'reads the page\'s selection, and what another program selected or an app writes there does not reach the computer\'s.',
+    'the page\'s own selection', { level: 'partial' })
 ]

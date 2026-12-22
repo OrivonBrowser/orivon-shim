@@ -16,8 +16,10 @@ export const OWN: readonly SupportRow[] = [
     'The first window constructed is the tab: its size, frame and other options are not applied, but for `show`, `backgroundColor`, ' +
     '`webPreferences.webSecurity`, `session` and `partition`, and `autoHideMenuBar`, `frame` and `titleBarStyle`, which its menu bar reads. A later window is painted inside the tab while it ' +
     'is shown (`show` left out shows it), at its size and place, over its `parent`, with `modal`, `alwaysOnTop` and its other window options; one ' +
-    'made with `show: false` and never shown runs laid out and never painted. Its page is a listed one of its own, `about:blank`, a `data:` ' +
-    'address of HTML or, under `web.embed`, another site: any other address is refused at its load with an error that names it, and that window ' +
+    'made with `show: false` and never shown runs laid out and never painted. Its page is any the build lists, the one the first ' +
+    'window shows among them, which then runs a second copy of it, with its preload, over the one main; `about:blank`; a `data:` address of HTML, which runs apart from the app, with no preload, and where ' +
+    '`nodeIntegration: true` with `contextIsolation: false` and no `sandbox: true` gives `require(\'electron\').ipcRenderer`, without `sendSync`, and nothing else of Electron or Node (any other module refuses by name, and there is no `process`); ' +
+    'or, under `web.embed`, another site. Any other address fails to load (`did-fail-load`) with an error that names it, and that window ' +
     'is not painted. `webPreferences.session`, or else `partition`, puts the window in that session. With ' +
     '`webSecurity: false` the window\'s page reads other sites\' answers, as in Electron: its `fetch`, and its asynchronous `XMLHttpRequest`, send a ' +
     'request to another origin through the shim\'s `http` or `https`, which needs the network permission of the host and carries the cookies of the ' +
@@ -38,7 +40,8 @@ export const MEMBERS: readonly SupportRow[] = [
     'comes from the app closing its window or quitting, and from the page being reloaded or left, never from the person closing the tab, the ' +
     'window or the browser, which run no script of the page. `resize` comes as the browser tells the page, `move` is read every 250 ms while ' +
     'somebody listens. A later window is painted, and fires these for what the app and the person do to it, with `minimize`, `restore`, ' +
-    '`will-resize`, `will-move` (cancelable, for a drag) and `always-on-top-changed`; the first window never fires those.',
+    '`will-resize`, `will-move` (cancelable, for a drag) and `always-on-top-changed`; the first window never fires those. The first window\'s `blur` ' +
+    'fires as a painted one takes the focus, and its `focus` as it has it back.',
     'closing the tab or browser fires no close', { events: ['ready-to-show', 'show', 'hide', 'focus', 'blur', 'resize', 'resized', 'maximize',
     'unmaximize', 'move', 'moved', 'enter-full-screen', 'leave-full-screen', 'enter-html-full-screen', 'leave-html-full-screen',
     'page-title-updated', 'close', 'closed', 'minimize', 'restore', 'will-resize', 'will-move', 'always-on-top-changed'] }),
@@ -75,10 +78,11 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('BrowserWindow')('different', 'setContentView', 'Takes the views of the old content view off the window and draws the new one\'s over ' +
     'its page; a view with a page given as the content fills the window, over the window\'s own page.', 'draws over the window\'s page'),
   ...each('BrowserWindow')('different', 'setMenu removeMenu setMenuBarVisibility isMenuBarVisible setAutoHideMenuBar isMenuBarAutoHide ' +
-    'menuBarVisible autoHideMenuBar', 'The menu bar of the first window lies over the page when asked for, as `Menu`\'s row says, for a menu the ' +
+    'menuBarVisible autoHideMenuBar', 'The menu bar of a window lies over the page when asked for, as `Menu`\'s row says, for a menu the ' +
     'app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A ' +
     'frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for ' +
-    'what was asked, not whether the bar is on screen now. A later window keeps what it is told and draws no bar.', 'a menu bar over the page'),
+    'what was asked, not whether the bar is on screen now. A later window has its own bar in the same way, over the top of its page while it has ' +
+    'the focus, and its menus open where it stands.', 'a menu bar over the page'),
   ...each('BrowserWindow')('different', 'hide showInactive blur center maximize unmaximize minimize restore moveTop moveAbove flashFrame',
     `${PAINTED} A minimised window is a strip at the bottom of the tab, a maximised one fills the tab, and \`moveAbove\` raises to the top.`,
     'a later window only'),
@@ -107,8 +111,8 @@ export const MEMBERS: readonly SupportRow[] = [
     '`isSimpleFullScreen` answer what was set.', 'full screen of the page, or a later window filling the tab'),
   ...each('BrowserWindow')('works', 'getBrowserView', '', ''),
   ...each('BrowserWindow')('works', 'getBrowserViews', '', ''),
-  ...each('BrowserWindow')('different', 'addBrowserView removeBrowserView setBrowserView setTopBrowserView', 'Add and remove a `BrowserView` in the window\'s `contentView`: drawn where the window is the tab, unseen ' +
-    'in a later window.', 'drawn in the first window only'),
+  ...each('BrowserWindow')('different', 'addBrowserView removeBrowserView setBrowserView setTopBrowserView', 'Add and remove a `BrowserView` in the window\'s `contentView`: drawn over the window\'s page, in the tab or in ' +
+    'a later window while it is painted, and unseen in a hidden one.', 'drawn in the tab'),
   ...of('BrowserWindow')('works', 'fromBrowserView', '', ''),
   ...each('BrowserWindow')('different', 'getBackgroundColor', 'Answers the colour the window was given, in Electron\'s `#RRGGBB` for a hex one, else as given; `#FFFFFF` ' +
     'with none.', 'the colour it was given'),

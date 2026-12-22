@@ -71,8 +71,8 @@ export interface DialogDeps {
   readonly saveFilePicker: () => ((options: SaveFilePickerOptions) => Promise<WebFileHandle>) | undefined
   /** Says once what an option did, in the console. */
   readonly warn: (message: string) => void
-  /** The window boxes are drawn in and asked through; absent or `undefined` in a realm with no document. */
-  readonly window?: () => DialogWindow | undefined
+  /** The window the boxes of `parent` are drawn in and asked through; absent or `undefined` in a realm with no document. */
+  readonly window?: (parent?: unknown) => DialogWindow | undefined
   readonly theme?: LayerTheme
   /** Whether the program names synchronous file calls, so a pick is read before the dialog answers. */
   readonly readsSync?: () => boolean
@@ -141,7 +141,7 @@ export function createDialog (orivon: Pick<Orivon, 'fs'>, deps: DialogDeps = dia
     deps.warn(`${message}: ${String(error)}`)
     raise(error)
   }
-  const windowNow = (): DialogWindow | undefined => deps.window?.()
+  const windowNow = (parent?: unknown): DialogWindow | undefined => deps.window?.(parent)
   const readsSync = (): boolean => deps.readsSync?.() ?? true
   /** What was read for a window's pick is let go of with the window. */
   const releasedWith = (args: readonly unknown[], paths: readonly string[]): void => {

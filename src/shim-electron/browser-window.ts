@@ -11,10 +11,12 @@
 // another site's. It is then a frame over the tab (`tab-page.ts`), which every later load and every navigation of the
 // page's own replaces, and the tab's own page stays held, main running behind it.
 //
-// A later window that loads a page needs one of its own, one of the pages the boot config lists hidden after the
-// first. The window is matched to its page when it loads, by the path its address ends with. The page is then given
-// a frame in the tab's document, and the window waits for it: the frame's boot joins through `adopt`, and the
-// window's load then runs on the frame's page. With no such page the load is refused.
+// A later window that loads a page of the app's is matched to it when it loads, by the path its address ends with,
+// among the pages the boot config lists, the first window's among them. The page is then given a frame in the tab's
+// document, and the window waits for it: the frame's boot finds the app running in the tab, starts no main, and joins
+// through `adopt`, and the window's load then runs on the frame's page. So two windows of one page run two copies of
+// it, over one main. With no such page the load is refused. A page of the app that `window.open` or a link asks for is
+// a window too (`window-open.ts`).
 //
 // A later window that is shown is painted over the tab (`window-stack.ts`); one made with `show: false` is not until
 // `show`, and one whose first load is refused never is. `BaseWindow` (`base-window.ts`) is the same window with no
@@ -37,17 +39,19 @@ import { refuse } from './errors.js'
 import { STATE, createBaseWindow, readSettings, type BaseWindow, type State } from './base-window.js'
 import { createFullScreen } from './full-screen.js'
 import type { LayerTheme } from './page-layer.js'
-import { WindowStack, type PaintedWindow } from './window-stack.js'
+import { WindowStack, type PaintedWindow, type Rectangle } from './window-stack.js'
+import { tabFocusMoved } from './tab-window-events.js'
 import { addStyle } from './insert-css.js'
 import { siteUrl } from './page-hold.js'
 import { createReplaceableSeat } from './page-seat.js'
 import type { ServedPages } from './served-page.js'
 import type { BrowserWindowLike, CreateWindowModel, FrameJoin, FrameSeat, PageHost, RealmGlobal, WindowModel } from './seams.js'
 import type { SchemeTable } from './protocol.js'
-import { createFramedSeat, listedPage, otherSite, written, type FramedSeatOptions } from './tab-page.js'
+import { createFramedSeat, listedPage, otherSite, written } from './tab-page.js'
 import { WebContents, chooseSession, sideOf, type WindowEnv } from './web-contents.js'
 import { createViews, type ViewLike, type Views } from './web-contents-view.js'
-import { electronEvent, failedLoad, matchPage, type PageSeat, type PageWindow } from './window-load.js'
+import { arrivedAddress, electronEvent, failedLoad, matchPage, type PageSeat, type PageWindow } from './window-load.js'
+import { createPageOpens } from './window-open.js'
 import { ASK_PAGE, pageRefuses } from './unload-ask.js'
 
 /** The options a window reads. Every other one is accepted and has no effect: there is no window to shape. */
@@ -65,7 +69,15 @@ interface WindowOptions {
    * `webSecurity: false` takes the same-origin policy off the window's page; any other value keeps it. `session`, or
    * else the partition `partition` names, is the window's session.
    */
-  readonly webPreferences?: { readonly preload?: unknown, readonly webSecurity?: unknown, readonly session?: unknown, readonly partition?: unknown } | null
+  readonly webPreferences?: {
+    readonly preload?: unknown
+    readonly webSecurity?: unknown
+    readonly session?: unknown
+    readonly partition?: unknown
+    readonly nodeIntegration?: unknown
+    readonly contextIsolation?: unknown
+    readonly sandbox?: unknown
+  } | null
 }
 
 /** What the window model is given beside its env. */
@@ -85,6 +97,27 @@ export interface WindowModelOptions {
   /** Puts a document a handler of `protocol` serves in a frame. */
   readonly served?: ServedPages
 }
+
+/** Whether `preferences` give the page itself `require`, as Electron decides it: isolation from the preload, or a sandbox, leaves it none. */
+const pageHasNode = (preferences: WindowOptions['webPreferences']): boolean =>
+  preferences?.nodeIntegration === true && preferences.contextIsolation === false && preferences.sandbox !== true
+
+/** Where the windows are painted, for what the shim draws over one: a menu, a message box. */
+export interface WindowPlaces {
+  /** The painted window that has the focus; `undefined` while the first window has it. */
+  readonly active: () => object | undefined
+  /** The box of a painted window's page in the tab; `null` while the window is not on screen. */
+  readonly place: (window: unknown) => Rectangle | null
+  /** The realm of a painted window's page, where its document can be drawn over. */
+  readonly realm: (window: unknown) => RealmGlobal | undefined
+  /** Calls `listener` after every change of the focus, of a place or of what is shown. */
+  readonly onChange: (listener: () => void) => void
+}
+
+const PLACES = new WeakMap<object, WindowPlaces>()
+
+/** The places of the windows of the window model `model`. */
+export function placesOf (model: WindowModel): WindowPlaces | undefined { return PLACES.get(model) }
 
 /** The views of each window model, for the `electron` module. */
 const VIEWS = new WeakMap<object, Views>()
@@ -108,8 +141,6 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
   const listed = env.config?.pages ?? []
   /** `true` for a build whose first window has more than one page. */
   const manyPages = env.config?.pageFrames ?? listed.filter((page) => !page.hidden).length > 1
-  /** The pages a later window can be given: those listed hidden after the first, which is the tab's; every page where the first window's run in frames. */
-  const spare = manyPages ? listed : listed.slice(1).filter((page) => page.hidden)
   const windows: BaseWindow[] = []
   let windowsMade = 0
   /** The frames of windows, by their element: each document that joins from one is that window's page. */
@@ -147,7 +178,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     accept: (address, options) => {
       if (!framesFirst(address)) return
       const window = windows[0] as BrowserWindow
-      const seat = framedSeat(window, true, {}, listed)
+      const seat = framedSeat(window, true, {})
       tabFrame = seat
       tabSeat.replace(seat)
       // The tab's own page never runs from here on: main runs behind the frame.
@@ -162,7 +193,36 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       seat.accept(address, options)
     }
   })
-  const tab = new WebContents(env, 1, tabSeat)
+
+  /** `address` with no query and no hash. */
+  const bare = (address: string): string => address.replace(/[?#].*$/s, '')
+  /** The tab's own page, for the address it was loaded with and the one it is at, which need not end with its path. */
+  const tabPage = (address: string): { readonly path: string } | undefined => {
+    if (tabFrame !== undefined) return undefined
+    return [tab.getURL(), env.global.location?.href ?? ''].some((own) => own !== '' && bare(own) === bare(address)) ? listed[0] : undefined
+  }
+
+  const opens = createPageOpens({
+    pageOf: (url, opener, page) => {
+      let at: URL
+      try { at = new URL(url) } catch { return undefined }
+      const here = page.location?.href ?? ''
+      // The page knows the site's address, and main the app's: the window gets the one its opener has.
+      if (at.origin !== 'null' && at.origin === (env.global.location as { origin?: string } | undefined)?.origin) {
+        return matchPage(url, listed) === undefined && tabPage(url) === undefined ? undefined : arrivedAddress((opener as WebContents).getURL(), here, at)
+      }
+      return otherSite(env.global, url) || written(url) || matchPage(url, listed) === undefined ? undefined : url
+    },
+    create: (options) => new BrowserWindow(options),
+    ownerOf: (opener) => {
+      const window = BrowserWindow.fromWebContents(opener)
+      return window === null ? undefined : { window, webPreferences: (window[STATE].options as WindowOptions).webPreferences ?? {} }
+    },
+    viewOf: (window) => ((window as BrowserWindow)[STATE].painted?.frame as HTMLIFrameElement | undefined)?.contentWindow ?? undefined,
+    report: env.report
+  })
+  const pageEnv: WindowEnv = env.config === null ? env : { ...env, openPage: opens.open }
+  const tab = new WebContents(pageEnv, 1, tabSeat)
 
   /** Whether the first window's page runs in a frame of the tab, for its first load of `address`. */
   const framesFirst = (address: string): boolean => {
@@ -180,17 +240,19 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
   const runtimeAddress = env.config === null ? undefined : siteUrl(env.global, env.config.runtime)
 
   /** The seat of a window's page in a frame: empty until the window's first address is accepted. */
-  const framedSeat = (window: BrowserWindow, full: boolean, size: Pick<WindowOptions, 'width' | 'height'>, pages: FramedSeatOptions['pages']): PageSeat => createFramedSeat({
+  const framedSeat = (window: BrowserWindow, full: boolean, size: Pick<WindowOptions, 'width' | 'height'>): PageSeat => createFramedSeat({
     tab: env.global,
     orivon: env.orivon,
     id: window.id,
     full,
     size,
-    pages,
+    pages: listed,
+    same: tabPage,
     window: () => window,
     schemes: beside.schemes,
     served: beside.served,
     runtime: runtimeAddress,
+    ipc: () => pageHasNode((window[STATE].options as WindowOptions).webPreferences) ? sideOf(window.webContents) : undefined,
     network: (page, origin) => { beside.openToOtherOrigins?.(page, window.webContents, { origin, cors: window[STATE].webSecurity, apart: true }) },
     register: (element, path, join) => {
       frames.set(element, { owner: window, contents: window.webContents, webSecurity: window[STATE].webSecurity, path, join })
@@ -234,13 +296,18 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
   /** The first window's frame, once its page is in one. */
   let tabElement: HTMLElement | undefined
 
+  const placed: Array<() => void> = []
   const stack = new WindowStack({
     tab: env.global,
     theme: () => env.electron().nativeTheme as LayerTheme | undefined,
     task: env.task,
     report: env.report,
     appEvent: (name, window) => { try { env.app.app.emit(name, electronEvent(), window) } catch (error) { env.report(error) } },
-    changed: () => { views.layout() },
+    changed: () => {
+      views.layout()
+      for (const listener of placed) listener()
+    },
+    tabFocus: () => { if (windows[0]?.id === 1) tabFocusMoved(windows[0]) },
     // A modal child of the first window takes the pointer and the keys from its page.
     tabElements: () => [tabElement ?? (env.global.document as { body?: Element } | undefined)?.body]
   })
@@ -358,8 +425,8 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       const preload = given.webPreferences?.preload
       const webSecurity = given.webPreferences?.webSecurity !== false
       Object.assign(this, { id: ordinal })
-      const seat = ordinal === 1 ? tabSeat : framedSeat(this, false, given, spare)
-      this.webContents = ordinal === 1 ? tab : new WebContents(env, ++contentsMade, seat)
+      const seat = ordinal === 1 ? tabSeat : framedSeat(this, false, given)
+      this.webContents = ordinal === 1 ? tab : new WebContents(pageEnv, ++contentsMade, seat)
       chooseSession(this.webContents, given.webPreferences)
       Object.assign(this, {
         [STATE]: {
@@ -493,9 +560,9 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
   const views = createViews({
     orivon: env.orivon,
     tab: env.global,
-    listed: spare,
+    listed,
     contents: (seat, preferences) => {
-      const contents = new WebContents(env, ++contentsMade, seat)
+      const contents = new WebContents(pageEnv, ++contentsMade, seat)
       chooseSession(contents, preferences)
       return contents
     },
@@ -552,6 +619,8 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     // What the page's own `window.close()` closes is its window, as in Electron.
     const owner = entry.owner as BrowserWindowLike & { close?: () => void }
     if (owner.close !== undefined) (frame.global as { close?: () => void }).close = () => { owner.close?.() }
+    const opener = opens.openerOf(entry.owner)
+    if (opener !== undefined) Object.defineProperty(frame.global, 'opener', { configurable: true, enumerable: true, writable: true, value: opener })
     beside.pageRealm?.(frame.global, entry.contents)
     entry.join(frame)
     return { window: entry.owner, ipcRenderer: sideOf(entry.contents).ipcRenderer }
@@ -563,9 +632,23 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     tab,
     ipcRenderer: sideOf(tab).ipcRenderer,
     all: (): readonly BrowserWindow[] => BrowserWindow.getAllWindows(),
-    adopt,
-
+    adopt
   }
   VIEWS.set(model, views)
+  const half = (window: unknown): PaintedWindow | undefined => (window as { [STATE]?: State } | null | undefined)?.[STATE]?.painted
+  const onScreen = (window: unknown): PaintedWindow | undefined => {
+    const painted = half(window)
+    return painted?.visible === true && !painted.minimized ? painted : undefined
+  }
+  PLACES.set(model, {
+    active: () => stack.active?.source.window,
+    place: (window) => onScreen(window)?.local() ?? null,
+    realm: (window) => {
+      if (onScreen(window) === undefined) return undefined
+      const realm = (window as { [STATE]: State })[STATE].seat?.realm()
+      return (realm?.document as { documentElement?: unknown } | undefined)?.documentElement == null ? undefined : realm
+    },
+    onChange: (listener) => { placed.push(listener) }
+  })
   return model
 }) satisfies CreateWindowModel

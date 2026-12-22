@@ -187,6 +187,8 @@ function joinSide (env: BusEnv, ipcMain: IpcMain, sender: WebContentsLike, realm
   const waiting: Array<() => void> = []
   /** Deliveries towards the page made before `open()`; `null` once it has run. */
   let queued: Array<() => void> | null = []
+  /** What hears main in the place of `ipcRenderer`'s listeners (`IpcSide.relay`). */
+  let relayed: Parameters<IpcSide['relay']>[0]
 
   const guard = (emitter: { emit: (event: string, ...args: unknown[]) => boolean }, event: string, ...args: unknown[]): void => {
     try { emitter.emit(event, ...args) } catch (error) { env.report(error) }
@@ -223,6 +225,10 @@ function joinSide (env: BusEnv, ipcMain: IpcMain, sender: WebContentsLike, realm
         if (realm !== undefined && there === undefined) {
           const now = realm()
           try { if (now !== undefined) copy = copyPacket(copy, now, env.global, failure) } catch (error) { env.report(error); return }
+        }
+        if (relayed !== undefined) {
+          relayed(channel, copy.args, copy.ports)
+          return
         }
         const event: PageEvent = { sender: ipcRenderer, ports: copy.ports as MessagePort[] }
         guard(ipcRenderer, channel, event, ...copy.args)
@@ -307,6 +313,7 @@ function joinSide (env: BusEnv, ipcMain: IpcMain, sender: WebContentsLike, realm
       })
       toPage(channel, { args: [message], ports }, NOT_CLONED)
     },
+    relay: (to) => { relayed = to },
     reset: () => {
       ipcRenderer.removeAllListeners()
       queued ??= []

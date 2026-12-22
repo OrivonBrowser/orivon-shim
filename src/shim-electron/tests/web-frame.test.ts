@@ -45,8 +45,10 @@ describe('webFrame', () => {
     expect(page.styles).toEqual([])
   })
 
-  it('any other member throws by name', () => {
-    const webFrame = createWebFrame(fakeWindow()) as unknown as Record<string, () => unknown>
-    expect(() => webFrame.findFrameByName!()).toThrow(/webFrame\.findFrameByName/)
+  it('answers no frame where the page has none, and a name Electron lacks reads undefined', () => {
+    const webFrame = createWebFrame(fakeWindow())
+    expect([webFrame.findFrameByName('x'), webFrame.firstChild, webFrame.parent, webFrame.opener]).toEqual([null, null, null, null])
+    expect(webFrame.top).toBe(webFrame)
+    expect((webFrame as unknown as Record<string, unknown>).notAMember).toBeUndefined()
   })
 })

@@ -96,8 +96,11 @@ answers, and the rule by which a path names a listed file. The launch and the Wo
 (`src/shim/bundler/shared-runtime.ts`) registers the launch as it composes the runtime (`registerUtilityLaunch`).
 
 **A window after the first is painted inside the tab, with a runtime of its own.** The tab is the first window. A later
-one loads a page the build lists hidden, and `hidden-frame.ts` adds that page to the tab's document as an `<iframe>` that
-is laid out and, until the window is shown, never painted. As in Electron, where each window is a renderer with a Node environment of its own, the boot in
+one loads any page the build lists, the first window's among them, and `hidden-frame.ts` adds that page to the tab's
+document as an `<iframe>` that is laid out and, until the window is shown, never painted. The boot in the frame finds the
+runtime of the tab through `parent` before it starts anything, so main never runs twice: two windows of one page are two
+copies of the page over one main. A page of the app that `window.open` or a `_blank` link asks for is such a window too
+(`window-open.ts`), where a browser's own tab would start main again. As in Electron, where each window is a renderer with a Node environment of its own, the boot in
 the frame's page loads the runtime script there: its first module (`src/shim/bundler/frame-globals.ts`) gives the frame
 Node's globals of its own (`process`, whose `env` begins as a copy of the tab's, `Buffer`, the timer functions
 (`setTimeout`, `setInterval`, `setImmediate` and their clear functions), and `global`, the frame's window) and the tab's `orivon`, and the runtime it composes there answers
@@ -125,6 +128,12 @@ the frame stays where it was made, `frame-box.ts` places it, and stacking is `z-
 focus, `parent` and `modal`, and what a pointer does; a window with `show: false` that is never shown is painted
 nowhere and takes no pointer. A window whose first address is refused is not painted either: it has no page to show.
 Bounds are the window's without its title bar, which stands above them.
+
+**What the shim draws over a painted window lies where it stands (`WindowPlaces` of `browser-window.ts`).** One menu bar is up
+at a time, that of the window with the focus, in the tab's page layer at the top of that window's page (`menu-host.ts`), so its
+menus may be larger than the window; `popup` counts its point from the window it is given. A message box given a painted window is
+a modal of that window's own document, which holds that page and no other. The first window loses the focus to a painted one
+(`tabFocusMoved`).
 
 **The first window's page is the tab's, or a frame over it (`tab-page.ts`, `shown-page.ts`, `window-load.ts`).** With one
 page, main and the page share the tab's document. Where the build lists more than one page that is not hidden, sets
@@ -163,7 +172,12 @@ writes there (`scheme-elements.ts`). A `blob:` or `data:` document in an `<ifram
 its inline scripts run. An isolated frame (`isolated-page.ts`) is such a frame that the window's `webContents`
 drives: the first script of its document is the runtime script, whose first module (`isolated-start.ts`) starts an agent
 and evaluates nothing else. The agent runs the page's scripts and main's `executeJavaScript`, and tells the tab the title,
-the loads, the windows and links the page asks for, and its requests, all over one `MessagePort`. A site served from
+the loads, the windows and links the page asks for, and its requests, all over one `MessagePort`. The tab takes that port
+only with the key it wrote into the document, so a page the frame goes to by itself gets none. In a window whose
+`webPreferences` give the page Node (`nodeIntegration: true`, `contextIsolation: false`, no sandbox), a `data:` page's
+`require('electron')` answers `ipcRenderer` alone over the same port (`isolated-ipc.ts`): the window's end of the bus hands
+the page what main sends (`IpcSide.relay`) and hears what it sends as that window's own. Any other window's page has no
+`require`, and the tab does not hear such a message from it. A site served from
 `127.0.0.1` shows the page without its agent: Chromium keeps a frame of no origin from that address. An `<embed>` cannot be
 sandboxed, so another site's document in one fails; a picture, a video or a PDF is given as it is.
 
@@ -202,6 +216,11 @@ What runs as a page goes is bounded by the browser: a reload or a navigation tha
 and `pagehide`, and a synchronous write made there reaches the disk. A tab, window or browser the person closes runs
 only `visibilitychange`, from which a synchronous call never arrives and only `localStorage` is kept, so no quit event
 fires there.
+
+`close()` and `app.quit()` unload nothing, so the window's page is asked with a `BeforeUnloadEvent` of the shim's own
+(`unload-ask.ts`), which the shim's own `beforeunload` listeners pass over. A load asked while one is under way ends
+it (`window-load.ts`). A page of another site tells of its moves through its element (`shown-events.ts`). In main,
+`process.exit` goes to `app.exit` (`process-exit.ts`).
 
 **`support-rows.ts` holds, as rows, what a member of `electron` does here** where that is not simply the real thing,
 one file for each export in `support-rows/<export>.ts`, joined in the order of `support.json` by `support-rows.ts`,

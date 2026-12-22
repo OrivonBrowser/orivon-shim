@@ -232,7 +232,7 @@ export function createBaseWindow (deps: BaseDeps) {
       state.painted.hide()
     }
 
-    // The menu bar members a `BrowserWindow` is given by `menu-host.ts`. A window with no page draws no bar.
+    // The menu bar members, which `menu-host.ts` gives both classes of window where it draws the bar.
     setMenu (_menu: unknown): void {}
     removeMenu (): void {}
     setMenuBarVisibility (_visible: boolean): void {}

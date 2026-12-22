@@ -3705,7 +3705,7 @@
         {
           "level": "different",
           "members": ["BrowserWindow"],
-          "note": "The first window constructed is the tab: its size, frame and other options are not applied, but for `show`, `backgroundColor`, `webPreferences.webSecurity`, `session` and `partition`, and `autoHideMenuBar`, `frame` and `titleBarStyle`, which its menu bar reads. A later window is painted inside the tab while it is shown (`show` left out shows it), at its size and place, over its `parent`, with `modal`, `alwaysOnTop` and its other window options; one made with `show: false` and never shown runs laid out and never painted. Its page is a listed one of its own, `about:blank`, a `data:` address of HTML or, under `web.embed`, another site: any other address is refused at its load with an error that names it, and that window is not painted. `webPreferences.session`, or else `partition`, puts the window in that session. With `webSecurity: false` the window's page reads other sites' answers, as in Electron: its `fetch`, and its asynchronous `XMLHttpRequest`, send a request to another origin through the shim's `http` or `https`, which needs the network permission of the host and carries the cookies of the window's session, never the person's, through its `webRequest` hooks. A request body is read whole before it leaves, and `cache`, `integrity` and `keepalive` are not applied. The tab's page is also main's, so main's `fetch` goes the same way.",
+          "note": "The first window constructed is the tab: its size, frame and other options are not applied, but for `show`, `backgroundColor`, `webPreferences.webSecurity`, `session` and `partition`, and `autoHideMenuBar`, `frame` and `titleBarStyle`, which its menu bar reads. A later window is painted inside the tab while it is shown (`show` left out shows it), at its size and place, over its `parent`, with `modal`, `alwaysOnTop` and its other window options; one made with `show: false` and never shown runs laid out and never painted. Its page is any the build lists, the one the first window shows among them, which then runs a second copy of it, with its preload, over the one main; `about:blank`; a `data:` address of HTML, which runs apart from the app, with no preload, and where `nodeIntegration: true` with `contextIsolation: false` and no `sandbox: true` gives `require('electron').ipcRenderer`, without `sendSync`, and nothing else of Electron or Node (any other module refuses by name, and there is no `process`); or, under `web.embed`, another site. Any other address fails to load (`did-fail-load`) with an error that names it, and that window is not painted. `webPreferences.session`, or else `partition`, puts the window in that session. With `webSecurity: false` the window's page reads other sites' answers, as in Electron: its `fetch`, and its asynchronous `XMLHttpRequest`, send a request to another origin through the shim's `http` or `https`, which needs the network permission of the host and carries the cookies of the window's session, never the person's, through its `webRequest` hooks. A request body is read whole before it leaves, and `cache`, `integrity` and `keepalive` are not applied. The tab's page is also main's, so main's `fetch` goes the same way.",
           "report": "the first window is the tab, a later one is painted in it",
           "absent": false,
           "behaviour": "different",
@@ -3715,7 +3715,7 @@
         {
           "level": "different",
           "members": ["Menu"],
-          "note": "The application menu an app sets has a bar over the top of the page, which moves nothing in it: the page keeps its size and coordinates. The bar shows for three seconds as the menu is first set, comes back with Alt alone, F10 or the pointer resting at the top edge, and leaves with Escape, a click elsewhere, a chosen item or the pointer leaving it. `autoHideMenuBar` leaves it to Alt and F10; full screen to those and the edge. An app that sets no menu has no bar: Electron's default menu is answered and never drawn, and none of its keys are taken. A menu walked with the keys takes the focus, and gives it back. `popup` draws a menu in the page. Accelerators of the application menu run for a key the page did not take, and leave a text field its editing keys, as in Electron. A key the browser keeps for itself (Ctrl+W, Ctrl+T, Ctrl+N, Ctrl+Tab among them) never reaches the page, and a role's own edit, zoom or developer tools key is left to the browser. A key event a script makes presses nothing.",
+          "note": "The application menu an app sets has a bar over the top of the page, which moves nothing in it: the page keeps its size and coordinates. The bar shows for three seconds as the menu is first set, comes back with Alt alone, F10 or the pointer resting at the top edge, and leaves with Escape, a click elsewhere, a chosen item or the pointer leaving it. A later window painted in the tab has the bar over the top of its own page while it has the focus. `autoHideMenuBar` leaves it to Alt and F10; full screen to those and the edge. An app that sets no menu has no bar: Electron's default menu is answered and never drawn, and none of its keys are taken. A menu walked with the keys takes the focus, and gives it back. `popup` draws a menu in the page. Accelerators of the application menu run for a key the page did not take, and leave a text field its editing keys, as in Electron. A key the browser keeps for itself (Ctrl+W, Ctrl+T, Ctrl+N, Ctrl+Tab among them) never reaches the page, and a role's own edit, zoom or developer tools key is left to the browser. A key event a script makes presses nothing.",
           "report": "drawn in the page",
           "absent": false,
           "behaviour": "different",
@@ -3756,7 +3756,7 @@
           "level": "different",
           "members": ["WebContentsView"],
           "note": "A page in a frame of the tab, not a page of its own, with the members of `View`. Its first load opens it: a page `orivon.json` lists, which has its own runtime and modules as a later window's page has; `about:blank`; or a `data:` address of HTML, which main scripts with `executeJavaScript`. A `data:` page has an origin of its own, as in Electron, and reaches nothing of the tab (see `webContents.loadURL` for what does not work in it): `baseURLForDataURL` gives it a `<base>` and the origin its requests are sent as. An `about:blank` page has the Web3site's origin, its `window.top` and `window.parent` are the tab's, and its requests are sent as origin `null`, those to the Web3site's own origin too. Neither page has Node: their requests leave through the shim's `http` or `https` in the view's session, with its cookies and `webRequest` hooks, and the host needs the network permission: an answer of another origin is read only where CORS allows that origin, unless the view was made with `webSecurity: false`. A request carries `Origin` as the page's origin in Electron (to another origin, and to its own with a method other than GET or HEAD), the `User-Agent` of the session (the browser's own until `setUserAgent`), `Accept: */*`, `Accept-Encoding: identity` and the headers the page set, and no `Referer`, `Sec-Fetch-*`, `Accept-Language` or client hints unless a hook adds them. Of `webPreferences` only `session`, `partition` and `webSecurity` are read: `offscreen`, `sandbox`, `contextIsolation` and `backgroundThrottling` are not. A page of another site is a `<webview>`, shown where `orivon.json` lists its origin under `web.embed`, with no Node, no preload and no script from main; else it is refused with an error that names the line to add. Added, through its parents, to the `contentView` of a window on screen, with it and every view above it visible, a view is drawn over that window's page at its bounds, cut to the window, and takes the pointer, a later child over an earlier one; anywhere else it is laid out at its bounds and never painted. The `webContents` option throws.",
-          "report": "a frame of the tab, or a webview for another site; a data: page is apart from the app",
+          "report": "a frame, or a webview for another site; data: pages apart",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -3775,7 +3775,7 @@
         {
           "level": "different",
           "members": ["BaseWindow"],
-          "note": "A window with no page of its own, which draws its `contentView`. The first window of an app is the tab, whose views are drawn over it; a later one is painted inside the tab, with the members of `BrowserWindow` that need no page. `getAllWindows` answers every window, `BrowserWindow`s among them.",
+          "note": "A window with no page of its own, which draws its `contentView`. The first window of an app is the tab, whose views are drawn over it; a later one is painted inside the tab, with the members of `BrowserWindow` that need no page, those of the menu bar among them. `getAllWindows` answers every window, `BrowserWindow`s among them.",
           "report": "a painted window with no page",
           "absent": false,
           "behaviour": "different",
@@ -4414,6 +4414,16 @@
         },
         {
           "level": "different",
+          "members": ["commandLine"],
+          "note": "Kept and read back, and change nothing: there is no Chromium of the app's to pass a switch to, and the browser sends its own user agent.",
+          "report": "kept and read back; changes nothing",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
           "members": ["userAgentFallback"],
           "note": "Kept and read back, and change nothing: there is no Chromium of the app's to pass a switch to, and the browser sends its own user agent.",
           "report": "kept and read back; changes nothing",
@@ -4605,7 +4615,7 @@
         {
           "level": "different",
           "members": ["setBadgeCount"],
-          "note": "Do nothing and answer `false`: a tab shows no badge and has no task list.",
+          "note": "Do nothing and answer `false`: a tab shows no badge and has no task list, and a page cannot tell whether accessibility support is on.",
           "report": "does nothing and answers false",
           "absent": false,
           "behaviour": "inert",
@@ -4616,7 +4626,7 @@
         {
           "level": "different",
           "members": ["setUserTasks"],
-          "note": "Do nothing and answer `false`: a tab shows no badge and has no task list.",
+          "note": "Do nothing and answer `false`: a tab shows no badge and has no task list, and a page cannot tell whether accessibility support is on.",
           "report": "does nothing and answers false",
           "absent": false,
           "behaviour": "inert",
@@ -4627,7 +4637,7 @@
         {
           "level": "different",
           "members": ["isAccessibilitySupportEnabled"],
-          "note": "Do nothing and answer `false`: a tab shows no badge and has no task list.",
+          "note": "Do nothing and answer `false`: a tab shows no badge and has no task list, and a page cannot tell whether accessibility support is on.",
           "report": "does nothing and answers false",
           "absent": false,
           "behaviour": "inert",
@@ -4638,7 +4648,7 @@
         {
           "level": "different",
           "members": ["isEmojiPanelSupported"],
-          "note": "Do nothing and answer `false`: a tab shows no badge and has no task list.",
+          "note": "Do nothing and answer `false`: a tab shows no badge and has no task list, and a page cannot tell whether accessibility support is on.",
           "report": "does nothing and answers false",
           "absent": false,
           "behaviour": "inert",
@@ -5037,6 +5047,46 @@
           "behaviour": "inert",
           "kind": "static",
           "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["runningUnderARM64Translation"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["toastActivatorCLSID"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["accessibilitySupportEnabled"],
+          "note": "Reads `false`, and setting it does nothing: accessibility support is the browser's.",
+          "report": "always false",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["applicationMenu"],
+          "note": "Reads and sets the menu of `Menu.getApplicationMenu` and `Menu.setApplicationMenu`, drawn as they say.",
+          "report": "as Menu.setApplicationMenu",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
         }
       ]
     },
@@ -5128,7 +5178,7 @@
         {
           "level": "different",
           "members": ["on"],
-          "note": "On the first window, which is the tab: `ready-to-show`, `show` and `hide` (the tab coming into sight and leaving it), `focus`, `blur`, `resize`, `resized`, `maximize`, `unmaximize`, `move`, `moved`, the full screen events, `page-title-updated`, `close` and `closed` fire. `close` comes from the app closing its window or quitting, and from the page being reloaded or left, never from the person closing the tab, the window or the browser, which run no script of the page. `resize` comes as the browser tells the page, `move` is read every 250 ms while somebody listens. A later window is painted, and fires these for what the app and the person do to it, with `minimize`, `restore`, `will-resize`, `will-move` (cancelable, for a drag) and `always-on-top-changed`; the first window never fires those.",
+          "note": "On the first window, which is the tab: `ready-to-show`, `show` and `hide` (the tab coming into sight and leaving it), `focus`, `blur`, `resize`, `resized`, `maximize`, `unmaximize`, `move`, `moved`, the full screen events, `page-title-updated`, `close` and `closed` fire. `close` comes from the app closing its window or quitting, and from the page being reloaded or left, never from the person closing the tab, the window or the browser, which run no script of the page. `resize` comes as the browser tells the page, `move` is read every 250 ms while somebody listens. A later window is painted, and fires these for what the app and the person do to it, with `minimize`, `restore`, `will-resize`, `will-move` (cancelable, for a drag) and `always-on-top-changed`; the first window never fires those. The first window's `blur` fires as a painted one takes the focus, and its `focus` as it has it back.",
           "report": "closing the tab or browser fires no close",
           "absent": false,
           "behaviour": "different",
@@ -5144,7 +5194,7 @@
         {
           "level": "different",
           "members": ["once"],
-          "note": "On the first window, which is the tab: `ready-to-show`, `show` and `hide` (the tab coming into sight and leaving it), `focus`, `blur`, `resize`, `resized`, `maximize`, `unmaximize`, `move`, `moved`, the full screen events, `page-title-updated`, `close` and `closed` fire. `close` comes from the app closing its window or quitting, and from the page being reloaded or left, never from the person closing the tab, the window or the browser, which run no script of the page. `resize` comes as the browser tells the page, `move` is read every 250 ms while somebody listens. A later window is painted, and fires these for what the app and the person do to it, with `minimize`, `restore`, `will-resize`, `will-move` (cancelable, for a drag) and `always-on-top-changed`; the first window never fires those.",
+          "note": "On the first window, which is the tab: `ready-to-show`, `show` and `hide` (the tab coming into sight and leaving it), `focus`, `blur`, `resize`, `resized`, `maximize`, `unmaximize`, `move`, `moved`, the full screen events, `page-title-updated`, `close` and `closed` fire. `close` comes from the app closing its window or quitting, and from the page being reloaded or left, never from the person closing the tab, the window or the browser, which run no script of the page. `resize` comes as the browser tells the page, `move` is read every 250 ms while somebody listens. A later window is painted, and fires these for what the app and the person do to it, with `minimize`, `restore`, `will-resize`, `will-move` (cancelable, for a drag) and `always-on-top-changed`; the first window never fires those. The first window's `blur` fires as a painted one takes the focus, and its `focus` as it has it back.",
           "report": "closing the tab or browser fires no close",
           "absent": false,
           "behaviour": "different",
@@ -5160,7 +5210,7 @@
         {
           "level": "different",
           "members": ["addListener"],
-          "note": "On the first window, which is the tab: `ready-to-show`, `show` and `hide` (the tab coming into sight and leaving it), `focus`, `blur`, `resize`, `resized`, `maximize`, `unmaximize`, `move`, `moved`, the full screen events, `page-title-updated`, `close` and `closed` fire. `close` comes from the app closing its window or quitting, and from the page being reloaded or left, never from the person closing the tab, the window or the browser, which run no script of the page. `resize` comes as the browser tells the page, `move` is read every 250 ms while somebody listens. A later window is painted, and fires these for what the app and the person do to it, with `minimize`, `restore`, `will-resize`, `will-move` (cancelable, for a drag) and `always-on-top-changed`; the first window never fires those.",
+          "note": "On the first window, which is the tab: `ready-to-show`, `show` and `hide` (the tab coming into sight and leaving it), `focus`, `blur`, `resize`, `resized`, `maximize`, `unmaximize`, `move`, `moved`, the full screen events, `page-title-updated`, `close` and `closed` fire. `close` comes from the app closing its window or quitting, and from the page being reloaded or left, never from the person closing the tab, the window or the browser, which run no script of the page. `resize` comes as the browser tells the page, `move` is read every 250 ms while somebody listens. A later window is painted, and fires these for what the app and the person do to it, with `minimize`, `restore`, `will-resize`, `will-move` (cancelable, for a drag) and `always-on-top-changed`; the first window never fires those. The first window's `blur` fires as a painted one takes the focus, and its `focus` as it has it back.",
           "report": "closing the tab or browser fires no close",
           "absent": false,
           "behaviour": "different",
@@ -5176,7 +5226,7 @@
         {
           "level": "different",
           "members": ["removeListener"],
-          "note": "On the first window, which is the tab: `ready-to-show`, `show` and `hide` (the tab coming into sight and leaving it), `focus`, `blur`, `resize`, `resized`, `maximize`, `unmaximize`, `move`, `moved`, the full screen events, `page-title-updated`, `close` and `closed` fire. `close` comes from the app closing its window or quitting, and from the page being reloaded or left, never from the person closing the tab, the window or the browser, which run no script of the page. `resize` comes as the browser tells the page, `move` is read every 250 ms while somebody listens. A later window is painted, and fires these for what the app and the person do to it, with `minimize`, `restore`, `will-resize`, `will-move` (cancelable, for a drag) and `always-on-top-changed`; the first window never fires those.",
+          "note": "On the first window, which is the tab: `ready-to-show`, `show` and `hide` (the tab coming into sight and leaving it), `focus`, `blur`, `resize`, `resized`, `maximize`, `unmaximize`, `move`, `moved`, the full screen events, `page-title-updated`, `close` and `closed` fire. `close` comes from the app closing its window or quitting, and from the page being reloaded or left, never from the person closing the tab, the window or the browser, which run no script of the page. `resize` comes as the browser tells the page, `move` is read every 250 ms while somebody listens. A later window is painted, and fires these for what the app and the person do to it, with `minimize`, `restore`, `will-resize`, `will-move` (cancelable, for a drag) and `always-on-top-changed`; the first window never fires those. The first window's `blur` fires as a painted one takes the focus, and its `focus` as it has it back.",
           "report": "closing the tab or browser fires no close",
           "absent": false,
           "behaviour": "different",
@@ -5192,7 +5242,7 @@
         {
           "level": "different",
           "members": ["off"],
-          "note": "On the first window, which is the tab: `ready-to-show`, `show` and `hide` (the tab coming into sight and leaving it), `focus`, `blur`, `resize`, `resized`, `maximize`, `unmaximize`, `move`, `moved`, the full screen events, `page-title-updated`, `close` and `closed` fire. `close` comes from the app closing its window or quitting, and from the page being reloaded or left, never from the person closing the tab, the window or the browser, which run no script of the page. `resize` comes as the browser tells the page, `move` is read every 250 ms while somebody listens. A later window is painted, and fires these for what the app and the person do to it, with `minimize`, `restore`, `will-resize`, `will-move` (cancelable, for a drag) and `always-on-top-changed`; the first window never fires those.",
+          "note": "On the first window, which is the tab: `ready-to-show`, `show` and `hide` (the tab coming into sight and leaving it), `focus`, `blur`, `resize`, `resized`, `maximize`, `unmaximize`, `move`, `moved`, the full screen events, `page-title-updated`, `close` and `closed` fire. `close` comes from the app closing its window or quitting, and from the page being reloaded or left, never from the person closing the tab, the window or the browser, which run no script of the page. `resize` comes as the browser tells the page, `move` is read every 250 ms while somebody listens. A later window is painted, and fires these for what the app and the person do to it, with `minimize`, `restore`, `will-resize`, `will-move` (cancelable, for a drag) and `always-on-top-changed`; the first window never fires those. The first window's `blur` fires as a painted one takes the focus, and its `focus` as it has it back.",
           "report": "closing the tab or browser fires no close",
           "absent": false,
           "behaviour": "different",
@@ -5208,7 +5258,7 @@
         {
           "level": "different",
           "members": ["removeAllListeners"],
-          "note": "On the first window, which is the tab: `ready-to-show`, `show` and `hide` (the tab coming into sight and leaving it), `focus`, `blur`, `resize`, `resized`, `maximize`, `unmaximize`, `move`, `moved`, the full screen events, `page-title-updated`, `close` and `closed` fire. `close` comes from the app closing its window or quitting, and from the page being reloaded or left, never from the person closing the tab, the window or the browser, which run no script of the page. `resize` comes as the browser tells the page, `move` is read every 250 ms while somebody listens. A later window is painted, and fires these for what the app and the person do to it, with `minimize`, `restore`, `will-resize`, `will-move` (cancelable, for a drag) and `always-on-top-changed`; the first window never fires those.",
+          "note": "On the first window, which is the tab: `ready-to-show`, `show` and `hide` (the tab coming into sight and leaving it), `focus`, `blur`, `resize`, `resized`, `maximize`, `unmaximize`, `move`, `moved`, the full screen events, `page-title-updated`, `close` and `closed` fire. `close` comes from the app closing its window or quitting, and from the page being reloaded or left, never from the person closing the tab, the window or the browser, which run no script of the page. `resize` comes as the browser tells the page, `move` is read every 250 ms while somebody listens. A later window is painted, and fires these for what the app and the person do to it, with `minimize`, `restore`, `will-resize`, `will-move` (cancelable, for a drag) and `always-on-top-changed`; the first window never fires those. The first window's `blur` fires as a painted one takes the focus, and its `focus` as it has it back.",
           "report": "closing the tab or browser fires no close",
           "absent": false,
           "behaviour": "different",
@@ -5514,7 +5564,7 @@
         {
           "level": "different",
           "members": ["setMenu"],
-          "note": "The menu bar of the first window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A later window keeps what it is told and draws no bar.",
+          "note": "The menu bar of a window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A later window has its own bar in the same way, over the top of its page while it has the focus, and its menus open where it stands.",
           "report": "a menu bar over the page",
           "absent": false,
           "behaviour": "different",
@@ -5524,7 +5574,7 @@
         {
           "level": "different",
           "members": ["removeMenu"],
-          "note": "The menu bar of the first window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A later window keeps what it is told and draws no bar.",
+          "note": "The menu bar of a window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A later window has its own bar in the same way, over the top of its page while it has the focus, and its menus open where it stands.",
           "report": "a menu bar over the page",
           "absent": false,
           "behaviour": "different",
@@ -5534,7 +5584,7 @@
         {
           "level": "different",
           "members": ["setMenuBarVisibility"],
-          "note": "The menu bar of the first window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A later window keeps what it is told and draws no bar.",
+          "note": "The menu bar of a window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A later window has its own bar in the same way, over the top of its page while it has the focus, and its menus open where it stands.",
           "report": "a menu bar over the page",
           "absent": false,
           "behaviour": "different",
@@ -5544,7 +5594,7 @@
         {
           "level": "different",
           "members": ["isMenuBarVisible"],
-          "note": "The menu bar of the first window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A later window keeps what it is told and draws no bar.",
+          "note": "The menu bar of a window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A later window has its own bar in the same way, over the top of its page while it has the focus, and its menus open where it stands.",
           "report": "a menu bar over the page",
           "absent": false,
           "behaviour": "different",
@@ -5554,7 +5604,7 @@
         {
           "level": "different",
           "members": ["setAutoHideMenuBar"],
-          "note": "The menu bar of the first window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A later window keeps what it is told and draws no bar.",
+          "note": "The menu bar of a window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A later window has its own bar in the same way, over the top of its page while it has the focus, and its menus open where it stands.",
           "report": "a menu bar over the page",
           "absent": false,
           "behaviour": "different",
@@ -5564,7 +5614,7 @@
         {
           "level": "different",
           "members": ["isMenuBarAutoHide"],
-          "note": "The menu bar of the first window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A later window keeps what it is told and draws no bar.",
+          "note": "The menu bar of a window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A later window has its own bar in the same way, over the top of its page while it has the focus, and its menus open where it stands.",
           "report": "a menu bar over the page",
           "absent": false,
           "behaviour": "different",
@@ -5574,7 +5624,7 @@
         {
           "level": "different",
           "members": ["menuBarVisible"],
-          "note": "The menu bar of the first window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A later window keeps what it is told and draws no bar.",
+          "note": "The menu bar of a window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A later window has its own bar in the same way, over the top of its page while it has the focus, and its menus open where it stands.",
           "report": "a menu bar over the page",
           "absent": false,
           "behaviour": "different",
@@ -5584,7 +5634,7 @@
         {
           "level": "different",
           "members": ["autoHideMenuBar"],
-          "note": "The menu bar of the first window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A later window keeps what it is told and draws no bar.",
+          "note": "The menu bar of a window lies over the page when asked for, as `Menu`'s row says, for a menu the app set: `setMenu` gives the window one of its own, `removeMenu` takes it away, and `autoHideMenuBar` leaves it to Alt and F10. A frameless window, or one with a `titleBarStyle`, has none. `isMenuBarVisible` and `isMenuBarAutoHide` answer what Electron answers for what was asked, not whether the bar is on screen now. A later window has its own bar in the same way, over the top of its page while it has the focus, and its menus open where it stands.",
           "report": "a menu bar over the page",
           "absent": false,
           "behaviour": "different",
@@ -6389,8 +6439,8 @@
         {
           "level": "different",
           "members": ["addBrowserView"],
-          "note": "Add and remove a `BrowserView` in the window's `contentView`: drawn where the window is the tab, unseen in a later window.",
-          "report": "drawn in the first window only",
+          "note": "Add and remove a `BrowserView` in the window's `contentView`: drawn over the window's page, in the tab or in a later window while it is painted, and unseen in a hidden one.",
+          "report": "drawn in the tab",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -6399,8 +6449,8 @@
         {
           "level": "different",
           "members": ["removeBrowserView"],
-          "note": "Add and remove a `BrowserView` in the window's `contentView`: drawn where the window is the tab, unseen in a later window.",
-          "report": "drawn in the first window only",
+          "note": "Add and remove a `BrowserView` in the window's `contentView`: drawn over the window's page, in the tab or in a later window while it is painted, and unseen in a hidden one.",
+          "report": "drawn in the tab",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -6409,8 +6459,8 @@
         {
           "level": "different",
           "members": ["setBrowserView"],
-          "note": "Add and remove a `BrowserView` in the window's `contentView`: drawn where the window is the tab, unseen in a later window.",
-          "report": "drawn in the first window only",
+          "note": "Add and remove a `BrowserView` in the window's `contentView`: drawn over the window's page, in the tab or in a later window while it is painted, and unseen in a hidden one.",
+          "report": "drawn in the tab",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -6419,8 +6469,8 @@
         {
           "level": "different",
           "members": ["setTopBrowserView"],
-          "note": "Add and remove a `BrowserView` in the window's `contentView`: drawn where the window is the tab, unseen in a later window.",
-          "report": "drawn in the first window only",
+          "note": "Add and remove a `BrowserView` in the window's `contentView`: drawn over the window's page, in the tab or in a later window while it is painted, and unseen in a hidden one.",
+          "report": "drawn in the tab",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -6906,7 +6956,7 @@
         {
           "level": "different",
           "members": ["on"],
-          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `did-create-window` (for a page of the app's own), `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
           "report": "devtools, paint and dialog events never fire",
           "absent": false,
           "behaviour": "different",
@@ -6919,15 +6969,15 @@
             "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
             "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
             "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
-            "render-process-gone", "will-attach-webview", "will-prevent-unload", "ipc-message",
-            "ipc-message-sync", "destroyed"
+            "did-create-window", "render-process-gone", "will-attach-webview", "will-prevent-unload",
+            "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["once"],
-          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `did-create-window` (for a page of the app's own), `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
           "report": "devtools, paint and dialog events never fire",
           "absent": false,
           "behaviour": "different",
@@ -6940,15 +6990,15 @@
             "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
             "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
             "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
-            "render-process-gone", "will-attach-webview", "will-prevent-unload", "ipc-message",
-            "ipc-message-sync", "destroyed"
+            "did-create-window", "render-process-gone", "will-attach-webview", "will-prevent-unload",
+            "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["addListener"],
-          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `did-create-window` (for a page of the app's own), `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
           "report": "devtools, paint and dialog events never fire",
           "absent": false,
           "behaviour": "different",
@@ -6961,15 +7011,15 @@
             "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
             "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
             "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
-            "render-process-gone", "will-attach-webview", "will-prevent-unload", "ipc-message",
-            "ipc-message-sync", "destroyed"
+            "did-create-window", "render-process-gone", "will-attach-webview", "will-prevent-unload",
+            "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["removeListener"],
-          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `did-create-window` (for a page of the app's own), `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
           "report": "devtools, paint and dialog events never fire",
           "absent": false,
           "behaviour": "different",
@@ -6982,15 +7032,15 @@
             "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
             "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
             "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
-            "render-process-gone", "will-attach-webview", "will-prevent-unload", "ipc-message",
-            "ipc-message-sync", "destroyed"
+            "did-create-window", "render-process-gone", "will-attach-webview", "will-prevent-unload",
+            "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["off"],
-          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `did-create-window` (for a page of the app's own), `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
           "report": "devtools, paint and dialog events never fire",
           "absent": false,
           "behaviour": "different",
@@ -7003,15 +7053,15 @@
             "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
             "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
             "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
-            "render-process-gone", "will-attach-webview", "will-prevent-unload", "ipc-message",
-            "ipc-message-sync", "destroyed"
+            "did-create-window", "render-process-gone", "will-attach-webview", "will-prevent-unload",
+            "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["removeAllListeners"],
-          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-create-window`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
+          "note": "The events of a load fire: `did-start-loading`, `did-start-navigation`, `did-frame-navigate`, `did-navigate`, `dom-ready`, `did-frame-finish-load`, `did-finish-load`, `did-stop-loading`, and `did-fail-load` and `did-fail-provisional-load` with `ERR_FAILED` for a load that does not happen. The page's own are heard in the page from the first listener to the last: `will-navigate` and `will-frame-navigate` (where `preventDefault()` stops the page), `did-navigate-in-page`, `page-title-updated`, `page-favicon-updated`, `did-change-theme-color`, `did-create-window` (for a page of the app's own), `before-input-event`, `before-mouse-event`, `input-event`, `context-menu` (with a listener the browser's menu stays shut), `console-message`, the media, full-screen, focus, `zoom-changed`, `update-target-url` and `content-bounds-updated` events, `will-attach-webview` and `will-prevent-unload`; so are `ipc-message`, `ipc-message-sync` and `destroyed`. `before-input-event`, `before-mouse-event`, `input-event` and `context-menu` are heard in the page's frames of its own origin too; a frame of another site, or one inside a shadow tree, is not heard. Where this differs: a listener of the page's own on `window` hears a key or the mouse before `before-input-event` and `before-mouse-event` do; in the tab, `console-message` reports main's lines too; `will-prevent-unload` cannot make a page that reloads or leaves do so (at `close()` and `app.quit()` `preventDefault()` does); `did-frame-navigate` and `will-frame-navigate` are of the main frame only. `render-process-gone` fires after `forcefullyCrashRenderer`, and for no other death. A page cannot see these, so they never fire: `paint`, `cursor-changed`, the `devtools-*` events, `unresponsive`, `will-redirect`, `did-redirect-navigation`, `did-attach-webview`, `preload-error`, and `login` and the `select-*` questions, which the browser asks the person itself. A page of another site, shown in a `<webview>`, tells of its own moves: `will-navigate`, `will-redirect`, `did-redirect-navigation`, `did-navigate`, `did-navigate-in-page`, `page-title-updated`, `dom-ready`, `did-finish-load`, `did-fail-load` and the loading events, which arrive after the fact, so `preventDefault()` stops none of them; `getURL` answers where it is.",
           "report": "devtools, paint and dialog events never fire",
           "absent": false,
           "behaviour": "different",
@@ -7024,16 +7074,16 @@
             "before-mouse-event", "input-event", "context-menu", "console-message", "media-started-playing",
             "media-paused", "audio-state-changed", "enter-html-full-screen", "leave-html-full-screen",
             "focus", "blur", "zoom-changed", "update-target-url", "content-bounds-updated",
-            "render-process-gone", "will-attach-webview", "will-prevent-unload", "ipc-message",
-            "ipc-message-sync", "destroyed"
+            "did-create-window", "render-process-gone", "will-attach-webview", "will-prevent-unload",
+            "ipc-message", "ipc-message-sync", "destroyed"
           ],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["setWindowOpenHandler"],
-          "note": "The windows the page asks for, with `window.open` or a link whose target is `_blank`, are put to the handler. `deny` opens nothing. `allow` leaves the window to the browser, which opens a tab: no `BrowserWindow` is made for it.",
-          "report": "allow opens a browser tab, not a BrowserWindow",
+          "note": "The windows the page asks for, with `window.open` or a link whose target is `_blank`, are put to the handler. `deny` opens nothing. With `allow`, or no handler, a page the build lists opens in a `BrowserWindow`, as in Electron: its options are those of the features and of `overrideBrowserWindowOptions`, `window.open` answers its `window`, whose `opener` is the page, `did-create-window` fires, and it closes with its opener unless `outlivesOpener`. Any other address, `about:blank` among them, is left to the browser, which opens a tab. `createWindow` is not called.",
+          "report": "a window for a page of the app, else a browser tab",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -8313,6 +8363,166 @@
           "behaviour": "throws",
           "kind": "instance",
           "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["audioMuted"],
+          "note": "Reads and sets what `isAudioMuted` and `setAudioMuted` do.",
+          "report": "mutes the page's media, not the tab",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["zoomFactor"],
+          "note": "Read and set what `getZoomFactor`, `setZoomFactor`, `getZoomLevel` and `setZoomLevel` do.",
+          "report": "a CSS zoom on the tab's own page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["zoomLevel"],
+          "note": "Read and set what `getZoomFactor`, `setZoomFactor`, `getZoomLevel` and `setZoomLevel` do.",
+          "report": "a CSS zoom on the tab's own page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["userAgent"],
+          "note": "Reads and sets what `getUserAgent` and `setUserAgent` do.",
+          "report": "kept; the browser sends its own",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["zoomMode"],
+          "note": "Read what their `get` method answers and set through their `set` method, which changes nothing in the browser.",
+          "report": "changes nothing in the browser",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["caretBrowsingEnabled"],
+          "note": "Read what their `get` method answers and set through their `set` method, which changes nothing in the browser.",
+          "report": "changes nothing in the browser",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["frameRate"],
+          "note": "Read what their `get` method answers and set through their `set` method, which changes nothing in the browser.",
+          "report": "changes nothing in the browser",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["backgroundThrottling"],
+          "note": "Read what their `get` method answers and set through their `set` method, which changes nothing in the browser.",
+          "report": "changes nothing in the browser",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["hostWebContents"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["devToolsWebContents"],
+          "note": "Read `null`: the browser's developer tools are the person's, and a window the page opens is the browser's, with no `webContents`.",
+          "report": "always null",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["opener"],
+          "note": "Read `null`: the browser's developer tools are the person's, and a window the page opens is the browser's, with no `webContents`.",
+          "report": "always null",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["focusedFrame"],
+          "note": "The main frame or the `iframe` of the app's page that has the focus, and `null` while the page does not have it.",
+          "report": "null while the page is not focused",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["debugger"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["navigationHistory"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["fromFrame"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["fromDevToolsTargetId"],
+          "note": "Finds the `webContents` by the id `getOrCreateDevToolsTargetId` answers, which is the app's own.",
+          "report": "by the app's own target ids",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
         }
       ]
     },
@@ -8339,6 +8549,246 @@
           "absent": false,
           "behaviour": "different",
           "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["url"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["origin"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["name"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["routingId"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["processId"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["osProcessId"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["frameTreeNodeId"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["frameToken"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["visibilityState"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["detached"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isDestroyed"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["parent"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["top"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["frames"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["framesInSubtree"],
+          "note": "The frame as the page reads it. The ids are the app's own, and a frame of another origin answers its element's address and name.",
+          "report": "the frame as the page reads it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["executeJavaScript"],
+          "note": "Runs in, or reloads, the frame; a frame of another origin cannot be reached and refuses to run code.",
+          "report": "not in a frame of another origin",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["reload"],
+          "note": "Runs in, or reloads, the frame; a frame of another origin cannot be reached and refuses to run code.",
+          "report": "not in a frame of another origin",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["ipc"],
+          "note": "The main frame's are those of its `webContents`. A child frame hears nothing, as in Electron where no preload runs in subframes.",
+          "report": "the main frame only",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["send"],
+          "note": "The main frame's are those of its `webContents`. A child frame hears nothing, as in Electron where no preload runs in subframes.",
+          "report": "the main frame only",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["postMessage"],
+          "note": "The main frame's are those of its `webContents`. A child frame hears nothing, as in Electron where no preload runs in subframes.",
+          "report": "the main frame only",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["copyVideoFrameAt"],
+          "note": "Those of the `webContents` for the main frame; on a child frame they do nothing.",
+          "report": "the main frame only",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["saveVideoFrameAs"],
+          "note": "Those of the `webContents` for the main frame; on a child frame they do nothing.",
+          "report": "the main frame only",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["printToPDF"],
+          "note": "Reject with an error that names the function: a page cannot render a PDF of itself or read the stack of a running script.",
+          "report": "rejects: the browser does not give a page this",
+          "absent": false,
+          "behaviour": "rejects",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["collectJavaScriptCallStack"],
+          "note": "Reject with an error that names the function: a page cannot render a PDF of itself or read the stack of a running script.",
+          "report": "rejects: the browser does not give a page this",
+          "absent": false,
+          "behaviour": "rejects",
+          "kind": "instance",
           "side": "main"
         }
       ]
@@ -8886,7 +9336,7 @@
         {
           "level": "different",
           "members": ["showMessageBox"],
-          "note": "A box the page draws over itself, with the type's icon, the title, message, detail, buttons, checkbox and `icon`, closed by its `signal`, one at a time for each parent window. It is drawn in the tab, not in a window of the system.",
+          "note": "A box the page draws over itself, with the type's icon, the title, message, detail, buttons, checkbox and `icon`, closed by its `signal`, one at a time for each parent window. It is drawn in the tab, not in a window of the system: over the tab's page, or over the later window it was given, which alone it holds.",
           "report": "a box drawn in the page",
           "absent": false,
           "behaviour": "different",
@@ -9162,6 +9612,16 @@
           "members": ["readImage"],
           "note": "Answers what the app wrote, what was copied or cut on its page and what was last pasted into it: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted. A pasted image is there a moment after the `paste` event, not inside it.",
           "report": "does not see what another program copied",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "partial",
+          "members": ["selection"],
+          "note": "The selection clipboard of Linux, as a clipboard of its own over what is selected in the page: it reads the page's selection, and what another program selected or an app writes there does not reach the computer's.",
+          "report": "the page's own selection",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -9811,16 +10271,6 @@
         },
         {
           "level": "different",
-          "members": ["setSpellCheckerEnabled"],
-          "note": "Do nothing: spell checking and storage are the browser's.",
-          "report": "does nothing",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["flushStorageData"],
           "note": "Do nothing: spell checking and storage are the browser's.",
           "report": "does nothing",
@@ -9932,16 +10382,6 @@
         },
         {
           "level": "different",
-          "members": ["listWordsInSpellCheckerDictionary"],
-          "note": "Answer `0` and empty lists: what the browser keeps is not told to a page.",
-          "report": "answers empty",
-          "absent": false,
-          "behaviour": "different",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["resolveProxy"],
           "note": "Answers `DIRECT`: a page does not know the route its requests take.",
           "report": "always DIRECT",
@@ -10007,6 +10447,276 @@
           "report": "extensions run in the app's own pages only",
           "absent": false,
           "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["registerPreloadScript"],
+          "note": "A `frame` script runs in every window and view page of the session before the window's own preload, in the order registered. Its file is one the build bundled, listed by its path as the app's processes are; another path is refused by name, since a tab bundles nothing at run time. A `service-worker` script is refused: a tab runs no preload in a service worker.",
+          "report": "frame scripts the build listed; no service-worker scripts",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["unregisterPreloadScript"],
+          "note": "As Electron's, over the session's list; `setPreloads` replaces the `frame` scripts, and refuses a path as `registerPreloadScript` does.",
+          "report": "the session's preload list",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getPreloadScripts"],
+          "note": "As Electron's, over the session's list; `setPreloads` replaces the `frame` scripts, and refuses a path as `registerPreloadScript` does.",
+          "report": "the session's preload list",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setPreloads"],
+          "note": "As Electron's, over the session's list; `setPreloads` replaces the `frame` scripts, and refuses a path as `registerPreloadScript` does.",
+          "report": "the session's preload list",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getPreloads"],
+          "note": "As Electron's, over the session's list; `setPreloads` replaces the `frame` scripts, and refuses a path as `registerPreloadScript` does.",
+          "report": "the session's preload list",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["addWordToSpellCheckerDictionary"],
+          "note": "The words are kept for the run and listed back, and a session kept in memory takes none, as in Electron. The browser's spell checker learns none of them, and the next start has none.",
+          "report": "kept for the run; the browser learns no word",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["removeWordFromSpellCheckerDictionary"],
+          "note": "The words are kept for the run and listed back, and a session kept in memory takes none, as in Electron. The browser's spell checker learns none of them, and the next start has none.",
+          "report": "kept for the run; the browser learns no word",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["listWordsInSpellCheckerDictionary"],
+          "note": "The words are kept for the run and listed back, and a session kept in memory takes none, as in Electron. The browser's spell checker learns none of them, and the next start has none.",
+          "report": "kept for the run; the browser learns no word",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isSpellCheckerEnabled"],
+          "note": "Keep and answer what was set, `true` at first. The browser checks spelling whatever it is.",
+          "report": "kept; the browser checks spelling",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setSpellCheckerEnabled"],
+          "note": "Keep and answer what was set, `true` at first. The browser checks spelling whatever it is.",
+          "report": "kept; the browser checks spelling",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["spellCheckerEnabled"],
+          "note": "Keep and answer what was set, `true` at first. The browser checks spelling whatever it is.",
+          "report": "kept; the browser checks spelling",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["availableSpellCheckerLanguages"],
+          "note": "Reads an empty list: a page cannot list the browser's languages.",
+          "report": "always empty",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setSpellCheckerDictionaryDownloadURL"],
+          "note": "Check the address or the absolute path as Electron does and do nothing: the browser owns its dictionaries and its code cache.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setCodeCachePath"],
+          "note": "Check the address or the absolute path as Electron does and do nothing: the browser owns its dictionaries and its code cache.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["allowNTLMCredentialsForDomains"],
+          "note": "Do nothing: sign-in to a server and TLS versions are the browser's, for its own requests and the shim's.",
+          "report": "does nothing: the browser's",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setSSLConfig"],
+          "note": "Do nothing: sign-in to a server and TLS versions are the browser's, for its own requests and the shim's.",
+          "report": "does nothing: the browser's",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["disableNetworkEmulation"],
+          "note": "Does nothing: no emulation is ever on.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["enableNetworkEmulation"],
+          "note": "Does nothing: a page cannot take its own network offline or slow it.",
+          "report": "does nothing: no network is emulated",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["createInterruptedDownload"],
+          "note": "Throws an error that names the function: a download of an earlier run is not taken up again.",
+          "report": "throws: downloads are not resumed across runs",
+          "absent": false,
+          "behaviour": "throws",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["netLog"],
+          "note": "A `netLog` of the session, as the module's; its rows say what it records.",
+          "report": "see netLog",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["serviceWorkers"],
+          "note": "The browser tells a page no version of its service workers: `getAllRunning` answers none even while one runs, a version is unknown (the two `get` calls that throw for it in Electron throw), `getWorkerFromVersionID` answers `undefined` and `startWorkerForScope` rejects, so no `ServiceWorkerMain` is ever given.",
+          "report": "no service worker is listed or given",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["serviceWorkers.getAllRunning"],
+          "note": "The browser tells a page no version of its service workers: `getAllRunning` answers none even while one runs, a version is unknown (the two `get` calls that throw for it in Electron throw), `getWorkerFromVersionID` answers `undefined` and `startWorkerForScope` rejects, so no `ServiceWorkerMain` is ever given.",
+          "report": "no service worker is listed or given",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["serviceWorkers.getInfoFromVersionID"],
+          "note": "The browser tells a page no version of its service workers: `getAllRunning` answers none even while one runs, a version is unknown (the two `get` calls that throw for it in Electron throw), `getWorkerFromVersionID` answers `undefined` and `startWorkerForScope` rejects, so no `ServiceWorkerMain` is ever given.",
+          "report": "no service worker is listed or given",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["serviceWorkers.getFromVersionID"],
+          "note": "The browser tells a page no version of its service workers: `getAllRunning` answers none even while one runs, a version is unknown (the two `get` calls that throw for it in Electron throw), `getWorkerFromVersionID` answers `undefined` and `startWorkerForScope` rejects, so no `ServiceWorkerMain` is ever given.",
+          "report": "no service worker is listed or given",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["serviceWorkers.getWorkerFromVersionID"],
+          "note": "The browser tells a page no version of its service workers: `getAllRunning` answers none even while one runs, a version is unknown (the two `get` calls that throw for it in Electron throw), `getWorkerFromVersionID` answers `undefined` and `startWorkerForScope` rejects, so no `ServiceWorkerMain` is ever given.",
+          "report": "no service worker is listed or given",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["serviceWorkers.startWorkerForScope"],
+          "note": "Rejects with Electron's message: the browser gives a page no hold on a service worker.",
+          "report": "rejects: no service worker is given",
+          "absent": false,
+          "behaviour": "rejects",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["serviceWorkers.on"],
+          "note": "Listeners are kept; no event fires.",
+          "report": "no event fires",
+          "absent": false,
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         }
@@ -10196,6 +10906,26 @@
           "behaviour": "different",
           "kind": "static",
           "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["registerSource"],
+          "note": "Serves the directories of the app's files with the reach a handler of `protocol.handle` has. The bytes of a file are read whole for each request, and a `Range` header is not applied.",
+          "report": "served as protocol.handle is",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getSource"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "static",
+          "side": "main"
         }
       ]
     },
@@ -10264,7 +10994,7 @@
         {
           "level": "different",
           "members": ["setApplicationMenu"],
-          "note": "The application menu an app sets has a bar over the top of the page, which moves nothing in it: the page keeps its size and coordinates. The bar shows for three seconds as the menu is first set, comes back with Alt alone, F10 or the pointer resting at the top edge, and leaves with Escape, a click elsewhere, a chosen item or the pointer leaving it. `autoHideMenuBar` leaves it to Alt and F10; full screen to those and the edge. An app that sets no menu has no bar: Electron's default menu is answered and never drawn, and none of its keys are taken. A menu walked with the keys takes the focus, and gives it back. Accelerators of the application menu run for a key the page did not take, and leave a text field its editing keys, as in Electron. A key the browser keeps for itself (Ctrl+W, Ctrl+T, Ctrl+N, Ctrl+Tab among them) never reaches the page, and a role's own edit, zoom or developer tools key is left to the browser. A key event a script makes presses nothing.",
+          "note": "The application menu an app sets has a bar over the top of the page, which moves nothing in it: the page keeps its size and coordinates. The bar shows for three seconds as the menu is first set, comes back with Alt alone, F10 or the pointer resting at the top edge, and leaves with Escape, a click elsewhere, a chosen item or the pointer leaving it. A later window painted in the tab has the bar over the top of its own page while it has the focus. `autoHideMenuBar` leaves it to Alt and F10; full screen to those and the edge. An app that sets no menu has no bar: Electron's default menu is answered and never drawn, and none of its keys are taken. A menu walked with the keys takes the focus, and gives it back. Accelerators of the application menu run for a key the page did not take, and leave a text field its editing keys, as in Electron. A key the browser keeps for itself (Ctrl+W, Ctrl+T, Ctrl+N, Ctrl+Tab among them) never reaches the page, and a role's own edit, zoom or developer tools key is left to the browser. A key event a script makes presses nothing.",
           "report": "a menu bar over the page",
           "absent": false,
           "behaviour": "different",
@@ -10354,7 +11084,7 @@
         {
           "level": "different",
           "members": ["popup"],
-          "note": "The menu is drawn in the page, at `x` and `y` of the page or where the pointer last was, at its natural size whatever the zoom, with submenus, the keyboard, and its `callback`. It cannot reach past the page's edges, and `frame`, `window` of a hidden window and `sourceType` are not read. A `role` has Electron's label and accelerator on Linux, and its action: the edit roles, reload, zoom, full screen, minimize, close and quit call the member of that name of the focused window, its `webContents` or `app`, so each does what that member does here.",
+          "note": "The menu is drawn in the page, at `x` and `y` of the page of `window`, or of the focused window, or where the pointer last was, at its natural size whatever the zoom, with submenus, the keyboard, and its `callback`. It reaches past the edges of a later window, never past the tab's, and `frame`, `window` of a hidden window and `sourceType` are not read. A `role` has Electron's label and accelerator on Linux, and its action: the edit roles, reload, zoom, full screen, minimize, close and quit call the member of that name of the focused window, its `webContents` or `app`, so each does what that member does here.",
           "report": "drawn in the page",
           "absent": false,
           "behaviour": "different",
@@ -11192,6 +11922,156 @@
           "report": "does nothing",
           "absent": false,
           "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "full",
+          "members": ["insertText"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["findFrameByName"],
+          "note": "Answer the `webFrame` of a frame of the app's page that the page may read; a frame of another origin is not found.",
+          "report": "frames of the app's own origin",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["getFrameForSelector"],
+          "note": "Answer the `webFrame` of a frame of the app's page that the page may read; a frame of another origin is not found.",
+          "report": "frames of the app's own origin",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["firstChild"],
+          "note": "Answer the `webFrame` of a frame of the app's page that the page may read; a frame of another origin is not found.",
+          "report": "frames of the app's own origin",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["nextSibling"],
+          "note": "Answer the `webFrame` of a frame of the app's page that the page may read; a frame of another origin is not found.",
+          "report": "frames of the app's own origin",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["parent"],
+          "note": "Answer the `webFrame` of a frame of the app's page that the page may read; a frame of another origin is not found.",
+          "report": "frames of the app's own origin",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["top"],
+          "note": "Answer the `webFrame` of a frame of the app's page that the page may read; a frame of another origin is not found.",
+          "report": "frames of the app's own origin",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["opener"],
+          "note": "Reads `null`: a window the page opens is the browser's.",
+          "report": "always null",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "partial",
+          "members": ["routingId"],
+          "note": "The ids are the page's own: they find a frame from `webFrame`, and are not the ids main reads from `webFrameMain`.",
+          "report": "ids do not match main's",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "partial",
+          "members": ["frameToken"],
+          "note": "The ids are the page's own: they find a frame from `webFrame`, and are not the ids main reads from `webFrameMain`.",
+          "report": "ids do not match main's",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "partial",
+          "members": ["findFrameByRoutingId"],
+          "note": "The ids are the page's own: they find a frame from `webFrame`, and are not the ids main reads from `webFrameMain`.",
+          "report": "ids do not match main's",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "partial",
+          "members": ["findFrameByToken"],
+          "note": "The ids are the page's own: they find a frame from `webFrame`, and are not the ids main reads from `webFrameMain`.",
+          "report": "ids do not match main's",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["getWordSuggestions"],
+          "note": "Answer no suggestion and `false`, as Electron does with no dictionary loaded: the browser tells a page nothing of its spell checker.",
+          "report": "no word is reported misspelled",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["isWordMisspelled"],
+          "note": "Answer no suggestion and `false`, as Electron does with no dictionary loaded: the browser tells a page nothing of its spell checker.",
+          "report": "no word is reported misspelled",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        },
+        {
+          "level": "different",
+          "members": ["setIsolatedWorldInfo"],
+          "note": "Does nothing: there is one world.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
           "kind": "static",
           "side": "renderer"
         }
@@ -12595,7 +13475,7 @@
           "note": "Resolves and records nothing: a page does not reach Chromium's allocators.",
           "report": "records no heap profile",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         }
