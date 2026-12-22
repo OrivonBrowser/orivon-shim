@@ -57,7 +57,7 @@ export class FSWatcher extends EventEmitter {
     if (options.persistent !== false) this.ref()
     const { signal } = options
     if (signal !== undefined) {
-      if (signal.aborted) queueMicrotask(() => { this.close() })
+      if (signal.aborted) process.nextTick(() => { this.close() })
       else signal.addEventListener('abort', () => { this.close() }, { once: true })
     }
   }

@@ -162,10 +162,16 @@ lifecycle suites run under the page's stream and under Node's.
 promises, where a throw would only reject the promise: the page would print an unhandled rejection that neither
 `process.on('uncaughtException')` nor the page's window 'error' handler hears. So every promise callback that runs the
 app's code (an emit, an 'error' with no listener among them, a push, a callback the app passed, the callback of an `fs`
-call) runs it through `fromEventLoop`, which keeps its order and throws what it threw again from `process.nextTick`;
-`globals.ts` reports that to an 'uncaughtException' listener, or else to the page's own error handling. A microtask the
-shim queues to run the app's code later goes through `queueFromEventLoop`: the page reports a bare microtask's throw to
-the window's 'error' event alone. What the app's `checkServerIdentity` throws is the same (`net/README.md`).
+call) runs it through `fromEventLoop`, which takes the ticks it queues before the reactions it chains, as Node does, and
+throws what it threw again from `process.nextTick`;
+`globals.ts` reports that to an 'uncaughtException' listener, or else to the page's own error handling. A callback the
+shim runs later goes through `queueFromEventLoop`, on a tick, as Node does. What the app's `checkServerIdentity` throws is the same (`net/README.md`).
+
+**The tick queue** (`globals.ts`) is not the microtask queue. A tick runs after the promise reactions already chained,
+so an event an async function sends on the next tick reaches the listener its caller attaches after `await`. The queue
+waits a fixed 64 microtasks, since a page cannot ask whether its microtask queue is empty; timers, `setImmediate` and
+`fromEventLoop` take an event's ticks first. Shim code that runs the app's callbacks later, where Node uses
+`process.nextTick`, uses it too and never `queueMicrotask`.
 
 **`node-errors.ts` synthesises errnos in Linux numbering** (`d-0078`). Node's differ on macOS and
 Windows, but code branches on `err.code`, and the renderer has no platform table to read.

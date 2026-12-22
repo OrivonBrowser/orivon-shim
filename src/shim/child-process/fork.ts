@@ -52,7 +52,7 @@ export function fork (modulePath: string | URL, argsOrOptions?: readonly string[
   const child = new ChildProcess({ spawnfile: 'node', spawnargs: ['node', ...(options.execArgv ?? []), path, ...args], stdio: modes, ipc: true, serialization })
   applyLifetime(child, options)
   const env = environmentOf(options.env)
-  const forkStart = { type: 'fork' as const, url, argv: ['node', path, ...args], env, cwd: options.cwd ?? VIRTUAL_ROOT, serialization }
+  const forkStart = { type: 'fork' as const, url, argv: ['node', path, ...args], env, cwd: options.cwd ?? VIRTUAL_ROOT, serialization, pid: child.pid as number, ppid: globalThis.process.pid }
   void launchChild(child, `child_process fork ${path}`, forkStart, () => forkStart)
   return child
 }

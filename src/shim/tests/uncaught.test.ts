@@ -93,14 +93,14 @@ describe('fromEventLoop', () => {
 })
 
 describe('queueFromEventLoop', () => {
-  it('runs in a microtask, after what is running now, in the order it was queued in', async () => {
+  it('runs on a tick, after what is running now and the reactions chained, in the order it was queued in', async () => {
     const order: string[] = []
     queueFromEventLoop(() => { order.push('first') })
     queueMicrotask(() => { order.push('second') })
     queueFromEventLoop(() => { order.push('third') })
     order.push('now')
-    await Promise.resolve()
-    expect(order).toEqual(['now', 'first', 'second', 'third'])
+    await new Promise((resolve) => { process.nextTick(resolve) })
+    expect(order).toEqual(['now', 'second', 'first', 'third'])
   })
 
   it('makes what it throws the process\'s uncaught exception through `process.nextTick`, which a bare microtask\'s throw does not', async () => {
