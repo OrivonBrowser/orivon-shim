@@ -282,3 +282,40 @@ describe('the tab\'s listings once the app has a partition', () => {
     expect([...(database.tab.realm.indexedDB as unknown as { names: Set<string> }).names]).toEqual(['mine'])
   })
 })
+
+describe('a frame of a window\'s page', () => {
+  /** `page` with one frame showing `inner`, as `inEveryFrame` reads a frame. */
+  const framing = (page: ReturnType<typeof fakePage>, inner: ReturnType<typeof fakePage>, src = 'inner.html'): void => {
+    const frame = { contentWindow: inner.realm, contentDocument: inner.realm.document, getAttribute: () => src, hasAttribute: () => false }
+    Object.assign(page.realm.document, { querySelectorAll: () => [frame] })
+    Object.assign(inner.realm.document, { querySelectorAll: () => [] })
+  }
+
+  it('has the storage and the cookies of the window\'s session, not the default one\'s', async () => {
+    const { session, pages, tab, contents, tabContents } = setUp()
+    pages.add(tab.realm, tabContents)
+    const origin = tab.realm.localStorage as Storage
+    const window = fakePage(origin)
+    const inner = fakePage(origin)
+    framing(window, inner)
+    pages.add(window.realm, contents(2, 'persist:work'))
+    expect(inner.realm.localStorage.getItem('saved')).toBeNull()
+    inner.realm.localStorage.setItem('inner', '1')
+    expect([origin.getItem('inner'), window.realm.localStorage.getItem('inner')]).toEqual([null, '1'])
+    await session.fromPartition('persist:work').cookies.set({ url: HREF, name: 'mine', value: '2' })
+    await settle()
+    expect(inner.realm.document.cookie).toBe('mine=2')
+  })
+
+  it('leaves the empty document a frame holds before its own arrives', () => {
+    const { pages, contents, tab, tabContents } = setUp()
+    pages.add(tab.realm, tabContents)
+    const origin = tab.realm.localStorage as Storage
+    const window = fakePage(origin)
+    const blank = fakePage(origin)
+    blank.realm.location = new URL('about:blank')
+    framing(window, blank)
+    pages.add(window.realm, contents(2, 'persist:work'))
+    expect(blank.realm.localStorage).toBe(origin)
+  })
+})

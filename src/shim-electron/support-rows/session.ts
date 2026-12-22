@@ -20,7 +20,9 @@ export const MEMBERS: readonly SupportRow[] = [
     '`indexedDB` and `caches`, under a prefix on every name; the same name answers the same session, and `\'\'` answers `defaultSession`. The ' +
     'session of the first window, which is the tab, keeps the plain names, and `defaultSession` shares them where the tab is in another session. A ' +
     '`persist:` partition is back at the next start and any other starts empty. Cookies the site itself sets, service workers, files in the ' +
-    'origin private file system and a `<webview>` of another site are not split by session. Once the app has a partition, the tab\'s session lists, ' +
+    'origin private file system and a `<webview>` of another site are not split by session. A frame of a window\'s page of the same ' +
+    'origin shares its storage and cookies from the frame\'s `load` (a script of it that runs as it is parsed sees the plain names), and a worker ' +
+    'sees the plain names. Once the app has a partition, the tab\'s session lists, ' +
     'reads and clears its own names alone; a `localStorage` or `sessionStorage` object the page took before then still lists the others\' prefixed ' +
     'keys, and `Storage.prototype` methods other than `clear` called on the replacing object throw. The `cache` option is not read.',
     'own cookies, hooks and page storage'),
