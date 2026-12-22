@@ -4,6 +4,7 @@
 
 import { ResolvedNames, type SocketNet, isUnspecified } from '../../../wasi-p2/addresses.js'
 import type { IpAddress } from '../../../wasi-p2/addresses.js'
+import { Budget, budgetOf } from '../budget.js'
 import type { Kernel } from '../types.js'
 import { type Endpoint, familyOf, isHere, sameAddress } from './address.js'
 import { fail } from './errnos.js'
@@ -33,7 +34,20 @@ export class FamilyNet {
   readonly #targets = new Set<Target>()
   #next = EPHEMERAL_FIRST + Math.floor(Math.random() * EPHEMERAL_COUNT)
 
-  constructor (readonly net: SocketNet | undefined) {}
+  /** Bytes written to sockets that are closed and still going out. */
+  readonly #lingering = new Set<Promise<void>>()
+
+  constructor (readonly net: SocketNet | undefined, readonly budget: Budget = new Budget()) {}
+
+  linger (sending: Promise<void>): void {
+    this.#lingering.add(sending)
+    void sending.catch(() => {}).then(() => { this.#lingering.delete(sending) })
+  }
+
+  /** Settles once what closed sockets still held has gone, or been given up. */
+  async flushed (): Promise<void> {
+    while (this.#lingering.size > 0) await Promise.allSettled([...this.#lingering])
+  }
 
   /** orivon.net, or ENETUNREACH where the site has none. */
   need (): SocketNet {
@@ -94,7 +108,7 @@ const families = new WeakMap<Kernel, FamilyNet>()
 export function familyNet (kernel: Kernel): FamilyNet {
   let net = families.get(kernel)
   if (net === undefined) {
-    net = new FamilyNet(kernel.options.net)
+    net = new FamilyNet(kernel.options.net, budgetOf(kernel))
     families.set(kernel, net)
   }
   return net

@@ -14,6 +14,7 @@ import { fallbackCalls } from './fallbacks.js'
 import { LEAVE_MS, LIMITS, REWAKE_MS } from './limits.js'
 import { createMemory, KernelProcess, KernelThread } from './process.js'
 import { findProgram } from './programs/index.js'
+import { familyNet } from './sockets/family.js'
 import { providers } from './providers.js'
 import { answered, freshnessOf } from './vfs/fresh.js'
 import { deliver, SIGABRT, SIGCHLD, SIGKILL } from './signals.js'
@@ -326,6 +327,8 @@ class FamilyKernel implements RunningKernel {
     this.#over = true
     for (const process of [...this.processes.values()]) this.endProcess(process, { signal: SIGKILL })
     await Promise.allSettled(this.#closing)
+    // The end is told only once the sockets' bytes are out: whoever hears it closes their handles.
+    await familyNet(this).flushed()
     await Promise.allSettled(this.#outputs.map(async (file) => { await (file as Partial<{ flushed: () => Promise<void> }>).flushed?.() }))
     for (const [thread, leaving] of this.#leaving) this.#stopWaking(thread, leaving)
     this.#pool.close()

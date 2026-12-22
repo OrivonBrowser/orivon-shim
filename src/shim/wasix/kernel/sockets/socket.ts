@@ -36,6 +36,8 @@ export interface Received {
 export interface SendFlags {
   readonly dontWait?: boolean
   readonly to?: Endpoint | undefined
+  /** Takes all of it past the send buffer's bound, for bytes that cannot be given back; a stream only. */
+  readonly whole?: boolean
 }
 
 /** What one wait is for: whether it may wait, how long, and what a wait that runs out reports. */
@@ -102,6 +104,8 @@ export abstract class Socket implements OpenFile {
   abstract connect (call: Call, to: Endpoint): Promise<void>
   abstract release (): void | Promise<void>
 
+  /** Waits until a send would take something, and answers how much. */
+  async writableRoom (_call: Call): Promise<number> { return Number.MAX_SAFE_INTEGER }
   async listen (_call: Call, _backlog: number): Promise<void> { fail('NOTSUP') }
   async accept (_call: Call, _dontWait?: boolean): Promise<{ readonly file: Socket, readonly peer: Endpoint }> { return fail('NOTSUP') }
   shutdown (_read: boolean, _write: boolean): void { fail('NOTCONN') }

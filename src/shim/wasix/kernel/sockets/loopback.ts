@@ -1,12 +1,13 @@
 // Two ends of a connection that never leaves the kernel: a program of a family talking to another of the same family.
 // Each end has the shape of an orivon.net TCP socket, so the stream socket above it is the same either way; each
-// direction holds at most 64 KiB, so a writer waits for its reader as it would on a real socket.
+// direction holds nothing of its own, so a write settles when the other end takes it and what a writer has under way is
+// counted by it.
 
 import type { TcpSocket } from '../../../../contracts/handles.js'
 import { formatAddress } from '../../../wasi-p2/addresses.js'
 import type { Endpoint } from './address.js'
 
-const HELD_BYTES = 65_536
+const HELD_BYTES = 0
 
 /**
  * One way of the pair. A peer that stopped reading is found out as on a real socket: the write that reaches it then has
