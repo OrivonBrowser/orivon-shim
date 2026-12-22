@@ -96,9 +96,10 @@ line above with the app's other calls; it fails with the refusal (`code` `limit`
 through all of its pauses, about five seconds, and when one stat has failed the listing's others give their turns back
 and the names not yet started are never asked. A listing of 6,000 entries therefore takes about a minute against a spent
 budget and answers every kind, and listings running at once, or beside the app's own calls, share the budget in the order
-the calls were refused. The synchronous twin asks one entry at a time with `guardedSync`; on a thread that cannot block
-(the page's main thread) the first refusal is thrown at once, so a folder of more than about 200 entries fails there with
-`limit`, where the names listing already throws it.
+the calls were refused. `readdirSync` with `withFileTypes` asks no kind when it lists: a `Dirent` asks on its first `isFile`, `isDirectory` or
+`isSymbolicLink`, unless this realm already knows the path's kind (`kind-cache.ts`, which a removal or rename clears here and
+in the other realms). A walk's synchronous calls (the listing, its stats, `globSync`'s) wait the budget out (`waitedOut`), a
+page's main thread by spinning, and throw `limit` only after ten seconds of refusals.
 
 **Every path-based `fs` `*Sync` export, including `realpathSync`, works on the page and in a Worker of a
 cross-origin isolated app** ([`ADR-0016`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)'s
@@ -153,7 +154,7 @@ them with `lstat` and `readdir`, so the two cannot drift and `withFileTypes` ent
 through `minimatch` with the options Node gives it (`nonegate`, `nocomment`, `optimizationLevel` 2, a POSIX platform, `nocaseMagicOnly`,
 `windowsPathsNoEscape`), the walk's order, its cache of what was seen and its handling of `**/..` are Node's, and Node's own test table
 (`tests/support/glob-cases.ts`) is run through all three calls. Where the walk differs: a folder it cannot list is skipped, as Node skips one,
-except the app's root, which `readdir` refuses and the walk then refuses with `EACCES` rather than answer as if the root were empty;
+and the root is listed as `readdir` lists it (below);
 `globSync` fails `ENOSYS` in a picked folder (it has no synchronous wire) while `glob` walks it; a pattern's results are the app's own
 paths, never the confined ones.
 
@@ -215,8 +216,8 @@ there changes, only the shim's `fs` sees a link, and a WASI program, a child pro
   it is for a path of any depth. Where another path already holds a name, the next free `<name>-1`, `<name>-2`, ... is used, and the
   file's `path` says whose it is. The empty file keeps the parent's listing, a `rename` and a removal working through `orivon.fs`
   untouched. A path is a link while both exist: `lstat`, `readlink` and a listing check the file, and an entry whose file is missing or no
-  longer empty is dropped (its file removed) with the next change. The root cannot be listed (`readdir` of it is `EACCES`, below), so the
-  folder is never in a listing.
+  longer empty is dropped (its file removed) with the next change. A listing of the root leaves the shim's own folders out
+  (`shim-folders.ts`).
 - *Each realm* (the page, a Worker) lists the folder once, at its first path call, reads each entry and keeps the links in memory; a missing
   folder is no links and costs that one call, and a call on the root alone, or on a path outside the app's files, asks nothing. A realm
   with no link resolves a path with no broker call of its own. *A change touches only its own entry files*, so no realm rewrites another's
@@ -286,8 +287,7 @@ A view is its bytes, so a `Uint16Array` or a `DataView` counts in bytes. The ans
 **The app's root is answered locally.** Provisional, AI recommendation: the broker refuses the root
 itself (`deny('is-root')`) by design, yet dependencies ask for it (`nedb` creates and fsyncs `'.'`),
 so [`root.ts`](root.ts) answers every call on it with Node's errors, checked against real Node on
-Linux. `readdir` of the root is the one call it cannot answer and fails `EACCES`; closing that is
-a broker policy change (a read-only listing of the root), not a shim one. A directory fsync of the
+Linux. `readdir` of the root is answered from an index, below. A directory fsync of the
 root is a no-op: a rename is only as durable as the broker's own `rename()` makes it.
 
 **`fs.Stats` carries Node's whole field set**, because libraries read it whole (`etag` checks
@@ -439,12 +439,11 @@ unreferenced, so a forked child may end. Each poll is one `orivon.fs.stat`, whic
 are this shim's (`ino` of the path, `dev` 1, the times `utimes` set or else the `mtime`), so a `utimes` is heard, and what Node hears of an owner or permission change is not
 heard, and a file whose size and time stay as they were is not a change.
 
-**`fs.openAsBlob` reads the file when it is called** ([`blob.ts`](blob.ts)). The arguments are checked as Node checks them, before
-anything is read, and a bad one throws where the call is made. The Blob holds the file's bytes, which `orivon.fs` cannot hand out
-as a lazy reference, so a change made to the file afterwards is not seen, where Node's Blob fails to read after one. A path with no
-file rejects with Node's own `TypeError` (`ERR_INVALID_ARG_VALUE`, `Unable to open file as blob`), which Node throws; a folder, or a
-path outside the app's files, rejects with the error `readFile` gives, where Node answers a Blob that fails when read. The Blob's
-`type` is the platform's, lower case, where Node keeps the text it was given, and a Blob of Node's is not cloneable where this one is.
+**`fs.openAsBlob` reads the file when it is called, and checks it when the `Blob` is read** ([`blob.ts`](blob.ts)). The
+arguments are checked as Node checks them, before anything is read. `orivon.fs` has no file-backed Blob, so the bytes are read
+in pieces of 8 MiB, each made a `Blob` the engine keeps outside the page's heap, and the answer's `arrayBuffer`, `text`,
+`bytes`, `slice` and `stream` stat the file first: a changed size or modification time is `NotReadableError`. The platform
+reads the held bytes where a `Blob` is handed to it, without that check.
 
 **`fs.Utf8Stream` is Node 24.11.1's class** ([`utf8-stream.ts`](utf8-stream.ts)), written out line for line, over the `fs` members
 it calls (`open`, `openSync`, `write`, `writeSync`, `fsync`, `fsyncSync`, `close`, `mkdir`, `mkdirSync`), taken from this package's
@@ -458,6 +457,12 @@ and confined as any other path, so `..` after a `chdir('sub')` can never leave t
 when that names a folder below the root; at the root, or outside it (a `process` that is not the shim's, as under Node's own test
 runner), a relative path is read from the root. `watch-file.ts` takes the directory from `paths.ts`'s `workingDirectory`, so `watchFile` and `unwatchFile` follow a `chdir` as `path.resolve` does in Node. `glob.ts` and `cp-options.ts` resolve a relative path from the root themselves, so a `glob` pattern and `cp`'s check of a folder copied into itself do not follow a `chdir`.
 
+**The site's root is listed from an index the shim keeps** (`root-index.ts`, `root-list.ts`). `orivon.fs` refuses the root
+itself, so every first-level name the shim sees made or read there gets an empty file of that name in `.orivon-shim-root/`,
+one file a name so that two realms never lose each other's. A listing reads that folder, stats each name and drops the ones
+whose file is gone. A name a removal or rename takes away is unmarked. A Worker writes a mark before its call returns (it
+may never return to its event loop); a page writes it behind the call. What the index cannot know is a file another program
+put at the root that nothing has read: it is listed from its first `stat` on.
 **`rm` and a recursive `rmdir` retry as Node does** (`core.ts`): `EBUSY`, `EMFILE`, `ENFILE`, `ENOTEMPTY` and `EPERM` are asked again
 `maxRetries` times, `retryDelay` milliseconds longer each time. A tree is one broker call, so the retries are of the whole removal.
 
@@ -506,3 +511,10 @@ a `SyncFileHandleWire` like a Worker's, with the helper holding the real handle.
   `writeSync` at the cursor goes after the `write` calls still unanswered. Before the helper is up, on a descriptor of
   `fs.open`, a `write` still unanswered and a `writeSync` behind it reach the disk by two routes, and the whole-file
   write of the second can replace the bytes of the first; a program that awaits its writes is not affected.
+
+## The programs the shim runs
+
+`../system-programs.ts` lists them and where they are looked for (`/bin`, `/usr/bin`, `node` at `process.execPath`);
+`system-bin.ts` is what `fs` answers there: executable, read only, no `orivon.fs` call, so the synchronous forms work
+on a page without a channel. A name nothing is installed under in those folders is `ENOENT`; every path outside them
+and the app's files stays `EACCES`. `/` still lists only the way to the app's files.

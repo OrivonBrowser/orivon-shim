@@ -176,9 +176,9 @@ describe.skipIf(!hasJspi)('spawn', () => {
     expect(await order).toEqual(['error ENOEXEC', 'close -8 null'])
   })
 
-  it('refuses a shell, an IPC channel and a descriptor past stderr by name, as a child that fails: error, then close', async () => {
+  it('refuses an IPC channel and a descriptor past stderr by name, as a child that fails: error, then close', async () => {
     // Node runs each of these, so it would throw none of them at the call: the refusal reaches the 'error' event.
-    for (const options of [{ shell: true }, { stdio: ['pipe', 'pipe', 'pipe', 'ipc'] }, { stdio: ['pipe', 'pipe', 'pipe', 'pipe'] }] as unknown as SpawnOptions[]) {
+    for (const options of [{ stdio: ['pipe', 'pipe', 'pipe', 'ipc'] }, { stdio: ['pipe', 'pipe', 'pipe', 'pipe'] }] as unknown as SpawnOptions[]) {
       const child = spawn('/bin/echo', [], options)
       const refusal = new Promise<unknown>((resolve) => child.once('error', resolve))
       expect(await events(child)).toEqual(['error ', 'close -1 null'])
@@ -410,28 +410,20 @@ describe.skipIf(!hasJspi)('execFile and exec', () => {
     expect(stderr).toBe('went wrong\n')
   })
 
-  it('hands the refusal of a command that needs a shell to the callback and the \'error\' event, as Node hands a shell that cannot start', async () => {
-    const command = 'ldconfig -p | grep libappindicator'
-    const seen: string[] = []
+  it('runs a command line that needs a shell, the app\'s own programs in it, and reports the shell\'s status', async () => {
+    const command = 'echo one | /bin/echo; /bin/fail; echo $?'
     let child: ChildProcess | undefined
     const answered = new Promise<[unknown, unknown, unknown]>((resolve) => {
-      child = exec(command, (error, stdout, stderr) => { seen.push('callback'); resolve([error, stdout, stderr]) })
+      child = exec(command, (error, stdout, stderr) => { resolve([error, stdout, stderr]) })
     })
-    const order = events(child as ChildProcess)
-    child?.on('error', () => seen.push('error'))
-    const [error, stdout, stderr] = await answered
-    expect(error).toBeInstanceOf(OrivonShimError)
-    expect(error).toMatchObject({ cmd: command, stdout: '', stderr: '', message: expect.stringContaining(`"${command}" needs a shell`) as string })
-    expect([stdout, stderr]).toEqual(['', ''])
-    expect(await order).toEqual(['error ', 'close -1 null'])
-    expect(seen).toEqual(['callback', 'error'])
+    expect(await answered).toEqual([null, 'one\n3\n', 'went wrong\n'])
     expect(child).toMatchObject({ spawnfile: '/bin/sh', spawnargs: ['/bin/sh', '-c', command] })
   })
 
-  it('rejects the promise form of exec with the refusal, and execFile with a shell calls back with it', async () => {
-    await expect(promisify(exec)('/bin/echo $HOME')).rejects.toBeInstanceOf(OrivonShimError)
-    const error = await new Promise<unknown>((resolve) => { execFile('/bin/echo', ['a'], { shell: true }, (failure) => resolve(failure)) })
-    expect(error).toBeInstanceOf(OrivonShimError)
+  it('gives exec\'s promise form and execFile with a shell the same shell', async () => {
+    await expect(promisify(exec)('echo $((6*7))')).resolves.toEqual({ stdout: '42\n', stderr: '' })
+    const output = await new Promise<unknown>((resolve) => { execFile('echo', ['a', '|', 'tr', 'a', 'b'], { shell: true }, (_failure, stdout) => resolve(stdout)) })
+    expect(output).toBe('b\n')
   })
 
   it('throws Node\'s own argument errors at the call, as Node does', () => {

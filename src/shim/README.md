@@ -14,6 +14,7 @@
 | Folder | Holds |
 |---|---|
 | (top level) | `globals.ts`, `virtual-root.ts`, `module-map.ts` (the alias table), `node-errors.ts`, `errors.ts`, `uncaught.ts`, `unimplemented.ts`, `orivon-global.ts`, `bind-scope.ts`, `port-releases.ts`, `stream-bytes.ts`, `encoding.ts`, `warn-once.ts`, `untransferable.ts` (what `markAsUntransferable` marks, and the `DataCloneError` a transfer list naming it gets), `transferable-signal.ts` (the signals `util.transferableAbortSignal` marks), `support.json` (the table of what works, member by member, served as `@orivon/shim/support.json`; `support-table.ts` is its type) |
+| [`node-globals/`](node-globals/) | What Node has on `globalThis` and a page lacks, loaded by a bundle that names it |
 | [`fs/`](fs/) | Node's `fs` over `orivon.fs` |
 | [`net/`](net/) | `net`, `tls`, `dgram` and `dns` over `orivon.net` |
 | [`http/`](http/) | `http` and `https`: the client, and `http.createServer` and `https.createServer`, over `net/`'s real socket and listeners |
@@ -123,7 +124,13 @@ Node's document from what the page knows and `writeReport` writes it through the
 it through [`polyfills/module-proxy.ts`](polyfills/module-proxy.ts)'s `nodeModule`. An unbuilt
 member throws a named `OrivonShimError` when **called**, never when read, so feature detection
 (`typeof`, `?.`, destructuring) cannot crash. The cost: `typeof` says `'function'`, which is true
-of real Node for almost all of this surface. A member Node exposes as **data** (`fs.constants`,
+of real Node for almost all of this surface.
+
+**Only a name Node has is stood in for.** Each proxy is given the names its module lacks, from
+`refused-names.generated.ts`; every other name is `undefined`, is not `in` and is not a key, as on
+Node's module, so a library that asks `fs._stat` or `crypto.getFips2` is not handed a function.
+`tests/refused-names.test.ts` generates the list and holds each module's Node exports to the shim's
+own plus the listed ones. A module given a proxy is added to that test's `NODE_PROXIED`. A member Node exposes as **data** (`fs.constants`,
 `dns.promises`) must be listed in `refusingProxy`'s `known` with a real value; a throwing stand-in
 would lie about its type.
 

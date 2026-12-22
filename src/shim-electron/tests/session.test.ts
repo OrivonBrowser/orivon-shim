@@ -98,12 +98,10 @@ describe('session', () => {
     expect(reported).toHaveLength(1)
   })
 
-  it('a member nothing gives throws by name, on the module, the session, its cookies and its webRequest', () => {
+  it('a member of Electron\'s nothing gives throws by name, and a name it does not have is undefined', () => {
     const session = createSession(deps()) as unknown as Record<string, any>
-    expect(thrown(() => session.anything())).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'session.anything' })
-    expect(thrown(() => session.defaultSession.loadExtension('/x'))).toMatchObject({ api: 'session.loadExtension' })
-    expect(thrown(() => session.defaultSession.cookies.anything())).toMatchObject({ api: 'session.cookies.anything' })
-    expect(thrown(() => session.defaultSession.webRequest.anything())).toMatchObject({ api: 'session.webRequest.anything' })
+    for (const object of [session, session.defaultSession, session.defaultSession.cookies, session.defaultSession.webRequest]) expect(object.anything).toBeUndefined()
+    expect(thrown(() => session.defaultSession.loadExtension('/x'))).toMatchObject({ name: 'ElectronShimError', reason: 'unimplemented', api: 'session.loadExtension' })
   })
 })
 

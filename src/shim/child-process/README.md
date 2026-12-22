@@ -50,7 +50,7 @@ the app's own code holds them at, so a program given a path in either form finds
 (`spawn.ts`'s `preopensFor`).
 
 **What it depends on.** [`../../contracts/`](../../contracts/) (types), [`../worker/`](../worker/),
-[`../wasi/`](../wasi/), [`../wasi-p2/`](../wasi-p2/) (`run.ts`, to check a component's jco output), `../fs/paths.ts`, `../node-errors.ts`, `../errors.ts`,
+[`../wasi/`](../wasi/), [`../wasi-p2/`](../wasi-p2/) (`run.ts`, to check a component's jco output), `../fs/paths.ts`, [`../shell/`](../shell/), `../node-errors.ts`, `../errors.ts`,
 `../orivon-global.ts`, `../warn-once.ts`, `../untransferable.ts`, `../uncaught.ts`, `../polyfills/module-proxy.ts`, and the `buffer`,
 `events` and `stream` polyfills.
 
@@ -120,8 +120,11 @@ own nested thread) exactly as `spawn`/`execFile`/`exec` would there, and only th
 blocks. Elsewhere -- the page, or a Worker with no `SharedArrayBuffer` -- they still refuse by
 name: that thread cannot wait either way.
 
-**Refused by name:** `shell`, `'ipc'` in `spawn` of anything but `node`, a stdio entry past stderr, a command `exec` could run
-only through a shell, and a `fork` `execPath` that does not name Node. Of these, what Node would run is no throw at the call:
+**A shell** ([`../shell/`](../shell/)) runs `exec`'s line, a `spawn` or `execFile` with `shell`, `sh -c`, and a utility
+spawned by name where the app ships no program of that name (`shell.ts` decides which). `execSync` takes a plain command
+only (`command-line.ts`).
+
+**Refused by name:** `'ipc'` in `spawn` of anything but `node`, a stdio entry past stderr, and a `fork` `execPath` that does not name Node. Of these, what Node would run is no throw at the call:
 `spawn`, `execFile` and `exec` return a child that fails with the refusal, as Node's does when its program or shell cannot
 start (`'error'`, then `'close'`, and the callback first). A `uid` or `gid` other than the program's own throws Node's `EPERM`
 at the call.
@@ -181,3 +184,9 @@ dies with its process.
 reaches `internalMessage` listeners on either end of the channel (`ChildProcess` in the page, `process` in the Worker), never `message`
 ones, as in Node. [`../cluster/`](../cluster/) talks to its workers this way. A child that ends emits `disconnect` before `exit` when its
 channel was open, as Node does.
+
+## A script by its path
+
+`shebang.ts` reads the first line of a script started by its path, or found by name on a `PATH` folder of the app, and
+starts `node`, the shell or a utility with it, as the kernel would. No file mode is kept, so no executable bit is asked
+for. A script the site serves is found by its path only.

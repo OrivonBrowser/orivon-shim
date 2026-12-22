@@ -28,6 +28,9 @@ import { carrySignals } from '../worker/signal-transfer.js'
 import { snapshotEnvironmentData } from '../worker/environment-data.js'
 import { hostedWorker, serveHostedWorkers } from '../worker/hosted-workers.js'
 import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL } from '../worker/symbols.js'
+import { pageWaits, takeThreadWorker, threadEnded } from '../worker/page-wait.js'
+import { startSpares } from '../worker/spares.js'
+import { ThreadEnd } from '../worker/thread-end.js'
 import { threadHub, type ThreadAllocation } from '../worker/thread-hub.js'
 import type { HostStart } from '../worker/host-protocol.js'
 import { ChildProcess } from './child.js'
@@ -37,6 +40,10 @@ import { checkExecArgv } from './worker-exec-argv.js'
 import { type ResourceLimits, settledResourceLimits, startingResourceLimits } from './worker-resource-limits.js'
 
 const warnOnce = createWarnOnce('orivon worker_threads.Worker')
+
+// A page whose bundle also waits keeps a spare thread started, and answers its threads' files while it waits. Not
+// in a thread, which may block and whose threads its root makes.
+if ((globalThis as Record<symbol, unknown>)[WORKER_THREADS_SYMBOL] === undefined) startSpares()
 const SHARE_ENV = Symbol.for('nodejs.worker_threads.SHARE_ENV')
 
 /** The name a thread has when `name` is not given, and the one a script given as a string runs under. */
@@ -240,7 +247,6 @@ export class Worker extends EventEmitter {
       this.emit('online')
     })
     child.on('error', (error: unknown) => { this.emit('error', error) })
-    child.on('crash', (error: unknown) => { this.emit('error', error) })
     // The root offers to make its threads' threads where they can block: a thread is told, and tells its own.
     const hostsThreads = (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated === true && (hub.requestWorker !== undefined || registeredAsThread() === undefined)
     if (hostsThreads && hub.requestWorker === undefined) serveHostedWorkers(hub)
@@ -250,14 +256,25 @@ export class Worker extends EventEmitter {
     // 'close' always fires, unlike 'exit': a start that never gets going (`fail()`, or the
     // host-routed 'failed' path) skips 'exit' entirely, and used to leave this thread's own ref on
     // its outer fork forever, which kept that fork from ever exiting on its own.
+    // The thread's uncaught error follows its last message and comes before 'exit', as Node's does.
+    let crashed: { error: unknown } | undefined
+    child.on('crash', (error: unknown) => { crashed = { error } })
+    child.on('endmarked', () => { end.announced = true })
     child.once('close', () => {
-      this.#exitCode = exitCodeOf(child)
-      this.#exited = true
-      this.#releaseOuterRef()
-      this.#releaseFromHub()
-      if (this.#listed !== undefined) processResources()?.remove(this.#listed)
-      hub.unregister(this.#threadId)
-      this.emit('exit', this.#exitCode)
+      end.wait(() => {
+        this.#exitCode = exitCodeOf(child)
+        this.#exited = true
+        this.#releaseOuterRef()
+        this.#releaseFromHub()
+        threadEnded(child)
+        if (this.#listed !== undefined) processResources()?.remove(this.#listed)
+        hub.unregister(this.#threadId)
+        try {
+          if (crashed !== undefined) this.emit('error', crashed.error)
+        } finally {
+          this.emit('exit', this.#exitCode)
+        }
+      })
     })
 
     this.stdin = options.stdin === true ? child.stdin : null
@@ -273,8 +290,10 @@ export class Worker extends EventEmitter {
     const portChannel = new MessageChannel()
     const mail = createPortMail()
     if (mail !== undefined) setPortMail(portChannel.port1, mail[0])
-    this.#port = wrapPort(portChannel.port1)
-    this.#port.on('message', (value: unknown) => { this.emit('message', value) })
+    // This end holds nothing by itself: what keeps the creator running is the Worker, until `unref`.
+    this.#port = wrapPort(portChannel.port1, () => {})
+    const end = new ThreadEnd(this.#port, (value) => { this.emit('message', value) })
+    this.#port.on('message', (value: unknown) => { end.receive(value) })
     this.#port.on('messageerror', (value: unknown) => { this.emit('messageerror', value) })
     // What `process.getActiveResourcesInfo()` and `_getActiveHandles()` list for a Worker in Node is its public port, held only while the
     // Worker is ref'd, running and has a 'message' listener; this handle answers that, and ref and unref go to the Worker as the port's do.
@@ -305,6 +324,7 @@ export class Worker extends EventEmitter {
       environmentData,
       parentPort: portChannel.port2,
       ...(mail !== undefined ? { parentMail: mail[1] } : {}),
+      endMark: end.token,
       stdin: options.stdin === true,
       stdout: options.stdout === true,
       stderr: options.stderr === true,
@@ -323,7 +343,9 @@ export class Worker extends EventEmitter {
     // `HostStart` no longer has a thread member at all.
     // Where a root makes this realm's threads (../worker/hosted-workers.ts), the request leaves before `new Worker` returns.
     const request = hub.requestWorker
-    const createWorker = request === undefined ? undefined : (workerName: string) => hostedWorker(request, workerName)
+    let createWorker = request === undefined ? undefined : (workerName: string): globalThis.Worker | ReturnType<typeof hostedWorker> => hostedWorker(request, workerName)
+    // On a page that waits, the thread is started before `new Worker` returns: in the spare, which can run at once.
+    if (createWorker === undefined && pageWaits()) createWorker = (workerName) => takeThreadWorker(child, workerName)
     void launchChild(child, label, threadStart as unknown as HostStart, () => threadStart, [portChannel.port2, control.port2, ...transferList], false, createWorker, createWorker !== undefined)
   }
 

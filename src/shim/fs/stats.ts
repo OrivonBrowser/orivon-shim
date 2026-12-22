@@ -6,6 +6,7 @@
 
 import type { FileStat } from '../../contracts/handles.js'
 import { keptTimes } from './times.js'
+import { systemMode } from '../system-programs.js'
 
 interface StatsFields<Value extends number | bigint> {
   readonly dev: Value
@@ -212,7 +213,7 @@ export function toNodeStats (stat: FileStat, identity = '', linkTarget?: string)
   const times = keptTimes(identity, stat)
   return new NewStats(
     1,
-    link ? S_IFLNK | 0o777 : stat.isDirectory ? S_IFDIR | 0o700 : S_IFREG | 0o600,
+    systemMode(identity) ?? (link ? S_IFLNK | 0o777 : stat.isDirectory ? S_IFDIR | 0o700 : S_IFREG | 0o600),
     1,
     0,
     0,
@@ -279,6 +280,15 @@ const UV_DIRENT_BLOCK = 7
 
 const kType = Symbol('type')
 
+/** The type of an entry whose kind is not asked yet (`lazyDirent`), and how each such entry asks. */
+const UNASKED = -1
+const asks = new WeakMap<Dirent, () => number>()
+
+function typeOf (entry: Dirent): number {
+  if (entry[kType] === UNASKED) entry[kType] = (asks.get(entry) as () => number)()
+  return entry[kType]
+}
+
 /**
  * `fs.Dirent`, as Node 24 has it: `name`, `parentPath` and the type under a symbol, with no `path` (Node removed it).
  * `readdir(path, { withFileTypes: true })`'s entries are these, made by `direntOf`.
@@ -294,13 +304,13 @@ export class Dirent {
     this[kType] = type
   }
 
-  isDirectory (): boolean { return this[kType] === UV_DIRENT_DIR }
-  isFile (): boolean { return this[kType] === UV_DIRENT_FILE }
-  isBlockDevice (): boolean { return this[kType] === UV_DIRENT_BLOCK }
-  isCharacterDevice (): boolean { return this[kType] === UV_DIRENT_CHAR }
-  isSymbolicLink (): boolean { return this[kType] === UV_DIRENT_LINK }
-  isFIFO (): boolean { return this[kType] === UV_DIRENT_FIFO }
-  isSocket (): boolean { return this[kType] === UV_DIRENT_SOCKET }
+  isDirectory (): boolean { return typeOf(this) === UV_DIRENT_DIR }
+  isFile (): boolean { return typeOf(this) === UV_DIRENT_FILE }
+  isBlockDevice (): boolean { return typeOf(this) === UV_DIRENT_BLOCK }
+  isCharacterDevice (): boolean { return typeOf(this) === UV_DIRENT_CHAR }
+  isSymbolicLink (): boolean { return typeOf(this) === UV_DIRENT_LINK }
+  isFIFO (): boolean { return typeOf(this) === UV_DIRENT_FIFO }
+  isSocket (): boolean { return typeOf(this) === UV_DIRENT_SOCKET }
 }
 
 Object.defineProperty(Dirent, 'name', { value: 'Dirent', configurable: true })
@@ -313,7 +323,24 @@ export type NodeDirent = Dirent
  * `buffer`, a string for the others) or the folder was opened with a path that is not a string (a `Buffer`, as Node's are).
  */
 export function direntNamed (entry: Dirent, name: string | Uint8Array, parentPath: string | Uint8Array): Dirent {
-  return new Dirent(name as string, entry[kType], parentPath as string)
+  const named = new Dirent(name as string, entry[kType], parentPath as string)
+  if (entry[kType] === UNASKED) asks.set(named, () => typeOf(entry))
+  return named
+}
+
+/** An entry whose kind is asked, once, the first time any of its `is` methods is called. */
+export function lazyDirent (name: string, parentPath: string, ask: () => { readonly stat: FileStat | undefined, readonly link: boolean }): Dirent {
+  const entry = new Dirent(name, UNASKED, parentPath)
+  asks.set(entry, () => {
+    const { stat, link } = ask()
+    return typeFrom(stat, link)
+  })
+  return entry
+}
+
+function typeFrom (stat: FileStat | undefined, link: boolean): number {
+  if (link) return UV_DIRENT_LINK
+  return stat?.isDirectory === true ? UV_DIRENT_DIR : stat?.isFile === true ? UV_DIRENT_FILE : UV_DIRENT_UNKNOWN
 }
 
 /**
@@ -322,8 +349,5 @@ export function direntNamed (entry: Dirent, name: string | Uint8Array, parentPat
  * is a symbolic link the shim keeps (links.ts): it is neither a file nor a folder, whatever its own file is.
  */
 export function direntOf (name: string, parentPath: string, stat: FileStat | undefined, link = false): Dirent {
-  const type = link
-    ? UV_DIRENT_LINK
-    : stat?.isDirectory === true ? UV_DIRENT_DIR : stat?.isFile === true ? UV_DIRENT_FILE : UV_DIRENT_UNKNOWN
-  return new Dirent(name, type, parentPath)
+  return new Dirent(name, typeFrom(stat, link), parentPath)
 }

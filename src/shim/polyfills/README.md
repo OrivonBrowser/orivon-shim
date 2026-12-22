@@ -64,7 +64,7 @@ SEC1, SPKI, JWK), read by the structure of the bytes as OpenSSL's decoders do, s
 `DEK-Info` PEM) for AES-CBC and 3DES-CBC. [`crypto-asn1.ts`](crypto-asn1.ts) is the small DER and PEM codec and
 [`crypto-curves.ts`](crypto-curves.ts) the `bigint` curve arithmetic that derives a public key from a private one;
 neither depends on `asn1.js` or `elliptic`, which `crypto-browserify` carries (`crypto-ecdh.ts` below is the one file of this package that imports `elliptic`).
-[`crypto-key-args.ts`](crypto-key-args.ts) turns a `KeyObject` in the key position of `createSign`, `createVerify`,
+[`crypto-key-args.ts`](crypto-key-args.ts) turns a `KeyObject` in the key position of
 `publicEncrypt`, `publicDecrypt`, `privateEncrypt`, `privateDecrypt`, `createCipheriv`, `createDecipheriv` and
 `createHmac` into the PEM or bytes `crypto-browserify` reads. What the page cannot do is refused by name: DSA, DH and other curves are key
 types this build has no arithmetic for. A `CryptoKey` of `crypto.webcrypto.subtle` passes to and from a `KeyObject`
@@ -103,7 +103,14 @@ name SHAKE, MD4, MDC2 and Whirlpool. A failure OpenSSL reports is a `JobFailure`
 ([`crypto-sign-failure.ts`](crypto-sign-failure.ts)): thrown with its `code` when the call returns its result, and handed to the callback without one
 when there is a callback, as Node's jobs do; the callback runs after the call has returned, on the page's own thread. RSA PKCS#1 v1.5 and Ed25519
 signatures are Node's bytes; an ECDSA nonce and a PSS salt are drawn from the platform's random source, so those signatures differ from one call to the next.
-`createSign` and `createVerify` stay `crypto-browserify`'s, with the limits [`../support.json`](../support.json) states.
+`createSign` and `createVerify` ([`crypto-signature.ts`](crypto-signature.ts)) feed a running digest and hand it to the
+same arithmetic, so the data is never held whole.
+
+**Every cipher of Node is OpenSSL's** ([`../crypto-engine/`](../crypto-engine/)). [`crypto-ciphers.ts`](crypto-ciphers.ts) is
+Node's `cipher.js` (the argument checks, the classes and the `Transform`), [`crypto-cipher-handle.ts`](crypto-cipher-handle.ts)
+what Node's native `CipherBase` does between them and OpenSSL (lengths, tags, `update` and `final`), and
+[`crypto-cipher-errors.ts`](crypto-cipher-errors.ts) the errors. The keys a program's passphrase protects are read and written
+with the same ciphers.
 
 **`Certificate`, `encapsulate` and `decapsulate` are Node's calls over the keys' arithmetic.** [`crypto-certificate.ts`](crypto-certificate.ts)
 reads a SPKAC as OpenSSL's `NETSCAPE_SPKI_b64_decode` does (its base64 reader, then the `SEQUENCE` of key, challenge, signature algorithm and
@@ -135,13 +142,13 @@ compares every byte with no early exit (a page gives no constant-time guarantee,
 [`crypto-hash.ts`](crypto-hash.ts) is Node 24's one-shot `hash` over the digests of `createHash`. [`crypto-ecdh.ts`](crypto-ecdh.ts) is the `ECDH` class over
 `elliptic` for six curves (`createECDH` makes it, `getCurves` lists them): a private key comes from the page's random
 source, a curve OpenSSL has and the page lacks is refused by name, and any other name is Node's `Invalid EC curve name`.
-[`crypto-cipher-info.ts`](crypto-cipher-info.ts) holds Node's answer for each of the 35 names `createCipheriv` takes, read from
-Node 24, and gives `undefined` for the rest. [`crypto-openssl.ts`](crypto-openssl.ts) answers as a Node with no FIPS provider,
+[`crypto-cipher-info.ts`](crypto-cipher-info.ts) holds Node's answer for every cipher OpenSSL knows by name or number,
+read from Node 24, and gives `undefined` for the rest. [`crypto-openssl.ts`](crypto-openssl.ts) answers as a Node with no FIPS provider,
 no engine and no secure heap, and refuses `setFips(true)`. [`crypto-bytes.ts`](crypto-bytes.ts) is the byte-and-encoding
 rule they share: a string in an encoding or binary data in, a `Buffer` or a string out. Their tests run the same call on
 Node's own `crypto` and compare what each did (`tests/support/crypto-outcome.ts`), and
 [`../bundler/tests/crypto-one-shot-page-build.test.ts`](../bundler/tests/crypto-one-shot-page-build.test.ts) does so in the
-build a page gets, where `createCipheriv` is the JavaScript one.
+build a page gets, where `createCipheriv` compiles the engine.
 
 **[`util.ts`](util.ts) stands on the `util` package, and corrects it** (`d-0074`, Orivon's Rule 6, prefer mature components):
 the `types` predicates are costly to get right by hand, and `isArray`, `_extend` and the legacy `is*` helpers are the package's
@@ -224,12 +231,13 @@ that is not root, with the virtual root as its home). `getPriority()` and `setPr
 Node does and keep no priority. `os.constants` and `os.devNull` are Node 24's Linux x64 values, written out as data in
 [`os-constants.ts`](os-constants.ts) and built with Node's own attributes, never read from the host.
 
-**`async_hooks` reports what a page can see, and cannot follow an `await`.**
+**`async_hooks` reports what a page can see.**
 [`async-hooks.ts`](async-hooks.ts) holds `AsyncLocalStorage` and the ids of the running code,
 [`async-resource.ts`](async-resource.ts) `AsyncResource`, [`async-hooks-registry.ts`](async-hooks-registry.ts) the
 enabled hooks, the id counter, the context a callback runs in and the functions that tell the hooks, and
-[`async-hooks-timers.ts`](async-hooks-timers.ts) the wrappers of the page's timer functions. A page has no
-per-continuation context, so there is one table of current stores. `AsyncLocalStorage#run` and `enterWith` follow
+[`async-hooks-timers.ts`](async-hooks-timers.ts) the wrappers of the page's timer functions. No engine carries a
+context across an `await`; the running frame is one variable ([`../async-context/`](../async-context/README.md)).
+`AsyncLocalStorage#run` and `enterWith` follow
 Node 24's rules over it (`disable` empties the table of the scope it is called in, for every callback scheduled
 there); `AsyncResource` captures the table when it is made and restores it in `runInAsyncScope` and `bind`, which answers
 Node's function: with a `thisArg` a bound `runInAsyncScope`, and an `asyncResource` accessor that warns DEP0172 once. Neither
@@ -244,14 +252,18 @@ an `AsyncLocalStorage` holds a store, never at import. The last disable puts eac
 global still holds the wrapper: what another party installed since stays, and the wrapper under it passes every call
 through. A function an app took before (`const { setTimeout } = globalThis`) is never seen, nor is a timer scheduled
 before the wrappers went on, nor are the shim's own calls on the originals it holds (`globals.ts`), and a `Timeout`
-ended by `close()` reports no `destroy`. A native
-promise, an `await` and every I/O resource are never reported, `promiseResolve` never fires, and a store does not
-follow an `await`, a `.then` or the callback of an event, a fetch, a stream or a worker message. `destroy` reaches the
+ended by `close()` reports no `destroy`. Of promises,
+a hook hears a `then`, `Promise.resolve` and `Promise.reject` (the replacements of
+[`../async-context/replacements.ts`](../async-context/replacements.ts)) and, in code the plugin reads, `new Promise`,
+an `await` and the promise of a function that awaits ([`../async-context/carrier.ts`](../async-context/carrier.ts)),
+which stand-in promises answer for where the code cannot reach the real one. A promise the engine makes by itself is
+not told, nor an I/O resource unless the shim's handle keeps one. A promise's `destroy` comes when the engine collects
+it, as Node's does. [`../v8/promise-hooks.ts`](../v8/promise-hooks.ts) is `v8.promiseHooks` over the same reports, and
+a rejection nobody handled is delivered in the context the promise failed in. `destroy` of the other resources reaches the
 hooks from a microtask after the call that ended the resource, where Node's comes from a later turn of its loop, and for a
 collected `AsyncResource` through a `FinalizationRegistry`. A hook that throws is reported as an uncaught
 error ([`../uncaught.ts`](../uncaught.ts)) in a later tick and the operation goes on, where Node ends the process.
-`express`'s `on-finished` wraps every response in an `AsyncResource` and needs no more. Provisional: what would
-settle the `await` limit is the platform's `AsyncContext`, which no engine ships.
+`express`'s `on-finished` wraps every response in an `AsyncResource` and needs no more.
 
 **`perf_hooks` is the page's own `performance`, plus what Node adds to it.** The entry classes and `performance` are the platform's;
 `Performance`, `PerformanceObserverEntryList` and `PerformanceResourceTiming` are the platform's classes too. The unit suite runs
@@ -534,9 +546,7 @@ Node are the ones the `console` rows of [`../support.json`](../support.json) sta
 event is written for `count` and `time`. [`console.ts`](console.ts) sets `Console` on the page's console when it loads.
 [`timers-promises.ts`](timers-promises.ts) is `lib/timers/promises.js` over the page's timer functions, which it reads from
 `globalThis` at call time so a wrapper installed on `setTimeout`, `setInterval` or `setImmediate` after load still sees every
-call; [`abort-error.ts`](abort-error.ts) is Node's `AbortError`. Its differences from Node are the two its rows state: an earlier
-listener of the signal's `abort` event that calls `stopImmediatePropagation()` stops the abort, because a script cannot register
-the listener as Node does, and `ref: false` unrefs a handle that holds nothing open on a page. `setInterval` is an async
+call; [`abort-error.ts`](abort-error.ts) is Node's `AbortError`. Its difference from Node is the one its rows state: `ref: false` unrefs a handle that holds nothing open on a page. `setInterval` is an async
 generator, which gives Node's queueing and its count of missed ticks without code of its own. The tests run Node's own `Console`
 and `timers/promises` beside the shim (`tests/console-class.test.ts`, `tests/timers-promises.test.ts`) and compare output, errors
 and call order.
@@ -601,11 +611,12 @@ queue, watermarks, close events and `signal`), `addAbortListener` ([`events-abor
 `EventEmitterAsyncResource` ([`events-async-resource.ts`](events-async-resource.ts), built on first read over the shim's
 `AsyncResource`), and the statics the emitter reads as it runs: `errorMonitor`, the `captureRejections` accessor on the
 function (Node's, over the prototype's `kCapture`), `captureRejectionSymbol` and `usingDomains`. The argument errors are
-Node's, from [`events-validate.ts`](events-validate.ts). Three things a page cannot do, and what is done instead: a
+Node's, from [`events-validate.ts`](events-validate.ts). The `abort` listeners of `addAbortListener`, of `on`'s and `once`'s
+`signal`, of `util.aborted` and of `timers/promises` run even when an earlier listener calls `stopImmediatePropagation()`,
+as Node's do ([`events-resist.ts`](events-resist.ts): the method is wrapped once, when the first such listener is added).
+Two things a page cannot do, and what is done instead: a
 platform `EventTarget` keeps its listeners out of reach, so `getEventListeners` answers `[]` for one and `setMaxListeners`
-keeps the count under Node's own symbol without ever warning; the listener of `addAbortListener`, of `on`'s `signal`
-and of `once`'s `signal` (on any emitter) is an ordinary `abort` listener, and `once`'s on an `EventTarget` an ordinary event listener,
-which an earlier listener's `stopImmediatePropagation()` can stop, and a `once` so stopped never settles; and
+keeps the count under Node's own symbol without ever warning; and
 `EventEmitterAsyncResource` has the shim's async ids. [`tests/events-statics.test.ts`](tests/events-statics.test.ts) runs
 each beside `node:events`.
 **`zlib`'s classes are Node's, over the libraries Node is built with.** [`zlib-base.ts`](zlib-base.ts) is Node's
@@ -724,15 +735,16 @@ primordials written as the methods they call. Evaluating it does nothing, becaus
 every app starts: the `async_hooks` hook that follows asynchronous work, the capture callback, the `EventEmitter.usingDomains`
 flag, the replacement of `EventEmitter.init` and `emit`, the `process.domain` accessor and the `newListener` handler on
 `process` all come when the first `Domain` is made, so an app that never makes one pays nothing. Implicit binding is that hook,
-so a domain follows an `AsyncResource`, a timer, an immediate, a tick and a microtask, and never a native promise's
-continuation, an `await` or an I/O callback. Node tells `after` only when a timer's, a tick's or an immediate's callback
+so a domain follows an `AsyncResource`, a timer, an immediate, a tick, a microtask, a `then` and an `await` of code the
+plugin reads. A rejection made inside a domain is noted with it, and delivered inside it. Node tells `after` only when a timer's, a tick's or an immediate's callback
 returns, so the domain is still entered when `process._fatalException` takes an error the callback threw; the page's hooks tell
 `after` as the callback unwinds, which would leave the domain first. The `after` that leaves a domain therefore keeps the stack
 it left and the capture callback, and the error, if one comes straight after, puts that stack back before the domain's handler
 runs; the next hook event or the end of the microtask drops it. Only a timer, an immediate, a tick and a microtask do that: an
 `AsyncResource` scope tells `after` from a `finally` in Node as well, so an error thrown inside one is not the domain's. A
-timer's callback that throws is the page's own uncaught error and never reaches `process._fatalException`, so no domain hears
-it; the page's `error` event, which `install` listens for, ends the domains such a throw left entered, as Node's
+timer's callback that throws would be the page's own uncaught error, so the timer wrapper hands it to
+`process._fatalException`; a throw the page does report (a DOM listener's) ends the domains left entered through the
+page's `error` event, which `install` listens for, as Node's
 `_errorHandler` does for every uncaught error. [`tests/domain.test.ts`](tests/domain.test.ts) runs each scenario in a page and in a Node beside it,
 [`tests/domain-page-error.test.ts`](tests/domain-page-error.test.ts) holds the page's `error` event to ending a domain, and
 [`tests/domain-inert.test.ts`](tests/domain-inert.test.ts) holds the evaluation to changing nothing.

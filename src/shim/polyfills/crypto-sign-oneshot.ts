@@ -11,15 +11,16 @@ import { refuseShim } from '../errors.js'
 import { codedError } from '../node-errors.js'
 import { type DsaEncoding, signEcdsa, verifyEcdsa } from './crypto-ecdsa.js'
 import { signEd25519, verifyEd25519 } from './crypto-eddsa.js'
-import type { AsymmetricKey, OkpKey } from './crypto-key-encoding.js'
+import { bytesOf as textOrBytes } from './crypto-bytes.js'
+import type { AsymmetricKey, OkpKey, RsaKey as RsaSigningKey } from './crypto-key-encoding.js'
 import { isMlDsa, isMlKem, isSlhDsa, signEd448, signPq, verifyEd448, verifyPq } from './crypto-pq-algorithms.js'
 import type { PqKey } from './crypto-pq-encoding.js'
 import {
-  type KeyObject, asymmetricKeyOf, bytesOf, createPrivateKey, createPublicKey, invalidValue, isBinary, isCryptoKey, isKeyObject, wrongKeyObjectType, wrongType
+  KeyObject, asymmetricKeyOf, bytesOf, createPrivateKey, createPublicKey, invalidValue, isBinary, isCryptoKey, isKeyObject, wrongKeyObjectType, wrongType
 } from './crypto-key-object.js'
 import { type RsaOptions, signRsa, verifyRsa } from './crypto-rsa-signature.js'
 import { type Digest, defaultDigest, resolveDigest } from './crypto-sign-digest.js'
-import { OPENSSL, openssl, operationFailed, runJob } from './crypto-sign-failure.js'
+import { type Description, OPENSSL, openssl, operationFailed, runJob } from './crypto-sign-failure.js'
 
 const KEY_TYPES = 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, KeyObject, or CryptoKey'
 const DATA_TYPES = 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView'
@@ -73,8 +74,6 @@ const keyRequired = (): Error => codedError(Error, 'ERR_CRYPTO_SIGN_KEY_REQUIRED
 
 // ---------------------------------------------------------------------------------------------------- the key
 
-export const cryptoKeyRefusal = (api: string): Error => refuseShim(api, 'unimplemented', `${api}: it takes a CryptoKey, whose key material the platform gives only asynchronously through crypto.subtle.exportKey.`)
-
 /** The material of a `KeyObject` used as the key of a call: private for `sign`, public or private for `verify`. */
 export function materialOf (key: KeyObject, need: 'private' | 'public'): AsymmetricKey {
   if (key.type === 'secret') throw wrongKeyObjectType('secret', need === 'private' ? 'private' : 'private or public')
@@ -92,12 +91,12 @@ function readKey (key: unknown, need: 'private' | 'public', api: string): Asymme
   const make = need === 'private' ? createPrivateKey : createPublicKey
   const material = (made: KeyObject): AsymmetricKey => materialOf(made, need)
   if (isKeyObject(key)) return material(key)
-  if (isCryptoKey(key)) throw cryptoKeyRefusal(api)
+  if (isCryptoKey(key)) return material(KeyObject.from(key))
   if (typeof key === 'string' || isBinary(key)) return material(make(key))
   if (typeof key !== 'object' || key === null) throw wrongType('key', KEY_TYPES, key)
   const { key: data, format } = key as { key?: unknown, format?: unknown }
   if (isKeyObject(data)) return material(data)
-  if (isCryptoKey(data)) throw cryptoKeyRefusal(api)
+  if (isCryptoKey(data)) return material(KeyObject.from(data))
   if (format !== 'jwk' && typeof data !== 'string' && !isBinary(data)) throw wrongType('key.key', KEY_TYPES, data)
   return material(make(key))
 }
@@ -114,9 +113,21 @@ function refuseUnbuilt (key: AsymmetricKey, options: Options, api: string): void
 /** The signatures that hash for themselves and take a context string: a digest named for one is invalid. */
 const takesContext = (kind: string): boolean => kind === 'ed448' || isMlDsa(kind) || isSlhDsa(kind)
 
+/** What OpenSSL fails a signature with a SHAKE digest with, which no key type takes. */
+function xofFailure (algorithm: unknown, key: AsymmetricKey): Description | undefined {
+  if (typeof algorithm !== 'string' || !/^(rsa-)?shake(128|256)$/i.test(algorithm)) return undefined
+  if (key.kind === 'x25519' || key.kind === 'x448' || isMlKem(key.kind)) return OPENSSL.unsupportedKeyType
+  return key.kind === 'rsa' || key.kind === 'rsa-pss' ? OPENSSL.digestNotAllowed : OPENSSL.invalidDigest
+}
+
+const fail = (description: Description): never => { throw openssl(description) }
+
 /** What a job does with a key of each type, once the key is read: the failures here are OpenSSL's, not the arguments'. */
 function checkInit (key: AsymmetricKey, digest: Digest | undefined, context: Uint8Array | undefined): void {
-  if (key.kind === 'x25519' || key.kind === 'x448' || isMlKem(key.kind)) throw openssl(OPENSSL.unsupportedKeyType)
+  if (key.kind === 'x25519' || key.kind === 'x448' || isMlKem(key.kind)) {
+    if (context !== undefined && context.length > 0) throw operationFailed('Context parameter is unsupported')
+    throw openssl(OPENSSL.unsupportedKeyType)
+  }
   if (takesContext(key.kind)) {
     if (digest !== undefined) throw openssl(OPENSSL.invalidDigest)
     if (context !== undefined && context.length > 255) throw codedError(RangeError, 'ERR_OUT_OF_RANGE', 'context string must be at most 255 bytes')
@@ -146,6 +157,51 @@ function verifyJob (key: AsymmetricKey, digest: Digest | undefined, data: Uint8A
   return verifyEd25519(publicKey, data, signature)
 }
 
+// ---------------------------------------------------------------------------------------------------- the streams
+
+/** Takes the digest of what a `Sign` or a `Verify` was fed, which spends the object. */
+type Spend = () => Uint8Array
+
+/**
+ * `Sign#sign` up to the digest: the key and the options are read, and refused, before the object is spent. The result
+ * signs the digest of `digest` that `spend` gives.
+ */
+export function preparedSignature (key: unknown, api: string, refuseKey: () => void): (digest: Digest, spend: Spend) => Buffer {
+  if (!key) throw keyRequired()
+  const options = readOptions(key)
+  const material = readKey(key, 'private', api)
+  refuseKey()
+  refuseUnbuilt(material, options, api)
+  return (digest, spend) => {
+    return runJob(() => {
+      checkInit(material, digest, options.context)
+      const hash = spend()
+      return material.kind === 'ec' ? signEcdsa(material, hash, options.dsaEncoding) : signRsa(material as RsaSigningKey, digest, hash, options, true)
+    }, (signature) => Buffer.from(signature), undefined)!
+  }
+}
+
+/** `Verify#verify` up to the digest, as `preparedSignature` is `Sign#sign`: Node reads the signature after the options. */
+export function preparedVerification (
+  key: unknown, signature: unknown, encoding: unknown, api: string, refuseKey: () => void
+): (digest: Digest, spend: Spend) => boolean {
+  // A key that is no string, buffer or object fails on its type before any option is read from it.
+  if (typeof key !== 'string' && (typeof key !== 'object' || key === null)) readKey(key, 'public', api)
+  const options = readOptions(key)
+  const proof = textOrBytes(signature, 'signature', encoding).slice()
+  const material = readKey(key, 'public', api)
+  refuseKey()
+  refuseUnbuilt(material, options, api)
+  return (digest, spend) => {
+    return runJob(() => {
+      checkInit(material, digest, options.context)
+      const hash = spend()
+      if (material.kind === 'ec') return verifyEcdsa(material, hash, proof, options.dsaEncoding)
+      return verifyRsa(material as RsaSigningKey, digest, hash, proof, options, true)
+    }, (valid) => valid, undefined)!
+  }
+}
+
 // ---------------------------------------------------------------------------------------------------- the members
 
 function checkAlgorithm (algorithm: unknown, callback: unknown): void {
@@ -159,9 +215,10 @@ export function sign (algorithm: unknown, data: unknown, key: unknown, callback?
   if (!key) throw keyRequired()
   const options = readOptions(key)
   const material = readKey(key, 'private', 'crypto.sign')
-  const digest = resolveDigest(algorithm as string | null | undefined, 'crypto.sign')
+  const xof = xofFailure(algorithm, material)
+  const digest = xof === undefined ? resolveDigest(algorithm as string | null | undefined, 'crypto.sign') : undefined
   refuseUnbuilt(material, options, 'crypto.sign')
-  return runJob(() => signJob(material, digest, bytes, options), (signature) => Buffer.from(signature), callback)
+  return runJob(() => xof !== undefined ? fail(xof) : signJob(material, digest, bytes, options), (signature) => Buffer.from(signature), callback)
 }
 
 export function verify (algorithm: unknown, data: unknown, key: unknown, signature: unknown, callback?: unknown): boolean | undefined {
@@ -171,8 +228,9 @@ export function verify (algorithm: unknown, data: unknown, key: unknown, signatu
   const options = readOptions(key)
   if (!ArrayBuffer.isView(signature)) throw wrongType('signature', VIEW_TYPES, signature)
   const material = readKey(key, 'public', 'crypto.verify')
-  const digest = resolveDigest(algorithm as string | null | undefined, 'crypto.verify')
+  const xof = xofFailure(algorithm, material)
+  const digest = xof === undefined ? resolveDigest(algorithm as string | null | undefined, 'crypto.verify') : undefined
   refuseUnbuilt(material, options, 'crypto.verify')
   const proof = bytesOf(signature).slice()
-  return runJob(() => verifyJob(material, digest, bytes, proof, options), (valid) => valid, callback)
+  return runJob(() => xof !== undefined ? fail(xof) : verifyJob(material, digest, bytes, proof, options), (valid) => valid, callback)
 }

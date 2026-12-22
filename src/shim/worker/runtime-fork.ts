@@ -8,6 +8,7 @@
 import { Buffer } from 'buffer'
 import { Readable } from 'stream'
 import { installSignals } from '../child-signals.js'
+import { useMaker } from './child-threads.js'
 import { installGlobals } from '../globals.js'
 import { Console } from '../polyfills/console-class.js'
 import { createRequire } from '../polyfills/module.js'
@@ -17,6 +18,7 @@ import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../virtual-root.js'
 import { Liveness, trackScope } from './liveness.js'
 import { createOrivonClient } from './orivon-client.js'
 import { pipeStdin, publishStdin } from './stdin-stream.js'
+import type { PageMail } from './page-wait.js'
 import type { ParentChannel } from './parent.js'
 import { FORK_LIVENESS_SYMBOL } from './symbols.js'
 import { isInternalMessage, type ForkStart, type StreamName, type ToWorker } from './protocol.js'
@@ -74,7 +76,7 @@ function serialize (message: unknown, serialization: ForkStart['serialization'])
  * caller's own ref counts as still open (an IPC channel for a fork, a ref'd
  * parentPort listener for a thread).
  */
-export function setupChildProcess (scope: ForkScope, parent: ParentChannel, start: { type: 'fork' | 'thread', argv: readonly string[], env: Readonly<Record<string, string>>, cwd: string, pid?: number, ppid?: number, orivon: MessagePort, stdinPipe?: SharedArrayBuffer }): ChildProcessSetup {
+export function setupChildProcess (scope: ForkScope, parent: ParentChannel, start: { type: 'fork' | 'thread', argv: readonly string[], env: Readonly<Record<string, string>>, cwd: string, pid?: number, ppid?: number, orivon: MessagePort, stdinPipe?: SharedArrayBuffer, orivonMail?: PageMail }): ChildProcessSetup {
   // The runtime installed these before its polyfills loaded (early-globals.ts); a test scope has none yet.
   if (scope.process === undefined) installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, scope)
   const proc = scope.process as BaseProcess
@@ -89,7 +91,7 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
     end(code)
   }, (run) => { later(run) })
   const later = trackScope(scope as Parameters<typeof trackScope>[0], liveness)
-  scope.orivon = createOrivonClient(start.orivon, liveness)
+  scope.orivon = createOrivonClient(start.orivon, liveness, start.orivonMail)
   scope.Buffer = Buffer
   // esbuild's `__require` helper reads a global `require` when its call runs; the module
   // set-up runs before any of the app's code, so a bundle's dynamic require finds this one.
@@ -152,7 +154,13 @@ export function setupChildProcess (scope: ForkScope, parent: ParentChannel, star
     end(1)
   }
   scope.addEventListener('error', (event) => { event.preventDefault(); crash((event as ErrorEvent).error) })
-  scope.addEventListener('unhandledrejection', (event) => { event.preventDefault(); crash((event as PromiseRejectionEvent).reason, true) })
+  scope.addEventListener('unhandledrejection', (event) => {
+    event.preventDefault()
+    const { reason } = event as PromiseRejectionEvent
+    const carrier = (globalThis as { $oc$?: { inFailureFrame: (reason: unknown, fn: () => void) => void } }).$oc$
+    if (carrier === undefined) crash(reason, true)
+    else carrier.inFailureFrame(reason, () => { crash(reason, true) })
+  })
 
   return { proc, liveness, write, end, crash }
 }
@@ -186,6 +194,7 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
   const { proc: baseProc, liveness, crash } = setupChildProcess(scope, parent, start)
   routeConsole(scope.console, baseProc)
   const proc = baseProc as ForkProcess
+  if (start.threadMaker !== undefined) useMaker(start.threadMaker)
   ;(scope as unknown as Record<symbol, Liveness>)[FORK_LIVENESS_SYMBOL] = liveness
   proc.connected = true
   proc._handleQueue = null

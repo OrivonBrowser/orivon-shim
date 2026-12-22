@@ -3,6 +3,7 @@
 // key holds. SLH-DSA has no `crypto.subtle` form in Node, only `KeyObject`s. Not constant-time.
 
 import { Buffer } from 'buffer'
+import { codedError } from '../../node-errors.js'
 import {
   type AsymmetricKey, type OkpKey, decodeAsymmetricDer, encodeJwk, encodePkcs8, encodeSpki, hasPrivatePart, publicPart
 } from '../crypto-key-encoding.js'
@@ -12,6 +13,7 @@ import {
   verifyPq, x448Secret
 } from '../crypto-pq-algorithms.js'
 import { type PqKey, encodePqPkcs8, pqFromPublic } from '../crypto-pq-encoding.js'
+import { firstElement } from './der.js'
 import { dataError, invalidAccessError, notSupportedError, operationError, syntaxError } from './errors.js'
 import { type AlgorithmImplementation, type KeyRecord, type NormalizedAlgorithm, type ShimKeyFormat, registerAlgorithm } from './registry.js'
 import { checkUsages } from './usages.js'
@@ -79,7 +81,7 @@ function generateKey (profile: Profile, extractable: boolean, usages: readonly K
 function fromDer (profile: Profile, der: Uint8Array, wantPrivate: boolean): AsymmetricKey {
   let key: AsymmetricKey
   try {
-    const decoded = decodeAsymmetricDer(der.slice())
+    const decoded = decodeAsymmetricDer(firstElement(der))
     if (!('key' in decoded) || hasPrivatePart(decoded.key) !== wantPrivate || (!wantPrivate && decoded.form !== 'spki')) throw new Error('der type')
     key = decoded.key
   } catch (error) {
@@ -165,6 +167,9 @@ function importKey (profile: Profile, format: ShimKeyFormat, data: Uint8Array | 
   return record(profile, key, extractable, granted)
 }
 
+/** What an export that needs the seed of a key read without it fails with, `cause` and all. */
+const noSeed = (): DOMException => operationError(FAILED, codedError(Error, 'ERR_CRYPTO_OPERATION_FAILED', 'Failed to get raw seed'))
+
 function exportKey (profile: Profile, format: ShimKeyFormat, key: KeyRecord): Uint8Array | JsonWebKey {
   const held = material(key)
   const unable = (): DOMException => notSupportedError(`Unable to export ${profile.name} ${key.type} key using ${format} format`)
@@ -179,7 +184,7 @@ function exportKey (profile: Profile, format: ShimKeyFormat, key: KeyRecord): Ui
     case 'pkcs8':
       if (!isPrivate) throw unable()
       if (isCurve) return encodePkcs8(held)
-      if (ml.seed === undefined) throw operationError(FAILED)
+      if (ml.seed === undefined) throw noSeed()
       return encodePqPkcs8(ml, 'seed')
     case 'jwk': {
       if (isMlKem(profile.kind)) throw unable()
@@ -193,7 +198,7 @@ function exportKey (profile: Profile, format: ShimKeyFormat, key: KeyRecord): Ui
       return (isCurve ? curve.publicKey : ml.publicKey).slice()
     case 'raw-seed':
       if (!isPrivate || isCurve) throw unable()
-      if (ml.seed === undefined) throw operationError(FAILED)
+      if (ml.seed === undefined) throw noSeed()
       return ml.seed.slice()
     default:
       throw unable()
@@ -208,7 +213,9 @@ function getPublicKey (profile: Profile, key: KeyRecord, usages: readonly KeyUsa
 /** The `context` of a signature: up to 255 bytes. */
 function contextOf (algorithm: NormalizedAlgorithm): Uint8Array | undefined {
   const context = bytes(algorithm['context'])
-  if (context !== undefined && context.length > 255) throw operationError(FAILED)
+  if (context !== undefined && context.length > 255) {
+    throw operationError(FAILED, codedError(RangeError, 'ERR_OUT_OF_RANGE', 'context string must be at most 255 bytes'))
+  }
   return context
 }
 

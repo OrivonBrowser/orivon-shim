@@ -23,15 +23,17 @@ const parent: ParentChannel = {
 // Imported where the thread starts, not here: `worker_threads` reads the thread's identity as it evaluates, which the
 // runtime publishes only once a thread's start has arrived.
 const loadThreadBuiltins: LoadThreadBuiltins = async () => {
-  const [workerThreads, childProcess, wasi] = await Promise.all([
-    import('../polyfills/worker-threads.js'), import('../child-process/index.js'), import('../wasi/node-wasi.js')
+  const [workerThreads, childProcess, wasi, test] = await Promise.all([
+    import('../polyfills/worker-threads.js'), import('../child-process/index.js'), import('../wasi/node-wasi.js'), import('../test-runner/index.js')
   ])
-  return { worker_threads: workerThreads.default, child_process: childProcess.default, wasi: wasi.default }
+  return { worker_threads: workerThreads.default, child_process: childProcess.default, wasi: wasi.default, 'node:test': test.default }
 }
 
 scope.onmessage = (event) => {
   const message = event.data
-  if (message.type === 'spawn') void runSpawn(message, parent).finally(() => { scope.close() })
+  // A spare started ahead of the thread it will run says it is up (page-wait.ts).
+  if ((message as { type: string }).type === 'warm') scope.postMessage({ type: 'warm' }, [])
+  else if (message.type === 'spawn') void runSpawn(message, parent).finally(() => { scope.close() })
   else if (message.type === 'fork') void runFork(message, parent, scope, async (url) => await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ url))
   else if (message.type === 'thread') void runThread(message, parent, scope, async (url) => await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ url), loadThreadBuiltins)
   else for (const handler of handlers) handler(message)

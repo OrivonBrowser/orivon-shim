@@ -4,12 +4,12 @@ import { OrivonShimError, refuseShim } from '../errors.js'
 
 describe('refusingProxy, reused from src/shim-electron/ with this package\'s own error type', () => {
   it('serves every property already on the wrapped object unchanged', () => {
-    const wrapped = refusingProxy({ known: () => 'ok' }, (prop) => refuseShim(prop, 'unimplemented', prop))
+    const wrapped = refusingProxy({ known: () => 'ok' }, (prop) => refuseShim(prop, 'unimplemented', prop), ['missing', 'other'])
     expect(wrapped.known()).toBe('ok')
   })
 
   it('lets the `in` operator report an absent member truthfully -- the one idiom that was never affected by A169, since `in` never goes through `get`', () => {
-    const wrapped = refusingProxy({}, (prop) => refuseShim(prop, 'unimplemented', prop))
+    const wrapped = refusingProxy({}, (prop) => refuseShim(prop, 'unimplemented', prop), ['missing', 'other'])
     expect('missing' in wrapped).toBe(false)
   })
 })
@@ -23,7 +23,7 @@ describe('refusingProxy, reused from src/shim-electron/ with this package\'s own
 // safe, and only an actual call still throws the named refusal.
 describe('a read of an unimplemented member is safe; only a call still refuses by name (A169)', () => {
   function wrapped (): Record<string, unknown> {
-    return refusingProxy({}, (prop) => refuseShim(`x.${prop}`, 'unimplemented', `no x.${prop}`)) as Record<string, unknown>
+    return refusingProxy({}, (prop) => refuseShim(`x.${prop}`, 'unimplemented', `no x.${prop}`), ['y', 'z', 'Thing', 'missing', 'Missing']) as Record<string, unknown>
   }
 
   it('does not throw reading it, unlike before A169 -- and typeof reports the same "callable" answer real Node gives for a method it actually has, since a throwing function is still a function', () => {
@@ -67,7 +67,7 @@ describe('a read of an unimplemented member is safe; only a call still refuses b
 // that named nothing.
 describe('an unbuilt member behaves like a constructor that refuses by name', () => {
   function wrapped (): Record<string, new (...args: unknown[]) => object> {
-    return refusingProxy({}, (prop) => refuseShim(`x.${prop}`, 'unimplemented', `no x.${prop}`)) as Record<string, new (...args: unknown[]) => object>
+    return refusingProxy({}, (prop) => refuseShim(`x.${prop}`, 'unimplemented', `no x.${prop}`), ['y', 'z', 'Thing', 'missing', 'Missing']) as Record<string, new (...args: unknown[]) => object>
   }
 
   it('`new` throws the named refusal, not "is not a constructor"', () => {

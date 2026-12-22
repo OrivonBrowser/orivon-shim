@@ -337,7 +337,7 @@ describe('the Electron files', () => {
   // is minified whole. The Worker's script is minified but for its whitespace, because esbuild writes the comments
   // inside an `import()` (the three marks a site's bundler reads, tested below) only while it leaves whitespace alone.
   // Names are kept in both: `fs.readFile.name`, `socket.constructor.name` and the names of errors are what a program sees.
-  // The budgets are the measured sizes (13.44 MB and 14.47 MB) and about a tenth more, and a size never decides whether a Node
+  // The budgets are the measured sizes (15.04 MB and 16.40 MB) and about a tenth more, and a size never decides whether a Node
   // feature is built. Both scripts hold every built-in, each twice (once as the module, once inside the Worker runtime the
   // script embeds): the `crypto` modules (keys, signatures, key derivation, primes, ECDH, certificates) among them, `tls`
   // with the list of root certificates `tls.rootCertificates` answers, about 209 KB of base64 no minifier shortens, and
@@ -350,17 +350,18 @@ describe('the Electron files', () => {
     // answers: about 209 KB of base64 no minifier shortens, held twice in each script (once as the `tls` module, once inside
     // the Worker runtime the script embeds). They also hold `amaro`, the TypeScript engine `module.stripTypeScriptTypes`
     // requires on its first call: 3.5 MB of source, most of it its WebAssembly module in base64, held twice the same way.
+    // And the cipher engine of `crypto`, OpenSSL's ciphers as about 650 KB of base64, held twice too.
     // Each budget is the measured size, those two included, with about a tenth of headroom.
     it('writes the shared runtime minified: well under its size as written, a few hundred lines, no module header', () => {
       const code = read('runtime.js')
-      expect(code.length).toBeLessThan(14_780_000)
+      expect(code.length).toBeLessThan(17_100_000)
       expect(code.split('\n').length).toBeLessThan(2000)
       expect(code).not.toMatch(/^\/\/ src\/shim/m)
     })
 
     it('writes the script of a utility process\'s Worker with its names and syntax minified, and its marks kept', () => {
       const code = read('utility-process.js')
-      expect(code.length).toBeLessThan(15_930_000)
+      expect(code.length).toBeLessThan(18_450_000)
       expect(code).toContain('// src/shim/child-process/utility-worker.ts')
       // `const`, `let` and the names of a module's own variables are short: the longest identifier a module declares at its top level is not written out.
       expect(code).not.toContain('function launchUtilityProcess')

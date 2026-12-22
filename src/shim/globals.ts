@@ -681,6 +681,11 @@ export function installGlobals (
   // True while reportToPage hands the page an error the program's listeners have already had.
   let reporting = false
 
+  /** The context carrier (async-context/carrier.ts), where the bundle holds one. */
+  function carrying (): { readonly failures?: unknown, inFailureFrame: (reason: unknown, fn: () => void) => void } | undefined {
+    return (globalThis as { $oc$?: ReturnType<typeof carrying> }).$oc$
+  }
+
   function listenWhile (wanted: boolean, type: string, listener: (event: never) => void): void {
     if (wanted === pageListeners.has(type) || typeof target.addEventListener !== 'function') return
     if (wanted) { pageListeners.add(type); target.addEventListener(type, listener) } else { pageListeners.delete(type); target.removeEventListener?.(type, listener) }
@@ -688,7 +693,7 @@ export function installGlobals (
 
   function followListeners (): ShimProcess {
     if (host.end === undefined) {
-      const wanted = captureCallback !== null || UNCAUGHT_EVENTS.some((name) => listenerCountOf(name) > 0)
+      const wanted = captureCallback !== null || carrying()?.failures !== undefined || UNCAUGHT_EVENTS.some((name) => listenerCountOf(name) > 0)
       listenWhile(wanted, 'error', onPageError)
       listenWhile(wanted, 'unhandledrejection', onPageRejection)
       listenWhile(wanted, 'rejectionhandled', onPageRejectionHandled)
@@ -698,13 +703,21 @@ export function installGlobals (
   }
 
   function onPageError (event: { error?: unknown, message?: unknown, preventDefault: () => void }): void {
-    // A resource that failed to load is no ErrorEvent; a script of another origin's tells nothing of what it threw.
-    if (reporting || !('error' in event) || (event.error === null && event.message === 'Script error.')) return
+    // A resource that failed to load is no ErrorEvent. A null `error` is a thrown null only under Chromium's message for
+    // one: a ResizeObserver's loop notice, a page Worker's error and another origin's script carry null and threw nothing here.
+    if (reporting || !('error' in event) || (event.error === null && event.message !== 'Uncaught null')) return
     if (fatalException(event.error, false)) event.preventDefault()
   }
 
-  // Node's default mode: a rejection with no 'unhandledRejection' listener is an uncaught exception.
+  // Node's default mode: a rejection with no 'unhandledRejection' listener is an uncaught exception. Both are heard in
+  // the context the promise failed in, which the page's event does not name.
   function onPageRejection (event: { reason: unknown, promise: unknown, preventDefault: () => void }): void {
+    const carrier = carrying()
+    if (carrier === undefined) rejected(event)
+    else carrier.inFailureFrame(event.reason, () => { rejected(event) })
+  }
+
+  function rejected (event: { reason: unknown, promise: unknown, preventDefault: () => void }): void {
     if (listenerCountOf('unhandledRejection') > 0) {
       event.preventDefault()
       emit('unhandledRejection', event.reason, event.promise)
@@ -1990,7 +2003,6 @@ export function installGlobals (
         getLoadAvg: (into: ArrayLike<number> & { [index: number]: number }) => { os.loadavg().forEach((value, at) => { into[at] = value }) },
         getUptime: () => os.uptime(),
         getTotalMem: () => os.totalmem(),
-        // os.freemem() answers Number.MAX_VALUE: the engine's free heap is the one memory figure a page has.
         getFreeMem: () => process.availableMemory(),
         getHomeDirectory: () => os.homedir(),
         getAvailableParallelism: () => os.availableParallelism(),

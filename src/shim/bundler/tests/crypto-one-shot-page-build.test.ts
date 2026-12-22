@@ -1,5 +1,5 @@
 // The `crypto` members of the one-shot, comparison, ECDH and OpenSSL-state files, in the build a page gets: `hash` over the
-// JavaScript `createHash`, the ECDH class over elliptic, and `getCipherInfo` for the names the JavaScript `createCipheriv`
+// JavaScript `createHash`, the ECDH class over elliptic, and `getCipherInfo` for the names `createCipheriv`
 // lists. One program is bundled through the plugin and run in a fresh Node, which reads the shim's `crypto` and Node's own
 // side by side (`process.getBuiltinModule`, which the plugin leaves alone), as `crypto-page-build.test.ts` does.
 
@@ -60,15 +60,15 @@ out.ecdhShape = {
 }
 out.ecdhRefusals = ['ed25519', 'secp256r1', 'foo', 'secp192k1'].map((curve) => [curve, attempt(() => shim.createECDH(curve)).threw?.[2].slice(0, 70), attempt(() => real.createECDH(curve)).threw?.[2]])
 
-// getCipherInfo: every name the page's createCipheriv lists has Node's answer, every other name has none.
+// getCipherInfo: every name createCipheriv lists has Node's answer, a name Node has no cipher for has none.
 out.cipherNames = shim.getCiphers().length
 out.cipherInfo = shim.getCiphers().filter((name) => JSON.stringify(shim.getCipherInfo(name)) !== JSON.stringify(real.getCipherInfo(name)))
 out.cipherInfoMissing = shim.getCiphers().filter((name) => shim.getCipherInfo(name) === undefined)
-out.cipherUnlisted = ['aes-128-xts', 'chacha20-poly1305', 'camellia-128-cbc', 'nope'].map((name) => shim.getCipherInfo(name))
+out.cipherUnlisted = ['aes-128-cbc-cts', 'camellia-128-gcm', 'sha256', 'nope'].map((name) => shim.getCipherInfo(name))
 out.cipherUsable = shim.getCiphers().every((name) => {
   const info = shim.getCipherInfo(name)
-  const cipher = shim.createCipheriv(name, Buffer.alloc(info.keyLength, 1), Buffer.alloc(info.ivLength ?? 0, 2))
-  return Buffer.concat([cipher.update('hello world'), cipher.final()]).length > 0
+  const cipher = shim.createCipheriv(name, Buffer.from(Array.from({ length: info.keyLength }, (_, at) => at)), Buffer.alloc(info.ivLength ?? 0, 2), /-(ccm|ocb)$/i.test(name) ? { authTagLength: 16 } : undefined)
+  return Buffer.concat([cipher.update('sixteen bytes ok'), cipher.final()]).length > 0
 })
 
 // timingSafeEqual and the OpenSSL state.
@@ -155,14 +155,14 @@ describe('ECDH in the page\'s build', () => {
 })
 
 describe('getCipherInfo in the page\'s build', () => {
-  it('answers, as Node does, for each of the 35 names the JavaScript getCiphers lists, and each can be used', () => {
-    expect(out.cipherNames).toBe(35)
+  it('answers, as Node does, for each of the 134 names getCiphers lists, and each can be used', () => {
+    expect(out.cipherNames).toBe(134)
     expect(out.cipherInfo).toEqual([])
     expect(out.cipherInfoMissing).toEqual([])
     expect(out.cipherUsable).toBe(true)
   })
 
-  it('has no answer for a cipher the page cannot run, where Node has one', () => {
+  it('has no answer for a name Node has no cipher for', () => {
     expect(out.cipherUnlisted).toEqual([null, null, null, null])
   })
 })

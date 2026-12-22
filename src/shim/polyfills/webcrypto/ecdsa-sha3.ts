@@ -4,6 +4,7 @@
 import { Buffer } from 'buffer'
 import { p256, p384, p521 } from '@noble/curves/nist.js'
 import { KeyObject } from '../crypto-key-object.js'
+import { keyFacts } from './keys.js'
 import { SHA3 } from './mac.js'
 import type { NormalizedAlgorithm } from './registry.js'
 import { fromBase64Url } from './secret.js'
@@ -12,7 +13,7 @@ const CURVES = { 'P-256': p256, 'P-384': p384, 'P-521': p521 }
 
 /** A signature as r and s side by side, or whether `signature` is one. */
 export function ecdsaSha3 (algorithm: NormalizedAlgorithm, key: CryptoKey, data: Uint8Array, signature?: Uint8Array): ArrayBuffer | boolean {
-  const curve = CURVES[(key.algorithm as EcKeyAlgorithm).namedCurve as keyof typeof CURVES]
+  const curve = CURVES[keyFacts(key).algorithm.namedCurve as keyof typeof CURVES]
   const jwk = (KeyObject.from(key) as unknown as { export: (options: object) => JsonWebKey }).export({ format: 'jwk' })
   const digest = SHA3[(algorithm.hash as { name: keyof typeof SHA3 }).name](data)
   const options = { prehash: false, lowS: false, format: 'compact' } as const

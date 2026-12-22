@@ -2,7 +2,7 @@
 
 import { implementationFor } from './dispatch.js'
 import { cannotImport, syntaxError } from './errors.js'
-import { shimKey } from './keys.js'
+import { keyFacts, shimKey } from './keys.js'
 import { platformImport } from './platform.js'
 import type { KeyRecord, NormalizedAlgorithm, ShimKeyFormat } from './registry.js'
 import { genericSecret } from './secret.js'
@@ -29,6 +29,7 @@ export async function importNormalized (format: ShimKeyFormat, data: Uint8Array 
     }
     key = await platformImport(format, data, algorithm, extractable, usages)
   }
-  nonEmpty(key.type, key.usages, 'importing')
+  const made = keyFacts(key)
+  nonEmpty(made.type, made.usages, 'importing')
   return key
 }
