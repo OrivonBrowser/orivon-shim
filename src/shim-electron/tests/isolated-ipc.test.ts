@@ -120,6 +120,15 @@ describe('a data: page of a window that gives its page Node', () => {
   })
 })
 
+describe('the first window over a page with an origin of its own', () => {
+  it('has the size of the tab it fills, though the page says none', async () => {
+    const it = await start(`await first.loadURL(${JSON.stringify(page(''))}); log('size ' + first.getContentSize().join('x'))`)
+    const { innerWidth, innerHeight } = it.tab.view as unknown as { innerWidth: number, innerHeight: number }
+    expect(it.log).toContain(`size ${innerWidth}x${innerHeight}`)
+    expect(innerWidth).toBeGreaterThan(0)
+  })
+})
+
 describe('what no page has', () => {
   it.each([
     ['no Node integration', {}],
