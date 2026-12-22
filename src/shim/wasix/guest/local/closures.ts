@@ -3,11 +3,12 @@
 // can a program allocate one: the rest are told it is not supported, as by Wasmer.
 
 import type { ClosureDescription, ClosureStore, Guest, LocalFamily } from '../types.js'
+import { sharedClosureStore, watchLibraries } from '../dynamic/shared.js'
 import { closureModule, instantiateClosure, signatureKey, type Signature } from '../trampoline.js'
 import type { ScalarKind } from '../wasm-writer.js'
 import { dynamicCallFunctions, isKind, VALUE_TYPES } from './dynamic-call.js'
 import { Errno } from './errnos.js'
-import { linkOf, signaturesOf, stackPointerOf, tableOf } from './functions.js'
+import { addTypes, linkOf, signaturesOf, stackPointerOf, tableOf } from './functions.js'
 
 /** The most values a WebAssembly function may take or return. */
 const MOST_VALUES = 1000
@@ -78,7 +79,11 @@ export function applyClosure (guest: Guest, slot: number, description: ClosureDe
 
 export const closuresFunctions: LocalFamily = (guest) => {
   const linked = guest.run.info.dynamic !== undefined
-  if (linked) guest.closureStore ??= new LocalClosureStore(guest)
+  if (linked) {
+    // Every thread of a program that loads libraries has its own table, so its slots are recorded for all of them.
+    guest.closureStore ??= sharedClosureStore(guest, applyClosure, new LocalClosureStore(guest))
+    watchLibraries(guest, (info) => { addTypes(guest, info.types) })
+  }
   const supported = (): ClosureStore | undefined => linked ? guest.closureStore : undefined
 
   const allocate = (at: number): number => {

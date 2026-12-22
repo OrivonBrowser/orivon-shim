@@ -35,6 +35,10 @@ other way) or a `node:` module outside `tests/`.
   but the first keeps its C stack in pages the guest grows, 1 MiB for the first 32 and 128 KiB after. A closure
   and the loading of a call's arguments are small modules the guest writes (`guest/trampoline.ts`), so no
   JavaScript frame stands between them and the program.
+- **Libraries** (`dlopen`, and a program linked with shared libraries) are linked in each thread, over the shared
+  memory and its own table (`guest/dynamic/`). The kernel finds and reads the files and keeps a record of what was
+  placed where; every thread repeats it in order, so all agree. A change to a table waits until every other thread
+  that runs has repeated it, which a thread that only computes does at its next call. Nothing is ever unloaded.
 - **Waiting** in the kernel is one primitive, `call.wait`: a condition variable over `Waitable`s. A signal ends
   any wait with INTR, and the end of the process ends every wait.
 - **Ending** a thread is a wasm trap, never a JavaScript exception: a program's `catch_all` catches the latter.
