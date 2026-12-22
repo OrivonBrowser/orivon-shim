@@ -157,12 +157,17 @@ describe('installGlobals', () => {
   })
 
   describe('process.nextTick', () => {
+    // A tick queued behind the ones under test: when it runs, they have.
+    const ticked = async (target: GlobalsTarget): Promise<void> => {
+      await new Promise<void>((resolve) => { target.process?.nextTick(resolve) })
+    }
+
     it('defers the callback past the current synchronous run', async () => {
       const { target } = install()
       const order: string[] = []
       target.process?.nextTick(() => order.push('tick'))
       order.push('sync')
-      await Promise.resolve()
+      await ticked(target)
       expect(order).toEqual(['sync', 'tick'])
     })
 
@@ -170,18 +175,12 @@ describe('installGlobals', () => {
       const { target } = install()
       const seen: unknown[] = []
       target.process?.nextTick((a: unknown, b: unknown) => { seen.push(a, b) }, 'x', 42)
-      await Promise.resolve()
+      await ticked(target)
       expect(seen).toEqual(['x', 42])
     })
 
-    // THE RULE THIS TASK EXISTS FOR.
-    //
-    // A callback that throws must be OBSERVED, not dropped. The naive
-    // `queueMicrotask(() => fn(...args))` polyfill this replaces does not
-    // give Node's usual guarantee here -- see the long comment on `nextTick`
-    // in globals.ts for what was actually verified about where that
-    // exception goes instead. Either way, this shim must not depend on
-    // ambient behaviour: reportError is the one channel that must see it.
+    // A callback that throws must be observed, not dropped: reportError is the channel that must see it, never a
+    // throw left to where the engine sends one of a microtask.
     it('routes a thrown exception to reportError instead of swallowing it', async () => {
       const { target, reportError } = install()
       const boom = new Error('nextTick callback blew up')
@@ -189,7 +188,7 @@ describe('installGlobals', () => {
       expect(() => target.process?.nextTick(() => { throw boom })).not.toThrow()
       expect(reportError).not.toHaveBeenCalled() // not yet -- nextTick is deferred
 
-      await Promise.resolve()
+      await ticked(target)
 
       expect(reportError).toHaveBeenCalledExactlyOnceWith(boom, 'nextTick')
     })
@@ -200,7 +199,7 @@ describe('installGlobals', () => {
 
       target.process?.nextTick(() => { throw new Error('first callback blows up') })
       target.process?.nextTick(after)
-      await Promise.resolve()
+      await ticked(target)
 
       expect(after).toHaveBeenCalledOnce()
       expect(reportError).toHaveBeenCalledOnce()
@@ -213,7 +212,7 @@ describe('installGlobals', () => {
 
       target.process?.nextTick(() => { throw first })
       target.process?.nextTick(() => { throw second })
-      await Promise.resolve()
+      await ticked(target)
 
       expect(reportError).toHaveBeenNthCalledWith(1, first, 'nextTick')
       expect(reportError).toHaveBeenNthCalledWith(2, second, 'nextTick')

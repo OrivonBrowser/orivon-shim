@@ -211,7 +211,7 @@ export function connectTls (options: TlsConnectOptions, callback?: () => void): 
   if (callback !== undefined) socket.once('secureConnect', callback)
   const refusal = socket.planRefusal()
   if (refusal !== undefined) {
-    queueMicrotask(() => socket.destroy(refusal))
+    process.nextTick(() => socket.destroy(refusal))
     return socket
   }
   if (typeof options.timeout === 'number') socket.setTimeout(options.timeout)
