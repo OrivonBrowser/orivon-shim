@@ -46,7 +46,7 @@ describe('a program that names one', () => {
     ['always', "const Database = require('better-sqlite3')\nglobalThis.out = typeof Database\n"]
   ])('is held by a top-level await in an ES module (%s)', async (need, source) => {
     const built = await build({ 'app.js': source }, 'esm')
-    expect(built.text).toContain(`begin("${need}")`)
+    expect(built.text).toContain(`begin("${need}", false)`)
     expect(built.text).toContain('await held')
     expect(built.emitted).toBe(true)
     expect(built.warnings.join()).toContain('"orivon-shim-sync-agent.js"')

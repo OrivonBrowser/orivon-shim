@@ -319,7 +319,7 @@ export class Worker extends EventEmitter {
     // `HostStart` no longer has a thread member at all.
     // Where a root makes this realm's threads (../worker/hosted-workers.ts), the request leaves before `new Worker` returns.
     const request = hub.requestWorker
-    let createWorker = request === undefined ? undefined : (workerName: string): Worker | ReturnType<typeof hostedWorker> => hostedWorker(request, workerName)
+    let createWorker = request === undefined ? undefined : (workerName: string): globalThis.Worker | ReturnType<typeof hostedWorker> => hostedWorker(request, workerName)
     // On a page that waits, the thread is started before `new Worker` returns: in the spare, which can run at once.
     if (createWorker === undefined && pageWaits()) createWorker = (workerName) => takeThreadWorker(child, workerName)
     void launchChild(child, label, threadStart as unknown as HostStart, () => threadStart, [portChannel.port2, control.port2, ...transferList], false, createWorker, createWorker !== undefined)
