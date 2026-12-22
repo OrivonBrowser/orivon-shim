@@ -10,9 +10,10 @@ import { builtinModules, createRequire } from 'node:module'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OnResolveArgs, OnResolveResult, Plugin, PluginBuild, TransformFailure } from 'esbuild'
-import { registerLoadEnv } from './load-env.ts'
-import { registerSyncChild } from './sync-child.ts'
+import { FEATURE_MODULES, namedFeaturesStep } from './named-features.ts'
 import { registerOptions } from './plugin-options.ts'
+import { registerSourcePass } from './source-pass.ts'
+import { registerSyncHold } from './sync-agent.ts'
 
 interface AliasTable {
   readonly virtualRoot: string
@@ -381,7 +382,7 @@ export interface StandIn {
   readonly line: number
 }
 
-/** Every option is off where it is left out: the plugin made with none resolves and loads exactly what it did before it had any (README.md, "Options"). */
+/** Every option is off where it is left out; README.md says what each is for, and what the plugin does with none. */
 export interface ShimPluginOptions {
   /**
    * `'bundled'`, the default: the shim's modules are in the bundle. `'shared'`: the bundle holds none of them. Each
@@ -413,11 +414,21 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
     name: 'orivon-shim',
     setup (build) {
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))
-      const optional = registerOptions(build, options, PACKAGE_SOURCES)
+      const optional = registerOptions(build, options, PACKAGE_SOURCES, TABLE.virtualRoot)
       // A forked child tells its parent which signals it listens for, so it can be stopped gracefully (child-process/signal-client.ts).
       if (options.modules !== 'shared') build.initialOptions.inject = [...build.initialOptions.inject ?? [], join(SHIM_DIR, 'child-process', 'signal-client.ts')]
+      // Before the source pass, whose `onLoad` would otherwise answer for the entry the hold stands in for.
+      registerSyncHold(build, {
+        shared: options.modules === 'shared',
+        skip: options.role === 'preload' || options.role === 'process',
+        isShimTree,
+        // The module the helper loads to run a synchronous child is built with the same plugin.
+        plugin: () => orivonShimPlugin()
+      })
+      // Every change to an app's own files is a step of this one pass, in the order given.
+      registerSourcePass(build, PACKAGE_SOURCES, [...optional.steps, namedFeaturesStep(build, options.modules === 'shared', isShimTree)])
+      build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join(SHIM_DIR, FEATURE_MODULES[args.path as keyof typeof FEATURE_MODULES]) } : undefined)
       const packageRows: Record<string, Promise<Awaited<ReturnType<PluginBuild['resolve']>>>> = {}
-      registerLoadEnv(build)
       build.onResolve({ filter: /^(orivon-node-shim\/(?:sqlite|sync)-ready|@sqlite\.org\/sqlite-wasm)$/ }, (args) => {
         const shimPath = SHIM_SUBPATHS[args.path]
         return { path: shimPath ?? sqliteEngine() }
@@ -480,7 +491,6 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
           return { errors }
         }
       })
-      registerSyncChild(build, () => orivonShimPlugin())
       build.onLoad({ filter: /.*/, namespace: REQUIRE_NAMESPACE }, (args) => ({
         contents: `import * as namespace from ${JSON.stringify(args.pluginData)}\nconst shaped = namespace.default\nmodule.exports = (typeof shaped === 'function' || (typeof shaped === 'object' && shaped !== null)) ? shaped : Object.assign({ __esModule: true }, namespace)\n`,
         loader: 'js',

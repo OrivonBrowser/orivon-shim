@@ -74,7 +74,7 @@ function spawnSyncRequest (api: string, asyncApi: string): (payload: SpawnSyncRe
   if (page !== undefined) return page
   throw refuseShim(
     api, 'not-applicable',
-    `${api} works in a page of an app tab once the shim's synchronous helper has started (import 'orivon-node-shim/sync-ready' first), ` +
+    `${api} works in a page of an app tab once the shim's synchronous helper has started, which the plugin's hold before an entry waits for, ` +
     `and in a forked child or a worker_threads.Worker of a cross-origin isolated app -- use ${asyncApi} and its callback or promise here`
   )
 }

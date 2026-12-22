@@ -118,9 +118,10 @@ computed path ships the WebAssembly build at that path, or its bridge rewrites t
 - **On a page** (`sync-page.ts`), in the synchronous file helper ([`../fs/`](../fs/), "Large files on the page"). The
   helper runs on the browser's version of the shim, so it loads the module that runs a child (`sync-run.ts`) from
   `orivon-shim-sync-run.js` beside its own file; the plugin writes that file into a bundle's output folder when the
-  bundle names one of the three (`../bundler/sync-child.ts`), and the site's manifest lists both in `assets`. The page
+  program names one of the three, and holds its entry until the helper is up (`../bundler/sync-agent.ts`). The site's
+  manifest lists both files in `assets`. The page
   spins until the answer is in the helper's reply file, a `timeout` is kept by its clock too, and what Node writes to the
-  parent's streams arrives with the result. The helper has to be up, which takes one turn of the event loop.
+  parent's streams arrives with the result. A call before the helper is up refuses by name.
 - **In a Worker of a cross-origin isolated app**, over its synchronous channel
   ([`ADR-0016`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0016-synchronous-file-reads-are-permitted.md)'s
   amendment), served by the side that started the Worker.

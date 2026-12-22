@@ -3,7 +3,7 @@
 // back with the result and is written here, so the helper runs every child with its output captured.
 
 import { Buffer } from 'buffer'
-import { pageRunner } from '../fs/sync-agent.js'
+import { pageRunner, startSyncAgent } from '../fs/sync-agent.js'
 import { trySyncFs } from '../fs/sync-orivon.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
 import { decodeReply } from '../worker/sync-channel.js'
@@ -26,7 +26,11 @@ function folderOf (cwd: string | undefined): string {
 /** The page's way of running a synchronous child, or `undefined` where no helper can be asked. */
 export function spawnSyncOnPage (): ((request: SpawnSyncRequest) => SpawnSyncWireResult) | undefined {
   const run = pageRunner()
-  if (run === undefined) return undefined
+  if (run === undefined) {
+    // Forked now, so that a later call finds it: it answers only after a turn of the page.
+    startSyncAgent()
+    return undefined
+  }
   return (request) => {
     const mode = request.stdio ?? 'pipe'
     const answer = run(trySyncFs()!, { ...request, cwd: folderOf(request.cwd), stdio: 'pipe', forwardStderr: false }, request.timeout)

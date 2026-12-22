@@ -3,6 +3,7 @@
 **What lives here.** [`esbuild-plugin.ts`](esbuild-plugin.ts), an esbuild plugin that points a
 bundle's Node builtins (`fs`, `net`, `http`, `child_process`, `events`, ...) at this shim;
 [`plugin-options.ts`](plugin-options.ts), what its options add for the bundles of a built Electron app;
+[`source-pass.ts`](source-pass.ts), the one `onLoad` over an app's sources that every change to them is a step of;
 [`alias-table.generated.json`](alias-table.generated.json), the table it reads;
 [`shared-names.generated.json`](shared-names.generated.json), the names it gives an `import` of a shared module; and
 [`shared-runtime.ts`](shared-runtime.ts), the entry of the script those bundles share their modules through. The
@@ -65,9 +66,16 @@ import { shimAssets } from '@orivon/shim'
 for (const { name, path } of shimAssets()) copyFileSync(path, join(outDir, name))
 ```
 The site's manifest lists each in `assets`. `orivon-shim-sync-agent.js` is the helper for synchronous file calls past the
-page's cap ([`../fs/README.md`](../fs/README.md), "Large files on the page"). A file of the program that names
-`loadEnvFile` is given `fs` and `util` (`load-env.ts`). A bundle that names `spawnSync`, `execSync` or `execFileSync`
-gets `orivon-shim-sync-run.js` written into its output folder (`sync-child.ts`), which the manifest lists too.
+page's cap ([`../fs/README.md`](../fs/README.md), "Large files on the page"). The helper needs a turn of the event loop to
+start, which a program's first lines do not give, so the plugin holds an entry of a page until it answers: it follows the entry's
+imports and reads which names the program's own files and packages use (`sync-agent.ts`, `SYNC_NAMES`). A synchronous child or database holds every load; a call
+on large files holds only where the site is known to hold one. An ES module entry waits with a top-level `await`, a
+classic script runs from a callback, and either still hears `DOMContentLoaded` and `load`. A program that names none is
+built as without this. The plugin writes the helper's file beside the bundle and warns where the app's manifest does not
+list it. A file that names
+`loadEnvFile` is given `fs` and `util` (`named-features.ts`). A program whose synchronous calls hold every load also gets
+`orivon-shim-sync-run.js` written beside its bundle, the module the helper loads to run `spawnSync`, `execSync` and
+`execFileSync`; the manifest lists it too.
 
 
 A bundle split into chunks needs the file beside the chunk that holds the engine; a single-file
@@ -214,10 +222,8 @@ given, evaluated when the module starts: the bundle holds no app path.
 
 Which names a module reads is esbuild's own answer (a `transform` of the file with a `define` for each name, which
 replaces a name only where nothing binds it): a module that declares `__dirname` itself keeps its own, and a
-parameter of that name is left alone. This is the plugin's one `onLoad` for files outside the package, registered only
-with this option. It takes a file only when the file reads one of the two names, hands it on with the loader the
-build gives its extension, and leaves every other file to the build, so a port's own `onLoad` listed after the plugin
-still gets those.
+parameter of that name is left alone. It is a step of the one pass over the app's sources
+([`source-pass.ts`](source-pass.ts)).
 
 **`standIns`: a package's missing module throws when required, and is listed.** An unmapped builtin, or a `.node`
 file, that a file below a `node_modules` folder imports resolves to a module that throws by name:
@@ -231,6 +237,32 @@ found). The array is emptied when a build starts and sorted by file and line whe
 stand-ins of the build that ran last. In the port's own files nothing changes: an unmapped builtin is the error
 above, in the same words, and a `.node` file is esbuild's own error. An addon a package finds by a computed path
 (`bindings`, `node-gyp-build`) is never seen by a build, and is not listed.
+
+### The program knows its own name
+
+With every option, and with none, a bundle gives a program the names Node gives it
+([`program-identity.ts`](program-identity.ts); a `role: 'preload'` bundle is left out). A module's file is its place
+below `appRoot` (the build's working folder where left out) under `/orivon/app`, or the values of `dirname` where that
+is set:
+
+- The entry point sets `process.argv[1]` to its file before the first module runs, and `argv[0]` to `execPath`
+  (`/usr/local/bin/node` where that is empty). The first bundle of a realm names the program. It also remembers where
+  its script is served, so `fork(process.argv[1])`, `new Worker(__filename)` and `cluster.fork()` load that script.
+- `import.meta.filename`, `dirname` and `main`, and `require.main`, answer for the module, `require.main === module`
+  being true in the entry point only.
+- `import.meta.url` reads as the module's `file:` URL where `fileURLToPath` or `createRequire` is given it, where it
+  stands beside `pathToFileURL` or `process.argv` in a comparison, and in `fileURLToPath(new URL('.', import.meta.url))`.
+  Everywhere else it is left, so `new URL('./asset', import.meta.url)` names the served asset. At run time,
+  `fileURLToPath` and `createRequire` read an address of the page's own origin as the file at its path below
+  `/orivon/app`.
+- `createRequire(import.meta.url)` called with one string, directly or through the constant that holds it, is a
+  bundled `require`. A request the build cannot resolve stays a call at run time.
+- A file that reads `console.Console` loads the `console` module, which puts the class on the global console.
+
+The step reads the text with comments and strings blanked ([`source-mask.ts`](source-mask.ts)), and moves no line. It
+takes a file only when it changes it, so a port's own `onLoad` listed after the plugin does not get a file the step
+changed. A build with one entry point names it through esbuild's `inject` and leaves the entry file alone; with
+several, each entry file is one the step changes.
 
 ### The shared runtime
 
@@ -341,3 +373,21 @@ files here that are not build tooling: they run in the page. The first composes 
 [`runtime.ts`](../../shim-electron/runtime.ts) over the real parts ([`factories.ts`](../../shim-electron/factories.ts)),
 and reaches every builtin by a `require()` that the plugin resolves; no test imports it, it is only ever bundled. The
 second gives a hidden window's frame Node's globals with [`../globals.ts`](../globals.ts) and the `buffer` package.
+
+## Words that bring a module in
+
+A file of an app or of an installed package that names one of these words loads the module that serves it, before the
+rest of the file (`named-features.ts`), so a bundle holds the module exactly when its code asks. The file gets an `import`
+where esbuild reads it as an ES module and a `require` otherwise, on the line its code starts on. Under
+`modules: 'shared'` the runtime script holds them already, but for the recorder of listeners, which has to run as the
+app's code does.
+
+| Word | What the bundle holds |
+|---|---|
+| `getBuiltinModule` | every built-in, each evaluated when asked for (`polyfills/cjs-builtins-all.ts`); `node:sqlite` where the file names it too |
+| `dlopen` | the addon loader, which sets `process.dlopen` |
+| `loadEnvFile` | `fs` and `util` |
+| `process.binding` | the bindings that are data or plain calls (`polyfills/process-bindings.ts`) |
+| `getEventListeners` | a recorder of the listeners added to a platform `EventTarget` |
+
+A word built while the program runs is not seen.
