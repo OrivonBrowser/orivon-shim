@@ -1,0 +1,51 @@
+// Picked handles over a real folder, so what a pick holds and writes is judged against what Node reads of the same files.
+
+import { readdirSync, readFileSync, statSync, writeFileSync, promises } from 'node:fs'
+import { join } from 'node:path'
+import type { DirectoryHandle, FileHandle } from '../../../contracts/handles.js'
+
+const stat = (at: string) => {
+  const stats = statSync(at)
+  return { size: stats.size, isFile: stats.isFile(), isDirectory: stats.isDirectory(), mtimeMs: stats.mtimeMs }
+}
+
+export function fileHandle (at: string): FileHandle {
+  return {
+    id: at,
+    closed: new Promise<void>(() => {}),
+    close: async () => {},
+    stat: async () => stat(at),
+    read: async ({ position, length }: { position: number, length: number }) => new Uint8Array(readFileSync(at).subarray(position, position + length)),
+    write: async ({ position, data }: { position: number, data: Uint8Array }) => {
+      const before = readFileSync(at)
+      const out = new Uint8Array(Math.max(before.length, position + data.length))
+      out.set(before)
+      out.set(data, position)
+      writeFileSync(at, out)
+      return data.length
+    },
+    truncate: async (length: number) => { await promises.truncate(at, length) },
+    sync: async () => {}
+  } as unknown as FileHandle
+}
+
+export function directoryHandle (root: string): DirectoryHandle {
+  const of = (path = ''): string => join(root, path)
+  return {
+    id: root,
+    closed: new Promise<void>(() => {}),
+    close: async () => {},
+    readdir: async (path?: string) => readdirSync(of(path)),
+    stat: async (path?: string) => stat(of(path)),
+    readFile: async (path: string) => new Uint8Array(await promises.readFile(of(path))),
+    writeFile: async (path: string, data: Uint8Array) => { await promises.writeFile(of(path), data) },
+    mkdir: async (path: string, opts?: { recursive?: boolean }) => { await promises.mkdir(of(path), opts) },
+    rm: async (path: string, opts?: { recursive?: boolean }) => { await promises.rm(of(path), opts) },
+    rename: async (from: string, to: string) => { await promises.rename(of(from), of(to)) },
+    open: async (path: string, flags: string) => {
+      const handle = await promises.open(of(path), flags)
+      await handle.close()
+      return fileHandle(of(path))
+    }
+  } as unknown as DirectoryHandle
+}

@@ -181,6 +181,7 @@ import { encodingOf } from '../encoding.js'
 import { pathText, toLinkedConfinedPath, type PathLike } from './paths.js'
 import { isRootPath, rootIsDirectoryError } from './root.js'
 import { guardedSync, readWholeSync, retriedSync } from './sync-orivon.js'
+import { isPicked, syncTarget } from './sync-target.js'
 import { refusingProxy } from '../unimplemented.js'
 import { otherFsMember } from './unsupported.js'
 import { toNodeError } from '../node-errors.js'
@@ -313,9 +314,10 @@ export function readFileSync (path: PathLike, options?: ReadFileOptions | string
   // synchronous orivon.fs entry point, so there is no async do*() version
   // of this call for fs/core.ts to hold -- decode() is shared, the
   // orivon.fs call underneath it is not.
-  const confined = toLinkedConfinedPath(path, 'open')
+  const picked = isPicked(path) ? syncTarget(path, 'open', 'fs.readFileSync') : undefined
+  const confined = picked?.at ?? toLinkedConfinedPath(path, 'open')
   if (isRootPath(confined)) rootIsDirectoryError('read')
-  const bytes = guardedSync(() => readWholeSync(confined), { syscall: 'open', path })
+  const bytes = guardedSync(() => picked === undefined ? readWholeSync(confined) : picked.fs.readFile(confined), { syscall: 'open', path })
   return decodeFile(bytes, encodingOf(options))
 }
 

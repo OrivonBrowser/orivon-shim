@@ -29,7 +29,7 @@ import { openFlagged, openFlaggedSync, openRequest, type OpenRequest } from './f
 import { abortError, bytesOfView, getOptions, invalidType, parseFileMode, unknownEncoding, validateBoolean, validateFunction, validateObject } from './arguments.js'
 import { handleReadArguments, handleWriteArguments } from './handle-arguments.js'
 import { PAST_EVERY_FILE, readArguments, writeArguments } from './io-arguments.js'
-import { assertMode, confine, confineSync, fsError, guarded, pathText, type PathLike } from './paths.js'
+import { assertMode, confine, fsError, guarded, pathText, type PathLike } from './paths.js'
 import { invalidArgType, outOfRangeError, receivedText } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
 import { validatedOwner } from './argument-checks.js'
@@ -42,7 +42,8 @@ import { keepTimes } from './times.js'
 import {
   assertRootOpenAllowed, isRootPath, rootDirectoryHandle, rootDirectoryHandleSync, rootReadError, rootTruncateError, rootWriteError
 } from './root.js'
-import { guardedSync, syncFsWithOpen, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
+import { guardedSync, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
+import { openTarget } from './sync-target.js'
 import { pickedOpen, pickedTarget, READ_CHUNK } from './picked.js'
 import { fromEventLoop, queueFromEventLoop, throwUncaught } from '../uncaught.js'
 
@@ -853,7 +854,8 @@ class SyncNodeFileHandle {
   }
 
   private static openFile (path: PathLike, flags: string): SyncNodeFileHandle {
-    const confined = confineSync(path, 'open', 'fs.openSync')
+    const target = openTarget(path, 'open', 'fs.openSync')
+    const confined = target.at
     if (isRootPath(confined)) {
       assertRootOpenAllowed(flags)
       const fd = nextFd++
@@ -861,9 +863,9 @@ class SyncNodeFileHandle {
       openByFdSync.set(fd, wrapped)
       return wrapped
     }
-    const existed = !(canCreate(flags) && watchersExist()) || tryStatSync(confined) !== false
+    const existed = target.picked || !(canCreate(flags) && watchersExist()) || tryStatSync(confined) !== false
     return guardedSync(() => {
-      const handle = openFlaggedSync((at, mode) => syncFsWithOpen('fs.openSync').open(at, mode), confined, flags)
+      const handle = openFlaggedSync((at, mode) => target.fs.open(at, mode), confined, flags)
       const cursor = new SyncLocalCursor(initialCursorSync(handle, flags))
       const fd = nextFd++
       const wrapped = new SyncNodeFileHandle(fd, handle, cursor, confined)

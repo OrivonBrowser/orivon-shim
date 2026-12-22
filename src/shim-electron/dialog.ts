@@ -133,7 +133,11 @@ export function createDialog (orivon: Pick<Orivon, 'fs'>, deps: DialogDeps = dia
     if (names.length > 0 && !warned.has(message)) { warned.add(message); deps.warn(message) }
   }
   const present = (options: Record<string, unknown>, names: readonly string[]): string[] => names.filter((name) => options[name] !== undefined)
-  const reportWrite = (message: string, error: unknown): void => { deps.warn(`${message}: ${String(error)}`) }
+  // The call that wrote has already returned, so a failure is the process's uncaught exception, as Node's late failures are.
+  const reportWrite = (message: string, error: unknown): void => {
+    deps.warn(`${message}: ${String(error)}`)
+    raise(error)
+  }
   const windowNow = (): DialogWindow | undefined => deps.window?.()
   const boxes = createMessageBoxes(windowNow, deps.theme ?? NO_THEME)
   const windowFor = (api: string): DialogWindow => {
@@ -265,6 +269,14 @@ export function createDialog (orivon: Pick<Orivon, 'fs'>, deps: DialogDeps = dia
     showCertificateTrustDialog
   } as ElectronDialog
   return refusingProxy(known, (prop) => notConsidered(`dialog.${prop}`))
+}
+
+/** Throws `error` where nothing can catch it: the process's uncaught exception, in a later tick. */
+function raise (error: unknown): void {
+  const rethrow = (): never => { throw error }
+  const realm = (globalThis as { process?: { nextTick?: (callback: () => void) => void } }).process
+  if (typeof realm?.nextTick === 'function') realm.nextTick(rethrow)
+  else setTimeout(rethrow, 0)
 }
 
 /** Hands `bytes` to the browser as a download named `name`. */

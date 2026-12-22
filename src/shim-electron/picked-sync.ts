@@ -53,6 +53,8 @@ interface Held {
   tail: Promise<unknown>
   /** The writes made behind that failed and nobody has been told of, by relative path. */
   readonly failed: Map<string, unknown>
+  /** The files with a write of what is held waiting its turn (`writeBehind`). */
+  readonly queued: Set<string>
 }
 
 /** By the wrapping handle, which is what the table of picks holds. */
@@ -355,7 +357,8 @@ function registerHeldFile (handle: FileHandle, name: string, node: Node, report:
       await handle.sync()
     },
     tail: Promise.resolve(),
-    failed: new Map()
+    failed: new Map(),
+    queued: new Set()
   }
   const wrapped = heldFile(held, handle, kept)
   picks.set(wrapped, held)
@@ -388,18 +391,22 @@ export async function holdPickedDirectory (handle: DirectoryHandle, report: Repo
     report,
     put: async (relative, bytes) => { await handle.writeFile(relative, bytes) },
     tail: Promise.resolve(),
-    failed: new Map()
+    failed: new Map(),
+    queued: new Set()
   }
   const wrapped = heldFolder(held, handle)
   picks.set(wrapped, held)
   return registerPickedDirectory(wrapped)
 }
 
-// ---- The four synchronous calls
+// ---- The synchronous calls
 
-const ERRNO = { ENOENT: -2, EACCES: -13, ENOTDIR: -20, EISDIR: -21, ENOSYS: -38 } as const
+const ERRNO = { ENOENT: -2, EBADF: -9, EACCES: -13, EEXIST: -17, ENOTDIR: -20, EISDIR: -21, ENOTEMPTY: -39, ENOSYS: -38 } as const
 const DESCRIPTION = {
   ENOENT: 'no such file or directory',
+  EBADF: 'bad file descriptor',
+  EEXIST: 'file already exists',
+  ENOTEMPTY: 'directory not empty',
   EACCES: 'permission denied',
   ENOTDIR: 'not a directory',
   EISDIR: 'illegal operation on a directory',
@@ -482,10 +489,144 @@ export function writePickedSync (path: string, bytes: Uint8Array): boolean {
   tellFailure(held, relative)
   const copy = bytes.slice()
   replace(held, relative, copy)
+  // A change made after this one must be written after it.
+  held.queued.delete(relative)
   void inOrder(held, async () => { await held.put(relative, copy) }).catch((error: unknown) => {
     held.failed.set(relative, error)
     forget(held, relative)
     held.report(`a write to the picked file ${path} failed`, error)
   })
+  return true
+}
+
+/** A write made behind failed: the next write of the file throws it, and the program is told. */
+function failedBehind (held: Held, relative: string, path: string): (error: unknown) => void {
+  return (error) => {
+    held.failed.set(relative, error)
+    forget(held, relative)
+    held.report(`a write to the picked file ${path} failed`, error)
+  }
+}
+
+/** Writes what is held of `relative` after the changes before it: changes made before its turn come share the one write. */
+function writeBehind (held: Held, relative: string, path: string): void {
+  if (held.queued.has(relative)) return
+  held.queued.add(relative)
+  void inOrder(held, async () => {
+    held.queued.delete(relative)
+    const node = nodeAt(held, relative)
+    if (typeof node === 'string' || node.kind !== 'file' || node.data === undefined) return
+    await held.put(relative, node.data.slice(0, node.size))
+  }).catch(failedBehind(held, relative, path))
+}
+
+/** A file held open: the synchronous twin's handle (orivon.fs's), over memory. */
+export interface PickedOpenFile {
+  read (opts: { position: number, length: number }): Uint8Array
+  write (opts: { position: number, data: Uint8Array }): number
+  stat (): FileStat
+  truncate (length: number): void
+  sync (): void
+  close (): void
+}
+
+/**
+ * A descriptor of a picked file, over what is held of it: `flags` is one of the strings `orivon.fs.open` takes.
+ * `undefined` for a path that is no picked one.
+ */
+export function openPickedSync (path: string, flags: string): PickedOpenFile | undefined {
+  const instead = 'fs.promises.open'
+  const target = targetOf(path, 'open', instead)
+  if (target === undefined) return undefined
+  const { held, relative } = target
+  const found = nodeAt(held, relative)
+  if (found === 'unlisted') throw pickError('ENOSYS', 'open', path, `this folder was too large to list ahead: use ${instead}`)
+  const exists = typeof found !== 'string' && found.kind !== 'gone'
+  const writes = /[wa+]/.test(flags)
+  if (exists && flags.includes('x')) throw pickError('EEXIST', 'open', path)
+  if (exists && found.kind === 'folder' && writes) throw pickError('EISDIR', 'open', path)
+  if (!exists && flags.startsWith('r')) throw pickError('ENOENT', 'open', path)
+  if (!exists || flags.startsWith('w')) writePickedSync(path, new Uint8Array(0))
+
+  const file = (syscall: string): FileNode & { data: Uint8Array } => {
+    const node = known(target, path, syscall, instead)
+    if (node.kind === 'folder') throw pickError('EISDIR', syscall, path)
+    if (node.data === undefined) throw pickError('ENOSYS', syscall, path, `this file was not read ahead: use ${instead}`)
+    return node as FileNode & { data: Uint8Array }
+  }
+  /** The file to change, `size` bytes long at least once changed. */
+  const changed = (syscall: string, size: number): FileNode => {
+    if (!writes) throw pickError('EBADF', syscall, path)
+    const node = file(syscall)
+    if (size > held.limits.fileBytes) throw pickError('ENOSYS', syscall, path, `a file this large is not held: use ${instead}`)
+    tellFailure(held, relative)
+    return node
+  }
+  // A file that was not read ahead fails at the open, not at the first read.
+  if (known(target, path, 'open', instead).kind === 'file') file('open')
+  return {
+    read: ({ position, length }) => {
+      const node = file('read')
+      return node.data.slice(Math.min(position, node.size), Math.min(position + length, node.size))
+    },
+    write: ({ position, data }) => {
+      patch(held, changed('write', position + data.length), position, data)
+      writeBehind(held, relative, path)
+      return data.length
+    },
+    stat: () => statPickedSync(path) as FileStat,
+    truncate: (length) => {
+      resize(held, changed('ftruncate', length), length)
+      writeBehind(held, relative, path)
+    },
+    sync: () => { tellFailure(held, relative) },
+    close: () => {}
+  }
+}
+
+/** Checks a change of a picked folder's names against what is held, then has the pick make it behind. */
+function changeNames (target: Target, path: string, change: (handle: DirectoryHandle) => Promise<void>): void {
+  const { entry } = target.picked
+  if (entry.kind !== 'directory') throw pickError('EACCES', 'open', path, "a picked file's folder holds only that file")
+  // The handle of the table is the wrapper, which changes the names held before it first waits.
+  void change(entry.handle).catch((error: unknown) => { target.held.report(`a change to the picked path ${path} failed`, error) })
+}
+
+export function mkdirPickedSync (path: string, recursive: boolean): boolean {
+  const target = targetOf(path, 'mkdir', 'fs.promises.mkdir')
+  if (target === undefined) return false
+  const node = nodeAt(target.held, target.relative)
+  if (node === 'unlisted') throw pickError('ENOSYS', 'mkdir', path, 'this folder was too large to list ahead: use fs.promises.mkdir')
+  if (node !== 'missing') {
+    if (recursive && node.kind === 'folder') return true
+    throw pickError('EEXIST', 'mkdir', path)
+  }
+  if (!recursive && placeOf(target.held, target.relative) === undefined) throw pickError('ENOENT', 'mkdir', path)
+  changeNames(target, path, async (handle) => { await handle.mkdir(target.relative, { recursive }) })
+  return true
+}
+
+export function rmPickedSync (path: string, recursive: boolean): boolean {
+  const target = targetOf(path, 'rm', 'fs.promises.rm')
+  if (target === undefined) return false
+  const node = known(target, path, 'rm', 'fs.promises.rm')
+  if (target.relative === '') throw pickError('EACCES', 'rm', path, 'a picked folder itself cannot be removed')
+  if (!recursive && node.kind === 'folder' && (node.entries === undefined || node.entries.size > 0)) throw pickError('ENOTEMPTY', 'rm', path)
+  changeNames(target, path, async (handle) => { await handle.rm(target.relative, { recursive }) })
+  return true
+}
+
+/** Moves a name inside one picked folder; `false` where neither path is picked. */
+export function renamePickedSync (from: string, to: string): boolean {
+  const source = targetOf(from, 'rename', 'fs.promises.rename')
+  const target = targetOf(to, 'rename', 'fs.promises.rename')
+  if (source === undefined && target === undefined) return false
+  if (source === undefined || target === undefined || source.held !== target.held) {
+    throw Object.assign(new Error(`EXDEV: cross-device link not permitted, rename '${from}' -> '${to}'`), { code: 'EXDEV', errno: -18, syscall: 'rename', path: from, dest: to })
+  }
+  known(source, from, 'rename', 'fs.promises.rename')
+  if (source.relative === '' || target.relative === '') throw pickError('EACCES', 'rename', from, 'a picked folder itself cannot be moved')
+  if (placeOf(target.held, target.relative) === undefined) throw pickError('ENOENT', 'rename', to)
+  changeNames(source, from, async (handle) => { await handle.rename(source.relative, target.relative) })
   return true
 }

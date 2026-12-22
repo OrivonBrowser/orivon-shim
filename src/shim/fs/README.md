@@ -44,10 +44,15 @@ and `EACCES` to create, and nothing in it can be removed or renamed. A rename be
 the app's files, is `EXDEV`. An `fs.open` of a picked file shares the pick's one handle: closing it flushes (`sync`) when it was
 opened to write and leaves the pick open, so the next call works; `'w'` empties the file first and `'wx'` is `EEXIST`. `readFile` reads in
 megabyte chunks and `writeFile` writes in them, over the handle's positional calls. The synchronous family has no wire to a
-pick: `toConfinedPath` throws `ENOSYS` for a picked path, so every built `*Sync` export but two, `fs.watch` and a sandbox preopen meet it. The two answer
-from the table of picks: `existsSync` says `true` for a live pick's own path (the table is in memory) and `false` for anything deeper or stale, and
-`readlinkSync` is below. A `*Sync` member the shim has not built throws its own refusal naming it, for a picked path as for any other. A write to a pick is not announced to `fs.watch` (`notices.ts`). An id no pick answers (the page reloaded,
-or it is a Worker whose shim holds a table of its own) is `ENOENT` and says to pick again, not another pick's file.
+pick and needs none: `sync-target.ts` sends it to what the dialog read ahead (`shim-electron/picked-sync.ts`, whose limits that
+package's README gives), through the same shape as the synchronous twin, so `core-sync.ts`, `copy-sync.ts` and the descriptor
+calls of `handle.ts` work on a pick on the page and in a Worker alike. A write changes memory at once and is carried out behind;
+`existsSync`, `stat` and `readdir` see it, and so does a later asynchronous call, which waits for it. A descriptor of `openSync`
+on a pick writes what is held, and the changes made before the write's turn comes share one write. What is not held (a file over the
+limit, a folder too large to list) is `ENOSYS` naming the asynchronous call. `chmodSync`, `chownSync`, `linkSync`, `statfsSync`,
+`fs.watch` and a sandbox preopen have no picked form and throw `ENOSYS` (`toConfinedPath`), and `symlinkSync` is `EPERM`. A write to a pick is
+not announced to `fs.watch` (`notices.ts`). An id no pick answers (the page reloaded, or it is a Worker whose shim holds a table
+of its own) is `ENOENT` and says to pick again, not another pick's file.
 
 **The directories above the app's files are answered locally** ([`ancestors.ts`](ancestors.ts)). Provisional, AI recommendation: `/` and
 `/orivon` (every parent of the virtual root) exist as read-only directories, because a program that makes a folder walks them
@@ -152,7 +157,7 @@ through `minimatch` with the options Node gives it (`nonegate`, `nocomment`, `op
 `windowsPathsNoEscape`), the walk's order, its cache of what was seen and its handling of `**/..` are Node's, and Node's own test table
 (`tests/support/glob-cases.ts`) is run through all three calls. Where the walk differs: a folder it cannot list is skipped, as Node skips one,
 except the app's root, which `readdir` refuses and the walk then refuses with `EACCES` rather than answer as if the root were empty;
-`globSync` fails `ENOSYS` in a picked folder (it has no synchronous wire) while `glob` walks it; a pattern's results are the app's own
+`globSync` walks a picked folder over what is held of it, as `glob` does over the pick; a pattern's results are the app's own
 paths, never the confined ones.
 
 **`fs.ReadStream` and `fs.WriteStream` are functions, not classes** (`streams.ts`). graceful-fs, and so fs-extra, takes `fs.ReadStream`,
@@ -254,9 +259,7 @@ there changes, only the shim's `fs` sees a link, and a WASI program, a child pro
 `EINVAL` and one that does not is `ENOENT`, both in Node's shape (`code`, `errno`, `syscall` `readlink`, `path` as written); a path beside the
 files is the `EACCES` every call gives. Existence is the `stat` of the path's own file, and the directories above the root, the root and a
 pick answer as for `access`, so the callback, promise and synchronous forms cannot drift. The async forms never throw: a
-caller's `readlink(path).catch(() => null)` is how a write helper learns that a new file is not a link. On a pick the synchronous form has no wire, so it answers
-from the table of picks alone (`picked.ts`'s `pickedPresenceSync`: a pick's own paths are `EINVAL`, a stale pick or another name in a picked file's
-folder is `ENOENT`) and is `ENOSYS` for anything deeper in a picked folder, as every `*Sync` call on a pick is.
+caller's `readlink(path).catch(() => null)` is how a write helper learns that a new file is not a link. On a pick the synchronous form answers from what is held: `EINVAL` for what is there, `ENOENT` for what is not.
 
 **`FileHandle#readFile` reads over `read`, and `appendFile` is `writeFile`** (`handle.ts`). `readFile` is the handle's own positional
 `read` in megabyte pieces from the local cursor until a read returns nothing, so it starts where the handle is, moves the position,
@@ -398,7 +401,7 @@ is confined to the app's files, and a copy may cross between the two. The files:
   (`times.ts`, with the limits its section lists), and a folder none. `cpSync` is the same walk over the synchronous calls.
 - *What differs.* The times a copy keeps live in this page or Worker, not on disk. Permission bits are not copied (the shim keeps
   none). Entries are copied in the order `readdir` lists a folder, so a copy that fails part way may stop with other files done
-  than Node's. `cpSync` fails `ENOSYS` on a picked path (the pick answers only asynchronously), and on the page a file over 2 MiB
+  than Node's. `cpSync` of a picked path works on what is held of the pick, and on the page a file over 2 MiB
   is refused. Node 24.11.1's own `cpSync` has two answers the shim does not copy: with `dereference` it refuses a link to a file
   and copies the links of a folder as links, and under `force: false` it sets the times of a file it kept.
   [`tests/copy-against-node.test.ts`](tests/copy-against-node.test.ts) runs the same scenarios (about 250) by Node's `fs` and by the

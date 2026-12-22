@@ -365,7 +365,8 @@ listed (up to 20,000 entries of a folder) and the bytes of each file up to 64 Mi
 asynchronous call. A write changes memory at once and is carried out behind, in order, through the pick's handle; one that fails is written to the
 console and thrown by the next write of that file. The handle the table holds wraps the pick's own, so an asynchronous call waits for the writes
 in flight, and what it changes is seen by the synchronous ones. What another program changes after the pick is not seen by them. The `fs` of the
-Node shim does not call these four yet: its synchronous calls on a picked path still throw `ENOSYS`.
+Node shim answers its synchronous calls on a picked path from these and from the descriptor, `mkdir`, `rm` and `rename` forms beside them
+(`src/shim/fs/sync-target.ts`). A write that fails behind is also the process's uncaught exception, since the call that made it has returned.
 
 **Message boxes (`message-box.ts`).** `showMessageBox` is a modal of the page layer: the text is set as text, Enter presses the focused button
 (`defaultId` first), Escape and an aborted `signal` answer `cancelId`, which is chosen as Electron chooses it (`tests/facts/message-box.cjs`),
