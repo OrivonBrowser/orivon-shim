@@ -217,6 +217,7 @@ describe('what a context shows', () => {
     const written: unknown[] = []
     const held: PropertyDescriptor[] = [{ get: () => 1, set: (value) => { written.push(typeof value) } }, { get: () => 1 }, { value: 1, writable: false }]
     return ['', '"use strict"; void 0;\n'].flatMap((prologue) => held.map((descriptor) => {
+      // orivon:locked-global -- a property of the test's own sandbox object, locked on purpose
       const sandbox = vm.createContext(Object.defineProperty({}, 'held', { configurable: true, enumerable: true, ...descriptor }))
       return [vm.runInContext(prologue + 'function held () {} typeof held', sandbox), written.length]
     }))

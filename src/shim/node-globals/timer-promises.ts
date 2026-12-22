@@ -6,10 +6,10 @@ import { setImmediate, setTimeout } from '../polyfills/timers-promises.js'
 const CUSTOM = Symbol.for('nodejs.util.promisify.custom')
 
 export function addTimerPromises (timeout: object | undefined, immediate: object | undefined): void {
-  for (const [target, value] of [[timeout, setTimeout], [immediate, setImmediate]] as const) {
-    if (target === undefined || Object.hasOwn(target, CUSTOM)) continue
-    // orivon:locked-global -- `target` is a timer function, given a property Node's has; writable and configurable
-    Object.defineProperty(target, CUSTOM, { value, writable: true, enumerable: true, configurable: true })
+  for (const [timer, value] of [[timeout, setTimeout], [immediate, setImmediate]] as const) {
+    if (timer === undefined || Object.hasOwn(timer, CUSTOM)) continue
+    // orivon:locked-global -- `timer` is a timer function, given a property Node's has; writable and configurable
+    Object.defineProperty(timer, CUSTOM, { value, writable: true, enumerable: true, configurable: true })
   }
 }
 
