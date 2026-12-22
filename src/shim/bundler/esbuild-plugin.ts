@@ -132,7 +132,11 @@ const PACKAGE_REPLACEMENTS: Readonly<Record<string, string>> = {
 
 /** Files a port copies next to its bundle: the engine fetches `sqlite3.wasm` relative to the module that holds its code. */
 export function shimAssets (): readonly { readonly name: string, readonly path: string }[] {
-  return [{ name: 'sqlite3.wasm', path: join(shimPackageDir('@sqlite.org/sqlite-wasm'), 'dist', 'sqlite3.wasm') }]
+  return [
+    { name: 'sqlite3.wasm', path: join(shimPackageDir('@sqlite.org/sqlite-wasm'), 'dist', 'sqlite3.wasm') },
+    // What `node -e` and a script of the site's folder run in (child-process/node-program.ts).
+    { name: 'orivon-node.js', path: join(SHIM_DIR, 'child-process', 'node-runner.js') }
+  ]
 }
 
 /**

@@ -203,7 +203,11 @@ var PACKAGE_REPLACEMENTS = {
   "better-sqlite3": join(SHIM_DIR, "sqlite", "better-sqlite3.ts")
 };
 function shimAssets() {
-  return [{ name: "sqlite3.wasm", path: join(shimPackageDir("@sqlite.org/sqlite-wasm"), "dist", "sqlite3.wasm") }];
+  return [
+    { name: "sqlite3.wasm", path: join(shimPackageDir("@sqlite.org/sqlite-wasm"), "dist", "sqlite3.wasm") },
+    // What `node -e` and a script of the site's folder run in (child-process/node-program.ts).
+    { name: "orivon-node.js", path: join(SHIM_DIR, "child-process", "node-runner.js") }
+  ];
 }
 var OWN_TREE_ROWS = {
   "process/": "process",
