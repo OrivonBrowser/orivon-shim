@@ -4936,6 +4936,16 @@
         },
         {
           "level": "different",
+          "members": ["reloadIgnoringCache"],
+          "note": "Forwarded to the window's `webContents`, whose rows say what each does.",
+          "report": "as the same member of webContents",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
           "members": ["openDevTools"],
           "note": "Forwarded to the window's `webContents`, whose rows say what each does.",
           "report": "as the same member of webContents",
@@ -4977,20 +4987,30 @@
         {
           "level": "different",
           "members": ["close"],
-          "note": "Do nothing: a page cannot close its tab, and `close` and `closed` never fire.",
-          "report": "does nothing: a page cannot close its tab",
+          "note": "A later window closes: `close` fires (not from `destroy`) and a listener may prevent it, then its page goes, `closed` fires, `isDestroyed()` answers `true` and `getAllWindows` leaves it out. Its page's `window.close()` does the same. The first window is the tab, which a page cannot close: these do nothing there, and `close` and `closed` never fire.",
+          "report": "the first window cannot close",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["destroy"],
-          "note": "Do nothing: a page cannot close its tab, and `close` and `closed` never fire.",
-          "report": "does nothing: a page cannot close its tab",
+          "note": "A later window closes: `close` fires (not from `destroy`) and a listener may prevent it, then its page goes, `closed` fires, `isDestroyed()` answers `true` and `getAllWindows` leaves it out. Its page's `window.close()` does the same. The first window is the tab, which a page cannot close: these do nothing there, and `close` and `closed` never fire.",
+          "report": "the first window cannot close",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["isDestroyed"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
           "kind": "instance",
           "side": "main"
         },
@@ -5566,17 +5586,6 @@
         },
         {
           "level": "different",
-          "members": ["isDestroyed"],
-          "note": "Answer `false`, as a plain tab would. A page cannot tell a minimized window from a hidden tab: `isVisible()` says that.",
-          "report": "always false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["isMinimized"],
           "note": "Answer `false`, as a plain tab would. A page cannot tell a minimized window from a hidden tab: `isVisible()` says that.",
           "report": "always false",
@@ -6041,8 +6050,8 @@
         {
           "level": "different",
           "members": ["loadURL"],
-          "note": "A window's page is already there, so a load fetches nothing for it. The first load keeps the address, lets the page run and fires the load events. A later one moves the page to another path, query or hash under the same scheme and host, with `history.pushState` and a `popstate` event, and rejects with an error that names it for any other address. A view's first load opens its frame (see `WebContentsView`): a page `orivon.json` lists, `about:blank`, or a `data:` address of HTML written into the frame; `loadFile` of a view takes a listed page, and any other address is refused. Of the options only `baseURLForDataURL` is read, for a `data:` address: it is the written page's `<base>` and the origin its requests are sent as, never the page's own origin or address, which are the Web3site's. A page of `about:blank` or a `data:` address takes no later address.",
-          "report": "a window's page is open; a view's first load opens it",
+          "note": "A load shows a page the build lists, matched by the path the address ends with, or writes an `about:blank` or `data:` HTML document, or shows another site's page in a `<webview>` under the `web.embed` grant (with no preload and no Node), and fires the load events. The first window's page runs in a frame over the tab where the build lists more than one page that is not hidden, sets `pageFrames`, or the first load asks for another page than the tab's, `about:blank`, a `data:` address or another site's; a later window's always does. A framed page reads `window.top !== window`. There a load of another page, or the same one again, opens a new document, whose preload and scripts run anew, and only a change of hash keeps it. The tab's own page cannot be replaced: a later load there moves it to another path, query or hash under the same scheme and host, with `history.pushState` and a `popstate` event, and rejects for any other address. A page that is not listed is refused by name. A view's first load opens its frame (see `WebContentsView`): a page `orivon.json` lists, `about:blank`, or a `data:` address of HTML written into the frame; `loadFile` of a view takes a listed page, and any other address is refused. Of the options only `baseURLForDataURL` is read, for a `data:` address: it is the written page's `<base>` and the origin its requests are sent as, never the page's own origin or address, which are the Web3site's. A view's page of `about:blank` or a `data:` address takes no later address.",
+          "report": "loads the pages the build lists",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -6051,8 +6060,8 @@
         {
           "level": "different",
           "members": ["loadFile"],
-          "note": "A window's page is already there, so a load fetches nothing for it. The first load keeps the address, lets the page run and fires the load events. A later one moves the page to another path, query or hash under the same scheme and host, with `history.pushState` and a `popstate` event, and rejects with an error that names it for any other address. A view's first load opens its frame (see `WebContentsView`): a page `orivon.json` lists, `about:blank`, or a `data:` address of HTML written into the frame; `loadFile` of a view takes a listed page, and any other address is refused. Of the options only `baseURLForDataURL` is read, for a `data:` address: it is the written page's `<base>` and the origin its requests are sent as, never the page's own origin or address, which are the Web3site's. A page of `about:blank` or a `data:` address takes no later address.",
-          "report": "a window's page is open; a view's first load opens it",
+          "note": "A load shows a page the build lists, matched by the path the address ends with, or writes an `about:blank` or `data:` HTML document, or shows another site's page in a `<webview>` under the `web.embed` grant (with no preload and no Node), and fires the load events. The first window's page runs in a frame over the tab where the build lists more than one page that is not hidden, sets `pageFrames`, or the first load asks for another page than the tab's, `about:blank`, a `data:` address or another site's; a later window's always does. A framed page reads `window.top !== window`. There a load of another page, or the same one again, opens a new document, whose preload and scripts run anew, and only a change of hash keeps it. The tab's own page cannot be replaced: a later load there moves it to another path, query or hash under the same scheme and host, with `history.pushState` and a `popstate` event, and rejects for any other address. A page that is not listed is refused by name. A view's first load opens its frame (see `WebContentsView`): a page `orivon.json` lists, `about:blank`, or a `data:` address of HTML written into the frame; `loadFile` of a view takes a listed page, and any other address is refused. Of the options only `baseURLForDataURL` is read, for a `data:` address: it is the written page's `<base>` and the origin its requests are sent as, never the page's own origin or address, which are the Web3site's. A view's page of `about:blank` or a `data:` address takes no later address.",
+          "report": "loads the pages the build lists",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -6225,8 +6234,8 @@
         {
           "level": "different",
           "members": ["getZoomFactor"],
-          "note": "Set and read a CSS zoom of the page, the one `webFrame` sets, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron.",
-          "report": "a CSS zoom of the page",
+          "note": "Set and read the zoom of the page, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron. A page in a frame is laid out smaller and drawn larger, so its size, `vh` and media queries follow, as in Electron; the tab's own page takes a CSS `zoom`, which `100vh` does not follow.",
+          "report": "a CSS zoom on the tab's own page",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -6235,8 +6244,8 @@
         {
           "level": "different",
           "members": ["setZoomFactor"],
-          "note": "Set and read a CSS zoom of the page, the one `webFrame` sets, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron.",
-          "report": "a CSS zoom of the page",
+          "note": "Set and read the zoom of the page, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron. A page in a frame is laid out smaller and drawn larger, so its size, `vh` and media queries follow, as in Electron; the tab's own page takes a CSS `zoom`, which `100vh` does not follow.",
+          "report": "a CSS zoom on the tab's own page",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -6245,8 +6254,8 @@
         {
           "level": "different",
           "members": ["getZoomLevel"],
-          "note": "Set and read a CSS zoom of the page, the one `webFrame` sets, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron.",
-          "report": "a CSS zoom of the page",
+          "note": "Set and read the zoom of the page, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron. A page in a frame is laid out smaller and drawn larger, so its size, `vh` and media queries follow, as in Electron; the tab's own page takes a CSS `zoom`, which `100vh` does not follow.",
+          "report": "a CSS zoom on the tab's own page",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -6255,8 +6264,8 @@
         {
           "level": "different",
           "members": ["setZoomLevel"],
-          "note": "Set and read a CSS zoom of the page, the one `webFrame` sets, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron.",
-          "report": "a CSS zoom of the page",
+          "note": "Set and read the zoom of the page, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron. A page in a frame is laid out smaller and drawn larger, so its size, `vh` and media queries follow, as in Electron; the tab's own page takes a CSS `zoom`, which `100vh` does not follow.",
+          "report": "a CSS zoom on the tab's own page",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -6265,7 +6274,7 @@
         {
           "level": "different",
           "members": ["focus"],
-          "note": "`focus` focuses the page as far as a browser lets a page take focus. `reload` reloads the tab, which starts the app over, main included.",
+          "note": "`focus` focuses the page as far as a browser lets a page take focus.",
           "report": "focuses the page as far as a browser lets it",
           "absent": false,
           "behaviour": "different",
@@ -6275,8 +6284,18 @@
         {
           "level": "different",
           "members": ["reload"],
-          "note": "`focus` focuses the page as far as a browser lets a page take focus. `reload` reloads the tab, which starts the app over, main included.",
-          "report": "reload starts the app over",
+          "note": "Reloads a page in a frame, and main goes on running, as in Electron. The tab's own page is reloaded with the tab, which starts the app over, main included. The first window's page runs in a frame over the tab where the build lists more than one page that is not hidden, sets `pageFrames`, or the first load asks for another page than the tab's, `about:blank`, a `data:` address or another site's; a later window's always does. A framed page reads `window.top !== window`.",
+          "report": "the tab's own page starts the app over",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["reloadIgnoringCache"],
+          "note": "Reloads a page in a frame, and main goes on running, as in Electron. The tab's own page is reloaded with the tab, which starts the app over, main included. The first window's page runs in a frame over the tab where the build lists more than one page that is not hidden, sets `pageFrames`, or the first load asks for another page than the tab's, `about:blank`, a `data:` address or another site's; a later window's always does. A framed page reads `window.top !== window`.",
+          "report": "the tab's own page starts the app over",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -6410,8 +6429,8 @@
         {
           "level": "different",
           "members": ["close"],
-          "note": "Closes a view's page: its frame goes, `destroyed` fires, `isDestroyed()` answers `true`, and a load or `executeJavaScript` rejects with an error that names it. The page of a window does nothing: a page cannot close its tab. `waitForBeforeUnload` is not read.",
-          "report": "closes a view's page; a window's does nothing",
+          "note": "Closes a view's page or a later window's: its frame goes, `destroyed` fires, `isDestroyed()` answers `true`, and a load or `executeJavaScript` rejects with an error that names it. The first window's does nothing: a page cannot close its tab. `waitForBeforeUnload` is not read.",
+          "report": "the first window's does nothing",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -9354,8 +9373,8 @@
         {
           "level": "different",
           "members": ["setZoomFactor"],
-          "note": "Set and read a CSS zoom of the page, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron. In the page of a hidden window, `webFrame` is the tab's, and zooms the tab's page.",
-          "report": "a CSS zoom of the page",
+          "note": "Set and read a CSS zoom of the page, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron. A page in a frame is laid out smaller and drawn larger, so its size and media queries follow; the tab's own page takes a CSS `zoom`.",
+          "report": "a CSS zoom on the tab's own page",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -9364,8 +9383,8 @@
         {
           "level": "different",
           "members": ["getZoomFactor"],
-          "note": "Set and read a CSS zoom of the page, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron. In the page of a hidden window, `webFrame` is the tab's, and zooms the tab's page.",
-          "report": "a CSS zoom of the page",
+          "note": "Set and read a CSS zoom of the page, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron. A page in a frame is laid out smaller and drawn larger, so its size and media queries follow; the tab's own page takes a CSS `zoom`.",
+          "report": "a CSS zoom on the tab's own page",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -9374,8 +9393,8 @@
         {
           "level": "different",
           "members": ["setZoomLevel"],
-          "note": "Set and read a CSS zoom of the page, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron. In the page of a hidden window, `webFrame` is the tab's, and zooms the tab's page.",
-          "report": "a CSS zoom of the page",
+          "note": "Set and read a CSS zoom of the page, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron. A page in a frame is laid out smaller and drawn larger, so its size and media queries follow; the tab's own page takes a CSS `zoom`.",
+          "report": "a CSS zoom on the tab's own page",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -9384,8 +9403,8 @@
         {
           "level": "different",
           "members": ["getZoomLevel"],
-          "note": "Set and read a CSS zoom of the page, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron. In the page of a hidden window, `webFrame` is the tab's, and zooms the tab's page.",
-          "report": "a CSS zoom of the page",
+          "note": "Set and read a CSS zoom of the page, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron. A page in a frame is laid out smaller and drawn larger, so its size and media queries follow; the tab's own page takes a CSS `zoom`.",
+          "report": "a CSS zoom on the tab's own page",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -9394,7 +9413,7 @@
         {
           "level": "different",
           "members": ["executeJavaScript"],
-          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a style the page's own `<meta>` policy does not drop, and answers the key that removes it. A page whose own `<meta>` policy leaves `'unsafe-eval'` out refuses `eval`, so `executeJavaScript` rejects there. In the page of a hidden window, `webFrame` is the tab's: the code runs in the tab's page, and the style is added there.",
+          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a style the page's own `<meta>` policy does not drop, and answers the key that removes it. A page whose own `<meta>` policy leaves `'unsafe-eval'` out refuses `eval`, so `executeJavaScript` rejects there.",
           "report": "runs in the page's one world",
           "absent": false,
           "behaviour": "different",
@@ -9404,7 +9423,7 @@
         {
           "level": "different",
           "members": ["executeJavaScriptInIsolatedWorld"],
-          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a style the page's own `<meta>` policy does not drop, and answers the key that removes it. A page whose own `<meta>` policy leaves `'unsafe-eval'` out refuses `eval`, so `executeJavaScript` rejects there. In the page of a hidden window, `webFrame` is the tab's: the code runs in the tab's page, and the style is added there.",
+          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a style the page's own `<meta>` policy does not drop, and answers the key that removes it. A page whose own `<meta>` policy leaves `'unsafe-eval'` out refuses `eval`, so `executeJavaScript` rejects there.",
           "report": "runs in the page's one world",
           "absent": false,
           "behaviour": "different",
@@ -9414,7 +9433,7 @@
         {
           "level": "different",
           "members": ["insertCSS"],
-          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a style the page's own `<meta>` policy does not drop, and answers the key that removes it. A page whose own `<meta>` policy leaves `'unsafe-eval'` out refuses `eval`, so `executeJavaScript` rejects there. In the page of a hidden window, `webFrame` is the tab's: the code runs in the tab's page, and the style is added there.",
+          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a style the page's own `<meta>` policy does not drop, and answers the key that removes it. A page whose own `<meta>` policy leaves `'unsafe-eval'` out refuses `eval`, so `executeJavaScript` rejects there.",
           "report": "runs in the page's one world",
           "absent": false,
           "behaviour": "different",
@@ -9424,7 +9443,7 @@
         {
           "level": "different",
           "members": ["removeInsertedCSS"],
-          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a style the page's own `<meta>` policy does not drop, and answers the key that removes it. A page whose own `<meta>` policy leaves `'unsafe-eval'` out refuses `eval`, so `executeJavaScript` rejects there. In the page of a hidden window, `webFrame` is the tab's: the code runs in the tab's page, and the style is added there.",
+          "note": "`executeJavaScript` runs the code with the page's own `eval`, and `executeJavaScriptInIsolatedWorld` runs its scripts the same way whatever the world id: there is one world. `insertCSS` adds a style the page's own `<meta>` policy does not drop, and answers the key that removes it. A page whose own `<meta>` policy leaves `'unsafe-eval'` out refuses `eval`, so `executeJavaScript` rejects there.",
           "report": "runs in the page's one world",
           "absent": false,
           "behaviour": "different",

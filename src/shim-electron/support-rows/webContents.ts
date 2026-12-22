@@ -10,8 +10,10 @@ const CONTENTS_CODE = '`executeJavaScript` runs the code in the page with the pa
   '`script-src` refuses `eval`, so `executeJavaScript` rejects there with `EvalError` until the policy names it.'
 const HISTORY_LIST = 'The tab\'s history is the browser\'s. A page reads the entries of its own site in it, through the Navigation API, and not the ones ' +
   'before and after the site.'
-const CONTENTS_FOCUS = '`focus` focuses the page as far as a browser lets a page take focus. `reload` reloads the tab, which starts the app ' +
-  'over, main included.'
+const CONTENTS_FOCUS = '`focus` focuses the page as far as a browser lets a page take focus.'
+const FRAMED = 'The first window\'s page runs in a frame over the tab where the build lists more than one page that is not hidden, sets ' +
+  '`pageFrames`, or the first load asks for another page than the tab\'s, `about:blank`, a `data:` address or another site\'s; a later window\'s ' +
+  'always does. A framed page reads `window.top !== window`.'
 const DEBUGGER = 'The DevTools protocol is the browser\'s, and a page has no client of it. `attach`, `detach` and `isAttached` keep whether the app ' +
   'holds the debugger; `attach` throws while it is attached, and `detach` fires with `target closed` when a view\'s page is closed. ' +
   '`sendCommand` carries out `Emulation.setDeviceMetricsOverride` on a view\'s page, laying it out at that `width` and `height` and nothing more: ' +
@@ -36,14 +38,16 @@ export const MEMBERS: readonly SupportRow[] = [
     'main it answers the page\'s own address until a window loads another.',
     'the address the window was loaded with'),
   ...each('webContents')('different', 'loadURL loadFile',
-    'A window\'s page is already there, so a load fetches nothing for it. The first load keeps the address, lets the page run and fires the load ' +
-    'events. A later one moves the page to another path, query or hash under the same scheme and host, with `history.pushState` and a `popstate` ' +
-    'event, and rejects with an error that names it for any other address. A view\'s first load opens its frame (see `WebContentsView`): a page ' +
+    `A load shows a page the build lists, matched by the path the address ends with, or writes an \`about:blank\` or \`data:\` HTML document, or ` +
+    'shows another site\'s page in a `<webview>` under the `web.embed` grant (with no preload and no Node), and fires the load events. ' + FRAMED +
+    ' There a load of another page, or the same one again, opens a new document, whose preload and scripts run anew, and only a change of hash keeps ' +
+    'it. The tab\'s own page cannot be replaced: a later load there moves it to another path, query or hash under the same scheme and host, with ' +
+    '`history.pushState` and a `popstate` event, and rejects for any other address. A page that is not listed is refused by name. A view\'s first load opens its frame (see `WebContentsView`): a page ' +
     '`orivon.json` lists, `about:blank`, or a `data:` address of HTML written into the frame; `loadFile` of a view takes a listed page, and any other ' +
     'address is refused. Of the options only `baseURLForDataURL` is read, for a `data:` address: it is the written page\'s `<base>` and the origin ' +
-    'its requests are sent as, never the page\'s own origin or address, which are the Web3site\'s. A page of `about:blank` or a `data:` address takes ' +
-    'no later address.',
-    'a window\'s page is open; a view\'s first load opens it'),
+    'its requests are sent as, never the page\'s own origin or address, which are the Web3site\'s. A view\'s page of `about:blank` or a `data:` ' +
+    'address takes no later address.',
+    'loads the pages the build lists'),
   ...each('webContents')('different', 'send postMessage',
     'Reach the page\'s `ipcRenderer` listeners of the channel in a later task, queued until the page\'s `dom-ready`. The arguments arrive ' +
     'copied, as Electron\'s IPC copies them.',
@@ -62,10 +66,13 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('webContents')('different', 'insertCSS removeInsertedCSS', CONTENTS_CODE, 'a style the page\'s policy does not drop'),
   ...each('webContents')('different', 'getUserAgent setUserAgent', '`setUserAgent` is kept and answered by `getUserAgent`; requests leave with the ' +
     'browser\'s own user agent.', 'kept; requests use the browser\'s user agent'),
-  ...each('webContents')('different', 'getZoomFactor setZoomFactor getZoomLevel setZoomLevel', 'Set and read a CSS zoom of the page, the one ' +
-    '`webFrame` sets, apart from the zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron.', 'a CSS zoom of the page'),
+  ...each('webContents')('different', 'getZoomFactor setZoomFactor getZoomLevel setZoomLevel', 'Set and read the zoom of the page, apart from the ' +
+    'zoom the person set for the tab. A level is the factor 1.2 raised to it, as in Electron. A page in a frame is laid out smaller and drawn larger, ' +
+    'so its size, `vh` and media queries follow, as in Electron; the tab\'s own page takes a CSS `zoom`, which `100vh` does not follow.',
+    'a CSS zoom on the tab\'s own page'),
   ...each('webContents')('different', 'focus', CONTENTS_FOCUS, 'focuses the page as far as a browser lets it'),
-  ...each('webContents')('different', 'reload', CONTENTS_FOCUS, 'reload starts the app over'),
+  ...each('webContents')('different', 'reload reloadIgnoringCache', 'Reloads a page in a frame, and main goes on running, as in Electron. The ' +
+    'tab\'s own page is reloaded with the tab, which starts the app over, main included. ' + FRAMED, 'the tab\'s own page starts the app over'),
   ...each('webContents')('inert', 'openDevTools closeDevTools toggleDevTools', 'Do nothing: the browser\'s DevTools are the person\'s to open.',
     'does nothing: DevTools are the person\'s to open'),
   ...each('webContents')('inert', 'isDevToolsOpened isDevToolsFocused isCrashed isBeingCaptured isOffscreen',
@@ -76,9 +83,9 @@ export const MEMBERS: readonly SupportRow[] = [
     '`isCurrentlyAudible` answers whether an element of the page is playing and not muted; sound made with Web Audio alone reads `false`.',
     'mutes the page\'s media, not the tab'),
   ...each('webContents')('works', 'isDestroyed', '', ''),
-  ...each('webContents')('different', 'close', 'Closes a view\'s page: its frame goes, `destroyed` fires, `isDestroyed()` answers `true`, and a load ' +
-    'or `executeJavaScript` rejects with an error that names it. The page of a window does nothing: a page cannot close its tab. ' +
-    '`waitForBeforeUnload` is not read.', 'closes a view\'s page; a window\'s does nothing'),
+  ...each('webContents')('different', 'close', 'Closes a view\'s page or a later window\'s: its frame goes, `destroyed` fires, `isDestroyed()` ' +
+    'answers `true`, and a load or `executeJavaScript` rejects with an error that names it. The first window\'s does nothing: a page cannot close its ' +
+    'tab. `waitForBeforeUnload` is not read.', 'the first window\'s does nothing'),
   ...each('webContents')('works', 'debugger.attach debugger.detach debugger.isAttached', DEBUGGER, ''),
   ...each('webContents')('partial', 'debugger.sendCommand', DEBUGGER, 'only width and height of setDeviceMetricsOverride, on a view'),
   ...each('webContents')('different', 'isFocused', 'Answers whether the page\'s document has the focus, as `BrowserWindow.isFocused` does: a window and its ' +

@@ -46,10 +46,13 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('BrowserWindow')('different', 'show', WINDOW_SHOW, 'the tab is already on screen'),
   ...each('BrowserWindow')('different', 'focus', WINDOW_SHOW, 'focuses the page as far as a browser lets it'),
   ...each('BrowserWindow')('different', 'setBackgroundColor', WINDOW_SHOW, 'paints the page until it runs'),
-  ...each('BrowserWindow')('different', 'send loadURL loadFile getURL reload openDevTools closeDevTools toggleDevTools isDevToolsOpened', 'Forwarded ' +
+  ...each('BrowserWindow')('different', 'send loadURL loadFile getURL reload reloadIgnoringCache openDevTools closeDevTools toggleDevTools isDevToolsOpened', 'Forwarded ' +
     'to the window\'s `webContents`, whose rows say what each does.', 'as the same member of webContents'),
-  ...each('BrowserWindow')('inert', 'close destroy', 'Do nothing: a page cannot close its tab, and `close` and `closed` never fire.', 'does nothing: ' +
-    'a page cannot close its tab'),
+  ...each('BrowserWindow')('different', 'close destroy', 'A later window closes: `close` fires (not from `destroy`) and a listener may prevent ' +
+    'it, then its page goes, `closed` fires, `isDestroyed()` answers `true` and `getAllWindows` leaves it out. Its page\'s `window.close()` does the ' +
+    'same. The first window is the tab, which a page cannot close: these do nothing there, and `close` and `closed` never fire.',
+    'the first window cannot close'),
+  ...each('BrowserWindow')('works', 'isDestroyed', '', ''),
   ...each('BrowserWindow')('partial', 'contentView getContentView', `A \`WebContentsView\` whose \`webContents\` is the window's, at the window's ` +
     `content size, which holds the window's views. ${VIEW_SHOWN}`, 'holds views; the first window\'s are drawn over the tab'),
   ...each('BrowserWindow')('throws', 'setContentView', 'Throws an error that names it: a window\'s content is its page, the tab\'s or a hidden ' +
@@ -62,7 +65,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'setRepresentedFilename setDocumentEdited setParentWindow setVibrancy setBackgroundMaterial setTitleBarOverlay setWindowButtonVisibility setTouchBar ' +
     'setAppDetails setThumbnailClip setThumbnailToolTip setAutoHideCursor',
     `Do nothing: ${NO_WINDOW}, so a page cannot size, move, stack, hide or decorate it.`, 'does nothing: the browser owns the window'),
-  ...each('BrowserWindow')('inert', 'isDestroyed isMinimized isAlwaysOnTop isModal isMenuBarVisible isMenuBarAutoHide ' +
+  ...each('BrowserWindow')('inert', 'isMinimized isAlwaysOnTop isModal isMenuBarVisible isMenuBarAutoHide ' +
     'isDocumentEdited isVisibleOnAllWorkspaces isContentProtected isTabletMode hasShadow setThumbarButtons',
     'Answer `false`, as a plain tab would. A page cannot tell a minimized window from a hidden tab: `isVisible()` says that.', 'always false', { returns: false }),
   ...each('BrowserWindow')('inert', 'isResizable isMovable isMinimizable isMaximizable isFullScreenable isClosable isFocusable isEnabled', 'Answer ' +
