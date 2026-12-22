@@ -107,6 +107,7 @@ export function placeLocation (view: Window & typeof globalThis, { address, base
   Object.defineProperty(place, 'origin', { enumerable: true, get: () => at().origin })
   Object.defineProperty(place, 'hash', { enumerable: true, get: () => at().hash, set: (value: unknown) => { view.location.hash = String(value) } })
   for (const part of ['protocol', 'host', 'hostname', 'port', 'pathname', 'search'] as const) {
+    // orivon:locked-global -- `place` is the location stand-in built here, never a page global
     Object.defineProperty(place, part, {
       enumerable: true,
       get: () => at()[part],
