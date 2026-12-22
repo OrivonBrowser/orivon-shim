@@ -135,7 +135,9 @@ export function awaitReply (buffer: SharedArrayBuffer, request: () => void, more
   let reply: Uint8Array | undefined
   let received = 0
   for (;;) {
-    Atomics.wait(header, STATE, IDLE)
+    // The page stores READY and then notifies, so the notify of the call before can arrive during this wait.
+    do Atomics.wait(header, STATE, IDLE)
+    while (Atomics.load(header, STATE) === IDLE)
     const length = header[CHUNK_LENGTH] as number
     reply ??= new Uint8Array(header[TOTAL_LENGTH] as number)
     reply.set(data.subarray(0, length), received)

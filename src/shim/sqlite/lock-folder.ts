@@ -6,6 +6,8 @@
 // - `state`: whether a writer holds RESERVED, whether it is PENDING, a number
 //   each writer moves, and the writer's name.
 // - `w`: the writers' mutex, made by `mkdir` without `recursive`.
+// - `c`: the mutex of whoever clears a dead writer, so that one that comes late
+//   cannot undo the next writer's.
 //
 // A reader writes its byte and then reads `state`; a writer writes PENDING and
 // then reads every reader's byte. The files are served one call at a time, so
@@ -98,6 +100,13 @@ export class FolderLock {
         const mark = this.#files.open(path, 'readwrite')
         mark.write(0, new Uint8Array(1))
         const state = this.#files.open(`${this.#folder}/state`, 'create')
+        // The folder may have been moved away and made again between two of these calls.
+        if (this.#files.modified(path) === undefined) {
+          mark.close()
+          state.close()
+          if (attempt < 3) continue
+          throw Object.assign(new Error(`the lock folder ${this.#folder} keeps being removed`), { code: 'EBUSY' })
+        }
         this.#mine = { name, mark, state }
         this.#beaten = performance.now()
         joined.add(this)
@@ -170,6 +179,7 @@ export class FolderLock {
       return false
     }
     this.#keepBeating()
+    if (state.writer !== '' && state.writer !== self && !this.#seenAlive.has(state.writer)) this.#probe(state.writer)
     const clean = state.writer === '' ? state.sequence : undefined
     const changed = clean === undefined || clean !== this.#clean
     this.#clean = clean
@@ -212,6 +222,8 @@ export class FolderLock {
           continue // It left while we looked.
         }
         this.#others.set(name, handle)
+        // Seen alive now, so that its death shows before its mark is stale.
+        this.#probe(holderOf(name))
       }
       if (handle.read(0, 1)[0] === 1 && !this.#clearIfDead(holderOf(name))) return false
     }
@@ -248,15 +260,14 @@ export class FolderLock {
     return this.#marked() && (!this.#writing || this.#read().writer === self)
   }
 
-  /** Whether `holder`, another realm, is dead; if so what it held is cleared, by one caller only. */
+  /** Whether `holder`, another realm, is dead; if so what it held is cleared. */
   #clearIfDead (holder: string): boolean {
     if (holder === self) return false
     if (holder === '') {
       // A writer that died between making the mutex and naming itself: only its age tells.
       const made = this.#files.modified(`${this.#folder}/w`)
       if (made === undefined || Date.now() - made <= lockTiming.staleMs) return false
-      this.#files.removeFolder(`${this.#folder}/w`)
-      return true
+      return this.#clearWriter('')
     }
     const its = this.#marksOf(holder)
     const alive = its.some((name) => {
@@ -273,18 +284,33 @@ export class FolderLock {
   }
 
   #clear (holder: string, its: readonly string[]): boolean {
-    try {
-      // Removing a mark succeeds for one caller only, so two that judge one holder dead do not both go on.
-      for (const name of its) this.#files.remove(`${this.#folder}/${name}`)
-    } catch {
+    for (const name of its) {
+      try { this.#files.remove(`${this.#folder}/${name}`) } catch { /* another cleared it */ }
+    }
+    return this.#read().writer !== holder || this.#clearWriter(holder)
+  }
+
+  /** Frees the writers' mutex of a dead `writer`, one caller at a time; false while another is at it. */
+  #clearWriter (writer: string): boolean {
+    const clearing = `${this.#folder}/c`
+    if (!this.#files.makeFolder(clearing)) {
+      // One that died while clearing.
+      const made = this.#files.modified(clearing)
+      if (made !== undefined && Date.now() - made > lockTiming.staleMs) {
+        try { this.#files.removeFolder(clearing) } catch { /* another removed it */ }
+      }
       return false
     }
-    const state = this.#read()
-    if (state.writer === holder) {
+    try {
+      const state = this.#read()
+      // Another writer has the mutex by now.
+      if (state.writer !== writer) return writer !== ''
       this.#write({ reserved: false, pending: false, sequence: (state.sequence + 1) >>> 0, writer: '' })
       try { this.#files.removeFolder(`${this.#folder}/w`) } catch { /* it had not got that far */ }
+      return true
+    } finally {
+      try { this.#files.removeFolder(clearing) } catch { /* taken for stale */ }
     }
-    return true
   }
 
   /**
@@ -328,7 +354,8 @@ export class FolderLock {
     if (this.#files.makeFolder(`${this.#folder}/w`)) {
       // PENDING while looking: a realm joining now is either seen, or finds this and comes back.
       this.#write({ reserved: false, pending: true, sequence: this.#read().sequence, writer: holderId() })
-      last = !this.#files.list(this.#folder).some((name) => name.startsWith('s-') && name !== mine.name)
+      // Marks of realms that ended without leaving go too, or the folder would stay for good.
+      last = this.#files.list(this.#folder).every((name) => !name.startsWith('s-') || name === mine.name || this.#clearIfDead(holderOf(name)))
       if (!last) {
         this.#write({ reserved: false, pending: false, sequence: this.#read().sequence, writer: '' })
         this.#files.removeFolder(`${this.#folder}/w`)
