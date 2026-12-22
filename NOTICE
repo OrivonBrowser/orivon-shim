@@ -7,9 +7,9 @@ source gives it. Paths are relative to the package root. dist/ and
 src/shim/worker/runtime.generated.json are built from the files named here, so a
 section covers what they hold of those files as well.
 
-Sections 1 to 10 are Node.js's code, which this package's modules port, and the
+Sections 1 to 11 are Node.js's code, which this package's modules port, and the
 code of other projects that Node.js carries in the places those modules port.
-Sections 11 and 12 are libraries compiled to WebAssembly inside the package.
+Sections 12 and 13 are libraries compiled to WebAssembly inside the package.
 
 The packages this package depends on are not reproduced here: npm installs each
 of them beside this package, with its own licence. dist/ and
@@ -53,6 +53,7 @@ IN THE SOFTWARE.
 Covers:
   src/shim/globals.ts
   src/shim/polyfills/ (every file of it, and of its folders, that opens with this copyright line)
+  src/shim/repl/ (every file of it that opens with this copyright line)
 
 Source: the same LICENSE, the section for parts of Node.js that originate from https://github.com/joyent/node.
 
@@ -291,7 +292,36 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ------------------------------------------------------------------------------
-11. Zstandard 1.5.7
+11. punycode.js, as Node.js carries it in lib/punycode.js
+
+Covers:
+  src/shim/polyfills/punycode.ts
+
+Source: the header of src/shim/polyfills/punycode.ts, which Node.js v24.11.1 carries in lib/punycode.js (punycode.js 2.1.0).
+
+Copyright Mathias Bynens <https://mathiasbynens.be/>
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+------------------------------------------------------------------------------
+12. Zstandard 1.5.7
 
 Covers:
   src/shim/zstd/ (the WebAssembly engine and the file that embeds it)
@@ -330,7 +360,7 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ------------------------------------------------------------------------------
-12. Brotli 1.1.0
+13. Brotli 1.1.0
 
 Covers:
   src/shim/brotli/ (the WebAssembly engine and the file that embeds it)
