@@ -68,7 +68,7 @@ export interface WasiHost {
  * with no errno shape is a bug in this host and traps loudly rather than
  * reaching the program as a plausible EIO.
  */
-function toErrno (error: unknown): number {
+export function toErrno (error: unknown): number {
   if (isTermination(error)) throw error
   if (error instanceof PathError) return error.errno
   if (error instanceof RangeError) return Errno.FAULT
