@@ -7,6 +7,7 @@
 import { getOrivon } from '../orivon-global.js'
 import { codedError } from '../node-errors.js'
 import { refuseShim } from '../errors.js'
+import { pinNames } from '../pin-names.js'
 import { nodeModule } from '../polyfills/module-proxy.js'
 import { createWasiHost, type WasiHost } from './host.js'
 import { initializeReactor, runCommand, suspendingImports } from './instantiate.js'
@@ -91,4 +92,5 @@ export class WASI {
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/wasi.js'
 
-export default nodeModule('wasi', { WASI })
+// A bundle renames bindings, so the export carries Node's name as a string.
+export default pinNames(nodeModule('wasi', { WASI }), { WASI: 'WASI' })

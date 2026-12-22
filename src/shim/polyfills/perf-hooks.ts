@@ -9,6 +9,7 @@ import { constants } from './perf-constants.js'
 import { monitorEventLoopDelay } from './perf-event-loop.js'
 import { createHistogram } from './perf-histogram.js'
 import { installNodeMembers } from './perf-timing.js'
+import { pinNames } from '../pin-names.js'
 
 /** A class of the page, or the refusal that stands where the page has none. */
 function platformClass (name: string): typeof globalThis.Performance {
@@ -44,4 +45,8 @@ const known = {
 // orivon:locked-global -- `known` is the `perf_hooks` module object an app imports, never a page global; Node defines `perf_hooks.constants` read-only and permanent
 Object.defineProperty(known, 'constants', { value: constants, writable: false, enumerable: true, configurable: false })
 
-export default nodeModule('perf_hooks', known as typeof known & { readonly constants: typeof constants })
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(nodeModule('perf_hooks', known as typeof known & { readonly constants: typeof constants }), {
+  createHistogram: 'createHistogram',
+  monitorEventLoopDelay: 'monitorEventLoopDelay'
+})

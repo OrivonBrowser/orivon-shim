@@ -35,6 +35,7 @@ import {
   zstdDecompress,
   zstdDecompressSync
 } from '../zstd/zstd.js'
+import { pinNames } from '../pin-names.js'
 
 type Callback = (error?: Error | null) => void
 interface ZlibEngine {
@@ -161,4 +162,47 @@ const zlibModule = nodeModule('zlib', known as typeof known & { readonly constan
 // `process.binding('constants').zlib` is what the module's `constants` answers: Node's table of zlib-constants.ts.
 registerPart('constants.zlib', zlibModule.constants)
 
-export default zlibModule
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames(zlibModule, {
+  BrotliCompress: 'BrotliCompress',
+  BrotliDecompress: 'BrotliDecompress',
+  Deflate: 'Deflate',
+  DeflateRaw: 'DeflateRaw',
+  Gunzip: 'Gunzip',
+  Gzip: 'Gzip',
+  Inflate: 'Inflate',
+  InflateRaw: 'InflateRaw',
+  Unzip: 'Unzip',
+  ZstdCompress: 'ZstdCompress',
+  ZstdDecompress: 'ZstdDecompress',
+  brotliCompress: 'asyncBufferWrapper',
+  brotliCompressSync: 'syncBufferWrapper',
+  brotliDecompress: 'asyncBufferWrapper',
+  brotliDecompressSync: 'syncBufferWrapper',
+  crc32: 'crc32',
+  createDeflate: 'createDeflate',
+  createDeflateRaw: 'createDeflateRaw',
+  createGunzip: 'createGunzip',
+  createGzip: 'createGzip',
+  createInflate: 'createInflate',
+  createInflateRaw: 'createInflateRaw',
+  createUnzip: 'createUnzip',
+  deflate: 'asyncBufferWrapper',
+  deflateRaw: 'asyncBufferWrapper',
+  deflateRawSync: 'syncBufferWrapper',
+  deflateSync: 'syncBufferWrapper',
+  gunzip: 'asyncBufferWrapper',
+  gunzipSync: 'syncBufferWrapper',
+  gzip: 'asyncBufferWrapper',
+  gzipSync: 'syncBufferWrapper',
+  inflate: 'asyncBufferWrapper',
+  inflateRaw: 'asyncBufferWrapper',
+  inflateRawSync: 'syncBufferWrapper',
+  inflateSync: 'syncBufferWrapper',
+  unzip: 'asyncBufferWrapper',
+  unzipSync: 'syncBufferWrapper',
+  zstdCompress: 'asyncBufferWrapper',
+  zstdCompressSync: 'syncBufferWrapper',
+  zstdDecompress: 'asyncBufferWrapper',
+  zstdDecompressSync: 'syncBufferWrapper'
+})

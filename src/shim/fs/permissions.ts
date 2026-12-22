@@ -22,7 +22,10 @@ export function chmod (path: PathLike, mode: unknown, callback: NodeCallback<voi
   )
 }
 
-export const lchmod = chmod
+/** As `chmod`; a function of its own, so it carries Node's name, `lchmod`, where Node has it (macOS). */
+export function lchmod (path: PathLike, mode: unknown, callback: NodeCallback<void>): void {
+  chmod(path, mode, callback)
+}
 
 /**
  * `exists` is the caller's existence check: fs.existsSync, which works on a page too. It answers

@@ -5,10 +5,15 @@
 // holds when this module loads, which the runtime has set up by then.
 
 import type { ProcessControlMembers } from '../globals-types.js'
+import { pinNames } from '../pin-names.js'
 
 type Call = (...args: unknown[]) => unknown
 const current = (): Record<string, Call> => globalThis.process as unknown as Record<string, Call>
-const forward = (name: string): Call => (...args) => current()[name]!(...args)
+/** A forwarder named as the member it forwards to: a bundle renames the binding an anonymous function takes its name from. */
+function forward (name: string): Call {
+  const call: Call = (...args) => current()[name]!(...args)
+  return pinNames({ call }, { call: name }).call
+}
 
 const proc = globalThis.process
 
@@ -89,4 +94,5 @@ export const listenerCount = forward('listenerCount')
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/process.js'
 
-export default proc
+// Node builds `chdir` as an anonymous or a `wrappedChdir` function depending on how the process starts, so it takes the name of its key.
+export default pinNames(proc, { chdir: 'chdir' })

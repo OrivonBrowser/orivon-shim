@@ -3,6 +3,7 @@
 // answers with.
 
 import { SecureContext, createSecureContext } from '../../net/tls-context.js'
+import { pinNames } from '../../pin-names.js'
 
 type Certificate = Record<string, unknown> & { issuerCertificate?: unknown, infoAccess?: unknown }
 
@@ -42,4 +43,8 @@ export function translatePeerCertificate (c: Certificate | null | undefined): Ce
 
 export { SecureContext, createSecureContext }
 
-export default { SecureContext, createSecureContext, translatePeerCertificate }
+// A bundle renames a binding (`ok` becomes `ok2`, a letter when minified), so each name is pinned as Node has it.
+export default pinNames({ SecureContext, createSecureContext, translatePeerCertificate }, {
+  createSecureContext: 'createSecureContext',
+  translatePeerCertificate: 'translatePeerCertificate'
+})
