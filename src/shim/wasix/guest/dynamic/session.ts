@@ -65,7 +65,7 @@ export class Session {
       }
       this.#locked(() => {
         const plan = this.#plan('$dl_needed')
-        if (plan === undefined) return this.#guest.end()
+        if (plan === undefined) return this.fail('error: Linker error: a library the program needs is not one this host can run')
         const linked = this.linker.start(plan.libraries.map((planned) => this.#source(planned)), undefined, undefined)
         this.#publish(plan, linked.placements)
         linked.initialize()
@@ -78,10 +78,15 @@ export class Session {
 
   /** Applies what other threads did since this one last looked; also called when the kernel flags the thread. */
   attend (): void {
-    this.#guest.channel.clearFlag(Flag.LINK)
+    // A busy thread leaves the flag up: what was added while it applied the record would otherwise never be heard of.
     if (this.#busy) return
     this.#busy = true
-    try { this.#catchUp(undefined) } finally { this.#busy = false }
+    try {
+      while ((this.#guest.channel.flags & Flag.LINK) !== 0) {
+        this.#guest.channel.clearFlag(Flag.LINK)
+        this.#catchUp(undefined)
+      }
+    } finally { this.#busy = false }
   }
 
   /** `dlopen` of a path: the handle, or the reason it failed. */
@@ -91,13 +96,19 @@ export class Session {
       if (answer.errno !== 0) return { errno: answer.errno, message: decoder.decode(answer.data) }
       const plan = JSON.parse(decoder.decode(answer.data)) as LoadPlan
       if (plan.libraries.length === 0) return { handle: plan.root }
+      const length = this.linker.table.length
+      let published = false
       try {
         const linked = this.linker.load(plan.libraries.map((planned) => this.#source(planned)), undefined)
         this.#publish(plan, linked.placements)
+        published = true
         linked.initialize()
       } catch (error) {
         // A constructor that trapped is a library that failed to load; a program that exited in one is ending.
         if (this.#guest.left || !isLinkFailure(error)) throw error
+        // The slots a library that did not load took stay taken, so every other thread's table grows by as many.
+        const grown = this.linker.table.length - length
+        if (!published && grown > 0) this.#entry('$dl_slots', grown)
         return { errno: 45, message: `failed to load module: ${error.message}` }
       }
       return { handle: plan.root }
@@ -124,8 +135,8 @@ export class Session {
     })
   }
 
-  publishClosure (slot: number, backing: number, environment: number, argumentsAt: number, argumentCount: number, resultsAt: number, resultCount: number): void {
-    this.#locked(() => { this.#entry('$dl_closure', slot, backing, environment, argumentsAt, argumentCount, resultsAt, resultCount) })
+  publishClosure (slot: number, backing: number, environment: number, argumentsAt: number, argumentCount: number, resultsAt: number, resultCount: number): number {
+    return this.#locked(() => this.#entry('$dl_closure', slot, backing, environment, argumentsAt, argumentCount, resultsAt, resultCount))
   }
 
   /** Runs `work` while no other thread changes the record, with this thread level with it. */
@@ -143,9 +154,11 @@ export class Session {
   }
 
   /** Records a change of this thread's table and waits until every other thread that runs has repeated it. */
-  #entry (name: AnyCallName, ...args: number[]): void {
-    this.#guest.call(name, ...args)
-    this.#applied++
+  #entry (name: AnyCallName, ...args: number[]): number {
+    const errno = this.#guest.call(name, ...args)
+    // An entry the kernel refused is not in the record: counting it would skip the next real one.
+    if (errno === 0) this.#applied++
+    return errno
   }
 
   #publish (plan: LoadPlan, placements: readonly Placement[]): void {

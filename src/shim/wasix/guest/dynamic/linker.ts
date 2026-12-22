@@ -5,6 +5,7 @@
 
 import type { FunctionType, ImportInfo, ModuleInfo } from '../../module-info.js'
 import type { Link } from '../link.js'
+import { isScalar, lateBound } from '../trampoline.js'
 import { MAIN_HANDLE } from './log.js'
 import { ModuleSymbols, sameType, Symbol as Flags } from './module-symbols.js'
 
@@ -78,6 +79,8 @@ export class Linker {
   readonly #main: { readonly module: WebAssembly.Module, readonly symbols: ModuleSymbols }
   readonly #loaded = new Map<number, Loaded>()
   readonly #slots = new Map<Callable, number>()
+  /** Fills the cell of each import that had no definition yet; true once it has. */
+  #late: Array<() => boolean> = []
   readonly #memoryBase: number
   readonly #stackLow: number
   readonly #stackHigh: number
@@ -118,11 +121,6 @@ export class Linker {
   /** An unused part of the memory to leave a message in: the bottom of the stack, which grows down from the top. */
   get scratch (): number {
     return this.#stackLow
-  }
-
-  /** The handles of the libraries in this thread, in the order they were loaded. */
-  get handles (): number[] {
-    return [...this.#loaded.keys()].filter((handle) => handle !== MAIN_HANDLE)
   }
 
   has (handle: number): boolean {
@@ -174,7 +172,16 @@ export class Linker {
 
   /** Libraries opened while the program runs. The loading thread passes no placements; the others pass what it chose. */
   load (libraries: readonly LibrarySource[], placements: readonly Placement[] | undefined): Linked {
-    return this.#finishGroup(libraries, placements, [], placements === undefined ? 'first' : 'thread', false)
+    const [length, before, late] = [this.table.length, new Set(this.#loaded.keys()), this.#late.length]
+    try {
+      return this.#finishGroup(libraries, placements, [], placements === undefined ? 'first' : 'thread', false)
+    } catch (error) {
+      // Nothing may resolve against a library that did not load, nor keep a table slot only this thread filled.
+      for (const handle of [...this.#loaded.keys()]) if (!before.has(handle)) this.#loaded.delete(handle)
+      for (const [fn, slot] of [...this.#slots]) if (slot >= length) this.#slots.delete(fn)
+      this.#late.length = Math.min(this.#late.length, late)
+      throw error
+    }
   }
 
   #finishGroup (libraries: readonly LibrarySource[], placements: readonly Placement[] | undefined, unresolved: Unresolved[], role: 'first' | 'thread', initial: boolean): Linked {
@@ -195,6 +202,8 @@ export class Linker {
     })
 
     this.#resolve(unresolved)
+    // What a library imports from one loaded after it is there now.
+    this.#late = this.#late.filter((fill) => !fill())
 
     if (role === 'first') {
       const instances = [...(initial ? [this.mainInstance] : []), ...fresh.map((entry) => entry.instance)]
@@ -295,7 +304,17 @@ export class Linker {
     const now = lookup()
     if (now !== undefined) return now
     // Needed libraries are instantiated after the module that needs them, and a library may import what loads after
-    // it: the name is looked up when the function is first called.
+    // it: the name is looked up once the group is in place, and else when the function is first called.
+    if (isScalar(wanted)) {
+      const cell = new this.#wasm.Table({ element: 'anyfunc', initial: 1 })
+      const fill = (): boolean => {
+        const found = lookup()
+        if (found !== undefined) cell.set(0, found as unknown as null)
+        return found !== undefined
+      }
+      this.#late.push(fill)
+      return lateBound(this.#wasm, wanted, cell, () => { if (!fill()) this.#missing(entry.name) }) as Callable
+    }
     let resolved: Callable | undefined
     return (...args: unknown[]) => {
       resolved ??= lookup()
