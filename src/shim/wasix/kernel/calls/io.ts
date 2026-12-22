@@ -67,6 +67,8 @@ export const ioCalls: CallFamily = {
     return E.SUCCESS
   },
   fd_close: async (call, fd: number) => {
+    // A folder the program started with stays open, as under Wasmer.
+    if (call.process.fds.need(fd).preopenName !== undefined) return E.SUCCESS
     await call.process.fds.close(fd)
     return E.SUCCESS
   },

@@ -75,7 +75,7 @@ class FamilyKernel implements RunningKernel {
     const fds = new Descriptors()
     for (const file of [standard.input, standard.output, standard.error]) fds.add(file)
     this.#outputs.push(standard.output, standard.error)
-    for (const { name, file } of providers.preopens?.(this) ?? []) fds.add(file, { preopenName: name })
+    for (const { name, file } of providers.preopens?.(this, cwd) ?? []) fds.add(file, { preopenName: name })
     return this.startProcess({ program, args, env, cwd, fds, parent: undefined })
   }
 
