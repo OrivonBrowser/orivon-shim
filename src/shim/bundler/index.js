@@ -312,7 +312,7 @@ function registerChildModules(build, options, virtualRoot2, plugin) {
         outfile: join2(into, name),
         bundle: true,
         format: "esm",
-        plugins: plugin({ ...options, builds: "node", forks: [], children: void 0 })
+        plugins: plugin({ ...options, builds: "node", forks: [], children: void 0 }) ?? []
       });
       result.warnings.push(...built.warnings);
       if (built.outputFiles !== void 0) result.outputFiles?.push(...built.outputFiles);

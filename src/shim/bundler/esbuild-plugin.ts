@@ -425,7 +425,7 @@ export interface ShimPluginOptions {
    */
   readonly forks?: false | readonly string[]
   /** Given a list, the plugin fills it with each child bundle it wrote: its name below the output, and its path. */
-  readonly children?: Array<{ readonly name: string, readonly path: string }>
+  readonly children?: Array<{ readonly name: string, readonly path: string }> | undefined
 }
 
 export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {

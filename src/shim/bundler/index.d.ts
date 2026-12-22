@@ -95,7 +95,7 @@ export interface ShimPluginOptions {
     readonly children?: Array<{
         readonly name: string;
         readonly path: string;
-    }>;
+    }> | undefined;
 }
 export declare function orivonShimPlugin(options?: ShimPluginOptions): Plugin;
 export {};

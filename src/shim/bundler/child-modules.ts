@@ -129,7 +129,7 @@ export function registerChildModules (build: PluginBuild, options: ShimPluginOpt
       const name = outputName(child.path, root)
       const { entryPoints: _entries, stdin: _stdin, outdir: _outdir, outfile: _outfile, inject: _inject, plugins: _plugins, metafile: _metafile, splitting: _splitting, ...shared } = build.initialOptions
       const built = await build.esbuild.build({
-        ...shared, entryPoints: [child.file], outfile: join(into, name), bundle: true, format: 'esm', plugins: plugin({ ...options, builds: 'node', forks: [], children: undefined })
+        ...shared, entryPoints: [child.file], outfile: join(into, name), bundle: true, format: 'esm', plugins: plugin({ ...options, builds: 'node', forks: [], children: undefined }) ?? []
       })
       result.warnings.push(...built.warnings)
       if (built.outputFiles !== undefined) result.outputFiles?.push(...built.outputFiles)
