@@ -587,13 +587,16 @@ and of `once`'s `signal` (on any emitter) is an ordinary `abort` listener, and `
 which an earlier listener's `stopImmediatePropagation()` can stop, and a `once` so stopped never settles; and
 `EventEmitterAsyncResource` has the shim's async ids. [`tests/events-statics.test.ts`](tests/events-statics.test.ts) runs
 each beside `node:events`.
-**`zlib`'s Brotli and Zstd members are Node's classes over the reference libraries.** [`zlib-base.ts`](zlib-base.ts) is Node's
+**`zlib`'s classes are Node's, over the libraries Node is built with.** [`zlib-base.ts`](zlib-base.ts) is Node's
 `ZlibBase`, ported as a function constructor over the page's `stream`: it validates the options and the flush levels, runs
 the write loop against a handle with the binding's surface, and has `flush`, `close`, `reset` and the one-shot helpers. It knows no codec.
 [`brotli.ts`](brotli.ts) adds `Brotli`, `BrotliCompress` and `BrotliDecompress` with Node's parameter checks and the eight
 exports, over the engine of [`../brotli/`](../brotli/README.md); [`../zstd/zstd.ts`](../zstd/zstd.ts) does the same for the
 eight Zstd exports, over the engine of [`../zstd/`](../zstd/README.md). [`zlib-constants.ts`](zlib-constants.ts) holds
-`zlib.constants` and the flat names beside it, and [`zlib-crc32.ts`](zlib-crc32.ts) `crc32`. The other members of `zlib` stay on browserify-zlib.
+`zlib.constants` and the flat names beside it, [`zlib-codes.ts`](zlib-codes.ts) `zlib.codes`, and
+[`zlib-crc32.ts`](zlib-crc32.ts) `crc32`. The gzip, deflate, inflate, raw and unzip classes are
+[`zlib-classes.ts`](zlib-classes.ts), with Node's `Zlib` class between them and `ZlibBase` (it holds `params()`, and
+Brotli's classes stand on it too), over the engine of [`../zlib/`](../zlib/README.md).
 
 **`Buffer` is the `buffer` package's class with Node's members put on it.** [`buffer-node.ts`](buffer-node.ts)'s
 `installNodeBuffer` replaces, on the class and its prototype, every static and prototype method of Node 24's

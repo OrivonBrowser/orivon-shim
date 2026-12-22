@@ -509,14 +509,6 @@ describe('where a member works but not as Node does', () => {
     expect((Buffer as unknown as { TYPED_ARRAY_SUPPORT?: boolean }).TYPED_ARRAY_SUPPORT).toBeUndefined()
   })
 
-  it('zlib.codes is on the default export only, without the -4 and -6 entries', async () => {
-    const shim = await import('../polyfills/zlib.js')
-    const codes = (shim.default as unknown as { codes: Record<string, unknown> }).codes
-    expect('-4' in codes || '-6' in codes).toBe(false)
-    expect('undefined' in codes).toBe(true)
-    expect('codes' in shim).toBe(false)
-  })
-
   it('os answers placeholders and module lists what is mapped', async () => {
     const os = await import('../polyfills/os.js')
     expect([os.platform(), os.arch(), os.freemem(), os.loadavg(), os.networkInterfaces(), os.uptime()]).toEqual(['linux', 'x64', Number.MAX_VALUE, [], {}, 0])
@@ -1116,103 +1108,21 @@ describe('the zlib rows', () => {
     }
   })
 
-  it('the 28 names of the gzip, deflate, inflate, raw and unzip families differ from Node in each way their row lists', async () => {
+  it('the gzip, deflate, inflate, raw and unzip families and codes are full: maxOutputLength, info, params and padding as Node has them', async () => {
     const shim = (await import('../polyfills/zlib.js')).default as unknown as typeof nodeZlib
-    const failure = (run: () => unknown): { name: string, code: unknown, message: string } | 'no error' => {
-      try { run(); return 'no error' } catch (error) { const e = error as Error & { code?: unknown }; return { name: e.name, code: e.code, message: e.message } }
-    }
+    const code = (run: () => unknown): unknown => { try { run(); return 'no error' } catch (error) { return (error as { code?: unknown }).code } }
     const big = nodeZlib.gzipSync(Buffer.alloc(100_000))
-
-    // maxOutputLength is ignored, in the Sync and the callback forms.
-    expect(failure(() => nodeZlib.gunzipSync(big, { maxOutputLength: 100 }))).toMatchObject({ name: 'RangeError', code: 'ERR_BUFFER_TOO_LARGE' })
-    expect(failure(() => shim.gunzipSync(big, { maxOutputLength: 100 }))).toBe('no error')
-    expect(shim.gunzipSync(big, { maxOutputLength: 100 }).length).toBe(100_000)
-    const called = async (zlib: typeof nodeZlib): Promise<string> => await new Promise((resolve) => {
-      zlib.gunzip(big, { maxOutputLength: 100 }, (error, result) => resolve(error === null ? `ok ${String(result.length)}` : String((error as { code?: string }).code)))
-    })
-    expect(await called(nodeZlib)).toBe('ERR_BUFFER_TOO_LARGE')
-    expect(await called(shim)).toBe('ok 100000')
-
-    // `info` returns the bytes alone, and bytesWritten reads undefined.
-    const nodeInfo = nodeZlib.gzipSync('abc', { info: true }) as unknown as { buffer: Buffer, engine: { bytesWritten: number } }
-    expect(Object.keys(nodeInfo)).toEqual(['buffer', 'engine'])
-    expect(nodeInfo.engine.bytesWritten).toBe(3)
-    const shimInfo = shim.gzipSync('abc', { info: true } as never) as unknown as Uint8Array
-    expect(Object.keys(shimInfo).includes('buffer')).toBe(false)
-    expect(shimInfo.length).toBeGreaterThan(0)
-    const written = async (zlib: typeof nodeZlib): Promise<unknown> => await new Promise((resolve) => {
-      const stream = zlib.createGzip()
+    expect(code(() => shim.gunzipSync(big, { maxOutputLength: 100 }))).toBe('ERR_BUFFER_TOO_LARGE')
+    expect((shim.gzipSync('abc', { info: true }) as unknown as { engine: { bytesWritten: number } }).engine.bytesWritten).toBe(3)
+    expect(shim.gunzipSync(Buffer.concat([nodeZlib.gzipSync('hello'), Buffer.alloc(8)])).toString()).toBe('hello')
+    expect(code(() => shim.deflateSync('a', { level: 99 }))).toBe('ERR_OUT_OF_RANGE')
+    await new Promise<void>((resolve) => {
+      const stream = shim.createDeflate()
       stream.on('data', () => {})
-      stream.on('end', () => resolve(stream.bytesWritten))
-      stream.end('hello world')
+      stream.params(1, 0, () => resolve())
     })
-    expect(await written(nodeZlib)).toBe(11)
-    expect(await written(shim)).toBeUndefined()
-
-    // params(level, strategy, cb) never calls back and throws `deflateParams Not supported` as an uncaught error.
-    const params = async (zlib: typeof nodeZlib): Promise<string> => {
-      const listeners = process.listeners('uncaughtException')
-      process.removeAllListeners('uncaughtException')
-      try {
-        return await new Promise((resolve) => {
-          process.once('uncaughtException', (error) => resolve(`uncaught ${error.message}`))
-          const stream = zlib.createDeflate()
-          stream.on('data', () => {})
-          stream.params(1, 0, () => resolve('called back'))
-          setTimeout(() => resolve('never called back'), 300)
-        })
-      } finally {
-        process.removeAllListeners('uncaughtException')
-        for (const listener of listeners) process.on('uncaughtException', listener)
-      }
-    }
-    expect(await params(nodeZlib)).toBe('called back')
-    expect(await params(shim)).toBe('uncaught deflateParams Not supported')
-
-    // An option out of range is a plain Error with no code and the package's wording; a number for the buffer is a TypeError with no code.
-    for (const [options, wording] of [[{ level: 99 }, 'Invalid compression level: 99'], [{ chunkSize: 10 }, 'Invalid chunk size: 10'], [{ windowBits: 99 }, 'Invalid windowBits: 99'], [{ strategy: 99 }, 'Invalid strategy: 99']] as const) {
-      expect(failure(() => nodeZlib.deflateSync('a', options)), JSON.stringify(options)).toMatchObject({ name: 'RangeError', code: 'ERR_OUT_OF_RANGE' })
-      expect(failure(() => shim.deflateSync('a', options)), JSON.stringify(options)).toEqual({ name: 'Error', code: undefined, message: wording })
-    }
-    expect(failure(() => nodeZlib.deflateSync(42 as never))).toMatchObject({ name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' })
-    expect(failure(() => shim.deflateSync(42 as never))).toEqual({ name: 'TypeError', code: undefined, message: 'Not a string or buffer' })
-
-    // Zero padding after a gzip member is ignored by Node and refused here.
-    const padded = Buffer.concat([nodeZlib.gzipSync('hello gzip'), Buffer.alloc(8)])
-    expect(nodeZlib.gunzipSync(padded).toString()).toBe('hello gzip')
-    expect(failure(() => shim.gunzipSync(padded))).toMatchObject({ code: 'Z_DATA_ERROR', message: 'incorrect header check' })
-
-    // The stream classes have no ZlibBase in the chain.
-    const chain = (value: object): string[] => {
-      const names: string[] = []
-      for (let at = Object.getPrototypeOf(value) as object | null; at !== null; at = Object.getPrototypeOf(at) as object | null) names.push(at.constructor.name)
-      return names
-    }
-    expect(chain(nodeZlib.createGzip()).slice(0, 3)).toEqual(['Gzip', 'Zlib', 'ZlibBase'])
-    expect(chain(shim.createGzip()).includes('ZlibBase')).toBe(false)
-
-    // The events of a gunzip stream, on good input (Node's) and on garbage (no 'close' after the 'error').
-    const events = async (zlib: typeof nodeZlib, input: Buffer): Promise<string> => {
-      const stream = zlib.createGunzip()
-      const seen: string[] = []
-      stream.on('data', () => {})
-      for (const event of ['finish', 'end', 'close'] as const) stream.on(event, () => seen.push(event))
-      stream.on('error', () => seen.push('error'))
-      stream.end(input)
-      await sleep(200)
-      return seen.join(',')
-    }
-    expect(await events(nodeZlib, nodeZlib.gzipSync('hello'))).toBe('finish,end,close')
-    expect(await events(shim, nodeZlib.gzipSync('hello'))).toBe('finish,end,close')
-    expect(await events(nodeZlib, Buffer.from('garbage garbage'))).toBe('error,close')
-    expect(await events(shim, Buffer.from('garbage garbage'))).toBe('error')
-
-    const names = ['Deflate', 'DeflateRaw', 'Gunzip', 'Gzip', 'Inflate', 'InflateRaw', 'Unzip', 'createDeflate', 'createDeflateRaw', 'createGunzip', 'createGzip', 'createInflate', 'createInflateRaw', 'createUnzip', 'deflate', 'deflateRaw', 'gunzip', 'gzip', 'inflate', 'inflateRaw', 'unzip', 'deflateSync', 'deflateRawSync', 'gunzipSync', 'gzipSync', 'inflateSync', 'inflateRawSync', 'unzipSync']
-    expect(names).toHaveLength(28)
-    for (const name of names) {
-      const row = zlibRow(name)
-      expect(row.level, name).toBe('different')
-      for (const said of ['`maxOutputLength` is ignored', '`bytesWritten` reads `undefined`', '`deflateParams Not supported`', 'no `code`', 'Zero bytes after a gzip member', '`ZlibBase`', 'emits `error` and no `close`']) expect(row.note, `${name}: ${said}`).toContain(said)
+    for (const name of ['Deflate', 'DeflateRaw', 'Gunzip', 'Gzip', 'Inflate', 'InflateRaw', 'Unzip', 'createDeflate', 'createDeflateRaw', 'createGunzip', 'createGzip', 'createInflate', 'createInflateRaw', 'createUnzip', 'deflate', 'deflateRaw', 'gunzip', 'gzip', 'inflate', 'inflateRaw', 'unzip', 'deflateSync', 'deflateRawSync', 'gunzipSync', 'gzipSync', 'inflateSync', 'inflateRawSync', 'unzipSync', 'codes']) {
+      expect(zlibRow(name).level, name).toBe('full')
     }
   })
 })

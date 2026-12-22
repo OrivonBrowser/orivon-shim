@@ -28,6 +28,7 @@
 | [`v8/`](v8/) | Node's `v8`: `serialize` and `deserialize` over a JavaScript reader and writer of the V8 value serializer format, and the page's own heap figures |
 | [`repl/`](repl/) | Node's `repl`, a port of `lib/repl.js` over the page's `readline.Interface` and `vm` |
 | [`test-runner/`](test-runner/) | Node's `node:test` and `node:test/reporters`: the test runner, its mock and snapshot, and the five reporters |
+| [`zlib/`](zlib/) | The gzip and deflate engine: Node's zlib as WebAssembly, `pako` behind the same interface, and the binding object Node's streams drive |
 | [`zstd/`](zstd/) | `zlib`'s Zstd members over the reference zstd library compiled to WebAssembly |
 | [`sqlite/`](sqlite/) | Node's `node:sqlite` over the SQLite WebAssembly build, its database files in the app's files |
 | [`brotli/`](brotli/) | The Brotli engine under `zlib`'s Brotli members: the reference library as WebAssembly, and the binding objects Node's streams drive |
@@ -48,9 +49,9 @@ test the page's own classes.
 `path/posix`, never a bare `path`: a page gets the polyfill for both, but the local nodes run the WASI host in a Node process where a bare
 `path` is the platform's own (backslashes on Windows). `tests/guest-paths-posix.test.ts` fails a shim source that imports the bare form.
 
-**`zlib`'s gzip, deflate and raw families are `browserify-zlib`**, which predates brotli and zstd; Node's Brotli and Zstd members
-are the reference libraries compiled to WebAssembly ([`brotli/`](brotli/), [`zstd/`](zstd/)). Why each polyfill package was
-chosen: [`shim-dependency-review.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/planning/shim-dependency-review.md) section Status.
+**`zlib` is Node's own classes over the libraries Node is built with**, compiled to WebAssembly ([`zlib/`](zlib/README.md),
+[`brotli/`](brotli/), [`zstd/`](zstd/)); gzip and deflate run on `pako` where a page compiles no WebAssembly. Why each
+polyfill package was chosen: [`shim-dependency-review.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/planning/shim-dependency-review.md) section Status.
 
 **Breaking an app.** What a working app relies on is a row of Orivon's
 [`test/app-behaviours/catalogue.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/test/app-behaviours/catalogue.md),
