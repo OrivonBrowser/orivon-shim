@@ -49,12 +49,13 @@ describe('the stack frames of a file the loader evaluates', () => {
   })
 
   it('name a file whose name holds a space, a quote, a # a ? a % or a character outside ASCII, by its escaped file URL', () => {
-    const names = ['my mod.js', "it's.js", 'a#1.js', 'what?.js', '100%.js', 'üñí.js', 'say "hi".js']
+    // A Windows folder holds no file named with a ? or a quote, which the other systems do.
+    const names = ['my mod.js', "it's.js", 'a#1.js', 'what?.js', '100%.js', 'üñí.js', 'say "hi".js'].filter((name) => process.platform !== 'win32' || !/[?"]/.test(name))
     const [shim, node] = both(Object.fromEntries(names.map((name) => [name, 'exports.stack = new Error("e").stack\n'])))
     for (const name of names) {
       const stack = (shim.require(`./${name}`) as { stack: string }).stack
-      // The URL as Node's own `pathToFileURL` writes it, with the quote escaped too: a `//# sourceURL=` comment is void at a quote.
-      const url = pathToFileURL(`${shim.root}/${name}`).href.replaceAll("'", '%27')
+      // The URL as Node's own `pathToFileURL` writes it for a POSIX path (the shim's guest is one, whatever the host), with the quote escaped too: a `//# sourceURL=` comment is void at a quote.
+      const url = pathToFileURL(`${shim.root}/${name}`, { windows: false }).href.replaceAll("'", '%27')
       expect(url, name).toMatch(/^file:\/\/\/[^\s'"]*$/)
       expect(stack.split('\n')[1], name).toContain(`(${url}:1:`)
       expect((node.require(`./${name}`) as { stack: string }).stack.split('\n')[1], name).toContain(`${name}:1:17`)
