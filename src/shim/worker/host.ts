@@ -112,7 +112,8 @@ async function startChild (port: MessagePort, start: HostStart, extra: readonly 
       port.close()
       return
     }
-    base = start
+    // Its lock manager is this host's, whatever the page's is (sqlite/realm-presence.ts).
+    base = { ...start, realms: { views: [], ...start.realms, hosted: true } }
   }
 
   const orivonChannel = new MessageChannel()

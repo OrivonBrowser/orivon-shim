@@ -9,8 +9,8 @@ import type { PageMail } from './page-wait.js'
 import { encode, Mailbox, PLATFORM } from './port-mailbox.js'
 import type { CallBody, HandleDescriptor, Request, ServerMessage } from './orivon-server.js'
 import type { WireError } from './protocol.js'
-import { holdHandle, kHandleRef, trackHandle } from '../net/handle-ref.js'
 import { callDeadline } from './call-deadline.js'
+import { holdHandle, kHandleRef, trackHandle } from '../net/handle-ref.js'
 import { CALL_BY, SPAWN_SYNC, STORE_CHANGE, STORE_SHARED, SYNCHRONOUS, type SharesNames, type StoreChanger, awaitReply, createChannelBuffer, decodeReply, hasSharedMemory } from './sync-channel.js'
 
 interface Pending { resolve: (value: unknown) => void, reject: (error: unknown) => void }
@@ -70,7 +70,9 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
   }
   const timed = (body: CallBody): CallBody & { by?: number, shared?: true } => {
     const shares = (globalThis as SharesNames)[STORE_SHARED]?.() === true
-    return limit === undefined && !shares ? body : { ...body, ...(limit === undefined ? {} : { by: limit }), ...(shares ? { shared: true } : {}) }
+    const held = callDeadline()
+    const by = limit === undefined || held === undefined ? limit ?? held : Math.min(limit, held)
+    return by === undefined && !shares ? body : { ...body, ...(by === undefined ? {} : { by }), ...(shares ? { shared: true } : {}) }
   }
 
   /** `signal`, the Worker's AbortSignal (it cannot cross the port): its abort is sent as `{ abandon: id }` (ADR-0071). */
@@ -145,7 +147,6 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
   }
 
   let channel: SharedArrayBuffer | undefined = mail?.replies
-  const late = (): { before?: number } => { const before = callDeadline(); return before === undefined ? {} : { before } }
   const callSync = (body: CallBody): unknown => {
     if (channel === undefined) {
       const created = createChannelBuffer()
@@ -153,7 +154,7 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
       channel = created
     }
     const buffer = channel
-    const reply = decodeReply(awaitReply(buffer, () => { send({ ...timed(body), id: nextId++, sync: true, ...late() }) }, () => { send({ syncMore: true }) })) as ServerMessage
+    const reply = decodeReply(awaitReply(buffer, () => { send({ ...timed(body), id: nextId++, sync: true }) }, () => { send({ syncMore: true }) })) as ServerMessage
     if (!('id' in reply)) throw new TypeError('a synchronous call was answered with something other than its reply')
     if (reply.shared === true) shared = true
     if (!reply.ok) throw toError(reply.error)
