@@ -62,7 +62,8 @@ describe('async_hooks over the timer functions of a page', () => {
     await finished
     await turn()
     expect(ran.sort()).toEqual(['immediate', 'interval', 'microtask', 'tick', 'timeout'])
-    expect(new Set(types)).toEqual(new Set(['Immediate', 'Microtask', 'TickObject', 'Timeout']))
+    // The `then` calls of this test's own helpers are PROMISE resources, as in Node.
+    expect(new Set(types.filter((type) => type !== 'PROMISE'))).toEqual(new Set(['Immediate', 'Microtask', 'TickObject', 'Timeout']))
     // The tick queues its microtask through the global: that is the same tick, not a second `Microtask`.
     expect(types.filter((type) => type === 'TickObject')).toHaveLength(1)
     expect(types.filter((type) => type === 'Microtask')).toHaveLength(1)
