@@ -2,7 +2,7 @@
 // is the futex, so no wake can be lost between the check of the value and the wait.
 
 import { unsigned } from '../../../wasi/memory.js'
-import { Errno } from '../../../wasi/errno.js'
+import { E } from '../../errno.js'
 import type { Guest, LocalFamily } from '../types.js'
 
 /** `__wasi_option_timestamp_t`: a tag byte, then the nanoseconds at 8. */
@@ -21,9 +21,9 @@ function bufferTo (memory: WebAssembly.Memory, end: number): ArrayBufferLike | u
 
 function writeFlag (memory: WebAssembly.Memory, at: number, value: boolean): number {
   const buffer = bufferTo(memory, at + 1)
-  if (buffer === undefined) return Errno.FAULT
+  if (buffer === undefined) return E.FAULT
   new Uint8Array(buffer)[at] = value ? 1 : 0
-  return Errno.SUCCESS
+  return E.SUCCESS
 }
 
 /** Wasmer answers true whether or not a thread was waiting; `futex_wake` says which it was, as its documentation does. */
@@ -38,17 +38,19 @@ export const futexFunctions: LocalFamily = (guest) => ({
   futex_wait (address: number, expected: number, timeoutAt: number, wokenAt: number): number {
     const { memory } = guest.run
     const at = unsigned(address)
-    if ((at & 3) !== 0) return Errno.INVAL
+    if ((at & 3) !== 0) return E.INVAL
     const timeout = unsigned(timeoutAt)
     const flagAt = unsigned(wokenAt)
     const buffer = bufferTo(memory, Math.max(at + 4, timeout + TIMEOUT_BYTES, flagAt + 1))
-    if (buffer === undefined) return Errno.FAULT
+    if (buffer === undefined) return E.FAULT
     const view = new DataView(buffer)
     const limit = view.getUint8(timeout) === SOME ? Number(view.getBigUint64(timeout + TIMEOUT_VALUE, true)) / 1e6 : Infinity
     const word = new Int32Array(buffer, at, 1)
     if (Atomics.load(word, 0) !== (expected | 0)) return writeFlag(memory, flagAt, true)
 
-    // A flag raised from here on finds the address and wakes the wait; one raised before is seen by the check.
+    // What was flagged while the program computed is attended to first. A flag raised from here on finds the address
+    // and wakes the wait; one raised before the address is written is seen by the check.
+    guest.attend()
     guest.channel.waitingOn(at)
     // An interrupted wait is a spurious wake: "not woken" would read as a timeout to the C library.
     let woken = true

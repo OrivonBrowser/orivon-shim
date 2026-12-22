@@ -1,7 +1,7 @@
 // The thread calls the kernel answers, against a kernel that only records what it was asked.
 
 import { describe, expect, it } from 'vitest'
-import { Errno } from '../../wasi/errno.js'
+import { E } from '../errno.js'
 import { PathError } from '../../wasi/fds.js'
 import { GuestMemory } from '../../wasi/memory.js'
 import { threadsCalls } from '../kernel/calls/threads.js'
@@ -36,7 +36,7 @@ function fake (exports = [{ kind: 'function', name: 'wasi_thread_start' }]): Fak
     process: { threads: state.threads, program: { info: { exports } } },
     kernel: {
       startThread: (_process: unknown, entry: unknown) => {
-        if (state.full) throw new PathError(Errno.AGAIN)
+        if (state.full) throw new PathError(E.AGAIN)
         state.started.push(entry)
         return { tid: 9 }
       },
@@ -53,7 +53,7 @@ const answer = async (name: string, state: Fake, ...args: Array<number | bigint>
 describe('starting a thread', () => {
   it('writes the number of the new thread, which starts from the struct', async () => {
     const state = fake()
-    expect(await answer('thread_spawn_v2', state, START, TID_AT)).toBe(Errno.SUCCESS)
+    expect(await answer('thread_spawn_v2', state, START, TID_AT)).toBe(E.SUCCESS)
     expect(new DataView(state.memory.buffer).getUint32(TID_AT, true)).toBe(9)
     expect(state.started).toEqual([{ kind: 'thread', start: START }])
   })
@@ -62,16 +62,16 @@ describe('starting a thread', () => {
     const state = fake()
     expect(await answer('thread-spawn', state, START)).toBe(9)
     state.full = true
-    expect(await answer('thread-spawn', state, START)).toBe(-Errno.AGAIN)
-    expect(await answer('thread-spawn', state, 65536 - 4)).toBe(-Errno.FAULT)
+    expect(await answer('thread-spawn', state, START)).toBe(-E.AGAIN)
+    expect(await answer('thread-spawn', state, 65536 - 4)).toBe(-E.FAULT)
   })
 
   it('starts nothing for a bad pointer, a stack larger than its top, or a program with no thread entry', async () => {
     const state = fake()
     await expect(answer('thread_spawn_v2', state, START, 65536)).rejects.toThrow(RangeError)
     new DataView(state.memory.buffer).setUint32(START + 56, 0x9001, true)
-    await expect(answer('thread_spawn_v2', state, START, TID_AT)).rejects.toMatchObject({ errno: Errno.INVAL })
-    await expect(answer('thread_spawn_v2', fake([]), START, TID_AT)).rejects.toMatchObject({ errno: Errno.NOTCAPABLE })
+    await expect(answer('thread_spawn_v2', state, START, TID_AT)).rejects.toMatchObject({ errno: E.INVAL })
+    await expect(answer('thread_spawn_v2', fake([]), START, TID_AT)).rejects.toMatchObject({ errno: E.NOTCAPABLE })
     expect(state.started).toEqual([])
   })
 })
@@ -79,7 +79,7 @@ describe('starting a thread', () => {
 describe('joining, ending and sleeping', () => {
   it('joins at once a thread that is not there, and waits for one that is', async () => {
     const state = fake()
-    expect(await answer('thread_join', state, 77)).toBe(Errno.SUCCESS)
+    expect(await answer('thread_join', state, 77)).toBe(E.SUCCESS)
     expect(state.waits).toHaveLength(0)
     state.threads.set(2, { ended: false } as unknown as Thread)
     await answer('thread_join', state, 2)
@@ -97,7 +97,7 @@ describe('joining, ending and sleeping', () => {
     await answer('thread_sleep', state, 0n)
     expect(state.waits).toHaveLength(0)
     const before = performance.now()
-    expect(await answer('thread_sleep', state, 40_000_000n)).toBe(Errno.SUCCESS)
+    expect(await answer('thread_sleep', state, 40_000_000n)).toBe(E.SUCCESS)
     const until = state.waits[0]?.until as number
     expect(until - before).toBeGreaterThanOrEqual(40)
     expect(until - before).toBeLessThan(100)
