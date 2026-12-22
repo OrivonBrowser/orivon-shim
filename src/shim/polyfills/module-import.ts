@@ -576,7 +576,16 @@ function checkImports (target: ModuleRecord): void {
     const { specifier } = target.requests[request] as { specifier: string }
     if (found === null) throw new SyntaxError(`The requested module '${specifier}' contains conflicting star exports for name '${name}'`)
     if (dep.format === 'commonjs' || dep.format === 'commonjs-typescript') {
-      throw new SyntaxError(`Named export '${name}' not found. The requested module '${specifier}' is a CommonJS module, which may not support all module.exports as named exports.\nCommonJS modules can always be imported via the default export, for example using:\n\nimport pkg from '${specifier}';\nconst ${braces ?? `{${name}}`} = pkg;\n`)
+      // Node's message, joined from lines: written as one string, a minified script would start a line with `import`.
+      const lines = [
+        `Named export '${name}' not found. The requested module '${specifier}' is a CommonJS module, which may not support all module.exports as named exports.`,
+        'CommonJS modules can always be imported via the default export, for example using:',
+        '',
+        `import pkg from '${specifier}';`,
+        `const ${braces ?? `{${name}}`} = pkg;`,
+        ''
+      ]
+      throw new SyntaxError(lines.join('\n'))
     }
     throw new SyntaxError(`The requested module '${specifier}' does not provide an export named '${name}'`)
   }
@@ -672,7 +681,7 @@ async function load (loader: Loader, root: ModuleRecord): Promise<Record<string,
 /** `import(specifier, options)` as the module at `parentURL` writes it. */
 async function importModule (loader: Loader, specifier: unknown, parentURL: string, options: unknown): Promise<unknown> {
   const request = `${specifier as string}`
-  if (ENGINE_SPECIFIER.test(request)) return await import(request)
+  if (ENGINE_SPECIFIER.test(request)) return await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ request)
   const attributes = attributesOf(options)
   await loader.ready()
   return await load(loader, await moduleFor(loader, request, parentURL, attributes))
