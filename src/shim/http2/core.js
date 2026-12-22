@@ -1632,13 +1632,13 @@ class Http2Session extends EventEmitter {
 
   ref() {
     if (this[kSocket]) {
-      this[kSocket].ref();
+      this[kSocket].ref?.();
     }
   }
 
   unref() {
     if (this[kSocket]) {
-      this[kSocket].unref();
+      this[kSocket].unref?.();
     }
   }
 }

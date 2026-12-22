@@ -107,7 +107,7 @@ function invalidArgTypeMessage (name: string, expected: string | string[], actua
   const instances: string[] = []
   const other: string[] = []
   for (const value of list) {
-    if (TYPES.includes(value.toLowerCase()) && value !== 'Object') types.push(value.toLowerCase())
+    if (TYPES.includes(value.toLowerCase())) types.push(value.toLowerCase())
     else if (/^([A-Z][a-z0-9]*)+$/.test(value)) instances.push(value)
     else other.push(value)
   }

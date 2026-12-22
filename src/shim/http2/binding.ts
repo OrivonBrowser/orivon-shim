@@ -9,6 +9,7 @@
 
 import { Buffer } from 'buffer'
 import { fromEventLoop } from '../uncaught.js'
+import { nextTick } from '../polyfills/process.js'
 import constantsFile from '../polyfills/http2-constants.generated.json' with { type: 'json' }
 import { loadedHttp2Engine, setNghttp2Host, type Nghttp2Engine } from './engine.js'
 
@@ -385,6 +386,8 @@ export class SessionHandle {
   private rejectedStreams = 0
   private invalidFrames = 0
   private receiveError: string | undefined
+  /** The streams the peer opened in the bytes being read now, whose 'stream' handler has not run yet. */
+  private readonly opening = new Set<number>()
   private readonly maxOutstandingPings: number
   private readonly maxOutstandingSettings: number
   private readonly maxMemory: number
@@ -477,6 +480,7 @@ export class SessionHandle {
     this.receiveError = undefined
     const result = e.exports.h2_recv(this.pointer, pointer, bytes.length)
     e.release(pointer)
+    this.opening.clear()
     if (result >= 0) {
       if (!this.destroyed && this.alive) this.sendPendingData()
       return
@@ -759,6 +763,7 @@ export class SessionHandle {
     const max = engine().exports.h2_local_setting(this.pointer, 3) >>> 0
     if (this.streams.size < max && this.hasMemory(STREAM_BYTES)) {
       this.rejectedStreams = 0
+      this.opening.add(id)
       new StreamHandle(this, id, category)
       return 0
     }
@@ -868,8 +873,14 @@ export class SessionHandle {
   onStreamClose (id: number, code: number): void {
     const stream = this.streams.get(id)
     if (stream === undefined || stream.destroyed) return
-    const answer = run(() => callbacks.streamClose!.call(stream, code), false as unknown)
-    if (answer === false || answer === undefined) stream.destroy()
+    const close = (): void => {
+      const answer = run(() => callbacks.streamClose!.call(stream, code), false as unknown)
+      if (answer === false || answer === undefined) stream.destroy()
+    }
+    // Node's ticks run between the frames of one packet, so a stream reset right after it was opened still reaches its
+    // 'stream' handler first. Here the handler is a queued tick, and the close takes its turn after it.
+    if (this.opening.has(id)) nextTick(close)
+    else close()
   }
 
   onDataChunk (id: number, data: Uint8Array): void {
@@ -915,7 +926,7 @@ setNghttp2Host({
     session(user!).onGoaway(code! >>> 0, last!, length! > 0 ? Buffer.from(engine().bytes(data!, length!)) : undefined)
     return undefined
   },
-  on_ping: (user, ack, payload) => { session(user!).onPing(ack !== 0, Buffer.from(engine().bytes(payload!, 8))); return undefined },
+  on_ping: (user, ack, payload) => { session(user!).onPing(ack !== 0, Buffer.from(engine().bytes(payload!, 8).buffer)); return undefined },
   on_settings: (user, ack, pairs, count) => {
     const view = engine().view()
     const read: Array<[number, number]> = []

@@ -16,6 +16,7 @@ export const primordials: Record<string, any> = {
   ArrayPrototypeIncludes: uncurry(Array.prototype.includes),
   ArrayPrototypeMap: uncurry(Array.prototype.map),
   ArrayPrototypePush: uncurry(Array.prototype.push),
+  Boolean,
   Error,
   FunctionPrototypeBind: uncurry(Function.prototype.bind),
   MathMax: Math.max,
