@@ -59,6 +59,8 @@ export interface PageSeat {
   route?: ((address: string, from: string) => 'document' | 'history') | undefined
   /** Puts the document of `address` in the page's place. */
   renew?: ((address: string) => void) | undefined
+  /** Ends the page's document with nothing in its place (`contents-life.ts`): the next load makes it anew. */
+  crash?: (() => void) | undefined
   /** Reloads the page's document, leaving the app as it is. */
   reload?: (() => void) | undefined
   /** Calls `listener` as the page leaves for a document no load asked for. */

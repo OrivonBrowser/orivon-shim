@@ -89,6 +89,8 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   /** `true` once the target's unjoined document has been reported. */
   let told = false
   let zoom = 1
+  /** `true` from a crash until a load makes a document again. */
+  let dead = false
   let color: string | undefined
   let address = ''
   let settle = { resolve: (_host: PageHost): void => {}, reject: (_error: unknown): void => {} }
@@ -237,6 +239,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   }
 
   const open = (url: string, next: Target): void => {
+    dead = false
     address = url
     target = next
     stopMirror()
@@ -286,6 +289,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     },
     route: (url, from) => {
       const to = parsed(url)
+      if (dead) { read(url); return 'document' }
       if (to !== undefined && to.hash !== '' && bare(url) === bare(from)) return 'history'
       const was = parsed(from)
       // A route of a single page app: the same site, no file the build lists, and no file name at all.
@@ -298,6 +302,12 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       if (shown !== undefined) shown.reload()
       else if (target?.kind === 'written' || target?.kind === 'served') open(address, { ...target })
       else contentWindow()?.location.reload()
+    },
+    crash: () => {
+      stopMirror()
+      discard()
+      expectDocument()
+      dead = true
     },
     zoom: (factor) => {
       zoom = factor

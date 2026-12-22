@@ -51,7 +51,7 @@ import { Tray } from './tray.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import { createUnlisted } from './unlisted.js'
 import { utilityProcessModule } from './utility-process.js'
-import { realmOf } from './web-contents.js'
+import { realmOf, dropDocument } from './web-contents.js'
 import { createWebFrame } from './web-frame.js'
 import { createWebFrameMain, type WebFrameMain } from './web-frame-main.js'
 import { webRequestHooks } from './web-request.js'
@@ -92,15 +92,16 @@ const safeStorageModule: ModuleFactory = ({ orivon, global, electron }) => ({
 
 /** `nativeImage` of the realm: `createFromPath` reads the app's own files through the `fs` of its Node layer. */
 function imagesOf (global: RealmGlobal): NativeImageModule {
-  return createNativeImage({
-    readFile: (path) => {
-      try {
-        return (runtimeOf(global)?.require('fs') as { readFileSync?: (path: string) => Uint8Array } | undefined)?.readFileSync?.(path)
-      } catch {
-        return undefined
-      }
-    }
-  })
+  return createNativeImage({ readFile: (path) => readAppFile(global, path) })
+}
+
+/** A file of the app's, read at once through the `fs` of the realm's Node layer. */
+function readAppFile (global: RealmGlobal, path: string): Uint8Array | undefined {
+  try {
+    return (runtimeOf(global)?.require('fs') as { readFileSync?: (path: string) => Uint8Array } | undefined)?.readFileSync?.(path)
+  } catch {
+    return undefined
+  }
 }
 
 /** `nativeImage`, and `app.getFileIcon`, which answers one. */
@@ -492,7 +493,7 @@ const unlistedModule: ModuleFactory = ({ global, app, windows, electron, task, r
   BrowserWindow: windows.BrowserWindow,
   defaultSession: () => defaultSession(electron),
   global: global as Parameters<typeof createUnlisted>[0]['global'],
-  contents: { tab: windows.tab, realmOf, fs: () => runtimeFs(global), task, report },
+  contents: { tab: windows.tab, realmOf, fs: () => runtimeFs(global), electron, readFile: (path) => readAppFile(global, path), drop: (contents) => dropDocument(contents as never), task, report },
   theme: () => electron().nativeTheme as ReturnType<Parameters<typeof createUnlisted>[0]['theme']>,
   window: { realmOf, bytes: (data) => asBuffer(global, data) }
 })
