@@ -23,6 +23,7 @@ function question (page: { document?: any, Event?: typeof Event }): Asked {
   } catch {
     event = new (page.Event ?? Event)('beforeunload', { cancelable: true }) as Asked
   }
+  // orivon:locked-global -- a mark on an event made here, never a page global
   Object.defineProperty(event, ASKED, { value: true })
   return event
 }

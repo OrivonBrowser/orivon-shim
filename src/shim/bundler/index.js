@@ -2212,9 +2212,12 @@ function commonjsInNode(specifier, importer) {
     return false;
   }
 }
+function isOwnQuestion(pluginData) {
+  return typeof pluginData === "string" && pluginData.startsWith("orivon-");
+}
 function registerNodeDefaultExport(build) {
   build.onResolve({ filter: /^[^./]/ }, async (args) => {
-    if (args.kind !== "import-statement" && args.kind !== "dynamic-import" || args.pluginData === MARK2 || args.importer === "" || args.path.startsWith("node:")) return void 0;
+    if (args.kind !== "import-statement" && args.kind !== "dynamic-import" || isOwnQuestion(args.pluginData) || args.importer === "" || args.path.startsWith("node:")) return void 0;
     const resolved = await build.resolve(args.path, { kind: args.kind, resolveDir: args.resolveDir, importer: args.importer, pluginData: MARK2 });
     if (resolved.errors.length > 0 || resolved.external || resolved.namespace !== "file" || !/\.m?js$/.test(resolved.path)) return void 0;
     if (!hasNodeCondition(resolved.path) || !isEsmWithoutDefault(resolved.path) || !commonjsInNode(args.path, args.importer)) return void 0;
@@ -2256,11 +2259,13 @@ var SYNC_NAMES = {
     "WASI"
   ]
 };
+var LOOK_NAMES = ["statSync", "lstatSync", "existsSync", "accessSync", "readdirSync", "opendirSync"];
 var ALWAYS_PACKAGES = ["better-sqlite3"];
 var DATABASE = new RegExp(`\\bDatabaseSync\\b|['"](?:${ALWAYS_PACKAGES.join("|")})['"]`);
 var ALWAYS = new RegExp(`\\b(?:${SYNC_NAMES.always.join("|")})\\b|['"](?:${ALWAYS_PACKAGES.join("|")})['"]`);
 var CHILD = /\b(?:spawnSync|execSync|execFileSync)\b/;
 var LARGE = new RegExp(`\\b(?:${SYNC_NAMES.large.join("|")})\\b`);
+var LOOKS = new RegExp(`\\b(?:${LOOK_NAMES.join("|")})\\b`);
 var WAITS = /\bAtomics\s*\.\s*wait\b/;
 var THREADS = /* @__PURE__ */ new Set(["worker_threads", "node:worker_threads"]);
 var SHIM_DIR = fileURLToPath3(new URL("../", import.meta.url));
@@ -2277,6 +2282,7 @@ var MODULES = {
   "orivon-node-shim/sync-slot": join8("fs", "sync-agent.ts"),
   "orivon-node-shim/spare-slot": join8("worker", "spare-slot.ts"),
   "orivon-node-shim/sync-hold": join8("fs", "sync-hold.ts"),
+  "orivon-node-shim/sync-looks": join8("fs", "sync-looks.ts"),
   "orivon-node-shim/sqlite-held": join8("sqlite", "held.ts"),
   "orivon-node-shim/sqlite-held-esm": join8("sqlite", "held-esm.ts")
 };
@@ -2292,7 +2298,7 @@ async function readSource(build, file) {
   try {
     source = readFileSync9(file, "utf8");
   } catch {
-    return { child: false, need: void 0, waits: false, database: false, imports: [], exportsDefault: false };
+    return { child: false, need: void 0, waits: false, database: false, looks: false, imports: [], exportsAnything: false, exportsDefault: false };
   }
   let code = source;
   try {
@@ -2301,7 +2307,7 @@ async function readSource(build, file) {
   } catch {
   }
   const imports = [...code.matchAll(IMPORTS)].map((match) => [match[2], match[0].startsWith("require") ? "require-call" : "import-statement"]);
-  return { child: CHILD.test(code), need: ALWAYS.test(code) ? "always" : LARGE.test(code) ? "large" : void 0, waits: WAITS.test(code), database: DATABASE.test(code), imports, exportsDefault: /\bexport\s*default\b|\bas default\b/.test(code) };
+  return { child: CHILD.test(code), need: ALWAYS.test(code) ? "always" : LARGE.test(code) ? "large" : void 0, waits: WAITS.test(code), database: DATABASE.test(code), looks: LOOKS.test(code), imports, exportsAnything: /\bexports?\b/.test(code), exportsDefault: /\bexport\s*default\b|\bas default\b/.test(code) };
 }
 async function needOfEntry(build, entry, isShimTree2, sources) {
   const read3 = (file) => {
@@ -2314,6 +2320,7 @@ async function needOfEntry(build, entry, isShimTree2, sources) {
   let runsChild = false;
   let waits = false;
   let threads = false;
+  let looks = false;
   let database = false;
   let level = [entry];
   while (level.length > 0 && !(need === "always" && waits && threads && database && runsChild)) {
@@ -2323,6 +2330,7 @@ async function needOfEntry(build, entry, isShimTree2, sources) {
       runsChild ||= source.child;
       if (source.need === "always" || need === void 0) need = source.need ?? need;
       waits ||= source.waits;
+      looks ||= source.looks;
       threads ||= source.imports.some(([specifier]) => THREADS.has(specifier));
       database ||= source.database;
       await Promise.all(source.imports.map(async ([specifier, kind]) => {
@@ -2336,14 +2344,21 @@ async function needOfEntry(build, entry, isShimTree2, sources) {
     level = next;
   }
   const spare = waits && threads;
-  return need === void 0 && !spare ? void 0 : { need, spare, database, runsChild, exportsDefault: (await read3(entry)).exportsDefault };
+  if (need === void 0 && !spare && !looks) return void 0;
+  const { exportsAnything, exportsDefault } = await read3(entry);
+  return { need, spare, database, looks: need === void 0 && looks, runsChild, exportsAnything, exportsDefault };
 }
 var slotsOf = (entry) => [...entry.need === void 0 ? [] : ["orivon-node-shim/sync-slot"], ...entry.spare ? ["orivon-node-shim/spare-slot"] : []];
 function heldEntry(file, entry, format, shared) {
   const held = JSON.stringify(HELD + file);
   const slots = shared ? [] : slotsOf(entry);
+  const look = entry.looks ? "orivon-node-shim/sync-looks" : void 0;
+  if (entry.need === void 0 && !entry.spare) {
+    return format === "esm" ? [`import ${JSON.stringify(look)}`, `import ${held}`, `export * from ${held}`, ...entry.exportsDefault ? [`export { default } from ${held}`] : [], ""].join("\n") : [`require(${JSON.stringify(look)})`, `module.exports = require(${held})`, ""].join("\n");
+  }
   if (format === "esm") {
     return [
+      ...look === void 0 ? [] : [`import ${JSON.stringify(look)}`],
       `import { end } from ${JSON.stringify(BEGIN + (entry.need ?? "none") + (entry.spare ? "+spare" : ""))}`,
       ...entry.database ? ["import 'orivon-node-shim/sqlite-held-esm'"] : [],
       `import ${held}`,
@@ -2355,8 +2370,10 @@ function heldEntry(file, entry, format, shared) {
   }
   const engine = entry.database ? ", function () { return require('orivon-node-shim/sqlite-held').engine() }" : "";
   return [
+    ...look === void 0 ? [] : [`require(${JSON.stringify(look)})`],
     ...slots.map((slot) => `require(${JSON.stringify(slot)})`),
-    `module.exports = require('orivon-node-shim/sync-hold').hold(function () { return require(${held}) }, ${JSON.stringify(entry.need ?? "none")}, ${String(entry.spare)}${engine})`,
+    // A Worker has no `module`: only a program that exports something passes it on.
+    `${entry.exportsAnything ? "module.exports = " : ""}require('orivon-node-shim/sync-hold').hold(function () { return require(${held}) }, ${JSON.stringify(entry.need ?? "none")}, ${String(entry.spare)}${engine})`,
     ""
   ].join("\n");
 }
@@ -2392,7 +2409,7 @@ function registerSyncHold(build, options) {
   });
   build.onResolve({ filter: new RegExp(`^${HELD}`) }, (args) => ({ path: args.path.slice(HELD.length), sideEffects: true }));
   build.onResolve({ filter: new RegExp(`^${BEGIN}`) }, (args) => ({ path: args.path.slice(BEGIN.length), namespace: BEGIN_NAMESPACE }));
-  build.onResolve({ filter: /^orivon-node-shim\/(?:sync-(?:slot|hold)|spare-slot|sqlite-held(?:-esm)?)$/ }, (args) => ({ path: join8(SHIM_DIR, MODULES[args.path]), sideEffects: true }));
+  build.onResolve({ filter: /^orivon-node-shim\/(?:sync-(?:slot|hold|looks)|spare-slot|sqlite-held(?:-esm)?)$/ }, (args) => ({ path: join8(SHIM_DIR, MODULES[args.path]), sideEffects: true }));
   build.onLoad({ filter: /.*/, namespace: BEGIN_NAMESPACE }, (args) => {
     const [need, spare] = args.path.split("+");
     const slots = options.shared ? [] : slotsOf({ need: need === "none" ? void 0 : need, spare: spare !== void 0 });
@@ -2502,6 +2519,10 @@ function shimPackageDir(name) {
 }
 function sqliteEngine() {
   return join9(shimPackageDir("@sqlite.org/sqlite-wasm"), "dist", "index.mjs");
+}
+function classicEngine(source) {
+  const url = "const __orivonEngineUrl = globalThis[Symbol.for('orivon.shim.script-url')] || globalThis.document?.currentScript?.src || globalThis.location?.href\n";
+  return url + source.replaceAll("import.meta.url", "__orivonEngineUrl");
 }
 function wrapperName(file) {
   return relative4(PACKAGE_ROOT, file).split(sep3).join("/");
@@ -2718,6 +2739,14 @@ function orivonShimPlugin(options = {}) {
         const shimPath = SHIM_SUBPATHS[args.path];
         return { path: shimPath ?? sqliteEngine() };
       });
+      const format = build.initialOptions.format ?? (build.initialOptions.platform === "node" ? "cjs" : "iife");
+      if (format !== "esm" && build.initialOptions.bundle === true) {
+        build.onLoad({ filter: /[\\/]@sqlite\.org[\\/]sqlite-wasm[\\/]dist[\\/]index\.mjs$/, namespace: "file" }, (args) => ({
+          contents: classicEngine(readFileSync10(args.path, "utf8")),
+          loader: "js",
+          resolveDir: dirname11(args.path)
+        }));
+      }
       build.onResolve({ filter: /^vm$/ }, (args) => /[\\/]node_modules[\\/]asn1\.js[\\/]/.test(args.importer) ? { path: "vm", namespace: "orivon-unanswered" } : void 0);
       build.onLoad({ filter: /^vm$/, namespace: "orivon-unanswered" }, () => ({ contents: "", loader: "js" }));
       build.onResolve({ filter: /^better-sqlite3$/ }, (args) => {

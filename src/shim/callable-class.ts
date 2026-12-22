@@ -40,11 +40,11 @@ export function callable<C extends Constructor> (Class: C, name: string, length:
     }
   }
   const statics = Reflect.ownKeys(Class).filter((key) => key !== 'prototype' && key !== 'length' && key !== 'name')
-  // orivon:locked-global -- the statics of the class, copied to the function made here
+  // orivon:locked-global -- `made` is the callable class built here, never a page global
   Object.defineProperties(made, Object.fromEntries(statics.map((key) => [key, Object.getOwnPropertyDescriptor(Class, key)!])))
   Object.setPrototypeOf(made, Object.getPrototypeOf(Class) as object)
   made.prototype = Class.prototype as never
-  // orivon:locked-global -- the constructor of a shim class's prototype, which is no page global
+  // orivon:locked-global -- the prototype of a class of the shim's own; writable and configurable
   Object.defineProperty(Class.prototype, 'constructor', { value: made, writable: true, configurable: true })
   Object.defineProperty(made, 'name', { value: name, configurable: true })
   Object.defineProperty(made, 'length', { value: length, configurable: true })
