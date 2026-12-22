@@ -7052,7 +7052,7 @@
           "level": "different",
           "members": ["setWindowOpenHandler"],
           "note": "The windows the page asks for, with `window.open` or a link whose target is `_blank`, are put to the handler. `deny` opens nothing. With `allow`, or no handler, a page the build lists opens in a `BrowserWindow`, as in Electron: its options are those of the features and of `overrideBrowserWindowOptions`, `window.open` answers its `window`, whose `opener` is the page, `did-create-window` fires, and it closes with its opener unless `outlivesOpener`. Any other address, `about:blank` among them, is left to the browser, which opens a tab. `createWindow` is not called.",
-          "report": "a page of the app opens a window, another address a browser tab",
+          "report": "a window for a page of the app, else a browser tab",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",

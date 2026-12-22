@@ -91,7 +91,7 @@ export const MEMBERS: readonly SupportRow[] = [
     '`overrideBrowserWindowOptions`, `window.open` answers its `window`, whose `opener` is the page, `did-create-window` fires, and it closes ' +
     'with its opener unless `outlivesOpener`. Any other address, `about:blank` among them, is left to the browser, which opens a tab. ' +
     '`createWindow` is not called.',
-    'a page of the app opens a window, another address a browser tab'),
+    'a window for a page of the app, else a browser tab'),
   ...each('webContents')('different', 'executeJavaScript', CONTENTS_CODE, 'a window\'s one world; a view\'s page has a world of its own'),
   ...each('webContents')('different', 'insertCSS removeInsertedCSS', CONTENTS_CODE, 'a style the page\'s policy does not drop'),
   ...each('webContents')('different', 'getUserAgent setUserAgent', '`setUserAgent` is kept and answered by `getUserAgent`; requests leave with the ' +
