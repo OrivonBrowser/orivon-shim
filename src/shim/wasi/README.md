@@ -28,7 +28,8 @@ names a checkout.
 `stdout` and `stderr` name: the process's streams for 0, 1 and 2, a descriptor of the shim's `fs` for any other number.
 Where the thread has synchronous files (`fs/sync-orivon.ts`) the table holds plain functions over the synchronous driver,
 so a caller instantiates the module itself and `start()` returns a number. The table's `fd_read` answers stdin itself,
-since the synchronous driver's stdin is always at its end. Elsewhere the table holds suspending imports and `start()` and
+since the synchronous driver's stdin is always at its end, and `node-wasi-files.ts` answers a regular file given as one of
+the three, which the host's table knows only as a stream. Elsewhere the table holds suspending imports and `start()` and
 `initialize()` return promises. A forked child's piped stdin cannot be waited for by a blocked thread: it reads what has
 arrived and then `EAGAIN`.
 

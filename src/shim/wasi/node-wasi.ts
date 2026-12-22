@@ -15,6 +15,7 @@ import { initializeReactor, runCommand } from './instantiate.js'
 import { WasiExit } from './termination.js'
 import { inputDescriptor, isDescriptor, outputDescriptor } from './node-wasi-stdio.js'
 import { nodeWasiImports, type Imports } from './node-wasi-imports.js'
+import { isRegularFile } from './node-wasi-files.js'
 import type { SyncWasiFs } from './effects.js'
 
 export interface WASIOptions {
@@ -99,6 +100,8 @@ export class WASI {
     const environment: Record<string, string> = {}
     for (const [key, value] of Object.entries(env ?? {})) if (value !== undefined) environment[key] = String(value)
     this.#host = createWasiHost({
+      // Node's fd_readdir lists neither `.` nor `..`; a host without this option lists both and ignores it.
+      listsItself: false,
       fs: getOrivon().fs,
       args: (args ?? []).map(String),
       env: environment,
@@ -109,11 +112,14 @@ export class WASI {
       syncStdout: (bytes) => { output.writeSync(bytes) },
       syncStderr: (bytes) => { errorOutput.writeSync(bytes) },
       ...(syncFs === undefined ? {} : { syncFs })
-    })
+    } as Parameters<typeof createWasiHost>[0] & { listsItself: boolean })
     this.#imports = nodeWasiImports({
       host: this.#host,
       synchronous: this.#synchronous,
-      stdin: input,
+      standard: [stdin, stdout, stderr].map((fd, stream) => ({
+        ...(this.#synchronous && isRegularFile(fd) ? { file: fd } : {}),
+        ...(stream === 0 ? { input } : {})
+      })),
       returnOnExit: returnOnExit !== false,
       notStarted: () => codedError(Error, 'ERR_WASI_NOT_STARTED', 'wasi.start() has not been called')
     })

@@ -6,6 +6,7 @@ import { Errno, errnoFor } from './errno.js'
 import { GuestMemory } from './memory.js'
 import { WasiExit } from './termination.js'
 import type { InputDescriptor } from './node-wasi-stdio.js'
+import { fileCalls } from './node-wasi-files.js'
 import { suspendingImports } from './instantiate.js'
 
 type ImportFn = (...args: never[]) => number | Promise<number>
@@ -19,43 +20,70 @@ export interface Imports {
 export interface ImportOptions {
   readonly host: WasiHost
   readonly synchronous: boolean
-  /** Read by fd_read on the synchronous route, where the host's own stdin always reads as ended. */
-  readonly stdin: InputDescriptor
+  /** stdin, stdout and stderr, in that order, as the synchronous route answers them. */
+  readonly standard: readonly Standard[]
   readonly returnOnExit: boolean
   readonly notStarted: () => Error
 }
 
-/** The host's table with fd 0 read from `stdin`: fd_renumber and fd_close keep track of which descriptors are stdin. */
-function withStdin (base: Readonly<Record<string, ImportFn>>, stdin: InputDescriptor, memory: GuestMemory): Record<string, ImportFn> {
-  const descriptors = new Set<number>([0])
-  const call = (name: string, args: number[]): number => (base[name] as (...a: number[]) => number)(...args)
-  return {
-    ...base,
-    fd_read: (fd: number, iovsPtr: number, iovsLen: number, nreadPtr: number) => {
-      if (!descriptors.has(fd)) return call('fd_read', [fd, iovsPtr, iovsLen, nreadPtr])
-      try {
-        const iovecs = memory.iovecs(iovsPtr, iovsLen)
-        const bytes = stdin.readSync(iovecs.reduce((sum, iov) => sum + iov.len, 0))
-        memory.u32(nreadPtr, memory.scatter(iovecs, bytes))
-        return Errno.SUCCESS
-      } catch (error) {
-        return error instanceof RangeError ? Errno.FAULT : errnoFor(error)
-      }
-    },
-    fd_close: (fd: number) => {
-      const result = call('fd_close', [fd])
-      if (result === Errno.SUCCESS) descriptors.delete(fd)
-      return result
-    },
-    fd_renumber: (from: number, to: number) => {
-      const result = call('fd_renumber', [from, to])
-      if (result === Errno.SUCCESS && from !== to) {
-        if (descriptors.delete(from)) descriptors.add(to)
-        else descriptors.delete(to)
-      }
-      return result
+/** What a guest descriptor that is one of the three standard ones answers from: a file of the shim's table, else a stream. */
+export interface Standard {
+  readonly file?: number
+  readonly input?: InputDescriptor
+}
+
+/**
+ * The host's table with the standard descriptors answered here: fd_read from a stream stdin (the synchronous driver's own
+ * is always at its end), and every call a regular file has where one was given. fd_renumber and fd_close keep track of
+ * which guest descriptors are still standard ones.
+ */
+function withStandard (base: Readonly<Record<string, ImportFn>>, standard: readonly Standard[], memory: GuestMemory): Record<string, ImportFn> {
+  const descriptors = new Map<number, Standard>(standard.map((entry, fd) => [fd, entry]))
+  const call = (name: string, args: unknown[]): number => (base[name] as unknown as (...a: unknown[]) => number)(...args)
+  const answered = (run: () => number): number => {
+    try {
+      return run()
+    } catch (error) {
+      return error instanceof RangeError ? Errno.FAULT : errnoFor(error)
     }
   }
+  const table: Record<string, ImportFn> = { ...base }
+  const files = fileCalls(memory)
+  for (const [name, onFile] of Object.entries(files)) {
+    table[name] = (fd: never, ...args: never[]) => {
+      const entry = descriptors.get(fd)
+      if (entry?.file === undefined) return call(name, [fd, ...args])
+      return answered(() => (onFile as (...a: unknown[]) => number)(entry.file, ...args))
+    }
+  }
+  table['fd_read'] = (fd: number, iovsPtr: number, iovsLen: number, nreadPtr: number) => {
+    const entry = descriptors.get(fd)
+    if (entry?.file !== undefined) return answered(() => (files['fd_read'] as (...a: unknown[]) => number)(entry.file, iovsPtr, iovsLen, nreadPtr))
+    const input = entry?.input
+    if (input === undefined) return call('fd_read', [fd, iovsPtr, iovsLen, nreadPtr])
+    return answered(() => {
+      const iovecs = memory.iovecs(iovsPtr, iovsLen)
+      const bytes = input.readSync(iovecs.reduce((sum, iov) => sum + iov.len, 0))
+      memory.u32(nreadPtr, memory.scatter(iovecs, bytes))
+      return Errno.SUCCESS
+    })
+  }
+  table['fd_close'] = (fd: number) => {
+    const result = call('fd_close', [fd])
+    if (result === Errno.SUCCESS) descriptors.delete(fd)
+    return result
+  }
+  table['fd_renumber'] = (from: number, to: number) => {
+    const result = call('fd_renumber', [from, to])
+    if (result === Errno.SUCCESS && from !== to) {
+      const moved = descriptors.get(from)
+      descriptors.delete(from)
+      if (moved === undefined) descriptors.delete(to)
+      else descriptors.set(to, moved)
+    }
+    return result
+  }
+  return table
 }
 
 export function nodeWasiImports (options: ImportOptions): Imports {
@@ -63,7 +91,7 @@ export function nodeWasiImports (options: ImportOptions): Imports {
   const memory = new GuestMemory()
   let bound = false
   const source = synchronous
-    ? withStdin(host.syncFunctions as Record<string, ImportFn>, options.stdin, memory)
+    ? withStandard(host.syncFunctions as Record<string, ImportFn>, options.standard, memory)
     : host.functions
   const functions: Record<string, ImportFn> = {}
   for (const [name, fn] of Object.entries(source)) {
