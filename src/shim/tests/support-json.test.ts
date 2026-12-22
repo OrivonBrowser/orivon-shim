@@ -158,8 +158,8 @@ describe('the row of crypto.KeyObject', () => {
 describe('the row of child_process.fork', () => {
   const row = table.modules.find((module) => module.runtime === 'node' && module.name === 'child_process')?.rows.find((r) => r.members.includes('fork'))
 
-  it('stays partial', () => {
-    expect(row?.level).toBe('partial')
+  it('is different: the module runs as in Node, in a Web Worker', () => {
+    expect(row?.level).toBe('different')
   })
 
   it('says which modules the plugin bundles, and what a path made at run time needs', () => {
@@ -168,7 +168,7 @@ describe('the row of child_process.fork', () => {
     expect(row?.note).toContain('`forks: false` leaves the bundling to a tool that already does it')
   })
 
-  it('reports what is partial, not what the plugin already does', () => {
+  it('reports what is different, not what the plugin already does', () => {
     expect(row?.report).toMatch(/Web Worker/)
     expect(row?.report).not.toMatch(/bundled|listed|manifest/)
   })

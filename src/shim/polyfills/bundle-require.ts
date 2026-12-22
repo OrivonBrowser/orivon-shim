@@ -103,6 +103,16 @@ function heldAt (request: string, directory: string): string | undefined {
   return EXTENSIONS.map((extension) => base + extension).find((path) => known.has(path) || factories.has(path))
 }
 
+/** `request`, where it is the path of a script the build bundled for a thread or a child (bundler/child-modules.ts). */
+function servedAt (request: string): string | undefined {
+  const served = (globalThis as unknown as Record<symbol, Map<string, string> | undefined>)[Symbol.for('orivon.shim.served')]
+  if (served === undefined) return undefined
+  // A package that joins the served path onto its caller's folder, which on a page is an address, and that onto its
+  // own folder (`threads`), asks for `/orivon/app/node_modules/x/https:/host/orivon/app/y.js`.
+  const path = /(?:^|\/)https?:\/\/?[^/]+(\/.*)$/.exec(request)?.[1] ?? request
+  return served.has(path) ? path : undefined
+}
+
 /** The module at a path the bundle holds, run at first use. */
 function held (path: string, parent?: BundledModule): unknown {
   return factories.has(path) ? record(path, parent).exports : (loader._cache[path]?.exports ?? (known.get(path) as () => unknown)())
@@ -148,7 +158,7 @@ export function bundleRequire (filename: string): {
   } as unknown as RuntimeRequire & { cache: Loader['_cache'], extensions: Loader['_extensions'] }
 
   const resolver = function resolve (request: string, options?: unknown): string {
-    const path = options === undefined && typeof request === 'string' ? heldAt(request, directory) : undefined
+    const path = options === undefined && typeof request === 'string' ? heldAt(request, directory) ?? servedAt(request) : undefined
     return path ?? own().resolve(request, options)
   } as RuntimeRequire['resolve']
   resolver.paths = (request) => own().resolve.paths(request)

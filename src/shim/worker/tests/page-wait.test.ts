@@ -111,4 +111,33 @@ describe('a thread\'s calls while the page waits', () => {
     await server.dispose()
     port2.close()
   })
+
+  it('write and close inside the wait a file the thread opened before it', async () => {
+    const wait = await page()
+    const { serveOrivon } = await import('../orivon-server.js')
+    const { createOrivonClient } = await import('../orivon-client.js')
+    const asked: string[] = []
+    wait.offerPageFs({
+      fs: () => ({}) as never,
+      forFiles: () => ({ open: () => ({ write: () => { asked.push('write'); return { bytesWritten: 1 } }, close: () => { asked.push('close') } }) }) as never,
+      retried: (run) => run()
+    })
+    // The page's asynchronous open, whose file's write and close would settle only once the page's code returns.
+    const orivon = { fs: { open: async () => { asked.push('asynchronous open'); return { write: async () => await new Promise(() => {}), close: async () => await new Promise(() => {}) } } } }
+    const mail = wait.createPageMail()
+    const { port1, port2 } = new MessageChannel()
+    const server = serveOrivon(port1, orivon, undefined, mail)
+    const client = createOrivonClient(port2, undefined, mail) as any
+    const file = await client.fs.open('log', 'a')
+    let settled = false
+    const done = file.write({ data: new Uint8Array([1]) }).then(async () => { await file.close(); settled = true })
+    expect(wait.waitOnPage(shared(), 0, 0, 5)).toBe('timed-out')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(wait.waitOnPage(shared(), 0, 0, 5)).toBe('timed-out')
+    await done
+    expect(settled).toBe(true)
+    expect(asked).toEqual(['write', 'close'])
+    await server.dispose()
+    port2.close()
+  })
 })

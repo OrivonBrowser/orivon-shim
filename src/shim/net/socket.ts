@@ -38,7 +38,7 @@ import { adoptable, callable } from '../callable-class.js'
 import { born, callIn, gone, inFrame, inThisFrame, rootFrame } from './frames.js'
 import { holdHandle, ownLiveness, trackHandle } from './handle-ref.js'
 import { OnRead, onReadOption } from './onread.js'
-import { registerHandleClass } from './passable.js'
+import { kFailed, registerHandleClass } from './passable.js'
 
 export type NetDialFn = (opts: ConnectOptions) => Promise<TcpSocket>
 
@@ -140,7 +140,11 @@ class NetSocket extends adoptable(Duplex) {
     // `writable: false` and `readable: false` are stream.Duplex's own: a side ended from the start.
     const { writable, readable } = options as { writable?: boolean, readable?: boolean }
     super({ allowHalfOpen: options.allowHalfOpen ?? false, autoDestroy: true, emitClose: true, ...marksOf(options), ...(writable === false ? { writable } : {}), ...(readable === false ? { readable } : {}) })
-    if (options.fd !== undefined) {
+    // A pipe past stderr is the one descriptor a socket can be made over (../child-process/extra-pipe.ts).
+    const pipe = typeof options.fd === 'number'
+      ? (globalThis as unknown as Record<symbol, Map<number, { socketHandle: () => TcpSocket }> | undefined>)[Symbol.for('orivon.process.pipes')]?.get(options.fd)
+      : undefined
+    if (options.fd !== undefined && pipe === undefined) {
       throw refuseShim('net.Socket({ fd })', 'not-applicable',
         'wrapping an existing file descriptor is not available: a renderer holds no OS descriptors, only orivon.net handles.')
     }
@@ -156,6 +160,10 @@ class NetSocket extends adoptable(Duplex) {
     if (onread !== undefined) this.onRead = new OnRead(onread)
     const blockList = blockListOption(options)
     if (blockList !== undefined) this.blockList = blockList
+    if (pipe !== undefined) {
+      this.isLocal = true
+      this.attachHandle(pipe.socketHandle())
+    }
   }
 
   /** `connect(options[, cb])`, `connect(path[, cb])`, `connect(port[, host][, cb])` -- Node's own overloads and argument errors. */
@@ -496,9 +504,11 @@ class NetSocket extends adoptable(Duplex) {
     }, (error: unknown) => {
       if (this.reader !== reader) return
       this.pumping = false
-      callIn(this.made, () => { this.destroy(toNodeError(error, { syscall: 'read' })) })
+      callIn(this.made, () => { this[kFailed](toNodeError(error, { syscall: 'read' })) })
     })
   }
+
+  [kFailed] (error: Error): void { this.destroy(error) }
 
   override pause (): this {
     if (this.onRead !== undefined) this.onRead.stopped = true

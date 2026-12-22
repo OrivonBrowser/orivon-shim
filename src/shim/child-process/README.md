@@ -131,7 +131,7 @@ computed path ships the WebAssembly build at that path, or its bridge rewrites t
 **A shell** ([`../shell/`](../shell/)) runs `exec`'s and `execSync`'s line, a `spawn` or `execFile` with `shell`, `sh -c`, and
 a utility spawned by name where the app ships no program of that name (`shell.ts` decides which).
 
-**Refused by name:** `'ipc'` in `spawn` of anything but `node`, a stdio entry past stderr, and a `fork` `execPath` that does not name Node. Of these, what Node would run is no throw at the call:
+**Refused by name:** `'ipc'` in `spawn` of anything but `node`, a synchronous child's stdio entry past stderr, and a `fork` `execPath` that does not name Node. Of these, what Node would run is no throw at the call:
 `spawn`, `execFile` and `exec` return a child that fails with the refusal, as Node's does when its program or shell cannot
 start (`'error'`, then `'close'`, and the callback first). A `uid` or `gid` other than the program's own throws Node's `EPERM`
 at the call.
@@ -141,7 +141,9 @@ at the call.
 `send(message, handle)` keeps the handle where it is, since a page has none to give away, and makes a `net.Socket`,
 `net.Server` or `dgram.Socket` of the same kind on the other side, over a `BroadcastChannel` with a random name
 (`send-handle.ts` for the protocol, which is Node's `NODE_HANDLE` and its acknowledgement; `passed-*.ts` for each kind). A
-socket sent without `keepOpen` is detached from the sender, as Node's is. A shared server or datagram socket takes turns
+socket sent without `keepOpen` is detached from the sender, as Node's is; the connection's own failure still reaches it
+and, through it, the receiver. A connection of a shared server that its receiver never opened (it was closing or ended)
+goes to another that listens, and the receiver's death closes those it had opened. A shared server or datagram socket takes turns
 between those that listen, and stays open while any of them does, the sender's `close()` included. A write on a received
 socket ends once the sender's side has passed the bytes on, so a message sent after it finds them written. The classes are
 found by registered symbols (`../net/passable.ts`): a child holds a copy of `net` beside its runtime's.
@@ -175,6 +177,13 @@ signal. Every other case ends the Worker at once. `ChildProcess.kill` is the one
 **A terminal.** `spawn`'s `terminal: { columns, rows }`, which Node does not have, shows a WASIX program in a terminal of
 that size: its descriptors 0, 1 and 2 are one terminal, whose whole output arrives on `stdout`, and `child.resize(columns,
 rows)` tells it of a new size. Every other program, a shell's included, has none and ignores it.
+
+A pipe past stderr (`stdio[3]` and up, for `fork` and a spawned `node`) is carried as messages between the two ends,
+with a window of 256K; the child reaches it through `fs` or `new net.Socket({ fd })`.
+
+`detached` starts a group that `process.kill(-pid)` reaches. A forked child that ends by itself or by `process.exit`
+with children still running leaves them running, unheard, and its Worker stays until the last has ended; a killed child
+takes its children with it, since terminating its Worker ends theirs.
 
 ## Design notes
 

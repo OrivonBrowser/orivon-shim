@@ -135,6 +135,43 @@ async function awaitInput (length: number): Promise<Uint8Array> {
   }
 }
 
+/** A forked child's pipes past stderr, by descriptor, as far as `fs` needs one (../child-process/extra-pipe.ts). */
+interface ExtraPipe {
+  read: (length?: number) => Promise<Uint8Array>
+  readNow: (length?: number) => Uint8Array | undefined
+  write: (bytes: Uint8Array) => Promise<void>
+  end: () => void
+}
+
+export function extraPipe (fd: number): ExtraPipe | undefined {
+  return (globalThis as unknown as Record<symbol, Map<number, ExtraPipe> | undefined>)[Symbol.for('orivon.process.pipes')]?.get(fd)
+}
+
+/** The sides of a descriptor past stderr. A synchronous read answers what has arrived, `EAGAIN` before it, as for a non-blocking pipe. */
+export function pipeSides (pipe: ExtraPipe): { asynchronous: FileHandle, blocking: SyncFileHandleWire } {
+  const blocking: SyncFileHandleWire = {
+    read: ({ length }) => {
+      const bytes = pipe.readNow(length)
+      if (bytes === undefined) throw fsError('EAGAIN', 'resource temporarily unavailable', 'read')
+      return bytes
+    },
+    write: ({ data }) => { pipe.write(data).catch(() => {}); return data.length },
+    stat: () => DEVICE,
+    truncate: () => invalid('ftruncate'),
+    sync: () => invalid('fsync'),
+    close: () => { pipe.end() }
+  }
+  return {
+    asynchronous: {
+      ...handleOverBlocking(blocking),
+      read: async ({ length }) => await pipe.read(length),
+      write: async ({ data }) => { await pipe.write(data); return data.length },
+      close: async () => { pipe.end() }
+    },
+    blocking
+  }
+}
+
 /** The two sides of descriptor `fd`, for the table. */
 export function standardSides (fd: 0 | 1 | 2): { asynchronous: FileHandle, blocking: SyncFileHandleWire } {
   if (fd !== 0) {
