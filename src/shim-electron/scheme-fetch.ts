@@ -61,7 +61,8 @@ export function openToSchemes (realm: SchemeRealm, table: SchemeTable, scripts?:
   if (typeof realm.Worker === 'function' && realm.Blob !== undefined && realm.URL !== undefined && realm.Event !== undefined) {
     realm.Worker = schemeWorker(realm.Worker, {
       resolve: (address) => addressIn(realm, address),
-      takes,
+      // A worker of another site is refused by the browser, whoever answers for that site.
+      takes: (url) => !/^https?:$/.test(url.protocol) && takes(url),
       find: async (url) => {
         const answer = await table.serve(new PageRequest(url.href))
         return answer.ok ? { text: await answer.text() } : undefined

@@ -3,6 +3,7 @@
 
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
+import { openToSchemes, type SchemeRealm } from '../scheme-fetch.js'
 import { schemeWorker, type SchemeWorkerDeps, type WorkerScript } from '../scheme-worker.js'
 
 const blobs = new Map<string, Blob>()
@@ -89,5 +90,15 @@ describe('a worker of the app\'s scheme', () => {
   it('is the browser\'s own for any other address, its options kept', () => {
     new (classOf(async () => undefined))('/worker.js', { name: 'mine' })
     expect([last().address, last().options]).toEqual(['/worker.js', { name: 'mine' }])
+  })
+  it('is asked of the handler by a page whose schemes are served, and never where the address is another site\'s that a handler answers for', async () => {
+    const realm = { fetch: async () => new Response(), Worker: FakeWorker, Blob, URL: Object.assign((address: string) => new URL(address), URLS), Event, location: { href: 'https://site.test/' } } as unknown as SchemeRealm
+    openToSchemes(realm, { handles: () => true, serve: async (request) => new Response(`say(${JSON.stringify(request.url)})`), onFirst: () => {} })
+    const Class = realm.Worker as typeof Worker
+    new Class('app://-/worker.js')
+    await turn()
+    expect(last().said).toEqual(['app://-/worker.js'])
+    new Class('https://other.test/worker.js')
+    expect(last().address).toBe('https://other.test/worker.js')
   })
 })

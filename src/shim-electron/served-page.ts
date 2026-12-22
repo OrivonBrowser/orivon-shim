@@ -248,7 +248,9 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
         // A file of the site at that path is the browser's to start a worker of; asked at once, since a `Worker` is made at once.
         takes: (to) => {
           if (!mapped.handles(to)) return false
-          if (to.origin !== site || NativeXhr === undefined) return true
+          // Another site's worker is refused by the browser, whoever answers for that site.
+          if (to.origin !== site) return !/^https?:$/.test(to.protocol)
+          if (NativeXhr === undefined) return true
           const asked = new NativeXhr()
           asked.open('GET', to.href, false)
           try { asked.send() } catch { return true }
