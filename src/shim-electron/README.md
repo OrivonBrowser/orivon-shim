@@ -141,6 +141,12 @@ takes a view's frame away and destroys its `webContents`. Of the DevTools protoc
 `webContents.debugger` carries out `Emulation.setDeviceMetricsOverride` (the frame's size) and its clear, and refuses
 every other command by name (`web-contents-debugger.ts`).
 
+**Saving, copying, printing, dragging and ending a page.** `savePage` is `save-page.ts` (`save-mhtml.ts` writes
+MHTML); it and the pictures of `copyImageAt` (`picture-at.ts`) read addresses through `page-read.ts`. `print` puts its
+options on the page as a print style for one job (`print-page.ts`). `startDrag` fills the drag the browser is making
+(`start-drag.ts`), so a message sent during a `dragstart` reaches main at once (`ipc.ts`). `clone`, the crash and
+device emulation are `contents-life.ts` and `device-emulation.ts`.
+
 **Quitting, a second tab, and the first window's events (`app-quit.ts`, `instance-lock.ts`, `quit-screen.ts`,
 `tab-window-events.ts`).** `app` and the window model drive these: the app core keeps the windows it is told of,
 `windowClosed` is called as one is destroyed, and the tab's events are read only while somebody listens. A tab cannot

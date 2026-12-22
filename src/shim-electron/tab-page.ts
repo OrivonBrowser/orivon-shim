@@ -93,6 +93,8 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   let told = false
   let zoom = 1
   let served: ServedDocument | undefined
+  /** `true` from a crash until a load makes a document again. */
+  let dead = false
   let color: string | undefined
   let address = ''
   let settle = { resolve: (_host: PageHost): void => {}, reject: (_error: unknown): void => {} }
@@ -256,6 +258,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   }
 
   const open = (url: string, next: Target): void => {
+    dead = false
     address = url
     target = next
     // A served document's frame hears its own navigations: the app's next page gets a frame of its own.
@@ -308,6 +311,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     },
     route: (url, from) => {
       const to = parsed(url)
+      if (dead) { read(url); return 'document' }
       if (to !== undefined && to.hash !== '' && bare(url) === bare(from)) return 'history'
       const was = parsed(from)
       // An address a handler answers is a document of its own, whatever its name.
@@ -323,6 +327,12 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       else if (target?.kind === 'served') leave(address)
       else if (target?.kind === 'written') open(address, { ...target })
       else contentWindow()?.location.reload()
+    },
+    crash: () => {
+      stopMirror()
+      discard()
+      expectDocument()
+      dead = true
     },
     zoom: (factor) => {
       zoom = factor

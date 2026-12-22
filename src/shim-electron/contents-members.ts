@@ -4,8 +4,14 @@
 // which make the member throw or reject by name.
 
 import { handToBrowser } from './downloads-out.js'
+import { addContentsLife } from './contents-life.js'
 import { createFinder, type FindRealm, type Finder, type FindOptions } from './find-in-page.js'
 import { createInputSender, insertInto, type InputEvent, type InputRealm, type InputSender } from './input-events.js'
+import { createReader, type ReadAddress } from './page-read.js'
+import { pictureAt, type PictureKind } from './picture-at.js'
+import { printPage, readPrintArguments } from './print-page.js'
+import { checkSave, savePage, type SaveFs } from './save-page.js'
+import { startDrag, type DragImage, type DragItem } from './start-drag.js'
 
 interface ContentsShape {
   readonly id: number
@@ -23,8 +29,6 @@ interface Page {
   readonly document?: Document | undefined
   readonly print?: (() => void) | undefined
   readonly fetch?: typeof fetch | undefined
-  readonly ClipboardItem?: (new (items: Record<string, Blob>) => unknown) | undefined
-  readonly navigator?: { clipboard?: { write?: (items: unknown[]) => Promise<void> } } | undefined
   readonly scrollTo?: ((x: number, y: number) => void) | undefined
 }
 
@@ -37,8 +41,14 @@ export interface ContentsMemberDeps {
   /** The ids of the pages views hold: their `getType()` is `'browserView'`. */
   readonly viewContents: () => readonly unknown[]
   readonly fs: () => { writeFile?: (path: string, data: string) => Promise<void> } | undefined
+  /** The realm's `electron` module. */
+  readonly electron: () => object
+  /** A file of the app's, read at once; `undefined` where there is none. */
+  readonly readFile: (path: string) => Uint8Array | undefined
   readonly task: (run: () => void) => void
   readonly report: (error: unknown) => void
+  /** Ends a page's document (`contents-life.ts`). */
+  readonly drop: (contents: object) => boolean
 }
 
 /** The name a download is saved as: what `Content-Disposition` asks for, else the address's last part. */
@@ -93,26 +103,26 @@ export function addContentsMembers (given: ContentsMemberDeps): void {
     if (document !== undefined) handToBrowser(document, name, blob, false)
   }
 
-  const imageAt = (contents: ContentsShape, x: number, y: number, tags: readonly string[]): Promise<Blob | null> => {
+  /** Reads an address as the page of `contents` does, then as the app's own network does. */
+  const readerOf = (contents: ContentsShape): ReadAddress => createReader({
+    page: pageOf(contents)?.fetch?.bind(pageOf(contents)),
+    network: contents.session?.fetch?.bind(contents.session)
+  })
+
+  const pictureOf = async (contents: ContentsShape, x: number, y: number, kind: PictureKind): Promise<Uint8Array | null> => {
     const document = documentOf(contents)
-    const element = document?.elementFromPoint?.(x, y)
-    if (document === undefined || element === null || element === undefined || !tags.includes(element.tagName)) return Promise.resolve(null)
-    const source = element as HTMLImageElement & HTMLVideoElement & HTMLCanvasElement
-    const canvas = document.createElement('canvas')
-    canvas.width = source.naturalWidth || source.videoWidth || source.width
-    canvas.height = source.naturalHeight || source.videoHeight || source.height
-    canvas.getContext('2d')?.drawImage(source, 0, 0)
-    return new Promise((resolve) => { canvas.toBlob(resolve, 'image/png') })
+    return document === undefined ? null : await pictureAt(document, x, y, kind, readerOf(contents))
   }
 
-  const copyImage = (contents: ContentsShape, x: number, y: number, tags: readonly string[]): void => {
-    const page = pageOf(contents)
+  /** Puts the picture on the app's clipboard, which writes the system's at once, or at the next click where the browser asks for one. */
+  const copyPicture = (contents: ContentsShape, x: number, y: number, kind: PictureKind): void => {
     void (async () => {
-      const blob = await imageAt(contents, x, y, tags)
-      const Item = page?.ClipboardItem
-      if (blob === null || Item === undefined) return
-      await page?.navigator?.clipboard?.write?.([new Item({ 'image/png': blob })])
-    })().catch((error: unknown) => { console.warn('webContents: the image could not be copied.', error) })
+      const bytes = await pictureOf(contents, x, y, kind)
+      if (bytes === null) return
+      const module = current.electron() as { clipboard?: { writeImage: (image: unknown) => void }, nativeImage?: { createFromBuffer: (bytes: Uint8Array) => unknown } }
+      const image = module.nativeImage?.createFromBuffer(bytes)
+      if (image !== undefined) module.clipboard?.writeImage(image)
+    })().catch((error: unknown) => { console.warn('webContents: the picture could not be copied.', error) })
   }
 
   const editSelection = (contents: ContentsShape, text: unknown): void => {
@@ -156,25 +166,17 @@ export function addContentsMembers (given: ContentsMemberDeps): void {
       // One world here: the scripts run in order in the page's, and the last one's answer is the answer.
       return scripts.reduce<Promise<unknown>>((before, script) => before.then(() => this.executeJavaScript(String(script.code ?? ''))), Promise.resolve(undefined))
     },
-    print (this: ContentsShape, _options?: unknown, callback?: (success: boolean, reason: string) => void) {
-      const page = pageOf(this)
-      const done = typeof _options === 'function' ? _options as (success: boolean, reason: string) => void : callback
-      current.task(() => {
-        try {
-          if (page?.print === undefined) { done?.(false, 'the page has nothing to print'); return }
-          page.print()
-          done?.(true, '')
-        } catch (error) {
-          done?.(false, error instanceof Error ? error.message : String(error))
-        }
-      })
+    print (this: ContentsShape, options?: unknown, callback?: unknown) {
+      const asked = readPrintArguments(options, callback)
+      current.task(() => { printPage(pageOf(this), asked.options, asked.callback) })
     },
-    savePage (this: ContentsShape, fullPath: string, _saveType?: string) {
+    savePage (this: ContentsShape, fullPath: string, saveType?: string) {
       return later(async () => {
-        const root = documentOf(this)?.documentElement
+        const { path, type } = checkSave(fullPath, saveType)
+        const document = documentOf(this)
         const fs = current.fs()
-        if (root === undefined || fs?.writeFile === undefined) throw new Error('savePage: the page has no document or no file system to save it to')
-        await fs.writeFile(String(fullPath), `<!DOCTYPE html>\n${root.outerHTML}`)
+        if (document === undefined || fs?.writeFile === undefined) throw new Error('savePage: the page has no document or no file system to save it to')
+        await savePage({ document, read: readerOf(this), fs: fs as SaveFs }, path, type)
       })
     },
     downloadURL (this: ContentsShape, url: string, options?: { headers?: Record<string, string> }) {
@@ -187,11 +189,15 @@ export function addContentsMembers (given: ContentsMemberDeps): void {
         save(await response.blob(), fileNameOf(response, address))
       })().catch((error: unknown) => { console.warn(`webContents.downloadURL: '${url}' was not downloaded.`, error) })
     },
-    saveVideoFrameAs (this: ContentsShape, x: number, y: number) {
-      void imageAt(this, x, y, ['VIDEO']).then((blob) => { if (blob !== null) save(blob, 'frame.png') }).catch(current.report)
+    startDrag (this: ContentsShape, item: DragItem) {
+      const images = (current.electron() as { nativeImage: { createFromPath: (path: string) => DragImage } }).nativeImage
+      startDrag(item, { readFile: current.readFile, imageAt: (path) => images.createFromPath(path) })
     },
-    copyImageAt (this: ContentsShape, x: number, y: number) { copyImage(this, x, y, ['IMG', 'CANVAS']) },
-    copyVideoFrameAt (this: ContentsShape, x: number, y: number) { copyImage(this, x, y, ['VIDEO']) },
+    saveVideoFrameAs (this: ContentsShape, x: number, y: number) {
+      void pictureOf(this, x, y, 'video').then((bytes) => { if (bytes !== null) save(new Blob([bytes as BlobPart], { type: 'image/png' }), 'frame.png') }).catch(current.report)
+    },
+    copyImageAt (this: ContentsShape, x: number, y: number) { copyPicture(this, x, y, 'image') },
+    copyVideoFrameAt (this: ContentsShape, x: number, y: number) { copyPicture(this, x, y, 'video') },
     sendToFrame (this: ContentsShape, frame: number | readonly number[], channel: string, ...args: unknown[]) {
       const id = Array.isArray(frame) ? frame[1] : frame
       const main = this.mainFrame?.routingId
@@ -223,4 +229,5 @@ export function addContentsMembers (given: ContentsMemberDeps): void {
     isPainting () { return false }
   }
   for (const [name, member] of Object.entries(members)) if (!(name in prototype)) prototype[name] = member
+  addContentsLife(prototype, () => current)
 }

@@ -50,6 +50,8 @@ interface State {
   noSession: object | undefined
   /** `true` once `close()` took a view's page away. */
   destroyed: boolean
+  /** Cuts the page's side of the IPC bus, as its document goes. */
+  readonly leave: () => void
   /** `debugger`, made at the first read. */
   debug: ReturnType<typeof createDebugger> | undefined
   /** The session the window's `webPreferences` names: `session` itself, or the `partition` it names; neither for the default one. */
@@ -216,15 +218,17 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       opened = true
       side.open()
     }
+    const leave = (): void => { opened = false; side.reset() }
     const state: State = {
       env,
+      leave,
       seat,
       side,
       url,
       history: createPageHistory(() => seat.realm()),
       audio: createPageAudio(() => seat.realm()),
       events: undefined,
-      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open, leave: () => { opened = false; side.reset() }, starting: () => { state.debug?.newDocument() }, ready: () => { state.events?.loaded() } }),
+      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open, leave, starting: () => { state.debug?.newDocument() }, ready: () => { state.events?.loaded() } }),
       styles: new Map(),
       opener: undefined,
       watched: undefined,
@@ -508,6 +512,15 @@ function heard<T extends WebContents> (contents: T): T {
 /** What a closed view's `webContents` refuses with. */
 function destroyedError (api: string): Error {
   return refuse(api, 'invalid-usage', 'this webContents was closed: its page is gone. A view that needs a page again is made anew.')
+}
+
+/** Ends the document of `contents`'s page, as a crash does; `false` for the tab's own page, which only loses its messages. */
+export function dropDocument (contents: WebContents): boolean {
+  const { seat, leave } = contents[STATE]
+  leave()
+  if (seat.crash === undefined) return false
+  seat.crash()
+  return true
 }
 
 /** Puts `contents` in the session its window's `webPreferences` names (`session` or `partition`), as the window is constructed. */
