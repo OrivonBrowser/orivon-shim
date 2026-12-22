@@ -235,7 +235,7 @@ function postedWrite (twin: SyncOrivonFs, path: string, data: Uint8Array): void 
     if (size < 0 && quiet > APPEAR_MS + data.length / 100_000 && posts < POSTS) post()
     else if (quiet > (size < 0 ? APPEAR_MS + data.length / 100_000 : STALL_MS)) {
       try { twin.rm(part) } catch { /* it never came */ }
-      throw orivonError('limit', 'the file could not be written: the browser refused it, as past the storage quota', 'ENOSPC')
+      throw orivonError('internal', 'the file could not be written: the browser refused it, as past the storage quota', 'ENOSPC')
     }
   }
   twin.rename(part, path)
@@ -251,16 +251,14 @@ function isFolder (twin: SyncOrivonFs, path: string): boolean {
 }
 
 export function writeLarge (twin: SyncOrivonFs, path: string, data: Uint8Array): void {
+  // Asked before either route: the browser's asynchronous write makes a missing folder, which Node's does not, and a
+  // posted write reports no error at all.
+  const slash = path.lastIndexOf('/')
+  if (slash > 0) twin.stat(path.slice(0, slash))
+  if (isFolder(twin, path)) throw orivonError('invalid', 'illegal operation on a directory', 'EISDIR')
   const current = usable()
-  if (current === undefined) {
-    // What the posted write could not report is asked first: a missing folder, a folder in the way.
-    const slash = path.lastIndexOf('/')
-    if (slash > 0) twin.stat(path.slice(0, slash))
-    if (isFolder(twin, path)) throw orivonError('invalid', 'illegal operation on a directory', 'EISDIR')
-    postedWrite(twin, path, data)
-    return
-  }
-  ask(twin, current, { op: 'write', path, data }, data.length)
+  if (current === undefined) postedWrite(twin, path, data)
+  else ask(twin, current, { op: 'write', path, data }, data.length)
 }
 
 /** Removes a tree the browser will not measure in one call; false where there is no helper to ask. */
