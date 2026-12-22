@@ -17,7 +17,7 @@ const strict: Options = ({ repl }) => ({ replMode: repl.REPL_MODE_STRICT })
 const SESSIONS: Record<string, Session> = {
   'declarations across inputs, one across two lines, and .clear': typed(['let a = 1', 'const b = 2', 'class C {}', '[a, b, typeof C]', 'let a = 3', 'b = 5', 'let m = 1,', 'n = 2', 'm + n', '.clear', 'typeof a', 'let a = 9', 'a']),
   'strict mode across inputs': typed(['let s = 1', 's', 'undeclaredInStrict = 2', 'globalThis === this', '.clear', 's'], strict),
-  'the console and what is in scope': typed(['console.log("to the output", { a: 1 })', 'globalThis === this', 'typeof require', 'require("path").join("a", "b")', 'typeof module', '[] instanceof Array', '1', '_']),
+  'the console and what is in scope': typed(['console.log("to the output", { a: 1 })', 'globalThis === this', 'typeof require', 'require("path").posix.join("a", "b")', 'typeof module', '[] instanceof Array', '1', '_']),
   'a completion on a global and on a property': async (ctx) => {
     const server = ctx.repl.start({ input: ctx.input, output: ctx.output, terminal: false, prompt: '> ' }) as unknown as { complete: (line: string, callback: (error: unknown, result: unknown) => void) => void }
     await ctx.send('var completed = { alpha: 1, beta: 2 }\n')
