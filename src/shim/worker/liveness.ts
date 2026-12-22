@@ -51,14 +51,73 @@ interface TimerScope {
   setImmediate?: (handler: () => void, ...args: unknown[]) => unknown
   clearImmediate?: (id: unknown) => void
   crypto?: { subtle?: object }
+  WebAssembly?: object
   Blob?: { prototype: object }
   Response?: { prototype: object }
   Request?: { prototype: object }
 }
 
-/** What Node's loop waits for and the platform answers with a bare promise: WebCrypto, and reading a body or a blob. */
+/** What Node's loop waits for and the platform answers with a bare promise: WebCrypto, compiling WebAssembly, and reading a body or a blob. */
 const SUBTLE = ['encrypt', 'decrypt', 'sign', 'verify', 'digest', 'generateKey', 'deriveKey', 'deriveBits', 'importKey', 'exportKey', 'wrapKey', 'unwrapKey']
 const READS = ['arrayBuffer', 'blob', 'bytes', 'formData', 'json', 'text']
+
+const COMPILES = ['compile', 'compileStreaming', 'instantiate', 'instantiateStreaming']
+
+/**
+ * Holds the child while a read of `stream`, a body `fetch` answered, is pending, as the socket under it does in Node; a
+ * body nobody reads holds nothing. What `tee` and `pipeThrough` make of it holds the same way.
+ */
+function holdStream (stream: unknown, liveness: Liveness): void {
+  if (stream === null || typeof stream !== 'object') return
+  const body = stream as ReadableStream & { values?: (options?: unknown) => AsyncIterableIterator<unknown> }
+  if (typeof body.getReader !== 'function') return
+  const getReader = body.getReader.bind(body) as (...args: unknown[]) => object
+  const tee = body.tee.bind(body)
+  const pipeThrough = body.pipeThrough.bind(body) as (...args: unknown[]) => unknown
+  const iterate = (body.values ?? body[Symbol.asyncIterator as keyof typeof body]) as ((options?: unknown) => object) | undefined
+  const values = (options?: unknown): object => {
+    const iterator = Reflect.apply(iterate!, body, [options]) as object
+    holdWhilePending(iterator, ['next', 'return'], liveness)
+    return iterator
+  }
+  Object.assign(body, {
+    getReader: (...args: unknown[]) => {
+      const reader = getReader(...args)
+      holdWhilePending(reader, ['read'], liveness)
+      return reader
+    },
+    tee: () => {
+      const branches = tee()
+      for (const branch of branches) holdStream(branch, liveness)
+      return branches
+    },
+    pipeThrough: (...args: unknown[]) => {
+      const out = pipeThrough(...args)
+      holdStream(out, liveness)
+      return out
+    }
+  }, iterate === undefined ? {} : { values, [Symbol.asyncIterator]: values })
+  holdWhilePending(body, ['pipeTo'], liveness)
+}
+
+/** `holdStream` on the body of what `fetch` answered, and on the two streams a `clone()` of it leaves. */
+function holdBody<T> (response: T, liveness: Liveness): T {
+  const answer = response as { body?: unknown, clone?: () => object } | null | undefined
+  if (answer === null || typeof answer !== 'object') return response
+  holdStream(answer.body, liveness)
+  const clone = answer.clone?.bind(answer)
+  if (clone !== undefined) {
+    Object.assign(answer, {
+      clone: () => {
+        const copy = clone()
+        // Cloning tees the body: the response's own is a new stream from here on.
+        holdStream(answer.body, liveness)
+        return holdBody(copy, liveness)
+      }
+    })
+  }
+  return response
+}
 
 /** Each of `names` on `target` holds the child while its promise is pending. */
 function holdWhilePending (target: object | undefined, names: readonly string[], liveness: Liveness): void {
@@ -73,7 +132,7 @@ function holdWhilePending (target: object | undefined, names: readonly string[],
       // The caller's own promise: what rejects with nothing handling it is still reported.
       return result.then((value) => { release(); return value }, (error: unknown) => { release(); throw error })
     }
-    // orivon:locked-global -- a method of the Worker's own SubtleCrypto or body prototype, put back as writable and configurable as it was
+    // orivon:locked-global -- a method of the Worker's own SubtleCrypto, WebAssembly, body prototype or body stream, put back as writable and configurable as it was
     Object.defineProperty(members, name, { value: held, configurable: true, writable: true })
   }
 }
@@ -161,7 +220,7 @@ class Tracked {
 }
 
 /**
- * Makes the scope's timers, fetch, WebCrypto and body reads take a reference while pending. Returns
+ * Makes the scope's timers, fetch, WebCrypto, WebAssembly compiles and body reads take a reference while pending. Returns
  * the unwrapped setTimeout, for scheduling that must not keep the child alive.
  */
 export function trackScope (scope: TimerScope, liveness: Liveness): (run: () => void) => void {
@@ -196,13 +255,14 @@ export function trackScope (scope: TimerScope, liveness: Liveness): (run: () => 
     scope.fetch = async (...args: never[]) => {
       liveness.ref()
       try {
-        return await fetchRaw(...args)
+        return holdBody(await fetchRaw(...args), liveness)
       } finally {
         liveness.unref()
       }
     }
   }
   holdWhilePending(scope.crypto?.subtle, SUBTLE, liveness)
+  holdWhilePending(scope.WebAssembly, COMPILES, liveness)
   for (const type of [scope.Blob, scope.Response, scope.Request]) holdWhilePending(type?.prototype, READS, liveness)
   return (run) => { (setTimeoutRaw ?? ((next: () => void) => { queueMicrotask(next) }))(run, 0) }
 }

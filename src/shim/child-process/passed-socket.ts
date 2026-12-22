@@ -6,7 +6,7 @@ import type { TcpSocket } from '../../contracts/handles.js'
 import { randomName, RelayLink } from '../cluster/relay-link.js'
 import { relayedSocket, type RelayedAddresses } from '../cluster/relay-socket.js'
 import { kHandleRef, ownLiveness, trackHandle } from '../net/handle-ref.js'
-import { handleClass, kRelease } from '../net/passable.js'
+import { handleClass, kFailed, kRelease } from '../net/passable.js'
 import { Socket } from '../net/socket.js'
 import { codedError } from '../node-errors.js'
 
@@ -16,6 +16,8 @@ export interface PassedSocket extends RelayedAddresses { readonly channel: strin
 export interface Held {
   readonly id: string
   peerGone: () => void
+  /** The other end has not opened what it was given. */
+  waiting?: () => boolean
   /** The other end closed what it was given. */
   released?: () => void
 }
@@ -38,14 +40,23 @@ export function carrySocket (socket: Socket, keepOpen: boolean, done: () => void
   const end = socket.end.bind(socket)
   const destroy = socket.destroy.bind(socket)
   const reset = socket.resetAndDestroy.bind(socket)
-  if (!keepOpen) detach(socket, release)
+  if (!keepOpen) detach(socket, release, destroy)
   let link: RelayLink | undefined
   let over = false
+  let heard = false
+  let closedWith: boolean | undefined
   const finish = (): void => {
     if (over) return
     over = true
     done()
   }
+  // It can close before the other end has opened it: that end is told when it does.
+  socket.once('close', (hadError: boolean) => {
+    closedWith = hadError
+    if (!heard) return
+    link!.close(hadError)
+    finish()
+  })
   // A closed connection lets go once what was written to it has left.
   const drop = (hard: boolean): void => {
     if (keepOpen) return
@@ -54,20 +65,29 @@ export function carrySocket (socket: Socket, keepOpen: boolean, done: () => void
     else { socket.once('finish', () => { destroy() }); end() }
   }
   const opened = (): void => {
+    heard = true
+    if (closedWith !== undefined) { link!.close(closedWith); finish(); return }
+    // Read to its end before it was given away: that 'end' will not come again.
+    if (socket.readableEnded) link!.end()
     const onData = (chunk: Uint8Array): void => {
       socket.pause()
       link!.send(chunk).then(() => { socket.resume() }, () => { if (!keepOpen) destroy() })
     }
     socket.on('data', onData)
     socket.on('end', () => { link!.end() })
-    socket.once('close', (hadError: boolean) => { link!.close(hadError); finish() })
     socket.resume()
   }
   link = new RelayLink(passed.channel, {
     open: opened,
     data: (bytes) => {
       if (socket.writableEnded || over) link!.ack(bytes.length)
-      else write(bytes, () => { link!.ack(bytes.length) })
+      else {
+        write(bytes, (error?: Error | null) => {
+          // A write that failed is the connection's failure, seen here first while its reading is paused.
+          if (error !== null && error !== undefined && !keepOpen) destroy(error)
+          link!.ack(bytes.length)
+        })
+      }
     },
     end: () => { if (!keepOpen) end() },
     close: (hard) => { drop(hard); finish() }
@@ -77,12 +97,13 @@ export function carrySocket (socket: Socket, keepOpen: boolean, done: () => void
     held: {
       id: passed.channel,
       peerGone: () => { link!.close(false); drop(false); finish() },
+      waiting: () => !heard,
       released: () => { release?.() }
     }
   }
 }
 
-function detach (socket: Socket, release: (() => void) | undefined): void {
+function detach (socket: Socket, release: (() => void) | undefined, fail: (error: Error) => unknown): void {
   socket.setTimeout(0)
   socket.removeAllListeners()
   socket.on('error', () => {})
@@ -101,7 +122,8 @@ function detach (socket: Socket, release: (() => void) | undefined): void {
     },
     end: () => socket,
     destroy: () => socket,
-    resetAndDestroy: () => socket
+    resetAndDestroy: () => socket,
+    [kFailed]: fail
   })
   // Node's detached socket is never destroyed, whatever becomes of the connection.
   Object.defineProperty(socket, 'destroyed', { get: () => false, configurable: true })
