@@ -205,8 +205,10 @@ globalThis.out = {
   it('answers as Node does where it builds a binding, and refuses a handle as Node refuses a name it lacks', async () => {
     const built = await run({ 'app.mjs': probe })
     const node = spawnSync(process.execPath, ['--no-warnings', '-e', `${probe.replace("b('tcp_wrap')", "b('nope')")};console.log(JSON.stringify(globalThis.out))`], { encoding: 'utf8' })
-    const expected = JSON.parse(node.stdout) as Record<string, unknown>
-    expect(built.out).toEqual({ ...expected, refusal: 'No such module: tcp_wrap' })
+    const expected = JSON.parse(node.stdout) as Record<string, unknown> & { cares: unknown[] }
+    // AI_ADDRCONFIG, the last of these, is a number of the system's: the shim's is Linux's.
+    const cares = process.platform === 'linux' ? expected.cares : [...expected.cares.slice(0, -1), 32]
+    expect(built.out).toEqual({ ...expected, cares, refusal: 'No such module: tcp_wrap' })
   }, 60_000)
 
   it('gives its fs binding the path calls, synchronous only', async () => {
