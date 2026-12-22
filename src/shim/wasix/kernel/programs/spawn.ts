@@ -77,8 +77,8 @@ export function ignoredSignals (memory: GuestMemory, ptr: number, count: number,
  */
 function underPreopen (fds: DescriptorTable, path: string): readonly [number, string] {
   let best: { fd: number, name: string } | undefined
-  for (const [fd, { preopenName }] of fds.entries()) {
-    if (preopenName === undefined || !preopenName.startsWith('/')) continue
+  for (const [fd, { name: preopenName }] of fds.preopens) {
+    if (!preopenName.startsWith('/')) continue
     const name = preopenName.endsWith('/') ? preopenName : `${preopenName}/`
     if (!`${path}/`.startsWith(name) || (best !== undefined && name.length <= best.name.length)) continue
     best = { fd, name }

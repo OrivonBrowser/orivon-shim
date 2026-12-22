@@ -28,6 +28,11 @@ other way) or a `node:` module outside `tests/`.
   its number and arguments in the thread's channel, adds to a word there that the kernel waits on with
   `Atomics.waitAsync` (where there is none, it posts a message too), and blocks in `Atomics.wait`. The kernel reads the arguments, works, writes the program's memory, and stores the errno.
   It never blocks, so many calls are open at once.
+- **A program with a memory of its own** (an ordinary `wasm32-wasip1` build a shell starts) is rewritten as it is
+  compiled, so that it imports that memory, shared (`kernel/programs/own-memory.ts`). The older `wasi_unstable`
+  snapshot is translated to preview 1 in the guest (`guest/local/unstable.ts`).
+- **A folder's number** stays the folder's for paths when a program puts a file of its own there (`exec 3<file`), and
+  closing that file puts the folder back (`kernel/descriptors.ts`).
 - **Answered in the guest**: clocks, randomness, futexes. A function nobody answers fails with ENOSYS and one
   console line; one a module imports that is not WASIX's ends the program, naming it, only when called.
 - **Contexts, closures, calls of unknown type** are the guest's too (`guest/local/contexts.ts`,
