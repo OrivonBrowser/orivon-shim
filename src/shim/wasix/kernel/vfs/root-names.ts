@@ -1,14 +1,31 @@
-// What is at the root of the site's files. orivon.fs refuses to list its own root, so where it does, the names are the
-// ones this file system has made (a marker file each, in a folder of its own, so two realms never rewrite one list) and
-// the ones it has met since it started. A broker that lists the root is asked first and is then the whole answer.
+// What is at the root of the site's files, for a family of programs: the marks (wasi/root-marks.ts) and the names this
+// file system has met since it started. A broker that lists the root is asked first and is then the whole answer.
 
+import { delay } from '../../../wasi/time.js'
 import type { WasiFs } from '../../../wasi/context.js'
-import { isErrno } from './errno.js'
+import type { Effect, Op } from '../../../wasi/effects.js'
+import { markRoot, rootListing, rootName, unmarkRoot } from '../../../wasi/root-marks.js'
 import { ask } from './host.js'
 
-const MARKERS = '.orivon-shim-root'
-/** The shim's own folders at the root: no program made them, so none sees them. */
-const HIDDEN = /^\.orivon-shim-/
+/** Runs one of the preview1 host's effect generators over this file system's own queued calls. */
+async function drive<T> (fs: WasiFs, op: Op<T>): Promise<T> {
+  let step = op.next()
+  while (step.done !== true) {
+    try {
+      step = op.next(await perform(fs, step.value))
+    } catch (error) {
+      step = op.throw(error)
+    }
+  }
+  return step.value
+}
+
+async function perform (fs: WasiFs, effect: Effect): Promise<unknown> {
+  if (effect.kind === 'sleep') return await delay(effect.ms)
+  if (effect.kind !== 'fs' && effect.kind !== 'handle') throw new Error(`unexpected effect ${effect.kind}`)
+  const target = (effect.kind === 'fs' ? fs : effect.handle) as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>
+  return await ask(async () => await (target[effect.method] as (...args: unknown[]) => Promise<unknown>).apply(target, [...effect.args]))
+}
 
 export class RootNames {
   readonly #fs: WasiFs
@@ -21,45 +38,28 @@ export class RootNames {
 
   /** A top-level name that was seen to exist. */
   meet (key: string): void {
-    if (key !== '.' && !key.includes('/') && !HIDDEN.test(key)) this.#met.add(key)
+    const name = rootName(key)
+    if (name !== undefined) this.#met.add(name)
   }
 
   async made (key: string): Promise<void> {
-    if (key === '.' || key.includes('/') || HIDDEN.test(key)) return
-    this.#met.add(key)
-    if (this.#listable === true) return
-    try {
-      await ask(async () => { await (await this.#fs.open(`${MARKERS}/${key}`, 'w')).close() })
-    } catch (error) {
-      if (!isErrno(error, 'ENOENT')) return
-      await ask(async () => { await this.#fs.mkdir(MARKERS, { recursive: true }) })
-      await ask(async () => { await (await this.#fs.open(`${MARKERS}/${key}`, 'w')).close() })
-    }
+    const name = rootName(key)
+    if (name === undefined) return
+    this.#met.add(name)
+    if (this.#listable !== true) await drive(this.#fs, markRoot(name))
   }
 
   async gone (key: string): Promise<void> {
-    if (key === '.' || key.includes('/')) return
-    this.#met.delete(key)
-    if (this.#listable === true) return
-    await ask(async () => { await this.#fs.rm(`${MARKERS}/${key}`) }).catch(() => {})
+    const name = rootName(key)
+    if (name === undefined) return
+    this.#met.delete(name)
+    if (this.#listable !== true) await drive(this.#fs, unmarkRoot(name))
   }
 
   /** The names to list; one of them may be gone by now, so the caller looks at each. */
   async list (): Promise<string[]> {
-    if (this.#listable !== false) {
-      try {
-        const names = await ask(async () => await this.#fs.readdir('.'))
-        this.#listable = true
-        return names.filter((name) => !HIDDEN.test(name))
-      } catch (error) {
-        if (!isErrno(error, 'EACCES')) throw error
-        this.#listable = false
-      }
-    }
-    const marked = await ask(async () => await this.#fs.readdir(MARKERS)).catch((error: unknown) => {
-      if (isErrno(error, 'ENOENT')) return [] as string[]
-      throw error
-    })
-    return [...new Set([...marked, ...this.#met])].sort()
+    const { listed, names } = await drive(this.#fs, rootListing(this.#listable !== false))
+    this.#listable = listed
+    return listed ? [...names] : [...new Set([...names, ...this.#met])].sort()
   }
 }

@@ -80,6 +80,9 @@ the old name meanwhile is refused (`ENOENT`) instead of deleted. Where the platf
 **Rights can only be narrowed, and are enforced once a program narrows them** (`preview1/rights.ts`):
 until then nothing is refused, since the broker is the boundary.
 
+**The site's top folder is listed from marks** (`root-marks.ts`), one empty file for each name made there, plus the
+names met, because `orivon.fs` will not list it. The shim's own folders (`.orivon-shim-*`) are no program's.
+
 **Links and file times are the shim's own** (`link-resolve.ts`): the same entries and the same table
 `fs/` uses, so what one kind of program makes the other sees. A link that leads out of a directory
 descriptor is `NOTCAPABLE`; an absolute target is read in the program's own preopen names, or under

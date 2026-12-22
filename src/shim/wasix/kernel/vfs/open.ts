@@ -1,7 +1,7 @@
 // `open`: which orivon.fs flags a program's flags become, chosen so that an ordinary open is one call. A file that was
 // only read is looked at through its handle, which answers the `fstat` that usually follows.
 
-import type { FileHandle, FileStat } from '../../../../contracts/handles.js'
+import type { FileStat } from '../../../../contracts/handles.js'
 import { inodeFor } from '../../../wasi/fds.js'
 import { Oflags } from '../../../wasi/preview1/flags.js'
 import type { Call, OpenFile } from '../types.js'
@@ -9,11 +9,14 @@ import { DeviceFile } from './devices.js'
 import { DIRECTORY_RIGHTS } from './directory.js'
 import { fail, isErrno } from './errno.js'
 import { BytesFile, RegularFile, type Seen } from './file.js'
-import { ask, openHandleAt, statIfPresent } from './host.js'
-import { targetOf } from './links.js'
+import type { PooledHandle } from './handles.js'
+import { ask, statIfPresent } from './host.js'
 import { intoExpected } from './names.js'
 import { Right } from './positioned.js'
 import type { Found, Vfs } from './vfs.js'
+
+/** What a file just made or emptied looks like, which a link's own file looks like too. */
+const EMPTIED: FileStat = { isFile: true, isDirectory: false, size: 0, mtimeMs: 0 }
 
 export interface OpenRequest {
   readonly base: string
@@ -103,7 +106,7 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
 
   if (!follow) {
     const stat = await statIfPresent(vfs.fs, key)
-    if (stat !== undefined && await targetOf(key, stat) !== undefined) {
+    if (stat !== undefined && await vfs.links.targetOf(key, stat) !== undefined) {
       if (exclusive) fail('EEXIST')
       fail(wantsDirectory ? 'ENOTDIR' : 'ELOOP')
     }
@@ -112,7 +115,7 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
   if (wantsDirectory) {
     const stat = await statIfPresent(vfs.fs, key)
     if (stat === undefined) return place.expected === true ? directory() : fail('ENOENT')
-    if (follow && await targetOf(key, stat) !== undefined) return undefined
+    if (follow && await vfs.links.targetOf(key, stat) !== undefined) return undefined
     if (!stat.isDirectory) fail('ENOTDIR')
     return directory()
   }
@@ -125,14 +128,14 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
     return new BytesFile(served, inodeFor(path), fdflags, rights)
   }
 
-  let handle: FileHandle
   let existed = false
-  const open = async (flags: string): Promise<FileHandle> => await openHandleAt(vfs.fs, key, flags)
-  const create = async (flags: string): Promise<FileHandle> => {
+  const open = async (flags: string): Promise<PooledHandle> => await vfs.handles.open(key, flags)
+  const create = async (flags: string): Promise<PooledHandle> => {
     const made = await intoExpected(vfs, path, async () => await open(flags))
     await vfs.rootNames.made(key)
     return made
   }
+  let handle: PooledHandle
   if (exclusive) {
     handle = await create(read ? 'wx+' : 'wx')
   } else if (creat && trunc) {
@@ -155,26 +158,39 @@ async function openFound (vfs: Vfs, call: Call | undefined, request: OpenRequest
     }
   }
 
-  if (trunc && !existed) vfs.nodes.of(key).changes++
   let seen: Seen | undefined
-  if (existed) {
-    const left = vfs.fresh.stamp(vfs.nodes.find(key)?.changes ?? 0)
-    const stat = await ask(async () => await handle.stat())
-    if (stat.isDirectory) {
-      await handle.close()
-      return directory()
-    }
-    if (follow && await targetOf(key, stat) !== undefined) {
+  try {
+    // `w` emptied what may be a link another program made, which changes nothing there: its target is what was asked for.
+    if (creat && trunc && !exclusive && follow && await vfs.links.targetOf(key, EMPTIED) !== undefined) {
       await handle.close()
       return undefined
     }
-    if (trunc) {
-      await ask(async () => { await handle.truncate(0) })
-      vfs.nodes.of(key).changes++
-    } else {
-      seen = { stat, stamp: vfs.fresh.arrived(left) }
+    if (existed) {
+      const left = vfs.fresh.stamp(vfs.nodes.find(key)?.changes ?? 0)
+      const stat = await ask(async () => await handle.stat())
+      if (stat.isDirectory) {
+        await handle.close()
+        return directory()
+      }
+      if (follow && await vfs.links.targetOf(key, stat) !== undefined) {
+        await handle.close()
+        return undefined
+      }
+      if (!trunc) seen = { stat, stamp: vfs.fresh.arrived(left) }
     }
-    vfs.rootNames.meet(key)
+    handle.adopt(vfs.nodes.of(key))
+    if (trunc && !existed) vfs.nodes.of(key).changes++
+    if (existed) {
+      if (trunc) {
+        await ask(async () => { await handle.truncate(0) })
+        vfs.nodes.of(key).changes++
+        seen = undefined
+      }
+      vfs.rootNames.meet(key)
+    }
+  } catch (error) {
+    await handle.close().catch(() => {})
+    throw error
   }
   // What opening found is news to the other open files.
   if (seen === undefined) vfs.fresh.heard()

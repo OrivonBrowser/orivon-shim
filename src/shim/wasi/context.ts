@@ -29,6 +29,9 @@ export class HostContext {
   readonly stdin: PeekableStdin
   readonly stdout: Sink
   readonly stderr: Sink
+  /** Names in the site's root this program met, and whether the broker lists that folder itself (root-marks.ts). */
+  readonly metAtRoot = new Set<string>()
+  rootListable = true
   #terminated: WasiTerminationReason | undefined
   readonly #termination: Promise<never>
   #rejectTermination: (error: WasiTerminated) => void = () => {}

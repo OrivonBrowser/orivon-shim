@@ -3,6 +3,8 @@
 // socket calls going to the page's orivon and its stdio to the page's
 // ChildProcess streams.
 
+import type { OrivonFs } from '../../contracts/capability-api.js'
+import { useLinkFs } from '../fs/link-store.js'
 import { createWasiHost, type WasiFs } from '../wasi/host.js'
 import { runCommand, suspendingImports } from '../wasi/instantiate.js'
 import type { StdinSource } from '../wasi/stdio.js'
@@ -63,6 +65,8 @@ export async function runSpawn (start: SpawnStart, parent: ParentChannel, wasm: 
     await acked
   }
   const orivon = createOrivonClient(start.orivon)
+  // A Worker of a spawn has no `orivon` of its own for the site's links to be read through.
+  useLinkFs(orivon.fs as OrivonFs)
   const io = { stdin, stdout: sink('stdout'), stderr: sink('stderr') }
   let run: () => Promise<number>
   try {

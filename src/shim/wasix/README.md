@@ -65,6 +65,12 @@ other way) or a `node:` module outside `tests/`.
 - **A regular file** read on from where the last read ended is asked for 64 KiB at once, and its stat is kept
   (`kernel/vfs/fresh.ts`): both until the kernel writes the file, until anything from outside reaches the family (a
   message, a path looked up, a signal), or for 20 ms. Writes go to the store before the call answers.
+- **Open files** of the site hold one of the browser's 64 handles each, so a family keeps at most 40
+  (`kernel/vfs/handles.ts`): past that the one idle longest is given back and its file opened again by its path when
+  next used. A file removed or replaced while open keeps its handle; one another writer replaced while its handle was
+  given back answers ESTALE; an `open` with nothing left to give back answers ENFILE.
+- **The working folder** follows a rename in the kernel, so `getcwd` and children see the new path. The C library
+  keeps its own copy of the text for relative paths, which does not move.
 - **Limits** are in `kernel/limits.ts`. A browser holds only so many shared memories at once, so a program
   that cannot be given one is refused with ENOMEM, and the family goes on.
 - **Signals**: the C library keeps the handlers and masks; the kernel marks a signal pending, ends the wait with

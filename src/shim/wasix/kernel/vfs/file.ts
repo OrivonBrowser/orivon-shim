@@ -1,5 +1,5 @@
-// A regular file of the site, open: an orivon.fs handle, read and written at explicit positions. The handle goes on
-// working after the file is renamed or removed, as a descriptor does.
+// A regular file of the site, open: an orivon.fs handle (from the family's pool, handles.ts), read and written at explicit
+// positions. It goes on working after the file is renamed or removed, as a descriptor does.
 
 import type { FileHandle, FileStat } from '../../../../contracts/handles.js'
 import { Fdflags, SYNC_FDFLAGS } from '../../../wasi/preview1/flags.js'
@@ -8,6 +8,7 @@ import type { Call } from '../types.js'
 import { fail } from './errno.js'
 import { FILES_DEVICE, Filetypes, type FullFilestat } from './filestat.js'
 import type { Freshness, Stamp } from './fresh.js'
+import type { PooledHandle } from './handles.js'
 import { ask } from './host.js'
 import { type Node, timesOf } from './nodes.js'
 import { Positioned } from './positioned.js'
@@ -32,6 +33,9 @@ interface Ahead {
   readonly stamp: Stamp
 }
 
+/** The handle a file is read through: the pool's (handles.ts), which can also be made to write only at the end. */
+export type OpenHandle = Pick<FileHandle, 'read' | 'write' | 'stat' | 'truncate' | 'sync' | 'close'> & Partial<Pick<PooledHandle, 'appending'>>
+
 /** A stat as it was answered, for as long as its stamp holds. */
 export interface Seen {
   readonly stat: FileStat
@@ -42,7 +46,7 @@ export class RegularFile extends Positioned {
   readonly kind = 'file'
   readonly filetype = Filetypes.REGULAR_FILE
   readonly node: Node
-  readonly #handle: FileHandle
+  readonly #handle: OpenHandle
   readonly #fresh: Freshness
   #ahead: Ahead | undefined
   /** Where the last read ended: a read from there goes on. */
@@ -52,7 +56,7 @@ export class RegularFile extends Positioned {
   /** The stamp of the last read of the store. */
   #last: Stamp | undefined
 
-  constructor (handle: FileHandle, node: Node, flags: number, rightsBase: bigint, fresh: Freshness, seen?: Seen) {
+  constructor (handle: OpenHandle, node: Node, flags: number, rightsBase: bigint, fresh: Freshness, seen?: Seen) {
     super(flags, rightsBase)
     this.#handle = handle
     this.node = node
@@ -90,10 +94,21 @@ export class RegularFile extends Positioned {
   }
 
   protected async store (offset: number, data: Uint8Array, append: boolean): Promise<{ written: number, end: number }> {
-    if (!append) return await this.#put(offset, data)
-    const result = this.node.turn.then(async () => await this.#put((await this.current()).size, data))
+    if (!append) {
+      await this.#handle.appending?.(false)
+      return await this.#put(offset, data)
+    }
+    const result = this.node.turn.then(async () => await this.#append(data))
     this.node.turn = result.catch(() => {})
     return await result
+  }
+
+  /** Through a handle of the store's own append mode, so that no other writer's bytes are written over. */
+  async #append (data: Uint8Array): Promise<{ written: number, end: number }> {
+    // A file whose name is gone has no other writer to meet: its end is asked for.
+    if (!await ask(async () => await this.#handle.appending?.(true) ?? false)) return await this.#put((await this.current()).size, data)
+    const { written } = await this.#put(0, data)
+    return { written, end: (await this.current()).size }
   }
 
   async #put (offset: number, data: Uint8Array): Promise<{ written: number, end: number }> {

@@ -1,0 +1,297 @@
+// The file system when other writers work in the same site, and past the browser's bound on open files: each case is
+// one way a program lost data, was told something untrue or was refused what Linux gives.
+
+import { existsSync } from 'node:fs'
+import { readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createRealDiskFs, type RealDiskFs } from '../../tests/support/real-disk-fs.js'
+import { entryNameFor } from '../../fs/link-entry-name.js'
+import { encodeEntry, LINK_DIR } from '../../fs/link-store.js'
+import type { WasiFs } from '../../wasi/context.js'
+import { Fdflags, Oflags } from '../../wasi/preview1/flags.js'
+import type { Call } from '../kernel/types.js'
+import { errnoOf, type ErrnoName } from '../kernel/vfs/errno.js'
+import { makeDirectory, makeSymlink, removeDirectory, renamePath, unlinkFile } from '../kernel/vfs/names.js'
+import { openPath } from '../kernel/vfs/open.js'
+import { Vfs } from '../kernel/vfs/vfs.js'
+
+let disk: RealDiskFs | undefined
+
+const opened: Array<Awaited<ReturnType<typeof openPath>>> = []
+
+afterEach(async () => {
+  for (const file of opened.splice(0)) await Promise.resolve(file.release()).catch(() => {})
+  await disk?.cleanup()
+  disk = undefined
+  vi.resetModules()
+})
+
+const noCall = undefined as unknown as Call
+const READ = 2n
+const WRITE = 64n
+const { CREAT, TRUNC } = Oflags
+
+const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
+const text = (data: Uint8Array): string => new TextDecoder().decode(data)
+const refusal = (name: ErrnoName): object => ({ errno: errnoOf(name) })
+
+interface World {
+  readonly vfs: Vfs
+  readonly root: string
+  readonly disk: RealDiskFs
+  /** Handles the store holds for the site now. */
+  readonly held: () => number
+}
+
+/** A file system over a new folder, with the browser's bound on open files and whatever `wrap` changes of the store. */
+async function world (wrap: (fs: WasiFs) => Partial<WasiFs> = () => ({})): Promise<World> {
+  const made = await createRealDiskFs()
+  disk = made
+  let held = 0
+  const bounded: WasiFs['open'] = async (path, flags) => {
+    if (held >= 64) throw Object.assign(new Error('origin holds 64 file handles'), { code: 'limit' })
+    held++
+    try {
+      const handle = await made.orivon.fs.open(path, flags)
+      return { ...handle, close: async () => { held--; await handle.close() } }
+    } catch (error) {
+      held--
+      throw error
+    }
+  }
+  const fs: WasiFs = Object.assign(Object.create(made.orivon.fs) as WasiFs, { open: bounded })
+  return { vfs: new Vfs(Object.assign(Object.create(fs) as WasiFs, wrap(fs))), root: made.root, disk: made, held: () => held }
+}
+
+async function open (vfs: Vfs, path: string, oflags = 0, rights = READ, fdflags = 0): ReturnType<typeof openPath> {
+  const file = await openPath(vfs, noCall, { base: '/', path, follow: true, oflags, rights, fdflags })
+  opened.push(file)
+  return file
+}
+
+/** Releases a file the test is done with, so that the one at the end does not. */
+async function done (file: Awaited<ReturnType<typeof openPath>>): Promise<void> {
+  opened.splice(opened.indexOf(file), 1)
+  await file.release()
+}
+
+async function put (vfs: Vfs, path: string, data: string): Promise<void> {
+  const file = await open(vfs, path, CREAT | TRUNC, WRITE)
+  await file.write(noCall, bytes(data))
+  await done(file)
+}
+
+async function get (vfs: Vfs, path: string): Promise<string> {
+  const file = await open(vfs, path)
+  const data = await file.read(noCall, 1000)
+  await done(file)
+  return text(data)
+}
+
+/** A link as a page's fs.symlink or another program of the site makes it. */
+async function linkFromOutside (root: string, key: string, target: string): Promise<void> {
+  const { mkdir } = await import('node:fs/promises')
+  await mkdir(join(root, LINK_DIR), { recursive: true })
+  await writeFile(join(root, LINK_DIR, entryNameFor(key)), encodeEntry({ path: key, target }))
+  await writeFile(join(root, key), '')
+}
+
+const aged = async (): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, 30)) }
+
+describe('rmdir while another program writes', () => {
+  it('keeps a file made after the folder was seen empty, and says it is not empty', async () => {
+    let intrude: (() => Promise<void>) | undefined
+    const { vfs, root } = await world((fs) => ({
+      readdir: async (path) => {
+        const names = await fs.readdir(path)
+        const run = intrude
+        intrude = undefined
+        await run?.()
+        return names
+      }
+    }))
+    await makeDirectory(vfs, '/', '/d')
+    intrude = async () => { await writeFile(join(root, 'd', 'precious'), 'data') }
+    await expect(removeDirectory(vfs, '/', '/d')).rejects.toMatchObject(refusal('ENOTEMPTY'))
+    expect(await readFile(join(root, 'd', 'precious'), 'utf8')).toBe('data')
+  })
+})
+
+describe('links another program made or changed', () => {
+  it('writes through one it has not met with O_CREAT|O_TRUNC, leaving the link a link', async () => {
+    const { vfs, root } = await world()
+    await put(vfs, '/real', 'old')
+    await expect(open(vfs, '/nothing')).rejects.toThrow()
+    await linkFromOutside(root, 'link', 'real')
+    await aged()
+    await put(vfs, '/link', 'new text')
+    expect(await readFile(join(root, 'real'), 'utf8')).toBe('new text')
+    expect((await stat(join(root, 'link'))).size).toBe(0)
+  })
+
+  it('follows one pointed elsewhere since it was read', async () => {
+    const { vfs, root } = await world()
+    await put(vfs, '/v1', 'one')
+    await put(vfs, '/v2', 'two')
+    await linkFromOutside(root, 'current', 'v1')
+    expect(await get(vfs, '/current')).toBe('one')
+    await linkFromOutside(root, 'current', 'v2')
+    await aged()
+    expect(await get(vfs, '/current')).toBe('two')
+    expect(await vfs.readlink('/', '/current', noCall)).toBe('v2')
+  })
+
+  it('takes an ordinary file that replaced one for the file it is', async () => {
+    const { vfs, root } = await world()
+    await put(vfs, '/v1', 'one')
+    await linkFromOutside(root, 'current', 'v1')
+    expect(await get(vfs, '/current')).toBe('one')
+    await rm(join(root, LINK_DIR, entryNameFor('current')))
+    await writeFile(join(root, 'current'), 'a file now')
+    await aged()
+    expect(await get(vfs, '/current')).toBe('a file now')
+    await put(vfs, '/current', 'mine')
+    expect(await readFile(join(root, 'v1'), 'utf8')).toBe('one')
+    await rm(join(root, 'current'))
+    await aged()
+    await expect(open(vfs, '/current')).rejects.toMatchObject(refusal('ENOENT'))
+  })
+})
+
+describe('appending', () => {
+  it('loses nothing when two families and a Node program write one file at once', async () => {
+    const one = await world()
+    const two = new Vfs(one.disk.orivon.fs)
+    const files = await Promise.all([one.vfs, two].map(async (vfs) => await open(vfs, '/log', CREAT, WRITE, Fdflags.APPEND)))
+    const line = (who: string, at: number): string => `${who} ${String(at).padStart(3, '0')}\n`
+    await Promise.all([
+      ...files.map(async (file, who) => {
+        for (let at = 0; at < 40; at++) await file.write(noCall, bytes(line(`p${who}`, at)))
+      }),
+      (async () => {
+        const handle = await one.disk.orivon.fs.open('log', 'a')
+        for (let at = 0; at < 40; at++) await handle.write({ position: 0, data: bytes(line('nd', at)) })
+        await handle.close()
+      })()
+    ])
+    for (const file of files) await done(file)
+    expect((await readFile(join(one.root, 'log'), 'utf8')).split('\n').filter(Boolean)).toHaveLength(120)
+  })
+})
+
+describe('more open files than the browser gives handles', () => {
+  it('reads and writes 300 of them in turn, holding at most 40', async () => {
+    const { vfs, held } = await world()
+    const files = []
+    for (let i = 0; i < 300; i++) {
+      files.push(await open(vfs, `/f${i}`, CREAT, READ | WRITE))
+      await files[i]?.write(noCall, bytes(`a${i} `))
+    }
+    for (const round of ['b', 'c']) {
+      for (const [i, file] of files.entries()) await file.write(noCall, bytes(`${round}${i} `))
+      expect(held()).toBeLessThanOrEqual(40)
+    }
+    for (const [i, file] of files.entries()) {
+      const reread = await open(vfs, `/f${i}`)
+      expect(text(await reread.read(noCall, 100))).toBe(`a${i} b${i} c${i} `)
+      await done(reread)
+      await done(file)
+    }
+    expect(held()).toBe(0)
+  })
+
+  it('keeps a removed file readable, and one renamed over', async () => {
+    const { vfs } = await world()
+    await put(vfs, '/gone', 'removed')
+    await put(vfs, '/old', 'replaced')
+    await put(vfs, '/new', 'other')
+    const gone = await open(vfs, '/gone')
+    const old = await open(vfs, '/old')
+    const many = []
+    await unlinkFile(vfs, '/', '/gone')
+    await renamePath(vfs, '/', '/new', '/', '/old')
+    for (let i = 0; i < 60; i++) many.push(await open(vfs, `/m${i}`, CREAT, WRITE))
+    expect(text(await gone.read(noCall, 100))).toBe('removed')
+    expect(text(await old.read(noCall, 100))).toBe('replaced')
+  })
+
+  it('answers ESTALE for a file another writer replaced while its handle was given back', async () => {
+    const { vfs, root } = await world()
+    await put(vfs, '/f', 'mine')
+    const file = await open(vfs, '/f')
+    for (let i = 0; i < 40; i++) await open(vfs, `/m${i}`, CREAT, WRITE)
+    await writeFile(join(root, 'f'), 'somebody else')
+    await expect(file.read(noCall, 100)).rejects.toMatchObject(refusal('ESTALE'))
+  })
+
+  it('answers ENFILE at once when none can be given back', async () => {
+    const { vfs } = await world()
+    for (let i = 0; i < 40; i++) {
+      await open(vfs, `/f${i}`, CREAT, WRITE)
+      await unlinkFile(vfs, '/', `/f${i}`)
+    }
+    const started = performance.now()
+    await expect(open(vfs, '/one-more', CREAT, WRITE)).rejects.toMatchObject(refusal('ENFILE'))
+    expect(performance.now() - started).toBeLessThan(500)
+  })
+
+  it('gives the handle back when what follows the open fails', async () => {
+    const { vfs, root, held } = await world((fs) => ({
+      open: async (path, flags) => ({ ...await fs.open(path, flags), stat: async () => { throw Object.assign(new Error('no'), { code: 'internal' }) } })
+    }))
+    await writeFile(join(root, 'f'), 'x')
+    await expect(open(vfs, '/f')).rejects.toThrow()
+    expect(held()).toBe(0)
+  })
+})
+
+describe('paths', () => {
+  it('refuses .. and . after what is no folder', async () => {
+    const { vfs } = await world()
+    await put(vfs, '/file', 'x')
+    await expect(vfs.stat('/', 'nothing/../file', true)).rejects.toMatchObject(refusal('ENOENT'))
+    await expect(vfs.stat('/', 'file/../file', true)).rejects.toMatchObject(refusal('ENOTDIR'))
+    await expect(open(vfs, 'file/.')).rejects.toMatchObject(refusal('ENOTDIR'))
+    await expect(makeDirectory(vfs, '/', 'nothing/.')).rejects.toMatchObject(refusal('ENOENT'))
+    await makeDirectory(vfs, '/', '/d')
+    expect((await vfs.stat('/', 'd/../file', true)).size).toBe(1n)
+  })
+
+  it('does not show a program the folders the shim keeps, in any case of letters', async () => {
+    const { vfs, root } = await world()
+    await put(vfs, '/a', 'x')
+    await makeSymlink(vfs, 'a', '/', '/l')
+    for (const path of ['/.orivon-shim-links', '/.ORIVON-SHIM-ROOT', `/orivon/app/.orivon-shim-links/${entryNameFor('l')}`]) {
+      await expect(vfs.stat('/', path, true)).rejects.toMatchObject(refusal('ENOENT'))
+    }
+    await expect(renamePath(vfs, '/', '/.orivon-shim-links', '/', '/gone')).rejects.toMatchObject(refusal('ENOENT'))
+    expect(existsSync(join(root, LINK_DIR))).toBe(true)
+  })
+
+  it('refuses a link target past PATH_MAX', async () => {
+    const { vfs } = await world()
+    await expect(makeSymlink(vfs, 'x/'.repeat(2049), '/', '/l')).rejects.toMatchObject(refusal('ENAMETOOLONG'))
+  })
+
+  it('moves a working folder with its rename', async () => {
+    const { vfs } = await world()
+    await makeDirectory(vfs, '/', '/a')
+    let cwd = '/orivon/app/a'
+    vfs.onMoved = (moved) => { cwd = moved(cwd) }
+    await renamePath(vfs, '/', '/a', '/', '/b')
+    expect(cwd).toBe('/orivon/app/b')
+  })
+})
+
+describe('the records of files', () => {
+  it('forgets a file once it is closed, and removes thousands without looking through the rest', async () => {
+    const { vfs } = await world()
+    await put(vfs, '/f', 'x')
+    expect(vfs.nodes.find('f')).toBeUndefined()
+    for (let i = 0; i < 16_000; i++) vfs.nodes.of(`tree/folder/file${i}`)
+    const started = performance.now()
+    for (let i = 0; i < 16_000; i++) vfs.nodes.drop(`tree/folder/file${i}`)
+    expect(performance.now() - started).toBeLessThan(2000)
+  })
+})

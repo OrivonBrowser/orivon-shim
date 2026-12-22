@@ -1,13 +1,13 @@
 // fd_readdir: a directory's entries packed as `dirent` records, resumable
 // by cookie. The cookie is an index into a snapshot taken at cookie 0.
 
-import { LINK_DIR } from '../../fs/link-store.js'
 import { type HostContext, filestatOf } from '../context.js'
 import { type Op, all, fsCall } from '../effects.js'
-import { Errno } from '../errno.js'
+import { Errno, errnoFor } from '../errno.js'
 import { type DirectoryEntry, type ListingEntry, inodeFor } from '../fds.js'
 import { linkOf, loadLinks } from '../link-resolve.js'
 import { Filetype, encodeDirent, encodeUtf8, unsigned } from '../memory.js'
+import { isShimFolder, rootListing } from '../root-marks.js'
 import type { ImportFamily } from './family.js'
 import { Rights } from './flags.js'
 import { denies } from './rights.js'
@@ -16,25 +16,42 @@ function childPath (dir: DirectoryEntry, name: string): string {
   return dir.path === '.' ? name : `${dir.path}/${name}`
 }
 
+/** The names in `dir`. The root's are the marked and the met ones where the broker does not list it. */
+function * namesIn (ctx: HostContext, dir: DirectoryEntry): Op<readonly string[]> {
+  if (dir.path !== '.') return yield * fsCall<readonly string[]>('readdir', dir.path)
+  const { listed, names } = yield * rootListing(ctx.rootListable)
+  ctx.rootListable = listed
+  return listed ? names : [...new Set([...names, ...ctx.metAtRoot])].sort()
+}
+
+/** An entry's type, or unknown where the broker will not describe it; undefined when it has gone. */
+function * typeOf (ctx: HostContext, path: string): Op<number | undefined> {
+  try {
+    const stat = yield * ctx.statIfExists(path)
+    if (stat === undefined) return undefined
+    return (yield * linkOf(path, stat)) !== undefined ? Filetype.SYMBOLIC_LINK : filestatOf(path, stat).filetype
+  } catch (error) {
+    if (errnoFor(error) !== Errno.ACCES && errnoFor(error) !== Errno.PERM) throw error
+    return Filetype.UNKNOWN
+  }
+}
+
 /** `.` and `..` first when `listsItself`, then each name with its type from a stat. */
 function * snapshot (ctx: HostContext, dir: DirectoryEntry, listsItself: boolean): Op<readonly ListingEntry[]> {
   yield * loadLinks()
-  // The shim keeps its links in a folder at the root, which no listing shows.
-  const names = (yield * fsCall<readonly string[]>('readdir', dir.path)).filter((name) => dir.path !== '.' || name !== LINK_DIR)
+  const names = (yield * namesIn(ctx, dir)).filter((name) => !isShimFolder(childPath(dir, name)))
   const entries: ListingEntry[] = listsItself
     ? [
         { name: '.', filetype: Filetype.DIRECTORY, ino: inodeFor(dir.path) },
         { name: '..', filetype: Filetype.DIRECTORY, ino: 0n }
       ]
     : []
-  const children = yield * all(names.map(function * (name): Op<ListingEntry> {
+  const children = yield * all(names.map(function * (name): Op<ListingEntry | undefined> {
     const path = childPath(dir, name)
-    const stat = yield * ctx.statIfExists(path)
-    const link = stat !== undefined && (yield * linkOf(path, stat)) !== undefined
-    const filetype = stat === undefined ? Filetype.UNKNOWN : link ? Filetype.SYMBOLIC_LINK : filestatOf(path, stat).filetype
-    return { name, filetype, ino: inodeFor(path) }
+    const filetype = yield * typeOf(ctx, path)
+    return filetype === undefined ? undefined : { name, filetype, ino: inodeFor(path) }
   }))
-  return [...entries, ...children]
+  return [...entries, ...children.filter((child): child is ListingEntry => child !== undefined)]
 }
 
 export function directoryFunctions (ctx: HostContext, listsItself: boolean): ImportFamily {
