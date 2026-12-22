@@ -228,12 +228,12 @@ async function start (child: ChildProcess, command: string, args: readonly strin
     await startShell(child, utility, cwd, env, startProgram)
     return
   }
-  const script = utility === undefined ? await scriptRun(command, args, options.cwd, env) : undefined
+  const script = utility === undefined ? await scriptRun(command, args, cwd, env) : undefined
   if (script !== undefined) {
     if (child.stopped) return
     if ('missing' in script) child.fail(spawnError('ENOENT', command, args))
-    else if ('shell' in script) await startShell(child, script.shell, options.cwd, env, startProgram)
-    else await startNode(child, command, args, parseNodeArguments(script.node), false, options)
+    else if ('shell' in script) await startShell(child, script.shell, cwd, env, startProgram)
+    else await startNode(child, command, args, { args: script.node, env: (each) => ({ ...each }) }, parseNodeArguments(script.node), false, options, cwd)
     return
   }
   await launchChild(

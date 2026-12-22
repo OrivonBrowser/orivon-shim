@@ -1,8 +1,8 @@
 // Generated from esbuild-plugin.ts and the files it imports, which hold the comments, by tests/plugin-js.test.ts (ORIVON_WRITE_PLUGIN_JS=1). Do not edit.
 // esbuild-plugin.ts
-import { existsSync as existsSync4, readFileSync as readFileSync7, realpathSync as realpathSync7, statSync as statSync4 } from "node:fs";
-import { builtinModules as builtinModules3, createRequire as createRequire3 } from "node:module";
-import { dirname as dirname8, join as join7, relative as relative4, resolve as resolve6, sep as sep3 } from "node:path";
+import { existsSync as existsSync4, readFileSync as readFileSync8, realpathSync as realpathSync7, statSync as statSync5 } from "node:fs";
+import { builtinModules as builtinModules4, createRequire as createRequire4 } from "node:module";
+import { dirname as dirname9, join as join7, relative as relative4, resolve as resolve7, sep as sep3 } from "node:path";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
 
 // context-step.ts
@@ -896,6 +896,7 @@ var FEATURE_MODULES = {
   "orivon-node-shim/builtins-all": "polyfills/cjs-builtins-all.ts",
   "orivon-node-shim/builtins-sqlite": "polyfills/cjs-builtins-sqlite.ts",
   "orivon-node-shim/addon": "addon/index.ts",
+  "orivon-node-shim/bundle-require": "polyfills/bundle-require.ts",
   "orivon-node-shim/fs": "fs/fs.ts",
   "orivon-node-shim/util": "polyfills/util.ts",
   "orivon-node-shim/process-bindings": "polyfills/process-bindings.ts",
@@ -1157,7 +1158,7 @@ function isEsm(mask, file) {
   const extension = extname2(file);
   if (extension === ".mjs" || extension === ".mts") return true;
   if (extension === ".cjs" || extension === ".cts") return false;
-  return /(?:^|[;}\n])\s*(?:import\s*[\w$*{'"]|export\s*[\w$*{])|\bimport\s*\.\s*meta\b/.test(mask);
+  return /(?:^|[;}\n])\s*(?:import(?:\s+[\w$*{'"]|\s*[*{'"])|export(?:\s+[\w$*{]|\s*[*{]))|\bimport\s*\.\s*meta\b/.test(mask);
 }
 var CONSOLE_CLASS = /(?<![\w$.])console\s*(?:\.\s*Console(?![\w$])|\[\s*['"]Console['"]\s*\])|\{[^{}]*(?<![\w$])Console(?![\w$])[^{}]*\}\s*=\s*console(?![\w$.])/g;
 var OWN_MODULE = /\b(?:const|let|var|function|class)\s+module(?![\w$])|[(,]\s*module\s*(?=[,)=])|(?<![\w$.])module\s*=>|\{[^{}]*(?<![\w$.])module(?![\w$])[^{}]*\}\s*(?:=[^=]|of\b)/;
@@ -1421,10 +1422,12 @@ var NEVER_SHARED = /* @__PURE__ */ new Set(["node:sqlite"]);
 function registerOptions(build, options, shimTree, packageSources, virtualRoot2) {
   const steps = [];
   if (options.dirname !== void 0) steps.push(dirnameStep(build, options.dirname, options.appRoot));
-  if (options.role !== "preload") steps.push(identityStep(build, placeIn(build, options.dirname, options.appRoot, virtualRoot2), packageSources));
+  const placeOf = placeIn(build, options.dirname, options.appRoot, virtualRoot2);
+  if (options.role !== "preload") steps.push(identityStep(build, placeOf, packageSources));
   steps.push(runtimeImportStep(build, shimTree));
   return {
     steps,
+    placeOf,
     shared: options.modules === "shared" ? registerShared(build, options.role ?? "page") : void 0,
     standIn: options.standIns === void 0 ? void 0 : registerStandIns(build, options.standIns)
   };
@@ -1581,9 +1584,183 @@ function registerStandIns(build, list) {
   return (args) => insidePackage(args.importer) ? standIn("builtin", args.path, args) : void 0;
 }
 
+// require-members.ts
+import { readFileSync as readFileSync6, statSync as statSync3 } from "node:fs";
+import { builtinModules as builtinModules3, createRequire as createRequire3 } from "node:module";
+import { dirname as dirname7, extname as extname3, resolve as resolve5 } from "node:path";
+var HELPER = "__orivonRequireOf";
+var RUNTIME = "orivon-node-shim/bundle-require";
+var BUILTINS2 = new Set(builtinModules3);
+var WANTS2 = /(?<![\w$.])require\s*(?:\(\s*(?!(?:'[^'\n]*'|"[^"\n]*")\s*\))|\.\s*(?:resolve|cache|extensions)(?![\w$])|\[\s*['"](?:resolve|cache|extensions)['"])/;
+var META_RESOLVE = /(?:import\s*\.\s*meta|__orivonImportMeta)\s*\.\s*resolve\s*\(/;
+var READS_CACHE = /(?<![\w$.])require\s*(?:\.\s*cache(?![\w$])|\[\s*['"]cache['"]\s*\])/g;
+var REQUESTS = /(?:(?<![\w$.])(?:require(?:\s*\.\s*resolve)?|import)\s*\(\s*|(?<![\w$.])(?:from|import)\s+)(['"])([^'"\\\n]+)\1/g;
+var CREATED_RESOLVE = /createRequire[\s\S]*?\.\s*resolve\s*\(/;
+var LOADABLE = /* @__PURE__ */ new Set([".js", ".cjs", ".json", ".ts", ".cts", ".jsx", ".tsx"]);
+var isFile = (path) => {
+  try {
+    return statSync3(path).isFile();
+  } catch {
+    return false;
+  }
+};
+function nodeResolve(request, file) {
+  if (request.startsWith(".")) {
+    const base = resolve5(dirname7(file), request);
+    const tried = ["", ".js", ".ts", ".mjs", ".cjs", ".jsx", ".tsx", ".json", "/index.js", "/index.ts"].map((extension) => base + extension);
+    return tried.find(isFile);
+  }
+  try {
+    const found = createRequire3(file).resolve(request);
+    return isFile(found) ? found : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function programReadsCache(entries, shimTree) {
+  const seen = new Set(entries);
+  for (const file of seen) {
+    let source;
+    try {
+      source = readFileSync6(file, "utf8");
+    } catch {
+      continue;
+    }
+    const reads = [...source.matchAll(READS_CACHE)];
+    if (reads.length > 0) {
+      const mask = maskSource(source);
+      if (reads.some((read2) => mask[read2.index] !== " ")) return true;
+    }
+    for (const match of source.matchAll(REQUESTS)) {
+      const found = BUILTINS2.has(match[2]) || match[2].startsWith("node:") ? void 0 : nodeResolve(match[2], file);
+      if (found !== void 0 && /\.[cm]?[jt]sx?$/.test(found) && !shimTree(found)) seen.add(found);
+    }
+  }
+  return false;
+}
+var stringOf = (node) => node?.type === "Literal" && typeof node.value === "string" ? node.value : node?.type === "TemplateLiteral" && node.expressions.length === 0 ? node.quasis[0].value.cooked : void 0;
+function declaresRequire2(nodes) {
+  const names = (node) => node !== null && node !== void 0 && (node.type === "Identifier" && node.name === "require" || node.type === "AssignmentPattern" && names(node.left) || node.type === "RestElement" && names(node.argument));
+  return nodes.some((node) => (node.type === "VariableDeclarator" || node.type === "FunctionDeclaration" || node.type === "ClassDeclaration") && names(node.id) || /Function/.test(node.type) && node.params.some(names) || node.type === "CatchClause" && names(node.param) || (node.type === "ImportSpecifier" || node.type === "ImportDefaultSpecifier") && names(node.local));
+}
+function requireMembersStep(build, placeOf, packageSources, shimTree) {
+  let cached = false;
+  build.onStart(() => {
+    cached = build.initialOptions.bundle === true && programReadsCache(entryFiles(build, packageSources), shimTree);
+  });
+  const bundledFile = async (request, file, kind) => {
+    if (BUILTINS2.has(request) || request.startsWith("node:") || request.endsWith(".node")) return void 0;
+    const found = await build.resolve(request, { kind, resolveDir: dirname7(file), importer: file, namespace: "file" });
+    return found.errors.length === 0 && !found.external && found.namespace === "file" && isFile(found.path) ? found.path : void 0;
+  };
+  const metaChanges = async (source, mask, file) => {
+    const changes = [];
+    for (const match of mask.matchAll(new RegExp(`(?<![\\w$.])${META_RESOLVE.source}`, "g"))) {
+      const call = /^\s*(['"])([^'"\\\n]+)\1\s*\)/.exec(source.slice(match.index + match[0].length));
+      const request = call?.[2];
+      if (call === null || request === void 0 || /^(?:\.{0,2}\/|[a-z][a-z0-9+.-]+:)/i.test(request)) continue;
+      const builtin = BUILTINS2.has(request);
+      const target = builtin ? void 0 : await bundledFile(request, file, "require-resolve");
+      if (!builtin && target === void 0) continue;
+      const end = match.index + match[0].length + call[0].length;
+      const lines = source.slice(match.index, end).replace(/[^\n]/g, "");
+      changes.push({ start: match.index, end, text: `(${builtin ? JSON.stringify(`node:${request}`) : placeOf(target).url}${lines})` });
+    }
+    return changes;
+  };
+  const resolvedChanges = async (call, request, source, file) => {
+    const target = await bundledFile(request, file, "require-resolve");
+    if (target === void 0) return [];
+    const path = placeOf(target).filename;
+    const given = call.arguments[1];
+    const lines = (from, to) => source.slice(from, to).replace(/[^\n]/g, "");
+    const answer = LOADABLE.has(extname3(target)) ? `${HELPER}.known(${path}, () => require(${JSON.stringify(request)})${lines(call.start, given?.start ?? call.end)})` : `(${path}${lines(call.start, given?.start ?? call.end)})`;
+    if (given === void 0) return [{ start: call.start, end: call.end, text: answer }];
+    return [
+      { start: call.start, end: given.start, text: `${HELPER}.within(${answer}, ${JSON.stringify(request)}, ` },
+      { start: given.end, end: call.end, text: `${lines(given.end, call.end)})` }
+    ];
+  };
+  const createdChanges = async (source, file) => {
+    const program = parseJavaScript(source);
+    if (program === void 0) return [];
+    const nodes = [...nodesOf(program)];
+    const made = new Set(nodes.filter((node) => node.type === "VariableDeclarator" && node.id.type === "Identifier" && node.id.name !== "require" && node.init?.type === "CallExpression" && /createRequire/.test(source.slice(node.init.callee.start, node.init.callee.end))).map((node) => node.id.name));
+    const changes = [];
+    for (const node of nodes) {
+      const callee = node.type === "CallExpression" ? node.callee : void 0;
+      const request = stringOf(node.arguments?.[0]);
+      if (callee?.type !== "MemberExpression" || callee.computed === true || callee.property.name !== "resolve" || !made.has(callee.object.name) || request === void 0 || node.arguments.length > 2) continue;
+      changes.push(...await resolvedChanges(node, request, source, file));
+    }
+    return changes;
+  };
+  const requireChanges = async (source, file, wrap) => {
+    const program = parseJavaScript(source);
+    if (program === void 0) return void 0;
+    const nodes = [...nodesOf(program)];
+    if (declaresRequire2(nodes)) return void 0;
+    const changes = [];
+    const handled = /* @__PURE__ */ new Set();
+    const isRequire = (node) => node.type === "Identifier" && node.name === "require";
+    const member = (node) => node.type === "MemberExpression" && isRequire(node.object) ? node.computed === true ? stringOf(node.property) : node.property.name : void 0;
+    const replace = (node, text) => {
+      changes.push({ start: node.start, end: node.end, text });
+    };
+    for (const node of nodes.sort((a, b) => a.start - b.start || b.end - a.end)) {
+      if (node.type === "CallExpression") {
+        const callee = node.callee;
+        const argument2 = node.arguments[0];
+        const request = stringOf(argument2);
+        if (isRequire(callee) && argument2 !== void 0) {
+          if (request === void 0) {
+            if (!esbuildBundles(argument2)) replace(callee, `${HELPER}.require`);
+          } else if (wrap) {
+            const target = await bundledFile(request, file, "require-call");
+            if (target === void 0 || extname3(target) === ".json" || shimTree(target)) continue;
+            changes.push({ start: node.start, end: node.start, text: `${HELPER}.use(` }, { start: node.end, end: node.end, text: `, ${placeOf(target).filename}, module)` });
+          }
+        } else if (member(callee) === "resolve" && request !== void 0 && node.arguments.length <= 2) {
+          const found = await resolvedChanges(node, request, source, file);
+          if (found.length === 0) continue;
+          handled.add(callee);
+          changes.push(...found);
+        }
+      } else if (!handled.has(node) && ["resolve", "cache", "extensions"].includes(member(node) ?? "")) {
+        replace(node.object, `${HELPER}.require`);
+      }
+    }
+    return changes;
+  };
+  return {
+    wants: (source) => build.initialOptions.bundle === true && (cached || WANTS2.test(source) || META_RESOLVE.test(source) || CREATED_RESOLVE.test(source)),
+    apply: async (source, file, loader) => {
+      if (shimTree(file) || extname3(file) === ".json") return void 0;
+      const compiled = loader === "js" ? source : await toJavaScript(build, source, file, loader);
+      const mask = maskSource(compiled);
+      const esm = isEsm(mask, file);
+      const wrap = cached && !esm && !OWN_MODULE.test(mask) && !/\b(?:const|let|class)\s+exports(?![\w$])/.test(mask);
+      const changes = await metaChanges(compiled, mask, file);
+      if (!esm && (wrap || WANTS2.test(compiled))) changes.push(...await requireChanges(compiled, file, wrap) ?? []);
+      if (CREATED_RESOLVE.test(compiled)) changes.push(...await createdChanges(compiled, file));
+      const usesHelper = changes.some((change) => change.text.startsWith(HELPER));
+      const wraps = wrap && parseJavaScript(compiled) !== void 0;
+      if (changes.length === 0 && !wraps) return void 0;
+      let contents = compiled;
+      for (const change of changes.sort((a, b) => b.start - a.start || b.end - a.end)) contents = contents.slice(0, change.start) + change.text + contents.slice(change.end);
+      const own = placeOf(file).filename;
+      const head = `var ${HELPER} = require(${JSON.stringify(RUNTIME)}).bundleRequire(${own});`;
+      if (wraps) contents = `${head}module.exports = ${HELPER}.define(${own}, function (exports, module) {${contents.replace(/^#!/, "//")}
+})`;
+      else if (usesHelper) contents = afterPrologue(contents, head);
+      return { contents, loader: "js" };
+    }
+  };
+}
+
 // sync-agent.ts
-import { copyFileSync, existsSync as existsSync3, mkdirSync, readFileSync as readFileSync6, realpathSync as realpathSync6, statSync as statSync3 } from "node:fs";
-import { dirname as dirname7, extname as extname3, join as join6, resolve as resolve5, sep as sep2 } from "node:path";
+import { copyFileSync, existsSync as existsSync3, mkdirSync, readFileSync as readFileSync7, realpathSync as realpathSync6, statSync as statSync4 } from "node:fs";
+import { dirname as dirname8, extname as extname4, join as join6, resolve as resolve6, sep as sep2 } from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 var SYNC_NAMES = {
   always: ["spawnSync", "execSync", "execFileSync", "DatabaseSync"],
@@ -1609,11 +1786,14 @@ var SYNC_NAMES = {
 };
 var ALWAYS_PACKAGES = ["better-sqlite3"];
 var ALWAYS = new RegExp(`\\b(?:${SYNC_NAMES.always.join("|")})\\b|['"](?:${ALWAYS_PACKAGES.join("|")})['"]`);
+var CHILD = /\b(?:spawnSync|execSync|execFileSync)\b/;
 var LARGE = new RegExp(`\\b(?:${SYNC_NAMES.large.join("|")})\\b`);
 var WAITS = /\bAtomics\s*\.\s*wait\b/;
 var THREADS = /* @__PURE__ */ new Set(["worker_threads", "node:worker_threads"]);
 var SHIM_DIR = fileURLToPath3(new URL("../", import.meta.url));
 var AGENT_NAME = "orivon-shim-sync-agent.js";
+var RUN_NAME = "orivon-shim-sync-run.js";
+var RUN_ENTRY = join6(SHIM_DIR, "child-process", "sync-run.ts");
 var SCRIPT2 = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 var LOADERS = { ".js": "js", ".cjs": "js", ".mjs": "js", ".jsx": "jsx", ".ts": "ts", ".cts": "ts", ".mts": "ts", ".tsx": "tsx" };
 var ENTRY_SUFFIX = "?orivon-sync";
@@ -1626,27 +1806,27 @@ var MODULES = {
   "orivon-node-shim/sync-hold": join6("fs", "sync-hold.ts")
 };
 function entryFile(build, path) {
-  const base = resolve5(build.initialOptions.absWorkingDir ?? process.cwd(), path);
+  const base = resolve6(build.initialOptions.absWorkingDir ?? process.cwd(), path);
   const extensions = build.initialOptions.resolveExtensions ?? [".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs", ".mts", ".cts"];
-  const found = [base, ...extensions.map((ext) => base + ext), ...extensions.map((ext) => join6(base, `index${ext}`))].find((candidate) => existsSync3(candidate) && statSync3(candidate).isFile());
+  const found = [base, ...extensions.map((ext) => base + ext), ...extensions.map((ext) => join6(base, `index${ext}`))].find((candidate) => existsSync3(candidate) && statSync4(candidate).isFile());
   return found === void 0 ? void 0 : realpathSync6(found);
 }
 var IMPORTS = /(?:\brequire\s*\(\s*|\bimport\s*\(\s*|\bimport\s*|\bfrom\s*)(["'])((?:(?!\1)[^\n\\])+)\1/g;
 async function readSource(build, file) {
   let source;
   try {
-    source = readFileSync6(file, "utf8");
+    source = readFileSync7(file, "utf8");
   } catch {
-    return { need: void 0, waits: false, imports: [], exportsDefault: false };
+    return { child: false, need: void 0, waits: false, imports: [], exportsDefault: false };
   }
   let code = source;
   try {
-    const loader = build.initialOptions.loader?.[extname3(file)] ?? LOADERS[extname3(file)] ?? "js";
+    const loader = build.initialOptions.loader?.[extname4(file)] ?? LOADERS[extname4(file)] ?? "js";
     code = (await build.esbuild.transform(source, { loader, minifyWhitespace: true, legalComments: "none", logLevel: "silent" })).code;
   } catch {
   }
   const imports = [...code.matchAll(IMPORTS)].map((match) => [match[2], match[0].startsWith("require") ? "require-call" : "import-statement"]);
-  return { need: ALWAYS.test(code) ? "always" : LARGE.test(code) ? "large" : void 0, waits: WAITS.test(code), imports, exportsDefault: /\bexport\s*default\b|\bas default\b/.test(code) };
+  return { child: CHILD.test(code), need: ALWAYS.test(code) ? "always" : LARGE.test(code) ? "large" : void 0, waits: WAITS.test(code), imports, exportsDefault: /\bexport\s*default\b|\bas default\b/.test(code) };
 }
 async function needOfEntry(build, entry, isShimTree2, sources) {
   const read2 = (file) => {
@@ -1656,18 +1836,20 @@ async function needOfEntry(build, entry, isShimTree2, sources) {
   };
   const seen = /* @__PURE__ */ new Set([entry]);
   let need;
+  let runsChild = false;
   let waits = false;
   let threads = false;
   let level = [entry];
-  while (level.length > 0 && !(need === "always" && waits && threads)) {
+  while (level.length > 0 && !(need === "always" && waits && threads && runsChild)) {
     const next = [];
     await Promise.all(level.map(async (file) => {
       const source = await read2(file);
+      runsChild ||= source.child;
       if (source.need === "always" || need === void 0) need = source.need ?? need;
       waits ||= source.waits;
       threads ||= source.imports.some(([specifier]) => THREADS.has(specifier));
       await Promise.all(source.imports.map(async ([specifier, kind]) => {
-        const found = await build.resolve(specifier, { kind, resolveDir: dirname7(file), importer: file, namespace: "file" });
+        const found = await build.resolve(specifier, { kind, resolveDir: dirname8(file), importer: file, namespace: "file" });
         const path = found.path;
         if (found.errors.length > 0 || found.external || found.namespace !== "file" || seen.has(path) || !SCRIPT2.test(path) || !existsSync3(path) || isShimTree2(path)) return;
         seen.add(path);
@@ -1677,7 +1859,7 @@ async function needOfEntry(build, entry, isShimTree2, sources) {
     level = next;
   }
   const spare = waits && threads;
-  return need === void 0 && !spare ? void 0 : { need, spare, exportsDefault: (await read2(entry)).exportsDefault };
+  return need === void 0 && !spare ? void 0 : { need, spare, runsChild, exportsDefault: (await read2(entry)).exportsDefault };
 }
 var slotsOf = (entry) => [...entry.need === void 0 ? [] : ["orivon-node-shim/sync-slot"], ...entry.spare ? ["orivon-node-shim/spare-slot"] : []];
 function heldEntry(file, entry, format, shared) {
@@ -1699,13 +1881,13 @@ function heldEntry(file, entry, format, shared) {
     ""
   ].join("\n");
 }
-function listed(outDir) {
-  for (const dir of [outDir, dirname7(outDir), dirname7(dirname7(outDir))]) {
+function listed(outDir, name) {
+  for (const dir of [outDir, dirname8(outDir), dirname8(dirname8(outDir))]) {
     const manifest = join6(dir, ".well-known", "orivon.json");
     if (!existsSync3(manifest)) continue;
     try {
-      const { assets } = JSON.parse(readFileSync6(manifest, "utf8"));
-      return Array.isArray(assets) && assets.some((asset) => typeof asset === "string" && asset.split("/").pop() === AGENT_NAME);
+      const { assets } = JSON.parse(readFileSync7(manifest, "utf8"));
+      return Array.isArray(assets) && assets.some((asset) => typeof asset === "string" && asset.split("/").pop() === name);
     } catch {
       return false;
     }
@@ -1737,6 +1919,8 @@ function registerSyncHold(build, options) {
     const slots = options.shared ? [] : slotsOf({ need: need === "none" ? void 0 : need, spare: spare !== void 0 });
     return {
       contents: [
+        // Where the helper is looked for: a module script has no `document.currentScript` to say where it is.
+        "globalThis[Symbol.for('orivon.shim.sync-script')] = import.meta.url",
         ...slots.map((slot) => `import ${JSON.stringify(slot)}`),
         "import { begin } from 'orivon-node-shim/sync-hold'",
         `const held = begin(${JSON.stringify(need)}, ${String(spare !== void 0)})`,
@@ -1751,26 +1935,41 @@ function registerSyncHold(build, options) {
     const entry = args.suffix === ENTRY_SUFFIX ? held.get(args.path) : void 0;
     if (entry === void 0) return void 0;
     const format = build.initialOptions.format ?? (build.initialOptions.platform === "node" ? "cjs" : "iife");
-    return { contents: heldEntry(args.path, entry, format, options.shared), loader: "js", resolveDir: dirname7(args.path), watchFiles: [args.path] };
+    return { contents: heldEntry(args.path, entry, format, options.shared), loader: "js", resolveDir: dirname8(args.path), watchFiles: [args.path] };
   });
-  build.onEnd((result) => {
+  build.onEnd(async (result) => {
     if (![...held.values()].some((entry) => entry.need !== void 0)) return;
     const { outdir, outfile, write, absWorkingDir } = build.initialOptions;
-    const target = outdir ?? (outfile === void 0 ? void 0 : dirname7(outfile));
+    const target = outdir ?? (outfile === void 0 ? void 0 : dirname8(outfile));
     if (target === void 0) return;
-    const outDir = resolve5(absWorkingDir ?? process.cwd(), target);
+    const outDir = resolve6(absWorkingDir ?? process.cwd(), target);
+    const runs = [...held.values()].some((entry) => entry.runsChild);
     if (write !== false) {
       mkdirSync(outDir, { recursive: true });
       copyFileSync(join6(SHIM_DIR, "fs", "sync-agent-worker.js"), join6(outDir, AGENT_NAME));
+      if (runs && result.errors.length === 0) {
+        await build.esbuild.build({
+          entryPoints: [RUN_ENTRY],
+          outfile: join6(outDir, RUN_NAME),
+          bundle: true,
+          format: "esm",
+          platform: "browser",
+          minify: true,
+          legalComments: "eof",
+          logLevel: "silent",
+          plugins: [options.plugin()]
+        });
+      }
     }
-    if (!listed(outDir)) {
+    for (const name of runs ? [AGENT_NAME, RUN_NAME] : [AGENT_NAME]) {
+      if (listed(outDir, name)) continue;
       result.warnings.push({
         id: "orivon-shim-sync-agent",
         pluginName: "orivon-shim",
         location: null,
         notes: [],
         detail: void 0,
-        text: `This program makes synchronous calls that need ${AGENT_NAME}: add "${AGENT_NAME}" to "assets" in the app's .well-known/orivon.json, and serve it beside the bundle.`
+        text: `This program makes synchronous calls that need ${name}: add "${name}" to "assets" in the app's .well-known/orivon.json, and serve it beside the bundle.`
       });
     }
   });
@@ -1780,7 +1979,7 @@ function registerSyncHold(build, options) {
 var HERE = fileURLToPath4(new URL(".", import.meta.url));
 var SHIM_DIR2 = fileURLToPath4(new URL("../", import.meta.url));
 var PACKAGE_ROOT = fileURLToPath4(new URL("../../../", import.meta.url));
-var TABLE = JSON.parse(readFileSync7(`${HERE}alias-table.generated.json`, "utf8"));
+var TABLE = JSON.parse(readFileSync8(`${HERE}alias-table.generated.json`, "utf8"));
 var virtualRoot = TABLE.virtualRoot;
 var shimTsconfigRaw = {
   compilerOptions: { strict: true, target: "ES2023", verbatimModuleSyntax: true }
@@ -1791,7 +1990,7 @@ function withNotice(contents) {
 ${NOTICE}
 `;
 }
-var NODE_BUILTINS = new Set(builtinModules3);
+var NODE_BUILTINS = new Set(builtinModules4);
 var EMPTY_MODULE = `${HERE}empty.cjs`;
 var REMOTE_MAIN = "@electron/remote/main";
 var REMOTE_MAIN_MODULE = `${HERE}remote-main.cjs`;
@@ -1803,7 +2002,7 @@ var lookups = /* @__PURE__ */ new Map();
 function lookupPaths(fromDir) {
   let found = lookups.get(fromDir);
   if (found === void 0) {
-    found = createRequire3(join7(fromDir, "orivon-shim-lookup.js")).resolve.paths(PROBE) ?? [];
+    found = createRequire4(join7(fromDir, "orivon-shim-lookup.js")).resolve.paths(PROBE) ?? [];
     lookups.set(fromDir, found);
   }
   return found;
@@ -1855,14 +2054,14 @@ function packageRequest(name) {
 }
 var packages = /* @__PURE__ */ new Map();
 function packageOf2(file) {
-  let dir = dirname8(file);
+  let dir = dirname9(file);
   const visited = [];
   for (; ; ) {
     const known = packages.get(dir);
     if (known !== void 0 || packages.has(dir)) return known;
     visited.push(dir);
     if (existsSync4(join7(dir, "package.json"))) {
-      const json = JSON.parse(readFileSync7(join7(dir, "package.json"), "utf8"));
+      const json = JSON.parse(readFileSync8(join7(dir, "package.json"), "utf8"));
       if (typeof json.name === "string") {
         const main = typeof json.main === "string" ? json.main : "index.js";
         const field = json.browser;
@@ -1872,7 +2071,7 @@ function packageOf2(file) {
         return info;
       }
     }
-    const parent = dirname8(dir);
+    const parent = dirname9(dir);
     if (parent === dir) {
       for (const seen of visited) packages.set(seen, void 0);
       return void 0;
@@ -1891,7 +2090,7 @@ function isFileKey(info, key) {
   const id = `${info.dir}\0${key}`;
   let known = fileKeys.get(id);
   if (known === void 0) {
-    known = resolveFile(resolve6(info.dir, key)) !== void 0;
+    known = resolveFile(resolve7(info.dir, key)) !== void 0;
     fileKeys.set(id, known);
   }
   return known;
@@ -1899,9 +2098,9 @@ function isFileKey(info, key) {
 function browserRule(info, wanted2) {
   for (const [key, value] of info.browser) {
     if (isFileKey(info, key)) {
-      if (forms(resolve6(info.dir, key)).includes(wanted2)) return value === false ? false : resolve6(info.dir, value);
+      if (forms(resolve7(info.dir, key)).includes(wanted2)) return value === false ? false : resolve7(info.dir, value);
     } else if (key === wanted2) {
-      return value === false ? false : value.startsWith(".") ? resolve6(info.dir, value) : value;
+      return value === false ? false : value.startsWith(".") ? resolve7(info.dir, value) : value;
     }
   }
   return void 0;
@@ -1915,10 +2114,10 @@ function shimPackages() {
       const found = installedAt(name, dir);
       if (found === void 0 || seen.has(found)) continue;
       seen.add(found);
-      visit(Object.keys(JSON.parse(readFileSync7(join7(found, "package.json"), "utf8")).dependencies ?? {}), found);
+      visit(Object.keys(JSON.parse(readFileSync8(join7(found, "package.json"), "utf8")).dependencies ?? {}), found);
     }
   };
-  const root = JSON.parse(readFileSync7(join7(PACKAGE_ROOT, "package.json"), "utf8"));
+  const root = JSON.parse(readFileSync8(join7(PACKAGE_ROOT, "package.json"), "utf8"));
   visit(root.orivon?.shimPackages ?? [], HERE);
   shimPackageDirs = seen;
   return seen;
@@ -1935,7 +2134,7 @@ function packageName(specifier) {
   return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0] ?? specifier;
 }
 function resolveFile(absolute) {
-  return forms(absolute).find((candidate) => existsSync4(candidate) && statSync4(candidate).isFile());
+  return forms(absolute).find((candidate) => existsSync4(candidate) && statSync5(candidate).isFile());
 }
 function locateInstalled(specifier, importerDir) {
   const dir = installedAt(packageName(specifier), importerDir);
@@ -1943,16 +2142,16 @@ function locateInstalled(specifier, importerDir) {
   const info = packageOf2(join7(dir, "package.json"));
   if (info === void 0) return void 0;
   const subpath = specifier.slice(packageName(specifier).length + 1);
-  if (JSON.parse(readFileSync7(join7(dir, "package.json"), "utf8")).exports !== void 0) return { info, file: void 0 };
-  return { info, file: resolveFile(resolve6(dir, subpath === "" ? info.main : subpath)) };
+  if (JSON.parse(readFileSync8(join7(dir, "package.json"), "utf8")).exports !== void 0) return { info, file: void 0 };
+  return { info, file: resolveFile(resolve7(dir, subpath === "" ? info.main : subpath)) };
 }
 async function resolveBrowserField(build, args) {
   const from = packageOf2(args.importer);
   const isRelative = args.path.startsWith(".") || args.path.startsWith("/");
   let request = args.path;
   if (from !== void 0 && from.browser.length > 0) {
-    const rule2 = browserRule(from, isRelative ? resolve6(dirname8(args.importer), request) : request);
-    const wanted2 = isRelative ? resolveFile(resolve6(dirname8(args.importer), request)) : void 0;
+    const rule2 = browserRule(from, isRelative ? resolve7(dirname9(args.importer), request) : request);
+    const wanted2 = isRelative ? resolveFile(resolve7(dirname9(args.importer), request)) : void 0;
     const byFile = wanted2 === void 0 ? void 0 : browserRule(from, wanted2);
     const found = rule2 ?? byFile;
     if (found === false) return { path: EMPTY_MODULE };
@@ -1966,10 +2165,10 @@ async function resolveBrowserField(build, args) {
   if (request.startsWith("node:") || NODE_BUILTINS.has(request)) return void 0;
   let target;
   if (isRelative) {
-    const file = resolveFile(resolve6(dirname8(args.importer), request));
+    const file = resolveFile(resolve7(dirname9(args.importer), request));
     target = from === void 0 || file === void 0 ? void 0 : { info: from, file };
   } else {
-    target = locateInstalled(request, dirname8(args.importer));
+    target = locateInstalled(request, dirname9(args.importer));
     if (target !== void 0 && target.file === void 0 && target.info.browser.length > 0) return await viaEsbuild(build, args);
   }
   if (target?.file === void 0) return void 0;
@@ -2018,11 +2217,13 @@ function orivonShimPlugin(options = {}) {
       registerSyncHold(build, {
         shared: options.modules === "shared",
         skip: options.role === "preload" || options.role === "process",
-        isShimTree
+        isShimTree,
+        // The module the helper loads to run a synchronous child is built with the same plugin.
+        plugin: () => orivonShimPlugin()
       });
       const forked = options.dirname === void 0 ? [registerChildModules(build, options, TABLE.virtualRoot, join7(SHIM_DIR2, "child-signals-install.ts"), (each) => [orivonShimPlugin(each)]).step] : [];
       const warned = options.builds === void 0 && !takesNodeBuilds(options.builds, options.role) ? [registerBrowserBuildsWarning(build, isShimTree)] : [];
-      registerSourcePass(build, PACKAGE_SOURCES, [...warned, ...optional.steps, ...forked, ...options.dirname === void 0 && options.role !== "preload" ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : [], namedFeaturesStep(build, options.modules === "shared", isShimTree), globalBindingsStep(build, isShimTree), ...context.step === void 0 ? [] : [context.step]]);
+      registerSourcePass(build, PACKAGE_SOURCES, [...warned, ...optional.steps, ...forked, ...options.dirname === void 0 && options.role !== "preload" ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : [], namedFeaturesStep(build, options.modules === "shared", isShimTree), globalBindingsStep(build, isShimTree), requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree), ...context.step === void 0 ? [] : [context.step]]);
       build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join7(SHIM_DIR2, FEATURE_MODULES[args.path]) } : void 0);
       const packageRows = {};
       build.initialOptions.inject = [...build.initialOptions.inject ?? [], ATOMICS_WAIT];
@@ -2071,7 +2272,7 @@ function orivonShimPlugin(options = {}) {
       const sourcemap = build.initialOptions.sourcemap === void 0 || build.initialOptions.sourcemap === false ? false : "inline";
       build.onLoad({ filter: /\.[cm]?ts$/, namespace: "file" }, async (args) => {
         if (!realpathSync7(args.path).startsWith(PACKAGE_SOURCES)) return void 0;
-        const source = readFileSync7(args.path, "utf8");
+        const source = readFileSync8(args.path, "utf8");
         try {
           const { code } = await build.esbuild.transform(source, { loader: "ts", tsconfigRaw: shimTsconfigRaw, sourcefile: args.path, sourcemap });
           return { contents: withNotice(await context.shimFile(code, args.path)), loader: "js" };

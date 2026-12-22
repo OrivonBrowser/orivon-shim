@@ -3,7 +3,7 @@
 // compile, and every handshake is asynchronous already). This file is the memory and the errors; ./connection.ts
 // drives a connection and ./context.ts configures a context.
 
-import browserifyZlib from 'browserify-zlib'
+import { inflateRaw } from 'pako'
 import { Buffer } from 'buffer'
 import { OPENSSL_ENGINE_DEFLATED_BASE64 } from './engine-wasm.generated.js'
 
@@ -208,10 +208,12 @@ function callbackImports (engine: () => TlsEngine): Record<string, (...args: nev
   }
 }
 
-/** The module's bytes: its raw-deflated form inflated through the page's own zlib. */
+/** The module's bytes: the generated file's base64 text, decoded and inflated. */
 function engineBytes (): Uint8Array {
-  const sample = browserifyZlib.deflateSync('') as unknown as { constructor: { from: (text: string, encoding: string) => Uint8Array } }
-  return browserifyZlib.inflateRawSync(sample.constructor.from(OPENSSL_ENGINE_DEFLATED_BASE64, 'base64') as unknown as Buffer)
+  const text = atob(OPENSSL_ENGINE_DEFLATED_BASE64)
+  const deflated = new Uint8Array(text.length)
+  for (let at = 0; at < text.length; at++) deflated[at] = text.charCodeAt(at)
+  return inflateRaw(deflated)
 }
 
 let engine: TlsEngine | undefined
@@ -223,22 +225,40 @@ export function loadedTlsEngine (): TlsEngine {
   return engine
 }
 
+let memory: WebAssembly.Memory | undefined
+
+const imports = (): WebAssembly.Imports => ({
+  wasi_snapshot_preview1: wasiImports(() => memory!),
+  orivon: callbackImports(() => engine!)
+} as unknown as WebAssembly.Imports)
+
+/** The engine over an instance, unless another load got there first. */
+function adopt (instance: WebAssembly.Instance): TlsEngine {
+  if (engine !== undefined) return engine
+  const exports = instance.exports as unknown as EngineExports
+  memory = exports.memory
+  engine = new TlsEngine(exports)
+  return engine
+}
+
 /** Loads and instantiates the engine once. A load that fails is forgotten, so the next call tries again. */
 export function loadTlsEngine (): Promise<TlsEngine> {
   loading ??= (async () => {
-    let memory: WebAssembly.Memory | undefined
+    if (engine !== undefined) return engine
     const module = await WebAssembly.compile(engineBytes() as unknown as BufferSource)
-    const instance = await WebAssembly.instantiate(module, {
-      wasi_snapshot_preview1: wasiImports(() => memory!),
-      orivon: callbackImports(() => engine!)
-    } as unknown as WebAssembly.Imports)
-    const exports = instance.exports as unknown as EngineExports
-    memory = exports.memory
-    engine = new TlsEngine(exports)
-    return engine
+    if (engine !== undefined) return engine
+    return adopt(await WebAssembly.instantiate(module, imports()))
   })().catch((error: unknown) => {
     loading = undefined
     throw error
   })
   return loading
+}
+
+/**
+ * The engine at once, for what Node answers synchronously (a SecureContext it refuses). A page's main thread compiles a
+ * module of this size synchronously.
+ */
+export function loadTlsEngineSync (): TlsEngine {
+  return engine ?? adopt(new WebAssembly.Instance(new WebAssembly.Module(engineBytes() as unknown as BufferSource), imports()))
 }
