@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createAppCore, type ElectronApp } from '../app.js'
 import { realPage } from './support/real-page.js'
 import { fakeEnv, manualTasks } from './support/seam-fakes.js'
+import type { RealmGlobal } from '../seams.js'
 import type { Manifest } from '../../contracts/manifest.js'
 import type { Orivon } from '../../contracts/capability-api.js'
 
@@ -44,7 +45,7 @@ function fakeOrivon (protocols: readonly string[] | null, hooks: Hooks) {
 /** The app core of a page with a boot, not yet loaded: `start()` is what the boot does before and after main. */
 function setup (protocols: readonly string[] | null = ['magnet'], hooks: Hooks = {}, global?: object) {
   const fake = fakeOrivon(protocols, hooks)
-  const env = fakeEnv(manualTasks(), [], { orivon: fake.orivon as Orivon, ...(global === undefined ? {} : { global }) })
+  const env = fakeEnv(manualTasks(), [], { orivon: fake.orivon as Orivon, ...(global === undefined ? {} : { global: global as RealmGlobal }) })
   const core = createAppCore(env)
   const start = async (): Promise<void> => { await core.load(); core.ready() }
   return { ...fake, env, core, start, app: core.app as ElectronApp }
