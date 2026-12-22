@@ -38,8 +38,17 @@ function socketOf (raw: TLSSocket): TcpSocket {
   }
 }
 
+function certificateOf (raw: TLSSocket): object | null {
+  const cert = raw.getPeerCertificate()
+  if (cert === undefined || cert.raw === undefined) return null
+  return {
+    subject: { ...cert.subject }, issuer: { ...cert.issuer }, subjectaltname: cert.subjectaltname, valid_from: cert.valid_from, valid_to: cert.valid_to,
+    serialNumber: cert.serialNumber, fingerprint: cert.fingerprint, fingerprint256: cert.fingerprint256, raw: new Uint8Array(cert.raw)
+  }
+}
+
 function handshakeOf (raw: TLSSocket): object {
-  return { authorized: raw.authorized, alpnProtocol: raw.alpnProtocol ?? false, servername: (raw as { servername?: string | false }).servername ?? false, peerCertificate: null }
+  return { authorized: raw.authorized, alpnProtocol: raw.alpnProtocol ?? false, servername: (raw as { servername?: string | false }).servername ?? false, peerCertificate: certificateOf(raw) }
 }
 
 export async function connectSecureViaReal (options: { host: string, port: number, ca?: string | string[], rejectUnauthorized?: boolean, servername?: string, alpnProtocols?: string[] }): Promise<TcpSocket> {
