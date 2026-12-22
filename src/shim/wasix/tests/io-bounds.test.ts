@@ -1,0 +1,151 @@
+// The bounds and the grace, driven without a program: what a family's pipes and sockets may hold between them, how
+// small writes are queued, how long a closed socket waits for a peer that takes nothing, and what a long name costs.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { TcpSocket } from '../../../contracts/handles.js'
+import { ResolvedNames, parseAddress } from '../../wasi-p2/addresses.js'
+import { releaseBehindWrites, STALL_MS } from '../../wasi-p2/release.js'
+import { Budget } from '../kernel/budget.js'
+import { ByteQueue } from '../kernel/bytes.js'
+import { waitFor } from '../kernel/call.js'
+import { systemCalls } from '../kernel/calls/system.js'
+import { E } from '../kernel/errno.js'
+import { LIMITS } from '../kernel/limits.js'
+import { Connection } from '../kernel/sockets/connection.js'
+import type { Call } from '../kernel/types.js'
+import { createPipe } from '../kernel/waiting/pipe.js'
+
+function fakeCall (): Call {
+  const thread = { ended: false, channel: { hasFlag: () => false }, waits: new Set<(reason: Error) => void>() }
+  return { kernel: {}, process: {}, thread, wait: (sources: Iterable<never>, check: () => never) => waitFor(thread, sources, check) } as unknown as Call
+}
+
+describe('what a family holds between its pipes', () => {
+  it('stops a writer whose own pipe has room, and lets it go on when another is read', async () => {
+    const budget = new Budget(100_000)
+    const call = fakeCall()
+    const [first, one] = createPipe(budget)
+    const [, two] = createPipe(budget)
+    expect(await one.write(call, new Uint8Array(60_000))).toBe(60_000)
+    two.flags = 4
+    expect(await two.write(call, new Uint8Array(60_000))).toBe(40_000)
+    expect(two.readiness().writable).toBe(false)
+    await expect(two.write(call, new Uint8Array(1))).rejects.toMatchObject({ errno: E.AGAIN })
+    two.flags = 0
+    const waiting = two.write(call, new Uint8Array(10_000))
+    let woken = false
+    two.onChange(() => { woken = true })
+    await first.read(call, 60_000)
+    expect(await waiting).toBe(10_000)
+    expect(woken).toBe(true)
+  })
+
+  it('is given back when a pipe is closed with bytes in it', async () => {
+    const budget = new Budget(100_000)
+    const [reading, writing] = createPipe(budget)
+    await writing.write(fakeCall(), new Uint8Array(5000))
+    await writing.release()
+    await reading.release()
+    expect(budget.used).toBe(0)
+  })
+})
+
+describe('small writes', () => {
+  it('join into one chunk and come out in order', () => {
+    const queue = new ByteQueue()
+    for (let i = 0; i < 10_000; i++) queue.push(Uint8Array.of(i % 251))
+    queue.take(1)
+    queue.push(Uint8Array.of(7))
+    const out = queue.take(20_000)
+    expect(out.length).toBe(10_000)
+    expect([out[0], out[9998], out[9999]]).toEqual([1, 9999 % 251, 7])
+  })
+})
+
+/** A socket whose writes are taken one every `every` ms, or never. */
+function slow (every: number | undefined): { handle: TcpSocket, taken: () => number, events: string[] } {
+  let taken = 0
+  const events: string[] = []
+  const writable = new WritableStream<Uint8Array>({
+    write: async (chunk) => {
+      await new Promise<void>((resolve) => { if (every !== undefined) setTimeout(resolve, every) })
+      taken += chunk.length
+    },
+    close: () => { events.push('end') },
+    abort: () => { events.push('reset') }
+  })
+  const handle = { id: 'outside', writable, readable: new ReadableStream(), close: async () => { events.push('closed') } }
+  return { handle: handle as unknown as TcpSocket, taken: () => taken, events }
+}
+
+describe('a closed socket', () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] }) })
+  afterEach(() => { vi.useRealTimers() })
+
+  const open = (handle: TcpSocket): Connection => new Connection(handle, { receive: () => 65_536, send: () => 1 << 22, budget: new Budget(), onInput: () => {}, onRoom: () => {} })
+
+  it('sends all of it to a peer that pauses for less than the grace again and again', async () => {
+    const { handle, taken, events } = slow(8000)
+    const connection = open(handle)
+    const size = LIMITS.writePieceBytes * 5
+    connection.write(new Uint8Array(size))
+    let gone = false
+    void connection.close(false).then(() => { gone = true })
+    await vi.advanceTimersByTimeAsync(STALL_MS * 2)
+    expect(gone).toBe(false)
+    await vi.advanceTimersByTimeAsync(8000 * 6 + STALL_MS)
+    expect(gone).toBe(true)
+    expect(taken()).toBe(size)
+    expect(events).toEqual(['end', 'closed'])
+  })
+
+  // A write in flight holds the abort back, so the handle is left open until the reset is in.
+  it('gives up on a peer that takes nothing for the whole grace, and never with a clean end', async () => {
+    const { handle, events } = slow(60_000)
+    const connection = open(handle)
+    connection.write(new Uint8Array(10))
+    let gone = false
+    void connection.close(false).then(() => { gone = true })
+    await vi.advanceTimersByTimeAsync(STALL_MS - 100)
+    expect(events).toEqual([])
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(gone).toBe(true)
+    expect(events).toEqual([])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(events).toEqual(['reset', 'closed'])
+  })
+
+  it('waits for a writer that was already closing, not for the refusal of a second close', async () => {
+    const { handle, taken } = slow(1000)
+    const writer = handle.writable.getWriter()
+    void writer.write(new Uint8Array(3))
+    void writer.close()
+    let gone = false
+    void releaseBehindWrites({ writer, peerEnded: Promise.resolve(), release: () => {}, graceMs: STALL_MS }).then(() => { gone = true })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(gone).toBe(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(gone).toBe(true)
+    expect(taken()).toBe(3)
+  })
+})
+
+describe('names and strings', () => {
+  it('two names on one address: a connect goes by the one resolved last', () => {
+    const names = new ResolvedNames()
+    const address = parseAddress('192.0.2.7') as NonNullable<ReturnType<typeof parseAddress>>
+    names.remember('a.example', address)
+    names.remember('b.example', address)
+    expect(names.hostFor(address)).toBe('b.example')
+    names.remember('a.example', address)
+    expect(names.hostFor(address)).toBe('a.example')
+  })
+
+  it('port_bridge refuses a name longer than a path before reading it', async () => {
+    const read: number[] = []
+    const call = { memory: { string: (_: number, length: number) => { read.push(length); return '' } } } as unknown as Call
+    const bridge = systemCalls.port_bridge as (call: Call, ...args: number[]) => number
+    expect(() => bridge(call, 0, 100_000, 0, 1, 1)).toThrow(expect.objectContaining({ errno: E.NAMETOOLONG }))
+    expect(read).toEqual([])
+  })
+})

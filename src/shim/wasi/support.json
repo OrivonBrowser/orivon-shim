@@ -8,31 +8,10 @@
       "rows": [
         {
           "level": "full",
-          "members": ["args_get", "args_sizes_get", "environ_get", "environ_sizes_get", "proc_exit"],
+          "members": ["args_get", "args_sizes_get", "environ_get", "environ_sizes_get", "proc_exit", "proc_exit2", "getcwd", "chdir", "proc_snapshot"],
           "note": "",
           "report": "",
           "absent": false
-        },
-        {
-          "level": "unsupported",
-          "members": ["proc_exit2"],
-          "note": "Ends the program, or the child of a `vfork`. WASIX's C library puts it in every program.",
-          "report": "not there, so the program does not start",
-          "absent": true
-        },
-        {
-          "level": "unsupported",
-          "members": ["getcwd", "chdir"],
-          "note": "The working folder, as `getcwd` and `chdir`.",
-          "report": "not there, so the program does not start",
-          "absent": true
-        },
-        {
-          "level": "unsupported",
-          "members": ["proc_snapshot"],
-          "note": "Asks the runtime to save the state of the program.",
-          "report": "not there, so the program does not start",
-          "absent": true
         }
       ]
     },
@@ -42,98 +21,59 @@
       "rows": [
         {
           "level": "full",
-          "members": [
-            "fd_read", "fd_pread", "fd_write", "fd_pwrite", "fd_seek", "fd_tell", "fd_close", "fd_sync",
-            "fd_datasync", "fd_filestat_set_size", "fd_fdstat_get", "fd_prestat_get", "fd_prestat_dir_name",
-            "path_create_directory", "path_rename", "path_unlink_file"
-          ],
+          "members": ["fd_read", "fd_pread", "fd_write", "fd_pwrite", "fd_seek", "fd_tell", "fd_close", "fd_sync", "fd_datasync", "fd_filestat_set_size", "fd_fdstat_get", "fd_prestat_get", "fd_prestat_dir_name", "path_create_directory", "path_rename", "path_unlink_file", "path_open", "fd_fdstat_set_flags", "fd_allocate", "fd_advise", "path_open2"],
           "note": "",
           "report": "",
           "absent": false
         },
         {
-          "level": "partial",
-          "members": ["path_open"],
-          "note": "A file opened for synchronous writes (`O_SYNC`, `O_DSYNC` or `O_RSYNC`) fails with `ENOTSUP`. The rest works.",
-          "report": "synchronous writes (O_SYNC) fail with ENOTSUP",
-          "absent": false
-        },
-        {
-          "level": "partial",
-          "members": ["fd_readdir"],
-          "note": "The top folder of the site's files cannot be listed: it fails with `EACCES`. Every folder inside it can.",
-          "report": "the top folder cannot be listed",
-          "absent": false
-        },
-        {
-          "level": "partial",
-          "members": ["fd_fdstat_set_flags"],
-          "note": "Append and non-blocking can be set on a file. The synchronous-write flags, and any flag on standard input or output, fail with `ENOTSUP`.",
-          "report": "synchronous-write flags and stdio flags fail",
+          "level": "different",
+          "members": ["fd_filestat_get", "path_filestat_get"],
+          "note": "The access and change times equal the modification time until the program sets them, and the device is always 0.",
+          "report": "access and change times follow the modification time",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["fd_filestat_get", "path_filestat_get"],
-          "note": "The access time and the change time are the modification time, the link count is always 1 and the device is always 0.",
-          "report": "only the modification time is real",
+          "members": ["fd_filestat_set_times", "path_filestat_set_times"],
+          "note": "The times are kept by the site's code while it runs. A later visit sees when the file was last written.",
+          "report": "times set by a program last while the site runs",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["fd_readdir"],
+          "note": "The top folder of the site's files lists what programs and the site's Node code made or opened there. A file only the page wrote with `orivon.fs` appears once something has opened it. Every other folder lists all.",
+          "report": "the top folder lists what programs made or opened",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["path_link"],
+          "note": "Hard links work in `/dev/shm`. On the site's files the call answers `EPERM`, as a disk without hard links does (a USB stick).",
+          "report": "EPERM on the site's files, as on a USB stick",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["path_readlink", "path_symlink"],
+          "note": "Links are kept by the site's code: every program and the site's Node code follow them, and the page's own `orivon.fs` sees an empty file.",
+          "report": "orivon.fs itself sees an empty file for a link",
           "absent": false
         },
         {
           "level": "different",
           "members": ["path_remove_directory"],
-          "note": "A file another program creates in the folder while it is being removed is deleted with it.",
-          "report": "a file created meanwhile is deleted too",
+          "note": "The folder is moved aside for a moment before it is removed, so that a file another program adds is never lost.",
+          "report": "the folder is moved aside for a moment first",
           "absent": false
         },
         {
           "level": "different",
-          "members": ["path_readlink"],
-          "note": "No file here is a link, so a name that exists always answers `EINVAL`.",
-          "report": "always EINVAL: no file here is a link",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["fd_allocate"],
-          "note": "Makes the file longer and reserves no disk space.",
-          "report": "reserves no disk space",
-          "absent": false
-        },
-        {
-          "level": "different",
-          "members": ["fd_advise"],
-          "note": "Checked, and changes nothing.",
-          "report": "changes nothing",
-          "absent": false
-        },
-        {
-          "level": "unsupported",
-          "members": ["path_symlink", "path_link"],
-          "note": "Fails with `ENOTSUP`: files here have no links.",
-          "report": "fails with ENOTSUP: no links here",
-          "absent": false
-        },
-        {
-          "level": "unsupported",
-          "members": ["fd_filestat_set_times", "path_filestat_set_times"],
-          "note": "Fails with `ENOTSUP`: the times of a file cannot be set.",
-          "report": "fails with ENOTSUP: file times cannot be set",
-          "absent": false
-        },
-        {
-          "level": "unsupported",
           "members": ["fd_fdstat_set_rights"],
-          "note": "Fails with `ENOTSUP`. What a program may reach is decided by the site's permissions.",
-          "report": "fails with ENOTSUP",
+          "note": "A right that is given up is enforced from then on, and a refused call answers `ENOTCAPABLE`, where Wasmer answers `EACCES`.",
+          "report": "a refused right answers ENOTCAPABLE",
           "absent": false
-        },
-        {
-          "level": "unsupported",
-          "members": ["path_open2"],
-          "note": "Opens a file. WASIX's C library opens every file through it.",
-          "report": "not there, so the program does not start",
-          "absent": true
         }
       ]
     },
@@ -143,38 +83,17 @@
       "rows": [
         {
           "level": "full",
-          "members": ["fd_renumber"],
+          "members": ["fd_renumber", "fd_dup", "fd_dup2", "fd_event", "fd_fdflags_get", "fd_fdflags_set"],
           "note": "",
           "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["fd_dup", "fd_dup2"],
-          "note": "Copies a descriptor, as `dup` and `dup2`.",
-          "report": "not there, so the program does not start",
-          "absent": true
-        },
-        {
-          "level": "unsupported",
+          "level": "different",
           "members": ["fd_pipe"],
-          "note": "Opens a pipe, as `pipe`.",
-          "report": "not there, so the program does not start",
-          "absent": true
-        },
-        {
-          "level": "unsupported",
-          "members": ["fd_event"],
-          "note": "Opens a counter to wait on, as `eventfd`.",
-          "report": "not there, so the program does not start",
-          "absent": true
-        },
-        {
-          "level": "unsupported",
-          "members": ["fd_fdflags_get", "fd_fdflags_set"],
-          "note": "The close-on-exec flag, as `fcntl` with `F_GETFD` and `F_SETFD`.",
-          "report": "not there, so the program does not start",
-          "absent": true
+          "note": "Each direction holds 64 KiB, as on Linux. Under Wasmer a pipe holds any amount, so a program that writes more with nobody reading waits here. All the pipes and sockets of a program and those it starts share 64 MiB.",
+          "report": "holds 64 KiB, as on Linux",
+          "absent": false
         }
       ]
     },
@@ -184,24 +103,17 @@
       "rows": [
         {
           "level": "full",
-          "members": ["random_get"],
+          "members": ["random_get", "clock_time_set"],
           "note": "",
           "report": "",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["clock_time_get", "clock_res_get"],
-          "note": "The wall clock and the monotonic clock work. The two processor-time clocks fail with `ENOTSUP`. The resolution is always 1 microsecond.",
-          "report": "processor-time clocks fail with ENOTSUP",
+          "note": "Wall and monotonic clocks are exact to the microsecond. The two processor-time clocks count how long the program or the thread has run, waiting included: a page cannot read the processor time of a thread.",
+          "report": "processor-time clocks count elapsed time",
           "absent": false
-        },
-        {
-          "level": "unsupported",
-          "members": ["clock_time_set"],
-          "note": "Sets a clock, as `clock_settime`.",
-          "report": "not there, so the program does not start",
-          "absent": true
         }
       ]
     },
@@ -211,24 +123,17 @@
       "rows": [
         {
           "level": "full",
-          "members": ["sched_yield"],
+          "members": ["sched_yield", "epoll_create", "epoll_ctl", "epoll_wait"],
           "note": "",
           "report": "",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["poll_oneoff"],
-          "note": "Waits for a time to pass. Every open file is ready at once, standard input too, so a wait on a file and a time together never waits.",
-          "report": "files, stdin too, are always ready",
+          "note": "A sleep goes on after a signal's handler has run, as under Wasmer: the C library has no way to report that it was cut short.",
+          "report": "a sleep goes on after a signal handler",
           "absent": false
-        },
-        {
-          "level": "unsupported",
-          "members": ["epoll_create", "epoll_ctl", "epoll_wait"],
-          "note": "Waits on many files and sockets at once, as `epoll`.",
-          "report": "not there, so the program does not start",
-          "absent": true
         }
       ]
     },
@@ -237,66 +142,60 @@
       "about": "TCP, UDP and name lookup",
       "rows": [
         {
-          "level": "unsupported",
-          "members": ["sock_accept", "sock_recv", "sock_send", "sock_shutdown"],
-          "note": "Fails with `ENOTSOCK`: no descriptor here is a socket.",
-          "report": "fails with ENOTSOCK: there are no sockets",
+          "level": "full",
+          "members": ["sock_accept", "sock_recv", "sock_send", "sock_shutdown", "sock_open", "sock_accept_v2", "sock_recv_from", "sock_send_file", "sock_status", "sock_addr_local", "sock_addr_peer", "resolve"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["sock_pair"],
+          "note": "Each direction holds 64 KiB, as on Linux. Under Wasmer a pipe holds any amount, so a program that writes more with nobody reading waits here. All the pipes and sockets of a program and those it starts share 64 MiB.",
+          "report": "holds 64 KiB, as on Linux",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["sock_bind"],
+          "note": "Binds to this computer only (`127.0.0.1`, `::1`) or to every address. Any other address answers `EADDRNOTAVAIL`. A TCP port that another program outside the site holds is reported by `listen`.",
+          "report": "binds to loopback or to every address",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["sock_listen"],
+          "note": "Others on the network reach a listener over IPv4. A socket bound to port 0 is open from `bind` on.",
+          "report": "others reach a listener over IPv4",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["sock_connect"],
+          "note": "The other side sees a port the system chose, not the one the program bound.",
+          "report": "the other side sees a port the system chose",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["sock_send_to"],
+          "note": "Datagrams to and from other computers go over IPv4.",
+          "report": "datagrams to others go over IPv4",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["sock_get_opt_flag", "sock_set_opt_flag", "sock_get_opt_size", "sock_set_opt_size", "sock_get_opt_time", "sock_set_opt_time"],
+          "note": "No-delay, keep-alive and the timeouts work. Broadcast, time to live and buffer sizes are kept and read back, and change nothing on the network.",
+          "report": "some options are kept and change nothing",
           "absent": false
         },
         {
           "level": "unsupported",
-          "members": ["sock_open", "sock_bind", "sock_listen", "sock_accept_v2", "sock_connect"],
-          "note": "Creates, binds and connects a socket, and takes a connection, as `socket`, `bind`, `listen`, `accept` and `connect`.",
-          "report": "not there, so the program does not start",
-          "absent": true
-        },
-        {
-          "level": "unsupported",
-          "members": ["sock_recv_from", "sock_send_to", "sock_send_file"],
-          "note": "Receives from an address, sends to one, and sends a whole file, as `recvfrom`, `sendto` and `sendfile`.",
-          "report": "not there, so the program does not start",
-          "absent": true
-        },
-        {
-          "level": "unsupported",
-          "members": ["sock_pair"],
-          "note": "Two sockets joined to each other, as `socketpair`.",
-          "report": "not there, so the program does not start",
-          "absent": true
-        },
-        {
-          "level": "unsupported",
-          "members": ["sock_status", "sock_addr_local", "sock_addr_peer"],
-          "note": "The state of a socket and its two addresses, as `getsockname` and `getpeername`.",
-          "report": "not there, so the program does not start",
-          "absent": true
-        },
-        {
-          "level": "unsupported",
-          "members": [
-            "sock_get_opt_flag", "sock_set_opt_flag", "sock_get_opt_size", "sock_set_opt_size",
-            "sock_get_opt_time", "sock_set_opt_time"
-          ],
-          "note": "The options of a socket, as `getsockopt` and `setsockopt`.",
-          "report": "not there, so the program does not start",
-          "absent": true
-        },
-        {
-          "level": "unsupported",
-          "members": [
-            "sock_join_multicast_v4", "sock_leave_multicast_v4", "sock_join_multicast_v6",
-            "sock_leave_multicast_v6"
-          ],
-          "note": "Joins and leaves a multicast group.",
-          "report": "not there, so the program does not start",
-          "absent": true
-        },
-        {
-          "level": "unsupported",
-          "members": ["resolve"],
-          "note": "Looks a name up, as `getaddrinfo`.",
-          "report": "not there, so the program does not start",
-          "absent": true
+          "members": ["sock_join_multicast_v4", "sock_leave_multicast_v4", "sock_join_multicast_v6", "sock_leave_multicast_v6"],
+          "note": "Joining fails with `ENODEV`, as on a network card without multicast: a site has no way to receive what is sent to a group. Programs that look for devices on the local network find none.",
+          "report": "no multicast: joining a group fails with ENODEV",
+          "absent": false
         }
       ]
     },
@@ -305,39 +204,46 @@
       "about": "Starting programs and waiting for them",
       "rows": [
         {
-          "level": "unsupported",
-          "members": ["proc_fork", "proc_fork_env"],
-          "note": "Copies the running program into a child, as `fork` and `vfork`.",
-          "report": "not there, so the program does not start",
-          "absent": true
+          "level": "full",
+          "members": ["proc_exec", "proc_exec2", "proc_id", "proc_parent"],
+          "note": "",
+          "report": "",
+          "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["proc_exec", "proc_exec2", "proc_exec3", "proc_exec4"],
-          "note": "Replaces the running program with another one, as `execve`.",
-          "report": "not there, so the program does not start",
-          "absent": true
+          "level": "different",
+          "members": ["proc_fork"],
+          "note": "Needs a build without WebAssembly exceptions, as under Wasmer. Memory is copied while other threads run, so what they write during the copy may arrive in the child in part.",
+          "report": "memory is copied while other threads run",
+          "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["proc_spawn", "proc_spawn2", "proc_spawn3"],
-          "note": "Starts another program, as `posix_spawn`.",
-          "report": "not there, so the program does not start",
-          "absent": true
+          "level": "different",
+          "members": ["proc_fork_env"],
+          "note": "A child that is killed after `vfork` and before it runs a program does not give control back to its parent.",
+          "report": "a child killed before exec holds its parent",
+          "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
+          "members": ["proc_exec3", "proc_exec4"],
+          "note": "The environment given is the whole environment, as on Linux. Wasmer adds it to the one the program had.",
+          "report": "the environment given is the whole one",
+          "absent": false
+        },
+        {
+          "level": "different",
           "members": ["proc_join"],
-          "note": "Waits for a child to end, as `waitpid`.",
-          "report": "not there, so the program does not start",
-          "absent": true
+          "note": "With `WNOHANG` it answers at once, as on Linux. Wasmer waits when no child is named.",
+          "report": "WNOHANG never waits",
+          "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["proc_id", "proc_parent"],
-          "note": "The number of the program and of its parent, as `getpid` and `getppid`.",
-          "report": "not there, so the program does not start",
-          "absent": true
+          "level": "different",
+          "members": ["proc_spawn", "proc_spawn2", "proc_spawn3"],
+          "note": "One program and those it starts may be 64 at once. Past that the call answers `EAGAIN`.",
+          "report": "at most 64 programs at once",
+          "absent": false
         }
       ]
     },
@@ -346,39 +252,32 @@
       "about": "Sending signals and handling them",
       "rows": [
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["proc_raise"],
-          "note": "Fails with `ENOSYS`: a program here has no signals.",
-          "report": "fails with ENOSYS: there are no signals",
+          "note": "",
+          "report": "",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["callback_signal"],
-          "note": "Names the function that handles signals. WASIX's C library puts it in every program.",
-          "report": "not there, so the program does not start",
-          "absent": true
+          "level": "different",
+          "members": ["callback_signal", "proc_signal"],
+          "note": "A thread that only computes hears a signal at its next call. When a signal that would end the program is not heard within 3 seconds, the program is ended.",
+          "report": "a computing thread hears a signal at its next call",
+          "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["proc_signal"],
-          "note": "Sends a signal to a program, as `kill`.",
-          "report": "not there, so the program does not start",
-          "absent": true
-        },
-        {
-          "level": "unsupported",
+          "level": "different",
           "members": ["proc_raise_interval"],
-          "note": "Sends a signal again and again, as `setitimer`.",
-          "report": "not there, so the program does not start",
-          "absent": true
+          "note": "Repeats a signal, as `setitimer` does. `alarm` does nothing, here and under Wasmer: the C library drops its delay.",
+          "report": "alarm does nothing, as under Wasmer",
+          "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["proc_signals_get", "proc_signals_sizes_get"],
-          "note": "Which signals the program starts with ignored. WASIX's C library puts them in every program.",
-          "report": "not there, so the program does not start",
-          "absent": true
+          "note": "Lists the signals the program was started with ignored. One reset to its default is not listed, since that is how it starts.",
+          "report": "lists only the signals to ignore",
+          "absent": false
         }
       ]
     },
@@ -387,46 +286,32 @@
       "about": "Threads that share memory, and their locks",
       "rows": [
         {
-          "level": "unsupported",
-          "members": ["thread-spawn", "thread_spawn_v2"],
-          "note": "Starts a thread, as `pthread_create`.",
-          "report": "not there, so the program does not start",
-          "absent": true
+          "level": "full",
+          "members": ["thread_join", "thread_exit", "thread_id", "thread_parallelism", "futex_wait", "futex_wake", "futex_wake_all"],
+          "note": "",
+          "report": "",
+          "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["thread_join", "thread_exit"],
-          "note": "Waits for a thread to end, and ends the running one, as `pthread_join` and `pthread_exit`.",
-          "report": "not there, so the program does not start",
-          "absent": true
-        },
-        {
-          "level": "unsupported",
-          "members": ["thread_id", "thread_parallelism"],
-          "note": "The number of the running thread, and how many can run at once.",
-          "report": "not there, so the program does not start",
-          "absent": true
-        },
-        {
-          "level": "unsupported",
+          "level": "different",
           "members": ["thread_sleep"],
-          "note": "Pauses the running thread, as `nanosleep`.",
-          "report": "not there, so the program does not start",
-          "absent": true
+          "note": "A sleep goes on after a signal's handler has run, as under Wasmer: the C library has no way to report that it was cut short.",
+          "report": "a sleep goes on after a signal handler",
+          "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["thread_signal"],
-          "note": "Sends a signal to a thread, as `pthread_kill`. WASIX's C library puts it in every program, with or without threads.",
-          "report": "not there, so the program does not start",
-          "absent": true
+          "note": "A thread that only computes hears a signal at its next call. When a signal that would end the program is not heard within 3 seconds, the program is ended.",
+          "report": "a computing thread hears a signal at its next call",
+          "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["futex_wait", "futex_wake", "futex_wake_all"],
-          "note": "Waits on a place in memory and wakes who waits there, as `futex`. WASIX's C library puts them in every program, with or without threads.",
-          "report": "not there, so the program does not start",
-          "absent": true
+          "level": "different",
+          "members": ["thread-spawn", "thread_spawn_v2"],
+          "note": "One program and those it starts may have 512 threads at once. Past that `pthread_create` answers `EAGAIN`.",
+          "report": "at most 512 threads at once",
+          "absent": false
         }
       ]
     },
@@ -435,18 +320,18 @@
       "about": "Jumping back, and switching between stacks",
       "rows": [
         {
-          "level": "unsupported",
+          "level": "full",
           "members": ["stack_checkpoint", "stack_restore"],
-          "note": "Remembers a place in the program and goes back to it, as `setjmp` and `longjmp`.",
-          "report": "not there, so the program does not start",
-          "absent": true
+          "note": "",
+          "report": "",
+          "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["context_create", "context_switch", "context_destroy"],
-          "note": "Several stacks in one thread, switched by the program, as `makecontext` and `swapcontext`.",
-          "report": "not there, so the program does not start",
-          "absent": true
+          "note": "Each context has a stack of its own, so it uses more memory than under Wasmer. A signal handler cannot switch: it gets `ENOTSUP`.",
+          "report": "a signal handler cannot switch",
+          "absent": false
         }
       ]
     },
@@ -455,11 +340,18 @@
       "about": "The size and the mode of a terminal",
       "rows": [
         {
-          "level": "unsupported",
-          "members": ["tty_get", "tty_set"],
-          "note": "Reads and changes a terminal's size and mode, as `tcgetattr`, `tcsetattr` and `ioctl`.",
-          "report": "not there, so the program does not start",
-          "absent": true
+          "level": "full",
+          "members": ["tty_get"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["tty_set"],
+          "note": "Echo and line mode, as under Wasmer. Ctrl-C always sends `SIGINT`.",
+          "report": "Ctrl-C always sends SIGINT",
+          "absent": false
         }
       ]
     },
@@ -468,25 +360,11 @@
       "about": "Libraries loaded while the program runs, and calls built while it runs",
       "rows": [
         {
-          "level": "unsupported",
-          "members": ["dlopen", "dlsym", "dl_invalid_handle"],
-          "note": "Loads a library, finds a function in it and closes it, as `dlopen`, `dlsym` and `dlclose`.",
-          "report": "not there, so the program does not start",
-          "absent": true
-        },
-        {
-          "level": "unsupported",
-          "members": ["call_dynamic", "reflect_signature"],
-          "note": "Calls a function whose arguments are known only while the program runs, as `libffi` does.",
-          "report": "not there, so the program does not start",
-          "absent": true
-        },
-        {
-          "level": "unsupported",
-          "members": ["closure_allocate", "closure_prepare", "closure_free"],
-          "note": "Makes a new function while the program runs, as `libffi` does.",
-          "report": "not there, so the program does not start",
-          "absent": true
+          "level": "full",
+          "members": ["dlopen", "dlsym", "dl_invalid_handle", "call_dynamic", "reflect_signature", "closure_allocate", "closure_prepare", "closure_free"],
+          "note": "",
+          "report": "",
+          "absent": false
         }
       ]
     },
@@ -495,30 +373,11 @@
       "about": "The addresses and routes of a virtual network card",
       "rows": [
         {
-          "level": "unsupported",
-          "members": ["port_bridge", "port_unbridge"],
-          "note": "Joins and leaves a remote network.",
-          "report": "not there, so the program does not start",
-          "absent": true
-        },
-        {
-          "level": "unsupported",
-          "members": [
-            "port_dhcp_acquire", "port_mac", "port_addr_add", "port_addr_remove", "port_addr_clear",
-            "port_addr_list"
-          ],
-          "note": "The addresses of the network card.",
-          "report": "not there, so the program does not start",
-          "absent": true
-        },
-        {
-          "level": "unsupported",
-          "members": [
-            "port_gateway_set", "port_route_add", "port_route_remove", "port_route_clear", "port_route_list"
-          ],
-          "note": "The routes of the network card.",
-          "report": "not there, so the program does not start",
-          "absent": true
+          "level": "full",
+          "members": ["port_bridge", "port_unbridge", "port_dhcp_acquire", "port_mac", "port_addr_add", "port_addr_remove", "port_addr_clear", "port_addr_list", "port_gateway_set", "port_route_add", "port_route_remove", "port_route_clear", "port_route_list"],
+          "note": "",
+          "report": "",
+          "absent": false
         }
       ]
     }

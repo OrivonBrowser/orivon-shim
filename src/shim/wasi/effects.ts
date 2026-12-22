@@ -13,7 +13,9 @@ export type HandleMethod = 'read' | 'write' | 'stat' | 'truncate' | 'sync' | 'cl
 export type Effect =
   | { readonly kind: 'fs', readonly method: FsMethod, readonly args: readonly unknown[] }
   | { readonly kind: 'handle', readonly handle: unknown, readonly method: HandleMethod, readonly args: readonly unknown[] }
+  | { readonly kind: 'shim', readonly run: () => Promise<unknown>, readonly runSync: () => unknown }
   | { readonly kind: 'stdin', readonly max: number }
+  | { readonly kind: 'stdinWait', readonly ms: number | undefined }
   | { readonly kind: 'output', readonly stream: 'stdout' | 'stderr', readonly data: Uint8Array }
   | { readonly kind: 'sleep', readonly ms: number }
   | { readonly kind: 'all', readonly ops: ReadonlyArray<Op<unknown>> }
@@ -52,6 +54,16 @@ export function * fsCall<T> (method: FsMethod, ...args: unknown[]): Op<T> {
 
 export function * handleCall<T> (handle: unknown, method: HandleMethod, ...args: unknown[]): Op<T> {
   return yield * retried<T>({ kind: 'handle', handle, method, args })
+}
+
+/** A call on the shim's own stores (its links and file times), which reach orivon.fs themselves. */
+export function * shimCall<T> (run: () => Promise<T>, runSync: () => T): Op<T> {
+  return (yield { kind: 'shim', run, runSync }) as T
+}
+
+/** Waits until standard input has something to read, or `ms` passes: the bytes waiting, or undefined on time out. */
+export function * waitStdin (ms: number | undefined): Op<Uint8Array | undefined> {
+  return (yield { kind: 'stdinWait', ms }) as Uint8Array | undefined
 }
 
 export function * readStdin (max: number): Op<Uint8Array> {

@@ -1,7 +1,8 @@
 // The `test` module target (module-map.ts, `node:test` only; the bare name is another npm package): Node's test runner.
 // `test` is the module, as Node's `module.exports = test`, and carries `describe`, `it`, `suite`, the four hooks, `skip`,
-// `todo`, `only`, `run` and the `assert` getter. The root test and every `process` listener are made when a test is
-// first declared, so evaluating this file defines functions and nothing else.
+// `todo`, `only`, `run` and the `assert` getter, and names `mock` and `snapshot` as Node's ESM namespace does. The root test and
+// every `process` listener are made when a test is first declared, so evaluating this file defines functions, the module's
+// own mock tracker (which holds nothing until a mock is made) and the object `snapshot` is.
 
 import { registerBuiltin } from '../polyfills/cjs-builtins.js'
 import { register } from './assert.js'
@@ -22,7 +23,7 @@ Object.assign(test, { after, afterEach, before, beforeEach, describe: suite, it:
 let lazyMock: MockTracker | undefined
 
 /**
- * `mock`: the module's own tracker, made on first read; a test's `t.mock` is a tracker of its own. Node's process exits where
+ * `mock`: the module's own tracker, made on first read (the named export reads it as the module is evaluated); a test's `t.mock` is a tracker of its own. Node's process exits where
  * the run ends, so a mock a test never reset (`mock.timers.reset()` skipped by a failing assertion) dies with it; a page goes on, so
  * the tracker is reset when the run ends and the page has its own timers and methods back.
  */
@@ -56,6 +57,13 @@ Object.defineProperty(test, 'assert', {
   enumerable: true,
   get () { return { __proto__: null, register } }
 })
+
+/**
+ * `mock` and `snapshot` as named exports, as `import { mock, snapshot } from 'node:test'` reads them: the objects `test.mock` and
+ * `test.snapshot` answer, which a module's namespace holds from the time it is evaluated, as Node's does.
+ */
+export const mock = (test as unknown as { mock: MockTracker }).mock
+export const snapshot = (test as unknown as { snapshot: { setDefaultSnapshotSerializers: typeof setDefaultSnapshotSerializers, setResolveSnapshotPath: typeof setResolveSnapshotPath } }).snapshot
 
 registerBuiltin('node:test', test)
 
