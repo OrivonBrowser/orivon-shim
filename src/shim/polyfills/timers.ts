@@ -4,7 +4,6 @@
 
 import { nodeModule } from './module-proxy.js'
 import promises from './timers-promises.js'
-import { addTimerPromises } from '../node-globals/timer-promises.js'
 
 type TimerName = 'setTimeout' | 'clearTimeout' | 'setInterval' | 'clearInterval' | 'setImmediate' | 'clearImmediate'
 
@@ -21,8 +20,11 @@ export const setImmediate = current('setImmediate')
 export const clearImmediate = current('clearImmediate')
 export { promises }
 
-// `util.promisify` of the module's own two answers the `timers/promises` functions, as Node's does.
-addTimerPromises(setTimeout, setImmediate)
+// `util.promisify` of the module's own two answers the `timers/promises` functions, through a getter as Node's does.
+for (const [timer, value] of [[setTimeout, promises.setTimeout], [setImmediate, promises.setImmediate]] as const) {
+  // orivon:locked-global -- `timer` is this module's own wrapper, no page global
+  Object.defineProperty(timer, Symbol.for('nodejs.util.promisify.custom'), { get: () => value, enumerable: true, configurable: false })
+}
 
 // A287: the named-export gaps a bundled CommonJS require()'s namespace needs.
 export * from './generated/timers.js'

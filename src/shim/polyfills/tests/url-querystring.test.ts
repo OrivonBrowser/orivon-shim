@@ -202,6 +202,6 @@ describe('string_decoder', () => {
     expect(derived).toBeInstanceOf(StringDecoder)
     expect(derived.encoding).toBe('utf8')
     expect(derived.write(new Uint8Array([0xe2, 0x82])) + derived.write(new Uint8Array([0xac]))).toBe('\u20ac')
-    expect(() => StringDecoder.prototype.write.call({}, 'x')).toThrowError(expect.objectContaining({ code: 'ERR_INVALID_THIS' }) as Error)
+    expect(() => StringDecoder.prototype.write.call({}, new Uint8Array([120]))).toThrowError(expect.objectContaining({ code: 'ERR_INVALID_THIS' }) as Error)
   })
 })

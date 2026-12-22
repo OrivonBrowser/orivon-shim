@@ -104,7 +104,10 @@ describe('crypto.randomInt', () => {
     const returned = randomInt(10, (...args: unknown[]) => { calls.push(args) })
     expect(returned).toBeUndefined()
     expect(calls).toEqual([])
+    // Node's answers from a later turn of the event loop, after every microtask and tick.
     await Promise.resolve()
+    expect(calls).toEqual([])
+    await new Promise((resolve) => { setImmediate(resolve) })
     expect(calls).toEqual([[undefined, 6]])
   })
 
