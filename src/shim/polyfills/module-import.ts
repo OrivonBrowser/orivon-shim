@@ -697,6 +697,16 @@ export async function importFromBundle (native: Native, specifier: unknown, opti
   return await load(mainLoader, root)
 }
 
+/** What `specifier` in a module at `parentURL` names: its URL, as the app's imports resolve it before any hook. */
+export function resolveImport (specifier: string, parentURL: string): { url: string, format?: string } {
+  return defaultResolution(specifier, parentURL)
+}
+
+/** `import(specifier)` of a module at `parentURL`, through the app's module map and hooks. */
+export async function importModuleFrom (specifier: string, parentURL: string): Promise<unknown> {
+  return await importModule(mainLoader, specifier, parentURL, undefined)
+}
+
 // ---- register
 
 interface RegisterOptions { parentURL?: string | URL, data?: unknown, transferList?: Transferable[] }

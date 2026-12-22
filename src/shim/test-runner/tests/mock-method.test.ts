@@ -15,9 +15,7 @@ describe('mock.method(), mock.property() and the tracker held to Node', () => {
 })
 
 describe('mock.module()', () => {
-  it('refuses by name: a page has no module loader to hook', () => {
-    const tracker = new MockTracker()
-    expect(() => tracker.module('./x.js', {})).toThrow(/mock\.module\(\) hooks the module loader/)
-    expect(() => tracker.module('./x.js', {})).toThrow(expect.objectContaining({ name: 'OrivonShimError', api: 'test.mock.module', reason: 'not-applicable' }))
+  it('is not there without --experimental-test-module-mocks, as in Node (mock-module.test.ts has it with the flag)', () => {
+    expect((new MockTracker() as unknown as { module?: unknown }).module).toBeUndefined()
   })
 })

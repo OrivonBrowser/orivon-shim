@@ -7,6 +7,7 @@ import { registerBuiltin } from '../polyfills/cjs-builtins.js'
 import { register } from './assert.js'
 import { after, afterEach, before, beforeEach, onDefaultRunEnd, suite, test } from './harness.js'
 import { MockTracker } from './mock.js'
+import './file-child.js'
 import { run } from './runner.js'
 import { setDefaultSnapshotSerializers, setResolveSnapshotPath } from './snapshot.js'
 

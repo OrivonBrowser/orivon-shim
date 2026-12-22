@@ -1,10 +1,11 @@
 // `mock` of `node:test` (Node's `internal/test_runner/mock/mock`): `MockTracker`, which makes mock functions, replaces a
 // method, a getter, a setter or a property of an object, and puts every one of them back on `reset()` or `restoreAll()`.
-// The tracker of a test context is reset when the test ends. `mock.module()` needs a hook in the module loader, which a
-// page's modules do not have, so it refuses by name. Every mock function is a `Proxy` over the function it stands for and
+// The tracker of a test context is reset when the test ends. `mock.module()` (mock-module.ts) is there only with
+// `--experimental-test-module-mocks`, as in Node. Every mock function is a `Proxy` over the function it stands for and
 // reads `mock` as its `MockFunctionContext`, the record of its calls.
 
-import { refuseShim } from '../errors.js'
+import { readTestFlags } from './flags.js'
+import { mockModule } from './mock-module.js'
 import { MockTimers } from './mock-timers.js'
 import { kEmptyObject, pinName } from './utils.js'
 import { invalidArgType, invalidArgValue, validateBoolean, validateFunction, validateInteger, validateObject } from './validators.js'
@@ -248,8 +249,14 @@ function findMethodOnPrototypeChain (instance: object, methodName: string | symb
   return descriptor
 }
 
+let track: (tracker: MockTracker, ctx: object, restore: () => void) => void
+
 export class MockTracker {
   #mocks: Restorable[] = []
+
+  constructor () {
+    showModuleMocking(readTestFlags(globalThis.process).moduleMocks)
+  }
   #timers: MockTimers | undefined
 
   /** The mock timers of this tracker, made on first use. */
@@ -393,10 +400,9 @@ export class MockTracker {
     })
   }
 
-  /** Node's `mock.module()` hooks the module loader; a page's modules have none, so it refuses by name. */
-  module (..._args: unknown[]): never {
-    throw refuseShim('test.mock.module', 'not-applicable',
-      'mock.module() hooks the module loader, and a page has no loader to hook: pass the replacement in, or mock the methods of the module\'s exports with mock.method().')
+  // Keeps what `mock.module` made with the rest, to be restored with them. Not a method: the class has Node's members.
+  static {
+    track = (tracker, ctx, restore) => { tracker.#mocks.push({ __proto__: null, ctx, restore } as unknown as Restorable) }
   }
 
   /** Replaces a property of an object with one that records its reads and writes; the object comes back as a proxy whose `mock` is the record. */
@@ -511,3 +517,19 @@ export class MockTracker {
 pinName(MockTracker, 'MockTracker')
 pinName(MockFunctionContext, 'MockFunctionContext')
 pinName(MockPropertyContext, 'MockPropertyContext')
+
+/** Node takes `module` off the class when the flag is not set; here the flag may be set after the module is evaluated. */
+function showModuleMocking (on: boolean): void {
+  const prototype = MockTracker.prototype as unknown as { module?: (specifier: unknown, options?: unknown) => object }
+  if (!on) {
+    delete prototype.module
+    return
+  }
+  if (prototype.module !== undefined) return
+  const module = function module (this: MockTracker, specifier: unknown, options: unknown = kEmptyObject): object {
+    const context = mockModule(specifier, options)
+    track(this, context, context.restore)
+    return context
+  }
+  Object.defineProperty(prototype, 'module', { configurable: true, writable: true, value: module })
+}
