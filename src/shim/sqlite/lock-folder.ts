@@ -48,6 +48,8 @@ function randomHex (bytes: number): string {
   return [...crypto.getRandomValues(new Uint8Array(bytes))].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
+/** A realm may run two copies of this module, one in each of its bundles: their marks differ by this. */
+const copy = randomHex(3)
 let marks = 0
 
 const joined = new Set<FolderLock>()
@@ -144,7 +146,7 @@ export class FolderLock {
     if (this.#mine !== undefined) return this.#mine
     if (this.#lost) throw takenOver()
     hookExit()
-    const name = `${ownRealm()}.${String(++marks)}`
+    const name = `${ownRealm()}.${copy}${String(++marks)}`
     for (let attempt = 0; ; attempt++) {
       let mark: Mark | undefined
       try {
