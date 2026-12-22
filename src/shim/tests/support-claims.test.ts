@@ -503,7 +503,10 @@ describe('where a member works but not as Node does', () => {
 
   it('os answers placeholders and module lists what is mapped', async () => {
     const os = await import('../polyfills/os.js')
-    expect([os.platform(), os.arch(), os.loadavg(), Object.keys(os.networkInterfaces()), os.uptime()]).toEqual(['linux', 'x64', [0, 0, 0], ['lo'], 0])
+    expect([os.platform(), os.arch(), os.loadavg(), Object.keys(os.networkInterfaces())]).toEqual(['linux', 'x64', [0, 0, 0], ['lo']])
+    const up = os.uptime()
+    expect(up).toBeGreaterThan(0)
+    expect(os.uptime()).toBeGreaterThanOrEqual(up)
     expect(os.freemem()).toBeLessThanOrEqual(os.totalmem())
     expect(os.totalmem()).toBeLessThanOrEqual(Number.MAX_SAFE_INTEGER)
     expect([os.version(), os.machine(), os.userInfo().username, os.userInfo().uid]).toEqual(['#1 SMP PREEMPT_DYNAMIC', 'x86_64', 'user', 1000])
@@ -547,8 +550,8 @@ describe('where a member works but not as Node does', () => {
     expect(seen).toEqual([3])
   })
 
-  it('worker_threads.BroadcastChannel is the platform\'s, so it has no ref or unref where Node\'s has both, and its row says so', async () => {
-    // A page's own channel, which has neither method. The shim's is made over whatever the platform has, so it adds none.
+  it('worker_threads.BroadcastChannel is the platform\'s, with ref and unref that answer the channel as Node\'s do, and its row says they change nothing', async () => {
+    // A page's own channel, which has neither method: the module's loading adds both to it.
     class PageBroadcastChannel extends EventTarget {
       constructor (readonly name: string) { super() }
       postMessage (): void {}
@@ -559,7 +562,7 @@ describe('where a member works but not as Node does', () => {
     try {
       const shim = await import('../polyfills/worker-threads.js')
       const channel = new shim.BroadcastChannel('claims') as unknown as { ref?: unknown, unref?: unknown }
-      expect([typeof channel.ref, typeof channel.unref]).toEqual(['undefined', 'undefined'])
+      expect([(channel.ref as () => unknown).call(channel) === channel, (channel.unref as () => unknown).call(channel) === channel]).toEqual([true, true])
       // Whatever the platform's channel reaches, this one reaches: it is a subclass, so it is no narrower than the platform's.
       expect(Object.getPrototypeOf(shim.BroadcastChannel)).toBe(PageBroadcastChannel)
     } finally {

@@ -75,6 +75,10 @@ built as without this. The plugin writes the helper's file beside the bundle and
 list it. A file that names
 `loadEnvFile` is given `fs` and `util` (`named-features.ts`).
 
+A file that names a member Node has on a global and a page lacks is given it ([`../node-globals/`](../node-globals/)):
+`named-features.ts` imports the file that adds it, and `global-bindings.ts`, in a file that names `brotli`, binds
+`CompressionStream` and `DecompressionStream` to classes that take it.
+
 
 A bundle split into chunks needs the file beside the chunk that holds the engine; a single-file
 bundle needs it beside that file. `loadSqliteEngine({ wasmBinary })` in a ready module of the app's

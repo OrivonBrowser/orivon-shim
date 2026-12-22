@@ -659,7 +659,7 @@
             "platform", "type", "arch", "release", "hostname", "cpus", "uptime", "freemem", "totalmem",
             "loadavg", "networkInterfaces"
           ],
-          "note": "Fixed answers in Node's shapes: platform `linux`, arch `x64`, release `6.8.0`, `loadavg` `[0, 0, 0]` (as Node on Windows), `networkInterfaces` the loopback `lo` only, and the computer's other addresses are not listed. `totalmem` and `freemem` are the engine's heap limit and what is left of it (the device's memory as the browser rounds it where the engine tells neither). `uptime` is 0 and `hostname` is `localhost`. Only the count of `cpus` is real.",
+          "note": "Fixed answers in Node's shapes: platform `linux`, arch `x64`, release `6.8.0`, `loadavg` `[0, 0, 0]` (as Node on Windows), `networkInterfaces` the loopback `lo` only, and the computer's other addresses are not listed. `totalmem` and `freemem` are the engine's heap limit and what is left of it (the device's memory as the browser rounds it where the engine tells neither). `uptime` is the seconds since the page or Worker started, as `process.uptime()` counts them, not the computer's, and `hostname` is `localhost`. Only the count of `cpus` is real.",
           "report": "answers a fixed placeholder",
           "absent": false
         },
@@ -1683,7 +1683,7 @@
             "CountQueuingStrategy", "TextEncoderStream", "TextDecoderStream", "CompressionStream",
             "DecompressionStream"
           ],
-          "note": "The page's own classes, read from `globalThis` as the module loads, so a stream the page built is an instance of them. Node's differ in what an error carries and says: theirs have a `code` (`ERR_INVALID_STATE`, `ERR_INVALID_ARG_VALUE`, ...) and the engine's have none, and a few are another class (`new ReadableStream({ type: 'x' })` throws a RangeError in Chromium, a TypeError in Node). Where the engine lacks them (Chromium does), loading `stream/web` adds `ReadableStream.from` to the page's class, and `CompressionStream` and `DecompressionStream` of the module also take `'brotli'`, over the shim's zlib; a program that uses the globals without loading `stream/web` has the engine's own. A class the engine lacks refuses by name.",
+          "note": "The page's own classes, read from `globalThis` as the module loads, so a stream the page built is an instance of them. Node's differ in what an error carries and says: theirs have a `code` (`ERR_INVALID_STATE`, `ERR_INVALID_ARG_VALUE`, ...) and the engine's have none, and a few are another class (`new ReadableStream({ type: 'x' })` throws a RangeError in Chromium, a TypeError in Node). Where the engine lacks them (Chromium does), loading `stream/web` adds `ReadableStream.from` to the page's class, and `CompressionStream` and `DecompressionStream` of the module also take `'brotli'`, over the shim's zlib. A file that names the global `ReadableStream.from` has it too, and one that names `brotli` and a global compression class is given the class that takes it; any other use of the globals has the engine's own. A class the engine lacks refuses by name.",
           "report": "the engine's own classes; errors carry no code",
           "absent": false
         }
@@ -2942,8 +2942,8 @@
         {
           "level": "different",
           "members": ["BroadcastChannel"],
-          "note": "The platform's, with a refusal of a value that holds an uncloneable object as Node's does. A message reaches every tab and worker of the same origin that opened the name, where Node's reaches the threads of one process (the reason `locks` is different), and it has no `ref()` or `unref()`, which Node's has to let a process end while it is open.",
-          "report": "reaches every tab of the origin, has no ref or unref",
+          "note": "The platform's, with a refusal of a value that holds an uncloneable object as Node's does. A message reaches every tab and worker of the same origin that opened the name, where Node's reaches the threads of one process (the reason `locks` is different). `ref()` and `unref()` answer the channel and change nothing: a page has no process for an open channel to keep from ending.",
+          "report": "reaches every tab of the origin",
           "absent": false
         },
         {

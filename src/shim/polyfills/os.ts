@@ -23,7 +23,8 @@ export const endianness = browserOs.endianness
 export const hostname = browserOs.hostname
 export function platform (): 'linux' { return NODE_IDENTITY.platform }
 export function type (): 'Linux' { return NODE_IDENTITY.osType }
-export const uptime = browserOs.uptime
+/** Seconds since the page or Worker started, as `process.uptime()` counts them: a page cannot read the computer's. */
+export function uptime (): number { return performance.now() / 1000 }
 
 export function homedir (): string { return VIRTUAL_ROOT }
 export function tmpdir (): string { return VIRTUAL_TMPDIR }
