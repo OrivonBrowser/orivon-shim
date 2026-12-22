@@ -336,13 +336,13 @@ describe('resolve: A and AAAA, and the names Node knows for the rest', () => {
     expect((await failureOf((cb) => { dns.resolve('a..b', cb) })).error).toMatchObject({ code: 'EBADNAME', syscall: 'queryA' })
   })
 
-  it.each(['ANY', 'CAA', 'CNAME', 'MX', 'NAPTR', 'NS', 'PTR', 'SOA', 'SRV', 'TLSA', 'TXT'])('fails %s records as a resolver with no server fails them in Node, in the callback form and the promise form', async (type) => {
+  it.each(['ANY', 'CAA', 'CNAME', 'MX', 'NAPTR', 'NS', 'PTR', 'SOA', 'SRV', 'TLSA', 'TXT'])('fails %s records, given no list, as a resolver whose server is not there fails them in Node, in the callback form and the promise form', async (type) => {
     installFakeOrivon(async () => V4_ONLY)
     const dns = await import('../dns.js')
-    const empty = new nodeDns.Resolver()
-    empty.setServers([])
-    const expected = (await failureOf((cb) => { empty.resolve('x.example', type, cb) })).error
-    expect(expected.code).toBe('UNKNOWN_ARES_ERROR')
+    const refused = new nodeDns.Resolver({ tries: 1, timeout: 500 })
+    refused.setServers(['127.0.0.1:1'])
+    const expected = (await failureOf((cb) => { refused.resolve('x.example', type, cb) })).error
+    expect(expected.code).toBe('ECONNREFUSED')
     const fields = (error: Error & Record<string, unknown>): unknown => ({ message: error.message, code: error.code, syscall: error.syscall, hostname: error.hostname, errno: error.errno, own: Object.getOwnPropertyNames(error) })
     expect(fields((await failureOf((cb) => { dns.resolve('x.example', type, cb) })).error)).toEqual(fields(expected))
     const rejected = await dns.promises.resolve('x.example', type).then(() => undefined, (failed: unknown) => failed as Error & Record<string, unknown>)
