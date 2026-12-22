@@ -224,7 +224,10 @@ function transform(code, parse) {
         return;
       }
       case "AwaitExpression":
-        if (fn.state) {
+        if (fn.state && node.argument.type === "ImportExpression") {
+          open(node.start, "$oc$[($oc$.a(0,$os$),'r')](");
+          close(node.end, ",$os$)");
+        } else if (fn.state) {
           open(node.start, "$oc$.r(");
           open(node.start + 5, " $oc$.a(");
           close(node.end, ",$os$),$os$)");
