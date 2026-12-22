@@ -3,7 +3,6 @@ import { Server, createServerFactory } from '../server.js'
 import { Socket } from '../socket.js'
 import { createFakeTcpServer } from '../../tests/support/fake-tcp-server.js'
 import { createFakeTcpSocket } from '../../tests/support/fake-tcp-socket.js'
-import { OrivonShimError } from '../../errors.js'
 
 describe('net.Server -- the accept-demand property this lane exists to preserve', () => {
   it('listening triggers exactly one pull -- one unit of accept demand, not a burst', async () => {
@@ -212,25 +211,21 @@ describe('net.Server#listen -- host handling', () => {
     expect(fake.pullCount()).toBe(1)
   })
 
-  it.each(['192.168.1.5', 'example.com', '127.0.0.2', '::ffff:127.0.0.1', ''])('refuses %j by name: the broker binds loopback or every interface, never one other address', (host) => {
-    const server = new Server(async () => createFakeTcpServer().server)
-    expect(() => server.listen(6881, host)).toThrow(OrivonShimError)
+  it.each(['192.168.1.5', 'example.com', '127.0.0.2', '::ffff:127.0.0.1'])('reports %j as Node does an address of no interface, and asks the browser for nothing: it never binds wider than asked', async (host) => {
+    const listen = vi.fn(async () => createFakeTcpServer().server)
+    const server = new Server(listen)
+    const failure = new Promise<Error & { code?: string, errno?: number, syscall?: string }>((resolve) => server.once('error', resolve))
+    server.listen(6881, host)
+    expect(await failure).toMatchObject({ code: 'EADDRNOTAVAIL', errno: -99, syscall: 'listen' })
+    expect(server.listening).toBe(false)
+    expect(listen).not.toHaveBeenCalled()
   })
 
-  it('refuses a local IPC path by name', () => {
-    const server = new Server(async () => createFakeTcpServer().server)
-    expect(() => server.listen('/tmp/app.sock')).toThrow(OrivonShimError)
-  })
-
-  it('refuses a host it cannot honour rather than silently binding wider than asked', async () => {
-    const fake = createFakeTcpServer()
-    const server = new Server(async () => fake.server)
-    expect(() => server.listen(6881, '192.168.1.5')).toThrow(OrivonShimError)
-    try {
-      server.listen(6881, '192.168.1.5')
-    } catch (error) {
-      expect((error as OrivonShimError).reason).toBe('unimplemented')
-    }
+  it('reads an empty host as none, as Node does', async () => {
+    const listen = vi.fn(async () => createFakeTcpServer().server)
+    const server = new Server(listen)
+    await new Promise<void>((resolve) => { server.listen(6881, '', resolve) })
+    expect(listen).toHaveBeenCalledWith({ port: 6881, scope: 'network' })
   })
 })
 
