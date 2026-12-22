@@ -8,6 +8,7 @@
 // What other files add to `electron` (`session`, `webFrame`) is read off the realm's `electron` module, which the
 // env answers, at each use: a part imports no other file's exports.
 
+import { refuseDestroyed } from './destroyed.js'
 import type { BundleRef } from './boot-contract.js'
 import { documentStarting } from './document-starting.js'
 import { cookieAccess } from './session-cookies.js'
@@ -22,7 +23,7 @@ import { createDebugger, type ElectronDebugger } from './web-contents-debugger.j
 import { createPageAudio, type PageAudio } from './page-audio.js'
 import type { CreateWindowModel, EventName, IpcMainLike, IpcSide, Listener, RealmGlobal, WebContentsLike } from './seams.js'
 import { unimplementedMember } from './unimplemented.js'
-import { keepBrowserOpen, type PageOpens } from './window-open.js'
+import { keepBrowserOpen, OWN_TARGETS, type PageOpens } from './window-open.js'
 import { APP_ADDRESS, createPageLoad, fileAddress, type LoadFileOptions, type PageLoad, type PageSeat, type PageWindow } from './window-load.js'
 
 /** What the window model's factory is given. */
@@ -112,8 +113,6 @@ function throughWebFrame<T> (state: State, use: (webFrame: WebFrameLike) => T): 
   }
 }
 
-/** The targets with which `window.open` replaces the page it is called in, and asks for no window. */
-const OWN_TARGETS = new Set(['_self', '_top', '_parent'])
 /** The features with which `window.open` asks for a window of its own, where a browser would otherwise open a tab. */
 const POPUP_FEATURE = /(^|,)\s*(popup|width|height|left|top|innerwidth|innerheight|screenx|screeny)\s*(=|,|$)/i
 
@@ -199,6 +198,10 @@ function watchOpens (state: State): void {
 
 /** A session's member for a download one of its pages asks for (`session.ts`). */
 const DOWNLOAD_FOR = Symbol.for('orivon.electron.sessionDownloadFor')
+/** A `webContents`'s member that hears of a listener that came or went (`contents-pictures.ts`). */
+const PAINT_HEARD = Symbol.for('orivon.electron.paintHeard')
+/** A `webContents`'s member that makes a PDF of its page, or of a frame of it (`contents-pictures.ts`). */
+const PRINT_PDF = Symbol.for('orivon.electron.printPdf')
 /** A session's member for the bundles of its preload scripts (`session.ts`). */
 const PRELOADS = Symbol.for('orivon.electron.sessionPreloads')
 
@@ -227,7 +230,8 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       ipc: () => this.ipc,
       execute: async (code) => await this.executeJavaScript(code),
       reload: () => { this.reload() },
-      videoFrame: (member, x, y) => { (this as unknown as Record<typeof member, (x: number, y: number) => void>)[member](x, y) }
+      videoFrame: (member, x, y, document) => { (this as unknown as Record<typeof member, (x: number, y: number, document?: Document) => void>)[member](x, y, document) },
+      print: async (options, frame) => await (this as unknown as { [PRINT_PDF]: (...args: unknown[]) => Promise<unknown> })[PRINT_PDF](options, frame)
     })
     // The page of a later window is in another realm, which the bus asks for each time a message crosses.
     const side = env.ipc.join(this, () => seat.foreign ? seat.realm() : env.global)
@@ -334,7 +338,6 @@ export class WebContents extends EventEmitter implements WebContentsLike {
    * reads `baseURLForDataURL` of the options (`view-frame.ts`); no other option is read.
    */
   loadURL (url: string, options?: unknown): Promise<void> {
-    if (this[STATE].destroyed) return Promise.reject(destroyedError('webContents.loadURL'))
     return this[STATE].load.load(String(url), options)
   }
 
@@ -343,14 +346,12 @@ export class WebContents extends EventEmitter implements WebContentsLike {
    * The app path is what `app.getAppPath()` answers, so the address agrees with one the app builds from it itself.
    */
   loadFile (path: string, options?: unknown): Promise<void> {
-    const { env, load, destroyed } = this[STATE]
-    if (destroyed) return Promise.reject(destroyedError('webContents.loadFile'))
+    const { env, load } = this[STATE]
     return load.load(fileAddress(env.app.app.getAppPath(), String(path), (options ?? {}) as LoadFileOptions))
   }
 
   /** A download of `url` in the window's session, as a click on a download link of the page makes one. */
   downloadURL (url: string, options?: { readonly headers?: Record<string, string> }): void {
-    if (this[STATE].destroyed) throw destroyedError('webContents.downloadURL')
     const session = this.session as { [DOWNLOAD_FOR]?: (url: string, contents: WebContents, options?: object) => void }
     session[DOWNLOAD_FOR]?.(String(url), this, options)
   }
@@ -361,7 +362,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   /** As `isLoading`: the page is one frame, the main one. */
   isLoadingMainFrame (): boolean { return this.isLoading() }
 
-  /** `true` once a view's `webContents` was closed. Every other page lives as long as the tab does. */
+  /** `true` once a view's `webContents` was closed, or a window's window destroyed. */
   isDestroyed (): boolean { return this[STATE].destroyed }
 
   /**
@@ -372,15 +373,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   close (_options?: unknown): void {
     const state = this[STATE]
     if (state.seat.close === undefined || state.destroyed) return
-    state.destroyed = true
-    state.events?.stop()
-    state.seat.close()
-    try {
-      state.debug?.closed()
-      this.emit('destroyed')
-    } catch (error) {
-      state.env.report(error)
-    }
+    destroyContents(this)
   }
 
   /** The page's DevTools protocol, as far as a page in a tab carries it out (`web-contents-debugger.ts`). */
@@ -398,7 +391,6 @@ export class WebContents extends EventEmitter implements WebContentsLike {
    */
   async executeJavaScript (code: string, _userGesture?: boolean): Promise<unknown> {
     const { env, seat, load } = this[STATE]
-    if (this[STATE].destroyed) throw destroyedError('webContents.executeJavaScript')
     await new Promise<void>((resolve) => { env.task(resolve) })
     // After a load that failed with no page there, no load is coming to wait for.
     const stuck = (): boolean => load.failed && !load.loading && seat.host()?.held !== false
@@ -529,12 +521,25 @@ function edit (contents: WebContents, command: EditCommand): void { runEditComma
 function heard<T extends WebContents> (contents: T): T {
   // The emitter may be called before the constructor has made the state.
   contents[STATE]?.events?.sync()
+  ;(contents as { [PAINT_HEARD]?: () => void })[PAINT_HEARD]?.()
   return contents
 }
 
-/** What a closed view's `webContents` refuses with. */
-function destroyedError (api: string): Error {
-  return refuse(api, 'invalid-usage', 'this webContents was closed: its page is gone. A view that needs a page again is made anew.')
+/** `contents` goes, with its view or its window: its page's frame where it has one of its own, then `destroyed`. */
+export function destroyContents (contents: WebContents): void {
+  const state = contents[STATE]
+  if (state.destroyed) return
+  state.destroyed = true
+  state.events?.stop()
+  state.seat.close?.()
+  try {
+    state.debug?.closed()
+    // `close()` again stays a call that does nothing.
+    refuseDestroyed(contents, ['close'])
+    contents.emit('destroyed')
+  } catch (error) {
+    state.env.report(error)
+  }
 }
 
 /** Ends the document of `contents`'s page, as a crash does; `false` for the tab's own page, which only loses its messages. */

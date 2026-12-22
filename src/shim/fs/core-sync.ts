@@ -34,7 +34,7 @@ import { nameIn } from './entry-name.js'
 import { kindOf, rememberStat } from './kind-cache.js'
 import { isPicked, syncTarget, type SyncTarget } from './sync-target.js'
 import { openHandleSync, SyncNodeFileHandle } from './handle.js'
-import { pickedExistsSync, pickedPresenceSync } from './picked.js'
+import { pickedPresenceSync } from './picked.js'
 import { systemAccess, systemExists, systemFound, systemListing, systemMkdir, systemRealpath } from './system-bin.js'
 import { announce, announceWrite, watchersExist } from './notices.js'
 import { markRoot } from './root-index.js'
@@ -585,8 +585,10 @@ export function randomSuffix (): string {
  * this maps its error exactly once, itself.
  */
 export function existsSyncCore (path: PathLike, readFileSyncFallback: (confined: string) => Uint8Array): boolean {
-  const pickedAnswer = pickedExistsSync(path)
-  if (pickedAnswer !== undefined) return pickedAnswer
+  // What only a stat could tell of a picked folder is left to the check below.
+  const presence = pickedPresenceSync(path)
+  if (presence === 'present') return true
+  if (presence === 'absent') return false
   const installed = systemExists(path)
   if (installed !== undefined) return installed
   let confined: string

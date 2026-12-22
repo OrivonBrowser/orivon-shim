@@ -1,5 +1,5 @@
 // The browser's part of an isolated frame (`isolated-page.ts`), which the test DOM leaves out: a sandboxed frame added
-// to the tab with a `blob:` address gets a document of its own, in a window of its own, made of the blob's text; the
+// to the tab with a `srcdoc` gets a document of its own, in a window of its own, made of that text; the
 // runtime script that is its first starts the agent there, and the two talk through the ports the agent sends. What
 // only a browser shows, that the document has an origin of its own and reaches nothing of the tab's, is measured in one.
 
@@ -43,38 +43,29 @@ export function startFittedRuntime (tab: HeldPage): RuntimeApi {
   return runtime
 }
 
+/** Where the text of a frame's document is kept in place of its `srcdoc`. */
+export const SRCDOC = 'data-test-srcdoc'
+
 export interface IsolatedFrames {
   /** The document of each isolated frame opened, in order. */
   readonly opened: HeldPage[]
   /** The text of each frame's document as it was made. */
   readonly texts: string[]
-  readonly revoked: string[]
   /** What the pages reported as uncaught. */
   readonly errors: unknown[]
 }
 
 /** Gives each isolated frame added to `tab` its document. `pages` is given every one, for the test to close. */
 export function openIsolatedFrames (tab: HeldPage, pages: HeldPage[]): IsolatedFrames {
-  const frames: IsolatedFrames = { opened: [], texts: [], revoked: [], errors: [] }
-  const blobs = new Map<string, Blob>()
-  const view = tab.view as unknown as { URL: unknown, Blob: unknown, MessageEvent: typeof MessageEvent, Event: typeof Event, dispatchEvent: (event: Event) => boolean, happyDOM: { settings: { disableIframePageLoading: boolean } } }
-  view.Blob = Blob
-  view.URL = class extends URL {
-    static override createObjectURL (blob: Blob): string {
-      const address = `blob:http://site.test/${String(blobs.size + 1)}`
-      blobs.set(address, blob)
-      return address
-    }
-
-    static override revokeObjectURL (address: string): void { frames.revoked.push(address) }
-  }
+  const frames: IsolatedFrames = { opened: [], texts: [], errors: [] }
+  const view = tab.view as unknown as { Event: typeof Event, dispatchEvent: (event: Event) => boolean, happyDOM: { settings: { disableIframePageLoading: boolean } } }
   const play = async (element: Element): Promise<void> => {
-    const text = await (blobs.get((element.getAttribute('src') ?? '').replace(/#.*$/s, '')) as Blob).text()
+    const text = element.getAttribute(SRCDOC) ?? ''
     frames.texts.push(text)
-    const frame = await openPage({ html: text, url: 'about:blank', inlineScripts: false })
-    pages.push(frame)
     const own = {}
     Object.defineProperty(element, 'contentWindow', { configurable: true, value: own })
+    const frame = await openPage({ html: text, url: 'about:blank', inlineScripts: false })
+    pages.push(frame)
     // A port of Node's keeps the process open, which a page's does not.
     class Channel { constructor () { const made = new NodeChannel(); made.port1.unref(); made.port2.unref(); return made } }
     Object.assign(frame.view, { MessageChannel: Channel, fetch, reportError: (error: unknown) => { frames.errors.push(error) } })
@@ -98,8 +89,10 @@ export function openIsolatedFrames (tab: HeldPage, pages: HeldPage[]): IsolatedF
   const append = root.appendChild
   root.appendChild = function <T extends Node>(this: HTMLElement, node: T): T {
     const element = node as unknown as Element
-    if (element.localName !== 'iframe' || !element.hasAttribute('sandbox')) return append.call(this, node) as T
-    // The test DOM would ask the network for the `blob:`.
+    if (element.localName !== 'iframe' || !element.hasAttribute('srcdoc')) return append.call(this, node) as T
+    // The test DOM would load it in a window of the tab's, and say that it has loaded before the document here has.
+    element.setAttribute(SRCDOC, element.getAttribute('srcdoc') ?? '')
+    element.removeAttribute('srcdoc')
     const { settings } = view.happyDOM
     const { disableIframePageLoading } = settings
     settings.disableIframePageLoading = true

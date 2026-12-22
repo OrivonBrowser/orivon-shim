@@ -97,8 +97,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'the tab answers as a plain window'),
   ...each('BrowserWindow')('inert',
     'setSkipTaskbar setIcon setOverlayIcon setProgressBar setContentProtection setVisibleOnAllWorkspaces setSheetOffset ' +
-    'setRepresentedFilename setDocumentEdited setVibrancy setBackgroundMaterial setTitleBarOverlay setWindowButtonVisibility setTouchBar ' +
-    'setAppDetails setThumbnailClip setThumbnailToolTip setAutoHideCursor',
+    'setRepresentedFilename setDocumentEdited setVibrancy setBackgroundMaterial setTitleBarOverlay setTouchBar',
     `Do nothing: ${NO_WINDOW}, and a painted window has no taskbar, dock or desktop of its own. Its icon is its option\'s or its page\'s.`,
     'does nothing'),
   ...each('BrowserWindow')('inert', 'isDocumentEdited isVisibleOnAllWorkspaces isContentProtected isTabletMode setThumbarButtons',
@@ -122,6 +121,13 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('BrowserWindow')('works', 'getRepresentedFilename previewFile closeFilePreview showDefinitionForSelection', 'Answer `\'\'` and do nothing, as on Linux.', ''),
   ...each('BrowserWindow')('works', 'focusOnWebView blurWebView', '', ''),
   ...each('BrowserWindow')('different', 'setShape', 'Does nothing: the tab keeps its shape.', 'does nothing'),
-  ...each('BrowserWindow')('rejects', 'capturePage', 'Rejects with an error that names it: a page cannot take a picture of itself.', 'rejects: no screenshot'),
-  ...each('BrowserWindow')('inert', 'addTabbedWindow getAccentColor getWindowButtonPosition hookWindowMessage invalidateShadow isHiddenInMissionControl isSnapped isWindowMessageHooked mergeAllWindows moveTabToNewWindow selectNextTab selectPreviousTab setAccentColor setHiddenInMissionControl setWindowButtonPosition showAllTabs toggleTabBar unhookAllWindowMessages unhookWindowMessage', 'Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.', '', { level: 'full' })
+  ...each('BrowserWindow')('inert', 'setAppDetails setAutoHideCursor setThumbnailClip setThumbnailToolTip setWindowButtonVisibility addTabbedWindow getAccentColor getWindowButtonPosition hookWindowMessage invalidateShadow isHiddenInMissionControl isSnapped isWindowMessageHooked mergeAllWindows moveTabToNewWindow selectNextTab selectPreviousTab setAccentColor setHiddenInMissionControl setWindowButtonPosition showAllTabs toggleTabBar unhookAllWindowMessages unhookWindowMessage', 'Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.', '', { level: 'full' }),
+  ...each('BrowserWindow')('different', 'accessibleTitle closable documentEdited focusable fullScreen fullScreenable kiosk maximizable ' +
+    'minimizable movable representedFilename resizable shadow simpleFullScreen title visibleOnAllWorkspaces', 'Read and write what the ' +
+    'window\'s `is...`, `has...`, `get...` and `set...` methods of the same name do: a later window keeps what it is set to, the first, which ' +
+    'is the tab, keeps only what a page can do.', 'as the method of the same name'),
+  ...each('BrowserWindow')('inert', 'excludedFromShownWindowsMenu snapped tabbingIdentifier', 'Reads `undefined`: Electron has it on macOS ' +
+    'or Windows only.', '', { level: 'full' }),
+  ...each('BrowserWindow')('different', 'capturePage', 'Does what `webContents.capturePage` of the window\'s page does: the page, without the views and ' +
+    'windows drawn over it.', 'the page drawn again from its document')
 ]

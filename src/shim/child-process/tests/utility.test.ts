@@ -46,6 +46,7 @@ const CONFIG: BootConfig = {
 interface UtilityProcessObject {
   type?: string
   argv: string[]
+  execArgv: string[]
   env: Record<string, string | undefined>
   versions: Record<string, string>
   resourcesPath: string
@@ -118,6 +119,23 @@ describe('utilityProcess.fork', () => {
     expect(child.pid).toBeUndefined()
     expect(utilityWorkers).toHaveLength(1)
     expect(utilityWorkers[0]).toMatchObject({ url: RUNTIME, options: { type: 'classic', name: 'Node Utility Process' } })
+  })
+
+  it('gives the process `options.execArgv` as its `process.execArgv`, and none where none was given', async () => {
+    scripts.set(SERVER, (scope) => {
+      const { parentPort, execArgv, exit } = processOf(scope)
+      parentPort.postMessage(execArgv)
+      exit(0)
+    })
+    const { utilityProcess } = await started()
+    const said: unknown[] = []
+    for (const options of [{ execArgv: ['--expose-internals', '--max-old-space-size=100'] }, {}]) {
+      const child = utilityProcess.fork(`${APP}/server.ts`, [], options)
+      child.on('message', (message: unknown) => { said.push(message) })
+      await once(child, 'exit')
+    }
+
+    expect(said).toEqual([['--expose-internals', '--max-old-space-size=100'], []])
   })
 
   it('keeps what the parent posts until the process first listens, in order, and again while it has no listener', async () => {

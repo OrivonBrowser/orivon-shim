@@ -5,6 +5,7 @@
 //
 // The events of a load (`did-start-navigation`, `did-navigate`, `did-fail-load`) are fired by `window-load.ts`.
 
+import { isSent } from './input-events.js'
 import { inEveryFrame, type FramePlace } from './page-frames.js'
 import { OWN_FRAMES } from './web-frame-main.js'
 import { APP_ADDRESS, electronEvent, type ElectronEvent, type PageSeat, type PageWindow } from './window-load.js'
@@ -173,7 +174,8 @@ export function createContentsEvents (to: EventTargets): ContentsEvents {
     }
     const Observer = page.MutationObserver as (new (run: () => void) => { observe: (node: unknown, options: object) => void, disconnect: () => void }) | undefined
     const root = page.document?.head ?? page.document?.documentElement
-    if (Observer === undefined || root == null) return { undo: nothing, check }
+    // A page apart has no document here: it says so when its head changes (`isolated-page.ts`).
+    if (Observer === undefined || root == null) return { undo: hear(page, 'orivon-title', check), check }
     const observer = new Observer(check)
     observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['href', 'content', 'rel', 'name'] })
     return { undo: () => { observer.disconnect() }, check }
@@ -195,7 +197,7 @@ export function createContentsEvents (to: EventTargets): ContentsEvents {
 
   const keys = (page: Page): Undo => inEveryFrame(page, (window) => {
     const listener = (event: any): void => {
-      if (event.isTrusted === false) return
+      if (event.isTrusted === false && !isSent(event)) return
       const input = {
         type: event.type === 'keydown' ? 'keyDown' : 'keyUp',
         key: event.key,

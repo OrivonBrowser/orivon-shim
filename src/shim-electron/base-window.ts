@@ -5,6 +5,7 @@
 // what it answers is read off the document. A later window is painted inside the tab (`window-stack.ts`), and each
 // member does there what it does on a desktop.
 
+import { refuseDestroyed } from './destroyed.js'
 import { EventEmitter } from './emitter.js'
 import type { FullScreen } from './full-screen.js'
 import { electronEvent, type PageSeat, type PageWindow } from './window-load.js'
@@ -362,6 +363,7 @@ export function createBaseWindow (deps: BaseDeps) {
       this[STATE].destroyed = true
       this[STATE].painted?.destroy()
       deps.forget(this)
+      refuseDestroyed(this)
       this.emit('closed')
       deps.closed(this)
     }

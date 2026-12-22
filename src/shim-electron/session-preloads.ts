@@ -25,8 +25,8 @@ export interface PreloadRegistration {
 export type FindPreload = (api: string, path: string) => BundleRef
 
 export interface PreloadScripts {
-  register: (script: PreloadRegistration) => string
-  unregister: (id: string) => void
+  register: (...given: [PreloadRegistration]) => string
+  unregister: (...given: [string]) => void
   list: () => PreloadScript[]
   set: (paths: readonly string[]) => void
   paths: () => string[]
@@ -34,41 +34,54 @@ export interface PreloadScripts {
   bundles: () => BundleRef[]
 }
 
-export function createPreloadScripts (find: FindPreload | undefined): PreloadScripts {
-  let scripts: Array<PreloadScript & { readonly bundle: BundleRef }> = []
+/** Gin's `TypeError` for an argument it cannot convert: only a string, `null` and `undefined` show in it. */
+function refusedArgument (given: readonly unknown[]): TypeError {
+  if (given.length === 0) return new TypeError('Insufficient number of arguments.')
+  const [value] = given
+  const shown = value === undefined || value === null ? String(value) : typeof value === 'string' ? value : ''
+  return new TypeError(`Error processing argument at index 0, conversion failure from ${shown}`)
+}
 
-  /** What a registration would add, checked as Electron checks it; nothing is added. */
-  const read = (api: string, given: PreloadRegistration, others: readonly PreloadScript[]): PreloadScript & { readonly bundle: BundleRef } => {
-    if (typeof given !== 'object' || given === null) throw new TypeError(`${api}: the script must be an object`)
-    const { type, filePath } = given
-    if (type !== 'frame' && type !== 'service-worker') throw new TypeError(`${api}: 'type' must be 'frame' or 'service-worker'`)
-    if (typeof filePath !== 'string') throw new TypeError(`${api}: 'filePath' must be a string`)
-    const id = typeof given.id === 'string' && given.id !== '' ? given.id : crypto.randomUUID()
-    if (others.some((script) => script.id === id)) throw new Error(`Cannot register preload script with existing ID '${id}'`)
-    if (!filePath.startsWith('/')) throw new Error(`Preload script must have absolute path: ${filePath}`)
+type Listed = PreloadScript & { readonly bundle?: BundleRef | undefined }
+
+export function createPreloadScripts (find: FindPreload | undefined): PreloadScripts {
+  let scripts: Listed[] = []
+
+  /** Adds a registration, checked in Electron's order. `deprecated`, a path that is not absolute is logged and listed, as `setPreloads` has it. */
+  const add = (api: string, given: readonly unknown[], deprecated: boolean): string => {
+    const script = given[0] as PreloadRegistration
+    if (typeof script !== 'object' || script === null) throw refusedArgument(given)
+    const { type, filePath } = script
+    if ((type !== 'frame' && type !== 'service-worker') || typeof filePath !== 'string') throw refusedArgument(given)
+    const id = typeof script.id === 'string' ? script.id : crypto.randomUUID()
+    if (scripts.some((each) => each.id === id)) throw new Error(`Cannot register preload script with existing ID '${id}'`)
+    if (!filePath.startsWith('/')) {
+      if (!deprecated) throw new Error(`Preload script must have absolute path: ${filePath}`)
+      console.error(`preload script must have absolute path: ${filePath}`)
+      scripts.push({ type, id, filePath })
+      return id
+    }
     if (type === 'service-worker') throw refuse(api, 'desktop-shell', `${api}('${filePath}'): a tab runs no preload script in a service worker.`)
     if (find === undefined) throw refuse(api, 'desktop-shell', `${api}('${filePath}'): this page was not built from an app's main process, so no file of it was bundled as a preload script.`)
-    return { type, id, filePath, bundle: find(api, filePath) }
+    scripts.push({ type, id, filePath, bundle: find(api, filePath) })
+    return id
   }
 
   return {
-    register: (given) => {
-      const script = read('session.registerPreloadScript', given, scripts)
-      scripts.push(script)
-      return script.id
-    },
-    unregister: (id) => {
-      if (!scripts.some((script) => script.id === id)) throw new Error(`Cannot unregister preload script with non-existing ID '${String(id)}'`)
+    register: (...given) => add('session.registerPreloadScript', given, false),
+    unregister: (...given) => {
+      const [id] = given as unknown[]
+      if (typeof id !== 'string') throw refusedArgument(given)
+      if (!scripts.some((script) => script.id === id)) throw new Error(`Cannot unregister preload script with non-existing ID '${id}'`)
       scripts = scripts.filter((script) => script.id !== id)
     },
     list: () => scripts.map(({ type, id, filePath }) => ({ type, id, filePath })),
-    // Every path is checked before any script is replaced.
+    // Electron takes the `frame` scripts out and then registers each path in turn.
     set: (paths) => {
-      if (!Array.isArray(paths)) throw new TypeError('session.setPreloads: the preloads must be an array of paths')
-      const next = (paths as readonly string[]).map((filePath) => read('session.setPreloads', { type: 'frame', filePath }, []))
-      scripts = [...scripts.filter((script) => script.type !== 'frame'), ...next]
+      scripts = scripts.filter((script) => script.type !== 'frame')
+      paths.map((filePath) => add('session.setPreloads', [{ type: 'frame', filePath }], true))
     },
     paths: () => scripts.filter((script) => script.type === 'frame').map((script) => script.filePath),
-    bundles: () => scripts.filter((script) => script.type === 'frame').map((script) => script.bundle)
+    bundles: () => scripts.flatMap((script) => script.type === 'frame' && script.bundle !== undefined ? [script.bundle] : [])
   }
 }
