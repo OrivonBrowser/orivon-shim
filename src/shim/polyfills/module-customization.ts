@@ -1,7 +1,8 @@
 // `module.registerHooks`: the synchronous `resolve` and `load` hooks of Node 24.11.1's
 // lib/internal/modules/customization_hooks.js, over the two seams `module-hooks.ts` gives the loader. The chain, its
 // context objects, its validation and its error codes are Node's; Node's primordials are written as the methods they
-// call. Only a `require` that the shim's loader serves meets a hook: a native `import()` never reaches one.
+// call. A `require` that the shim's loader serves meets a hook, and so does an `import()` it serves (module-import.ts);
+// the engine's own `import()` reaches none.
 //
 // Derived from Node, copyright Joyent, Inc. and other Node contributors.
 //
@@ -26,7 +27,6 @@
 
 import { dirname, isAbsolute } from 'path/posix'
 import { receivedText } from '../arg-errors.js'
-import { refuseShim } from '../errors.js'
 import { readFileSync } from '../fs/fs.js'
 import { validateFunction } from '../fs/validators.js'
 import { SHIM_MODULE_MAP } from '../module-map.js'
@@ -90,7 +90,7 @@ export function convertURLToCJSFilename (url: string): string {
 }
 
 /** Node's `determineSpecificType`: how a rejected value is named in an error, the tail of what `receivedText` words. */
-function specificType (value: unknown): string {
+export function specificType (value: unknown): string {
   if (value === null) return 'null'
   if (value === undefined) return 'undefined'
   // `receivedText` names a constructor-less object "an instance of Object"; Node shows what such an object is. The shim's
@@ -102,7 +102,7 @@ function specificType (value: unknown): string {
   return receivedText(value).slice('Received '.length)
 }
 
-function invalidReturnProperty (input: string, name: string, prop: string, value: unknown): TypeError & { code: string } {
+export function invalidReturnProperty (input: string, name: string, prop: string, value: unknown): TypeError & { code: string } {
   return codedError(TypeError, 'ERR_INVALID_RETURN_PROPERTY_VALUE', `Expected ${input} to be returned for the "${prop}" from the "${name}" hook but got ${specificType(value)}.`)
 }
 
@@ -342,6 +342,30 @@ export function loadThroughHooks (filename: string, defaultLoad: LoadStep): Load
   return { format: format ?? originalFormat ?? defaultFormat ?? 'commonjs', source: source as string | Uint8Array }
 }
 
+/** The conditions an `import` carries. */
+export const IMPORT_CONDITIONS: readonly string[] = Object.freeze(['node', 'import', 'module-sync', 'node-addons'])
+
+/**
+ * The `registerHooks` chain around one `import()` that this package's loader serves (module-import.ts): the hooks run
+ * last registered first, as for a `require`, and `defaultStep` is the last `nextResolve`.
+ */
+export function hasImportHooks (kind: 'resolve' | 'load'): boolean {
+  return (kind === 'resolve' ? resolveHooks : loadHooks).length > 0
+}
+
+export function resolveImportThroughHooks (specifier: string, parentURL: string | undefined, attributes: object, defaultStep: (specifier: string, context: ModuleResolveContext) => ResolveResult): ResolveResult {
+  const context = new ModuleResolveContext(parentURL, attributes, IMPORT_CONDITIONS)
+  if (resolveHooks.length === 0) return defaultStep(specifier, context)
+  return buildHooks(resolveHooks, 'resolve', defaultStep, validateResolve, context)(specifier, context)
+}
+
+/** The `registerHooks` load chain around one module an `import()` loads; `defaultStep` reads it. */
+export function loadImportThroughHooks (url: string, format: string | undefined, attributes: object, defaultStep: (url: string, context: ModuleLoadContext) => LoadAnswer): LoadAnswer {
+  const context = new ModuleLoadContext(format, attributes, IMPORT_CONDITIONS)
+  if (loadHooks.length === 0) return defaultStep(url, context)
+  return buildHooks(loadHooks, 'load', defaultStep, validateLoad, context)(url, context)
+}
+
 /**
  * Node re-reads every builtin's default object into the named exports of its ES module, so a function patched onto
  * `fs` is what `import { readFile } from 'fs'` then names. The named exports of a shim module are fixed bindings of its
@@ -349,14 +373,4 @@ export function loadThroughHooks (filename: string, defaultLoad: LoadStep): Load
  */
 export function syncBuiltinESMExports (): void {
   // Nothing: see above.
-}
-
-/**
- * `module.register` hands an asynchronous `resolve` and `load` to the ES module loader, which Node runs on a thread of
- * its own. The engine's loader is not reachable from a page, so no hook given here could ever run: the call refuses by
- * name, and says which function customises what `require` loads.
- */
-export function register (_specifier: unknown, _parentURL: unknown = undefined, _options?: unknown): never {
-  throw refuseShim('module.register', 'not-applicable',
-    "module.register adds asynchronous hooks to the engine's ES module loader, which a page cannot hook: use module.registerHooks for what require loads through this package's loader")
 }

@@ -42,11 +42,11 @@ const PARAMETERS = ['exports', 'require', 'module', '__filename', '__dirname']
  * The function a file's text is: its body with `(exports, require, module, __filename, __dirname)` as parameters.
  * `wrapped` is the whole text of a `Module.wrap` an app replaced (a function expression to run), which is used as it is.
  */
-export function compileWrapper (filename: string, content: string, wrapped?: string): (...args: unknown[]) => unknown {
+export function compileWrapper (filename: string, content: string, wrapped?: string, extra: readonly string[] = []): (...args: unknown[]) => unknown {
   const sourceUrl = `\n//# sourceURL=file://${filename}`
   try {
     if (wrapped !== undefined) return runInThisContext(`${wrapped}${sourceUrl}`) as (...args: unknown[]) => unknown
-    return compileFunction(`${stripBOM(content).replace(/^#!/, '//')}${sourceUrl}`, PARAMETERS)
+    return compileFunction(`${stripBOM(content).replace(/^#!/, '//')}${sourceUrl}`, [...PARAMETERS, ...extra])
   } catch (error) {
     if (error instanceof EvalError) {
       throw refuseShim('module.require', 'not-applicable',
