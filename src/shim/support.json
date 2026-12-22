@@ -919,14 +919,14 @@
         {
           "level": "security",
           "members": ["request", "get", "Agent", "ClientRequest", "globalAgent"],
-          "note": "Proxy agents have no effect: a request you meant to send through a proxy goes straight out. Also one connection per request, no pooling, and trailers come back empty. `blockList` is passed to the socket as in Node, an agent's overriding the request's: a listed address ends the request with `ERR_IP_BLOCKED`, and the address the browser picks for a name is checked once connected.",
+          "note": "Proxy agents have no effect: a request you meant to send through a proxy goes straight out. Also one connection per request, no pooling, and trailers come back empty. `blockList` is passed to the socket as in Node, an agent's overriding the request's: a listed address ends the request with `ERR_IP_BLOCKED`, and the address the browser picks for a name is checked once connected. Responses are read by llhttp as WebAssembly, so the page's policy needs `'wasm-unsafe-eval'`; `insecureHTTPParser` is not applied.",
           "report": "a proxy agent is ignored: the request goes straight out",
           "absent": false
         },
         {
           "level": "different",
           "members": ["createServer", "Server"],
-          "note": "Pipelined requests wait. `close()` is `net.Server`'s, and closes idle connections at once; while a request is in flight the browser still holds the port, so a connection made meanwhile is accepted and dropped where Node refuses it.",
+          "note": "Pipelined requests wait. Requests are read by llhttp as WebAssembly, so the page's policy needs `'wasm-unsafe-eval'`; `insecureHTTPParser` is not applied, and bytes behind a request that closes its connection are dropped without `HPE_CLOSED_CONNECTION`. `close()` is `net.Server`'s, and closes idle connections at once; while a request is in flight the browser still holds the port, so a connection made meanwhile is accepted and dropped where Node refuses it.",
           "report": "close() frees the port only after requests end",
           "absent": false
         },
@@ -1065,7 +1065,7 @@
             "storeHTTPOptions", "setupConnectionsTracking", "httpServerPreClose",
             "kConnectionsCheckingInterval"
           ],
-          "note": "Built over the fields of the shim's server. `storeHTTPOptions` checks each option as Node does and applies the classes, `maxHeaderSize` and the four timeouts; `insecureHTTPParser`, `joinDuplicateHeaders`, `rejectNonStandardBodyWrites`, `keepAliveTimeoutBuffer` and `shouldUpgradeCallback` are kept on the server and read by nothing. `setupConnectionsTracking` does nothing, as the server has no list of connections to sweep and keeps each timeout on a timer of its own, so `kConnectionsCheckingInterval` is never set.",
+          "note": "Built over the fields of the shim's server. `storeHTTPOptions` checks each option as Node does and applies the classes, `maxHeaderSize` and the four timeouts; `insecureHTTPParser`, `rejectNonStandardBodyWrites`, `keepAliveTimeoutBuffer` and `shouldUpgradeCallback` are kept on the server and read by nothing. `setupConnectionsTracking` does nothing, as the server has no list of connections to sweep and keeps each timeout on a timer of its own, so `kConnectionsCheckingInterval` is never set.",
           "report": "the server keeps its own timers; no connection sweep",
           "absent": false
         },
@@ -1096,7 +1096,7 @@
         {
           "level": "different",
           "members": ["kSkipPendingData"],
-          "note": "The symbol Node marks a message with to drop its pending data. The callbacks of `parsers`' parsers read it; `http`'s own client and server, which have parsers of their own, do not.",
+          "note": "The symbol Node marks a message with to drop its pending data. The callbacks of `parsers`' parsers read it; `http`'s own client and server, which keep no pool, do not.",
           "report": "read by parsers' parsers, not by http",
           "absent": false
         },

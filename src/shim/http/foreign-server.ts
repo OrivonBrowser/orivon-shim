@@ -32,6 +32,7 @@ export function serveConnection (server: ForeignServer, socket: Socket): void {
     headersTimeout: 0,
     requestTimeout: 0,
     stopping: false,
+    get joinDuplicateHeaders () { return server.joinDuplicateHeaders === true },
     get requireHostHeader () { return server.requireHostHeader === true },
     get maxHeaderSize () { return milliseconds(server.maxHeaderSize) || MAX_HEADER_SIZE },
     get requestClasses () {

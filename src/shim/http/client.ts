@@ -102,7 +102,11 @@ export class ClientRequest extends Writable {
       onComplete: () => this.onResponseComplete(),
       onError: (error) => this.onParseError(error),
       onUpgrade: (head, rest) => this.onUpgrade(head, rest)
-    }, { method: this.method })
+    }, {
+      method: this.method,
+      maxHeaderSize: options.raw.maxHeaderSize as number | undefined,
+      joinDuplicateHeaders: options.raw.joinDuplicateHeaders === true
+    })
     if (options.timeout !== undefined) this.setTimeout(options.timeout)
     this.watchSignal(options.signal)
     if (this.headers.has('expect')) this.flushHeaders()
@@ -235,6 +239,7 @@ export class ClientRequest extends Writable {
 
   private onResponseHead (head: ParsedResponseHead): void {
     const res = new IncomingMessage(this.socket)
+    res.joinDuplicateHeaders = this.parser.joinsDuplicates
     res._setHead(head)
     res.req = this
     this.res = res
