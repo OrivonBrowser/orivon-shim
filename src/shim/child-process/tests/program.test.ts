@@ -38,6 +38,18 @@ describe('loadProgram', () => {
     expect(fetchStub.mock.calls.filter(([url]) => String(url).endsWith('cached.wasm'))).toHaveLength(1)
   })
 
+  it('has a second asker wait for the first, for a program that is still compiling', async () => {
+    // A module that imports a shared memory is the WASIX host's: `env.memory`, one page, at most two.
+    const shared = new Uint8Array([...WASM, 2, 16, 1, 3, 101, 110, 118, 6, 109, 101, 109, 111, 114, 121, 2, 3, 1, 2])
+    const fetchStub = serve({ '/bin/twice.wasm': shared })
+    const first = loadProgram('/bin/twice.wasm', [], ORIGIN)
+    // Late enough that the module is compiling, early enough that it is not compiled.
+    await new Promise((resolve) => queueMicrotask(() => resolve(undefined)))
+    const second = loadProgram('/bin/twice.wasm', [], ORIGIN)
+    expect((await Promise.all([first, second])).map((program) => program.kind)).toEqual(['threaded', 'threaded'])
+    expect(fetchStub).toHaveBeenCalledTimes(1)
+  })
+
   it('refuses a native program by name, as ENOEXEC', async () => {
     serve({ '/bin/native': ELF })
     await expect(loadProgram('/bin/native', ['-v'], ORIGIN)).rejects.toMatchObject({
