@@ -144,7 +144,15 @@ async function build (programs) {
     if (program.source.kind === 'cpp') command = env.CXX ?? 'wasix++'
     if (program.source.kind === 'sh') Object.assign(env, { CC: 'wasixcc', CXX: 'wasix++' })
     if (program.source.kind === 'rust') [command, args] = rustCommand(program, env)
-    const result = await execute(command, args, { cwd: program.dir, env, stdin: '', timeout: BUILD_TIMEOUT })
+    // A library is position-independent code, which only the build with exceptions makes.
+    if (program.source.library !== undefined) delete env.WASIXCC_WASM_EXCEPTIONS
+    const library = program.source.library === undefined ? undefined : await buildLibrary(program, env)
+    if (library !== undefined) {
+      Object.assign(env, { WASIXCC_PIC: 'yes', WASIXCC_MODULE_KIND: 'dynamic-main' })
+      if (program.source.library.linked) args = [...args, library.path]
+    }
+    const built = await execute(command, args, { cwd: program.dir, env, stdin: '', timeout: BUILD_TIMEOUT })
+    const result = library?.failed ?? built
     if (program.toolchain === 'wasix' && result.code === 0) keepArtifact(program)
     rmSync(join(program.dir, 'target'), { recursive: true, force: true })
     const ok = result.code === 0 && existsSync(join(program.dir, 'main'))
@@ -155,6 +163,20 @@ async function build (programs) {
   writeJson(join(OUT, 'build.json'), results)
   const built = wanted.filter(p => results[p.id]?.ok === true).length
   console.log(`built ${built} of ${wanted.length}`)
+}
+
+/** The library a program loads, at each place it looks for one. */
+async function buildLibrary (program, env) {
+  const { file, at } = program.source.library
+  const [first, ...others] = at.map(path => join(program.dir, path))
+  mkdirSync(dirname(first), { recursive: true })
+  const result = await execute(env.CC ?? 'wasixcc', ['-shared', join(program.folder, file), ...program.source.args.filter(a => a.startsWith('-')), '-o', first],
+    { cwd: program.dir, env: { ...env, WASIXCC_PIC: 'yes', WASIXCC_MODULE_KIND: 'shared-library' }, stdin: '', timeout: BUILD_TIMEOUT })
+  for (const path of others) {
+    mkdirSync(dirname(path), { recursive: true })
+    if (result.code === 0) cpSync(first, path)
+  }
+  return { path: first, ...(result.code === 0 ? {} : { failed: result }) }
 }
 
 /** The compiler a Rust program takes, as the harness runs it. */
