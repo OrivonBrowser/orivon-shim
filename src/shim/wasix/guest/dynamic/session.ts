@@ -67,7 +67,7 @@ export class Session {
         linked.initialize()
       })
     } catch (error) {
-      if (error instanceof LinkError) this.fail(`Linker error: ${error.message}`)
+      if (!this.#guest.left && isLinkFailure(error)) this.fail(`Linker error: ${error.message}`)
       throw error
     }
   }
@@ -92,7 +92,8 @@ export class Session {
         this.#publish(plan, linked.placements)
         linked.initialize()
       } catch (error) {
-        if (!(error instanceof LinkError || error instanceof WebAssembly.LinkError || error instanceof WebAssembly.CompileError)) throw error
+        // A constructor that trapped is a library that failed to load; a program that exited in one is ending.
+        if (this.#guest.left || !isLinkFailure(error)) throw error
         return { errno: 45, message: `failed to load module: ${error.message}` }
       }
       return { handle: plan.root }
@@ -189,6 +190,10 @@ export class Session {
     }
     return source
   }
+}
+
+function isLinkFailure (error: unknown): error is Error {
+  return error instanceof LinkError || error instanceof WebAssembly.LinkError || error instanceof WebAssembly.CompileError || error instanceof WebAssembly.RuntimeError
 }
 
 function sourceOf (library: PlacedLibrary): LibrarySource {
