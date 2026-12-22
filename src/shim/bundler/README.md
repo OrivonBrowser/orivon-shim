@@ -299,6 +299,28 @@ takes a file only when it changes it, so a port's own `onLoad` listed after the 
 changed. A build with one entry point names it through esbuild's `inject` and leaves the entry file alone; with
 several, each entry file is one the step changes.
 
+### `require` beside calling it
+
+esbuild answers a `require` of a string and throws for everything else. The plugin
+([`require-members.ts`](require-members.ts), [`../polyfills/bundle-require.ts`](../polyfills/bundle-require.ts)) gives a
+CommonJS file with no `require` of its own the rest of Node's:
+
+- `require.resolve` of one string is the path of the file below `/orivon/app`, and the bundle carries that file, so
+  `require` of the answer is the bundled module. `fork`, `new Worker` and `fs.readFile` of it need the site to serve
+  that file.
+- A request made at run time, `require.resolve` of one, `resolve.paths`, `cache` and `extensions` are `module`'s own
+  over the site's files. A file it loads must be in the site, listed in the manifest's assets, with the `package.json`
+  files that say how it resolves. A `require` esbuild bundles itself, such as `'./locales/' + name + '.js'`, stays
+  esbuild's and needs the extension.
+- Where a file of the program reads `require.cache`, each CommonJS file the bundle holds is a module of that cache:
+  `delete` then `require` runs it again. A `.json` file stays as it was first read. A `require.extensions` handler sees
+  only the files loaded from the site at run time, since a bundled file was compiled by the build.
+- `import.meta.resolve` of a builtin or a package the build finds answers as Node does.
+
+A build whose files use none of this holds none of it. A library that finds its caller from an error's stack
+(`import-fresh`, `caller-path`) reads the bundle's own address, and `proxyquire` needs the `dirname` option for its
+`__filename`.
+
 ### The shared runtime
 
 [`shared-runtime.ts`](shared-runtime.ts) is the entry of the script that `modules: 'shared'` stubs read. Bundled with
