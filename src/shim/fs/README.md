@@ -511,3 +511,10 @@ a `SyncFileHandleWire` like a Worker's, with the helper holding the real handle.
   `writeSync` at the cursor goes after the `write` calls still unanswered. Before the helper is up, on a descriptor of
   `fs.open`, a `write` still unanswered and a `writeSync` behind it reach the disk by two routes, and the whole-file
   write of the second can replace the bytes of the first; a program that awaits its writes is not affected.
+
+## The programs the shim runs
+
+`../system-programs.ts` lists them and where they are looked for (`/bin`, `/usr/bin`, `node` at `process.execPath`);
+`system-bin.ts` is what `fs` answers there: executable, read only, no `orivon.fs` call, so the synchronous forms work
+on a page without a channel. A name nothing is installed under in those folders is `ENOENT`; every path outside them
+and the app's files stays `EACCES`. `/` still lists only the way to the app's files.

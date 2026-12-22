@@ -184,3 +184,9 @@ dies with its process.
 reaches `internalMessage` listeners on either end of the channel (`ChildProcess` in the page, `process` in the Worker), never `message`
 ones, as in Node. [`../cluster/`](../cluster/) talks to its workers this way. A child that ends emits `disconnect` before `exit` when its
 channel was open, as Node does.
+
+## A script by its path
+
+`shebang.ts` reads the first line of a script started by its path, or found by name on a `PATH` folder of the app, and
+starts `node`, the shell or a utility with it, as the kernel would. No file mode is kept, so no executable bit is asked
+for. A script the site serves is found by its path only.
