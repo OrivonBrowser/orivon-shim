@@ -79,8 +79,11 @@ describe('with the helper up', () => {
 
   it('removes the folders of helpers that are gone', async () => {
     node.mkdirSync(join(root, '.orivon-shim-sync', 'gone'), { recursive: true })
+    node.writeFileSync(join(root, '.orivon-shim-sync', 'large'), '')
     await load(true)
     await vi.waitFor(() => { expect(node.readdirSync(join(root, '.orivon-shim-sync'))).not.toContain('gone') })
+    // The mark that the site holds a file over the cap is no helper's folder.
+    expect(node.existsSync(join(root, '.orivon-shim-sync', 'large'))).toBe(true)
   })
 
   it('gives up on a helper that stops answering', async () => {

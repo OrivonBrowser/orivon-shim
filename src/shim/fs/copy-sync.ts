@@ -6,7 +6,7 @@
 import { asCopyFileError, copyfileError, copyFileMode, COPYFILE_EXCL, COPYFILE_FICLONE_FORCE, validatedPath } from './copy-arguments.js'
 import { confineSync, fsError, toConfinedPath, type PathLike } from './paths.js'
 import { ancestorOf } from './ancestors.js'
-import { findStatSync } from './core-sync.js'
+import { assertParentFolderSync, findStatSync } from './core-sync.js'
 import type { Found } from './core.js'
 import { announceWrite, watchersExist } from './notices.js'
 import { READ_CHUNK } from './picked.js'
@@ -65,6 +65,7 @@ function copySync (from: string, to: string, flags: number): void {
   const exclusive = (flags & COPYFILE_EXCL) !== 0
   const refusal = source.stat.isDirectory ? copyfileError('EISDIR', from, to) : (flags & COPYFILE_FICLONE_FORCE) !== 0 ? copyfileError('ENOTSUP', from, to) : undefined
   const existed = target !== undefined || !watchersExist()
+  if (target === undefined) assertParentFolderSync(fs, confinedTo, to)
   if (fs.open === undefined) {
     // The page: a file refused is made and removed, as libuv makes and removes it, then the whole file is read and written.
     if (refusal !== undefined) {

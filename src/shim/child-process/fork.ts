@@ -2,6 +2,7 @@
 // run in a Worker with Node's process around it and an IPC channel to its
 // parent. It reaches orivon.* through the page, as the page does.
 
+import { resolve } from 'path/posix'
 import { refuseShim } from '../errors.js'
 import { codedError } from '../node-errors.js'
 import { servedAddress } from '../polyfills/page-file-url.js'
@@ -53,7 +54,9 @@ export function fork (modulePath: string | URL, argsOrOptions?: readonly string[
   const { modes, redirects, ipc } = readStdio(stdio)
   if (!ipc) throw codedError(Error, 'ERR_CHILD_PROCESS_IPC_REQUIRED', 'Forked processes must have an IPC channel, missing value \'ipc\' in options.stdio')
   const origin = globalThis.location.origin
-  const url = moduleUrl(modulePath, origin, 'child_process.fork', 'a forked module')
+  // A relative path is read against the child's working folder, where the build may have served the file (bundler/child-modules.ts).
+  const built = typeof modulePath === 'string' ? servedAddress(resolve(options.cwd ?? globalThis.process?.cwd?.() ?? VIRTUAL_ROOT, modulePath)) : undefined
+  const url = built ?? moduleUrl(modulePath, origin, 'child_process.fork', 'a forked module')
   const path = new URL(url).pathname
   const serialization = options.serialization ?? 'json'
   const node = execPath === undefined || execPath === '' ? NODE_PATH : execPath
