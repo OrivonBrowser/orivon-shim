@@ -47,11 +47,14 @@ function configure (engine: TlsEngine, handle: number, state: ContextState): voi
   // An empty list means TLS 1.3 alone, which the version range already says.
   if (tuning.ciphers !== undefined && tuning.ciphers !== '') string('ctx_cipher_list', tuning.ciphers, 'no cipher match')
 
+  // A list from `setDefaultCACertificates` replaces the built-in roots: it goes into the context's own, empty store.
   if (state.roots) {
-    loadRoots(engine)
-    engine.call('ctx_use_roots', handle)
     const list = state.rootsCa
-    for (const pem of list === undefined ? [] : typeof list === 'string' ? [list] : list) bytes('ctx_add_ca', encoder.encode(pem), 'bad ca')
+    if (list === undefined) {
+      loadRoots(engine)
+      engine.call('ctx_use_roots', handle)
+    }
+    for (const pem of typeof list === 'string' ? [list] : list ?? []) bytes('ctx_add_ca', encoder.encode(pem), 'bad ca')
   }
   for (const pem of state.ca) {
     const result = engine.withBytes(pemBytes(pem), (pointer, length) => engine.call('ctx_add_ca', handle, pointer, length))
