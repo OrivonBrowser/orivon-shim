@@ -15,7 +15,8 @@
 import { SYNCHRONOUS } from '../worker/sync-channel.js'
 import { getOrivon } from '../orivon-global.js'
 import { OrivonFsUnsupportedError } from './unsupported.js'
-import { PAGE_CAP, readLarge, removeLarge, spin, writeLarge } from './sync-agent.js'
+import { helperStarting, PAGE_CAP, readLarge, removeLarge, spin, startBehind, writeLarge } from './sync-agent.js'
+import { heldBytes, heldMoved } from './held-writes.js'
 import { toFsError, type FsCall } from './errors.js'
 import { attachPageFile, openPageFile, type PageFileWire } from './page-files.js'
 import { pageHooks } from './page-hooks.js'
@@ -48,12 +49,13 @@ function isBusy (error: unknown): boolean {
   return isLimit(error) && /too frequently/.test(String((error as { message?: unknown }).message))
 }
 
-/** A file over the cap on one synchronous read, fetched whole by the page's helper; `refusal` is thrown where there is none. */
+/** A file over the cap on one synchronous read: the bytes the page still holds of it, or fetched whole by the page's helper; `refusal` is thrown where there is neither. */
 function largeFile (twin: SyncOrivonFs, path: string, refusal: unknown): Uint8Array {
-  const { size } = retriedSync(() => twin.stat(path))
-  const bytes = size > PAGE_CAP ? readLarge(twin, path, size) : undefined
-  if (bytes === undefined) throw refusal
-  return bytes
+  const stat = retriedSync(() => twin.stat(path))
+  const bytes = stat.size > PAGE_CAP ? heldBytes(path, stat) ?? readLarge(twin, path, stat.size) : undefined
+  if (bytes !== undefined) return bytes
+  if (helperStarting() && refusal instanceof Error) refusal.message += '; the call works once the page has loaded (the helper for files over 2 MiB is starting)'
+  throw refusal
 }
 
 /** The page's twin with what its cap refuses handed to the helper (sync-agent.ts). */
@@ -66,6 +68,7 @@ function withLargeFiles (twin: SyncOrivonFs): SyncOrivonFs {
       pageHooks.settle(from)
       pageHooks.removing(to)
       twin.rename(from, to)
+      heldMoved(from, to)
       pageHooks.moved(from, to)
     },
     readFile: (path) => {
@@ -143,6 +146,8 @@ export function trySyncFs (): SyncOrivonFs | undefined {
 /** `orivon.fs.readFileSync`, or over its cap the helper's read. */
 export function readWholeSync (path: string): Uint8Array {
   pageHooks.settle(path)
+  const page = trySyncFs()
+  if (page !== undefined && page.open === undefined) startBehind()
   try {
     return getOrivon().fs.readFileSync(path)
   } catch (error) {
@@ -155,6 +160,7 @@ export function readWholeSync (path: string): Uint8Array {
 /** Every *Sync export calls this first: the one place that decides whether it can run here at all. */
 export function syncFs (api: string): SyncOrivonFs {
   const fs = trySyncFs()
+  if (fs !== undefined && fs.open === undefined) startBehind()
   if (fs === undefined) {
     throw new OrivonFsUnsupportedError(
       api,
@@ -248,6 +254,7 @@ export function guardedSync<T> (run: () => T, call?: FsCall, sleep: (ms: number)
 export function tryStatSync (confined: string): boolean | undefined {
   const fs = trySyncFs()
   if (fs === undefined) return undefined
+  if (fs.open === undefined) startBehind()
   try {
     retryLimited(() => fs.stat(confined), sleepSync)
     return true
