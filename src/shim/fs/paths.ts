@@ -217,7 +217,11 @@ export function confineSync (path: PathLike, syscall: string, api: string, follo
 
 /** The name `path` gave a file whose bytes are at `at`, a hard link's hidden file: what its folder's watchers hear (notices.ts). */
 export function nameUsed (path: PathLike, at: string): string | undefined {
-  return isHidden(at) ? toLinkedConfinedPath(path, 'open', 'names') : undefined
+  if (!isHidden(at)) return undefined
+  // Only what the table in memory says: the call has just followed the path, and this asks the store nothing.
+  const followed = followLinks(againstWorkingDirectory(pathText(path)), 'names', 'open')
+  if (followed === undefined) return toConfinedPath(path, 'open')
+  return 'inside' in followed ? followed.inside : undefined
 }
 
 /** Node's own check: a uint32, or a string of octal digits. */
