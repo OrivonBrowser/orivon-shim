@@ -454,3 +454,26 @@ which throws on every beat; both are the version's own, and the tests run Node's
 and confined as any other path, so `..` after a `chdir('sub')` can never leave the app's files. The directory is `process.cwd()`
 when that names a folder below the root; at the root, or outside it (a `process` that is not the shim's, as under Node's own test
 runner), a relative path is read from the root. `watch-file.ts` takes the directory from `paths.ts`'s `workingDirectory`, so `watchFile` and `unwatchFile` follow a `chdir` as `path.resolve` does in Node. `glob.ts` and `cp-options.ts` resolve a relative path from the root themselves, so a `glob` pattern and `cp`'s check of a folder copied into itself do not follow a `chdir`.
+
+## Large files on the page
+
+The page's synchronous channel is seven calls by path, refuses over 2 MiB and draws on the origin's call budget, and the
+page cannot wait. Three routes get past it, all while the page does not return to its event loop:
+
+- **Waiting out the budget** (`sync-orivon.ts`): a Worker sleeps with `Atomics.wait`, the page spins, for up to a minute.
+  Only the refusal that says the origin calls too frequently is waited for; a size or quota refusal is thrown at once.
+- **The helper** (`sync-agent.ts`, `sync-agent-worker.js`): a child forked in the app's child host. The page posts a
+  request over the child's message channel and polls the helper's reply file, whose first four bytes, written last, say
+  which request it answers. A reply is at most 2 MiB, so a longer file is asked in parts. The helper's file is plain
+  JavaScript with no import, because it runs on the browser's own version of the shim, not the site's: it uses only the
+  `orivon` and `process` a forked child has. A new request is a new `op` there and in `sync-agent.ts`.
+- **A posted write**, before the helper is up: `orivon.fs.writeFile` of a temporary name, seen by `stat`, then renamed.
+
+The helper is forked at the first call that could need it and ends on `pagehide`, so a page that never needs it forks
+nothing. Starting it takes a turn of the event loop, so the plugin holds a page's entry until it answers where a first
+call would need it ([`sync-hold.ts`](sync-hold.ts), [`../bundler/README.md`](../bundler/README.md)): always for a
+synchronous child or database, and for large-file calls where the empty file `.orivon-shim-sync/large` says the site
+holds a file over 2 MiB. Any realm's read or write of one writes it. So the first synchronous read of a large file the
+site never read or wrote through this package fails, and the next load has the helper. A bundle built without the
+plugin imports `orivon-node-shim/sync-ready` (`sync-ready.ts`) for the same wait. It keeps its files in `.orivon-shim-sync/` in the site's folder, and removes the folders whose helper is gone.
+

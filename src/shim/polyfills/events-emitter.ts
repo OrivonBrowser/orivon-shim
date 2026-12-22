@@ -100,6 +100,9 @@ Object.defineProperty(Emitter, 'defaultMaxListeners', {
   }
 })
 
+// What `process.getMaxListeners()` answers for a process with no count of its own, read by the page's `process` (globals.ts).
+;(globalThis as unknown as Record<symbol, unknown>)[Symbol.for('orivon.process.defaultMaxListeners')] = (): number => defaultMaxListeners
+
 // If you're updating this function definition, please also update any re-definitions, such as the one in the Domain module.
 Emitter.init = function (this: Internals, options?: EmitterOptions) {
   if (this._events === undefined || this._events === (Object.getPrototypeOf(this) as Internals)._events) {

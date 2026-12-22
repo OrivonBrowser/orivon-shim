@@ -6,9 +6,10 @@
 // - for a write with no helper yet, `orivon.fs.writeFile` of a temporary name, posted and never awaited, then renamed
 //   once `stat` shows it whole.
 //
-// The helper starts when this module loads in a page with a child host, and can answer only after the page has returned
-// to its event loop once since (starting a child needs a turn): `syncAgentReady` is what a program waits for before a
-// synchronous read of a large file at its very start (sync-ready.ts). README.md, "Large files on the page".
+// The helper is forked when something first asks for it, so a page that never needs it forks nothing, and it can answer
+// only after the page has returned to its event loop once since (starting a child needs a turn). A program that needs it
+// on its first lines is held until it can: the plugin puts that wait before the entry (sync-hold.ts). README.md, "Large
+// files on the page".
 
 import { createRemoteWorker, hasChildHost } from '../child-process/host-client.js'
 import { getOrivon } from '../orivon-global.js'
@@ -46,6 +47,10 @@ interface Agent {
 }
 
 let agent: Agent | undefined
+let noted = false
+
+/** The script holding this code, read while it runs: by the time the helper is first wanted another script may be. */
+const SCRIPT = (globalThis as { document?: { currentScript?: { src?: string } | null } }).document?.currentScript?.src
 
 export function spin (ms: number): void {
   const end = performance.now() + ms
@@ -56,8 +61,8 @@ const token = (): string => Math.random().toString(36).slice(2, 10)
 
 /** The helper's file: beside the script that holds this code, else at the origin's root. */
 function agentUrls (): readonly string[] {
-  const script = (globalThis as { document?: { currentScript?: { src?: string } | null, baseURI?: string } }).document
-  const beside = new URL(AGENT_FILE, script?.currentScript?.src || script?.baseURI || globalThis.location.href)
+  const page = (globalThis as { document?: { baseURI?: string } }).document
+  const beside = new URL(AGENT_FILE, SCRIPT || page?.baseURI || globalThis.location.href)
   const root = new URL(`/${AGENT_FILE}`, globalThis.location.origin)
   const sameOrigin = beside.origin === globalThis.location.origin
   return sameOrigin && beside.href !== root.href ? [beside.href, root.href] : [root.href]
@@ -148,7 +153,23 @@ export async function syncAgentReady (): Promise<void> {
   await agent?.started
 }
 
-// The Electron boot awaits the helper before main runs; it may import no module of the shim, so it reads this slot.
+/**
+ * Records that the site holds a file over the page's cap, so that the next load is held until the helper is up. A
+ * program whose own code names a call that reads such a file also gets the helper now.
+ */
+export function noteLarge (): void {
+  if ((globalThis as Record<symbol, unknown>)[Symbol.for('orivon.shim.sync-names')] === true) startSyncAgent()
+  if (noted) return
+  noted = true
+  void (async () => {
+    const fs = getOrivon().fs
+    await fs.mkdir(FOLDER, { recursive: true })
+    await fs.writeFile(`${FOLDER}/large`, new Uint8Array(0))
+  })().catch(() => { noted = false })
+}
+
+// What the hold before an entry calls (sync-hold.ts), which imports nothing of the shim: in a built Electron app the
+// helper's code is the runtime's and the hold is the app bundle's.
 ;(globalThis as Record<symbol, unknown>)[Symbol.for('orivon.shim.sync-ready')] = syncAgentReady
 
 function orivonError (code: string, message: string, platformCode?: string): Error {
@@ -191,8 +212,9 @@ const usable = (): Agent | undefined => agent !== undefined && agent.ready && !a
 
 /** The whole of a file of `size` bytes, in parts, or `undefined` where there is no helper to ask. */
 export function readLarge (twin: SyncOrivonFs, path: string, size: number): Uint8Array | undefined {
+  noteLarge()
   const current = usable()
-  if (current === undefined) return undefined
+  if (current === undefined) { startSyncAgent(); return undefined }
   const out = new Uint8Array(size)
   let position = 0
   while (position < size) {
@@ -235,7 +257,7 @@ function postedWrite (twin: SyncOrivonFs, path: string, data: Uint8Array): void 
     if (size < 0 && quiet > APPEAR_MS + data.length / 100_000 && posts < POSTS) post()
     else if (quiet > (size < 0 ? APPEAR_MS + data.length / 100_000 : STALL_MS)) {
       try { twin.rm(part) } catch { /* it never came */ }
-      throw orivonError('limit', 'the file could not be written: the browser refused it, as past the storage quota', 'ENOSPC')
+      throw orivonError('internal', 'the file could not be written: the browser refused it, as past the storage quota', 'ENOSPC')
     }
   }
   twin.rename(part, path)
@@ -251,22 +273,23 @@ function isFolder (twin: SyncOrivonFs, path: string): boolean {
 }
 
 export function writeLarge (twin: SyncOrivonFs, path: string, data: Uint8Array): void {
+  // Asked before either route: the browser's asynchronous write makes a missing folder, which Node's does not, and a
+  // posted write reports no error at all.
+  const slash = path.lastIndexOf('/')
+  if (slash > 0) twin.stat(path.slice(0, slash))
+  if (isFolder(twin, path)) throw orivonError('invalid', 'illegal operation on a directory', 'EISDIR')
+  noteLarge()
+  startSyncAgent()
   const current = usable()
-  if (current === undefined) {
-    // What the posted write could not report is asked first: a missing folder, a folder in the way.
-    const slash = path.lastIndexOf('/')
-    if (slash > 0) twin.stat(path.slice(0, slash))
-    if (isFolder(twin, path)) throw orivonError('invalid', 'illegal operation on a directory', 'EISDIR')
-    postedWrite(twin, path, data)
-    return
-  }
-  ask(twin, current, { op: 'write', path, data }, data.length)
+  if (current === undefined) postedWrite(twin, path, data)
+  else ask(twin, current, { op: 'write', path, data }, data.length)
 }
 
 /** Removes a tree the browser will not measure in one call; false where there is no helper to ask. */
 export function removeLarge (twin: SyncOrivonFs, path: string): boolean {
+  noteLarge()
   const current = usable()
-  if (current === undefined) return false
+  if (current === undefined) { startSyncAgent(); return false }
   ask(twin, current, { op: 'rm', path }, 0)
   return true
 }
