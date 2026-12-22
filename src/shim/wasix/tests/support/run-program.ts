@@ -84,6 +84,8 @@ export interface RunOptions {
   readonly pid?: number
   readonly terminal?: TerminalSize
   readonly net?: boolean
+  /** orivon.net as the site holds it, instead of this computer's: a test refuses what a site was not granted. */
+  readonly socketNet?: SocketNet
   readonly trace?: (line: string) => void
   /** Called once the program has started, to act on it while it runs. */
   readonly onStart?: (kernel: RunningKernel) => void
@@ -123,7 +125,7 @@ export async function runProgram (bytes: Uint8Array, options: RunOptions): Promi
   const disk = await createRealDiskFs(root)
   const kernel = createKernel({
     fs: disk.orivon.fs,
-    net: options.net === false ? undefined : realNet(),
+    net: options.net === false ? undefined : options.socketNet ?? realNet(),
     createWorker: () => new NodeGuestWorker(guest),
     fetchFile: async (path) => {
       const file = resolve(served, `.${path}`)
