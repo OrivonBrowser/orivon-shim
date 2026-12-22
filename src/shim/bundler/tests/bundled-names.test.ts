@@ -144,10 +144,7 @@ function allowedNames (node: Table, path: string): { readonly allowed: ReadonlyS
  * holds `mention`.
  */
 interface NameException { readonly module: string, readonly path: string, readonly reason: string, readonly row: string, readonly mention: string }
-const NODE_NAME_EXCEPTIONS: readonly NameException[] = [
-  { module: 'util', path: 'debug', row: 'debug', mention: '`debug` is `debuglog`', reason: "Node's util.debug is util.debuglog, one function with one name; the shim refuses debug with a function named after the member" },
-  { module: 'events', path: '*', row: 'EventEmitter', mention: 'the npm package itself', reason: 'events is the npm package itself: no code of the shim runs when a bundle imports it, so a bundle holds the package own names, collisions and minifying included' }
-]
+const NODE_NAME_EXCEPTIONS: readonly NameException[] = []
 
 const exceptionsUsed = new Set<NameException>()
 
