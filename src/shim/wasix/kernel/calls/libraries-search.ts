@@ -45,7 +45,8 @@ function candidates (name: string, request: Request): string[] {
   const absolute = (path: string): string => resolve(request.cwd, path)
   if (name.includes('/')) return [absolute(name)]
   const runtime = request.runtimePath.map((entry) => entry.replace(/^\$(ORIGIN|\{ORIGIN\})/, request.origin))
-  return [...request.libraryPath.filter((entry) => entry !== ''), ...runtime, ...SYSTEM_PATH].map((folder) => resolve(absolute(folder), name))
+  // An empty entry of the library path is looked in at the root, as the reference does when LD_LIBRARY_PATH is unset.
+  return [...request.libraryPath, ...runtime, ...SYSTEM_PATH].map((folder) => folder === '' ? name : resolve(absolute(folder), name))
 }
 
 /** The path a file is at, and the file: `x.so` may be there as `x.wasm`. */
@@ -54,7 +55,7 @@ async function locate (kernel: Kernel, name: string, request: Request): Promise<
   for (const path of tried) {
     const variants = path.endsWith('.so') ? [path, `${path.slice(0, -3)}.wasm`] : [path]
     for (const variant of variants) {
-      const program = await read(kernel, variant, request.cwd)
+      const program = await read(kernel, variant.startsWith('/') ? variant : `/${variant}`, request.cwd)
       if (program !== undefined) return program
     }
   }

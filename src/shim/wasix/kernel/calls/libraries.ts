@@ -221,9 +221,9 @@ export const librariesCalls: CallFamily = {
     stateOf(call.process).applied.set(call.thread, count >>> 0)
     return E.SUCCESS
   },
-  $dl_fail: async (call, ptr: number, length: number) => {
+  $dl_fail: async (call, ptr: number, length: number, code: number) => {
     await complain(call, decoder.decode(call.memory.bytes(ptr, length).slice()))
-    call.kernel.endProcess(call.process, { code: 1 })
+    call.kernel.endProcess(call.process, { code })
     return NEVER
   }
 }

@@ -35,16 +35,17 @@ export class Session {
       wasm: guest.wasm,
       memory: guest.run.memory,
       link,
-      missing: (name) => this.fail(`unresolved symbol ${name}`)
+      // What the reference says and exits with (NOEXEC) when a function has no definition anywhere.
+      missing: (name) => this.fail(`WASI error: Dynamically-linked symbol not found or has bad type: ${name}`, 45)
     }, guest.run.module, guest.run.info)
   }
 
   /** Ends the program for a failure nothing can recover from, saying why on its stderr, as the reference does. */
-  fail (message: string): never {
-    const bytes = encoder.encode(`error: ${message}\n`)
+  fail (message: string, code = 1): never {
+    const bytes = encoder.encode(`${message}\n`)
     const at = this.linker.scratch
     this.#guest.memory.bytes(at, bytes.length).set(bytes)
-    this.#guest.call('$dl_fail', at, bytes.length)
+    this.#guest.call('$dl_fail', at, bytes.length, code)
     return this.#guest.end()
   }
 
@@ -67,7 +68,7 @@ export class Session {
         linked.initialize()
       })
     } catch (error) {
-      if (!this.#guest.left && isLinkFailure(error)) this.fail(`Linker error: ${error.message}`)
+      if (!this.#guest.left && isLinkFailure(error)) this.fail(`error: Linker error: ${error.message}`)
       throw error
     }
   }
