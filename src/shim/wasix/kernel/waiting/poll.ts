@@ -31,10 +31,9 @@ type Subscription =
 /** When a clock subscription fires, on `performance.now()`'s clock. A zero timeout is now, as for `poll`. */
 function deadline (clock: number, timeout: bigint, absolute: boolean): number {
   if (clock !== 0 && clock !== 1) throw fail(E.INVAL)
-  const now = performance.now()
   const ms = Number(timeout) / 1e6
-  if (!absolute) return now + ms
-  return now + ms - (clock === 0 ? performance.timeOrigin + now : now)
+  // Both clocks a program reads count from the epoch (guest/local/clocks.ts), so an absolute time is that of either.
+  return absolute ? ms - performance.timeOrigin : performance.now() + ms
 }
 
 function read (call: Call, ptr: number, count: number): Subscription[] {

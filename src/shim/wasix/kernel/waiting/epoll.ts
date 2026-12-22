@@ -158,10 +158,12 @@ export class Epoll extends KernelFile {
 
 /** What Linux would report of a file now: errors and hang-ups whether asked for or not. */
 function bitsOf ({ events, file }: Interest, now: Readiness): number {
-  // A pipe with no reader is an error to its writer and no hang-up.
+  // A pipe with no reader is an error to its writer and no hang-up; one with no writer and nothing left in it is a
+  // hang-up and no input.
   const brokenPipe = file.kind === 'pipe' && now.error === E.PIPE
+  const hollow = file.kind === 'pipe' && now.hangup && now.available === 0
   let bits = 0
-  if (now.readable) bits |= events & EPOLL.IN
+  if (now.readable && !hollow) bits |= events & EPOLL.IN
   if (now.writable) bits |= events & EPOLL.OUT
   if (now.readClosed === true) bits |= events & EPOLL.RDHUP
   if (now.hangup && !brokenPipe) bits |= EPOLL.HUP
