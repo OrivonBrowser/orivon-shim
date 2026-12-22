@@ -70,8 +70,13 @@ export const ioCalls: CallFamily = {
     await call.process.fds.close(fd)
     return E.SUCCESS
   },
+  // As Wasmer does, and the C library's dup2 relies on: the source stays open, the copy is not close-on-exec.
   fd_renumber: async (call, from: number, to: number) => {
-    await call.process.fds.move(from, to)
+    const source = call.process.fds.need(from)
+    if (from !== to) {
+      await call.process.fds.set(to, source.file)
+      if (source.rights !== undefined) call.process.fds.need(to).rights = source.rights
+    }
     return E.SUCCESS
   },
   fd_dup: async (call, fd: number, resultPtr: number) => await duplicate(call, fd, 0, false, resultPtr),
