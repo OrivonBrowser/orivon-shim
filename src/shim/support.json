@@ -401,8 +401,8 @@
         {
           "level": "different",
           "members": ["open"],
-          "note": "The `FileHandle` has every member Node's has. `read`, `write`, `writeFile`, `appendFile` and `readFile` take the forms, options and checks Node's take, `writeFile` writing an iterable too, and only the size of the pieces between two looks at a `signal` differs, so an abort lands at another byte. Its `writev` joins the buffers into one write. `readLines` gives the lines of the handle's stream to `on('line')`, `on('close')`, `close()` and `for await` as a `readline.Interface` does, but is not one: no prompt, history or `question`. `chmod` and `chown` check their arguments and set nothing, `utimes` keeps the times in the shim and not in the file, `datasync` is `sync`, and `getAsyncId` counts handles, with no async hooks behind it. `createReadStream` and `createWriteStream` ignore an `fs` option, which Node refuses with `ERR_METHOD_NOT_IMPLEMENTED`. The descriptor leaves the table when `close()` is called, so `fs.fstat(fh.fd)` made while a call is still running is `EBADF`, where Node answers.",
-          "report": "writev joins the buffers; readLines is not an Interface",
+          "note": "The `FileHandle` has every member Node's has. `read`, `write`, `writeFile`, `appendFile` and `readFile` take the forms, options and checks Node's take, `writeFile` writing an iterable too, and only the size of the pieces between two looks at a `signal` differs, so an abort lands at another byte. Its `writev` joins the buffers into one write. `chmod` and `chown` check their arguments and set nothing, `utimes` keeps the times in the shim and not in the file, `datasync` is `sync`, and `getAsyncId` counts handles, with no async hooks behind it. `createReadStream` and `createWriteStream` ignore an `fs` option, which Node refuses with `ERR_METHOD_NOT_IMPLEMENTED`. The descriptor leaves the table when `close()` is called, so `fs.fstat(fh.fd)` made while a call is still running is `EBADF`, where Node answers.",
+          "report": "writev joins the buffers",
           "absent": false
         },
         {
@@ -2831,20 +2831,45 @@
       "about": "Reading lines",
       "rows": [
         {
-          "level": "unsupported",
-          "members": [
-            "createInterface", "Interface", "clearLine", "clearScreenDown", "cursorTo", "moveCursor",
-            "emitKeypressEvents"
-          ],
-          "note": "The module itself loads.",
-          "report": "an app has no terminal to read lines from",
+          "level": "different",
+          "members": ["Interface", "createInterface"],
+          "note": "Ctrl+Z in a terminal interface with no `SIGTSTP` listener leaves the line, raw mode and the listeners on `process` as they are, as Node does on Windows; Node on Linux and macOS leaves raw mode and stops the process until `SIGCONT`, and a page cannot stop itself.",
+          "report": "ctrl-z with no SIGTSTP listener changes nothing",
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "full",
+          "members": ["clearLine", "clearScreenDown", "cursorTo", "moveCursor", "emitKeypressEvents"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "full",
           "members": ["promises"],
-          "note": "Data in Node, but it reads as a function that refuses when called.",
-          "report": "reads a function, not the value",
+          "note": "",
+          "report": "",
+          "absent": false
+        }
+      ]
+    },
+    {
+      "runtime": "node",
+      "name": "readline/promises",
+      "about": "Reading lines, with promises",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["Readline"],
+          "note": "",
+          "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["Interface", "createInterface"],
+          "note": "Ctrl+Z in a terminal interface with no `SIGTSTP` listener leaves the line, raw mode and the listeners on `process` as they are, as Node does on Windows; Node on Linux and macOS leaves raw mode and stops the process until `SIGCONT`, and a page cannot stop itself.",
+          "report": "ctrl-z with no SIGTSTP listener changes nothing",
           "absent": false
         }
       ]
@@ -9108,11 +9133,36 @@
   ],
   "missing": {
     "node": [
-      "_http_agent", "_http_client", "_http_common", "_http_incoming", "_http_outgoing", "_http_server",
-      "_stream_duplex", "_stream_passthrough", "_stream_readable", "_stream_transform", "_stream_wrap",
-      "_stream_writable", "_tls_common", "_tls_wrap", "assert/strict", "cluster", "domain", "inspector",
-      "inspector/promises", "node:sea", "node:test", "node:test/reporters", "path/win32", "punycode",
-      "readline/promises", "repl", "stream/consumers", "stream/web", "sys", "trace_events", "v8"
+      "_http_agent",
+      "_http_client",
+      "_http_common",
+      "_http_incoming",
+      "_http_outgoing",
+      "_http_server",
+      "_stream_duplex",
+      "_stream_passthrough",
+      "_stream_readable",
+      "_stream_transform",
+      "_stream_wrap",
+      "_stream_writable",
+      "_tls_common",
+      "_tls_wrap",
+      "assert/strict",
+      "cluster",
+      "domain",
+      "inspector",
+      "inspector/promises",
+      "node:sea",
+      "node:test",
+      "node:test/reporters",
+      "path/win32",
+      "punycode",
+      "repl",
+      "stream/consumers",
+      "stream/web",
+      "sys",
+      "trace_events",
+      "v8"
     ],
     "electron": [
       "BrowserView", "ClipboardItem", "contentTracing", "ImageView", "inAppPurchase", "IpcMainServiceWorker",

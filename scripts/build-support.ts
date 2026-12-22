@@ -6,6 +6,9 @@
 //   node scripts/build-support.ts            write the file
 //   node scripts/build-support.ts --check    exit 1 when the file is not what a write would produce
 //
+// `missing.node` is written one name per line, so a change to it by two branches meets a conflict only where they touch
+// the same name.
+//
 // `missing.electron` is the list of Electron exports the package has nothing for: the names of
 // src/shim-electron/generated/electron-exports.json that no row names, neither the export nor a member of it.
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -89,16 +92,19 @@ export function buildTable (current: SupportTable, rows: readonly SupportRow[], 
 }
 
 const WIDTH = 110
+/** The lists of names that are written one to a line, by their path in the file. */
+const ONE_PER_LINE: ReadonlySet<string> = new Set(['missing.node'])
 const isPlain = (value: unknown): boolean => value === null || typeof value !== 'object'
 
-/** Lists of names are packed onto lines, everything else is one entry per line. */
-function render (value: unknown, indent: string): string {
+/** Lists of names are packed onto lines (those in `ONE_PER_LINE` take one line each), everything else is one entry per line. */
+function render (value: unknown, indent: string, path = ''): string {
   if (isPlain(value)) return JSON.stringify(value)
   const inner = `${indent}  `
   if (Array.isArray(value)) {
     if (value.length === 0) return '[]'
     if (value.every(isPlain)) {
       const items = value.map((item) => JSON.stringify(item))
+      if (ONE_PER_LINE.has(path)) return `[\n${items.map((text) => inner + text).join(',\n')}\n${indent}]`
       const flat = `[${items.join(', ')}]`
       if (indent.length + flat.length <= WIDTH - 20) return flat
       const lines: string[] = []
@@ -109,11 +115,11 @@ function render (value: unknown, indent: string): string {
       lines.push(line)
       return `[\n${lines.map((text) => inner + text).join('\n')}\n${indent}]`
     }
-    return `[\n${value.map((item) => inner + render(item, inner)).join(',\n')}\n${indent}]`
+    return `[\n${value.map((item) => inner + render(item, inner, path)).join(',\n')}\n${indent}]`
   }
   const entries = Object.entries(value as Record<string, unknown>).filter(([, item]) => item !== undefined)
   if (entries.length === 0) return '{}'
-  return `{\n${entries.map(([key, item]) => `${inner}${JSON.stringify(key)}: ${render(item, inner)}`).join(',\n')}\n${indent}}`
+  return `{\n${entries.map(([key, item]) => `${inner}${JSON.stringify(key)}: ${render(item, inner, path === '' ? key : `${path}.${key}`)}`).join(',\n')}\n${indent}}`
 }
 
 /** The text of the file for a table. */

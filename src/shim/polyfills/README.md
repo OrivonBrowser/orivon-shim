@@ -157,9 +157,9 @@ Where Node's own check aborts its process (an `hkdf` length of 2^32 bytes or mor
 are OpenSSL's, in its order, since Node words a refusal after what OpenSSL says. The tests in `tests/crypto-hkdf.test.ts`,
 `crypto-scrypt.test.ts` and `crypto-argon2.test.ts` run Node's `node:crypto` beside each call.
 
-**`tty`, `readline` and `http2` load and refuse by name.** An app has no terminal, so
+**`tty` and `http2` load and refuse by name.** An app has no terminal, so
 `tty.isatty()` is false for every descriptor and the stream classes throw what Node throws for a descriptor that is
-no terminal (the next paragraph); `readline` has no member yet and each refuses as *unimplemented*. `http2` carries Node's real
+no terminal (the next paragraph). `http2` carries Node's real
 `constants` ([`http2-constants.generated.json`](http2-constants.generated.json), a snapshot of
 one Node version), which `http2-wrapper` and `undici` destructure as they evaluate; every
 function that needs a session refuses as *not-built*, since `orivon.net` carries no HTTP/2
@@ -588,6 +588,56 @@ and of `once`'s `signal` (on any emitter) is an ordinary `abort` listener, and `
 which an earlier listener's `stopImmediatePropagation()` can stop, and a `once` so stopped never settles; and
 `EventEmitterAsyncResource` has the shim's async ids. [`tests/events-statics.test.ts`](tests/events-statics.test.ts) runs
 each beside `node:events`.
+
+**`readline`'s key reader, cursor functions and history manager are Node's own code**, each file a port of one of Node
+24.11.1's `internal/readline/*` and `internal/repl/history` with its notice at the top and its primordials written as the
+methods they call. [`readline-utils.ts`](readline-utils.ts) has `CSI`, the `emitKeys` generator that turns characters into
+`keypress` events, and the character-length and string helpers; [`readline-callbacks.ts`](readline-callbacks.ts) has
+`cursorTo`, `moveCursor`, `clearLine` and `clearScreenDown`; [`readline-keypress.ts`](readline-keypress.ts) has
+`emitKeypressEvents`; [`readline-history.ts`](readline-history.ts) has `ReplHistory`, whose history file is kept over the shim's
+own `fs` and only when the caller asks for one. [`readline-symbols.ts`](readline-symbols.ts) holds the property the key reader
+writes on the interface it feeds. `getStringWidth` and `stripVTControlCharacters` come from [`string-width.ts`](string-width.ts),
+which is [`util-inspect-width.ts`](util-inspect-width.ts): Node's ICU build answers by Unicode property, which a page cannot
+call, so the width of each code point is read from [`util-inspect-width-table.ts`](util-inspect-width-table.ts), a list of
+ranges that `tests/support/width-table.ts` reads out of the Node that runs it. Node counts a string as the sum of its code
+points' widths (a regional-indicator pair is 4, a joined family of emoji the sum of its members), so no sequence rule is
+needed on top of the table. `tests/readline-leaves.test.ts` and `tests/string-width.test.ts` run Node's own functions beside
+them: on every code point, on seeded random sequences, and on every escape sequence of the key table whole, byte by byte
+and cut at seeded places.
+
+**`readline.Interface` is Node's, in three layers.** [`readline-interface.ts`](readline-interface.ts) holds the port of Node
+24.11.1's `lib/internal/readline/interface.js` and the legacy wrapper of `lib/readline.js`, with its primordials written as
+the methods they call, its argument errors from [`events-validate.ts`](events-validate.ts) and Node's notice at its top.
+`InterfaceConstructor` is a plain function, so `repl` can call it as `Interface.call(this, ...)`; the class `Interface`
+that `readline/promises` extends sits on it and holds the symbol-keyed methods (`kTtyWrite`, `kRefreshLine`,
+`kTabCompleter`, ...) with Node's async completer; the exported `Interface` is the function a program calls with or without
+`new`, which carries the 23 underscore methods (`_ttyWrite`, `_refreshLine`, `_insertString`, ...), the 8 underscore accessors
+over the symbol-keyed fields (`_prompt`, `_line_buffer`, `_sawKeyPress`, ...) and a completer that takes a callback. `Interface.name` is set outright, because a bundler renames a class
+expression that shadows its binding. The line iterator is `events.on` with the `kFirstEventParam` option of Node's
+`events`, which yields the line, not an array of arguments. The history manager, key table, width function and keypress
+decoder are the leaf files beside it ([`readline-history.ts`](readline-history.ts), [`readline-utils.ts`](readline-utils.ts),
+[`string-width.ts`](string-width.ts), [`readline-keypress.ts`](readline-keypress.ts)). Nothing is built and no listener is
+installed when the module loads. [`tests/readline-interface.test.ts`](tests/readline-interface.test.ts) and
+[`tests/readline-terminal.test.ts`](tests/readline-terminal.test.ts) run each scenario on `node:readline` and on this module
+over a pair of `PassThrough` streams ([`tests/readline-support.ts`](tests/readline-support.ts)) and require the same output
+writes, events, cursor positions and errors; the terminal test includes a corpus of wide, combining and emoji strings and a
+seeded random sample of 2,000. One key is not Node's: Ctrl+Z with no `'SIGTSTP'` listener does nothing, as in Node on Windows,
+where Node on Linux and macOS leaves raw mode and stops its process until `SIGCONT`, which a page cannot do to itself. The
+test runs Node's interface with `process.platform` set to `win32` beside this one, and `support.json` files
+`Interface` and `createInterface`, in both modules, as `different`.
+
+**`readline/promises` is Node's, over that interface.** [`readline-promises.ts`](readline-promises.ts) ports `lib/readline/promises.js`
+and `lib/internal/readline/promises.js`: the `Interface` whose `question` returns a promise (settled by the answer, or rejected
+with an `AbortError` when its `signal` fires or Ctrl+C is typed in a terminal), `Readline`, which keeps cursor and clearing
+writes until `commit()` and drops them on `rollback()`, and `createInterface`. `readline.promises` is the same object as
+`require('readline/promises')`. `Readline` checks its stream with Node's own `isWritable`,
+written there over the symbols `readable-stream` and Node's streams share, so it does not depend on the page's `stream`. [`tests/readline-promises.test.ts`](tests/readline-promises.test.ts)
+runs every case on `node:readline/promises` and on this module and requires equal writes, results and whole errors.
+Its `Interface` and `createInterface` share their names with the two in `readline-interface.ts`, and a bundle built without
+`keepNames` renames one of each pair (`Interface2`), so each file sets `name` outright, and
+[`../bundler/tests/readline-names.test.ts`](../bundler/tests/readline-names.test.ts) bundles both modules through the plugin
+and compares the name of every function and class they export with Node's.
+
 **`zlib`'s Brotli and Zstd members are Node's classes over the reference libraries.** [`zlib-base.ts`](zlib-base.ts) is Node's
 `ZlibBase`, ported as a function constructor over the page's `stream`: it validates the options and the flush levels, runs
 the write loop against a handle with the binding's surface, and has `flush`, `close`, `reset` and the one-shot helpers. It knows no codec.
