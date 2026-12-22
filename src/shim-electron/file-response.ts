@@ -38,23 +38,25 @@ export function servedPath (response: Response): string | undefined {
 
 const missing = (): TypeError => new TypeError('net::ERR_FILE_NOT_FOUND')
 
+/** Remembers that the site's answer `response` is the file at `path`. */
+export function markServed (response: unknown, path: string): void {
+  if (typeof response === 'object' && response !== null && (response as Response).ok) served.set(response as Response, path)
+}
+
 /** The file at `path`, a path of the realm's file system, as a response. Rejects as Chromium's request for a file that is not there. */
 export async function fileResponse (deps: FileDeps, path: string, type = typeOfPath(path)): Promise<Response> {
-  const headers: Record<string, string> = type === '' ? {} : { 'content-type': type }
   if (path === USER_DATA_PATH || path.startsWith(`${USER_DATA_PATH}/`)) {
     const answer = await deps.page(path.split('/').map(encodeURIComponent).join('/'))
     if (answer.ok) {
-      const response = new Response(answer.body, { status: answer.status, headers: { ...headers, ...Object.fromEntries(answer.headers) } })
-      served.set(response, path)
-      return response
+      markServed(answer, path)
+      return answer
     }
-    await answer.body?.cancel().catch(() => {})
   }
   const fs = deps.fs()
   if (fs === undefined) throw missing()
   let bytes: Uint8Array
   try { bytes = await fs.readFile(path) } catch { throw missing() }
-  return new Response(new Uint8Array(bytes), { headers })
+  return new Response(new Uint8Array(bytes), { headers: type === '' ? {} : { 'content-type': type } })
 }
 
 /** The path a `file:` address names, its escapes read. */
