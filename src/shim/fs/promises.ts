@@ -4,13 +4,13 @@
 // exposes the identical object at both `fs.constants` and
 // `fs.promises.constants`.
 
-import { NodeFileHandle, openHandle } from './handle.js'
+import { isCustomIterable, NodeFileHandle, openHandle } from './handle.js'
 import { doOpendir, type Dir, type OpendirOptions } from './dir.js'
 import { doCopyFile, doMkdtemp } from './copy.js'
 import { doCp, type CpOptions } from './cp.js'
 import { globIterate, type GlobOptions } from './glob.js'
 import { doChmod } from './permissions.js'
-import { getOptions, mkdirOptions } from './arguments.js'
+import { getOptions, mkdirOptions, parseFileMode } from './arguments.js'
 import { doChown } from './ownership.js'
 import { doLink } from './hard-links.js'
 import { doTruncate } from './truncate.js'
@@ -45,7 +45,21 @@ async function writeFile (path: PathLike, data: unknown, options?: WriteFileOpti
 
 async function appendFile (path: PathLike | NodeFileHandle, data: unknown, options?: WriteFileOptions | string | null): Promise<void> {
   if (!(path instanceof NodeFileHandle)) pathText(path)
+  // Node's promise form is `writeFile` with the flag `a`, which takes an iterable of pieces, undocumented here.
+  if (isCustomIterable(data)) return await appendPieces(path, data, options)
   await doAppendFile(path, data, options)
+}
+
+async function appendPieces (path: PathLike | NodeFileHandle, data: unknown, options?: WriteFileOptions | string | null): Promise<void> {
+  const given = getOptions(options, { encoding: 'utf8', mode: 0o666, flag: 'a' } as WriteFileOptions) as WriteFileOptions
+  if (path instanceof NodeFileHandle) return await path.writeFile(data, given)
+  const handle = await openHandle(path, given.flag === undefined || given.flag === '' ? 'a' : given.flag, parseFileMode(given.mode, 'mode', 0o666))
+  try {
+    await handle.writeFile(data, given)
+    if (given.flush === true) await handle.sync()
+  } finally {
+    await handle.close()
+  }
 }
 
 async function mkdir (path: PathLike, options?: MkdirOptions | number | string | null): Promise<string | undefined> {
