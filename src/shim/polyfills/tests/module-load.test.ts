@@ -335,6 +335,19 @@ describe('Module._debug', () => {
   })
 })
 
+describe('createRequire of a page\'s own address', () => {
+  it('loads a file beside it from the app\'s folder, as Node does from a file URL', () => {
+    const [shim, node] = both({ 'sub.js': 'exports.here = 1' })
+    vi.stubGlobal('location', { origin: 'https://app.test' })
+    try {
+      const fromPage = shim.Module.createRequire('https://app.test/page.js')('./sub.js')
+      expect(fromPage).toEqual(node.Module.createRequire(`${node.root}/page.js`)('./sub.js'))
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
 describe('Module.runMain', () => {
   /** The shim's runMain with `process.argv[1]` and `process.mainModule` put back afterwards. */
   function runMain (entry: string | undefined, argv1?: string): { mainModule: Mod | undefined, error: unknown } {

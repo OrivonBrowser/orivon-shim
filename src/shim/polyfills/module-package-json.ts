@@ -159,7 +159,7 @@ export function getNearestParentPackageJSON (fs: ResolveFs, checkPath: string): 
 
 /** Node's `getPackageScopeConfig(resolved)`: the `package.json` that governs a URL, or the path of the last one looked for when there is none. */
 export function getPackageScopeConfig (fs: ResolveFs, resolved: string | URL): PackageConfig {
-  let packageJsonUrl = new URL('./package.json', resolved)
+  let packageJsonUrl = parseUrl('./package.json', resolved)
   for (;;) {
     if (packageJsonUrl.pathname.endsWith('node_modules/package.json')) break
     const path = fileURLToPath(packageJsonUrl)
