@@ -28,6 +28,10 @@ export type Place =
   | { readonly kind: 'exe' }
   | { readonly kind: 'none' }
 
+/** Where named semaphores and shared memory objects are files. It is a folder of the site that no listing shows. */
+const SHARED_MEMORY = '/dev/shm'
+export const SHARED_MEMORY_KEY = '.orivon-shim-shm'
+
 const VIRTUAL_FOLDERS: ReadonlySet<string> = new Set([ABOVE_ROOT, '/dev', '/dev/fd', '/proc', '/proc/self', '/proc/self/fd'])
 
 /** `path` is absolute and holds no `.`, `..` or empty part (walk.ts makes it so). */
@@ -39,6 +43,8 @@ export function placeOf (path: string): Place {
   const descriptor = /^\/(?:dev|proc\/self)\/fd\/(\d{1,6})$/.exec(path)
   if (descriptor !== null) return { kind: 'descriptor', fd: Number(descriptor[1]) }
   if (path === '/proc/self/exe') return { kind: 'exe' }
+  if (path === SHARED_MEMORY) return { kind: 'files', key: SHARED_MEMORY_KEY, expected: true }
+  if (path.startsWith(`${SHARED_MEMORY}/`)) return { kind: 'files', key: `${SHARED_MEMORY_KEY}/${path.slice(SHARED_MEMORY.length + 1)}` }
   if (path.startsWith('/dev/')) {
     const name = path.slice('/dev/'.length)
     return (DEVICE_NAMES as readonly string[]).includes(name) ? { kind: 'device', name: name as DeviceName } : { kind: 'none' }
@@ -48,8 +54,9 @@ export function placeOf (path: string): Place {
   return EXPECTED_FOLDERS.includes(key) ? { kind: 'files', key, expected: true } : { kind: 'files', key }
 }
 
-/** The expected folder that `path`, written from `/`, lies inside. */
+/** The key of the expected folder that `path`, written from `/`, lies inside. */
 export function expectedFolderAbove (path: string): string | undefined {
   if (path.startsWith(`${ABOVE_ROOT}/`)) return undefined
+  if (path.startsWith(`${SHARED_MEMORY}/`)) return SHARED_MEMORY_KEY
   return EXPECTED_FOLDERS.find((folder) => path.startsWith(`/${folder}/`))
 }

@@ -442,6 +442,22 @@ static void cwd_cases(void) {
   cat("a/b/f");
 }
 
+static void preopen_cases(void) {
+  __wasi_prestat_t prestat;
+  char name[8];
+  for (int fd = 3; fd <= 5; fd++) {
+    memset(name, 0, sizeof name);
+    if (__wasi_fd_prestat_get(fd, &prestat) || __wasi_fd_prestat_dir_name(fd, (uint8_t *)name, prestat.u.dir.pr_name_len))
+      continue;
+    printf("preopen %d %s\n", fd, name);
+    R(close(fd));
+  }
+  put("after", "x");
+  cat("after");
+  int fd = open("after", O_RDONLY);
+  printf("first free %d\n", fd);
+}
+
 static void dirfd_cases(void) {
   mkdir("d", 0755);
   put("d/f", "rel");
@@ -484,6 +500,13 @@ static void dev_cases(void) {
     printf("read %zd %d\n", n, i == 1 ? r[0] + r[3] : 0);
     close(fd);
   }
+  int shm = open("/dev/shm/name", O_RDWR | O_CREAT | O_EXCL, 0600);
+  printf("shm %s\n", err(shm));
+  R(write(shm, "s", 1));
+  close(shm);
+  cat("/dev/shm/name");
+  R(unlink("/dev/shm/name"));
+  R(open("/dev/shm/name", O_RDONLY));
   int fd = open("/dev/null", O_WRONLY | O_CREAT | O_TRUNC, 0644);
   R(write(fd, "x", 1));
   close(fd);
@@ -500,7 +523,7 @@ int main(int argc, char **argv) {
   struct { const char *name; void (*run)(void); } cases[] = {
     {"open", open_cases}, {"position", position_cases}, {"append", append_cases}, {"gone", gone_cases},
     {"names", name_cases}, {"listing", listing_cases}, {"links", link_cases}, {"times", time_cases},
-    {"cwd", cwd_cases}, {"dirfd", dirfd_cases}, {"devices", dev_cases},
+    {"cwd", cwd_cases}, {"preopens", preopen_cases}, {"dirfd", dirfd_cases}, {"devices", dev_cases},
   };
   for (unsigned i = 0; i < sizeof cases / sizeof *cases; i++) {
     if (!strcmp(which, cases[i].name)) { cases[i].run(); return 0; }
