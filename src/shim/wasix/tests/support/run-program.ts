@@ -63,7 +63,7 @@ function realNet (): SocketNet {
     connect: connectViaRealSocket(),
     listen: listenViaRealSocket(),
     udpBind: bindViaRealUdp(),
-    lookup: async ({ hostname }) => (await lookup(hostname, { all: true })).map(({ address, family }) => ({ address, family: family as 4 | 6 }))
+    lookup: async ({ hostname }) => (await lookup(hostname, { all: true })).map(({ address, family }) => ({ address, family: family === 6 ? 'IPv6' as const : 'IPv4' as const }))
   } as SocketNet
 }
 

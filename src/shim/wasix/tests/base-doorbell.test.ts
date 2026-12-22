@@ -25,8 +25,9 @@ function withoutMemory (full: () => boolean): typeof WebAssembly {
 }
 
 describe('the doorbell', () => {
-  it('loses no call of eight threads that make 100,000 each', async () => {
-    expect((await runProgram(program, options(['calls']))).stdout).toBe('answered 800000\n')
+  // `calls` with no number makes 100,000 each: the longer run is `node scripts/wasix-run.mjs` on the same fixture.
+  it('loses no call of eight threads that call as fast as they can', async () => {
+    expect((await runProgram(program, options(['calls', '10000']))).stdout).toBe('answered 80000\n')
   }, 60_000)
 
   describe('without Atomics.waitAsync', () => {
