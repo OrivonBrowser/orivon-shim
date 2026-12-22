@@ -5,9 +5,8 @@
 
 import { Buffer } from 'buffer'
 import cryptoBrowserify from 'crypto-browserify'
-import { cipherAlias, OWN_CIPHERS, ownCipher } from './crypto-ciphers.js'
 import type { RsaKey } from './crypto-key-encoding.js'
-import { asymmetricKeyOf, createPublicKey, isBinary, isKeyObject, pemOf, secretKeyBytes, wrongType } from './crypto-key-object.js'
+import { asymmetricKeyOf, createPrivateKey, createPublicKey, isBinary, isKeyObject, pemOf, wrongType } from './crypto-key-object.js'
 import { publicKeyFault } from './crypto-rsa-signature.js'
 import { type JobFailure, OPENSSL, openssl } from './crypto-sign-failure.js'
 
@@ -22,6 +21,22 @@ export function asymmetricKeyArgument (key: unknown, need: Half): unknown {
     return { ...key, key: pemOf((key as { key: Parameters<typeof pemOf>[0] }).key, need) }
   }
   return key
+}
+
+/**
+ * `key` as the unprotected PEM of the private key it holds under a passphrase, so `crypto-browserify` never decrypts one:
+ * its AES reads a global `Buffer`, which a page's bundle need not have. Any other argument comes back as it is. A wrong or
+ * missing passphrase fails here, with this module's errors.
+ */
+export function openedKeyArgument (key: unknown, need: Half): unknown {
+  const options = typeof key === 'object' && key !== null && !ArrayBuffer.isView(key) && !isKeyObject(key) ? key as { key?: unknown, passphrase?: unknown } : undefined
+  const data = options === undefined ? key : options.key
+  if (data === undefined || isKeyObject(data)) return key
+  const text = typeof data === 'string' ? data : isBinary(data) ? Buffer.from(data as Uint8Array).toString('latin1') : ''
+  if (/-----BEGIN [A-Z0-9 ]*(PUBLIC KEY|CERTIFICATE)-----/.test(text)) return key
+  if (options?.passphrase === undefined && !text.includes('ENCRYPTED')) return key
+  const pem = pemOf(createPrivateKey(key as Parameters<typeof createPrivateKey>[0]), need)
+  return options === undefined ? pem : { ...options, key: pem, passphrase: undefined, format: 'pem', type: undefined, encoding: undefined }
 }
 
 /**
@@ -57,24 +72,6 @@ export function requireData (value: unknown, name: string): void {
   if (typeof value !== 'string' && !isBinary(value)) throw wrongType(name, DATA_TYPES, value)
 }
 
-/** `key` with a `KeyObject` in it replaced by the bytes of a secret key. */
-export function secretKeyArgument (key: unknown): unknown {
-  return isKeyObject(key) ? Buffer.from(secretKeyBytes(key)) : key
-}
-
-/** The ciphers crypto-ciphers.ts runs, else `crypto-browserify`'s, with a `KeyObject` as the bytes it reads. */
-function cipherMaker (decrypting: boolean): (algorithm: unknown, key: unknown, iv?: unknown, options?: unknown) => unknown {
-  return (algorithm, key, iv, options) => {
-    const own = typeof algorithm === 'string' ? OWN_CIPHERS.get(algorithm.toLowerCase()) : undefined
-    if (own !== undefined) return ownCipher(own, algorithm as string, key, iv, options, decrypting)
-    const make = decrypting ? cryptoBrowserify.createDecipheriv : cryptoBrowserify.createCipheriv
-    return Reflect.apply(make, undefined, [typeof algorithm === 'string' ? cipherAlias(algorithm) : algorithm, secretKeyArgument(key), iv, options])
-  }
-}
-
-export const createCipheriv = cipherMaker(false) as unknown as typeof cryptoBrowserify.createCipheriv
-export const createDecipheriv = cipherMaker(true) as unknown as typeof cryptoBrowserify.createDecipheriv
-
 /** What `publicDecrypt` leaves in OpenSSL's error queue under the reason, which `publicEncrypt` does not. */
 const DECRYPT_STACK = ['error:030000EA:digital envelope routines::provider signature failure', 'error:1C880004:Provider routines::RSA lib']
 
@@ -92,7 +89,8 @@ function withKey (name: 'publicEncrypt' | 'publicDecrypt' | 'privateEncrypt' | '
       requireData(buffer, 'buffer')
       throw failure.toSync()
     }
-    return Reflect.apply(cryptoBrowserify[name], undefined, [argument, buffer]) as Buffer
+    const opened = openedKeyArgument(argument, need)
+    return Reflect.apply(cryptoBrowserify[name], undefined, [opened, buffer]) as Buffer
   }
 }
 

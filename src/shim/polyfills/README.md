@@ -106,10 +106,11 @@ signatures are Node's bytes; an ECDSA nonce and a PSS salt are drawn from the pl
 `createSign` and `createVerify` ([`crypto-signature.ts`](crypto-signature.ts)) feed a running digest and hand it to the
 same arithmetic, so the data is never held whole.
 
-**ChaCha20, ChaCha20-Poly1305, AES-CCM, AES-OCB and AES key wrap are this package's own ciphers** ([`crypto-ciphers.ts`](crypto-ciphers.ts):
-the names, Node's argument checks and errors and the `Transform`; [`crypto-cipher-engines.ts`](crypto-cipher-engines.ts): the
-modes, over `@noble/ciphers`). Each engine gives and fails as OpenSSL's does: CCM takes its message in one `update` and checks
-the tag there, OCB gives whole blocks, a key wrap wraps each `update` by itself. Every other cipher name stays `crypto-browserify`'s.
+**Every cipher of Node is OpenSSL's** ([`../crypto-engine/`](../crypto-engine/)). [`crypto-ciphers.ts`](crypto-ciphers.ts) is
+Node's `cipher.js` (the argument checks, the classes and the `Transform`), [`crypto-cipher-handle.ts`](crypto-cipher-handle.ts)
+what Node's native `CipherBase` does between them and OpenSSL (lengths, tags, `update` and `final`), and
+[`crypto-cipher-errors.ts`](crypto-cipher-errors.ts) the errors. The keys a program's passphrase protects are read and written
+with the same ciphers.
 
 **`Certificate`, `encapsulate` and `decapsulate` are Node's calls over the keys' arithmetic.** [`crypto-certificate.ts`](crypto-certificate.ts)
 reads a SPKAC as OpenSSL's `NETSCAPE_SPKI_b64_decode` does (its base64 reader, then the `SEQUENCE` of key, challenge, signature algorithm and
@@ -141,13 +142,13 @@ compares every byte with no early exit (a page gives no constant-time guarantee,
 [`crypto-hash.ts`](crypto-hash.ts) is Node 24's one-shot `hash` over the digests of `createHash`. [`crypto-ecdh.ts`](crypto-ecdh.ts) is the `ECDH` class over
 `elliptic` for six curves (`createECDH` makes it, `getCurves` lists them): a private key comes from the page's random
 source, a curve OpenSSL has and the page lacks is refused by name, and any other name is Node's `Invalid EC curve name`.
-[`crypto-cipher-info.ts`](crypto-cipher-info.ts) holds Node's answer for each of the 35 names `createCipheriv` takes, read from
-Node 24, and gives `undefined` for the rest. [`crypto-openssl.ts`](crypto-openssl.ts) answers as a Node with no FIPS provider,
+[`crypto-cipher-info.ts`](crypto-cipher-info.ts) holds Node's answer for every cipher OpenSSL knows by name or number,
+read from Node 24, and gives `undefined` for the rest. [`crypto-openssl.ts`](crypto-openssl.ts) answers as a Node with no FIPS provider,
 no engine and no secure heap, and refuses `setFips(true)`. [`crypto-bytes.ts`](crypto-bytes.ts) is the byte-and-encoding
 rule they share: a string in an encoding or binary data in, a `Buffer` or a string out. Their tests run the same call on
 Node's own `crypto` and compare what each did (`tests/support/crypto-outcome.ts`), and
 [`../bundler/tests/crypto-one-shot-page-build.test.ts`](../bundler/tests/crypto-one-shot-page-build.test.ts) does so in the
-build a page gets, where `createCipheriv` is the JavaScript one.
+build a page gets, where `createCipheriv` compiles the engine.
 
 **[`util.ts`](util.ts) stands on the `util` package, and corrects it** (`d-0074`, Orivon's Rule 6, prefer mature components):
 the `types` predicates are costly to get right by hand, and `isArray`, `_extend` and the legacy `is*` helpers are the package's
