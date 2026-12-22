@@ -12,12 +12,15 @@ import { Server as NetServer, kSecureAccept, type NetListenFn, type SecureAccept
 import { getOrivon } from '../orivon-global.js'
 import { releasingPort } from '../port-releases.js'
 import { HttpConnection, type HttpServerHost } from './server-connection.js'
+import { serveConnection, type ForeignServer } from './foreign-server.js'
 import { IncomingMessage } from './message.js'
 import { ServerResponse } from './server-response.js'
 import { MAX_HEADER_SIZE } from './request-parser.js'
 import { kUniqueHeaders, parseUniqueHeadersOption } from './outgoing-options.js'
 import { kIncomingMessage, kServerResponse } from './server-symbols.js'
 import type { Socket } from '../net/socket.js'
+
+const kAttach: unique symbol = Symbol('orivon-node-shim.attach')
 
 /** How a server listens. Absent, it is orivon.net.listen, looked up when listen() runs, never at construction. */
 export const kListen: unique symbol = Symbol('orivon-node-shim.listen')
@@ -86,7 +89,7 @@ export class Server extends NetServer implements HttpServerHost {
     this.maxHeaderSize = options.maxHeaderSize ?? MAX_HEADER_SIZE
     this.requestClasses = { IncomingMessage: options.IncomingMessage ?? IncomingMessage, ServerResponse: options.ServerResponse ?? ServerResponse }
     this[kUniqueHeaders] = parseUniqueHeadersOption(options.uniqueHeaders)
-    this.on('connection', (socket: Socket) => this.attach(socket))
+    this.on('connection', _connectionListener)
     if (listener !== undefined) this.on('request', listener)
   }
 
@@ -114,7 +117,7 @@ export class Server extends NetServer implements HttpServerHost {
     return this.closeRequested ? null : super.address()
   }
 
-  private attach (socket: Socket): void {
+  [kAttach] (socket: Socket): void {
     if (this.closeRequested) { socket.destroy(); return }
     this.active.add(new HttpConnection(this, socket))
   }
@@ -164,6 +167,16 @@ export class Server extends NetServer implements HttpServerHost {
     return this
   }
 }
+
+/**
+ * Node's `_connectionListener`: serves HTTP on `socket` for the server it is called on. A `Server` of this module tracks
+ * the connection so `close()` waits for it; any other emitter (a `net.Server`, a mock) is served as it stands.
+ */
+export function _connectionListener (this: unknown, socket: Socket): void {
+  if (this instanceof Server) this[kAttach](socket)
+  else serveConnection(this as ForeignServer, socket)
+}
+Object.defineProperty(_connectionListener, 'name', { value: 'connectionListener' })
 
 export function createServer (optionsOrListener?: HttpServerOptions | RequestListener, listener?: RequestListener): Server {
   return typeof optionsOrListener === 'function' || optionsOrListener === undefined

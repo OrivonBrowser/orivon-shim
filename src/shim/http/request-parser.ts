@@ -20,7 +20,7 @@ import {
 export const MAX_HEADER_SIZE = 16 * 1024
 
 /** Headers Node keeps only the first value of when a request repeats them. */
-const DISCRETE_HEADERS: ReadonlySet<string> = new Set([
+export const DISCRETE_HEADERS: ReadonlySet<string> = new Set([
   'age', 'authorization', 'content-length', 'content-type', 'etag', 'expires', 'from', 'host',
   'if-modified-since', 'if-unmodified-since', 'last-modified', 'location', 'max-forwards',
   'proxy-authorization', 'referer', 'retry-after', 'server', 'user-agent'

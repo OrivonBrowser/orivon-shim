@@ -917,10 +917,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["_connectionListener"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "Serves HTTP on any duplex stream for the server it is called on, and is what an `http.Server` listens to `'connection'` with. The connection is read by this package's `http` parser: `socket.parser` is not set. On an emitter that is no `http.Server`, a missing `IncomingMessage` or `ServerResponse` class is `http`'s where Node throws, and its `insecureHTTPParser`, `maxHeadersCount` and `maxRequestsPerSocket` are not read.",
+          "report": "socket.parser is not set",
           "absent": false
         },
         {
@@ -1056,10 +1056,10 @@
           "absent": false
         },
         {
-          "level": "unsupported",
+          "level": "different",
           "members": ["_connectionListener"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "note": "Serves HTTP on any duplex stream for the server it is called on, and is what an `http.Server` listens to `'connection'` with. The connection is read by this package's `http` parser: `socket.parser` is not set. On an emitter that is no `http.Server`, a missing `IncomingMessage` or `ServerResponse` class is `http`'s where Node throws, and its `insecureHTTPParser`, `maxHeadersCount` and `maxRequestsPerSocket` are not read.",
+          "report": "socket.parser is not set",
           "absent": false
         }
       ]
@@ -1082,23 +1082,16 @@
         {
           "level": "different",
           "members": ["kSkipPendingData"],
-          "note": "The symbol Node's parser marks a message with to drop its pending data. It exists and nothing reads it: there is no llhttp parser here.",
-          "report": "a symbol nothing reads",
+          "note": "The symbol Node marks a message with to drop its pending data. The callbacks of `parsers`' parsers read it; `http`'s own client and server, which have parsers of their own, do not.",
+          "report": "read by parsers' parsers, not by http",
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["HTTPParser", "freeParser"],
-          "note": "Refuse by name when called: they stand on llhttp, Node's native parser, and `http` here reads messages with a parser of its own.",
-          "report": "not built: a call throws by name",
+          "level": "different",
+          "members": ["HTTPParser", "freeParser", "parsers"],
+          "note": "llhttp 9.3.0, the parser Node embeds, compiled to WebAssembly, with the binding's callbacks, limits and errors. `consume()` throws, as no socket here has a native handle, `kOnTimeout` is never called, and the position an already stopped parser answers is 0 where Node's is a meaningless number. A page whose engine will not compile a module of this size synchronously refuses the first use by name and loads it for the next. `parsers` and `freeParser` are Node's pool; `http` itself does not draw from it.",
+          "report": "a parser consumes no socket; kOnTimeout never fires",
           "absent": false
-        },
-        {
-          "level": "unsupported",
-          "members": ["parsers"],
-          "note": "Reads `undefined`: Node's pool of llhttp parsers has no counterpart here.",
-          "report": "not built: reads undefined",
-          "absent": true
         }
       ]
     },

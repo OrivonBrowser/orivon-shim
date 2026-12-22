@@ -93,17 +93,14 @@ describe('http/http.ts', () => {
   // `require('http')`'s own shape) used to be silently absent. A169:
   // reading one is now safe, the same as real absence; only calling it
   // still names the gap.
-  it('reading an unbuilt member (_connectionListener) on the default export is safe; calling it names the gap instead of leaving it absent', async () => {
+  it('has _connectionListener on the default export, and names a member it lacks only when that one is called', async () => {
     installFakeOrivon()
     const http = (await import('../http.js')).default as unknown as Record<string, () => unknown>
     const { OrivonShimError } = await import('../../errors.js')
-    expect(() => http._connectionListener).not.toThrow()
-    expect(() => http._connectionListener!()).toThrow(OrivonShimError)
-    try {
-      http._connectionListener!()
-    } catch (error) {
-      expect((error as InstanceType<typeof OrivonShimError>).api).toBe('http._connectionListener')
-    }
+    expect(typeof http._connectionListener).toBe('function')
+    expect(() => http.noSuchMember).not.toThrow()
+    expect(() => http.noSuchMember!()).toThrow(OrivonShimError)
+    expect(() => http.noSuchMember!()).toThrow(/http\.noSuchMember/)
   })
 
   it('builds WebSocket, CloseEvent, MessageEvent and setMaxIdleHTTPParsers, as named exports and on the default export', async () => {
