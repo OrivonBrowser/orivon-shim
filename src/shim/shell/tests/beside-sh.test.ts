@@ -159,7 +159,7 @@ function realShell (line: string, folder: string): { stdout: string, stderr: str
 }
 
 /** The status a shell gives a command a signal ended, which is also what `bwrap` answers for one. */
-const ended = (signal: NodeJS.Signals): number => 128 + (constants.signals[signal] ?? 0)
+const ended = (signal: string): number => 128 + (constants.signals[signal as NodeJS.Signals] ?? 0)
 
 describe('exec beside /bin/sh', () => {
   it('reads what the caller writes to the child', { timeout: 60_000 }, async () => {
