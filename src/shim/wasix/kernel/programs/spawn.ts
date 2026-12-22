@@ -7,7 +7,7 @@ import { type GuestMemory, unsigned } from '../../../wasi/memory.js'
 import { filesCalls } from '../calls/files.js'
 import type { Call, DescriptorTable } from '../types.js'
 import { answered, scratch } from './as-child.js'
-import { Err } from './errno.js'
+import { E } from '../errno.js'
 import { text } from './arguments.js'
 
 const OP = { CLOSE: 0, DUP2: 1, OPEN: 2, CHDIR: 3, FCHDIR: 4 } as const
@@ -33,7 +33,7 @@ export interface FileAction {
 export function fileActions (memory: GuestMemory, ptr: number, count: number): FileAction[] {
   if (unsigned(ptr) === 0) return []
   const many = unsigned(count)
-  if (many > MAX_ACTIONS) throw new PathError(Err['2BIG'])
+  if (many > MAX_ACTIONS) throw new PathError(E['2BIG'])
   return Array.from({ length: many }, (_, index) => {
     const at = unsigned(ptr) + index * OP_SIZE
     memory.bytes(at, OP_SIZE)
@@ -59,14 +59,14 @@ export function ignoredSignals (memory: GuestMemory, ptr: number, count: number,
   const ignored = new Set(inherited)
   if (unsigned(ptr) === 0) return ignored
   const many = unsigned(count)
-  if (many > MAX_DISPOSITIONS) throw new PathError(Err.INVAL)
+  if (many > MAX_DISPOSITIONS) throw new PathError(E.INVAL)
   for (let index = 0; index < many; index++) {
     const signal = memory.readU8(unsigned(ptr) + index * 2)
     const disposition = memory.readU8(unsigned(ptr) + index * 2 + 1)
-    if (signal > MAX_SIGNAL) throw new PathError(Err.INVAL)
+    if (signal > MAX_SIGNAL) throw new PathError(E.INVAL)
     if (disposition === DISPOSITION.IGNORE) ignored.add(signal)
     else if (disposition === DISPOSITION.DEFAULT) ignored.delete(signal)
-    else throw new PathError(Err.INVAL)
+    else throw new PathError(E.INVAL)
   }
   return ignored
 }
@@ -83,7 +83,7 @@ function underPreopen (fds: DescriptorTable, path: string): readonly [number, st
     if (!`${path}/`.startsWith(name) || (best !== undefined && name.length <= best.name.length)) continue
     best = { fd, name }
   }
-  if (best === undefined) throw new PathError(Err.NOENT)
+  if (best === undefined) throw new PathError(E.NOENT)
   return [best.fd, path.slice(best.name.length) || '.']
 }
 
@@ -131,12 +131,12 @@ export async function applyActions (call: Call, actions: readonly FileAction[], 
       }
       case OP.FCHDIR: {
         const { file } = fds.need(action.fd)
-        if (file.kind !== 'directory' || !('path' in file) || typeof file.path !== 'string') throw new PathError(Err.NOTDIR)
+        if (file.kind !== 'directory' || !('path' in file) || typeof file.path !== 'string') throw new PathError(E.NOTDIR)
         cwd = file.path
         break
       }
       default:
-        throw new PathError(Err.INVAL)
+        throw new PathError(E.INVAL)
     }
   }
   return cwd

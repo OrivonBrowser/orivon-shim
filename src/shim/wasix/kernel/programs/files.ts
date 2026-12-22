@@ -5,7 +5,7 @@
 import { isRootPath, rootStat } from '../../../fs/root.js'
 import { orivonCode, type WasiFs } from '../../../wasi/context.js'
 import { PathError } from '../../../wasi/fds.js'
-import { Err } from './errno.js'
+import { E } from '../errno.js'
 
 const APP_ROOT = '/orivon/app'
 /** A file larger than this is no program: WebAssembly engines refuse modules past 1 GiB. */
@@ -50,7 +50,7 @@ export function programFiles (fs: WasiFs): ProgramFiles {
       for (let end = path.lastIndexOf('/'); end > 0; end = path.lastIndexOf('/', end - 1)) {
         const parent = await look(path.slice(0, end))
         if (parent === undefined) continue
-        if (parent.kind !== 'directory') throw new PathError(Err.NOTDIR)
+        if (parent.kind !== 'directory') throw new PathError(E.NOTDIR)
         break
       }
       return undefined
@@ -59,7 +59,7 @@ export function programFiles (fs: WasiFs): ProgramFiles {
       const handle = await fs.open(confined(path), 'r')
       try {
         const { size } = await handle.stat()
-        if (size > MAX_PROGRAM_BYTES) throw new PathError(Err.NOEXEC)
+        if (size > MAX_PROGRAM_BYTES) throw new PathError(E.NOEXEC)
         const bytes = new Uint8Array(size)
         let filled = 0
         while (filled < size) {

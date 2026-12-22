@@ -6,7 +6,7 @@ import { encodeUtf8, GuestMemory } from '../../../wasi/memory.js'
 import { PathError } from '../../../wasi/fds.js'
 import type { Call, CallFunction, DescriptorTable, Process } from '../types.js'
 import { NEVER } from '../types.js'
-import { Err } from './errno.js'
+import { E } from '../errno.js'
 
 export interface Scratch {
   /** The call, answered for a process that holds these descriptors and works in this folder. */
@@ -30,7 +30,7 @@ export function scratch (call: Call, fds: DescriptorTable, cwd: string): Scratch
   const place = (bytes = 8): number => {
     const at = next
     next = at + ((bytes + 7) & ~7)
-    if (next > PAGE) throw new PathError(Err['2BIG'])
+    if (next > PAGE) throw new PathError(E['2BIG'])
     return at
   }
   const process = Object.assign(Object.create(call.process) as Process, { fds, cwd })
@@ -50,7 +50,7 @@ export function scratch (call: Call, fds: DescriptorTable, cwd: string): Scratch
 
 /** Runs another part's function and throws the errno it answers. */
 export async function answered (answerer: CallFunction | undefined, call: Call, ...args: ReadonlyArray<number | bigint>): Promise<void> {
-  if (answerer === undefined) throw new PathError(Err.NOTSUP)
+  if (answerer === undefined) throw new PathError(E.NOTSUP)
   const errno = await answerer(call, ...args as never[])
   if (errno !== 0 && errno !== NEVER) throw new PathError(errno)
 }

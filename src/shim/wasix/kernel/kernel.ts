@@ -1,0 +1,309 @@
+// The kernel of one family of programs: it starts and ends their processes and threads, reads each call a thread writes
+// in its channel, hands it to the function that answers it, and stores the answer. It never blocks: many calls are open
+// at once. A program's end is a flag its threads see, a call answered, and a Worker given back or terminated.
+
+import { toErrno } from '../../wasi/host.js'
+import { createWarnOnce } from '../../warn-once.js'
+import { createChannel, Flag, KernelChannel, type PendingCall } from '../channel.js'
+import type { Entry, FromGuest } from '../messages.js'
+import { Gone, waitFor } from './call.js'
+import { callTable } from './calls/index.js'
+import { Descriptors } from './descriptors.js'
+import { E, fail } from './errno.js'
+import { fallbackCalls } from './fallbacks.js'
+import { LEAVE_MS, LIMITS, REWAKE_MS } from './limits.js'
+import { createMemory, KernelProcess, KernelThread } from './process.js'
+import { findProgram } from './programs/index.js'
+import { providers } from './providers.js'
+import { deliver, SIGABRT, SIGKILL } from './signals.js'
+import { InputStream, OutputStream } from './stream.js'
+import { WorkerPool } from './workers.js'
+import { NEVER, type Call, type CallFunction, type ExitStatus, type Kernel, type KernelOptions, type NewProcess, type OpenFile, type Process, type Program, type Thread } from './types.js'
+
+/** A kernel as whoever started it holds it. */
+export interface RunningKernel extends Kernel {
+  /** Resolves once the first program has ended and what every program wrote has been taken. */
+  readonly ended: Promise<ExitStatus>
+  /** Starts the first program, with the site's input and output as its descriptors 0 to 2 and the folders after them. */
+  run (program: Program, args: readonly string[], env: readonly string[], cwd: string): Process
+  /** Ends every program now, as if the first one had been killed. */
+  close (): void
+}
+
+/** A thread whose end has been told and whose Worker has not yet said that it left. */
+interface Leaving {
+  readonly timer: ReturnType<typeof setTimeout>
+  readonly rewake: ReturnType<typeof setInterval>
+}
+
+class FamilyKernel implements RunningKernel {
+  readonly options: KernelOptions
+  readonly processes = new Map<number, Process>()
+  readonly ended: Promise<ExitStatus>
+  readonly #calls: ReadonlyMap<string, CallFunction> = callTable()
+  readonly #pool: WorkerPool
+  readonly #warnOnce = createWarnOnce('orivon WASIX host')
+  readonly #leaving = new Map<KernelThread, Leaving>()
+  readonly #closing: Array<Promise<void>> = []
+  readonly #outputs: OpenFile[] = []
+  #settle: (status: ExitStatus) => void = () => {}
+  #nextId: number
+  #first: Process | undefined
+  #threadCount = 0
+  #over = false
+
+  constructor (options: KernelOptions) {
+    this.options = options
+    this.#nextId = Number.isInteger(options.pid) && options.pid > 0 ? options.pid : 1
+    this.ended = new Promise((resolve) => { this.#settle = resolve })
+    this.#pool = new WorkerPool(options.createWorker)
+  }
+
+  run (program: Program, args: readonly string[], env: readonly string[], cwd: string): Process {
+    const standard = providers.standardFiles?.(this) ?? {
+      input: new InputStream(this.options.input),
+      output: new OutputStream(this.options.output),
+      error: new OutputStream(this.options.errors)
+    }
+    const fds = new Descriptors()
+    for (const file of [standard.input, standard.output, standard.error]) fds.add(file)
+    this.#outputs.push(standard.output, standard.error)
+    for (const { name, file } of providers.preopens?.(this) ?? []) fds.add(file, { preopenName: name })
+    return this.startProcess({ program, args, env, cwd, fds, parent: undefined })
+  }
+
+  startProcess (start: NewProcess): Process {
+    if (this.#over) throw new Gone()
+    if (this.processes.size >= LIMITS.processes || this.#threadCount >= LIMITS.threads) throw fail(E.AGAIN)
+    const memory = start.memory ?? createMemory(start.program, this.options.wasm)
+    const process = new KernelProcess(this.#nextId++, start, memory)
+    this.processes.set(process.pid, process)
+    this.#first ??= process
+    start.parent?.children.add(process)
+    this.#addThread(process, start.entry ?? { kind: 'main' }, process.pid)
+    return process
+  }
+
+  startThread (process: Process, entry: Entry): Thread {
+    if (process.status !== undefined) throw new Gone()
+    if (this.#threadCount >= LIMITS.threads) throw fail(E.AGAIN)
+    return this.#addThread(process, entry, this.#nextId++)
+  }
+
+  #addThread (process: Process, entry: Entry, tid: number): KernelThread {
+    const buffer = createChannel()
+    let thread!: KernelThread
+    const worker = this.#pool.take((message) => { this.#hear(thread, message) }, (message) => { this.#crashed(thread, message, '') })
+    thread = new KernelThread(tid, process, new KernelChannel(buffer), worker, entry)
+    process.threads.set(tid, thread)
+    this.#threadCount++
+    worker.postMessage({
+      type: 'run',
+      module: process.program.module,
+      info: process.program.info,
+      memory: process.rawMemory,
+      channel: buffer,
+      pid: process.pid,
+      tid,
+      entry,
+      libraries: process.libraries,
+      startedAt: (process as KernelProcess).startedAt
+    })
+    return thread
+  }
+
+  #hear (thread: KernelThread, message: FromGuest): void {
+    if (message.type === 'call') { this.#serve(thread); return }
+    if (message.type !== 'idle') return
+    if (!thread.ended) {
+      if (message.trap !== undefined) { this.#crashed(thread, message.trap.message, message.trap.stack); return }
+      // Left on purpose with nothing to tell, so the thread is over.
+      this.endThread(thread)
+    }
+    const leaving = this.#leaving.get(thread)
+    if (leaving === undefined) return
+    this.#stopWaking(thread, leaving)
+    this.#pool.give(thread.worker)
+  }
+
+  /** A trap, or a Worker that failed: the program ends as one that aborted, saying why on its stderr. */
+  #crashed (thread: KernelThread, message: string, stack: string): void {
+    const { process } = thread
+    if (process.status !== undefined) return
+    const error = process.fds.get(2)?.file
+    const text = new TextEncoder().encode(`${stack === '' ? message : stack}\n`)
+    if (error !== undefined) error.write(this.#callOf(thread), text).catch(() => {})
+    else void Promise.resolve(this.options.errors(text)).catch(() => {})
+    this.endProcess(process, { signal: SIGABRT })
+  }
+
+  #callOf (thread: KernelThread): Call {
+    return {
+      kernel: this,
+      process: thread.process,
+      thread,
+      memory: thread.process.memory,
+      wait: async (sources, check, options) => await waitFor(thread, sources, check, options)
+    }
+  }
+
+  #serve (thread: KernelThread): void {
+    const pending = thread.channel.read()
+    if (pending === undefined) return
+    if (thread.ended) { thread.channel.answer(E.INTR); return }
+    const answerer = this.#calls.get(pending.name) ?? fallbackCalls[pending.name]
+    const settle = (result: number | typeof NEVER): void => {
+      this.options.trace?.(describe(thread, pending, result))
+      // A thread that ended meanwhile has been answered by its end.
+      if (result !== NEVER && !thread.ended) thread.channel.answer(result)
+    }
+    if (answerer === undefined) {
+      this.#warnOnce(pending.name, 'nothing here answers it, so it fails with ENOSYS')
+      settle(E.NOSYS)
+      return
+    }
+    try {
+      const result = answerer(this.#callOf(thread), ...pending.args as never[])
+      if (result instanceof Promise) result.then(settle, (error) => { settle(this.#errnoOf(error)) })
+      else settle(result)
+    } catch (error) {
+      settle(this.#errnoOf(error))
+    }
+  }
+
+  #errnoOf (error: unknown): number | typeof NEVER {
+    if (error instanceof Gone) return NEVER
+    try {
+      return toErrno(error)
+    } catch {
+      console.error('orivon WASIX host: a call failed with no errno', error)
+      return E.IO
+    }
+  }
+
+  endThread (thread: Thread): void {
+    const own = thread as KernelThread
+    if (own.ended) return
+    this.#stop(own)
+    own.changed()
+    if (own.process.threads.size === 0) this.endProcess(own.process, { code: 0 })
+  }
+
+  /** Tells a thread it is over and takes it from its process; its Worker comes back when it says it has left. */
+  #stop (thread: KernelThread): void {
+    thread.ended = true
+    thread.process.threads.delete(thread.tid)
+    this.#threadCount--
+    thread.channel.raiseFlag(Flag.END)
+    for (const abort of [...thread.waits]) abort(new Gone())
+    if (thread.channel.read() !== undefined) thread.channel.answer(E.INTR)
+    const memory = thread.process.rawMemory
+    const wake = (): void => {
+      const address = thread.channel.futex
+      if (address !== undefined && address % 4 === 0 && address < memory.buffer.byteLength) Atomics.notify(new Int32Array(memory.buffer), address / 4)
+    }
+    wake()
+    this.#leaving.set(thread, {
+      rewake: setInterval(wake, REWAKE_MS),
+      // A thread that only computes never asks: its Worker is ended.
+      timer: setTimeout(() => {
+        const leaving = this.#leaving.get(thread)
+        if (leaving !== undefined) this.#stopWaking(thread, leaving)
+        this.#pool.drop(thread.worker)
+      }, LEAVE_MS)
+    })
+  }
+
+  #stopWaking (thread: KernelThread, leaving: Leaving): void {
+    clearTimeout(leaving.timer)
+    clearInterval(leaving.rewake)
+    this.#leaving.delete(thread)
+  }
+
+  endProcess (process: Process, status: ExitStatus): void {
+    const own = process as KernelProcess
+    if (own.status !== undefined) return
+    own.status = status
+    const threads = [...own.threads.values()] as KernelThread[]
+    for (const thread of threads) this.#stop(thread)
+    this.#runCleanups(own)
+    this.#closing.push(own.fds.closeAll())
+    for (const child of own.children) {
+      child.parent = undefined
+      if (child.status !== undefined) this.processes.delete(child.pid)
+    }
+    own.children.clear()
+    if (own.parent === undefined) this.processes.delete(own.pid)
+    for (const thread of threads) thread.changed()
+    own.changed()
+    const parent = own.parent as KernelProcess | undefined
+    parent?.changed()
+    if (own === this.#first) void this.#finish(status)
+  }
+
+  collect (process: Process): void {
+    if (process.status === undefined) return
+    process.parent?.children.delete(process)
+    this.processes.delete(process.pid)
+  }
+
+  #runCleanups (process: Process): void {
+    const cleanups = [...process.cleanups]
+    process.cleanups.clear()
+    for (const cleanup of cleanups) {
+      try { cleanup() } catch (error) { console.error('orivon WASIX host: a cleanup failed', error) }
+    }
+  }
+
+  async #finish (status: ExitStatus): Promise<void> {
+    this.#over = true
+    for (const process of [...this.processes.values()]) this.endProcess(process, { signal: SIGKILL })
+    await Promise.allSettled(this.#closing)
+    await Promise.allSettled(this.#outputs.map(async (file) => { await (file as Partial<{ flushed: () => Promise<void> }>).flushed?.() }))
+    for (const [thread, leaving] of this.#leaving) this.#stopWaking(thread, leaving)
+    this.#pool.close()
+    this.#settle(status)
+  }
+
+  close (): void {
+    if (this.#first === undefined) {
+      this.#pool.close()
+      return
+    }
+    this.endProcess(this.#first, { signal: SIGKILL })
+  }
+
+  async replaceProgram (process: Process, program: Program, args: readonly string[], env: readonly string[]): Promise<void> {
+    const own = process as KernelProcess
+    if (own.status !== undefined) throw new Gone()
+    const memory = createMemory(program, this.options.wasm)
+    for (const thread of [...own.threads.values()] as KernelThread[]) this.#stop(thread)
+    this.#runCleanups(own)
+    await own.fds.closeForExec()
+    if (own.status !== undefined) return
+    own.program = program
+    own.args = args
+    own.env = env
+    own.libraries = []
+    own.rawMemory = memory
+    own.startedAt = Date.now()
+    own.signals.handled = false
+    this.#addThread(own, { kind: 'main' }, own.pid)
+  }
+
+  sendSignal (process: Process, signal: number, thread?: Thread): void {
+    deliver(this, process, signal, thread)
+  }
+
+  async loadProgram (name: string, options: { readonly cwd: string, readonly searchPath?: string | undefined, readonly args: readonly string[] }): ReturnType<Kernel['loadProgram']> {
+    return await findProgram(this, name, options)
+  }
+}
+
+function describe (thread: KernelThread, pending: PendingCall, result: number | typeof NEVER): string {
+  return `[${thread.process.pid}:${thread.tid}] ${pending.name}(${pending.args.map(String).join(', ')}) = ${result === NEVER ? 'never' : String(result)}`
+}
+
+export function createKernel (options: KernelOptions): RunningKernel {
+  return new FamilyKernel(options)
+}

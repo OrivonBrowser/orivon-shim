@@ -3,7 +3,7 @@
 
 import { PathError } from '../../../wasi/fds.js'
 import { type GuestMemory, unsigned } from '../../../wasi/memory.js'
-import { Err } from './errno.js'
+import { E } from '../errno.js'
 
 /** The bytes of a program's arguments and environment together, as Linux's ARG_MAX. */
 export const MAX_ARGUMENT_BYTES = 1 << 21
@@ -16,12 +16,12 @@ function decode (bytes: Uint8Array): string {
     // A copy: TextDecoder refuses a view of shared memory, which a program's is.
     return utf8.decode(bytes.slice())
   } catch {
-    throw new PathError(Err.INVAL)
+    throw new PathError(E.INVAL)
   }
 }
 
 export function text (memory: GuestMemory, ptr: number, length: number): string {
-  if (unsigned(length) > MAX_ARGUMENT_BYTES) throw new PathError(Err['2BIG'])
+  if (unsigned(length) > MAX_ARGUMENT_BYTES) throw new PathError(E['2BIG'])
   return decode(memory.bytes(ptr, length))
 }
 
@@ -31,7 +31,7 @@ export class Budget {
 
   take (bytes: number): void {
     this.#left -= bytes
-    if (this.#left < 0) throw new PathError(Err['2BIG'])
+    if (this.#left < 0) throw new PathError(E['2BIG'])
   }
 
   get left (): number {
@@ -42,15 +42,15 @@ export class Budget {
 /** `count` pointers at `ptr`, each to a string ended by a zero. */
 export function stringArray (memory: GuestMemory, ptr: number, count: number, budget: Budget): string[] {
   const many = unsigned(count)
-  if (many > MAX_STRINGS) throw new PathError(Err['2BIG'])
+  if (many > MAX_STRINGS) throw new PathError(E['2BIG'])
   const out: string[] = []
   for (let index = 0; index < many; index++) {
     const at = unsigned(memory.readU32(unsigned(ptr) + index * 4))
     const room = memory.view.byteLength - at
-    if (room <= 0) throw new PathError(Err.FAULT)
+    if (room <= 0) throw new PathError(E.FAULT)
     const look = memory.bytes(at, Math.min(room, budget.left + 1))
     const length = look.indexOf(0)
-    if (length < 0) throw new PathError(look.length > budget.left ? Err['2BIG'] : Err.FAULT)
+    if (length < 0) throw new PathError(look.length > budget.left ? E['2BIG'] : E.FAULT)
     budget.take(length + 1)
     out.push(decode(look.subarray(0, length)))
   }
@@ -70,7 +70,7 @@ export function listLines (value: string): string[] {
 
 /** `KEY=value` entries; one without `=` is refused, as Wasmer refuses it. */
 export function environment (entries: readonly string[]): string[] {
-  if (entries.some((entry) => !entry.includes('='))) throw new PathError(Err.INVAL)
+  if (entries.some((entry) => !entry.includes('='))) throw new PathError(E.INVAL)
   return [...entries]
 }
 

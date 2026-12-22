@@ -4,7 +4,7 @@ import { PathError } from '../../../wasi/fds.js'
 import { unsigned } from '../../../wasi/memory.js'
 import { Budget, environment, execLines, listLines, merged, stringArray, text } from '../programs/arguments.js'
 import { borrows } from '../programs/borrow.js'
-import { Err } from '../programs/errno.js'
+import { E } from '../errno.js'
 import { applyActions, type FileAction, fileActions, ignoredSignals } from '../programs/spawn.js'
 import { DEFAULT_PATH } from '../programs/index.js'
 import type { Call, CallFamily, Process } from '../types.js'
@@ -142,7 +142,7 @@ async function join (call: Call, pidPtr: number, flags: number, statusPtr: numbe
   const { kernel, process, memory } = call
   memory.bytes(statusPtr, STATUS_SIZE)
   const tag = memory.readU8(pidPtr)
-  if (tag > 1) return Err.INVAL
+  if (tag > 1) return E.INVAL
   // Every child is in one process group here, so group 0 is any child.
   const wanted = tag === 1 ? memory.readU32(unsigned(pidPtr) + 4) || undefined : undefined
   writeChild(call, pidPtr, undefined)
@@ -166,10 +166,10 @@ async function join (call: Call, pidPtr: number, flags: number, statusPtr: numbe
     } catch (error) {
       // A child that ended as its SIGCHLD arrived is collected, as Linux does, not answered with EINTR.
       found = ended()
-      if (found === undefined || !(error instanceof PathError) || error.errno !== Err.INTR) throw error
+      if (found === undefined || !(error instanceof PathError) || error.errno !== E.INTR) throw error
     }
   }
-  if (found === 'none' || found === undefined) return Err.CHILD
+  if (found === 'none' || found === undefined) return E.CHILD
   writeChild(call, pidPtr, found.pid)
   writeStatus(call, statusPtr, found)
   kernel.collect(found)
@@ -214,7 +214,7 @@ export const processesCalls: CallFamily = {
   proc_spawn: async (call, namePtr: number, nameLength: number, chroot: number, argsPtr: number, argsLength: number,
     preopenPtr: number, preopenLength: number, stdin: number, stdout: number, stderr: number, cwdPtr: number, cwdLength: number, resultPtr: number) => {
     const { memory, process } = call
-    if (chroot !== 0 || listLines(text(memory, preopenPtr, preopenLength)).length > 0) return Err.NOTSUP
+    if (chroot !== 0 || listLines(text(memory, preopenPtr, preopenLength)).length > 0) return E.NOTSUP
     memory.bytes(resultPtr, 28).fill(0)
     const stdio = await startStdio(call, [stdin, stdout, stderr], text(memory, cwdPtr, cwdLength))
     try {
@@ -239,7 +239,7 @@ export const processesCalls: CallFamily = {
   proc_join: async (call, pidPtr: number, flags: number, statusPtr: number) => await join(call, pidPtr, flags, statusPtr),
   proc_parent: (call, pid: number, resultPtr: number) => {
     const asked = unsigned(pid) === call.process.pid ? call.process : call.kernel.processes.get(unsigned(pid))
-    if (asked === undefined) return Err.BADF
+    if (asked === undefined) return E.BADF
     // The program the site started has no parent in the family: 0, as Wasmer answers.
     call.memory.u32(resultPtr, asked.parent?.pid ?? 0)
     return 0

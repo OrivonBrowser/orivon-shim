@@ -9,7 +9,7 @@ import { resolve } from 'path/posix'
 import { PathError } from '../../../wasi/fds.js'
 import type { Kernel, Process, Program } from '../types.js'
 import { Compiler } from './compile.js'
-import { Err } from './errno.js'
+import { E } from '../errno.js'
 import { type ProgramFiles, programFiles } from './files.js'
 import { isScript, isWasm, parseShebang } from './format.js'
 import { Served } from './served.js'
@@ -50,12 +50,12 @@ function folders (searchPath: string, cwd: string): string[] {
 
 function refuseLongNames (path: string): void {
   if (path.length > MAX_PATH || path.split('/').some((name) => new TextEncoder().encode(name).length > MAX_NAME)) {
-    throw new PathError(Err.NAMETOOLONG)
+    throw new PathError(E.NAMETOOLONG)
   }
 }
 
 async function find (finder: Finder, name: string, cwd: string, searchPath: string | undefined): Promise<Found> {
-  if (name === '') throw new PathError(Err.NOENT)
+  if (name === '') throw new PathError(E.NOENT)
   refuseLongNames(name)
   const bare = !name.includes('/')
   const searching = bare && searchPath !== undefined
@@ -67,11 +67,11 @@ async function find (finder: Finder, name: string, cwd: string, searchPath: stri
       found = await finder.files.stat(path)
     } catch (error) {
       // A file where a folder of PATH should be is passed over, as execvp passes it over.
-      if (searching && error instanceof PathError && error.errno === Err.NOTDIR) continue
+      if (searching && error instanceof PathError && error.errno === E.NOTDIR) continue
       throw error
     }
     if (found?.kind === 'file') {
-      if (name.endsWith('/')) throw new PathError(Err.NOTDIR)
+      if (name.endsWith('/')) throw new PathError(E.NOTDIR)
       return { path, bytes: await finder.files.read(path) }
     }
     if (found !== undefined) denied = true
@@ -82,7 +82,7 @@ async function find (finder: Finder, name: string, cwd: string, searchPath: stri
     const served = await finder.served.find(`/${name}`)
     if (served !== undefined) return served
   }
-  throw new PathError(denied ? Err.ACCES : Err.NOENT)
+  throw new PathError(denied ? E.ACCES : E.NOENT)
 }
 
 export interface LoadOptions {
@@ -112,8 +112,8 @@ export async function findProgram (kernel: Kernel, name: string, options: LoadOp
       return { program: await programOf(kernel, found.path, found.bytes), args }
     }
     const line = isScript(found.bytes) ? parseShebang(found.bytes) : undefined
-    if (line === undefined) throw new PathError(Err.NOEXEC)
-    if (scripts === MAX_SCRIPTS) throw new PathError(Err.LOOP)
+    if (line === undefined) throw new PathError(E.NOEXEC)
+    if (scripts === MAX_SCRIPTS) throw new PathError(E.LOOP)
     args = [line.interpreter, ...line.argument === undefined ? [] : [line.argument], spelled ?? found.path, ...args.slice(1)]
     wanted = spelled = line.interpreter
     searchPath ??= DEFAULT_PATH

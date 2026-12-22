@@ -2,7 +2,7 @@
 
 import { PathError } from '../../../wasi/fds.js'
 import { MalformedModule, type ModuleInfo, readModuleInfo } from '../../module-info.js'
-import { Err } from './errno.js'
+import { E } from '../errno.js'
 import { Recent } from './lru.js'
 
 export interface Compiled {
@@ -39,7 +39,7 @@ export class Compiler {
       const info = readModuleInfo(bytes)
       return { info, module: await this.#wasm.compile(bytes as Uint8Array<ArrayBuffer>) }
     } catch (error) {
-      if (error instanceof MalformedModule || error instanceof this.#wasm.CompileError) throw new PathError(Err.NOEXEC)
+      if (error instanceof MalformedModule || error instanceof this.#wasm.CompileError) throw new PathError(E.NOEXEC)
       throw error
     }
   }
