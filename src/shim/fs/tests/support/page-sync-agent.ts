@@ -26,7 +26,8 @@ const mapped = async (run) => {
   }
 }
 globalThis.orivon = { fs: {
-  writeFile: (path, data) => mapped(() => fs.writeFile(at(path), data)),
+  // As the browser's: the folders above are made.
+  writeFile: (path, data) => mapped(async () => { await fs.mkdir(join(at(path), '..'), { recursive: true }); await fs.writeFile(at(path), data) }),
   mkdir: (path, opts) => mapped(() => fs.mkdir(at(path), opts)),
   readdir: (path) => mapped(() => fs.readdir(at(path))),
   rm: (path, opts) => mapped(() => fs.rm(at(path), opts)),
