@@ -371,8 +371,9 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
 
     async forceReloadProxyConfig (): Promise<void> {}
 
-    registerPreloadScript (script: PreloadRegistration): string { return this[STATE].preloads.register(script) }
-    unregisterPreloadScript (id: string): void { this[STATE].preloads.unregister(id) }
+    // The arguments are passed on as given: Electron's error for none differs from its error for `undefined`.
+    registerPreloadScript (...given: [PreloadRegistration]): string { return this[STATE].preloads.register(...given) }
+    unregisterPreloadScript (...given: [string]): void { this[STATE].preloads.unregister(...given) }
     getPreloadScripts (): PreloadScript[] { return this[STATE].preloads.list() }
     setPreloads (preloads: readonly string[]): void { this[STATE].preloads.set(preloads) }
     getPreloads (): string[] { return this[STATE].preloads.paths() }

@@ -126,7 +126,8 @@ export const MEMBERS: readonly SupportRow[] = [
     'extensions run in the app\'s own pages only'),
   ...each('session')('partial', 'registerPreloadScript', 'A `frame` script runs in every window and view page of the session before the window\'s own ' +
     'preload, in the order registered. Its file is one the build bundled, listed by its path as the app\'s processes are; another path is refused ' +
-    'by name, since a tab bundles nothing at run time. A `service-worker` script is refused: a tab runs no preload in a service worker.',
+    'by name, since a tab bundles nothing at run time. A `service-worker` script is refused: the browser loads a worker\'s script itself and ' +
+    'it never passes through the shim, and the shim starts no worker for a scheme the app serves with `allowServiceWorkers`.',
     'frame scripts the build listed; no service-worker scripts'),
   ...each('session')('different', 'unregisterPreloadScript getPreloadScripts setPreloads getPreloads', 'As Electron\'s, over the session\'s list; ' +
     '`setPreloads` replaces the `frame` scripts, and refuses a path as `registerPreloadScript` does.', 'the session\'s preload list'),
