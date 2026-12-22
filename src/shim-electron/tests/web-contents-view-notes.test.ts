@@ -30,7 +30,7 @@ describe('the rows that say what a view\'s page is', () => {
       'A `data:` page has an origin of its own, as in Electron, and reaches nothing of the tab',
       '`window.top` and `window.parent` are the tab\'s',
       '`baseURLForDataURL` gives it a `<base>` and the origin its requests are sent as',
-      'Of `webPreferences` only `session`, `partition`, `webSecurity` and `offscreen` are read: `sandbox`, `contextIsolation` and `backgroundThrottling` are not',
+      'Of `webPreferences` only `session`, `partition`, `webSecurity`, `offscreen` and, for what a preload may `require`, `nodeIntegration` and `sandbox` are read: `contextIsolation` and `backgroundThrottling` are not',
       'no `Referer`, `Sec-Fetch-*`, `Accept-Language` or client hints unless a hook adds them'
     ]) expect(note).toContain(text)
   })
