@@ -1,0 +1,27 @@
+mkdir("d", 0755) -> EEXIST
+mkdir("f", 0755) -> EEXIST
+mkdir("x/y", 0755) -> ENOENT
+mkdir("f/y", 0755) -> ENOTDIR
+mkdir("t/", 0755) -> ok
+rmdir("f") -> ENOTDIR
+rmdir("missing") -> ENOENT
+rmdir("d") -> ENOTEMPTY
+unlink("d") -> EISDIR
+unlink("missing") -> ENOENT
+unlink("f/") -> ENOTDIR
+rmdir(".") -> ENOTEMPTY
+rmdir("d/..") -> ENOTEMPTY
+rename("missing", "z") -> ENOENT
+rename("d", "d/sub") -> EINVAL
+rename("f", "d") -> EISDIR
+rename("d", "f") -> ENOTDIR
+rename("f", "f") -> ok
+rename("t", "d") -> ENOTEMPTY
+rename("d", "t") -> ok
+lstat t/x: file size=1 nlink=1
+rename("f", "nodir/f") -> ENOENT
+rename("f/", "g") -> ENOTDIR
+unlink("t/x") -> ok
+rmdir("t/") -> ok
+remove("f") -> ok
+ls .: ..:3 .:3

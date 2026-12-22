@@ -1,0 +1,140 @@
+// Calling a function of the table with its arguments and results in memory, and saying what type it has.
+
+import type { Guest, ImportFunction } from '../types.js'
+import { byteLength, makeCaller, type Signature, signatureKey, SIZE } from '../trampoline.js'
+import type { ScalarKind } from '../wasm-writer.js'
+import { mustSuspend } from './contexts.js'
+import { Errno } from './errnos.js'
+import { linkOf, signaturesOf, stackPointerOf, tableOf } from './functions.js'
+
+/** wasm_value_type_t: the order the C library writes the kinds in. */
+export const VALUE_TYPES: readonly ScalarKind[] = ['i32', 'i64', 'f32', 'f64', 'v128']
+
+export const isKind = (value: ScalarKind | undefined): value is ScalarKind => value !== undefined
+
+const align = (bytes: number): number => Math.ceil(bytes / 16) * 16
+
+type Call = (slot: number, values: number, results: number) => void
+
+/** Zeros for a value the caller did not give, as Wasmer fills in when it is not strict. */
+function readValues (guest: Guest, type: Signature, from: number, length: number, strict: boolean): Uint8Array | number {
+  const values = new Uint8Array(byteLength(type.parameters))
+  let read = 0
+  let at = 0
+  for (const kind of type.parameters) {
+    const size = SIZE[kind]
+    if (read + size <= length) {
+      try {
+        values.set(guest.memory.bytes(from + read, size), at)
+      } catch {
+        return Errno.MEMVIOLATION
+      }
+      read += size
+    } else if (strict) return Errno.INVAL
+    at += size
+  }
+  return strict && read !== length ? Errno.INVAL : values
+}
+
+function writeResults (guest: Guest, type: Signature, from: number, to: number, length: number, strict: boolean): number {
+  let written = 0
+  let at = 0
+  for (const kind of type.results) {
+    const size = SIZE[kind]
+    if (written + size <= length) {
+      try {
+        guest.memory.bytes(to + written, size).set(guest.memory.bytes(from + at, size))
+      } catch {
+        return Errno.MEMVIOLATION
+      }
+      written += size
+    }
+    at += size
+  }
+  return strict && written !== length ? Errno.INVAL : Errno.SUCCESS
+}
+
+export function dynamicCallFunctions (guest: Guest): { call_dynamic: ImportFunction | object, reflect_signature: ImportFunction } {
+  const callers = new Map<string, Call>()
+  const { Suspending, promising } = guest.wasm as unknown as {
+    Suspending?: new (fn: (...args: never[]) => unknown) => object
+    promising?: (fn: Call) => (...args: Parameters<Call>) => Promise<void>
+  }
+  const suspendable = Suspending !== undefined && guest.run.info.imports.some((entry) => entry.name === 'context_switch')
+
+  const callerOf = (table: WebAssembly.Table, type: Signature): Call => {
+    const key = signatureKey(type)
+    let caller = callers.get(key)
+    if (caller === undefined) callers.set(key, caller = makeCaller(linkOf(guest, table), type))
+    return caller
+  }
+
+  const call = (slot: number, values: number, valuesLength: number, results: number, resultsLength: number, strict: number): number | Promise<number> => {
+    guest.attend()
+    const table = tableOf(guest)
+    const pointer = stackPointerOf(guest)
+    if (table === undefined || pointer === undefined) return Errno.NOTSUP
+    const found = signaturesOf(guest).of(slot >>> 0)
+    if (found.state !== 'found') return Errno.INVAL
+    const { type } = found
+    const exact = strict !== 0
+    const packed = readValues(guest, type, values >>> 0, valuesLength >>> 0, exact)
+    if (typeof packed === 'number') return packed
+    // The arguments and results lie below the stack pointer, which is moved down past them for the call.
+    const before = pointer.value as number
+    const valuesAt = (before - align(packed.length) - align(byteLength(type.results))) & ~15
+    const resultsAt = valuesAt + align(packed.length)
+    try {
+      guest.memory.bytes(valuesAt, packed.length).set(packed)
+    } catch {
+      return Errno.MEMVIOLATION
+    }
+    pointer.value = valuesAt
+    const finish = (): number => {
+      // A stack that asyncify is unwinding left no results; the rewind makes this call again.
+      const state = guest.instance.exports.asyncify_get_state as (() => number) | undefined
+      return state?.() === 1 ? Errno.SUCCESS : writeResults(guest, type, resultsAt, results >>> 0, resultsLength >>> 0, exact)
+    }
+    const restore = (): void => { pointer.value = before }
+    const caller = callerOf(table, type)
+    // With more than one context the function may switch, which only a promising call allows.
+    if (suspendable && mustSuspend(guest) && promising !== undefined) {
+      return promising(caller)(slot >>> 0, valuesAt, resultsAt).then(finish).finally(restore)
+    }
+    try {
+      caller(slot >>> 0, valuesAt, resultsAt)
+      return finish()
+    } finally {
+      restore()
+    }
+  }
+
+  const reflect = (slot: number, argumentsAt: number, argumentsRoom: number, resultsAt: number, resultsRoom: number, info: number): number => {
+    guest.attend()
+    if (tableOf(guest) === undefined) return Errno.NOTSUP
+    const index = slot >>> 0
+    const found = signaturesOf(guest).of(index)
+    const type = found.state === 'found' ? found.type : undefined
+    // What a slot holds stays, unless it is a closure or past the end, where the table may grow.
+    const cacheable = found.state !== 'absent' && guest.closureStore?.has(index) !== true
+    try {
+      const bytes = guest.memory.bytes(info >>> 0, 6)
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length)
+      view.setUint8(0, cacheable ? 1 : 0)
+      view.setUint16(2, type?.parameters.length ?? 0, true)
+      view.setUint16(4, type?.results.length ?? 0, true)
+      if (type === undefined) return Errno.INVAL
+      if (type.parameters.length > (argumentsRoom & 0xffff) || type.results.length > (resultsRoom & 0xffff)) return Errno.OVERFLOW
+      guest.memory.bytes(argumentsAt >>> 0, type.parameters.length).set(type.parameters.map((kind) => VALUE_TYPES.indexOf(kind)))
+      guest.memory.bytes(resultsAt >>> 0, type.results.length).set(type.results.map((kind) => VALUE_TYPES.indexOf(kind)))
+      return Errno.SUCCESS
+    } catch {
+      return Errno.MEMVIOLATION
+    }
+  }
+
+  return {
+    call_dynamic: suspendable ? new (Suspending as NonNullable<typeof Suspending>)(call) : call,
+    reflect_signature: reflect
+  }
+}

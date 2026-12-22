@@ -34,6 +34,8 @@ export interface Readiness {
   /** Rises each time new input or new room arrives, so an edge-triggered `epoll` tells a new event from an old one. */
   readonly inputEdge: number
   readonly outputEdge: number
+  /** The other end will send no more, though it may still read: EPOLLRDHUP. */
+  readonly readClosed?: boolean
 }
 
 // ---- Open files ----------------------------------------------------------------------------------------------------
