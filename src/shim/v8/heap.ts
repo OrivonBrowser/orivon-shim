@@ -3,6 +3,7 @@
 // from `performance.memory` where the platform has it (Chromium) and fixed otherwise. None of them touches a timer,
 // a listener or a global until it is called.
 
+import { asksForGc, exposeGc } from '../expose-gc.js'
 import { codedError } from '../node-errors.js'
 import { invalidArgType, outOfRangeError } from '../arg-errors.js'
 import { inspect } from '../polyfills/util.js'
@@ -140,9 +141,10 @@ export function cachedDataVersionTag (): number {
   return hash >>> 0
 }
 
-/** Node validates the string and hands it to V8; a page has no flags to set, so nothing is set. */
+/** Node validates the string and hands it to V8. A page has no engine flags to set: only `--expose-gc` acts, by giving the realm a `gc()`. */
 export function setFlagsFromString (flags: unknown): void {
   if (typeof flags !== 'string') throw invalidArgType('flags', 'of type string', flags)
+  if (asksForGc(flags.split(' '))) exposeGc(globalThis)
 }
 
 /** Validated as Node validates it (an integer from 1 to 4294967295); no heap snapshot is ever written. */
