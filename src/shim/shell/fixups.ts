@@ -5,7 +5,8 @@ import { Buffer } from 'buffer'
 import { basename, resolve } from 'path/posix'
 import fsp from '../fs/promises.js'
 import { deflateRawSync } from '../polyfills/zlib.js'
-import type { CommandContext, ShellCommand, ShellResult } from './engine.js'
+import type { CommandContext, ShellResult } from './engine.js'
+import type { ShellCommand } from './engine.generated.mjs'
 import { outputOf } from './subcommand.js'
 
 type Execute = ShellCommand['execute']
