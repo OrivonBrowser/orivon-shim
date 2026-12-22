@@ -1,7 +1,7 @@
 # `src/shim/net/`: `net`, `tls`, `dgram` and `dns` over `orivon.net`
 
 **What lives here.** Everything built on `orivon.net`: `net.Socket`/`net.Server`, `tls`
-(`TLSSocket` over `connectSecure`, `tls.Server` over `listenSecure`), `dgram` over `udpBind`, and
+(`TLSSocket` over `connectSecure` or the shim's own TLS, `tls.Server` over the latter and `listen`), `dgram` over `udpBind`, and
 `dns`'s address calls over `lookup` and its DNS client over `dgram` and `net`.
 
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
@@ -34,12 +34,11 @@ is, as in Node, the process's uncaught exception, and the socket reports no erro
 A check that returns an error, or a verification that fails, emits `'connect'` and `'ready'` first (Node's connection
 was made), then `'error'` and `'close'`, and sends no byte.
 
-**[`tls.ts`](tls.ts)'s `Server` is a `net.Server`** whose listen call is `orivon.net.listenSecure`, or
-`orivon.net.listen` with each accepted socket upgraded on the shim's own TLS (`server.ts`'s `kSecureAccept` is the
-seam). The route is settled at `listen()`. On the browser's, a server-side `TLSSocket` is connected and secure from
-the start: `'connection'` carries it after its handshake, `'tlsClientError'` is never emitted, and `addContext`,
-`setSecureContext` and the ticket-key methods throw. `https.Server` (`../http/https-server.ts`) puts the http server
-over the same listener and serves what `'secureConnection'` delivers.
+**[`tls.ts`](tls.ts)'s `Server` is a `net.Server`** whose listen call is `orivon.net.listen`, with each accepted
+socket upgraded on the shim's own TLS (`server.ts`'s `kSecureAccept` is the seam): `'connection'` carries the plain
+socket and `'secureConnection'` the `TLSSocket`, and `addContext`, `setSecureContext` and the ticket-key methods work
+whether or not it listens. `https.Server` (`../http/https-server.ts`) puts the http server over the same listener and
+serves what `'secureConnection'` delivers.
 
 **[`tls-context.ts`](tls-context.ts) is `createSecureContext`, `SecureContext`, `convertALPNProtocols`, `getCiphers` and the
 `DEFAULT_*` and `CLIENT_RENEG_*` values.** A context is a holder of options, built as Node builds one (the same options in the
@@ -117,9 +116,8 @@ answer `orivon.net.lookup` hides, a second resolution that differs, a lookup tha
 browser), so it is checked once connected (`Socket#dialByName`): a handle on a listed address is closed and the socket
 destroyed with `ERR_IP_BLOCKED` before the app sees `connect`, and the connect callback is not called. That address did get
 its TCP handshake, which is the difference from a screen made before the dial. A server checks the remote address of each
-accepted handle after its `maxConnections` check and closes a listed one with no `connection` and no `drop`; a secure
-listener's handle arrives after the broker finished the handshake, so a listed TLS client completes its handshake before it
-is closed. The `http` and `https` modules pass the option on as [`../http/README.md`](../http/README.md) says.
+accepted handle after its `maxConnections` check and closes a listed one with no `connection` and no `drop`; a listed TLS client is
+closed before any byte of its handshake is answered, as Node closes it. The `http` and `https` modules pass the option on as [`../http/README.md`](../http/README.md) says.
 
 **[`server.ts`](server.ts) and [`dgram-socket.ts`](dgram-socket.ts) map a bind address onto a
 scope, and refuse an address that is neither loopback nor "every interface"**
@@ -189,8 +187,10 @@ channel of its own, with credit that holds a fast writer back. A path in the app
 that is ended without closing is noticed through its locks. That is what the platform specifies and Node's own locks
 do not do for a waiting request, so no test here covers it: *provisional* until a run in the browser shows it.
 
-**[`dgram-socket.ts`](dgram-socket.ts) validates a send before the broker sees it**, as Node does:
-the broker's write path drops a malformed datagram silently.
+**[`dgram-socket.ts`](dgram-socket.ts) follows the states of Node's `lib/dgram.js`**, and [`dgram-args.ts`](dgram-args.ts)
+validates a `send` before the broker sees it: the broker's write path drops a malformed datagram silently. A send, a
+`connect` or a `close` made before the bind has finished waits for it, in order. `orivon.net` has no connected datagram
+socket, so a connected socket keeps its peer itself: it sends there, and delivers only what comes from that address and port.
 
 **`BlockList`, `SocketAddress` and `_normalizeArgs` are pure computation and ask for no permission.**
 [`ip-address.ts`](ip-address.ts) reads an address text as libuv does (`uv_ip4_addr`, `uv_ip6_addr`: no leading zero in an
@@ -211,10 +211,6 @@ prints its own.
 A string that reads as a negative number names a pipe there, as in Node.
 
 ### `dns`: the result order, the address resolvers and the constants
-
-**[`dgram-connect.ts`](dgram-connect.ts) is `connect`, `disconnect` and `remoteAddress`.** The browser has no connected
-UDP socket, so the peer is held beside the socket: a send goes to it, a datagram from anyone else is dropped before
-`'message'`, and the calls Node refuses in either state are refused with Node's errors.
 
 **[`dns-lookup.ts`](dns-lookup.ts) holds `lookup` and `dns.promises.lookup`** over `orivon.net.lookup`, in a file of its own: `dgram` resolves the
 name of a datagram's destination with it, a `net` connect that names a `family` or a `blockList` the name of its host, and the DNS client sends
@@ -359,3 +355,9 @@ the one `connect` was called in, a server the one of `listen` (kept listeners in
 an accepted TLS socket the server's, a datagram socket the one it was created in, an HTTP request the one it was made
 in whatever pooled socket carries it, and a `write` or `end` callback the one of that call. Node tells the callback of
 a write queued behind another in the first's context; here every write is queued, so each gets its own.
+
+While a `createHook` hook is enabled each handle is also a resource under Node's provider name (`born` and `gone` in
+[`frames.ts`](frames.ts)): a socket is a `TCPWRAP` and its connect a `TCPCONNECTWRAP`, a TLS socket adds a `TLSWRAP`, a
+server is a `TCPSERVERWRAP`, a datagram socket a `UDPWRAP`, a lookup of a name a `GETADDRINFOREQWRAP`, `end()` a
+`SHUTDOWNWRAP`, a write past the high-water mark a `WRITEWRAP`, and each request a server reads an
+`HTTPINCOMINGMESSAGE`. With no hook enabled nothing is made.

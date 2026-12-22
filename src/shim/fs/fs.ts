@@ -130,8 +130,10 @@ import { doCp, type CpOptions } from './cp.js'
 import { doCopyFileSync } from './copy-sync.js'
 import { doCpSync } from './cp-sync.js'
 import { FS_CONSTANTS } from './constants.js'
+import { systemBytes } from './system-bin.js'
 import {
   appendPrepared,
+  assertNoSocket,
   decodeFile,
   doAccess,
   doMkdir,
@@ -311,6 +313,8 @@ export function readFileSync (path: PathLike | number, options?: ReadFileOptions
   const descriptor = typeof path === 'number' ? path : descriptorPath(path)
   if (descriptor !== undefined) return decodeFile(readDescriptorSync(descriptor), encodingOf(options))
   path = path as PathLike
+  const installed = systemBytes(path)
+  if (installed !== undefined) return decodeFile(installed, encodingOf(options))
   const flag = typeof options === 'object' && options !== null ? options.flag : undefined
   if (flag !== undefined && flag !== 'r' && syncFsHasOpen()) return decodeFile(readFlaggedSync(path, flag), encodingOf(options))
   // Still the one call with no async core to share: ADR-0016's synchronous
@@ -326,6 +330,7 @@ export function readFileSync (path: PathLike | number, options?: ReadFileOptions
   if (isRootPath(confined)) rootIsDirectoryError('read')
   const { value: bytes } = throughNewLinksSync(path, 'open', 'fs.readFileSync', confined,
     (at) => guardedSync(() => readWholeSync(at), { syscall: 'open', path }), (read) => read.length === 0)
+  assertNoSocket(bytes, path)
   return decodeFile(bytes, encodingOf(options))
 }
 
@@ -441,8 +446,8 @@ export function unlinkSync (path: PathLike): void {
   doUnlinkSync(path)
 }
 
-export function accessSync (path: PathLike, _mode?: number): void {
-  doAccessSync(path)
+export function accessSync (path: PathLike, mode?: number): void {
+  doAccessSync(path, 'access', 'fs.accessSync', mode)
 }
 
 export function copyFileSync (src: PathLike, dest: PathLike, mode?: number): void {
@@ -619,8 +624,8 @@ export namespace realpath {
 export function access (path: PathLike, callback: NodeCallback<void>): void
 export function access (path: PathLike, mode: number, callback: NodeCallback<void>): void
 export function access (path: PathLike, ...args: readonly unknown[]): void {
-  const { callback } = splitTail<unknown>(args)
-  doAccess(path).then(
+  const { options: mode, callback } = splitTail<unknown>(args)
+  doAccess(path, 'access', mode).then(
     () => { fromEventLoop(() => { callback(null) }) },
     (error) => { fromEventLoop(() => { callback(error as Error) }) }
   )

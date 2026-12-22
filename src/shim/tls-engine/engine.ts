@@ -225,22 +225,40 @@ export function loadedTlsEngine (): TlsEngine {
   return engine
 }
 
+let memory: WebAssembly.Memory | undefined
+
+const imports = (): WebAssembly.Imports => ({
+  wasi_snapshot_preview1: wasiImports(() => memory!),
+  orivon: callbackImports(() => engine!)
+} as unknown as WebAssembly.Imports)
+
+/** The engine over an instance, unless another load got there first. */
+function adopt (instance: WebAssembly.Instance): TlsEngine {
+  if (engine !== undefined) return engine
+  const exports = instance.exports as unknown as EngineExports
+  memory = exports.memory
+  engine = new TlsEngine(exports)
+  return engine
+}
+
 /** Loads and instantiates the engine once. A load that fails is forgotten, so the next call tries again. */
 export function loadTlsEngine (): Promise<TlsEngine> {
   loading ??= (async () => {
-    let memory: WebAssembly.Memory | undefined
+    if (engine !== undefined) return engine
     const module = await WebAssembly.compile(engineBytes() as unknown as BufferSource)
-    const instance = await WebAssembly.instantiate(module, {
-      wasi_snapshot_preview1: wasiImports(() => memory!),
-      orivon: callbackImports(() => engine!)
-    } as unknown as WebAssembly.Imports)
-    const exports = instance.exports as unknown as EngineExports
-    memory = exports.memory
-    engine = new TlsEngine(exports)
-    return engine
+    if (engine !== undefined) return engine
+    return adopt(await WebAssembly.instantiate(module, imports()))
   })().catch((error: unknown) => {
     loading = undefined
     throw error
   })
   return loading
+}
+
+/**
+ * The engine at once, for what Node answers synchronously (a SecureContext it refuses). A page's main thread compiles a
+ * module of this size synchronously.
+ */
+export function loadTlsEngineSync (): TlsEngine {
+  return engine ?? adopt(new WebAssembly.Instance(new WebAssembly.Module(engineBytes() as unknown as BufferSource), imports()))
 }

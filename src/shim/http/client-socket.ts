@@ -6,7 +6,6 @@
 
 import { Buffer } from 'buffer'
 import { combineHeaders, type ParsedResponseHead } from './parser.js'
-import { DISCRETE_HEADERS } from './request-parser.js'
 import { HTTPParser } from '../llhttp/http-parser.js'
 import { IncomingMessage } from './message.js'
 import { connResetError, toNodeError } from '../node-errors.js'
@@ -41,15 +40,9 @@ const RESPONSE = 2
 const LENIENT_ALL = 0x3ff
 
 /** A response's head from llhttp's flat name and value list, the headers combined as Node's `IncomingMessage` does. */
-function headOf (major: number, minor: number, pairs: readonly string[], statusCode: number, statusMessage: string): ParsedResponseHead {
-  const { headers } = combineHeaders(linesOf(pairs), { discrete: DISCRETE_HEADERS, cookieJoin: '; ' })
+function headOf (major: number, minor: number, pairs: readonly string[], statusCode: number, statusMessage: string, join: boolean): ParsedResponseHead {
+  const { headers } = combineHeaders(pairs, join)
   return { httpVersion: `${major}.${minor}`, statusCode, statusMessage, headers, rawHeaders: [...pairs] }
-}
-
-function linesOf (pairs: readonly string[]): string[] {
-  const lines: string[] = []
-  for (let i = 0; i + 1 < pairs.length; i += 2) lines.push(`${pairs[i] as string}: ${pairs[i + 1] as string}`)
-  return lines
 }
 
 function informationOf (head: ParsedResponseHead): Record<string, unknown> {
@@ -63,6 +56,12 @@ function informationOf (head: ParsedResponseHead): Record<string, unknown> {
     headers: head.headers,
     rawHeaders: head.rawHeaders
   }
+}
+
+function pairsOf (raw: readonly string[]): Array<[string, string]> {
+  const pairs: Array<[string, string]> = []
+  for (let at = 0; at + 1 < raw.length; at += 2) pairs.push([raw[at] as string, raw[at + 1] as string])
+  return pairs
 }
 
 /** 100 and 102 to 199: a final response follows. */
@@ -81,6 +80,7 @@ export function attachSocket (request: ClientRequest, socket: PooledSocket): voi
 
   const emitError = (error: Error): void => {
     hadError = true
+    request.observed?.done(error)
     request.emit('error', error)
   }
 
@@ -93,6 +93,7 @@ export function attachSocket (request: ClientRequest, socket: PooledSocket): voi
       detachData()
       socket.destroy()
       hadError = true
+      request.observed?.done(parsed)
       request.emit('error', parsed)
       return
     }
@@ -151,6 +152,7 @@ export function attachSocket (request: ClientRequest, socket: PooledSocket): voi
       request.emit('close')
     }
     request.outputData.length = 0
+    request.observed?.done()
     finishParser()
   })
 
@@ -210,10 +212,14 @@ export function attachSocket (request: ClientRequest, socket: PooledSocket): voi
       return 0
     }
     const response = new IncomingMessage(socket)
+    response.joinDuplicateHeaders = request.joinDuplicateHeaders
     response._setHead(head)
     response.req = request
     current = response
+    const answered = (): void => { request.observed?.answered(head.statusCode, head.statusMessage, head.httpVersion, pairsOf(head.rawHeaders)) }
     if (upgradeHead || request.method === 'CONNECT') {
+      answered()
+      request.observed?.done()
       response.upgrade = true
       upgraded = true
       request.res = response
@@ -226,6 +232,7 @@ export function attachSocket (request: ClientRequest, socket: PooledSocket): voi
       return 1
     }
     request.res = response
+    answered()
     if (request.shouldKeepAlive && !keepAlive && !request.upgradeOrConnect) request.shouldKeepAlive = false
     response.on('end', onResponseEnd)
     request.on('finish', onRequestFinish)
@@ -272,15 +279,16 @@ export function attachSocket (request: ClientRequest, socket: PooledSocket): voi
     pending = []
     const limit = (request.maxHeadersCount ?? 1000) * 2
     if (limit > 0) pairs = pairs.slice(0, limit)
-    return onResponse(headOf(major, minor, pairs, status, text), keepAlive, upgradeHead)
+    return onResponse(headOf(major, minor, pairs, status, text, request.joinDuplicateHeaders), keepAlive, upgradeHead)
   }
-  hooks[HTTPParser.kOnBody] = (chunk: Buffer): void => { if (current !== null && !current._pushBody(chunk)) socket.pause() }
+  hooks[HTTPParser.kOnBody] = (chunk: Buffer): void => { request.observed?.body(chunk); if (current !== null && !current._pushBody(chunk)) socket.pause() }
   hooks[HTTPParser.kOnMessageComplete] = (): void => {
     const response = current
     if (response === null || upgraded) return
-    if (pending.length > 0) response._setTrailers(linesOf(pending))
+    if (pending.length > 0) response._setTrailers(pending)
     pending = []
     complete = true
+    request.observed?.done()
     response._pushEnd()
   }
 

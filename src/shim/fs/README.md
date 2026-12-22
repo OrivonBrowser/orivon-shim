@@ -516,7 +516,9 @@ page cannot wait. Three routes get past it, all while the page does not return t
   request over the child's message channel and polls the helper's reply file, whose first four bytes, written last, say
   which request it answers. A reply is at most 2 MiB, so a longer file is asked in parts. The helper's file is plain
   JavaScript with no import, because it runs on the browser's own version of the shim, not the site's: it uses only the
-  `orivon` and `process` a forked child has. A new request is a new `op` there and in `sync-agent.ts`.
+  `orivon` and `process` a forked child has. A new request is a new `op` there and in `sync-agent.ts`. A synchronous
+  child (`op` `run`) is the one that needs more than that: the helper loads it from `orivon-shim-sync-run.js` beside
+  itself ([`../child-process/`](../child-process/)), and counts in the reply file while it runs.
 - **A posted write**, before the helper is up: `orivon.fs.writeFile` of a temporary name, seen by `stat`, then renamed.
 
 The helper is forked at the first call that could need it and ends on `pagehide`; one that has ended is replaced at the
@@ -571,3 +573,10 @@ a `SyncFileHandleWire` like a Worker's, with the helper holding the real handle.
   `writeSync` at the cursor goes after the `write` calls still unanswered. Before the helper is up, on a descriptor of
   `fs.open`, a `write` still unanswered and a `writeSync` behind it reach the disk by two routes, and the whole-file
   write of the second can replace the bytes of the first; a program that awaits its writes is not affected.
+
+## The programs the shim runs
+
+`../system-programs.ts` lists them and where they are looked for (`/bin`, `/usr/bin`, `node` at `process.execPath`);
+`system-bin.ts` is what `fs` answers there: executable, read only, no `orivon.fs` call, so the synchronous forms work
+on a page without a channel. A name nothing is installed under in those folders is `ENOENT`; every path outside them
+and the app's files stays `EACCES`. `/` still lists only the way to the app's files.

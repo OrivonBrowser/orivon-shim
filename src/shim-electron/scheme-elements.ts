@@ -3,9 +3,21 @@
 // gives the element that, while the element still reads the address the page wrote. A file the site serves keeps the
 // site's own address, which answers ranges, so a long video streams.
 //
+// A frame's document has the Web3site's origin through a `blob:` address, so only one that is the app's own
+// (`answer-source.ts`) is given so. A document an http or https handler makes, or another site's bytes under a scheme of
+// the app, is given in a frame sandboxed without `allow-same-origin`, which keeps the app out of its reach; another
+// site's answer to its own http or https address is left to the browser, which loads the address itself. An `<embed>`
+// cannot be sandboxed, so it is given only what is no document.
+//
 // Seen: the `src`, `href`, `poster` and `srcset` properties, `setAttribute`, and the markup the page parses or
 // writes. Not seen: a stylesheet's `url()`, a navigation (`<a href>`, a form), a worker's script.
+//
+// An address is taken off its element in the task that wrote it, before the browser asks for it: from a property, from
+// `setAttribute`, and from markup a script writes or clones. The browser's parser asks for what the page's own file names
+// as it reads it, before any script sees the element. Such an element is not loaded again: the listener is asked, and one
+// it cancels is taken away. A script held for the page host is left to it: it is asked for as it is put in the page.
 
+import { inertType, sourceOf } from './answer-source.js'
 import { servedPath } from './file-response.js'
 import type { ResourceType } from './web-request-filter.js'
 
@@ -13,6 +25,10 @@ export interface ElementDeps {
   /** Whether the shim loads `url` for an element of this kind. */
   readonly wants: (url: URL, type: ResourceType) => boolean
   readonly load: (url: URL, type: ResourceType) => Promise<Response>
+  /** The address the browser loads itself in place of the shim, as the frame of another site; `undefined` where the shim loads `url`. Rejects where the app stops it. */
+  readonly goes?: ((url: URL, type: ResourceType) => Promise<URL | undefined>) | undefined
+  /** For an address the browser can load too, and the app only hears of: the address the app says it goes to, `url` where it says nothing. Rejects where the app stops it. `undefined` where the app answers `url` itself. */
+  readonly asks?: ((url: URL, type: ResourceType) => Promise<URL> | undefined) | undefined
 }
 
 export interface ElementRealm {
@@ -20,6 +36,9 @@ export interface ElementRealm {
   readonly Element?: typeof Element | undefined
   readonly HTMLElement?: typeof HTMLElement | undefined
   readonly MutationObserver?: typeof MutationObserver | undefined
+  readonly Node?: typeof Node | undefined
+  readonly Document?: typeof Document | undefined
+  readonly ShadowRoot?: typeof ShadowRoot | undefined
   readonly URL?: typeof URL | undefined
   readonly Event?: typeof Event | undefined
   readonly [name: string]: unknown
@@ -44,6 +63,11 @@ const CLASSES: Readonly<Record<string, string>> = {
   iframe: 'HTMLIFrameElement', script: 'HTMLScriptElement', link: 'HTMLLinkElement', embed: 'HTMLEmbedElement', input: 'HTMLInputElement'
 }
 
+/** What a frame that is not the app's own may do, where the page gave it no `sandbox` of its own. */
+const APART = 'allow-scripts allow-forms allow-modals allow-pointer-lock allow-downloads allow-presentation allow-orientation-lock'
+/** `tokens`, a frame's `sandbox`, without the one that would give its document the page's origin. */
+const apartOf = (tokens: string | null): string => tokens === null ? APART : tokens.split(/\s+/).filter((token) => token !== '' && token.toLowerCase() !== 'allow-same-origin').join(' ')
+
 const NAMES = ['src', 'srcset', 'href', 'poster']
 const installed = new WeakSet<object>()
 
@@ -51,6 +75,8 @@ interface Held {
   /** What the page wrote, which every read answers. */
   readonly given: string
   blob?: string | undefined
+  /** What the shim wrote to the attribute in its place. */
+  wrote?: string | undefined
 }
 
 export function installSchemeElements (realm: ElementRealm, deps: ElementDeps): void {
@@ -81,20 +107,68 @@ export function installSchemeElements (realm: ElementRealm, deps: ElementDeps): 
     return url !== undefined && url.protocol !== 'blob:' && url.protocol !== 'data:' && deps.wants(url, type) ? url : undefined
   }
 
+  /** The frames whose document is kept apart from the page, with the `sandbox` the page gave each. */
+  const apart = new WeakMap<Element, { sandbox: string | null, watch: MutationObserver }>()
+  const keepApart = (frame: Element): void => {
+    const held = apart.get(frame)
+    if (held !== undefined) return
+    const sandbox = native.get.call(frame, 'sandbox')
+    // What the page writes there later is taken the same way: a frame that loads again reads the attribute again.
+    const watch = new Observer(() => {
+      const now = native.get.call(frame, 'sandbox')
+      const wanted = apartOf(now)
+      if (now === wanted) return
+      const entry = apart.get(frame)
+      if (entry !== undefined) entry.sandbox = now
+      native.set.call(frame, 'sandbox', wanted)
+    })
+    apart.set(frame, { sandbox, watch })
+    native.set.call(frame, 'sandbox', apartOf(sandbox))
+    watch.observe(frame, { attributes: true, attributeFilter: ['sandbox'] })
+  }
+  /** The frame is given another address: its `sandbox` is the page's again. */
+  const letIn = (frame: Element): void => {
+    const held = apart.get(frame)
+    if (held === undefined) return
+    held.watch.disconnect()
+    apart.delete(frame)
+    if (held.sandbox === null) native.remove.call(frame, 'sandbox')
+    else native.set.call(frame, 'sandbox', held.sandbox)
+  }
+
+  /** The element no longer loads what the shim gave it for `name`. */
   const release = (element: Element, name: string): void => {
     const held = state.get(element)?.get(name)
     state.get(element)?.delete(name)
     if (held?.blob !== undefined) PageURL.revokeObjectURL(held.blob)
+    // After its address is gone, so the document still shown cannot load itself again in the page's origin.
+    if (name === 'src') letIn(element)
   }
 
-  /** The address to give the element for `url`: the site's own for a file it serves, else a `blob:` of the answer. */
-  const addressFor = async (url: URL, type: ResourceType): Promise<{ address: string, blob: boolean }> => {
+  /** The address to give the element for `url`: the site's own for a file it serves, else a `blob:` of the answer. `apart`: its document is not the app's own. */
+  const addressFor = async (url: URL, type: ResourceType): Promise<{ address: string, blob: boolean, apart?: boolean }> => {
+    const to = await deps.goes?.(url, type)
+    if (to !== undefined) return to.href === url.href || !deps.wants(to, type) ? { address: to.href, blob: false } : await addressFor(to, type)
     const answer = await deps.load(url, type)
     if (!answer.ok && answer.status !== 0) throw new Error(`${String(answer.status)}`)
     const path = servedPath(answer)
     if (path !== undefined) {
       await answer.body?.cancel().catch(() => {})
       return { address: path.split('/').map(encodeURIComponent).join('/'), blob: false }
+    }
+    if (type === 'subFrame' || type === 'object') {
+      const { own, site } = sourceOf(url.href, answer)
+      if (!own && site !== undefined && (url.protocol === 'http:' || url.protocol === 'https:')) {
+        await answer.body?.cancel().catch(() => {})
+        return { address: url.href, blob: false }
+      }
+      if (!own && !inertType(answer.headers.get('content-type'))) {
+        if (type === 'object') {
+          await answer.body?.cancel().catch(() => {})
+          throw new Error(`a document that is not the app's own cannot be embedded: '${url.href}'`)
+        }
+        return { address: PageURL.createObjectURL(await answer.blob()), blob: true, apart: true }
+      }
     }
     return { address: PageURL.createObjectURL(await answer.blob()), blob: true }
   }
@@ -138,13 +212,15 @@ export function installSchemeElements (realm: ElementRealm, deps: ElementDeps): 
       try {
         const parts = await Promise.all(candidates.map(async (candidate) => {
           const url = wanted(candidate.url, type)
-          if (url === undefined) return { address: candidate.url, rest: candidate.rest }
-          const { address, blob } = await addressFor(url, type)
+          if (url === undefined) return { address: candidate.url, rest: candidate.rest, apart: false }
+          const { address, blob, apart } = await addressFor(url, type)
           if (blob) { keep(element, address); held.blob = address }
-          return { address, rest: candidate.rest }
+          return { address, rest: candidate.rest, apart }
         }))
         if (state.get(element)?.get(name) !== held) return
-        native.set.call(element, name, parts.map((part) => part.rest === '' ? part.address : `${part.address} ${part.rest}`).join(', '))
+        if (parts.some((part) => part.apart === true)) keepApart(element)
+        held.wrote = parts.map((part) => part.rest === '' ? part.address : `${part.address} ${part.rest}`).join(', ')
+        native.set.call(element, name, held.wrote)
         reload(element)
       } catch (error) {
         if (state.get(element)?.get(name) !== held) return
@@ -211,32 +287,107 @@ export function installSchemeElements (realm: ElementRealm, deps: ElementDeps): 
     }
   }
 
-  const seen = (element: Element): void => {
+  /** The browser has begun to load what `value` names: the app is asked, and what it stops is taken off the element. Answers whether that is all there is to do. */
+  const ask = (element: Element, name: string, value: string): boolean => {
+    const type = typeOf(element, name)
+    const url = type === undefined || name === 'srcset' ? undefined : wanted(value, type)
+    const answer = type === undefined || url === undefined ? undefined : deps.asks?.(url, type)
+    if (url === undefined || answer === undefined) return false
+    const held: Held = { given: value }
+    const map = state.get(element) ?? new Map<string, Held>()
+    state.set(element, map)
+    map.set(name, held)
+    const mine = (): boolean => map.get(name) === held && native.get.call(element, name) === value
+    answer.then((to) => {
+      if (to.href === url.href || !mine() || type === 'script') return
+      held.wrote = to.href
+      native.set.call(element, name, to.href)
+      reload(element)
+    }, () => {
+      // A script of the parser's has run by now, or runs whatever its element reads.
+      if (!mine() || type === 'script') return
+      // A frame that lost its address keeps the document it was given.
+      if (type === 'subFrame') {
+        held.wrote = 'about:blank'
+        native.set.call(element, name, held.wrote)
+      } else native.remove.call(element, name)
+      fail(element)
+    })
+    return true
+  }
+
+  const HELD_BACK = /^orivon\/held$/i
+  /** `parsed`: the browser's parser made the element, and asks for what it names. A frame begins to load as it is put in the page, whoever did. */
+  const seen = (element: Element, parsed: boolean): void => {
+    const begun = parsed || tagOf(element) === 'iframe'
+    if (tagOf(element) === 'script' && HELD_BACK.test(native.get.call(element, 'type') ?? '')) return
     for (const name of Object.keys(LOADS[tagOf(element)] ?? {})) {
       const value = native.get.call(element, name)
-      if (value !== null && state.get(element)?.get(name)?.given !== value) take(element, name, value)
+      const held = state.get(element)?.get(name)
+      if (value === null || held?.given === value || held?.wrote === value) continue
+      if (!begun || !ask(element, name, value)) take(element, name, value)
     }
   }
   const selector = NAMES.map((name) => `[${name}]`).join(',')
-  const scan = (node: Node): void => {
-    if (node.nodeType !== 1) return
-    const element = node as Element
-    seen(element)
-    for (const inner of element.querySelectorAll(selector)) seen(inner)
+  const scan = (node: Node, parsed: boolean): void => {
+    if (node.nodeType !== 1 && node.nodeType !== 11) return
+    if (node.nodeType === 1) seen(node as Element, parsed)
+    for (const inner of (node as Element | DocumentFragment).querySelectorAll(selector)) seen(inner, parsed)
   }
+
+  // Markup a script writes, and copies it makes: seen in the same task, before an image is asked for.
+  /** Wraps the setter `name` of `prototype`; `made` is what the markup is in once written. */
+  const wrapMarkup = (prototype: object | undefined, name: string, made: (target: Element) => Node | null): void => {
+    const descriptor = prototype === undefined ? undefined : Object.getOwnPropertyDescriptor(prototype, name)
+    if (prototype === undefined || descriptor?.set === undefined) return
+    const { set } = descriptor
+    // orivon:locked-global -- the page's own element prototype, its accessor wrapped and left configurable as it was
+    Object.defineProperty(prototype, name, {
+      ...descriptor,
+      set (this: Element, value: unknown) {
+        const root = made(this)
+        set.call(this, value)
+        if (root !== null) scan(root, false)
+      }
+    })
+  }
+  wrapMarkup(ElementClass.prototype, 'innerHTML', (target) => target)
+  wrapMarkup(realm.ShadowRoot?.prototype, 'innerHTML', (target) => target)
+  wrapMarkup(ElementClass.prototype, 'outerHTML', (target) => target.parentNode)
+  /** Wraps the method `name` of `prototype`; `made` is what it put or made markup in. */
+  const wrapMethod = (prototype: object | undefined, name: string, made: (target: Element, result: unknown) => Node | null): void => {
+    const own = prototype === undefined ? undefined : Object.getOwnPropertyDescriptor(prototype, name)
+    const method = own?.value as ((...args: unknown[]) => unknown) | undefined
+    if (prototype === undefined || typeof method !== 'function') return
+    // orivon:locked-global -- the page's own prototype, its method wrapped and left configurable and writable as it was
+    Object.defineProperty(prototype, name, {
+      ...own,
+      value: function (this: Element, ...args: unknown[]): unknown {
+        const result = method.apply(this, args)
+        const root = made(this, result)
+        if (root !== null) scan(root, false)
+        return result
+      }
+    })
+  }
+  wrapMethod(ElementClass.prototype, 'insertAdjacentHTML', (target) => target.parentNode ?? target)
+  wrapMethod(realm.Node?.prototype, 'cloneNode', (_target, copy) => copy as Node)
+  wrapMethod(realm.Document?.prototype, 'importNode', (_target, copy) => copy as Node)
+
   new Observer((records) => {
     for (const record of records) {
-      if (record.type === 'childList') for (const node of record.addedNodes) scan(node)
+      if (record.type === 'childList') for (const node of record.addedNodes) scan(node, true)
       else {
         const element = record.target as Element
         const name = record.attributeName ?? ''
         const value = native.get.call(element, name)
         const held = state.get(element)?.get(name)
-        // Its own removal, or the `blob:` the shim wrote.
-        if (value === null || value === held?.blob || held?.given === value) continue
+        // Its own removal, or what the shim wrote.
+        if (value === null || value === held?.wrote || held?.given === value) continue
+        release(element, name)
         if (!value.startsWith('blob:')) take(element, name, value)
       }
     }
   }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: NAMES })
-  scan(document.documentElement)
+  scan(document.documentElement, true)
 }

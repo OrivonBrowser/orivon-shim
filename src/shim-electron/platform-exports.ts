@@ -63,7 +63,6 @@ export function createPlatformExports (realm: PlatformRealm, View: (new () => ob
     systemPreferences,
     inAppPurchase: emitterWithout([]),
     pushNotifications: emitterWithout([]),
-    netLog: { currentlyLogging: false, currentlyLoggingPath: '' },
     ShareMenu,
     TouchBar,
     WebSocket: realm.WebSocket ?? (globalThis as { WebSocket?: unknown }).WebSocket,

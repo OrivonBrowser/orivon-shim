@@ -1,8 +1,8 @@
 // `Atomics.wait` on a page's main thread, which the platform refuses and Node does not: the wait spins, so the page is
 // stopped as Node's main thread is, and uses a processor meanwhile. What a stopped page can still do for the threads it
 // waits on is done from inside the spin:
-// - a Web Worker starts only through its maker's event loop, so a bundle that waits and starts threads keeps one spare
-//   Worker started ahead, which the next `new Worker` takes (child-process/thread.ts);
+// - a Web Worker starts only through its maker's event loop, so a bundle that waits and starts threads has them made by a
+//   Worker of its own, whose loop is never held (thread-maker.ts; child-process/thread.ts);
 // - a thread's `orivon.fs` calls are served by the page, which keeps them in shared memory the spin reads
 //   (orivon-server.ts), and answers with the page's own synchronous calls.
 // A call with no synchronous form (the network) waits for the page. One registry of a registered symbol is shared by every
@@ -11,9 +11,11 @@
 import { refuseShim } from '../errors.js'
 import type { SyncOrivonFs } from '../fs/sync-orivon.js'
 // Through the folder's name, which the runtime's build resolves to its own launcher (launch-self.ts).
-import { createChildWorker } from '../worker/launch.js'
+import { childWorkerUrl, createChildWorker } from '../worker/launch.js'
+import { LinkedWorker } from './linked-worker.js'
 import { Mailbox } from './port-mailbox.js'
 import { createChannelBuffer, hasSharedMemory } from './sync-channel.js'
+import { startThreadMaker, type ToThreadMaker } from './thread-maker.js'
 
 /** The page's blocking `fs`, which a wait answers its threads' calls with: fs/sync-orivon.ts's, loaded by `worker_threads`. */
 export interface PageFs {
@@ -28,24 +30,26 @@ export interface PageMail {
   readonly replies: SharedArrayBuffer
 }
 
-interface Spare {
+interface Maker {
   readonly worker: Worker
   ready: boolean
-  /** Settled once the Worker is ready, or when it is clear that it will not be. */
+  /** Settled once the maker is up, or when it is clear that it will not be. */
   readonly settled: Promise<void>
+  /** Threads asked for before it was up. */
+  readonly asked: Map<object, LinkedWorker>
 }
 
-/** How long a program is held for a spare that says nothing, as one a policy keeps from starting does. */
-const SPARE_WAIT_MS = 5000
+/** How long a program is held for a maker that says nothing, as one a policy keeps from starting does. */
+const MAKER_WAIT_MS = 5000
 
 interface Registry {
   /** A bundle here names `Atomics.wait`. */
   waits: boolean
-  /** A copy of `worker_threads` here, on a page that can start threads, says how to prepare the spare. */
+  /** A copy of `worker_threads` here, on a page that can start threads, says how to start the maker of its threads. */
   warm?: () => void
-  spare?: Spare
+  maker?: Maker
   pageFs?: PageFs
-  /** Threads started with no spare ready, which cannot run until the page's code returns. */
+  /** Threads asked for before the maker was up, which cannot run until the page's code returns. */
   readonly unstarted: Set<object>
   /** Threads that can run. */
   readonly running: Set<object>
@@ -78,20 +82,20 @@ export function mayBlock (): boolean {
   return blocks
 }
 
-/** The bundle names `Atomics.wait`: where it also has `worker_threads`, a spare is made now. */
+/** The bundle names `Atomics.wait`: where it also has `worker_threads`, the maker of its threads starts now. */
 export function noteWaits (): void {
   const state = registry()
   state.waits = true
   state.warm?.()
 }
 
-/** `worker_threads` is loaded on a page that may start threads ahead; `prepare` runs once, when a wait is also there. */
-export function offerSpares (prepare: () => void): void {
+/** `worker_threads` is loaded on a page that may wait on its threads; `prepare` runs once, when a wait is also there. */
+export function offerThreads (prepare: () => void): void {
   if (mayBlock() || !hasSharedMemory()) return
   const state = registry()
   let prepared = false
   state.warm = () => {
-    prepareSpare()
+    startMaker()
     if (!prepared) { prepared = true; prepare() }
   }
   if (state.waits) state.warm()
@@ -105,10 +109,10 @@ export function pageFs (): PageFs | undefined {
   return registry().pageFs
 }
 
-/** The spare's readiness, or undefined where there is none to wait for. */
-export function spareSettled (): Promise<void> | undefined {
-  const spare = registry().spare
-  return spare === undefined || spare.ready ? undefined : spare.settled
+/** Settled once a thread started now can run while the page waits, or undefined where there is nothing to wait for. */
+export function threadsSettled (): Promise<void> | undefined {
+  const maker = registry().maker
+  return maker === undefined || maker.ready ? undefined : maker.settled
 }
 
 /** Whether a thread started now must be kept runnable for a wait. */
@@ -116,44 +120,61 @@ export function pageWaits (): boolean {
   return registry().waits && !mayBlock() && hasSharedMemory()
 }
 
-function prepareSpare (): void {
+function startMaker (): void {
   const state = registry()
-  if (state.spare !== undefined) return
+  if (state.maker !== undefined) return
   let worker: Worker
   try {
-    worker = createChildWorker('WorkerThread')
+    worker = startThreadMaker(childWorkerUrl())
   } catch {
     return
   }
   let settle = (): void => {}
-  const spare: Spare = { worker, ready: false, settled: new Promise<void>((resolve) => { settle = resolve }) }
-  state.spare = spare
-  // The Worker answers once its runtime runs; it takes a message posted while the page spins from the task after that.
-  worker.onmessage = () => { setTimeout(() => { spare.ready = true; settle() }, 0) }
-  worker.onerror = (event) => { event.preventDefault(); settle(); if (state.spare === spare) delete state.spare }
-  setTimeout(settle, SPARE_WAIT_MS)
-  worker.postMessage({ type: 'warm' })
+  const maker: Maker = { worker, ready: false, settled: new Promise<void>((resolve) => { settle = resolve }), asked: new Map() }
+  state.maker = maker
+  // It answers once it runs, and takes a message posted while the page spins from the task after that.
+  worker.onmessage = () => {
+    setTimeout(() => {
+      maker.ready = true
+      for (const thread of maker.asked.keys()) if (state.unstarted.delete(thread)) state.running.add(thread)
+      maker.asked.clear()
+      settle()
+    }, 0)
+  }
+  worker.onerror = (event) => {
+    event.preventDefault()
+    if (state.maker === maker) delete state.maker
+    for (const linked of maker.asked.values()) linked.fail(event.message)
+    maker.asked.clear()
+    settle()
+  }
+  setTimeout(settle, MAKER_WAIT_MS)
 }
 
 /**
- * The Worker a new thread runs in: the spare where there is one, with another made behind it. `thread` is what
- * `threadEnded` is told. A thread that got no ready spare cannot start while the page waits.
+ * The Worker a new thread runs in, made where the page's wait does not hold it. `thread` is what `threadEnded` is told.
+ * A thread asked for before the maker is up cannot start while the page waits.
  */
-export function takeThreadWorker (thread: object, name: string): Worker {
+export function takeThreadWorker (thread: object, name: string): Worker | LinkedWorker {
   const state = registry()
-  const spare = state.spare
-  delete state.spare
-  const worker = spare === undefined ? createChildWorker(name) : spare.worker
-  worker.onmessage = null
-  worker.onerror = null
-  if (spare?.ready === true) state.running.add(thread)
-  else {
+  startMaker()
+  const { maker } = state
+  if (maker === undefined) {
+    const worker = createChildWorker(name)
     state.unstarted.add(thread)
     worker.addEventListener('message', () => {
       if (state.unstarted.delete(thread)) state.running.add(thread)
     }, { once: true })
+    return worker
   }
-  prepareSpare()
+  const { port1, port2 } = new MessageChannel()
+  maker.worker.postMessage({ link: port2 } satisfies ToThreadMaker, [port2])
+  const worker = new LinkedWorker(port1)
+  if (maker.ready) state.running.add(thread)
+  else {
+    state.unstarted.add(thread)
+    maker.asked.set(thread, worker)
+  }
   return worker
 }
 

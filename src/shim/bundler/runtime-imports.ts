@@ -17,7 +17,7 @@ const isString = (node: AnyNode): boolean => node.type === 'Literal' && typeof n
 const isPlainTemplate = (node: AnyNode): boolean => node.type === 'TemplateLiteral' && node.expressions.length === 0
 
 /** Whether esbuild bundles what this argument names: a literal, a choice of two, or a `./` pattern it globs. */
-function esbuildBundles (argument: AnyNode): boolean {
+export function esbuildBundles (argument: AnyNode): boolean {
   if (isString(argument) || isPlainTemplate(argument)) return true
   if (argument.type === 'ConditionalExpression') return isString(argument.consequent) && isString(argument.alternate)
   if (argument.type === 'TemplateLiteral') return RELATIVE.test(argument.quasis[0].value.raw)

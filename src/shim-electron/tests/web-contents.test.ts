@@ -28,7 +28,7 @@ function openPage (): { host: PageHost, domReady: () => void } {
   return { host, domReady }
 }
 
-function make (given: { page?: PageHost, config?: BootConfig | null } = {}) {
+function make (given: { page?: PageHost, config?: BootConfig | null, accept?: () => void } = {}) {
   const tasks = manualTasks()
   const log: string[] = []
   const realm = fakeWindow()
@@ -37,7 +37,7 @@ function make (given: { page?: PageHost, config?: BootConfig | null } = {}) {
   const env = fakeEnv(tasks, log, { global: realm, config: given.config ?? null, electron: () => electron, ...(given.page === undefined ? {} : { page: given.page }) })
   const parts = { ...env, ipc: fakeIpcBus(env), app: fakeAppCore(env) }
   const window = new EventEmitter()
-  const seat: PageSeat = { foreign: false, realm: () => realm, host: () => env.page, whenHost: async () => env.page, window: () => window, accept: () => {} }
+  const seat: PageSeat = { foreign: false, realm: () => realm, host: () => env.page, whenHost: async () => env.page, window: () => window, accept: given.accept ?? (() => {}) }
   const contents = new WebContents(parts, 1, seat)
   const loaded = async (address = 'app://bundle/index.html'): Promise<void> => { await Promise.all([contents.loadURL(address), tasks.drain()]) }
   return { tasks, log, realm, electron, env, parts, contents, window, loaded, ipcRenderer: sideOf(contents).ipcRenderer }
@@ -189,6 +189,14 @@ describe('webContents: the page it shows', () => {
     const outcome = expect(failed).rejects.toThrow('from the page')
     await tasks.drain()
     await outcome
+  })
+
+  it('executeJavaScript rejects after a first load that failed, and the contents is not loading', async () => {
+    const { host } = openPage()
+    const { tasks, contents } = make({ page: { ...host, held: true }, accept: () => { throw new Error('no such page') } })
+    await Promise.all([expect(contents.loadURL('app://bundle/index.html')).rejects.toThrow('no such page'), tasks.drain()])
+    expect(contents.isLoading()).toBe(false)
+    await Promise.all([expect(contents.executeJavaScript('1 + 1')).rejects.toMatchObject({ name: 'ElectronShimError' }), tasks.drain()])
   })
 
   it('insertCSS adds a style the key removes again', async () => {

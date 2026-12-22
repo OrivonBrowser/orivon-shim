@@ -22,7 +22,7 @@ interface Rig {
 }
 
 /** A load over a held page, or over `host`. `foreign` makes it a later window's: its page host arrives when the test says. */
-function rig (given: { foreign?: boolean, host?: PageHost, accept?: (address: string) => void } = {}): Rig {
+function rig (given: { foreign?: boolean, host?: PageHost, accept?: (address: string) => void, before?: () => Promise<void> | undefined, renew?: (address: string) => void } = {}): Rig {
   const tasks = manualTasks()
   const log: string[] = []
   const reported: unknown[] = []
@@ -43,7 +43,7 @@ function rig (given: { foreign?: boolean, host?: PageHost, accept?: (address: st
     accept: given.accept ?? (() => {})
   }
   const env = { task: tasks.task, report: (error: unknown) => { reported.push(error) } }
-  const load = createPageLoad(env, { contents, seat, frame: { routingId: 7, processId: 9 }, open: () => { log.push('ipc: open') } })
+  const load = createPageLoad(env, { contents, seat, frame: { routingId: 7, processId: 9 }, open: () => { log.push('ipc: open') }, before: given.before })
   for (const { on, event } of LOAD_EVENTS) (on === 'window' ? window : contents).on(event, () => { log.push(`${on}: ${event}`) })
   return { tasks, log, reported, realm, contents, window, load, arrive }
 }
@@ -123,6 +123,34 @@ describe('the first load of a window', () => {
     expect(seen).toHaveLength(2)
     expect(seen[0]).toEqual([expect.objectContaining({ defaultPrevented: false })])
     expect(seen[1]).toEqual([expect.objectContaining({ defaultPrevented: false }), true, 9, 7])
+  })
+
+  it('names the address of a bare host with the root\'s slash, and a file as answered with 200', async () => {
+    for (const [given, address, ...status] of [['app://-', 'app://-/', -1, ''], ['mem://h?a=1#b', 'mem://h/?a=1#b', -1, ''], ['file:///orivon/app/a.html', 'file:///orivon/app/a.html', 200, 'OK']]) {
+      const { load, contents, tasks } = rig()
+      const heard: unknown[] = []
+      contents.on('did-navigate', (_event: unknown, ...args: unknown[]) => { heard.push(args) })
+      const loading = load.load(String(given))
+      expect(load.address).toBe(address)
+      await tasks.drain()
+      await loading
+      expect(heard).toEqual([[address, ...status]])
+    }
+  })
+
+  it('that fails once begun tells did-fail-load, then dom-ready, did-finish-load and did-stop-loading, as the page Electron shows for it does', async () => {
+    const error = Object.assign(new Error('ERR_UNEXPECTED (-9) loading \'app://-/throws\''), { errno: -9, code: 'ERR_UNEXPECTED' })
+    const tasks = manualTasks()
+    const { load, contents, tasks: own } = rig({ host: { ...fakePageHost(tasks, []), whenDomReady: async () => { throw error } } })
+    const heard: unknown[] = []
+    for (const name of ['did-fail-load', 'dom-ready', 'did-finish-load', 'did-stop-loading']) contents.on(name, (_event: unknown, ...args: unknown[]) => { heard.push([name, ...args.slice(0, 3)]) })
+    const loading = load.load('app://-/throws')
+    loading.catch(() => {})
+    await own.drain()
+    await expect(loading).rejects.toBe(error)
+    await own.drain()
+    expect(heard.map((each) => (each as unknown[]).slice(0, 3))).toEqual([['did-fail-load', -9, 'ERR_UNEXPECTED'], ['dom-ready'], ['did-finish-load'], ['did-stop-loading']])
+    expect([load.loading, load.address]).toEqual([false, 'app://-/throws'])
   })
 
   it('is still loading inside a did-finish-load listener and no longer inside did-stop-loading', async () => {
@@ -247,5 +275,72 @@ describe('a later load of a loaded window', () => {
     expect(log.filter((line) => line === 'window: ready-to-show')).toHaveLength(1)
     expect(log.at(-1)).toBe('second resolved')
     expect(realm.historyCalls).toEqual(['push /index.html#/next'])
+  })
+})
+
+describe('what a held page waits for', () => {
+  it('is there before the page is let go', async () => {
+    let done = (): void => {}
+    const wanted = new Promise<void>((resolve) => { done = resolve })
+    const { tasks, log, load } = rig({ before: () => wanted })
+    const loaded = load.load('app://bundle/index.html')
+    await tasks.drain()
+    expect(log).toEqual(['webContents: did-start-loading'])
+    done()
+    await tasks.drain()
+    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    await tasks.drain()
+    await loaded
+    expect(log.slice(1, 3)).toEqual(['page: preload', 'page: scripts'])
+  })
+})
+
+/** A held page whose `load` never comes, as with an image that never answers. */
+function neverLoads (tasks: ManualTasks, log: string[]): PageHost {
+  const real = fakePageHost(tasks, log)
+  return {
+    get held () { return real.held },
+    release: () => { real.release() },
+    whenDomReady: async () => { await real.whenDomReady() },
+    whenPainted: async () => { await real.whenPainted() },
+    whenLoaded: async () => await new Promise<void>(() => {}),
+    paint: () => {},
+    showError: () => {}
+  }
+}
+
+describe('a load asked while one is under way', () => {
+  const said = (load: Promise<void>): Promise<string> => load.then(() => 'resolved', (error: { code?: string, errno?: number }) => `${String(error.code)} ${String(error.errno)}`)
+
+  it('ends the first, whose promise rejects with ERR_ABORTED, and loads, stopping once', async () => {
+    const own = manualTasks()
+    const { tasks, log, contents, load } = rig({ host: neverLoads(own, []) })
+    const stops: string[] = []
+    contents.on('did-stop-loading', () => { stops.push('stop') })
+    contents.on('did-fail-load', (_event: unknown, code: number) => { log.push(`failed ${String(code)}`) })
+    const run = async (): Promise<void> => { for (let at = 0; at < 6; at++) { await tasks.drain(); await own.drain() } }
+    const one = said(load.load('app://bundle/index.html'))
+    await run()
+    const two = said(load.load('app://bundle/two.html'))
+    await run()
+    expect([await one, await two, load.loading, load.address, stops.length]).toEqual(['ERR_ABORTED -3', 'resolved', false, 'app://bundle/two.html', 1])
+    expect(log.filter((line) => line.startsWith('failed'))).toEqual(['failed -3'])
+  })
+
+  it('lets a held page go when the first had not', async () => {
+    const { tasks, log, load } = rig({ before: () => new Promise<void>(() => {}) })
+    const one = said(load.load('app://bundle/index.html'))
+    await tasks.drain()
+    const two = load.load('app://bundle/two.html')
+    await tasks.drain()
+    expect([await one, log.includes('page: scripts')]).toEqual(['ERR_ABORTED -3', false])
+    void two.catch(() => {})
+  })
+
+  it('a failed load stops loading, and is failed until the next', async () => {
+    const { tasks, load } = rig({ accept: () => { throw new Error('no such page') } })
+    const one = said(load.load('app://bundle/index.html'))
+    await tasks.drain()
+    expect([(await one).startsWith('undefined'), load.loading, load.failed]).toEqual([true, false, true])
   })
 })

@@ -10,18 +10,25 @@
 //   path, so that modules, `import()`, `url()` and `@import` work as in any page;
 // - a classic script the handler makes at run time, and an inline one, is evaluated (the policy allows `eval`), so
 //   its top-level `let` and `const` are its own;
-// - a module the handler makes at run time, and an inline module that imports, cannot run;
+// - a module the handler makes at run time, and an inline one, is linked from its source (`esm-link.ts`): what it
+//   imports is read through the handler, and `import.meta.url` is the app's address;
 // - any other resource the handler makes at run time is given to its element as `data:`, a stylesheet as a `<style>`.
 //
 // The page's `fetch` and `XMLHttpRequest` of its own paths ask the handler, under the address the app knows.
+//
+// A document that is not the app's own (`answer-source.ts`) is never written so: `apart` says what the tab shows instead.
 
 import { loadBundle, createPageHost, freshScript } from './page-hold.js'
+import { createLinker, moduleToolkit, type Linker, type Toolkit } from './esm-link.js'
+import { sourceOf } from './answer-source.js'
+import { holdScripts } from './held-script.js'
 import { netErrorCode } from './protocol-callbacks.js'
 import { openToSchemes, type SchemeRealm } from './scheme-fetch.js'
 import { typeOfPath } from './file-response.js'
 import type { SchemeTable } from './protocol.js'
-import { HELD_KIND_ATTRIBUTE, HELD_SCRIPT_TYPE, RUNTIME_GLOBAL, type BootEnv, type BootStep, type RealmGlobal, type RuntimeEnv } from './seams.js'
+import { HELD_KIND_ATTRIBUTE, RUNTIME_GLOBAL, type BootEnv, type BootStep, type RealmGlobal, type RuntimeEnv } from './seams.js'
 import { installPageRequire } from './require.js'
+import type { IsolatedDocument } from './isolated-page.js'
 import { APP_ADDRESS, type PageWindow } from './window-load.js'
 
 /** A served document the tab is about to put in a frame. */
@@ -31,19 +38,26 @@ export interface ServedDocument {
   readonly statusText: string
   /** Puts the document in `frame`, which has loaded its empty document, and boots it. */
   readonly write: (frame: HTMLIFrameElement) => Promise<void>
-  /** Hears the frame's navigations from here on; `go` is given the app's address of one the frame must not do itself. */
-  readonly watch: (frame: HTMLIFrameElement, go: (address: string) => void) => void
+  /** Hears the frame's navigations from here on; `go` is given the app's address of one the frame must not do itself, and what it sends where a form posts. */
+  readonly watch: (frame: HTMLIFrameElement, go: (address: string, posted?: PostedForm) => void) => void
+  /** Present where the document is not the app's own (`answer-source.ts`), and `write` is then never called: the site it came from, or the document to show apart from the app. */
+  readonly apart?: { readonly site: string } | IsolatedDocument
+}
+
+/** A form posted to an address of the scheme, as the request the handler is asked with. */
+export interface PostedForm {
+  readonly method: 'POST'
+  readonly body: URLSearchParams | FormData | Blob
 }
 
 export interface ServedPages {
   /** Rejects as Electron's `loadURL` does when the handler answers no document. */
-  load: (url: string, schemes: SchemeTable) => Promise<ServedDocument>
+  load: (url: string, schemes: SchemeTable, posted?: PostedForm) => Promise<ServedDocument>
 }
 
 const STATUS_TEXT: Readonly<Record<number, string>> = {
   200: 'OK', 201: 'Created', 204: 'No Content', 403: 'Forbidden', 404: 'Not Found', 500: 'Internal Server Error', 503: 'Service Unavailable'
 }
-const RUNNABLE = /^(|text\/javascript|application\/javascript|module)$/i
 const RESOURCES = 'img[src], img[srcset], source[src], source[srcset], video[src], video[poster], audio[src], track[src], input[type=image][src], link[href]'
 
 /** What Electron's `loadURL` rejects with, and what `did-fail-load` is told. */
@@ -61,20 +75,38 @@ function dataUrl (bytes: Uint8Array, type: string): string {
   return `data:${type.split(';')[0] ?? ''};base64,${btoa(text)}`
 }
 
+/** The body a form of `kind` (its `enctype`) sends for `fields`: a file goes by its name alone unless the form is multipart. */
+export function postedForm (fields: FormData, kind: string): PostedForm {
+  if (kind === 'multipart/form-data') return { method: 'POST', body: fields }
+  const pairs = Array.from(fields.entries(), ([name, value]): [string, string] => [name, typeof value === 'string' ? value : value.name])
+  if (kind !== 'text/plain') return { method: 'POST', body: new URLSearchParams(pairs) }
+  return { method: 'POST', body: new Blob([pairs.map(([name, value]) => `${name}=${value}\r\n`).join('')], { type: 'text/plain' }) }
+}
+
+/** The `enctype` of the form a navigation comes from: `source` is its submit button, or the form where no button was pressed. */
+function enctypeOf (source: { form?: { enctype?: string } | null, enctype?: string, formEnctype?: string } | null | undefined): string {
+  // A button with no `formenctype` answers the empty string, and the form's own then holds.
+  const button = source?.formEnctype ?? ''
+  return button !== '' ? button : (source?.form ?? source)?.enctype ?? 'application/x-www-form-urlencoded'
+}
+
 /** `env` is the tab's: its realm, its config and its `orivon`. */
 export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedPages {
   const tab = env.global
   const config = env.config
 
-  const load = async (address: string, schemes: SchemeTable): Promise<ServedDocument> => {
+  const load = async (address: string, schemes: SchemeTable, posted?: PostedForm): Promise<ServedDocument> => {
     const url = new URL(address)
     let answer: Response
-    let html: string
-    try {
-      answer = await schemes.serve(new Request(address))
-      html = await answer.text()
-    } catch (error) { throw loadError(address, error) }
+    try { answer = await schemes.serve(new Request(address, posted)) } catch (error) { throw loadError(address, error) }
+    const source = sourceOf(address, answer)
     const at = new URL(answer.url === '' ? address : answer.url)
+    const said = { url: at.href, status: answer.status, statusText: answer.statusText === '' ? STATUS_TEXT[answer.status] ?? '' : answer.statusText }
+    if (source.site !== undefined) {
+      await answer.body?.cancel().catch(() => {})
+      return { ...said, write: async () => {}, watch: () => {}, apart: { site: source.site } }
+    }
+    const html = await answer.text().catch((error: unknown) => { throw loadError(address, error) })
     const site = new URL(tab.location?.href ?? '').origin
     const appOrigin = `${at.protocol}//${at.host}`
     // An address of a host alone (`app://-`) has no path: it is the root.
@@ -97,10 +129,13 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
       let to: URL
       try { to = new URL(value, base) } catch { return undefined }
       if (!schemes.handles(to)) return undefined
+      // A page apart from the app reads what it is given here, so it is given its own address's alone.
+      if (!source.own && (to.protocol !== at.protocol || to.host !== at.host)) return undefined
       const given = await schemes.serve(new Request(to.href))
       if (!given.ok) return undefined
       const bytes = new Uint8Array(await given.arrayBuffer())
-      for (const path of new Set([to.pathname, folder + to.pathname])) {
+      // A frame apart from the app is given the bytes: it may not read the site's files.
+      for (const path of source.own ? new Set([to.pathname, folder + to.pathname]) : []) {
         const found = await fetchSite(path)
         if (found !== undefined && sameBytes(found, bytes)) return { path: path + to.search + to.hash }
       }
@@ -122,12 +157,8 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
     const parsed = new Parser().parseFromString(html, 'text/html')
     const declared = parsed.querySelector('base[href]')?.getAttribute('href')
     const base = declared === null || declared === undefined ? at : new URL(declared, at)
-    for (const script of Array.from(parsed.querySelectorAll('script'))) {
-      const type = (script.getAttribute('type') ?? '').trim()
-      if (!RUNNABLE.test(type)) continue
-      script.setAttribute(HELD_KIND_ATTRIBUTE, type.toLowerCase() === 'module' ? 'module' : 'classic')
-      script.setAttribute('type', HELD_SCRIPT_TYPE)
-    }
+    // In a frame apart from the app the scripts are held as that frame is made (`isolated-page.ts`).
+    if (source.own) holdScripts(parsed)
     await Promise.all(Array.from(parsed.querySelectorAll(RESOURCES), async (element) => {
       const tag = element.localName
       for (const name of ['src', 'poster', 'href', 'srcset']) {
@@ -155,7 +186,37 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
     const doctype = parsed.doctype === null ? '' : '<!doctype html>'
     const text = doctype + parsed.documentElement.outerHTML
 
+    /** The frame's modules that are not files of the site, or `undefined` in a runtime that rewrites none. */
+    const linkers = new WeakMap<PageWindow, { toolkit: Toolkit, linker: Linker } | undefined>()
+    const modulesOf = (frame: PageWindow): { toolkit: Toolkit, linker: Linker } | undefined => {
+      if (linkers.has(frame)) return linkers.get(frame)
+      const view = frame as unknown as { eval: (code: string) => unknown }
+      const toolkit = moduleToolkit((frame as unknown as RealmGlobal)[RUNTIME_GLOBAL]?.runtime?.require('module'))
+      const native = (address: string): Promise<Record<string, unknown>> =>
+        (view.eval('(function (address) { return import(address) })') as (address: string) => Promise<Record<string, unknown>>)(address)
+      const made = toolkit === undefined ? undefined : {
+        toolkit,
+        linker: createLinker(toolkit, {
+          evaluate: (code) => view.eval(code),
+          // A file of the site with the same bytes is the module the page's own tags load.
+          outside: async (url) => {
+            const to = new URL(url)
+            if (!schemes.handles(to)) return await native(url)
+            const found = await resolve(url, to).catch(() => undefined)
+            return found !== undefined && 'path' in found ? await native(found.path) : undefined
+          },
+          read: async (url) => {
+            const given = await schemes.serve(new Request(url))
+            return given.ok ? await given.text() : undefined
+          }
+        })
+      }
+      linkers.set(frame, made)
+      return made
+    }
+
     /** Runs one held script of the frame's document, and resolves once it has run or failed. */
+    let imported = 0
     const runScript = (frame: PageWindow) => async (held: HTMLScriptElement): Promise<void> => {
       const view = frame as unknown as Window & typeof globalThis
       const document = view.document
@@ -171,18 +232,29 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
         held.replaceWith(fresh)
         await ran
       }
-      const evaluate = (code: string, name: string): void => {
-        if (module && /^\s*(import[\s{*'"]|export[\s{*])|[;\n]\s*(import|export)[\s{*'"]/.test(code)) {
-          throw new Error(`${name} is a module the handler makes at run time, and it imports or exports: the Web3site's policy runs no such script.`)
+      const evaluate = async (code: string, name: string, address: string): Promise<void> => {
+        const modules = modulesOf(frame)
+        if (module) {
+          if (modules === undefined) throw new Error(`${name} is a module the handler makes at run time, and this runtime runs none.`)
+          await modules.linker.run(code, address)
+          return
+        }
+        // A classic script's `import()` of a relative address means the handler's, not the site's.
+        const rewritten = modules?.toolkit.rewriteDynamicImports(code)
+        let script = code
+        if (modules !== undefined && rewritten !== undefined) {
+          const call = `__ovImport${++imported}`
+          ;(view as unknown as Record<string, unknown>)[call] = async (specifier: unknown, options?: unknown) => await modules.linker.import(specifier, address, options)
+          script = rewritten.replaceAll('__ovImport', call)
         }
         Object.defineProperty(document, 'currentScript', { configurable: true, get: () => held })
         try {
-          view.eval(`${module ? `(async () => {'use strict';${code}\n})()` : code}\n//# sourceURL=${name}`)
+          view.eval(`${script}\n//# sourceURL=${name}`)
         } finally { delete (document as { currentScript?: unknown }).currentScript }
       }
       try {
         if (src === null) {
-          evaluate(held.textContent ?? '', `${toApp(view.location.href)}#inline`)
+          await evaluate(held.textContent ?? '', `${toApp(view.location.href)}#inline`, base.href)
           return
         }
         const to = new URL(src, base)
@@ -197,7 +269,7 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
           held.setAttribute('src', found.path)
           await insert()
         } else {
-          evaluate(new TextDecoder().decode(found.bytes), to.href)
+          await evaluate(new TextDecoder().decode(found.bytes), to.href, to.href)
           fire('load')
         }
       } catch (error) {
@@ -222,7 +294,25 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
       const document = frame.document as Document
       document.open()
       frame.history?.replaceState(null, '', toSite(at))
-      openToSchemes(frame as unknown as SchemeRealm, mapped)
+      const NativeXhr = (frame as unknown as SchemeRealm).XMLHttpRequest
+      openToSchemes(frame as unknown as SchemeRealm, mapped, {
+        // A file of the site at that path is the browser's to start a worker of; asked at once, since a `Worker` is made at once.
+        takes: (to) => {
+          if (!mapped.handles(to)) return false
+          // Another site's worker is refused by the browser, whoever answers for that site.
+          if (to.origin !== site) return !/^https?:$/.test(to.protocol)
+          if (NativeXhr === undefined) return true
+          const asked = new NativeXhr()
+          asked.open('GET', to.href, false)
+          try { asked.send() } catch { return true }
+          return asked.status !== 200
+        },
+        find: async (to) => {
+          const found = await resolve(toApp(to.href), at)
+          if (found === undefined) return undefined
+          return 'path' in found ? { path: site + found.path } : { text: new TextDecoder().decode(found.bytes) }
+        }
+      })
       frame[APP_ADDRESS] = toApp
       document.write(text)
       document.close()
@@ -238,19 +328,21 @@ export function createServedPages (env: RuntimeEnv, identity: BootStep): ServedP
       if (config.pages[0]?.require === true) installPageRequire(frame as unknown as RealmGlobal, runtime)
     }
 
-    const watch = (element: HTMLIFrameElement, go: (address: string) => void): void => {
+    const watch: ServedDocument['watch'] = (element, go) => {
       const navigation = (element.contentWindow as unknown as { navigation?: EventTarget } | null)?.navigation
       navigation?.addEventListener('navigate', (event) => {
-        const asked = event as Event & { destination: { url: string, sameDocument: boolean }, hashChange: boolean, downloadRequest: string | null }
+        const asked = event as Event & { destination: { url: string, sameDocument: boolean }, hashChange: boolean, downloadRequest: string | null, formData?: FormData | null, sourceElement?: Parameters<typeof enctypeOf>[0] }
         if (asked.defaultPrevented || asked.destination.sameDocument || asked.hashChange || asked.downloadRequest !== null) return
         const to = new URL(asked.destination.url)
         if (to.origin !== site && !schemes.handles(to)) return
         asked.preventDefault()
-        env.task(() => { go(toApp(to.href)) })
+        const posted = asked.formData == null ? undefined : postedForm(asked.formData, enctypeOf(asked.sourceElement))
+        env.task(() => { go(toApp(to.href), posted) })
       })
     }
 
-    return { url: at.href, status: answer.status, statusText: answer.statusText === '' ? STATUS_TEXT[answer.status] ?? '' : answer.statusText, write, watch }
+    const apart = source.own ? undefined : { html: text, address: at.href, base: at.href, origin: appOrigin }
+    return { ...said, write, watch, ...(apart === undefined ? {} : { apart }) }
   }
 
   return { load }

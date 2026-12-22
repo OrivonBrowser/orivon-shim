@@ -37,9 +37,16 @@ export interface ForkStart {
   /** The child's own pid and its parent's, as `child.pid` names it there. Without them the Worker keeps its own. */
   readonly pid?: number
   readonly ppid?: number
+  /** What `node` was spawned with: `process.argv0`, `process.execArgv`, `process.title`, and what it says on stderr before the program runs. */
+  readonly argv0?: string
+  readonly execArgv?: readonly string[]
+  readonly title?: string
+  readonly stderr?: string
   /** The shared-memory pipe descriptor 0 reads (stdin-pipe.ts), in a cross-origin isolated app; without one, input comes as messages. */
   readonly stdinPipe?: SharedArrayBuffer
   readonly orivon: MessagePort
+  /** The child's maker port (child-threads.ts). */
+  readonly threadMaker?: MessagePort
 }
 
 /** The four limits Node reports a running thread under (`worker_threads.resourceLimits`). */
@@ -52,6 +59,8 @@ export interface ThreadResourceLimits {
 
 /** Imports an app module as a `worker_threads` thread: Node's `process`, minus IPC, plus `parentPort` and `workerData`. */
 export interface ThreadStart {
+  /** The thread's `execArgv`, the creator's where it was given none. */
+  readonly execArgv?: readonly string[]
   readonly type: 'thread'
   /** Absolute URL of the module; a blob Worker has no base URL of the app's. */
   readonly url: string
@@ -77,6 +86,8 @@ export interface ThreadStart {
   readonly control?: MessagePort
   /** The root makes the threads this thread starts, so one it blocks on after starting does run (hosted-workers.ts). */
   readonly hostsThreads?: boolean
+  /** The thread's own maker port, set by the realm that makes its Web Worker (hosted-workers.ts). */
+  readonly maker?: MessagePort
   /** The ids this thread may give the threads it starts, where the site is not cross-origin isolated. */
   readonly idBlock?: ThreadIdBlock
   /** The counter every thread of the process takes ids from, where the site is cross-origin isolated. */
@@ -93,6 +104,8 @@ export interface ThreadStart {
   readonly parentPort: MessagePort
   /** The shared memory beside `parentPort` (port-mailbox.ts), where the site can make it: what a blocked thread reads. */
   readonly parentMail?: PortMail
+  /** Asks the runtime to post this token on `parentPort` behind the thread's last message (`./thread-end.ts`). */
+  readonly endMark?: string
 }
 
 export type StreamName = 'stdout' | 'stderr'
@@ -130,7 +143,8 @@ export type FromWorker =
   | { readonly type: 'started' }
   | { readonly type: 'output', readonly stream: StreamName, readonly data: Uint8Array }
   /** `signal` is set when the child did not end by returning or calling exit. */
-  | { readonly type: 'exit', readonly code: number | null, readonly signal: string | null }
+  /** `endMarked`: a thread's runtime posted its end mark, so its last message is still on the way if it has not arrived. */
+  | { readonly type: 'exit', readonly code: number | null, readonly signal: string | null, readonly endMarked?: true }
   | { readonly type: 'failed', readonly error: WireError }
   /** An uncaught error or rejection, raw rather than a WireError: Chromium structured-clones an Error, which a worker_threads.Worker's 'error' event wants as itself, not a plain record. */
   | { readonly type: 'crash', readonly error: unknown }

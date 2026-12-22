@@ -61,8 +61,9 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('app')('different', 'getGPUFeatureStatus getAppMetrics', '`getGPUFeatureStatus` answers every feature as `enabled`, and `getAppMetrics` one ' +
     'process, the tab\'s, with no usage measured.', 'answers fixed values'),
   ...of('app')('different', 'quit exit relaunch',
-    'Run as Electron\'s: `quit` asks `before-quit` and each window\'s `close`, which can stop it, then `closed`, `will-quit` and `quit`; `exit` ' +
-    'asks nothing. A tab cannot close itself, so it reloads into a screen that says the app has quit, where nothing of the app runs, with a ' +
+    'Run as Electron\'s: `quit` asks `before-quit`, then each window in turn: its `close`, and the page\'s `beforeunload` (`will-prevent-unload`), ' +
+    'either of which can stop the quit, the windows that had agreed closing all the same; then `closed`, `will-quit` and `quit`. `exit` ' +
+    'asks nothing, ends a quit under way, and `quit` is emitted once. A tab cannot close itself, so it reloads into a screen that says the app has quit, where nothing of the app runs, with a ' +
     'button to open it again; after `relaunch`, it reloads into the app.',
     'the tab shows that the app has quit'),
   ...of('app')('inert', 'setAppUserModelId setLoginItemSettings focus hide show addRecentDocument ' +
@@ -89,7 +90,10 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('app')('works', 'getApplicationInfoForProtocol', 'Rejects with Electron\'s message, as Linux does for an address nothing handles.', ''),
   ...of('app')('different', 'resolveProxy', 'Answers `DIRECT`: a page does not know the route its requests take.', 'always DIRECT'),
   ...of('app')('partial', 'setProxy', 'Is `session.defaultSession.setProxy`.', 'as session.setProxy'),
-  ...of('app')('different', 'importCertificate', 'Calls back with `net::ERR_FAILED` (`-2`): a page adds no certificate.', 'always fails', { level: 'unsupported' }),
+  ...of('app')('partial', 'importCertificate', 'Keeps a PKCS#12 file for the run, and answers `0`, a wrong password `-701`, a bad file `-708` and a missing one `-1`. ' +
+    'The shim\'s TLS connections that bring no certificate of their own offer it through `select-client-certificate`, which fires as each is made ' +
+    'whether or not the server asks, with no `webContents`; the browser\'s own requests do not use it.',
+    'kept for the run, for the shim\'s own connections'),
   ...of('app')('inert', 'configureHostResolver setAccessibilitySupportEnabled setAccessibilitySupportFeatures setClientCertRequestPasswordHandler', 'Do nothing: name resolution and accessibility are the browser\'s, and it asks for a certificate password ' +
     'itself.', 'does nothing'),
   ...of('app')('inert', 'configureWebAuthn getCurrentActivityType getJumpListSettings invalidateCurrentActivity isActive isHidden isInApplicationsFolder isSecureKeyboardEntryEnabled moveToApplicationsFolder resignCurrentActivity setActivationPolicy setJumpList setSecureKeyboardEntryEnabled setToastActivatorCLSID setUserActivity showEmojiPanel startAccessingSecurityScopedResource startAppShimServer stopAppShimServer updateCurrentActivity', 'Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.', '', { level: 'full' })

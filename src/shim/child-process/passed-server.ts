@@ -1,0 +1,113 @@
+// A listening `net.Server` given to the other end of an IPC channel. The side that holds the listener accepts, and gives
+// each connection in turn to itself and to those it shared the server with, as `cluster`'s round robin does; a
+// connection for another process travels as a passed socket (passed-socket.ts). Both ends talk over a `BroadcastChannel`
+// with a random name.
+
+import type { TcpServer, TcpSocket } from '../../contracts/handles.js'
+import { randomName } from '../cluster/relay-link.js'
+import { kHandleRef, ownLiveness, trackHandle } from '../net/handle-ref.js'
+import type { Listener } from '../net/listener.js'
+import { handleClass, kAdopt, kShare } from '../net/passable.js'
+import { Server, type ServerShare } from '../net/server.js'
+import { Socket } from '../net/socket.js'
+import { carriedHandle, carrySocket, type Held, type PassedSocket } from './passed-socket.js'
+
+export interface PassedServer { readonly channel: string, readonly address: string, readonly port: number }
+
+type Frame =
+  | { readonly t: 'hello' }
+  | { readonly t: 'bye' }
+  | { readonly t: 'conn', readonly socket: PassedSocket }
+
+interface Peer { readonly bus: BroadcastChannel, ready: boolean }
+
+class Share implements ServerShare {
+  readonly peers = new Set<Peer>()
+  #turn = 0
+  /** Set once the server closed while others still accept. */
+  #listener: Listener | undefined
+
+  offer (handle: TcpSocket, listener: Listener, server?: Server): boolean {
+    const ready = [...this.peers].filter((peer) => peer.ready)
+    const own = server !== undefined && server.listenerCount('connection') > 0 ? 1 : 0
+    if (ready.length === 0) return false
+    const at = this.#turn++ % (ready.length + own)
+    if (at >= ready.length) return false
+    const socket = Socket.fromAccepted(handle, { allowHalfOpen: true })
+    listener.track(socket)
+    socket.once('close', () => { void listener.untrack(socket) })
+    const { passed } = carrySocket(socket, false, () => {})
+    ready[at]!.bus.postMessage({ t: 'conn', socket: passed } satisfies Frame)
+    return true
+  }
+
+  keep (listener: Listener): boolean {
+    if (this.peers.size === 0) return false
+    this.#listener = listener
+    listener.adopt({
+      listenedIn: undefined,
+      accept: (handle) => { if (!this.offer(handle, listener)) handle.close().catch(() => {}) },
+      ended: () => {},
+      failed: () => {}
+    })
+    return true
+  }
+
+  drop (peer: Peer): void {
+    if (!this.peers.delete(peer)) return
+    peer.bus.close()
+    if (this.peers.size === 0) void this.#listener?.leave()
+  }
+}
+
+/** Shares `server`, which stays here, with whoever opens the returned name. */
+export function carryServer (server: Server): { passed: PassedServer, held: Held } {
+  const host = server as Server & { [kShare]?: Share }
+  const share = host[kShare] ?? new Share()
+  host[kShare] = share
+  const channel = `orivon-handle:${randomName()}`
+  const peer: Peer = { bus: new BroadcastChannel(channel), ready: false }
+  share.peers.add(peer)
+  peer.bus.onmessage = (event: MessageEvent<Frame>) => {
+    if (event.data.t === 'hello') peer.ready = true
+    else if (event.data.t === 'bye') share.drop(peer)
+  }
+  const { address, port } = server.address() as { address: string, port: number }
+  return { passed: { channel, address, port }, held: { id: channel, peerGone: () => { share.drop(peer) } } }
+}
+
+/** The listening `net.Server` of a server the other end holds. */
+export function receiveServer (passed: PassedServer): { server: Server, held: Held } {
+  const bus = new BroadcastChannel(passed.channel)
+  const reference = trackHandle(ownLiveness())
+  let accepted!: ReadableStreamDefaultController<TcpSocket>
+  let settle!: () => void
+  let open = true
+  const closed = new Promise<void>((resolve) => { settle = resolve })
+  const close = async (): Promise<void> => {
+    if (!open) return
+    open = false
+    bus.postMessage({ t: 'bye' } satisfies Frame)
+    setTimeout(() => { bus.close() }, 0)
+    reference.release()
+    accepted.close()
+    settle()
+  }
+  const handle: TcpServer = Object.assign({
+    id: passed.channel,
+    closed,
+    close,
+    connections: new ReadableStream<TcpSocket>({ start (controller) { accepted = controller } }),
+    localAddress: passed.address,
+    localPort: passed.port
+  }, { [kHandleRef]: reference.set })
+  const made = handleClass('net.Server', Server)
+  const server = new made(async () => handle)
+  server[kAdopt](handle)
+  bus.onmessage = (event: MessageEvent<Frame>) => {
+    if (event.data.t !== 'conn' || !open) return
+    accepted.enqueue(carriedHandle(event.data.socket, () => {}))
+  }
+  bus.postMessage({ t: 'hello' } satisfies Frame)
+  return { server, held: { id: passed.channel, peerGone: () => { server.close() } } }
+}

@@ -10,6 +10,7 @@ import { invalidArgType } from '../arg-errors.js'
 import { refuseShim } from '../errors.js'
 import { invalidValue } from '../fs/arguments.js'
 import { codedError } from '../node-errors.js'
+import { carried } from './module-carry.js'
 import { compileWrapper, makeRequire, stripBOM, WRAPPER, type CjsRequire } from './cjs-loader.js'
 import { compileImports, observeLoad } from './module-hooks.js'
 import { debuglog } from './util.js'
@@ -185,7 +186,7 @@ prototype._compile = function (this: Module, content: string, filename: string, 
   const rewritten = wrapState.patched ? undefined : compileImports.rewrite?.(stripBOM(content))
   let compiled: (...args: unknown[]) => unknown
   try {
-    compiled = compileWrapper(filename, rewritten ?? content, wrapState.patched ? Module.wrap(content) : undefined, rewritten === undefined ? [] : ['__ovImport'])
+    compiled = compileWrapper(filename, carried(rewritten ?? content), wrapState.patched ? Module.wrap(content) : undefined, rewritten === undefined ? [] : ['__ovImport'])
   } catch (error) {
     // As in Node, a `.js` file whose package names no type is an ES module when only its syntax says so.
     if (error instanceof SyntaxError && !filename.endsWith('.cjs') && compileImports.isModule?.(content) === true) return requireModule(this, content, filename)

@@ -229,3 +229,38 @@ describe('a local server and its clients', () => {
     expect(await run(http.default as unknown as typeof nodeHttp, 'h.sock')).toBe(await run(nodeHttp, real().at('h.sock')))
   })
 })
+
+describe('a write on a local socket', () => {
+  it('posts each piece\'s own bytes, never the buffer behind a view', async () => {
+    const path = shimmed().at('pieces.sock')
+    let got: Buffer | undefined
+    const server = await listening(shimmed(), path, (socket) => { socket.once('data', (chunk: Buffer) => { got = chunk }) })
+    const socket = net.connect(path)
+    // A small Buffer is a view of Node's and the page's shared pool.
+    socket.write(Buffer.from('hello'))
+    await vi.waitFor(() => { expect(got).toBeDefined() })
+    expect(got?.toString()).toBe('hello')
+    expect(got?.buffer.byteLength).toBe(5)
+    socket.destroy()
+    await closed(server)
+  })
+})
+
+describe('a socket path through the app\'s own symlink', () => {
+  it('meets the server, by either name, and readFile of the entry fails as Node\'s', async () => {
+    const seen = async (side: Side, files: typeof nodeFs.promises): Promise<unknown> => {
+      await files.mkdir(side.at('real'))
+      await files.symlink(side.at('real'), side.at('link'))
+      const server = await listening(side, side.at('link/s.sock'), (socket) => { socket.end() })
+      const by = async (name: string): Promise<string> => await new Promise((resolve) => {
+        const socket = side.net.connect(side.at(name), () => { socket.end(); resolve('connected') })
+        socket.on('error', (error: Coded) => resolve(String(error.code)))
+      })
+      const found = [await by('real/s.sock'), await by('link/s.sock'), (await files.stat(side.at('real/s.sock'))).isSocket()]
+      const read = await files.readFile(side.at('link/s.sock')).then(() => 'read', (error: Coded) => `${String(error.code)} ${String(error.syscall)}`)
+      await closed(server)
+      return [...found, read]
+    }
+    expect(await seen(shimmed(), fs.promises as never)).toEqual(await seen(real(), nodeFs.promises))
+  })
+})

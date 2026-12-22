@@ -42,8 +42,10 @@ import { handleFrame } from '../async-context/handle-frame.js'
 import { mapDeep } from './deep-map.js'
 import { Fifo } from './fifo.js'
 import { decode, encode, INLINE, Mailbox, PLATFORM, type MailRecord } from './port-mailbox.js'
+import type { Liveness } from './liveness.js'
 import { FORK_LIVENESS_SYMBOL } from './symbols.js'
 import { carrySignals, receivedSignal } from './signal-transfer.js'
+import { carriedKey, receivedKey } from './key-transfer.js'
 
 const INTERNAL = Symbol('orivon.node-message-port')
 /** The method a transfer calls on the wrapper it took the port from: a symbol every copy of this module shares, as the wrapper may be another copy's. */
@@ -171,7 +173,7 @@ export function transferredAway (list: readonly unknown[]): void {
 /** The web port under a wrapper, for a transfer list. */
 function toRawPort (item: unknown): unknown {
   const wrapper = wrapperOf(item)
-  return wrapper === undefined ? item : wrapper.rawPort()
+  return wrapper === undefined ? carriedKey(item) : wrapper.rawPort()
 }
 
 /** The same for a port inside a message, which takes its memory along. */
@@ -239,10 +241,27 @@ function forward (port: MessagePort, data: unknown, out?: Mailbox): void {
 
 function wrapReceived (item: unknown): unknown {
   if (item instanceof MessagePort) return wrapPort(item)
-  if (typeof item !== 'object' || item === null || !Object.hasOwn(item, MAIL_PORT)) return receivedSignal(item)
+  if (typeof item !== 'object' || item === null || !Object.hasOwn(item, MAIL_PORT)) return receivedKey(receivedSignal(item))
   const { [MAIL_PORT]: port, in: read, out: written } = item as unknown as { [MAIL_PORT]: MessagePort } & PortMail
   setPortMail(port, { in: read, out: written })
   return wrapPort(port)
+}
+
+/**
+ * How a referenced port holds what it is in: a thread or a forked child stays running while one of its ports is, however
+ * the port reached it, as in Node; a page has nothing to keep. The count taken is the one given back.
+ */
+function realmHold (): (active: boolean) => void {
+  let held: Liveness | undefined
+  return (active) => {
+    if (active) {
+      held = (globalThis as unknown as Record<symbol, Liveness | undefined>)[FORK_LIVENESS_SYMBOL]
+      held?.ref()
+    } else {
+      held?.unref()
+      held = undefined
+    }
+  }
 }
 
 let linkPair: (first: NodeMessagePort, second: NodeMessagePort) => void
@@ -291,7 +310,7 @@ export class NodeMessagePort extends EventEmitter {
     if (internal !== INTERNAL) throw new TypeError('Illegal constructor')
     super()
     registry.ports.add(this)
-    this.#onActive = onActive
+    this.#onActive = onActive ?? realmHold()
     if (port !== undefined) this.#adopt(port)
   }
 
@@ -531,6 +550,8 @@ export class NodeMessagePort extends EventEmitter {
     if (this.#port !== undefined) wrappers.delete(this.#port)
     this.#box = undefined
     nextTask(() => { this.#finish() })
+    // The handle is gone with the port, at once; `'close'` still comes in its own task.
+    if (this.#active) { this.#active = false; this.#onActive?.(false) }
   }
 
   /** What follows a close, once: `'close'`, then nothing holds the process or says it is referenced. */
@@ -709,7 +730,7 @@ export class NodeMessagePort extends EventEmitter {
   // repeated call with the same value would double-count.
   #syncActive (): void {
     if (this.#closed) return
-    const active = this.#refd && this.#started && (this.listenerCount('message') > 0 || this.listenerCount('messageerror') > 0)
+    const active = this.#refd
     if (active === this.#active) return
     this.#active = active
     this.#onActive?.(active)

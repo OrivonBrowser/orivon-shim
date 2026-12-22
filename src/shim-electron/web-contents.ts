@@ -8,6 +8,8 @@
 // What other files add to `electron` (`session`, `webFrame`) is read off the realm's `electron` module, which the
 // env answers, at each use: a part imports no other file's exports.
 
+import { documentStarting } from './document-starting.js'
+import { cookieAccess } from './session-cookies.js'
 import { runEditCommand, type EditCommand } from './edit-commands.js'
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
@@ -228,7 +230,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       history: createPageHistory(() => seat.realm()),
       audio: createPageAudio(() => seat.realm()),
       events: undefined,
-      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open, leave, starting: () => { state.debug?.newDocument() }, ready: () => { state.events?.loaded() } }),
+      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open, leave, starting: () => { state.debug?.newDocument(); documentStarting(env.app, this) }, before: () => cookieAccess((this.session as { cookies?: unknown } | undefined)?.cookies)?.loading(), ready: () => { state.events?.loaded() } }),
       styles: new Map(),
       opener: undefined,
       watched: undefined,
@@ -261,7 +263,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     const host = seat.host()
     if (host !== undefined && !host.held) void host.whenDomReady().then(open)
     // A handler set before the frame of a later window exists takes effect as the frame joins, ahead of the frame's scripts.
-    if (seat.foreign) void seat.whenHost().then(() => { watchOpens(state); state.audio.moved() })
+    if (seat.foreign) void seat.whenHost().then(() => { watchOpens(state); state.audio.moved() }, () => {})
   }
 
   // What puts the page's listeners in place as a listener for one of its events comes and goes (`web-contents-events.ts`).
@@ -379,9 +381,11 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     const { env, seat, load } = this[STATE]
     if (this[STATE].destroyed) throw destroyedError('webContents.executeJavaScript')
     await new Promise<void>((resolve) => { env.task(resolve) })
-    if (load.loading || seat.host()?.held !== false) await new Promise<void>((resolve) => { this.once('did-stop-loading', () => { resolve() }) })
+    // After a load that failed with no page there, no load is coming to wait for.
+    const stuck = (): boolean => load.failed && !load.loading && seat.host()?.held !== false
+    if (!stuck() && (load.loading || seat.host()?.held !== false)) await new Promise<void>((resolve) => { this.once('did-stop-loading', () => { resolve() }) })
     const page = seat.realm() as PageWindow | undefined
-    if (typeof page?.eval !== 'function') throw refuse('webContents.executeJavaScript', 'invalid-usage', 'the page of this webContents has no eval to run the code with.')
+    if (stuck() || typeof page?.eval !== 'function') throw refuse('webContents.executeJavaScript', 'invalid-usage', 'the page of this webContents has no eval to run the code with.')
     return await page.eval(String(code))
   }
 

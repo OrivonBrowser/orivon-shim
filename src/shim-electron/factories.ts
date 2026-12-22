@@ -14,9 +14,13 @@ import { createWindowModel, viewsOf, windowOptions } from './browser-window.js'
 import { createServedPages } from './served-page.js'
 import { ClipboardItem } from './clipboard-item.js'
 import { createClipboard, ASYNC_FROM } from './clipboard.js'
+import { createImportCertificate } from './client-certificates.js'
+import { createContentTracing } from './content-tracing.js'
 import { createCookieStorage, type CookieFs } from './cookie-storage.js'
 import { contextBridgeModule } from './context-bridge.js'
 import { watchDownloads, type WatchedFs } from './downloads-watch.js'
+import { installExtensions } from './extensions/module.js'
+import { moduleToolkit } from './esm-link.js'
 import { createDesktopCapturer, type LegacyNavigator } from './desktop-capturer.js'
 import { createDialog, dialogDeps } from './dialog.js'
 import type { DialogWindow } from './message-box.js'
@@ -32,6 +36,7 @@ import type { NodeLayer } from './main-fetch.js'
 import { createMenuHost } from './menu-host.js'
 import { createNativeImage, type NativeImageModule } from './native-image.js'
 import { createNativeTheme, type ThemeRealm } from './native-theme.js'
+import { createNetLog, type NetLog } from './net-log.js'
 import type { Streams } from './net-request.js'
 import { createNet, createSessionFetch, type MainNetwork, type NetRealm } from './net.js'
 import { openToOtherOrigins } from './other-origins.js'
@@ -56,6 +61,7 @@ import { utilityProcessModule } from './utility-process.js'
 import { realmOf, dropDocument } from './web-contents.js'
 import { createWebFrame } from './web-frame.js'
 import { createWebFrameMain, type WebFrameMain } from './web-frame-main.js'
+import { pageRuntimeOf } from './runtime.js'
 import { webRequestHooks } from './web-request.js'
 
 export { createPageHost } from './page-hold.js'
@@ -210,12 +216,12 @@ const downloadsModule: ModuleFactory = ({ global, app }) => {
 const trayModule: ModuleFactory = () => ({ Tray })
 
 /**
- * The realm's Node layer: the `http`, `https`, `zlib` and `fs` a built app's runtime carries, which `require` answers
- * once the runtime script has run. A realm with no runtime (a page that only imports `electron`) has none, and so
- * has a runtime that lacks one of them: each read asks again, so a layer that arrives later is found.
+ * The realm's Node layer: the `http`, `https`, `zlib` and `fs` of its runtime, which `require` answers once a built
+ * app's runtime script, or the plugin's `electron` module of a page with no boot, has given them. A runtime that lacks
+ * one of them has no layer: each read asks again, so a layer that arrives later is found.
  */
 function runtimeOf (global: RealmGlobal): RuntimeApi | undefined {
-  return global.__orivonElectron?.runtime ?? undefined
+  return global.__orivonElectron?.runtime ?? pageRuntimeOf(global)
 }
 
 function nodeLayer (global: RealmGlobal): NodeLayer | undefined {
@@ -339,8 +345,8 @@ const windowModel: CreateWindowModel = (env) => {
     pageRealm: (realm, contents) => { pages.add(realm, contents); of.add(realm, contents) },
     schemes: () => schemesOf(env.electron),
     openToOtherOrigins: (realm, contents, page) => {
-      // A view's written page joins here and nowhere else.
-      if (page !== undefined) of.add(realm, contents)
+      // A view's empty page joins here and nowhere else.
+      if (page !== undefined && page.apart !== true) of.add(realm, contents)
       const sent = network(contents)
       openToOtherOrigins(realm, {
         node: sent.node,
@@ -364,7 +370,7 @@ const windowModel: CreateWindowModel = (env) => {
  * realm's `electron` when used. The cookies with an expiry of a persistent session are kept in the session folder of
  * the app's own files, a partition's in its folder there.
  */
-const sessionModule: ModuleFactory = ({ global, electron, app, report }) => {
+const sessionModule: ModuleFactory = ({ global, electron, app, windows, task, report }) => {
   const created = (session: ElectronSession): void => { app.app.emit('session-created', session) }
   const sessionData = (): string => (electron().app as { getPath: (name: string) => string }).getPath('sessionData').replace(/\/+$/, '')
   const module = addSessionMembers(createSession({
@@ -385,8 +391,24 @@ const sessionModule: ModuleFactory = ({ global, electron, app, report }) => {
     warn: (message) => { warn(message) },
     bytes: (data) => asBuffer(global, data)
   }))
+  // `session.netLog`, on the prototype every session shares; `tracingModule` says how each one is made.
+  const shared = Object.getPrototypeOf(module.defaultSession) as object
+  Object.defineProperty(shared, 'netLog', { configurable: true, get (this: object) { return sessionLogs.get(global)?.(this) } })
   // The default session is made before the app can listen for it.
   app.app.once('will-finish-launching', () => { created(module.defaultSession) })
+  installExtensions({
+    tab: global,
+    app: app.app as unknown as { getPath: (name: string) => string },
+    core: app,
+    session: module,
+    fs: () => runtimeModule(global, 'fs'),
+    crypto: () => runtimeModule(global, 'crypto'),
+    modules: () => moduleToolkit(runtimeModule(global, 'module')),
+    contents: () => contentsOf(windows),
+    realmOf,
+    task,
+    report
+  })
   return { session: module }
 }
 
@@ -501,12 +523,66 @@ const unlistedModule: ModuleFactory = ({ global, app, windows, electron, task, r
   window: { realmOf, bytes: (data) => asBuffer(global, data) }
 })
 
+/** The tab's realm and those of the other pages there are. */
+const realmsOf = (global: RealmGlobal, windows: Parameters<ModuleFactory>[0]['windows']): unknown[] =>
+  [...new Set<unknown>([global, ...contentsOf(windows).map((contents) => realmOf(contents as Parameters<typeof realmOf>[0])).filter(Boolean)])]
+
+const writeText = (global: RealmGlobal) => async (path: string, text: string): Promise<void> => {
+  const fs = runtimeFs(global) as unknown as { writeFile: (path: string, text: string) => Promise<void> } | undefined
+  if (fs === undefined) throw new Error('This page has no Node layer to write a file with.')
+  await fs.writeFile(path, text)
+}
+
+/**
+ * `netLog`, the module and each session's (`net-log.ts`), and `contentTracing` (`content-tracing.ts`). A request is not
+ * told apart by its session, so every session's log holds all of them.
+ */
+const sessionLogs = new WeakMap<object, (session: object) => NetLog>()
+const tracingModule: ModuleFactory = ({ global, windows, electron, app }) => {
+  const imports = createImportCertificate({
+    global,
+    read: async (path) => {
+      const fs = runtimeFs(global) as unknown as { readFile: (path: string) => Promise<Uint8Array> } | undefined
+      if (fs === undefined) throw new Error('no Node layer')
+      return await fs.readFile(path)
+    },
+    x509: () => runtimeModule<{ X509Certificate?: new (der: Uint8Array) => unknown }>(global, 'crypto')?.X509Certificate,
+    app: app.app as unknown as Parameters<typeof createImportCertificate>[0]['app']
+  })
+  Object.assign(app.app, { importCertificate: imports })
+  const logs = new WeakMap<object, NetLog>()
+  const logOf = (session: object): NetLog => {
+    let log = logs.get(session)
+    if (log === undefined) {
+      log = createNetLog({ global, realms: () => realmsOf(global, windows), write: writeText(global) })
+      logs.set(session, log)
+    }
+    return log
+  }
+  sessionLogs.set(global, logOf)
+  // The module is the default session's, which is read when used.
+  const main = (): NetLog => logOf((defaultSession(electron) as object | undefined) ?? global)
+  return {
+    netLog: {
+      get currentlyLogging () { return main().currentlyLogging },
+      get currentlyLoggingPath () { return main().currentlyLoggingPath },
+      startLogging: async (...args: Parameters<NetLog['startLogging']>) => { await main().startLogging(...args) },
+      stopLogging: async () => { await main().stopLogging() }
+    },
+    contentTracing: createContentTracing({
+      realms: () => realmsOf(global, windows),
+      temporary: () => (electron().app as { getPath: (name: string) => string }).getPath('temp'),
+      write: writeText(global)
+    })
+  }
+}
+
 /** Every file's share of `electron`, in the order composed: a later one replaces an earlier one's export of the same name. */
 const MODULES: readonly ModuleFactory[] = [
   ipcModule, contextBridgeModule, fileUrlsModule, dialogModule, safeStorageModule, clipboardModule, shellModule,
   powerSaveBlockerModule, nativeImageModule, desktopCapturerModule, webContentsModule, webFrameMainModule, viewsModule, remoteModule,
   menuModule, trayModule, sessionModule, protocolModule, nativeThemeModule, webFrameModule, netModule, screenModule, utilityProcessModule,
-  powerMonitorModule, gpuInfoModule, downloadsModule,
+  powerMonitorModule, gpuInfoModule, downloadsModule, tracingModule,
   unlistedModule, ownAddressModule
 ]
 

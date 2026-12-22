@@ -15,12 +15,13 @@ type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 function installFakeOrivon (): { connectCalls: Array<{ host: string, port: number }>, connectSecureCalls: Array<{ host: string, port: number }> } {
   const connectCalls: Array<{ host: string, port: number }> = []
   const connectSecureCalls: Array<{ host: string, port: number }> = []
-  const fake = createFakeTcpSocket()
+  // A socket for each connection: a ReadableStream takes one reader, and a shared one would be locked by the first.
+  const socket = () => createFakeTcpSocket().socket
 
   ;(globalThis as GlobalWithOrivon).orivon = {
     net: {
-      connect: async (opts: { host: string, port: number }) => { connectCalls.push(opts); return fake.socket },
-      connectSecure: async (opts: { host: string, port: number }) => { connectSecureCalls.push(opts); return fake.socket },
+      connect: async (opts: { host: string, port: number }) => { connectCalls.push(opts); return socket() },
+      connectSecure: async (opts: { host: string, port: number }) => { connectSecureCalls.push(opts); return socket() },
       listen: async () => { throw new Error('not used in this test') },
       udpBind: async () => { throw new Error('not used in this test') }
     }
@@ -89,19 +90,13 @@ describe('http/http.ts', () => {
     expect(error.message).toMatch(/window\.orivon/)
   })
 
-  // A135: an unbuilt member read off the default export (a bundled CJS
-  // `require('http')`'s own shape) used to be silently absent. A169:
-  // reading one is now safe, the same as real absence; only calling it
-  // still names the gap.
-  it('has _connectionListener on the default export, and names a member it lacks only when that one is called', async () => {
+  it('has _connectionListener on the default export, and a name Node lacks reads undefined', async () => {
     installFakeOrivon()
-    const http = (await import('../http.js')).default as unknown as Record<string, () => unknown>
-    const { OrivonShimError } = await import('../../errors.js')
+    const http = (await import('../http.js')).default as unknown as Record<string, unknown>
     expect(typeof http._connectionListener).toBe('function')
-    expect(() => http.noSuchMember).not.toThrow()
-    expect(() => http.noSuchMember!()).toThrow(OrivonShimError)
-    expect(() => http.noSuchMember!()).toThrow(/http\.noSuchMember/)
+    expect(http.noSuchMember).toBeUndefined()
   })
+
 
   it('builds WebSocket, CloseEvent, MessageEvent and setMaxIdleHTTPParsers, as named exports and on the default export', async () => {
     installFakeOrivon()
@@ -181,10 +176,10 @@ describe('http/https.ts', () => {
     expect(connectCalls).toHaveLength(0)
   })
 
-  it('createServer builds an https server over orivon.net.listenSecure instead of refusing', async () => {
+  it('createServer builds an https server instead of refusing', async () => {
     installFakeOrivon()
     const https = await import('../https.js')
-    const server = https.createServer({ cert: 'CERT', key: 'KEY' })
+    const server = https.createServer()
     expect(server).toBeInstanceOf(https.Server)
     expect(https.default.createServer).toBe(https.createServer)
     expect(https.default.Server).toBe(https.Server)

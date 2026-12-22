@@ -20,6 +20,7 @@ import {
 } from './module-customization.js'
 import { findSourceMap } from './module-find-source-map.js'
 import { IMPORT_FROM_BUNDLE, importFromBundle, register } from './module-import.js'
+import { rewriteDynamicImports, transformModule } from './module-esm-transform.js'
 import {
   _load,
   _preloadModules,
@@ -121,6 +122,8 @@ Object.assign(Module, {
 // `module` shows Node's names alone.
 // orivon:locked-global -- the `module` builtin this file defines, never a page global
 Object.defineProperty(Module, IMPORT_FROM_BUNDLE, { value: importFromBundle })
+// The rewrite of a module's text, which `shim-electron` links the modules of its own pages with (esm-link.ts).
+Object.defineProperty(Module, Symbol.for('orivon.module.transform'), { value: { transform: transformModule, rewriteDynamicImports } })
 
 registerBuiltin('module', Module)
 

@@ -73,6 +73,8 @@ export function setMulticastInterface (state: SocketState, address: unknown): vo
   if (typeof address !== 'string') throw invalidArgType('interfaceAddress', 'of type string', address)
   if (state === 'closed') throw notRunning()
   if (isIP(address) === 0) throw systemError('EINVAL', 'setMulticastInterface')
+  // A group is no interface of this computer.
+  if (isGroup(address)) throw systemError('EADDRNOTAVAIL', 'setMulticastInterface')
   if (state === 'unbound') throw systemError('EBADF', 'setMulticastInterface')
 }
 

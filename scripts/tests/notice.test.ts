@@ -78,7 +78,7 @@ describe('the notices of the third-party code the package ships', () => {
 
   it('reproduces the text of every LICENSE, COPYING and NOTICE file below src/', () => {
     const licenceFiles = sources.filter((path) => /^(LICEN[CS]E|COPYING|NOTICE)([-.]|$)/i.test(path.split('/').pop()!))
-    expect(licenceFiles).toEqual(['src/shim/brotli/LICENSE-brotli.txt', 'src/shim/http2/LICENSE.nghttp2', 'src/shim/llhttp/LICENSE-llhttp.txt', 'src/shim/tls-engine/LICENSE.openssl', 'src/shim/zlib/LICENSE.zlib', 'src/shim/zstd/LICENSE.zstd'])
+    expect(licenceFiles).toEqual(['src/shim/brotli/LICENSE-brotli.txt', 'src/shim/crypto-engine/LICENSE.openssl', 'src/shim/http2/LICENSE.nghttp2', 'src/shim/llhttp/LICENSE-llhttp.txt', 'src/shim/tls-engine/LICENSE.openssl', 'src/shim/zlib/LICENSE.zlib', 'src/shim/zstd/LICENSE.zstd'])
     for (const path of licenceFiles) {
       const text = squash(readFileSync(join(ROOT, path), 'utf8'))
       expect(squash(notice), `${path} is not reproduced in NOTICE`).toContain(text)

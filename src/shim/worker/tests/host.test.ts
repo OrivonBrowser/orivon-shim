@@ -95,6 +95,20 @@ function inputOf (worker: FakeWorker): PipeReader {
 const inputEnded = (worker: FakeWorker): boolean => worker.posted.length > 0 && inputOf(worker).readNow(1)?.length === 0
 
 describe('createChildHost', () => {
+  it('gives a fork a maker port for its threads where the host is cross-origin isolated', async () => {
+    vi.stubGlobal('crossOriginIsolated', true)
+    const { page, hostSide } = pagePortPair()
+    createChildHost({} as never).addPage(hostSide)
+    const { message } = startChildMessage({ type: 'fork', url: `${HOST_ORIGIN}/app.js`, argv: [], env: {}, cwd: '/', serialization: 'json' })
+    page.postMessage(message, [message.port])
+    await waitFor(() => createdWorkers[0]?.posted.length === 1, 'the start message')
+    const start = createdWorkers[0]!.posted[0]!
+    const maker = (start.message as { threadMaker?: MessagePort }).threadMaker
+    expect(maker instanceof MessagePort).toBe(true)
+    expect(start.transfer?.includes(maker!)).toBe(true)
+    vi.unstubAllGlobals()
+  })
+
   it('starts a fork, relays its FromWorker messages back to the page', async () => {
     const host = createChildHost({} as never)
     const { page, hostSide } = pagePortPair()

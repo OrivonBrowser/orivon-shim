@@ -78,6 +78,7 @@ describe('the first window of an app with two pages', () => {
     expect(win.webContents.getURL()).toBe(`file://${APP}/static/login.html`)
     // `ready-to-show` is a window's once; the second page's messages name the new address.
     expect(events(log)).toEqual(['main: did-start-loading', 'main: dom-ready', 'main: did-finish-load'])
+    await until('the login page\'s message', () => hellos(log).length > 0)
     expect(hellos(log)).toEqual([`main: hello login at file://${APP}/static/login.html`])
 
     log.length = 0
@@ -85,6 +86,7 @@ describe('the first window of an app with two pages', () => {
     await until('the leaving', () => log.includes('main: did-start-loading'))
     await nextDocument(app, tab, 'static/main.html', page('main'))
     await until('the page\'s own navigation', () => log.includes('main: did-finish-load'))
+    await until('the page\'s message', () => hellos(log).length > 0)
     expect(win.webContents.getURL()).toBe(`file://${APP}/static/main.html`)
 
     // What the gone page listened with is gone with it.

@@ -3,7 +3,7 @@
 
 import { createRequire } from 'node:module'
 import { insert, mayCarry, ownMappings, shiftMappings, transform } from './context-transform.ts'
-import type { Insertion } from './context-transform.ts'
+import type { Insertion, Notes } from './context-transform.ts'
 import { loadAcorn } from './source-pass.ts'
 
 export interface Mapped {
@@ -19,6 +19,8 @@ export interface MapOptions {
   readonly scripts?: 'require'
   /** The mappings of the map that came with `source`. */
   readonly mappings?: string | undefined
+  /** Told of each function that is left as it was written, by its line in `source` and why. */
+  readonly left?: ((place: string) => void) | undefined
 }
 
 /** Where a statement can be added: after the hashbang line, and after a script's directives, which must stay first. */
@@ -45,7 +47,9 @@ function headOf (source: string): { at: number, module: boolean } {
 /** Undefined where the file holds nothing to carry. Throws what the parser throws. */
 export function carryMapped (source: string, options: MapOptions): Mapped | undefined {
   if (!mayCarry(source)) return undefined
-  const done = transform(source, loadAcorn().parse)
+  const notes: Notes = { left: [] }
+  const done = transform(source, loadAcorn().parse, notes)
+  for (const { position, why } of notes.left) options.left?.(`line ${source.slice(0, position).split('\n').length} ${why}`)
   if (done === undefined) return undefined
   const head = headOf(source)
   const request = JSON.stringify(options.carrier)

@@ -13,11 +13,17 @@ import { alpnList } from '../net/tls-options.js'
 import { verificationError } from '../net/tls-verify-errors.js'
 import { checkServerIdentity } from '../net/tls-identity.js'
 import { isIP } from '../net/isip.js'
-import { TlsConnection, type ClientHello } from './connection.js'
+import { TlsConnection, type ClientHello, type VerifyMode } from './connection.js'
 import { engineContext } from './context.js'
 import { loadTlsEngine } from './engine.js'
 import { handleTransport, streamTransport, type DuplexLike, type Transport } from './transport.js'
 import type { EngineSocket } from './socket-state.js'
+
+/** What a server asks of its client, as Node's `requestCert` and `rejectUnauthorized` say. */
+function serverVerifyMode (options: Record<string, unknown>): VerifyMode {
+  if (options.requestCert !== true) return 0
+  return options.rejectUnauthorized === false ? 1 : 2
+}
 
 /** What the dial tells the TLSSocket about the peer, as the browser's handshake tells it for its own. */
 export interface EngineVerdict {
@@ -48,14 +54,16 @@ export interface EngineDialRequest {
   readonly emit: (event: string, ...args: unknown[]) => void
   /** Node's `ERR_TLS_...` for a server's handshake that fails is the server's, not the socket's. */
   readonly server: ServerSide | undefined
+  /** The TLSSocket itself, the receiver of a server's callbacks, as in Node. */
+  readonly socket: object
+  /** `addContext`'s list of the server: the context of the name a client asked for. */
+  readonly contextFor?: ((servername: string) => unknown) | undefined
 }
 
-/** The server a server-side TLSSocket came from, for its hooks and events. */
+/** The server a server-side TLSSocket came from, for its events. */
 export interface ServerSide {
   listenerCount: (event: string) => number
   emit: (event: string, ...args: unknown[]) => boolean
-  /** The context of a name the client asked for: `addContext`'s list. */
-  contextFor: (servername: string) => unknown
 }
 
 /** A plain dial that failed, apart from a handshake that did: the socket words it as `net` would. */
@@ -157,20 +165,21 @@ function clientHelloHook (conn: TlsConnection, request: EngineDialRequest, serve
       const holder = typeof context === 'object' && context !== null && 'context' in context ? context : undefined
       if (holder === undefined) return
       const handle = engineContext(engine, holder)
+      conn.hold(holder)
       conn.call('conn_set_context', handle)
-      conn.call('conn_set_verify', options.requestCert === true ? 1 : 0)
+      conn.call('conn_set_verify', serverVerifyMode(options))
     }
     if (hello.servername !== undefined) {
       if (sni !== undefined) {
         const context = await new Promise<unknown>((resolve, reject) => {
-          sni.call(server, hello.servername!, (error, found) => {
+          sni.call(request.socket, hello.servername!, (error, found) => {
             if (error !== null && error !== undefined) reject(error as Error)
             else if (found !== undefined && found !== null && (typeof found !== 'object' || !('context' in found))) reject(codedError(TypeError, 'ERR_TLS_INVALID_CONTEXT', 'context must be a SecureContext'))
             else resolve(found)
           })
         })
         use(context)
-      } else use(server?.contextFor(hello.servername))
+      } else use(request.contextFor?.(hello.servername))
     }
     if (server !== undefined && server.listenerCount('resumeSession') > 0 && hello.sessionId.length > 0 && !hello.ticketSupported) {
       const stored = await new Promise<unknown>((resolve, reject) => {
@@ -201,7 +210,7 @@ function configureServer (conn: TlsConnection, request: EngineDialRequest): void
     if (options.ALPNProtocols !== undefined && options.ALPNProtocols !== null) {
       throw codedError(TypeError, 'ERR_TLS_ALPN_CALLBACK_WITH_PROTOCOLS', 'The ALPNCallback and ALPNProtocols TLS options are mutually exclusive')
     }
-    conn.callbacks.alpnSelect = alpnChooser(options.ALPNCallback as never, () => conn.text('hello_name') ?? false)
+    conn.callbacks.alpnSelect = alpnChooser((options.ALPNCallback as (info: unknown) => unknown).bind(request.socket), () => conn.text('hello_name') ?? false)
     conn.call('conn_alpn_callback')
   } else {
     const alpn = toWire(options.ALPNProtocols)
@@ -211,14 +220,14 @@ function configureServer (conn: TlsConnection, request: EngineDialRequest): void
   if (psk !== undefined && psk !== null) {
     if (typeof psk !== 'function') throw invalidArgType('pskCallback', 'of type function', psk)
     conn.callbacks.pskServer = (identity) => {
-      const found = (psk as (socket: unknown, identity: string) => unknown)(server, identity)
+      const found = (psk as (socket: unknown, identity: string) => unknown).call(request.socket, request.socket, identity)
       return found === undefined || found === null ? null : bufferOf(found, 'pskCallbackResult')
     }
     const hint = typeof options.pskIdentityHint === 'string' ? options.pskIdentityHint : undefined
     conn.engine.withString(hint, (pointer) => conn.call('conn_psk', pointer))
   }
   if (options.SNICallback !== undefined || (server !== undefined && (server.listenerCount('resumeSession') > 0 || server.listenerCount('OCSPRequest') > 0)) ||
-      server?.contextFor !== undefined) {
+      request.contextFor !== undefined) {
     conn.events.clientHello = clientHelloHook(conn, request, server)
     conn.call('hello_wait')
   }
@@ -232,7 +241,8 @@ export async function dialEngine (request: EngineDialRequest): Promise<EngineDia
   const contextHandle = engineContext(engine, request.secureContext)
   const transport = await dialTransport(request)
   const rejectUnauthorized = options.rejectUnauthorized !== false
-  const conn = new TlsConnection(engine, contextHandle, transport, server, !server || options.requestCert === true)
+  const conn = new TlsConnection(engine, contextHandle, transport, server, server ? serverVerifyMode(options) : 1)
+  conn.hold(request.secureContext)
   state.conn = conn
   const abort = (): void => { void conn.close() }
   request.signal?.addEventListener('abort', abort, { once: true })
@@ -252,6 +262,10 @@ export async function dialEngine (request: EngineDialRequest): Promise<EngineDia
       conn.call('conn_keylog')
     }
     if (state.pending.trace === true || options.enableTrace === true) conn.call('conn_trace')
+    if (state.pending.keyCert !== undefined) {
+      conn.hold(state.pending.keyCert)
+      conn.call('conn_set_context', engineContext(engine, state.pending.keyCert))
+    }
     conn.events.trace = (text) => { console.error(text) }
     const fragment = state.pending.maxSendFragment ?? options.maxSendFragment
     if (typeof fragment === 'number') conn.call('set_max_send_fragment', fragment)
@@ -297,7 +311,8 @@ function clientVerdict (conn: TlsConnection, request: EngineDialRequest, rejectU
       (typeof options.host === 'string' && options.host !== '' ? options.host : undefined) ??
       (request.wrapped as { _host?: string } | undefined)?._host ?? 'localhost'
     const answer = check(hostname, state.peerCertificate(true))
-    if (answer instanceof Error) failure = answer
+    // As Node, any truthy answer refuses, not only an Error.
+    if (answer) failure = answer as Error
   }
   const servername = typeof options.servername === 'string' ? options.servername : false
   if (failure === undefined) return { authorized: true, authorizationError: null, error: undefined, alpnProtocol, servername }

@@ -16,10 +16,12 @@ import { HeaderBag, type HeaderValue } from './headers.js'
 import { validateHeaderName, validateHeaderValue } from './header-validation.js'
 import { CODING_CHUNKED, CONNECTION_CLOSE } from './header-tokens.js'
 import { codedError } from '../node-errors.js'
+import { invalidArgValue } from '../net/validators.js'
 import { toBytesJoined } from '../stream-bytes.js'
 import { frameHere, queueFromEventLoop } from '../uncaught.js'
-import { inFrame } from '../net/frames.js'
+import { inFrame, inThisFrame } from '../net/frames.js'
 import { kHighWaterMark, kUniqueHeaders } from './outgoing-options.js'
+import { adoptable, callable } from '../callable-class.js'
 
 export type OutgoingSocket = Duplex & { cork?: () => void, uncork?: () => void, setTimeout?: (msecs: number, callback?: () => void) => unknown }
 type WriteCallback = (error?: Error | null) => void
@@ -34,9 +36,10 @@ const NOOP = (): void => {}
 
 /** The array form of `headers`: flat name and value pairs, or `[name, value]` entries. */
 function headerPairs (headers: ReadonlyArray<string | readonly [string, HeaderValue]>): Array<{ name: string, value: HeaderValue }> {
+  if (!Array.isArray(headers[0]) && headers.length % 2 !== 0) throw invalidArgValue('headers', headers)
   const pairs: Array<readonly [unknown, unknown]> = Array.isArray(headers[0])
     ? headers as ReadonlyArray<readonly [string, HeaderValue]> as Array<readonly [string, HeaderValue]>
-    : Array.from({ length: Math.floor(headers.length / 2) }, (_, i) => [headers[i * 2], headers[i * 2 + 1]] as const)
+    : Array.from({ length: headers.length / 2 }, (_, i) => [headers[i * 2], headers[i * 2 + 1]] as const)
   return pairs.map(([name, value]) => {
     validateHeaderName(name as string)
     validateHeaderValue(name as string, value as HeaderValue)
@@ -69,14 +72,14 @@ const DEFAULT_HIGH_WATER_MARK = 65536
 interface HeaderState { connection: boolean, contentLength: boolean, transferEncoding: boolean, date: boolean, trailer: boolean }
 
 // The two fields keyed by a symbol, declared apart: a class member that starts with `[` would continue the line before it.
-export interface OutgoingMessage {
+interface HttpOutgoingMessage {
   /** Node's `highWaterMark` option, answered as `writableHighWaterMark` while the message has no socket. */
   [kHighWaterMark]: number;
   /** The names of the headers whose array values go out as one line joined by `; `, as Node's `uniqueHeaders` option says. Unset until a server gives it. */
   [kUniqueHeaders]: ReadonlySet<string> | null | undefined;
 }
 
-export class OutgoingMessage extends Stream {
+class HttpOutgoingMessage extends adoptable(Stream) {
   sendDate = false
   shouldKeepAlive = true
   useChunkedEncodingByDefault = true
@@ -268,7 +271,8 @@ export class OutgoingMessage extends Stream {
 
   write (chunk: string | Uint8Array, encodingOrCallback?: BufferEncoding | WriteCallback, callback?: WriteCallback): boolean {
     const [encoding, done] = typeof encodingOrCallback === 'function' ? [undefined, encodingOrCallback] : [encodingOrCallback, callback]
-    return this.writeBody(chunk, encoding, done ?? NOOP, false)
+    // Told in the caller's context: a held write is flushed from whatever brought the socket.
+    return this.writeBody(chunk, encoding, inThisFrame(done) ?? NOOP, false)
   }
 
   end (chunk?: string | Uint8Array | WriteCallback | null, encodingOrCallback?: BufferEncoding | WriteCallback, callback?: WriteCallback): this {
@@ -431,3 +435,5 @@ export class OutgoingMessage extends Stream {
   cork (): void { this.socket?.cork?.() }
   uncork (): void { this.socket?.uncork?.() }
 }
+export const OutgoingMessage = callable(HttpOutgoingMessage, 'OutgoingMessage', 1)
+export type OutgoingMessage = HttpOutgoingMessage

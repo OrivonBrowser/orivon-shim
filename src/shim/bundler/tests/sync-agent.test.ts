@@ -83,7 +83,7 @@ describe('a program that names one', () => {
   }, 60_000)
 
   it('says nothing where the manifest lists the helper', async () => {
-    const built = await build({ 'app.js': "import { execSync } from 'child_process'\nglobalThis.out = typeof execSync\n" }, 'iife', ['app.js', 'orivon-shim-sync-agent.js'])
+    const built = await build({ 'app.js': "import { execSync } from 'child_process'\nglobalThis.out = typeof execSync\n" }, 'iife', ['app.js', 'orivon-shim-sync-agent.js', 'orivon-shim-sync-run.js'])
     expect(built.warnings).toEqual([])
     expect(built.emitted).toBe(true)
   }, 60_000)

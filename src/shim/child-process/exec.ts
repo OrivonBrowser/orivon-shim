@@ -6,9 +6,11 @@
 // event. `exec`'s line is run by the shell (../shell/).
 
 import { Buffer } from 'buffer'
+import { StringDecoder } from 'string_decoder'
 import { codedError } from '../node-errors.js'
 import { ChildProcess } from './child.js'
 import { type SpawnOptions, spawn, validateCommand } from './spawn.js'
+import { argsAndOptions, validateMaxBuffer } from './validate.js'
 
 export interface ExecOptions extends SpawnOptions {
   readonly encoding?: BufferEncoding | 'buffer' | null
@@ -34,45 +36,54 @@ export const DEFAULT_MAX_BUFFER = 1024 * 1024
 function parseArguments (rest: unknown[]): { args: string[], options: ExecOptions, callback: ExecCallback | undefined } {
   const callback = typeof rest[rest.length - 1] === 'function' ? rest.pop() as ExecCallback : undefined
   // `args` may be an array, or undefined or null standing in for one before `options`.
-  const leading = rest[0]
-  const args = Array.isArray(leading) || leading === undefined || leading === null ? ((rest.shift() as unknown[] | null | undefined) ?? []).map(String) : []
-  const options = (rest[0] ?? {}) as ExecOptions
+  const { args, options } = argsAndOptions<ExecOptions>(rest[0], rest[1] ?? undefined)
+  validateMaxBuffer(options.maxBuffer)
   return { args, options, callback }
 }
 
 function collect (child: ChildProcess, options: ExecOptions, command: string, callback: ExecCallback | undefined): void {
   const maxBuffer = options.maxBuffer ?? DEFAULT_MAX_BUFFER
-  const chunks: Record<'stdout' | 'stderr', Buffer[]> = { stdout: [], stderr: [] }
+  const encoding = options.encoding === undefined ? 'utf8' : options.encoding
+  // As Node's: with an encoding the limit counts characters, without one bytes, and what came up to it is kept.
+  const text = encoding !== 'buffer' && encoding !== null && Buffer.isEncoding(encoding)
+  const chunks: Record<'stdout' | 'stderr', Array<Buffer | string>> = { stdout: [], stderr: [] }
   const size = { stdout: 0, stderr: 0 }
   let failure: ExecError | undefined
   let done = false
-  const decode = (buffers: Buffer[]): Output => {
-    const joined = Buffer.concat(buffers)
-    return options.encoding === 'buffer' || options.encoding === null ? joined : joined.toString(options.encoding ?? 'utf8')
-  }
+  const joined = (parts: Array<Buffer | string>): Output => text ? parts.join('') : Buffer.concat(parts as Buffer[])
+  const decoders = text ? { stdout: new StringDecoder(encoding), stderr: new StringDecoder(encoding) } : undefined
   const finish = (error: ExecError | null): void => {
     if (done) return
     done = true
-    const stdout = decode(chunks.stdout)
-    const stderr = decode(chunks.stderr)
+    const stdout = joined(chunks.stdout)
+    const stderr = joined(chunks.stderr)
     callback?.(error === null ? null : Object.assign(error, { stdout, stderr }), stdout, stderr)
   }
   for (const name of ['stdout', 'stderr'] as const) {
-    child[name]?.on('data', (chunk: Buffer) => {
+    child[name]?.on('data', (data: Buffer) => {
+      if (failure !== undefined) return
+      const chunk = decoders === undefined ? data : decoders[name].write(data)
+      const room = maxBuffer - size[name]
       size[name] += chunk.length
-      if (size[name] > maxBuffer) {
-        failure ??= codedError(RangeError, 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', `${name} maxBuffer length exceeded`)
+      if (chunk.length > room) {
+        chunks[name].push(chunk.slice(0, room))
+        failure = Object.assign(codedError(RangeError, 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', `${name} maxBuffer length exceeded`), { cmd: command })
         child.kill(options.killSignal ?? 'SIGTERM')
         return
       }
       chunks[name].push(chunk)
     })
   }
-  child.once('error', (error: ExecError) => { finish(error) })
+  const flush = (): void => {
+    if (failure !== undefined || decoders === undefined) return
+    for (const name of ['stdout', 'stderr'] as const) chunks[name].push(decoders[name].end())
+  }
+  child.once('error', (error: ExecError) => { flush(); finish(error) })
   child.once('close', (code: number | null, signal: string | null) => {
+    flush()
     if (failure !== undefined) { finish(failure); return }
     if (code === 0 && signal === null) { finish(null); return }
-    const stderr = decode(chunks.stderr).toString()
+    const stderr = joined(chunks.stderr).toString()
     finish(Object.assign(new Error(`Command failed: ${command}\n${stderr}`), { code, killed: child.killed, signal, cmd: command }))
   })
 }
@@ -102,6 +113,7 @@ export function exec (command: string, ...rest: unknown[]): ChildProcess {
   const callback = typeof rest[rest.length - 1] === 'function' ? rest.pop() as ExecCallback : undefined
   const options = (rest[0] ?? {}) as ExecOptions
   validateCommand(command)
+  validateMaxBuffer(options.maxBuffer)
   // As Node's: the line goes to a shell, whichever `options.shell` names.
   const child = spawn(command, [], { ...options, shell: typeof options.shell === 'string' ? options.shell : true, stdio: 'pipe' })
   collect(child, options, command, callback)

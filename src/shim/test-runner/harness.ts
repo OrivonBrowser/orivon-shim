@@ -4,18 +4,21 @@
 // called, never when the module is evaluated, since the shared runtime evaluates every module of a build at start.
 //
 // Node ends a run when its event loop empties (`beforeExit`). A page's never does, so a run ends when every test
-// declared so far has settled and one timer tick has passed without another being declared; `beforeExit`, where the
-// runtime emits it, ends it the same way.
+// declared so far has settled and nothing made since the first test is pending (the timers, immediates and handles
+// `process.getActiveResourcesInfo()` lists); `beforeExit`, where the runtime emits it, ends it the same way.
 
 import { createHook, executionAsyncId } from 'async_hooks'
+import { untracked } from '../polyfills/async-hooks-registry.js'
 import { clearTimeout, setTimeout } from './real-timers.js'
 import { kCancelledByParent } from './constants.js'
 import { ERR_TEST_FAILURE } from './errors.js'
 import { getCallerLocation } from './caller-location.js'
+import { importFrom } from './load.js'
 import { createGlobalOptions, type GlobalOptions, type TestRunnerOptions } from './options.js'
 import { Suite, Test, testResources } from './test.js'
 import { type TestsStream } from './tests-stream.js'
 import { pinName, reportedFile, reporterScope, withResolvers } from './utils.js'
+import { validateFunction } from './validators.js'
 
 const kGenericUserError = 1
 
@@ -33,6 +36,8 @@ export interface Harness {
   readonly afterEach: HookFunction
   /** Ends the run now, as the empty event loop ends Node's: root hooks run, unfinished tests are cancelled, the summary is reported. */
   teardown: () => Promise<void>
+  /** Whether a test was declared, so that there is a run to finish. */
+  started: () => boolean
   /** Resolves once the run has ended and every reporter has written its last chunk. */
   finished: () => Promise<void>
 }
@@ -153,7 +158,10 @@ export function createProcessEventHandler (eventName: string, rootTest: Test, or
       throw err
     }
 
-    let test: Test | undefined = testResources.get(executionAsyncId())
+    // With the context carrier in the build, the error is looked up in the context it came from.
+    const carrier = (globalThis as { $oc$?: { inFailureFrame?: <R>(reason: unknown, fn: () => R) => R } }).$oc$
+    let test: Test | undefined = testResources.get(executionAsyncId()) ??
+      carrier?.inFailureFrame?.(err, () => testResources.get(executionAsyncId()))
     if (test === undefined) {
       const ended = origin.ended()
       if (ended !== undefined) {
@@ -224,8 +232,8 @@ function setupProcessState (root: Test, globalOptions: GlobalOptions, harness: a
   // The test the callback that returned last belongs to. A page reports what a timer threw once its callback has
   // returned, and the hook's `destroy` has forgotten the callback by then, so `after` takes the test while the
   // callback is still known and keeps it until the next microtask checkpoint, which comes after the report.
-  // `Promise.resolve().then` is the page's own: the shim's wrappers leave a native promise alone, where a
-  // `queueMicrotask` here would be one more callback for this hook to see.
+  // The reaction is scheduled `untracked`: while a hook is enabled a `then` is a resource of its own, whose `after`
+  // would schedule another, for ever, and a `queueMicrotask` would be one more callback for this hook to see.
   let lastEnded: { test: Test | undefined } | undefined
   const hook = createHook({
     init (asyncId: number, _type: string, triggerAsyncId: number, resource: unknown) {
@@ -243,7 +251,7 @@ function setupProcessState (root: Test, globalOptions: GlobalOptions, harness: a
     after (asyncId: number) {
       const ended = { test: testResources.get(asyncId) as Test | undefined }
       lastEnded = ended
-      void Promise.resolve().then(() => { if (lastEnded === ended) lastEnded = undefined })
+      untracked(() => { void Promise.resolve().then(() => { if (lastEnded === ended) lastEnded = undefined }) })
     },
     destroy (asyncId: number) {
       testResources.delete(asyncId)
@@ -283,6 +291,11 @@ function setupProcessState (root: Test, globalOptions: GlobalOptions, harness: a
       ))
 
       try {
+        if (harness.globalTeardownFunction) {
+          await harness.globalTeardownFunction()
+          harness.globalTeardownFunction = null
+        }
+
         // Before the hook comes off, so a timer a test mocked is put back under the hook's wrapper and the wrapper then goes too.
         globalOptions.afterRun?.()
       } finally {
@@ -309,14 +322,41 @@ function setupProcessState (root: Test, globalOptions: GlobalOptions, harness: a
   pageEvents?.addEventListener('error', onPageError)
   pageEvents?.addEventListener('unhandledrejection', onPageRejection)
 
-  // Every test has settled: end the run once no other test has been declared in the next tick.
+  // What was pending before the first test is the app's and does not hold the run.
+  const count = (): Map<string, number> => {
+    const counts = new Map<string, number>()
+    for (const kind of globalOptions.activeResources?.() ?? []) counts.set(kind, (counts.get(kind) ?? 0) + 1)
+    return counts
+  }
+  const before = count()
+  const busy = (): boolean => [...count()].some(([kind, many]) => many > (before.get(kind) ?? 0))
+
+  // Every test has settled: end the run once no other test is running and nothing is pending.
   let exitTimer: unknown
   harness.settled = (): void => {
     if (exitTimer !== undefined) clearTimeout(exitTimer as number)
-    exitTimer = setTimeout(() => {
+    let wait = 0
+    const check = (): void => {
       exitTimer = undefined
-      if (root.waitingOn > root.subtests.length) void exitHandler(false)
-    }, 0)
+      // A test declared meanwhile settles again when it ends.
+      if (root.waitingOn <= root.subtests.length) return
+      if (!globalOptions.forceExit && busy()) {
+        wait = Math.min(Math.max(wait * 2, 1), 50)
+        schedule()
+        return
+      }
+      void exitHandler(false).then(async () => {
+        if (!globalOptions.forceExit) return
+        await globalOptions.finished()
+        globalOptions.exit()
+      })
+    }
+    const schedule = (): void => {
+      exitTimer = setTimeout(check, wait)
+      // Unref'd, so that the runner's own wait is not one of the things pending.
+      ;(exitTimer as { unref?: () => void }).unref?.()
+    }
+    schedule()
   }
 
   harness.teardown = exitHandler
@@ -348,6 +388,11 @@ export async function startSubtestAfterBootstrap (subtest: any): Promise<void> {
   await subtest.start()
 }
 
+/** While `run({ isolation: 'none' })` imports files, what their tests are declared into: the loader's `await`s lose the context. */
+let runRoot: Test | undefined
+
+export function setRunRoot (root: Test | undefined): void { runRoot = root }
+
 /**
  * The declaring functions over one harness: each finds the test or suite whose function is running (by the async id
  * of the code that called it) and declares into it, else into the root, which `bootstrap` makes on first use.
@@ -355,7 +400,7 @@ export async function startSubtestAfterBootstrap (subtest: any): Promise<void> {
 function declarations (bootstrap: () => Test): Pick<Harness, 'test' | 'suite' | 'before' | 'after' | 'beforeEach' | 'afterEach'> {
   function runInParentContext (Factory: typeof Test): TestFunction {
     function run (name: unknown, options: unknown, fn: unknown, overrides: object): Promise<void> {
-      const parent = testResources.get(executionAsyncId()) || bootstrap()
+      const parent = testResources.get(executionAsyncId()) || runRoot || bootstrap()
       const subtest = parent.createSubtest(Factory, name, options, fn, overrides)
       if (parent instanceof Suite) {
         return Promise.resolve()
@@ -390,7 +435,7 @@ function declarations (bootstrap: () => Test): Pick<Harness, 'test' | 'suite' | 
 
   function hook (hookName: string): HookFunction {
     return (fn, options) => {
-      const parent = testResources.get(executionAsyncId()) || bootstrap()
+      const parent = testResources.get(executionAsyncId()) || runRoot || bootstrap()
       parent.createHook(hookName, fn, {
         __proto__: null,
         ...(options as object),
@@ -411,30 +456,49 @@ function declarations (bootstrap: () => Test): Pick<Harness, 'test' | 'suite' | 
   }
 }
 
+/** `--test-global-setup`: the module's `globalSetup` runs before the first test, its `globalTeardown` when the run ends. */
+async function runGlobalSetup (harness: any, options: GlobalOptions): Promise<void> {
+  if (options.globalSetupPath === undefined) return
+  const loaded = await importFrom(options.globalSetupPath, options.cwd) as { globalSetup?: unknown, globalTeardown?: unknown }
+  if (loaded.globalTeardown) {
+    validateFunction(loaded.globalTeardown, 'globalSetupModule.globalTeardown')
+    harness.globalTeardownFunction = loaded.globalTeardown
+  }
+  if (loaded.globalSetup) {
+    validateFunction(loaded.globalSetup, 'globalSetupModule.globalSetup')
+    await (loaded.globalSetup as () => unknown)()
+  }
+}
+
 /** A harness of its own: a fresh root, reporters and counters per call, so a test of the runner needs no module-cache tricks. */
-export function createHarness (options: TestRunnerOptions = {}): Harness {
+export function createHarness (given: TestRunnerOptions | (() => TestRunnerOptions) = {}): Harness {
+  let options: TestRunnerOptions = {}
   let root: Test | undefined
   let globalOptions: GlobalOptions | undefined
   let setupDone: Promise<void> = Promise.resolve()
 
   function bootstrap (): Test {
     if (root === undefined) {
+      options = typeof given === 'function' ? given() : given
       const entryFile = options.entryFile ?? globalThis.process.argv?.[1]
       globalOptions = createGlobalOptions({ ...options, entryFile: entryFile as string })
       const rootTestOptions = {
         __proto__: null,
         entryFile,
         loc: entryFile ? [1, 1, entryFile] : undefined,
-        concurrency: globalOptions.concurrency
+        concurrency: globalOptions.concurrency,
+        ...options.rootOptions
       }
       const tree = createTestTree(rootTestOptions, globalOptions)
       root = tree.root
       const harness = tree.harness
-      root.reporter.on('test:summary', (data: { success: boolean }) => {
-        if (!data.success) (globalOptions as GlobalOptions).setExitCode(kGenericUserError)
-      })
+      if (options.reportsExitCode !== false) {
+        root.reporter.on('test:summary', (data: { success: boolean }) => {
+          if (!data.success) (globalOptions as GlobalOptions).setExitCode(kGenericUserError)
+        })
+      }
       setupDone = globalOptions.setup(root.reporter)
-      harness.bootstrapPromise = Promise.all([harness.bootstrapPromise, setupDone]).then(() => undefined)
+      harness.bootstrapPromise = Promise.all([harness.bootstrapPromise, setupDone, runGlobalSetup(harness, globalOptions)]).then(() => undefined)
     }
     return root
   }
@@ -448,6 +512,7 @@ export function createHarness (options: TestRunnerOptions = {}): Harness {
     get root () { return bootstrap() },
     get reporter () { return bootstrap().reporter },
     async teardown () { await (bootstrap().harness.teardown as () => Promise<void>)() },
+    started: () => root !== undefined,
     async finished () {
       await (bootstrap().harness.ended.promise as Promise<void>)
       await setupDone
@@ -464,7 +529,13 @@ export function onDefaultRunEnd (callback: () => void): void {
 }
 
 /** The harness `node:test` itself uses: made on first call, reporting with `spec` to `process.stdout`. */
-export const defaultHarness: Harness = createHarness({
+let defaultOptions: TestRunnerOptions = { commandLine: true }
+
+/** Configures the harness `node:test` itself uses, before its first test is declared. */
+export function setDefaultOptions (options: TestRunnerOptions): void { defaultOptions = options }
+
+export const defaultHarness: Harness = createHarness(() => ({
+  ...defaultOptions,
   afterRun: () => { for (const callback of afterDefaultRun.splice(0)) callback() }
-})
+}))
 export const { test, suite, before, after, beforeEach, afterEach } = defaultHarness
