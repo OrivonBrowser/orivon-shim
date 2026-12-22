@@ -3766,6 +3766,86 @@
           "behaviour": "different",
           "kind": "static",
           "side": "renderer"
+        },
+        {
+          "level": "partial",
+          "members": ["Notification"],
+          "note": "Drawn as a card in the page, seen only while the tab is in sight: Orivon refuses a site the browser's own notifications. `actions` are buttons, `hasReply` a field, and `sound`, `subtitle` apart from its line, and `urgency` change nothing but how a screen reader hears it.",
+          "report": "a card in the page, seen while the tab is in sight",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["BrowserView"],
+          "note": "A view over `WebContentsView`, with what that one is here: its page is drawn over the tab's own in the first window and runs unseen anywhere else.",
+          "report": "as a WebContentsView",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["ShareMenu"],
+          "note": "Constructs and shows nothing, as on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["TouchBar"],
+          "note": "Constructs, with its item classes, and shows nothing, as on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["ImageView"],
+          "note": "A `View` that draws no image.",
+          "report": "draws no image",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["WebSocket"],
+          "note": "The page's own `WebSocket`, to the hosts the site may reach. Electron's main has a class of its own with more options.",
+          "report": "the page's own WebSocket",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["parentPort"],
+          "note": "Read `undefined`, as in Electron's main. A utility process has `process.parentPort`.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["IpcMainServiceWorker"],
+          "note": "Read `undefined`, as in Electron's main. A utility process has `process.parentPort`.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
         }
       ]
     },
@@ -4608,6 +4688,306 @@
           "report": "rejects by name",
           "absent": false,
           "behaviour": "rejects",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getAccessibilitySupportFeatures"],
+          "note": "Answer an empty list and `''`: a page cannot ask the system.",
+          "report": "answers empty",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getApplicationNameForProtocol"],
+          "note": "Answer an empty list and `''`: a page cannot ask the system.",
+          "report": "answers empty",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getApplicationInfoForProtocol"],
+          "note": "Rejects with Electron's message, as Linux does for an address nothing handles.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["resolveProxy"],
+          "note": "Answers `DIRECT`: a page does not know the route its requests take.",
+          "report": "always DIRECT",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["setProxy"],
+          "note": "Is `session.defaultSession.setProxy`.",
+          "report": "as session.setProxy",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["importCertificate"],
+          "note": "Calls back with `net::ERR_FAILED` (`-2`): a page adds no certificate.",
+          "report": "always fails",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["configureHostResolver"],
+          "note": "Do nothing: name resolution and accessibility are the browser's, and it asks for a certificate password itself.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setAccessibilitySupportEnabled"],
+          "note": "Do nothing: name resolution and accessibility are the browser's, and it asks for a certificate password itself.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setAccessibilitySupportFeatures"],
+          "note": "Do nothing: name resolution and accessibility are the browser's, and it asks for a certificate password itself.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setClientCertRequestPasswordHandler"],
+          "note": "Do nothing: name resolution and accessibility are the browser's, and it asks for a certificate password itself.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["configureWebAuthn"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getCurrentActivityType"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getJumpListSettings"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["invalidateCurrentActivity"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["isActive"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["isHidden"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["isInApplicationsFolder"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["isSecureKeyboardEntryEnabled"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["moveToApplicationsFolder"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["resignCurrentActivity"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["setActivationPolicy"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["setJumpList"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["setSecureKeyboardEntryEnabled"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["setToastActivatorCLSID"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["setUserActivity"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["showEmojiPanel"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["startAccessingSecurityScopedResource"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["startAppShimServer"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["stopAppShimServer"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["updateCurrentActivity"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
           "kind": "static",
           "side": "main"
         }
@@ -5888,7 +6268,7 @@
         {
           "level": "different",
           "members": ["getParentWindow"],
-          "note": "Answer `null`.",
+          "note": "Answers `null`.",
           "report": "always null",
           "absent": false,
           "behaviour": "inert",
@@ -5897,20 +6277,19 @@
           "side": "main"
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["getBrowserView"],
-          "note": "Answer `null`.",
-          "report": "always null",
+          "note": "",
+          "report": "",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "works",
           "kind": "instance",
-          "returns": null,
           "side": "main"
         },
         {
           "level": "different",
           "members": ["getChildWindows"],
-          "note": "Answer an empty list.",
+          "note": "Answers an empty list.",
           "report": "always empty",
           "absent": false,
           "behaviour": "inert",
@@ -5919,14 +6298,373 @@
           "side": "main"
         },
         {
-          "level": "different",
+          "level": "full",
           "members": ["getBrowserViews"],
-          "note": "Answer an empty list.",
-          "report": "always empty",
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["addBrowserView"],
+          "note": "Add and remove a `BrowserView` in the window's `contentView`: drawn where the window is the tab, unseen in a later window.",
+          "report": "drawn in the first window only",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["removeBrowserView"],
+          "note": "Add and remove a `BrowserView` in the window's `contentView`: drawn where the window is the tab, unseen in a later window.",
+          "report": "drawn in the first window only",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setBrowserView"],
+          "note": "Add and remove a `BrowserView` in the window's `contentView`: drawn where the window is the tab, unseen in a later window.",
+          "report": "drawn in the first window only",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setTopBrowserView"],
+          "note": "Add and remove a `BrowserView` in the window's `contentView`: drawn where the window is the tab, unseen in a later window.",
+          "report": "drawn in the first window only",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["fromBrowserView"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getBackgroundColor"],
+          "note": "Answers the colour the window was given, in Electron's `#RRGGBB` for a hex one, else as given; `#FFFFFF` with none.",
+          "report": "the colour it was given",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["isNormal"],
+          "note": "True unless the window reads as maximized, minimized or full screen, which a page reads from its own sizes.",
+          "report": "from what a page can tell",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getMediaSourceId"],
+          "note": "Answer `window:<id>:0` and four zero bytes: nothing outside the page can take them.",
+          "report": "placeholders: nothing can use them",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getNativeWindowHandle"],
+          "note": "Answer `window:<id>:0` and four zero bytes: nothing outside the page can take them.",
+          "report": "placeholders: nothing can use them",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getRepresentedFilename"],
+          "note": "Answer `''` and do nothing, as on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["previewFile"],
+          "note": "Answer `''` and do nothing, as on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["closeFilePreview"],
+          "note": "Answer `''` and do nothing, as on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["showDefinitionForSelection"],
+          "note": "Answer `''` and do nothing, as on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["focusOnWebView"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["blurWebView"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setShape"],
+          "note": "Does nothing: the tab keeps its shape.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["capturePage"],
+          "note": "Rejects with an error that names it: a page cannot take a picture of itself.",
+          "report": "rejects: no screenshot",
+          "absent": false,
+          "behaviour": "rejects",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["addTabbedWindow"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
           "absent": false,
           "behaviour": "inert",
           "kind": "instance",
-          "returns": [],
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getAccentColor"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getWindowButtonPosition"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["hookWindowMessage"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["invalidateShadow"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["isHiddenInMissionControl"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["isSnapped"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["isWindowMessageHooked"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["mergeAllWindows"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["moveTabToNewWindow"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["selectNextTab"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["selectPreviousTab"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["setAccentColor"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["setHiddenInMissionControl"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["setWindowButtonPosition"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["showAllTabs"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["toggleTabBar"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["unhookAllWindowMessages"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["unhookWindowMessage"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
           "side": "main"
         }
       ]
@@ -6847,6 +7585,616 @@
           "report": "does nothing: the page edits itself",
           "absent": false,
           "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["findInPage"],
+          "note": "Finds in the page's visible text and marks the matches with the CSS highlight API, firing `found-in-page` with the count and the active match. Text inside form fields is not searched.",
+          "report": "finds in visible text, not in form fields",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["stopFindInPage"],
+          "note": "Finds in the page's visible text and marks the matches with the CSS highlight API, firing `found-in-page` with the count and the active match. Text inside form fields is not searched.",
+          "report": "finds in visible text, not in form fields",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["insertText"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["sendInputEvent"],
+          "note": "Dispatches the events on the page and does what the browser does with them: types, deletes, moves the focus, clicks, scrolls. The events are untrusted, so what needs a person's gesture stays refused, and `:hover` does not follow.",
+          "report": "untrusted events on the page",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["print"],
+          "note": "Opens the browser's print dialog, whatever the options say (`silent` too), and answers success once it has closed, a cancel included.",
+          "report": "opens the print dialog; options are not applied",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["printToPDF"],
+          "note": "Reject with an error that names the function: a page cannot make a PDF or a picture of itself, or a heap snapshot.",
+          "report": "rejects: the browser does not give a page this",
+          "absent": false,
+          "behaviour": "rejects",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["capturePage"],
+          "note": "Reject with an error that names the function: a page cannot make a PDF or a picture of itself, or a heap snapshot.",
+          "report": "rejects: the browser does not give a page this",
+          "absent": false,
+          "behaviour": "rejects",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["takeHeapSnapshot"],
+          "note": "Reject with an error that names the function: a page cannot make a PDF or a picture of itself, or a heap snapshot.",
+          "report": "rejects: the browser does not give a page this",
+          "absent": false,
+          "behaviour": "rejects",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["savePage"],
+          "note": "Writes the document's markup to the path, whatever the save type: no images, styles or scripts beside it.",
+          "report": "writes the markup alone",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["downloadURL"],
+          "note": "Reads the address through the window's session and hands it to the browser as a download. `will-download` does not fire, and there is no `DownloadItem`.",
+          "report": "downloads it; no will-download",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["copyImageAt"],
+          "note": "Copy or save the picture at the point. A picture of another origin with no CORS cannot be read, and copying needs a click just before.",
+          "report": "other origins cannot be read; needs a click",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["copyVideoFrameAt"],
+          "note": "Copy or save the picture at the point. A picture of another origin with no CORS cannot be read, and copying needs a click just before.",
+          "report": "other origins cannot be read; needs a click",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["saveVideoFrameAs"],
+          "note": "Copy or save the picture at the point. A picture of another origin with no CORS cannot be read, and copying needs a click just before.",
+          "report": "other origins cannot be read; needs a click",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["adjustSelection"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["centerSelection"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["replace"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["scrollToTop"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["scrollToBottom"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["replaceMisspelling"],
+          "note": "Replaces the selection: the browser does not tell a page which word it marked.",
+          "report": "replaces the selection",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["executeJavaScriptInIsolatedWorld"],
+          "note": "Runs the scripts in the page's one world, which the page's own globals are in.",
+          "report": "runs in the page's world",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["sendToFrame"],
+          "note": "Sends to the main frame, the only one there is to send to.",
+          "report": "the main frame only",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["reloadIgnoringCache"],
+          "note": "Reloads as `reload` does: the browser keeps its cache.",
+          "report": "reloads, with the cache",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getType"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["isWaitingForResponse"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["isPainting"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getBackgroundThrottling"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getFrameRate"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getWebRTCIPHandlingPolicy"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getWebRTCUDPPortRange"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getDevToolsTitle"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["setDevToolsTitle"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["isCaretBrowsingEnabled"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getOSProcessId"],
+          "note": "Answer a number or a name of the app's own: a tab is one process, and nothing outside the page reads them.",
+          "report": "an id of the page's own",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getProcessId"],
+          "note": "Answer a number or a name of the app's own: a tab is one process, and nothing outside the page reads them.",
+          "report": "an id of the page's own",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getMediaSourceId"],
+          "note": "Answer a number or a name of the app's own: a tab is one process, and nothing outside the page reads them.",
+          "report": "an id of the page's own",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getOrCreateDevToolsTargetId"],
+          "note": "Answer a number or a name of the app's own: a tab is one process, and nothing outside the page reads them.",
+          "report": "an id of the page's own",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getZoomMode"],
+          "note": "Keep what they are given and change nothing: zoom and caret browsing are the browser's.",
+          "report": "kept, not applied",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setZoomMode"],
+          "note": "Keep what they are given and change nothing: zoom and caret browsing are the browser's.",
+          "report": "kept, not applied",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setCaretBrowsingEnabled"],
+          "note": "Keep what they are given and change nothing: zoom and caret browsing are the browser's.",
+          "report": "kept, not applied",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setVisualZoomLevelLimits"],
+          "note": "Keep what they are given and change nothing: zoom and caret browsing are the browser's.",
+          "report": "kept, not applied",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getPrintersAsync"],
+          "note": "Answer an empty list: a page cannot list them.",
+          "report": "always empty",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getAllSharedWorkers"],
+          "note": "Answer an empty list: a page cannot list them.",
+          "report": "always empty",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["addWorkSpace"],
+          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting or device emulation to stop.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["removeWorkSpace"],
+          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting or device emulation to stop.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["inspectElement"],
+          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting or device emulation to stop.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["inspectServiceWorker"],
+          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting or device emulation to stop.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["inspectSharedWorker"],
+          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting or device emulation to stop.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["inspectSharedWorkerById"],
+          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting or device emulation to stop.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["invalidate"],
+          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting or device emulation to stop.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setDevToolsWebContents"],
+          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting or device emulation to stop.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["showDefinitionForSelection"],
+          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting or device emulation to stop.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["startPainting"],
+          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting or device emulation to stop.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["stopPainting"],
+          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting or device emulation to stop.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["endFrameSubscription"],
+          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting or device emulation to stop.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setWebRTCUDPPortRange"],
+          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting or device emulation to stop.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["disableDeviceEmulation"],
+          "note": "Do nothing: the DevTools are the browser's, and there is no offscreen painting or device emulation to stop.",
+          "report": "does nothing",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["beginFrameSubscription"],
+          "note": "Throw an error that names the function: a page cannot read its own frames, copy itself, crash itself, start a native drag or change the size the browser reports.",
+          "report": "throws: the browser does not give a page this",
+          "absent": false,
+          "behaviour": "throws",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["clone"],
+          "note": "Throw an error that names the function: a page cannot read its own frames, copy itself, crash itself, start a native drag or change the size the browser reports.",
+          "report": "throws: the browser does not give a page this",
+          "absent": false,
+          "behaviour": "throws",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["forcefullyCrashRenderer"],
+          "note": "Throw an error that names the function: a page cannot read its own frames, copy itself, crash itself, start a native drag or change the size the browser reports.",
+          "report": "throws: the browser does not give a page this",
+          "absent": false,
+          "behaviour": "throws",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["startDrag"],
+          "note": "Throw an error that names the function: a page cannot read its own frames, copy itself, crash itself, start a native drag or change the size the browser reports.",
+          "report": "throws: the browser does not give a page this",
+          "absent": false,
+          "behaviour": "throws",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["enableDeviceEmulation"],
+          "note": "Throw an error that names the function: a page cannot read its own frames, copy itself, crash itself, start a native drag or change the size the browser reports.",
+          "report": "throws: the browser does not give a page this",
+          "absent": false,
+          "behaviour": "throws",
           "kind": "instance",
           "side": "main"
         }
@@ -8329,6 +9677,106 @@
           "report": "",
           "absent": false,
           "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["clearSharedDictionaryCache"],
+          "note": "Resolve: there is no dictionary or proxy configuration of the app's to clear or read again.",
+          "report": "resolves; nothing to clear",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["clearSharedDictionaryCacheForIsolationKey"],
+          "note": "Resolve: there is no dictionary or proxy configuration of the app's to clear or read again.",
+          "report": "resolves; nothing to clear",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["forceReloadProxyConfig"],
+          "note": "Resolve: there is no dictionary or proxy configuration of the app's to clear or read again.",
+          "report": "resolves; nothing to clear",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getCacheSize"],
+          "note": "Answer `0` and empty lists: what the browser keeps is not told to a page.",
+          "report": "answers empty",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getSharedDictionaryInfo"],
+          "note": "Answer `0` and empty lists: what the browser keeps is not told to a page.",
+          "report": "answers empty",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getSharedDictionaryUsageInfo"],
+          "note": "Answer `0` and empty lists: what the browser keeps is not told to a page.",
+          "report": "answers empty",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["listWordsInSpellCheckerDictionary"],
+          "note": "Answer `0` and empty lists: what the browser keeps is not told to a page.",
+          "report": "answers empty",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["resolveProxy"],
+          "note": "Answers `DIRECT`: a page does not know the route its requests take.",
+          "report": "always DIRECT",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getBlobData"],
+          "note": "Rejects as Electron does for an unknown identifier: no request body of the app's is a blob here.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["loadExtension"],
+          "note": "Rejects with an error that names it: the browser's extensions are the person's.",
+          "report": "rejects: extensions are the person's",
+          "absent": false,
+          "behaviour": "rejects",
           "kind": "instance",
           "side": "main"
         }
@@ -9903,6 +11351,1060 @@
     },
     {
       "runtime": "electron",
+      "name": "electron.webUtils",
+      "about": "The path of a file a person gave the page",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["getPathForFile"],
+          "note": "Answers a stand-in path under `/orivon/picked/` over the file's own bytes, the same one for the same `File`. The asynchronous `fs` calls read it; the synchronous ones throw `ENOSYS`, writing to it is refused, and nothing beside it can be reached, so a program that writes its result next to the file it read cannot. A `Blob` that is no `File` answers `''`, and a `File` made by script, which Electron answers `''` for, answers a path too.",
+          "report": "a stand-in path: asynchronous reads only",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "renderer"
+        }
+      ]
+    },
+    {
+      "runtime": "electron",
+      "name": "electron.Notification",
+      "about": "A card in the page",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["isSupported"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getHistory"],
+          "note": "Keep no history: macOS's, which answer nothing and do nothing.",
+          "report": "keeps no history",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["remove"],
+          "note": "Keep no history: macOS's, which answer nothing and do nothing.",
+          "report": "keeps no history",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["removeAll"],
+          "note": "Keep no history: macOS's, which answer nothing and do nothing.",
+          "report": "keeps no history",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["removeGroup"],
+          "note": "Keep no history: macOS's, which answer nothing and do nothing.",
+          "report": "keeps no history",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["handleActivation"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "partial",
+          "members": ["show"],
+          "note": "Drawn as a card in the page, seen only while the tab is in sight: Orivon refuses a site the browser's own notifications. A card left alone for ten seconds goes and fires `close`, unless `timeoutType` is `never`.",
+          "report": "a card in the page, seen while the tab is in sight",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["close"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["on"],
+          "note": "`show`, `click`, `close`, `action` and `reply` fire. `failed` never does.",
+          "report": "show, click, close, action and reply fire",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "events": ["show", "click", "close", "action", "reply"],
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["once"],
+          "note": "`show`, `click`, `close`, `action` and `reply` fire. `failed` never does.",
+          "report": "show, click, close, action and reply fire",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "events": ["show", "click", "close", "action", "reply"],
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["addListener"],
+          "note": "`show`, `click`, `close`, `action` and `reply` fire. `failed` never does.",
+          "report": "show, click, close, action and reply fire",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "events": ["show", "click", "close", "action", "reply"],
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["removeListener"],
+          "note": "`show`, `click`, `close`, `action` and `reply` fire. `failed` never does.",
+          "report": "show, click, close, action and reply fire",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "events": ["show", "click", "close", "action", "reply"],
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["off"],
+          "note": "`show`, `click`, `close`, `action` and `reply` fire. `failed` never does.",
+          "report": "show, click, close, action and reply fire",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "events": ["show", "click", "close", "action", "reply"],
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["removeAllListeners"],
+          "note": "`show`, `click`, `close`, `action` and `reply` fire. `failed` never does.",
+          "report": "show, click, close, action and reply fire",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "events": ["show", "click", "close", "action", "reply"],
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["title"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["subtitle"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["body"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["silent"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["hasReply"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["timeoutType"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["urgency"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["actions"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["replyPlaceholder"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["closeButtonText"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["sound"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["toastXml"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["id"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["groupId"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["groupTitle"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        }
+      ]
+    },
+    {
+      "runtime": "electron",
+      "name": "electron.BrowserView",
+      "about": "A page inside a window, the older way",
+      "rows": [
+        {
+          "level": "full",
+          "members": ["setBounds"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getBounds"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["setBackgroundColor"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["webContents"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["ownerWindow"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["webContentsView"],
+          "note": "",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["setAutoResize"],
+          "note": "Follows the tab as its window is resized, as Electron's view follows its window.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "instance",
+          "side": "main"
+        }
+      ]
+    },
+    {
+      "runtime": "electron",
+      "name": "electron.systemPreferences",
+      "about": "What Linux has of the system's preferences",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["on"],
+          "note": "Listeners are kept; no event fires.",
+          "report": "no event fires",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "events": [],
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["once"],
+          "note": "Listeners are kept; no event fires.",
+          "report": "no event fires",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "events": [],
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["addListener"],
+          "note": "Listeners are kept; no event fires.",
+          "report": "no event fires",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "events": [],
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["removeListener"],
+          "note": "Listeners are kept; no event fires.",
+          "report": "no event fires",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "events": [],
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["off"],
+          "note": "Listeners are kept; no event fires.",
+          "report": "no event fires",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "events": [],
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["removeAllListeners"],
+          "note": "Listeners are kept; no event fires.",
+          "report": "no event fires",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "events": [],
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getAccentColor"],
+          "note": "Answers `''`, as Electron does where the desktop has no accent colour.",
+          "report": "always the empty colour",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getAnimationSettings"],
+          "note": "Follows the `prefers-reduced-motion` media query.",
+          "report": "",
+          "absent": false,
+          "behaviour": "works",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["askForMediaAccess"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["canPromptTouchID"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getColor"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getEffectiveAppearance"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getMediaAccessStatus"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getSystemColor"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["getUserDefault"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["isAeroGlassEnabled"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["isDarkMode"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["isHighContrastColorScheme"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["isSwipeTrackingFromScrollEventsEnabled"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["isTrustedAccessibilityClient"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["postLocalNotification"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["postNotification"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["postWorkspaceNotification"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["promptTouchID"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["registerDefaults"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["removeUserDefault"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["setUserDefault"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["subscribeLocalNotification"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["subscribeNotification"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["subscribeWorkspaceNotification"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["unsubscribeLocalNotification"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["unsubscribeNotification"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "full",
+          "members": ["unsubscribeWorkspaceNotification"],
+          "note": "Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.",
+          "report": "",
+          "absent": false,
+          "behaviour": "inert",
+          "kind": "static",
+          "side": "main"
+        }
+      ]
+    },
+    {
+      "runtime": "electron",
+      "name": "electron.inAppPurchase",
+      "about": "macOS's purchases",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["on"],
+          "note": "macOS only: on Linux it has nothing but its listeners, which hear nothing.",
+          "report": "no event fires",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "events": [],
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["once"],
+          "note": "macOS only: on Linux it has nothing but its listeners, which hear nothing.",
+          "report": "no event fires",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "events": [],
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["addListener"],
+          "note": "macOS only: on Linux it has nothing but its listeners, which hear nothing.",
+          "report": "no event fires",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "events": [],
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["removeListener"],
+          "note": "macOS only: on Linux it has nothing but its listeners, which hear nothing.",
+          "report": "no event fires",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "events": [],
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["off"],
+          "note": "macOS only: on Linux it has nothing but its listeners, which hear nothing.",
+          "report": "no event fires",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "events": [],
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["removeAllListeners"],
+          "note": "macOS only: on Linux it has nothing but its listeners, which hear nothing.",
+          "report": "no event fires",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "events": [],
+          "side": "main"
+        }
+      ]
+    },
+    {
+      "runtime": "electron",
+      "name": "electron.pushNotifications",
+      "about": "Push messages of macOS",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["on"],
+          "note": "macOS only: on Linux it has nothing but its listeners, which hear nothing.",
+          "report": "no event fires",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "events": [],
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["once"],
+          "note": "macOS only: on Linux it has nothing but its listeners, which hear nothing.",
+          "report": "no event fires",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "events": [],
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["addListener"],
+          "note": "macOS only: on Linux it has nothing but its listeners, which hear nothing.",
+          "report": "no event fires",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "events": [],
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["removeListener"],
+          "note": "macOS only: on Linux it has nothing but its listeners, which hear nothing.",
+          "report": "no event fires",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "events": [],
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["off"],
+          "note": "macOS only: on Linux it has nothing but its listeners, which hear nothing.",
+          "report": "no event fires",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "events": [],
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["removeAllListeners"],
+          "note": "macOS only: on Linux it has nothing but its listeners, which hear nothing.",
+          "report": "no event fires",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "events": [],
+          "side": "main"
+        }
+      ]
+    },
+    {
+      "runtime": "electron",
+      "name": "electron.netLog",
+      "about": "The browser's network log",
+      "rows": [
+        {
+          "level": "different",
+          "members": ["currentlyLogging"],
+          "note": "Read `false` and `''`: nothing is logged.",
+          "report": "never logging",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["currentlyLoggingPath"],
+          "note": "Read `false` and `''`: nothing is logged.",
+          "report": "never logging",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["startLogging"],
+          "note": "Reject with an error that names the function: the network log is the browser's.",
+          "report": "rejects: the log is the browser's",
+          "absent": false,
+          "behaviour": "rejects",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["stopLogging"],
+          "note": "Reject with an error that names the function: the network log is the browser's.",
+          "report": "rejects: the log is the browser's",
+          "absent": false,
+          "behaviour": "rejects",
+          "kind": "static",
+          "side": "main"
+        }
+      ]
+    },
+    {
+      "runtime": "electron",
+      "name": "electron.contentTracing",
+      "about": "The browser's tracing",
+      "rows": [
+        {
+          "level": "unsupported",
+          "members": ["enableHeapProfiling"],
+          "note": "Reject with an error that names the function: tracing is the browser's.",
+          "report": "rejects: tracing is the browser's",
+          "absent": false,
+          "behaviour": "rejects",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["getCategories"],
+          "note": "Reject with an error that names the function: tracing is the browser's.",
+          "report": "rejects: tracing is the browser's",
+          "absent": false,
+          "behaviour": "rejects",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["getTraceBufferUsage"],
+          "note": "Reject with an error that names the function: tracing is the browser's.",
+          "report": "rejects: tracing is the browser's",
+          "absent": false,
+          "behaviour": "rejects",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["startRecording"],
+          "note": "Reject with an error that names the function: tracing is the browser's.",
+          "report": "rejects: tracing is the browser's",
+          "absent": false,
+          "behaviour": "rejects",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["stopRecording"],
+          "note": "Reject with an error that names the function: tracing is the browser's.",
+          "report": "rejects: tracing is the browser's",
+          "absent": false,
+          "behaviour": "rejects",
+          "kind": "static",
+          "side": "main"
+        }
+      ]
+    },
+    {
+      "runtime": "electron",
+      "name": "electron.sharedTexture",
+      "about": "Textures shared between processes",
+      "rows": [
+        {
+          "level": "unsupported",
+          "members": ["importSharedTexture"],
+          "note": "Throw an error that names the function: a page shares no GPU texture with another process.",
+          "report": "throws: no shared GPU texture",
+          "absent": false,
+          "behaviour": "throws",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["subtle.importSharedTexture"],
+          "note": "Throw an error that names the function: a page shares no GPU texture with another process.",
+          "report": "throws: no shared GPU texture",
+          "absent": false,
+          "behaviour": "throws",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["subtle.finishTransferSharedTexture"],
+          "note": "Throw an error that names the function: a page shares no GPU texture with another process.",
+          "report": "throws: no shared GPU texture",
+          "absent": false,
+          "behaviour": "throws",
+          "kind": "static",
+          "side": "main"
+        },
+        {
+          "level": "unsupported",
+          "members": ["sendSharedTexture"],
+          "note": "Rejects with an error that names it: a page shares no GPU texture with another process.",
+          "report": "rejects: no shared GPU texture",
+          "absent": false,
+          "behaviour": "rejects",
+          "kind": "static",
+          "side": "main"
+        }
+      ]
+    },
+    {
+      "runtime": "electron",
+      "name": "electron.ImageView",
+      "about": "A view that shows an image",
+      "rows": [
+        {
+          "level": "partial",
+          "members": ["setImage"],
+          "note": "Keeps nothing and draws nothing.",
+          "report": "draws no image",
+          "absent": false,
+          "behaviour": "partial",
+          "kind": "instance",
+          "side": "main"
+        }
+      ]
+    },
+    {
+      "runtime": "electron",
       "name": "@electron/remote/main",
       "about": "The main side of `@electron/remote`, which here is the `electron` module itself, so there is no bridge to set up. No member but `initialize` and `enable` works.",
       "rows": [
@@ -9931,10 +12433,6 @@
   ],
   "missing": {
     "node": [],
-    "electron": [
-      "BrowserView", "ClipboardItem", "contentTracing", "ImageView", "inAppPurchase", "IpcMainServiceWorker",
-      "netLog", "Notification", "parentPort", "pushNotifications", "sharedTexture", "ShareMenu",
-      "systemPreferences", "TouchBar", "webFrameMain", "WebSocket", "webUtils"
-    ]
+    "electron": ["ClipboardItem", "webFrameMain"]
   }
 }

@@ -71,5 +71,13 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('app')('inert', 'getLoginItemSettings', 'Answers that nothing opens the app at login.', 'never opens at login',
     { returns: { openAtLogin: false, wasOpenedAtLogin: false, status: 'not-registered', executableWillLaunchAtLogin: false, launchItems: [] } }),
   ...of('app')('rejects', 'getFileIcon getGPUInfo', 'Reject with an error that names the function: a page cannot read a file\'s icon or the graphics ' +
-    'hardware.', 'rejects by name')
+    'hardware.', 'rejects by name'),
+  ...of('app')('different', 'getAccessibilitySupportFeatures getApplicationNameForProtocol', 'Answer an empty list and `\'\'`: a page cannot ask the system.', 'answers empty'),
+  ...of('app')('works', 'getApplicationInfoForProtocol', 'Rejects with Electron\'s message, as Linux does for an address nothing handles.', ''),
+  ...of('app')('different', 'resolveProxy', 'Answers `DIRECT`: a page does not know the route its requests take.', 'always DIRECT'),
+  ...of('app')('partial', 'setProxy', 'Is `session.defaultSession.setProxy`.', 'as session.setProxy'),
+  ...of('app')('different', 'importCertificate', 'Calls back with `net::ERR_FAILED` (`-2`): a page adds no certificate.', 'always fails', { level: 'unsupported' }),
+  ...of('app')('inert', 'configureHostResolver setAccessibilitySupportEnabled setAccessibilitySupportFeatures setClientCertRequestPasswordHandler', 'Do nothing: name resolution and accessibility are the browser\'s, and it asks for a certificate password ' +
+    'itself.', 'does nothing'),
+  ...of('app')('inert', 'configureWebAuthn getCurrentActivityType getJumpListSettings invalidateCurrentActivity isActive isHidden isInApplicationsFolder isSecureKeyboardEntryEnabled moveToApplicationsFolder resignCurrentActivity setActivationPolicy setJumpList setSecureKeyboardEntryEnabled setToastActivatorCLSID setUserActivity showEmojiPanel startAccessingSecurityScopedResource startAppShimServer stopAppShimServer updateCurrentActivity', 'Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.', '', { level: 'full' })
 ]

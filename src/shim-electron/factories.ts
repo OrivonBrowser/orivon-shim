@@ -9,6 +9,7 @@
 // what they built the members the support rows say do nothing, reject or throw.
 
 import { createAppCore } from './app.js'
+import { addSessionMembers } from './app-session-members.js'
 import { createWindowModel, viewsOf } from './browser-window.js'
 import { createClipboard } from './clipboard.js'
 import { createCookieStorage, type CookieFs } from './cookie-storage.js'
@@ -34,7 +35,9 @@ import { cookieAccess } from './session-cookies.js'
 import { createShell, type TrashFs } from './shell.js'
 import { Tray } from './tray.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
+import { createUnlisted } from './unlisted.js'
 import { utilityProcessModule } from './utility-process.js'
+import { realmOf } from './web-contents.js'
 import { createWebFrame } from './web-frame.js'
 import { webRequestHooks } from './web-request.js'
 
@@ -181,7 +184,7 @@ const windowModel: CreateWindowModel = (env) => createWindowModel(env, {
 const sessionModule: ModuleFactory = ({ global, electron, report }) => {
   const sessionData = (): string => (electron().app as { getPath: (name: string) => string }).getPath('sessionData').replace(/\/+$/, '')
   return {
-    session: createSession({
+    session: addSessionMembers(createSession({
       userAgent: () => global.navigator?.userAgent ?? '',
       fetchOf: (session: ElectronSession) => createSessionFetch(global as NetRealm, 'session.fetch', sessionNetwork(global, () => session)),
       protocol: () => electron().protocol,
@@ -189,7 +192,7 @@ const sessionModule: ModuleFactory = ({ global, electron, report }) => {
       report,
       warn: (message) => { warn(message) },
       bytes: (data) => asBuffer(global, data)
-    })
+    }))
   }
 }
 
@@ -255,12 +258,24 @@ const viewsModule: ModuleFactory = ({ windows }) => {
   return views === undefined ? {} : { View: views.View, WebContentsView: views.WebContentsView }
 }
 
+/** `unlisted.ts`: what `electron` has that no other file builds, added to the app, the windows and the `webContents`. */
+const unlistedModule: ModuleFactory = ({ global, app, windows, electron, task, report }) => createUnlisted({
+  app: app.app,
+  views: viewsOf(windows),
+  BrowserWindow: windows.BrowserWindow,
+  defaultSession: () => defaultSession(electron),
+  global: global as Parameters<typeof createUnlisted>[0]['global'],
+  contents: { tab: windows.tab, realmOf, fs: () => runtimeFs(global), task, report },
+  theme: () => electron().nativeTheme as ReturnType<Parameters<typeof createUnlisted>[0]['theme']>,
+  window: { realmOf, bytes: (data) => asBuffer(global, data) }
+})
+
 /** Every file's share of `electron`, in the order composed: a later one replaces an earlier one's export of the same name. */
 const MODULES: readonly ModuleFactory[] = [
   ipcModule, contextBridgeModule, fileUrlsModule, dialogModule, safeStorageModule, clipboardModule, shellModule,
   powerSaveBlockerModule, desktopCapturerModule, webContentsModule, viewsModule, remoteModule,
   menuModule, trayModule, sessionModule, protocolModule, nativeThemeModule, webFrameModule, netModule, screenModule, utilityProcessModule,
-  ownAddressModule
+  unlistedModule, ownAddressModule
 ]
 
 /** What `runtime.ts` composes the runtime of a realm from. */

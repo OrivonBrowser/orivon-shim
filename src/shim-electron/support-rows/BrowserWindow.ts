@@ -72,6 +72,21 @@ export const MEMBERS: readonly SupportRow[] = [
     'Answers an empty rectangle: a page does not know the window\'s size when it is not maximized.', 'always an empty rectangle', { returns: { x: 0,
     y: 0, width: 0, height: 0 } }),
   ...each('BrowserWindow')('inert', 'getOpacity', 'Answers `1`.', 'always 1', { returns: 1 }),
-  ...each('BrowserWindow')('inert', 'getParentWindow getBrowserView', 'Answer `null`.', 'always null', { returns: null }),
-  ...each('BrowserWindow')('inert', 'getChildWindows getBrowserViews', 'Answer an empty list.', 'always empty', { returns: [] })
+  ...each('BrowserWindow')('inert', 'getParentWindow', 'Answers `null`.', 'always null', { returns: null }),
+  ...each('BrowserWindow')('works', 'getBrowserView', '', ''),
+  ...each('BrowserWindow')('inert', 'getChildWindows', 'Answers an empty list.', 'always empty', { returns: [] }),
+  ...each('BrowserWindow')('works', 'getBrowserViews', '', ''),
+  ...each('BrowserWindow')('different', 'addBrowserView removeBrowserView setBrowserView setTopBrowserView', 'Add and remove a `BrowserView` in the window\'s `contentView`: drawn where the window is the tab, unseen ' +
+    'in a later window.', 'drawn in the first window only'),
+  ...of('BrowserWindow')('works', 'fromBrowserView', '', ''),
+  ...each('BrowserWindow')('different', 'getBackgroundColor', 'Answers the colour the window was given, in Electron\'s `#RRGGBB` for a hex one, else as given; `#FFFFFF` ' +
+    'with none.', 'the colour it was given'),
+  ...each('BrowserWindow')('different', 'isNormal', 'True unless the window reads as maximized, minimized or full screen, which a page reads from its own ' +
+    'sizes.', 'from what a page can tell'),
+  ...each('BrowserWindow')('different', 'getMediaSourceId getNativeWindowHandle', 'Answer `window:<id>:0` and four zero bytes: nothing outside the page can take them.', 'placeholders: nothing can use them'),
+  ...each('BrowserWindow')('works', 'getRepresentedFilename previewFile closeFilePreview showDefinitionForSelection', 'Answer `\'\'` and do nothing, as on Linux.', ''),
+  ...each('BrowserWindow')('works', 'focusOnWebView blurWebView', '', ''),
+  ...each('BrowserWindow')('different', 'setShape', 'Does nothing: the tab keeps its shape.', 'does nothing'),
+  ...each('BrowserWindow')('rejects', 'capturePage', 'Rejects with an error that names it: a page cannot take a picture of itself.', 'rejects: no screenshot'),
+  ...each('BrowserWindow')('inert', 'addTabbedWindow getAccentColor getWindowButtonPosition hookWindowMessage invalidateShadow isHiddenInMissionControl isSnapped isWindowMessageHooked mergeAllWindows moveTabToNewWindow selectNextTab selectPreviousTab setAccentColor setHiddenInMissionControl setWindowButtonPosition showAllTabs toggleTabBar unhookAllWindowMessages unhookWindowMessage', 'Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.', '', { level: 'full' })
 ]

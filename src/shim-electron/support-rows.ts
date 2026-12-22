@@ -46,6 +46,20 @@ import * as crashReporter from './support-rows/crashReporter.ts'
 import * as autoUpdater from './support-rows/autoUpdater.ts'
 import * as nativeImage from './support-rows/nativeImage.ts'
 import * as utilityProcess from './support-rows/utilityProcess.ts'
+import * as webUtils from './support-rows/webUtils.ts'
+import * as Notification from './support-rows/Notification.ts'
+import * as BrowserView from './support-rows/BrowserView.ts'
+import * as systemPreferences from './support-rows/systemPreferences.ts'
+import * as inAppPurchase from './support-rows/inAppPurchase.ts'
+import * as pushNotifications from './support-rows/pushNotifications.ts'
+import * as netLog from './support-rows/netLog.ts'
+import * as contentTracing from './support-rows/contentTracing.ts'
+import * as sharedTexture from './support-rows/sharedTexture.ts'
+import * as ShareMenu from './support-rows/ShareMenu.ts'
+import * as TouchBar from './support-rows/TouchBar.ts'
+import * as ImageView from './support-rows/ImageView.ts'
+import * as WebSocket from './support-rows/WebSocket.ts'
+import * as parentPort from './support-rows/parentPort.ts'
 import { ONE_REALM } from './support-rows/shared.ts'
 
 export { LEVEL_OF_BEHAVIOUR, levelOf } from './support-row.ts'
@@ -88,7 +102,17 @@ export const MODULE_ABOUT: Readonly<Record<string, string>> = {
   crashReporter: crashReporter.ABOUT,
   autoUpdater: autoUpdater.ABOUT,
   nativeImage: nativeImage.ABOUT,
-  utilityProcess: utilityProcess.ABOUT
+  utilityProcess: utilityProcess.ABOUT,
+  webUtils: webUtils.ABOUT,
+  Notification: Notification.ABOUT,
+  BrowserView: BrowserView.ABOUT,
+  systemPreferences: systemPreferences.ABOUT,
+  inAppPurchase: inAppPurchase.ABOUT,
+  pushNotifications: pushNotifications.ABOUT,
+  netLog: netLog.ABOUT,
+  contentTracing: contentTracing.ABOUT,
+  sharedTexture: sharedTexture.ABOUT,
+  ImageView: ImageView.ABOUT
 }
 
 /** Every row, in the order `support.json` lists them: the order an export is first named in is its module's place. */
@@ -103,6 +127,13 @@ export const SUPPORT_ROWS: readonly SupportRow[] = [
   ...BaseWindow.OWN,
   ...globalShortcut.MEMBERS,
   ...remote.OWN,
+  ...Notification.OWN,
+  ...BrowserView.OWN,
+  ...ShareMenu.OWN,
+  ...TouchBar.OWN,
+  ...ImageView.OWN,
+  ...WebSocket.OWN,
+  ...parentPort.OWN,
   ...app.MEMBERS,
   ...BrowserWindow.MEMBERS,
   ...webContents.MEMBERS,
@@ -130,7 +161,17 @@ export const SUPPORT_ROWS: readonly SupportRow[] = [
   ...crashReporter.MEMBERS,
   ...autoUpdater.MEMBERS,
   ...nativeImage.MEMBERS,
-  ...utilityProcess.MEMBERS
+  ...utilityProcess.MEMBERS,
+  ...webUtils.MEMBERS,
+  ...Notification.MEMBERS,
+  ...BrowserView.MEMBERS,
+  ...systemPreferences.MEMBERS,
+  ...inAppPurchase.MEMBERS,
+  ...pushNotifications.MEMBERS,
+  ...netLog.MEMBERS,
+  ...contentTracing.MEMBERS,
+  ...sharedTexture.MEMBERS,
+  ...ImageView.MEMBERS
 ]
 
 export interface ModuleRows {
