@@ -20,6 +20,7 @@ import { StringDecoder as NodeStringDecoder } from 'node:string_decoder'
 import { setTimeout as nodeSleep } from 'node:timers/promises'
 import { createSecretKey as nodeCreateSecretKey, KeyObject as NodeKeyObject, randomFillSync as nodeRandomFillSync } from 'node:crypto'
 import { constants as nodeBufferConstants, kStringMaxLength as nodeBufferKStringMaxLength } from 'node:buffer'
+import * as nodeSqlite from 'node:sqlite'
 import esbuild from 'esbuild'
 import { BroadcastChannel as NodeBroadcastChannel } from 'node:worker_threads'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -1007,5 +1008,50 @@ describe('what a vm context reads from the page, and where its import() goes', (
       expect(text, place).toContain('`new WebAssembly.Module` still compiles')
       expect(text, place).toContain('Node throws a `CompileError`')
     }
+  })
+})
+
+describe('node:sqlite constructors', () => {
+  // The three constructors are bound functions (sqlite/shape.ts). V8 prints a bound function without a name and takes
+  // `instanceof` from its target, so both differ from Node's native constructors, which the rows of the three name.
+  type Constructor = (new (...args: never[]) => object) & { prototype: object }
+  type Side = { DatabaseSync: Constructor & (new (path: string) => { prepare (sql: string): object, createSession (): object }), StatementSync: Constructor, Session: Constructor }
+  // Both come from the module registry as it stands: an earlier case of this file resets it, and an engine loaded
+  // into the registry before the reset is not the one a module imported after it reads.
+  const sides = async (): Promise<Array<[string, Side]>> => {
+    const { loadTestEngine } = await import('../sqlite/tests/support/engine.js')
+    await loadTestEngine()
+    return [['this module', await import('../sqlite/index.js') as unknown as Side], ['node:sqlite', nodeSqlite as unknown as Side]]
+  }
+
+  it('each prints as a native function, with no name where Node prints it', async () => {
+    const [[, mine], [, node]] = await sides() as [[string, Side], [string, Side]]
+    for (const name of ['DatabaseSync', 'StatementSync', 'Session'] as const) {
+      expect(String(node[name])).toBe(`function ${name}() { [native code] }`)
+      expect(String(mine[name])).toBe('function () { [native code] }')
+      expect(mine[name].name).toBe(name)
+    }
+  })
+
+  it('`instanceof` reads the prototype each had when the module loaded, where Node reads the current one', async () => {
+    const results: Record<string, boolean[]> = {}
+    for (const [label, side] of await sides()) {
+      const database = new side.DatabaseSync(':memory:')
+      const made: Record<string, object> = { DatabaseSync: database, StatementSync: database.prepare('select 1'), Session: database.createSession() }
+      results[label] = []
+      for (const name of ['DatabaseSync', 'StatementSync', 'Session'] as const) {
+        const constructor = side[name]
+        const kept = constructor.prototype
+        const before = made[name] instanceof constructor
+        constructor.prototype = {}
+        try {
+          results[label]!.push(before, made[name] instanceof constructor)
+        } finally {
+          constructor.prototype = kept
+        }
+      }
+    }
+    expect(results['node:sqlite']).toEqual([true, false, true, false, true, false])
+    expect(results['this module']).toEqual([true, true, true, true, true, true])
   })
 })

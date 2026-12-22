@@ -2639,9 +2639,16 @@
       "rows": [
         {
           "level": "partial",
-          "members": ["DatabaseSync", "StatementSync"],
-          "note": "Open a database file only in a forked child or an isolated Worker, without WAL. `aggregate` throws.",
+          "members": ["DatabaseSync"],
+          "note": "Open a database file only in a forked child or an isolated Worker, and only one connection at a time: a second `DatabaseSync`, `ATTACH` or `VACUUM INTO` on a file this thread has open throws `database is locked`, where Node allows several, and a connection to the file in another Worker is not detected and corrupts it. `allowExtension: true` throws, since a native extension cannot be loaded into WebAssembly. The three constructors are bound functions: `String(DatabaseSync)` prints `function () { [native code] }` where Node prints `function DatabaseSync() { [native code] }`, and `instanceof` reads the `prototype` the constructor had when the module loaded, so a later assignment to `DatabaseSync.prototype` is not seen by it.",
           "report": "a file database needs a forked child or Worker",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["StatementSync"],
+          "note": "The constructor is a bound function: `String(StatementSync)` prints `function () { [native code] }` where Node prints `function StatementSync() { [native code] }`, and `instanceof` reads the `prototype` the constructor had when the module loaded, so a later assignment to `StatementSync.prototype` is not seen by it.",
+          "report": "the constructor prints without its name",
           "absent": false
         },
         {
@@ -2652,10 +2659,17 @@
           "absent": false
         },
         {
-          "level": "unsupported",
-          "members": ["backup", "Session"],
-          "note": "Refuses by name when called.",
-          "report": "not built: a call throws by name",
+          "level": "different",
+          "members": ["Session"],
+          "note": "The constructor is a bound function: `String(Session)` prints `function () { [native code] }` where Node prints `function Session() { [native code] }`, and `instanceof` reads the `prototype` the constructor had when the module loaded, so a later assignment to `Session.prototype` is not seen by it.",
+          "report": "the constructor prints without its name",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["backup"],
+          "note": "The copy is one compacted step of 8 KiB pages, made when the code that called `backup` has run to its end, so the pages written can be fewer than Node's and a write made while Node's copy runs is not carried into it. `progress` runs at most once, from a later task, with Node's first-step counts and only when the source has more pages than `rate`; a `rate` of 0 finishes, where Node never does. A source inside a transaction, or a destination that is a database the source or any other connection of the app has open, or the journal of one, is refused with a message that begins `cannot back up`, where Node says `not an error` (and copies over another connection's file); the `-wal` or `-shm` of an open database is `file is not a database` as Node's, even when no such file exists, where Node writes the copy there. A file destination needs a forked child or an isolated Worker.",
+          "report": "the copy is one compacted step; progress runs at most once",
           "absent": false
         }
       ]
