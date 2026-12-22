@@ -1,7 +1,7 @@
 // The script of a thread or a child that the build can read: the plugin bundles it beside the main output, and leaves
 // in the calling file an entry that says where it is served, under the path the program computes (a literal against the
 // working folder, `__dirname` or `import.meta.dirname` joins, `require.resolve`, `new URL(..., import.meta.url)`, a
-// constant holding one of these, or a pino transport's `target`). A path made only as the program runs is served only
+// constant holding one of these, or a pino transport's `target`, written in full, in shorthand or as a condition). A path made only as the program runs is served only
 // where the `forks` option names its file. Like the plugin, this file is erasable TypeScript that imports only `node:`
 // modules.
 
@@ -67,8 +67,68 @@ const AS_ARGUMENT: readonly Form[] = [
 const THREADED = /worker|thread|child_process|piscina|tinypool|synckit/i
 /** A file that uses pino, whose `target: 'name'` is the module a logging transport runs in its thread. */
 const PINO = /['"]pino['"]/
-/** `target:` and what follows it: a string, or the name of a constant holding one. */
-const TARGET = /\btarget\s*:\s*('[^'\n]*'|"[^"\n]*"|[A-Za-z_$][\w$]*(?=\s*[,})]))/g
+/** The key `target`, bare or quoted. */
+const TARGET_KEY = /(?<![\w$.])(['"]?)target\1\s*:\s*/g
+/** `target` in shorthand, `{ target }`. */
+const TARGET_SHORTHAND = /(?<![\w$.'"`])target(?=\s*[,}])/g
+/** A value that can be read: a string, a template with nothing in it, or the name of a constant holding one. */
+const VALUE = /^(?:'[^'\n]*'|"[^"\n]*"|`[^`$\\\n]*`|[A-Za-z_$][\w$]*(?=\s*[,})]))/
+/** A side of a condition that can be read, or one that names nothing. */
+const BRANCH = /^(?:'[^'\n]*'|"[^"\n]*"|`[^`$\\\n]*`|undefined|null)/
+/** A condition up to its `?`, in the masked text. */
+const CONDITION = /^[^,{}?\n]+\?\s*/
+
+interface Written { readonly text: string, readonly at: number, readonly prefix?: string }
+
+/** Whether the `{` around `at` opens an object that is a value, not a pattern that takes `target` out of one. */
+function inObjectValue (mask: string, at: number): boolean {
+  const closing = (from: number, step: 1 | -1, open: string, close: string): number => {
+    let depth = 0
+    for (let next = from; next >= 0 && next < mask.length; next += step) {
+      const char = mask[next] as string
+      if (open.includes(char)) depth++
+      else if (close.includes(char)) { if (depth === 0) return next; depth-- }
+    }
+    return -1
+  }
+  const open = closing(at - 1, -1, ')]}', '([{')
+  const end = closing(at, 1, '([{', ')]}')
+  if (mask[open] !== '{' || mask[end] !== '}') return false
+  if (!/(?:[(:[=,?]|\breturn)\s*$/.test(mask.slice(0, open))) return false
+  const after = mask.slice(end + 1)
+  if (/^\s*(?:=(?!=)|:)/.test(after) && !/(?:\?)\s*$/.test(mask.slice(0, open))) return false
+  const outer = closing(end + 1, 1, '([{', ')]}')
+  return !(mask[outer] === ')' && /^\s*(?:=>|\{|:)/.test(mask.slice(outer + 1)))
+}
+
+/** Each place `source` gives a logging transport its `target`, with what is written there. */
+function transportTargets (source: string, mask: string): Written[] {
+  const found: Written[] = []
+  const isCode = (at: number): boolean => mask[at] === source[at]
+  for (const match of source.matchAll(TARGET_KEY)) {
+    if (!isCode(match.index)) continue
+    let at = match.index + match[0].length
+    const condition = CONDITION.exec(mask.slice(at))
+    if (condition === null) {
+      const text = VALUE.exec(source.slice(at))?.[0]
+      if (text !== undefined) found.push({ text, at })
+      continue
+    }
+    at += condition[0].length
+    const first = BRANCH.exec(source.slice(at))?.[0]
+    if (first === undefined) continue
+    found.push({ text: first, at })
+    const colon = /^\s*:\s*/.exec(mask.slice(at + first.length))
+    if (colon === null) continue
+    at += first.length + colon[0].length
+    const second = BRANCH.exec(source.slice(at))?.[0]
+    if (second !== undefined) found.push({ text: second, at })
+  }
+  for (const match of mask.matchAll(TARGET_SHORTHAND)) {
+    if (inObjectValue(mask, match.index)) found.push({ text: 'target', at: match.index, prefix: 'target: ' })
+  }
+  return found.filter(({ text }) => text !== 'undefined' && text !== 'null')
+}
 
 /** The text of the first argument of a call whose `(` has just been passed at `from`. */
 function argument (source: string, mask: string, from: number): string {
@@ -97,6 +157,8 @@ export interface ForkTarget {
   readonly span?: readonly [number, number]
   /** What is written there: the served path, or the same as a `file:` URL. */
   readonly as?: 'path' | 'url'
+  /** Written before the served path: the key of a shorthand property. */
+  readonly prefix?: string
   /** Read from an expression that no call was seen to run: a file that does not bundle is left out with a warning. */
   readonly guessed?: true
   /** Loaded by name from inside a thread, so every child holds it, as it does a script of the program's own. */
@@ -143,18 +205,15 @@ export function forkTargets (source: string, file: string, root: string): ForkTa
   }
   const logs = PINO.test(source) || /[\\/]node_modules[\\/]pino[\\/]/.test(file)
   if (logs) {
-    for (const match of source.matchAll(TARGET)) {
-      if (!isCode(match.index)) continue
-      const written = match[1] as string
-      const quoted = /^['"]/.test(written)
+    for (const { text: written, at, prefix } of transportTargets(source, mask)) {
+      const quoted = /^['"`]/.test(written)
       const text = quoted ? written : constant(source, mask, written)
-      const name = text === undefined ? undefined : /^(['"])((?:@[\w.-]+\/)?[\w.-]+(?:\/[\w./-]+)?)\1$/.exec(text)?.[2]
+      const name = text === undefined ? undefined : /^(['"`])((?:@[\w.-]+\/)?[\w.-]+(?:\/[\w./-]+)?)\1$/.exec(text)?.[2]
       if (name === undefined) continue
       let path: string
       try { path = createRequire(file).resolve(name) } catch { continue }
-      const at = match.index + match[0].lastIndexOf(written)
       // `pino/file` is pino's own, which pino maps to its file itself.
-      found.push(name.startsWith('pino/') ? { path, guessed: true, held: true } : { path, span: [at, at + written.length], as: 'path', guessed: true, held: true })
+      found.push(name.startsWith('pino/') ? { path, guessed: true, held: true } : { path, span: [at, at + written.length], as: 'path', ...(prefix === undefined ? {} : { prefix }), guessed: true, held: true })
     }
   }
   // A transport of the app's own is named by its path, in a file that says nothing of threads.
@@ -298,10 +357,10 @@ export function registerChildModules (build: PluginBuild, options: ShimPluginOpt
         if (all.length === 0) return undefined
         let text = source
         // From the last, so that the earlier places stay where they are.
-        for (const { path, span, as } of [...found].sort((a, b) => (b.span?.[0] ?? 0) - (a.span?.[0] ?? 0))) {
+        for (const { path, span, as, prefix } of [...found].sort((a, b) => (b.span?.[0] ?? 0) - (a.span?.[0] ?? 0))) {
           if (span === undefined) continue
           const written = as === 'url' ? `new URL(${JSON.stringify(`file://${encodeURI(servedPath(path))}`)})` : served(path)
-          text = `${text.slice(0, span[0])}${written}${text.slice(span[1])}`
+          text = `${text.slice(0, span[0])}${prefix ?? ''}${written}${text.slice(span[1])}`
         }
         return afterPrologue(text, entries(all))
       }

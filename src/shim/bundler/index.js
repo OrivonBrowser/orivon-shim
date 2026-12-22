@@ -1794,7 +1794,60 @@ var AS_ARGUMENT = [
 ];
 var THREADED = /worker|thread|child_process|piscina|tinypool|synckit/i;
 var PINO = /['"]pino['"]/;
-var TARGET = /\btarget\s*:\s*('[^'\n]*'|"[^"\n]*"|[A-Za-z_$][\w$]*(?=\s*[,})]))/g;
+var TARGET_KEY = /(?<![\w$.])(['"]?)target\1\s*:\s*/g;
+var TARGET_SHORTHAND = /(?<![\w$.'"`])target(?=\s*[,}])/g;
+var VALUE = /^(?:'[^'\n]*'|"[^"\n]*"|`[^`$\\\n]*`|[A-Za-z_$][\w$]*(?=\s*[,})]))/;
+var BRANCH = /^(?:'[^'\n]*'|"[^"\n]*"|`[^`$\\\n]*`|undefined|null)/;
+var CONDITION = /^[^,{}?\n]+\?\s*/;
+function inObjectValue(mask, at) {
+  const closing2 = (from, step, open2, close) => {
+    let depth = 0;
+    for (let next = from; next >= 0 && next < mask.length; next += step) {
+      const char = mask[next];
+      if (open2.includes(char)) depth++;
+      else if (close.includes(char)) {
+        if (depth === 0) return next;
+        depth--;
+      }
+    }
+    return -1;
+  };
+  const open = closing2(at - 1, -1, ")]}", "([{");
+  const end = closing2(at, 1, "([{", ")]}");
+  if (mask[open] !== "{" || mask[end] !== "}") return false;
+  if (!/(?:[(:[=,?]|\breturn)\s*$/.test(mask.slice(0, open))) return false;
+  const after = mask.slice(end + 1);
+  if (/^\s*(?:=(?!=)|:)/.test(after) && !/(?:\?)\s*$/.test(mask.slice(0, open))) return false;
+  const outer = closing2(end + 1, 1, "([{", ")]}");
+  return !(mask[outer] === ")" && /^\s*(?:=>|\{|:)/.test(mask.slice(outer + 1)));
+}
+function transportTargets(source, mask) {
+  const found = [];
+  const isCode = (at) => mask[at] === source[at];
+  for (const match of source.matchAll(TARGET_KEY)) {
+    if (!isCode(match.index)) continue;
+    let at = match.index + match[0].length;
+    const condition = CONDITION.exec(mask.slice(at));
+    if (condition === null) {
+      const text = VALUE.exec(source.slice(at))?.[0];
+      if (text !== void 0) found.push({ text, at });
+      continue;
+    }
+    at += condition[0].length;
+    const first = BRANCH.exec(source.slice(at))?.[0];
+    if (first === void 0) continue;
+    found.push({ text: first, at });
+    const colon = /^\s*:\s*/.exec(mask.slice(at + first.length));
+    if (colon === null) continue;
+    at += first.length + colon[0].length;
+    const second = BRANCH.exec(source.slice(at))?.[0];
+    if (second !== void 0) found.push({ text: second, at });
+  }
+  for (const match of mask.matchAll(TARGET_SHORTHAND)) {
+    if (inObjectValue(mask, match.index)) found.push({ text: "target", at: match.index, prefix: "target: " });
+  }
+  return found.filter(({ text }) => text !== "undefined" && text !== "null");
+}
 function argument(source, mask, from) {
   let depth = 0;
   for (let at = from; at < mask.length; at++) {
@@ -1849,12 +1902,10 @@ function forkTargets(source, file, root) {
   }
   const logs = PINO.test(source) || /[\\/]node_modules[\\/]pino[\\/]/.test(file);
   if (logs) {
-    for (const match of source.matchAll(TARGET)) {
-      if (!isCode(match.index)) continue;
-      const written = match[1];
-      const quoted = /^['"]/.test(written);
+    for (const { text: written, at, prefix } of transportTargets(source, mask)) {
+      const quoted = /^['"`]/.test(written);
       const text = quoted ? written : constant(source, mask, written);
-      const name = text === void 0 ? void 0 : /^(['"])((?:@[\w.-]+\/)?[\w.-]+(?:\/[\w./-]+)?)\1$/.exec(text)?.[2];
+      const name = text === void 0 ? void 0 : /^(['"`])((?:@[\w.-]+\/)?[\w.-]+(?:\/[\w./-]+)?)\1$/.exec(text)?.[2];
       if (name === void 0) continue;
       let path;
       try {
@@ -1862,8 +1913,7 @@ function forkTargets(source, file, root) {
       } catch {
         continue;
       }
-      const at = match.index + match[0].lastIndexOf(written);
-      found.push(name.startsWith("pino/") ? { path, guessed: true, held: true } : { path, span: [at, at + written.length], as: "path", guessed: true, held: true });
+      found.push(name.startsWith("pino/") ? { path, guessed: true, held: true } : { path, span: [at, at + written.length], as: "path", ...prefix === void 0 ? {} : { prefix }, guessed: true, held: true });
     }
   }
   if (!logs && !THREADED.test(source)) return found;
@@ -1984,10 +2034,10 @@ function registerChildModules(build, options, virtualRoot2, signals, plugin) {
         const all = [.../* @__PURE__ */ new Set([...found.map(({ path }) => path), ...listed2])];
         if (all.length === 0) return void 0;
         let text = source;
-        for (const { path, span, as } of [...found].sort((a, b) => (b.span?.[0] ?? 0) - (a.span?.[0] ?? 0))) {
+        for (const { path, span, as, prefix } of [...found].sort((a, b) => (b.span?.[0] ?? 0) - (a.span?.[0] ?? 0))) {
           if (span === void 0) continue;
           const written = as === "url" ? `new URL(${JSON.stringify(`file://${encodeURI(servedPath(path))}`)})` : served(path);
-          text = `${text.slice(0, span[0])}${written}${text.slice(span[1])}`;
+          text = `${text.slice(0, span[0])}${prefix ?? ""}${written}${text.slice(span[1])}`;
         }
         return afterPrologue(text, entries(all));
       }

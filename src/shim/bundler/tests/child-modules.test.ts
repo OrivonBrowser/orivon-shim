@@ -162,6 +162,51 @@ describe('the target of a logging transport', () => {
   })
 })
 
+describe('a transport target written in another readable form', () => {
+  const paths = (lines: string[]): string[] => forkTargets(["const pino = require('pino')", ...lines].join('\n'), join(root, 'src/forms.js'), root).map((one) => one.path)
+  const pretty = (): string => join(root, 'node_modules/pretty/index.js')
+
+  beforeAll(() => {
+    file('node_modules/pino/package.json', '{ "name": "pino", "main": "index.js" }\n')
+    file('node_modules/pretty/index.js', 'module.exports = "pretty"\n')
+  })
+
+  it.each([
+    ['shorthand', "const target = 'pretty'\npino.transport({ target, options: {} })"],
+    ['shorthand in a list', "const target = 'pretty'\nconst logger = pino({ transport: { options: {}, target } })"],
+    ['a quoted key', "pino.transport({ 'target': 'pretty' })"],
+    ['a template with nothing in it', 'pino.transport({ target: `pretty` })'],
+    ['either side of a condition', "pino.transport({ target: process.env.DEV ? 'pretty' : undefined })"]
+  ])('is found: %s', (_name, text) => {
+    expect(paths(text.split('\n'))).toEqual([pretty()])
+  })
+
+  it('finds both sides of a condition', () => {
+    expect(paths(["pino.transport({ target: dev ? 'pretty' : 'pino/file' })"])).toHaveLength(2)
+  })
+
+  it.each([
+    ['a destructuring', "const target = 'pretty'\nconst { target: other } = options\nconst { target } = options"],
+    ['a parameter', "const target = 'pretty'\nconst use = ({ target }) => target"]
+  ])('leaves %s as it is', (_name, text) => {
+    expect(paths(text.split('\n'))).toEqual([])
+  })
+
+  it('rewrites each form so that the program still parses and names the served file', async () => {
+    file('src/forms-entry.js', [
+      "const pino = require('pino')",
+      "const target = 'pretty'",
+      "globalThis.out = [{ target, options: 1 }, { 'target': 'pretty' }, { target: `pretty` }, { target: globalThis.dev ? 'pretty' : 'pretty' }]"
+    ].join('\n'))
+    file('node_modules/pino/index.js', 'module.exports = 1\n')
+    const result = await esbuild.build({ entryPoints: ['src/forms-entry.js'], absWorkingDir: root, outdir: 'out', bundle: true, format: 'iife', write: false, logLevel: 'silent', plugins: [orivonShimPlugin()] })
+    const text = result.outputFiles.find((output) => output.path.endsWith('forms-entry.js'))?.text ?? ''
+    const scope: { out?: Array<{ target: string }> } = {}
+    runInContext(text, createContext(Object.assign(scope, { URL, document: { currentScript: { src: 'https://app.test/forms-entry.js' } } })))
+    expect(scope.out?.map((one) => one.target)).toEqual(Array(4).fill('/orivon/app/node_modules/pretty/index.js'))
+  })
+})
+
 describe('a served script asked for under the address of its caller', () => {
   it('is the script, as a package that joins it onto its own folder asks', () => {
     const scope = globalThis as unknown as Record<symbol, Map<string, string> | undefined>
