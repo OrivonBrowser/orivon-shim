@@ -41,7 +41,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'main it answers the page\'s own address until a window loads another.',
     'the address the window was loaded with'),
   ...each('webContents')('different', 'loadURL loadFile',
-    `A load shows a page the build lists, matched by the path the address ends with, or writes an \`about:blank\` or \`data:\` HTML document, or ` +
+    `A load shows a page the build lists, matched by the path the address ends with, or writes an \`about:blank\` or \`data:\` HTML document (a window\'s \`data:\` document runs its scripts, after the preload the window names, and its \`location\` is the Web3site\'s), or ` +
     'shows another site\'s page in a `<webview>` under the `web.embed` grant (with no preload and no Node), and fires the load events. ' + FRAMED +
     ' There a load of another page, or the same one again, opens a new document, whose preload and scripts run anew, and only a change of hash keeps ' +
     'it. The tab\'s own page cannot be replaced: a later load there moves it to another path, query or hash under the same scheme and host, with ' +

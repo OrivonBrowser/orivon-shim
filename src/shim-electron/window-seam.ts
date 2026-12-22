@@ -74,10 +74,10 @@ export interface FrameSeat {
  * The windows of the app. The first one constructed is the tab: it wraps `tab`, and its load releases
  * `RuntimeEnv.page`. Its options are ignored but `backgroundColor`, which goes to `PageHost.paint`.
  *
- * A later window needs a page of its own, one of `config.pages` after the first that is listed `hidden`. With none
- * listed its constructor throws, naming the window's ordinal and its `title`. Otherwise the window is matched at
- * `loadURL` or `loadFile` to the listed page whose path the address ends with, and throws there, naming the address
- * and the listed pages, when none does. The page loads in a hidden frame of the same origin, at the window's size.
+ * A later window is matched at `loadURL` or `loadFile` to the page of `config.pages` whose path the address ends
+ * with, the first window's own page among them, which then runs a second copy over the one main; it throws there,
+ * naming the address and the listed pages, when none matches. The page loads in a frame of the same origin, at the
+ * window's size, painted while the window is shown.
  */
 export interface WindowModel {
   /** `electron.BrowserWindow`. */

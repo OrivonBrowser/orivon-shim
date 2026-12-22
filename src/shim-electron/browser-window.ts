@@ -67,7 +67,7 @@ interface WindowOptions {
    * `webSecurity: false` takes the same-origin policy off the window's page; any other value keeps it. `session`, or
    * else the partition `partition` names, is the window's session.
    */
-  readonly webPreferences?: { readonly preload?: unknown, readonly webSecurity?: unknown, readonly session?: unknown, readonly partition?: unknown } | null
+  readonly webPreferences?: { readonly preload?: unknown, readonly nodeIntegration?: unknown, readonly contextIsolation?: unknown, readonly webSecurity?: unknown, readonly session?: unknown, readonly partition?: unknown } | null
 }
 
 /** What the window model is given beside its env. */
@@ -232,7 +232,11 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     same: tabPage,
     window: () => window,
     schemes: beside.schemes,
-    served: beside.served,
+    served: env.config === null ? undefined : beside.served,
+    preferences: () => {
+      const { nodeIntegration, contextIsolation, preload } = (window[STATE].options as WindowOptions).webPreferences ?? {}
+      return { node: nodeIntegration === true && contextIsolation === false, preload: typeof preload === 'string' }
+    },
     register: (element, path, join) => {
       frames.set(element, { owner: window, contents: window.webContents, webSecurity: window[STATE].webSecurity, path, join })
       return () => { frames.delete(element) }
