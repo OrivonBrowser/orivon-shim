@@ -101,8 +101,10 @@ export function createProtocol (deps: ProtocolDeps = unconfigured): ElectronProt
           if ('to' in before) {
             // A redirect that never left, which keeps the method and the body.
             if (hops >= MAX_REDIRECTS) throw failed(trip, outgoing, new TypeError('net::ERR_TOO_MANY_REDIRECTS'))
-            request = new Request(before.to.href, request)
-            if (!table.handles(before.to)) return await deps.http(before.to.href, { method: request.method, headers: request.headers })
+            const { method, headers, signal } = request
+            const init = { method, headers, ...(before.body === undefined ? {} : { body: before.body as BodyInit }) }
+            if (!table.handles(before.to)) return await deps.http(before.to.href, init)
+            request = new Request(before.to.href, { ...init, signal })
             continue
           }
           request = before.sent
@@ -110,6 +112,8 @@ export function createProtocol (deps: ProtocolDeps = unconfigured): ElectronProt
         }
         const entry = handlers.get(url.protocol.slice(0, -1))
         if (entry === undefined) throw failed(trip, outgoing, new TypeError('net::ERR_UNKNOWN_URL_SCHEME'))
+        // The handler reads the body, which a redirect sends on.
+        const kept = request.method === 'GET' || request.method === 'HEAD' ? undefined : request.clone()
         let answer: unknown
         try { answer = await entry.handler(request) } catch (error) { throw failed(trip, outgoing, error) }
         if (!(answer instanceof Response) || answer.type === 'error') throw failed(trip, outgoing, new TypeError('net::ERR_FAILED'))
@@ -121,6 +125,7 @@ export function createProtocol (deps: ProtocolDeps = unconfigured): ElectronProt
         if (trip !== undefined) given = await askAfter(trip, outgoing, answer, follows)
         const to = follows(given)
         if (to === null) {
+          void kept?.body?.cancel().catch(() => {})
           markFetched(given, deps.origin())
           markServed(given, url.href)
           if (given.url !== '') return given
@@ -128,13 +133,18 @@ export function createProtocol (deps: ProtocolDeps = unconfigured): ElectronProt
           return given
         }
         if (first.redirect === 'error' || hops >= MAX_REDIRECTS) throw failed(trip, outgoing, new TypeError('net::ERR_TOO_MANY_REDIRECTS'))
-        const keepMethod = given.status === 307 || given.status === 308
+        const { method } = request
+        // As a browser follows one: a form's `POST` becomes a `GET` but by 307 and 308, which send the body on too.
+        const keeps = given.status === 303 ? method === 'HEAD' : !((given.status === 301 || given.status === 302) && method === 'POST')
         const headers = new Headers(request.headers)
         const next = new URL(to)
+        const body = keeps ? await kept?.arrayBuffer() : undefined
+        if (!keeps) for (const name of ['content-type', 'content-encoding', 'content-language', 'content-location']) headers.delete(name)
         // What was written for the address it leaves is not sent on to another.
         if (next.protocol !== url.protocol || next.host !== url.host) headers.delete('authorization')
-        request = new Request(to, { method: keepMethod ? request.method : 'GET', headers, signal: request.signal })
-        if (!table.handles(next)) return await deps.http(to, { method: request.method, headers: request.headers })
+        const init = { method: keeps ? method : 'GET', headers, ...(body === undefined ? {} : { body }) }
+        request = new Request(to, { ...init, signal: request.signal })
+        if (!table.handles(next)) return await deps.http(to, init)
       }
     },
     onFirst: (listener) => {

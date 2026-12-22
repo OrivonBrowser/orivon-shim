@@ -7,7 +7,8 @@
 // A sender is known by the window it posts from and the windows that one is in, never by what the message says of itself.
 //
 // The realms are the tab's (`runtime.ts`), each window's and each view's (`tab-page.ts`, `web-contents-view.ts`), and the
-// frames those pages have themselves, which are watched for from the first page kept apart on.
+// frames those pages have themselves, which are watched for from the first page kept apart on. No code of ours is first in
+// a file such a frame loads, so a listener its scripts add before the frame has loaded comes before ours, and hears the message.
 
 import { inEveryFrame } from './page-frames.js'
 

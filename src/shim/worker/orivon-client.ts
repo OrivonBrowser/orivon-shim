@@ -11,6 +11,7 @@ import type { CallBody, HandleDescriptor, Request, ServerMessage } from './orivo
 import type { WireError } from './protocol.js'
 import { opensByName } from './by-name.js'
 import { callDeadline } from './call-deadline.js'
+import { isWritableDescriptor, type Sending, sendingWritable } from './relayed-writable.js'
 import { holdHandle, kHandleRef, trackHandle } from '../net/handle-ref.js'
 import { CALL_BY, SPAWN_SYNC, STORE_CHANGE, STORE_SHARED, SYNCHRONOUS, type SharesNames, type StoreChanger, awaitReply, createChannelBuffer, decodeReply, hasSharedMemory } from './sync-channel.js'
 
@@ -45,6 +46,8 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
   const pending = new Map<number, Pending>()
   const closedHandles = new Map<number, { resolve: () => void, reject: (error: unknown) => void }>()
   const streams = new Map<number, ReadableStreamDefaultController<unknown>>()
+  /** The page's writable streams this Worker writes, until each is over. */
+  const writables = new Map<number, Sending>()
   let nextId = 1
 
   const queue = mail === undefined ? undefined : new Mailbox(mail.requests)
@@ -101,6 +104,11 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
 
   const decode = (value: unknown): unknown => {
     if (isDescriptor(value)) return handleOf(value)
+    if (isWritableDescriptor(value)) {
+      const sending = sendingWritable(value.stream)
+      writables.set(value.__orivonWritable, sending)
+      return sending.stream
+    }
     if (Array.isArray(value)) return value.map(decode)
     if (typeof value !== 'object' || value === null || ArrayBuffer.isView(value) || value instanceof ArrayBuffer ||
       value instanceof ReadableStream || value instanceof WritableStream) return value
@@ -115,8 +123,12 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
 
   const handleOf = (descriptor: HandleDescriptor): Record<string, unknown> => {
     const handle: Record<string, unknown> = { ...(decode(descriptor.data) as Record<string, unknown>) }
+    const writing = Object.values(descriptor.data).filter(isWritableDescriptor).map(({ __orivonWritable: id }) => id)
     for (const method of descriptor.methods) {
-      handle[method] = async (...args: unknown[]) => await call({ handle: descriptor.__orivonHandle, method, args })
+      handle[method] = async (...args: unknown[]) => {
+        const sent = method === 'close' ? writing.flatMap((id) => { const count = writables.get(id)?.sent() ?? 0; return count > 0 ? [[id, count] as const] : [] }) : []
+        return await call({ handle: descriptor.__orivonHandle, method, args, ...(sent.length > 0 ? { sent } : {}) })
+      }
     }
     for (const [name, id] of Object.entries(descriptor.pumped)) handle[name] = pumpedStream(id)
     const reference = trackHandle(activity)
@@ -134,6 +146,10 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
       closedHandles.delete(message.closed)
       if (message.error === undefined) waiter?.resolve()
       else waiter?.reject(toError(message.error))
+    } else if ('written' in message) {
+      const sending = writables.get(message.written)
+      writables.delete(message.written)
+      sending?.over(message.error === undefined ? undefined : toError(message.error))
     } else if ('stream' in message) {
       const controller = streams.get(message.stream)
       if (message.error !== undefined) { controller?.error(toError(message.error)); streams.delete(message.stream) }

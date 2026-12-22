@@ -23,7 +23,7 @@ const row = (kind: SupportRow['kind'], api: string): SupportRow => {
 describe('the rows that say what a view\'s page is', () => {
   it('WebContentsView: a frame of the tab, the page\'s address and origin, the webPreferences read, what its requests carry', () => {
     const { note, report } = row('static', 'WebContentsView')
-    expect(report).toBe('a frame of the tab; a data: page is apart from the app')
+    expect(report).toBe('a frame, or a webview for another site; data: pages apart')
     expect(MODULE_ABOUT.WebContentsView).toBe('A page in a frame of the tab')
     for (const text of [
       'not a page of its own',
@@ -75,10 +75,10 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map(async (server) => { await server.close() }))
 })
 
-/** A loopback server that answers `hello`, and lets any origin read it. */
+/** A loopback server that answers `hello`, and lets any origin read it and send `X-Page`. */
 async function open (): Promise<Served> {
   const made = await serve((_request, response) => {
-    response.writeHead(200, { 'content-type': 'text/plain', 'access-control-allow-origin': '*' })
+    response.writeHead(200, { 'content-type': 'text/plain', 'access-control-allow-origin': '*', 'access-control-allow-headers': 'x-page' })
     response.end('hello')
   })
   servers.push(made)
@@ -128,17 +128,19 @@ describe('what the rows of a view say, run', () => {
     await view.webContents.loadURL(PAGE, { baseURLForDataURL: 'https://www.example.com/' })
     await view.webContents.executeJavaScript(`fetch(${JSON.stringify(`${other.origin}/post`)}, { method: 'POST', body: '{}', headers: { 'X-Page': 'set' } }).then((answer) => answer.text())`)
     expect(view.webContents.getUserAgent()).toBe('Mozilla/5.0 View')
-    const sent = other.seen[0]?.headers ?? {}
+    // A header of the page's own is asked about first.
+    expect(other.seen.map(({ method }) => method)).toEqual(['OPTIONS', 'POST'])
+    const sent = other.seen[1]?.headers ?? {}
     expect(sent).toMatchObject({ 'user-agent': 'Mozilla/5.0 View', accept: '*/*', 'accept-encoding': 'identity', origin: 'https://www.example.com', 'x-page': 'set' })
     expect(Object.keys(sent).filter((name) => name === 'referer' || name === 'accept-language' || name.startsWith('sec-'))).toEqual([])
-    expect(heard).toEqual([[`${other.origin}/post`, 'xhr']])
+    expect(heard).toEqual([[`${other.origin}/post`, 'xhr'], [`${other.origin}/post`, 'xhr']])
 
     // A session with no user agent given sends the browser's own.
     const plain = new electron.WebContentsView()
     await plain.webContents.loadURL('about:blank')
     await plain.webContents.executeJavaScript(`fetch(${JSON.stringify(`${other.origin}/blank`)}).then((answer) => answer.text())`)
-    expect(other.seen[1]?.headers['user-agent']).toBe(held.view.navigator.userAgent)
-    expect(other.seen[1]?.headers.origin).toBe('null')
+    expect(other.seen[2]?.headers['user-agent']).toBe(held.view.navigator.userAgent)
+    expect(other.seen[2]?.headers.origin).toBe('null')
   })
 
   it('gives a data: page the base it was loaded with, and a page no preload world: what the tab defined is not there', async () => {

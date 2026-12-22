@@ -16,7 +16,7 @@ export const OWN: readonly SupportRow[] = [
     '`about:blank` page has the Web3site\'s origin, its `window.top` and `window.parent` are the tab\'s, and its requests are sent ' +
     'as origin `null`, those to the Web3site\'s own origin too. Neither page has Node: their requests leave ' +
     'through the shim\'s `http` or `https` in the view\'s session, with its cookies and `webRequest` hooks, and the host needs the network ' +
-    'permission: an answer of another origin is read only where CORS allows that origin, unless the view was made with `webSecurity: false`. A ' +
+    'permission: an answer of another origin is read only where CORS allows that origin, which is asked first with `OPTIONS` for a request a form could not send, unless the view was made with `webSecurity: false`. A ' +
     'request carries `Origin` as the page\'s origin in Electron (to another origin, and to its own with a method other than GET or HEAD), the ' +
     '`User-Agent` of the session (the browser\'s own until `setUserAgent`), `Accept: */*`, `Accept-Encoding: identity` and the headers the page ' +
     'set, and no `Referer`, `Sec-Fetch-*`, `Accept-Language` or client hints unless a hook adds them. Of `webPreferences` only `session`, ' +
