@@ -346,14 +346,34 @@ module here and not a global: the dialog fills it, `src/shim/` reads it, and one
 Worker or a forked child has a table of its own, so a path made in the page is stale there. The id is random, never a counter, so a path from before
 a reload cannot name another pick. A path is normalised before it is matched. **What each Electron option becomes:** `openFile`,
 `openDirectory` (wins when both are given, as on Windows and Linux) and `multiSelections` choose the picker's shape, and `multiSelections` on a folder is
-ignored; the other `properties`, `filters`, `defaultPath`, `title`, `buttonLabel` and `message` are not applied, since the picker is worded to name the
-app that asks and does not filter, and each is named once in the console. A save dialog takes `defaultPath`'s last segment as `suggestedName`
-and turns `filters` with real extensions into `types`; its other options are named once and not applied. The window argument is accepted and
-ignored. A call with no click or key press a moment before rejects (`invalid-usage`) naming the click, never resolves as a cancel, because
-a cancel would tell the app the person declined; a dismissed save dialog is `{ canceled: true, filePath: '' }`. A picked file's stand-in path ends in the
-name its handle carries (the basename, never a folder), made safe as one path segment, and `picked-file` where a handle carries none; a saved-to
-file keeps the browser's name. `showOpenDialogSync` and
-`showSaveDialogSync` refuse as `desktop-shell`: a page cannot block on a person. Every other `dialog` member refuses as `unimplemented`.
+ignored; the other `properties`, `defaultPath`, `title`, `buttonLabel` and `message` are not applied, since the picker is worded to name the
+app that asks, and each is named once in the console. The picker does not filter: a file whose extension is outside `filters` (`*` allows
+any) is said to be so in a message box, whose button is the click that opens the picker again. A save dialog takes `defaultPath`'s last segment
+as `suggestedName` and turns `filters` with real extensions into `types`; its other options are named once and not applied. The window argument
+only orders message boxes. A call with no click or key press a moment before rejects (`invalid-usage`) naming the click, never resolves as a
+cancel, because a cancel would tell the app the person declined; a dismissed save dialog is `{ canceled: true, filePath: '' }`. A picked file's
+stand-in path ends in the name its handle carries (the basename, never a folder), made safe as one path segment, and `picked-file` where a handle
+carries none; a saved-to file keeps the browser's name. `showOpenDialogSync` refuses as `desktop-shell`: a page cannot stop for a pick.
+`showSaveDialogSync` asks for the name with `prompt` (with `title` and `message` as its question) and answers a pick held in memory
+(`downloadedFileHandle`): each finished write is handed to the browser as a download, once for each content, since no file of the person's can be
+chosen without a promise. `showCertificateTrustDialog` throws a `TypeError`, as Electron on Linux does. Any other member of `dialog` refuses
+as `unimplemented`.
+
+**Picks are held for synchronous calls (`picked-sync.ts`).** Before a dialog's promise resolves, the names and sizes of what was picked are
+listed (up to 20,000 entries of a folder) and the bytes of each file up to 64 MiB are read (up to 256 MiB of one folder). `readPickedSync`,
+`statPickedSync`, `readdirPickedSync` and `writePickedSync` answer from that at once, and what is past a limit throws `ENOSYS` naming the
+asynchronous call. A write changes memory at once and is carried out behind, in order, through the pick's handle; one that fails is written to the
+console and thrown by the next write of that file. The handle the table holds wraps the pick's own, so an asynchronous call waits for the writes
+in flight, and what it changes is seen by the synchronous ones. What another program changes after the pick is not seen by them. The `fs` of the
+Node shim does not call these four yet: its synchronous calls on a picked path still throw `ENOSYS`.
+
+**Message boxes (`message-box.ts`).** `showMessageBox` is a modal of the page layer: the text is set as text, Enter presses the focused button
+(`defaultId` first), Escape and an aborted `signal` answer `cancelId`, which is chosen as Electron chooses it (`tests/facts/message-box.cjs`),
+and `&` marks an access key with `normalizeAccessKeys`. A box waits for the one before it of the same parent window. `showMessageBoxSync` has to
+stop the page, which only the browser's own boxes do: `alert` for one button, `confirm` for two, with "OK: label. Cancel: label." after the
+text, and `prompt` listing the buttons by number for three or more, asked again after any other answer. A browser may let the person stop a page's
+boxes, after which each answers its refusal at once, so Cancel is always the button a cancel answers. `showErrorBox` draws a box and returns at
+once; while the page is still loading it is an `alert`.
 
 **A saved-to file is a `FileHandle` over a web writer that commits on close (`web-file-handle.ts`).** A `FileSystemFileHandle`'s writer shows
 nothing in the file until it closes, so the adapter keeps one writer open, serialises every call so two writes never open two writers, and commits (closes it)

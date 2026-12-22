@@ -24,6 +24,55 @@
         "events": []
       }
     },
+    "message-box": {
+      "answers": {
+        "none": {
+          "cancelId": 0,
+          "checkboxChecked": false
+        },
+        "two": {
+          "cancelId": 0,
+          "checkboxChecked": false
+        },
+        "twoDefaultFirst": {
+          "cancelId": 1,
+          "checkboxChecked": false
+        },
+        "labelledCancel": {
+          "cancelId": 1,
+          "checkboxChecked": false
+        },
+        "labelledNo": {
+          "cancelId": 1,
+          "checkboxChecked": false
+        },
+        "accessKeyCancel": {
+          "cancelId": 0,
+          "checkboxChecked": false
+        },
+        "normalizedCancel": {
+          "cancelId": 0,
+          "checkboxChecked": false
+        },
+        "given": {
+          "cancelId": 2,
+          "checkboxChecked": false
+        },
+        "checkbox": {
+          "cancelId": 0,
+          "checkboxChecked": true
+        }
+      },
+      "errors": {
+        "buttons": "TypeError: Buttons must be an array",
+        "title": "TypeError: Title must be a string",
+        "message": "TypeError: Message must be a string",
+        "detail": "TypeError: Detail must be a string",
+        "checkboxLabel": "TypeError: checkboxLabel must be a string",
+        "checkedWithoutLabel": "Error: checkboxChecked requires that checkboxLabel also be passed"
+      },
+      "certificateTrust": "TypeError: s.showCertificateTrustDialog is not a function"
+    },
     "page-clipboard": {
       "copy": true,
       "typesAfterCopy": [
