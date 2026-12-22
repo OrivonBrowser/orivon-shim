@@ -261,6 +261,7 @@ describe('closing', () => {
     })
     await create('left-open')
     await h.host.finish()
-    expect(closed).toEqual(['left-open'])
+    // The shim's own mark for a name made in the top folder is opened and closed too.
+    expect(closed.filter((path) => !path.startsWith('.orivon-shim-'))).toEqual(['left-open'])
   })
 })

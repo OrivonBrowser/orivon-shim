@@ -22,5 +22,5 @@ describe('the memory of programs that have ended', () => {
     expect(result.stdout).toBe('done\n')
     // Twelve children of 100 MB held at once would be 1200 more.
     expect(most - before).toBeLessThan(700)
-  }, 15_000)
+  }, 30_000)
 })

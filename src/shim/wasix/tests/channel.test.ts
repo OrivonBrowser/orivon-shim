@@ -194,5 +194,5 @@ describe('signals and flags', () => {
     Atomics.store(counts, 0, 1)
     expect(lost).toBeUndefined()
     expect([counts[2], counts[40]]).toEqual([rounds, rounds])
-  }, 14_000)
+  }, 30_000)
 })

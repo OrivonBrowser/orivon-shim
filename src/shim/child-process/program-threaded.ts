@@ -9,7 +9,7 @@ export function threadedProgram (url: string, bytes: Uint8Array): SpawnProgram |
   try {
     info = readModuleInfo(bytes)
   } catch {
-    // What this reader cannot follow is left to the preview1 host, as before.
+    // What this reader cannot follow is left to the preview1 host, which says why it cannot run it.
     return undefined
   }
   const shared = info.imports.some((entry) => entry.kind === 'memory' && entry.limits.shared)

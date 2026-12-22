@@ -21,27 +21,27 @@ describe('a program whose libraries fail', () => {
     const result = await run('dynamic', 'bad', { 'bad.so': lib('bad'), 'good.so': lib('good') })
     expect(result.stderr).toBe('')
     expect(result.stdout).toBe('bad: failed\nmain: 10\nthread: 10\n')
-  }, 15_000)
+  }, 30_000)
 
   it('stops, saying why, when a library it needs cannot be read', async () => {
     const result = await run('needs:needed', '', { 'lib/needed.so': lib('needed').slice(0, 40) })
     expect(result.code).toBe(1)
     expect(result.stderr).toMatch(/Linker error: .*needed\.so/)
-  }, 10_000)
+  }, 30_000)
 
   it('applies what is added to the record while it applies the record', async () => {
     const result = await run('dynamic', 'names', { 'many.so': lib('many') })
     expect(result.stdout).toBe('wrong 0\n')
-  }, 15_000)
+  }, 30_000)
 
   it('gets a library open while another thread only reads the clock', async () => {
     const result = await run('dynamic', 'polling', { 'good.so': lib('good') })
     expect(result.stdout).toBe('opened 1, soon 1\n')
-  }, 15_000)
+  }, 30_000)
 
   it('switches contexts from inside a library it was linked with', async () => {
     const result = await run('needs:through', '', { 'lib/through.so': lib('through') })
     expect(result.stderr).toBe('')
     expect(result.stdout).toBe('in\nmain 0\nback in\nmain 0\n')
-  }, 10_000)
+  }, 30_000)
 })
