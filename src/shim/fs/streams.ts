@@ -30,6 +30,7 @@ import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
 import { isAppendFlag } from './cursor.js'
 import { NodeFileHandle, asyncHandleOf, openHandle } from './handle.js'
 import { pathText, type PathLike } from './paths.js'
+import { openingFrame } from '../async-context/handle-frame.js'
 
 /** What `fs.createReadStream` reads of its options; the rest of an options object is the `Readable`'s own. */
 export interface ReadStreamOptions {
@@ -104,6 +105,7 @@ export interface WriteStreamConstructor {
 const DEFAULT_CHUNK_SIZE = 64 * 1024
 
 const kReady = Symbol('ready')
+const kOpening = Symbol('opening')
 const kBusy = Symbol('busy')
 const kIoDone = Symbol('ioDone')
 const kAutoClose = Symbol('autoClose')
@@ -114,6 +116,7 @@ const kHandle = Symbol('handle')
 interface Internals {
   /** Settles when the file is open: rejected with why it did not open. */
   [kReady]: Promise<void>
+  [kOpening]: ReturnType<typeof openingFrame>
   /** A read or write is with the descriptor: it is not closed under it. */
   [kBusy]: boolean
   [kAutoClose]: boolean
@@ -295,6 +298,7 @@ export const ReadStream = function ReadStream (this: unknown, path: unknown, opt
   stream.once('end', () => { if (stream.autoClose) stream.destroy() })
   stream.once('close', () => { stream[kClosed] = true })
   watchHandle(stream)
+  stream[kOpening] = openingFrame()
   stream[kReady] = begin(stream, openReadFs)
   return undefined
 } as unknown as ReadStreamConstructor
@@ -323,6 +327,7 @@ export const WriteStream = function WriteStream (this: unknown, path: unknown, o
   stream.once('finish', () => { if (stream.autoClose) stream.destroy() })
   stream.once('close', () => { stream[kClosed] = true })
   watchHandle(stream)
+  stream[kOpening] = openingFrame()
   stream[kReady] = begin(stream, openWriteFs)
   return undefined
 } as unknown as WriteStreamConstructor
@@ -357,7 +362,7 @@ Object.defineProperty(readPrototype, '_read', {
   /** Reads the next chunk with the descriptor, as Node's `_read` does. What a 'data' listener throws is the process's uncaught exception (../uncaught.ts), never this stream's error. */
   value: function _read (this: ReadStreamInstance, size: number = DEFAULT_CHUNK_SIZE): void {
     const stream = this
-    void (async () => {
+    stream[kOpening](stream, async () => {
       try {
         await stream[kReady]
       } catch {
@@ -394,7 +399,7 @@ Object.defineProperty(readPrototype, '_read', {
       stream.bytesRead += bytesRead
       const chunk = bytesRead === wanted ? buffer : Buffer.from(buffer.subarray(0, bytesRead))
       fromEventLoop(() => { stream.push(chunk) })
-    })()
+    })
   }
 })
 
@@ -424,7 +429,7 @@ Object.defineProperty(writePrototype, '_write', {
     const at = typeof stream.flags === 'string' && isAppendFlag(stream.flags) ? undefined : stream.pos
     if (stream.pos !== undefined) stream.pos += bytes.length
     stream[kBusy] = true
-    void (async () => {
+    stream[kOpening](stream, async () => {
       let failure: Error | undefined
       try {
         await stream[kReady]
@@ -442,7 +447,7 @@ Object.defineProperty(writePrototype, '_write', {
       // The callback emits 'error'; destroying after it releases the descriptor, as Node's autoDestroy would.
       if (failure === undefined) fromEventLoop(() => { callback() })
       else fromEventLoop(() => { callback(failure); if (stream.autoClose) stream.destroy() })
-    })()
+    })
   }
 })
 

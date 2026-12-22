@@ -33,6 +33,7 @@ import { EventEmitter } from 'events'
 import { refuseUncloneable } from '../uncloneable.js'
 import { refuseUntransferable } from '../untransferable.js'
 import { codedError } from '../node-errors.js'
+import { handleFrame } from '../async-context/handle-frame.js'
 import { mapDeep } from './deep-map.js'
 import { Fifo } from './fifo.js'
 
@@ -145,6 +146,7 @@ let linkPair: (first: NodeMessagePort, second: NodeMessagePort) => void
 export class NodeMessagePort extends EventEmitter {
   /** The web port under this one; none while a pair made by `createMessageChannel` has not left this realm. */
   #port: MessagePort | undefined
+  readonly #frame = handleFrame('MESSAGEPORT', this)
   readonly #onActive?: ((active: boolean) => void) | undefined
   readonly #domListeners = new Map<string, Map<DomListener, (...args: any[]) => void>>()
   /** What has reached this port and no one has read, as `event.data` carries it (ports in it are still web ports). */
@@ -207,7 +209,7 @@ export class NodeMessagePort extends EventEmitter {
       this.#queue.push(event.data)
       if (this.#started && !this.#drainPending) this.#deliverOne()
     }
-    port.onmessageerror = (event: MessageEvent) => { if (this.#started) this.emit('messageerror', event.data) }
+    port.onmessageerror = (event: MessageEvent) => { if (this.#started) this.#frame.call(() => { this.emit('messageerror', event.data) }) }
     if (this.#started) (port as { ref?: () => void }).ref?.()
     else (port as { unref?: () => void }).unref?.()
   }
@@ -391,7 +393,8 @@ export class NodeMessagePort extends EventEmitter {
   #onClosed (): void {
     if (this.#closed) return
     this.#closed = true
-    this.emit('close')
+    this.#frame.call(() => { this.emit('close') })
+    this.#frame.end()
     if (this.#active) { this.#active = false; this.#onActive?.(false) }
   }
 
@@ -439,7 +442,7 @@ export class NodeMessagePort extends EventEmitter {
   }
 
   #deliverOne (): void {
-    this.emit('message', mapDeep(this.#queue.shift(), wrapReceived))
+    this.#frame.call(() => { this.emit('message', mapDeep(this.#queue.shift(), wrapReceived)) })
   }
 
   /** One message to a task, the rest after it, so what a listener awaits has run before the next one is called, as in Node. */
