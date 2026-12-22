@@ -29,6 +29,11 @@ const subarrayOf = (bytes: Uint8Array, start: number, end: number): Uint8Array =
 const textEncoder = new TextEncoder()
 const utf8Decoder = new TextDecoder('utf-8', { fatal: false, ignoreBOM: true })
 
+/** `bytes`, copied where they are shared memory, which a page's TextDecoder refuses and Node's reads. */
+export function unshared (bytes: Uint8Array): Uint8Array {
+  return typeof SharedArrayBuffer !== 'undefined' && bytes.buffer instanceof SharedArrayBuffer ? new Uint8Array(bytes) : bytes
+}
+
 /** The characters of `bytes[start, end)` one code unit per byte, `mask`ed, built in pieces a call can take. */
 function unitsToString (bytes: Uint8Array, start: number, end: number, mask: number): string {
   let out = ''
@@ -192,7 +197,7 @@ export function encodedLength (text: string, encoding: Encoding): number {
 /** The text of `bytes[start, end)` in `encoding`, as Node's `<encoding>Slice` reads it. */
 export function decodeBytes (bytes: Uint8Array, encoding: Encoding, start: number, end: number): string {
   switch (encoding) {
-    case 'utf8': return utf8Decoder.decode(subarrayOf(bytes, start, end))
+    case 'utf8': return utf8Decoder.decode(unshared(subarrayOf(bytes, start, end)))
     case 'ucs2': {
       const units = (end - start) >> 1
       let out = ''

@@ -1,12 +1,14 @@
 // A `fork` of a file the build can read is bundled for a child and found under the path the program computes.
 
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { createContext, runInContext } from 'node:vm'
 import * as esbuild from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { bundleRequire } from '../../polyfills/bundle-require.js'
+import { forkTargets } from '../child-modules.js'
 import { orivonShimPlugin, type ShimPluginOptions } from '../esbuild-plugin.js'
 
 let root: string
@@ -118,5 +120,52 @@ describe('the script of a pool package', () => {
     expect(entry).toMatch(/hold\d*\("\/orivon\/app\/src\/task\.js"/)
     // The package's file stays CommonJS: an ES module would have no `exports`.
     expect(result.outputFiles.find((output) => output.path.endsWith('uses-pool.js'))?.text).toContain('exports.start =')
+  })
+})
+
+describe('the target of a logging transport', () => {
+  beforeAll(() => {
+    file('node_modules/pino/package.json', '{ "name": "pino", "main": "index.js" }\n')
+    file('node_modules/pino/file.js', 'module.exports = 1\n')
+    file('node_modules/pino/index.js', [
+      "const { Worker } = require('worker_threads')",
+      "const { join } = require('path')",
+      "exports.transport = (options) => new Worker(join(__dirname, 'worker.js'), { workerData: options })",
+      "exports.many = () => join(__dirname, 'multi.js')"
+    ].join('\n'))
+    file('node_modules/pino/multi.js', 'module.exports = "many"\n')
+    file('node_modules/pino/worker.js', 'module.exports = (name) => require(name)\n')
+    file('node_modules/pretty/index.js', 'module.exports = "pretty"\n')
+    file('src/own.js', 'module.exports = "own"\n')
+    file('src/logs.js', [
+      "const pino = require('pino')",
+      "const path = require('path')",
+      "const NAME = 'pretty'",
+      "pino.transport({ targets: [{ target: 'pino/file' }, { target: NAME }, { target: path.join(__dirname, 'own.js') }] })"
+    ].join('\n'))
+  })
+
+  it('is found by its name, through a constant, and by a path of the app, in a file that says nothing of threads', () => {
+    const source = readFileSync(join(root, 'src/logs.js'), 'utf8')
+    const found = forkTargets(source, join(root, 'src/logs.js'), root)
+    expect(found.map((one) => one.path).sort()).toEqual(['node_modules/pino/file.js', 'node_modules/pretty/index.js', 'src/own.js'].map((path) => join(root, path)))
+  })
+
+  it('is held by the thread that loads it, though it is in a package', async () => {
+    const result = await esbuild.build({ entryPoints: ['src/logs.js'], absWorkingDir: root, outdir: 'out', bundle: true, format: 'esm', write: false, logLevel: 'silent', plugins: [orivonShimPlugin()] })
+    const worker = result.outputFiles.find((output) => output.path.endsWith('pino/worker.mjs'))?.text ?? ''
+    for (const path of ['node_modules/pino/file.js', 'node_modules/pino/multi.js', 'node_modules/pretty/index.js', 'src/own.js']) expect(worker).toContain(`("/orivon/app/${path}"`)
+  })
+})
+
+describe('a served script asked for under the address of its caller', () => {
+  it('is the script, as a package that joins it onto its own folder asks', () => {
+    const scope = globalThis as unknown as Record<symbol, Map<string, string> | undefined>
+    scope[Symbol.for('orivon.shim.served')] = new Map([['/orivon/app/w.js', 'https://app.test/w.mjs']])
+    try {
+      const { require } = bundleRequire('/orivon/app/node_modules/threads/index.js')
+      expect(require.resolve('/orivon/app/node_modules/threads/dist/https:/app.test/orivon/app/w.js')).toBe('/orivon/app/w.js')
+      expect(require.resolve('/orivon/app/w.js')).toBe('/orivon/app/w.js')
+    } finally { delete scope[Symbol.for('orivon.shim.served')] }
   })
 })

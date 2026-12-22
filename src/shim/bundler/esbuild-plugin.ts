@@ -454,7 +454,7 @@ export interface ShimPluginOptions {
    */
   readonly forks?: false | readonly string[]
   /** Set by the plugin on the build of a child, never by its caller. */
-  readonly shared?: { readonly found: Map<string, { readonly path: string, readonly file: string, guessed: boolean }>, readonly from: string }
+  readonly shared?: { readonly found: Map<string, { readonly path: string, readonly file: string, guessed: boolean, held?: boolean }>, readonly from: string }
   /** Given a list, the plugin fills it with each child bundle it wrote: its name below the output, and its path. */
   readonly children?: Array<{ readonly name: string, readonly path: string }> | undefined
 }
