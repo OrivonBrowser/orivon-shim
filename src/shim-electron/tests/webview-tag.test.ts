@@ -6,9 +6,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { BootConfig } from '../boot-contract.js'
 import { RUNTIME_GLOBAL } from '../seams.js'
+import { GUEST_MARK } from '../webview-guests.js'
 import { until, type HeldPage } from './support/held-page.js'
-import { electronOf, loadFrame, openTab, type Site } from './support/hidden-page.js'
+import { electronOf, frameOf, loadFrame, openTab, type Site } from './support/hidden-page.js'
 import { guestElement, type GuestElement } from './support/guest-element.js'
+import { openIsolatedFrames, type IsolatedFrames } from './support/isolated-frame.js'
 
 const APP = '/orivon/app/.orivon/install/app'
 const CONFIG: BootConfig = {
@@ -207,3 +209,47 @@ describe('the <webview> of a framed page', () => {
   })
 })
 
+
+describe('a guest that is a page of the app\'s own', () => {
+  it('is a listed page in a frame over the element, with its own preload, that talks to its host and to main', async () => {
+    const preload = `(() => {
+      const { ipcRenderer } = ${RUNTIME_GLOBAL}.runtime.require('electron')
+      log('guest preload ' + location.pathname)
+      ipcRenderer.on('to-guest', (event, value) => { log('guest heard ' + JSON.stringify(value)); ipcRenderer.sendToHost('to-host', { back: value }, 2) })
+    })()`
+    const { app, tab, frame, log } = await open(page('', `${LISTEN}
+      tag.setAttribute('preload', 'src/guest.js')
+      tag.src = 'guest.html'
+      tag.addEventListener('ipc-message', (event) => { window.heard = event.args })
+      document.body.appendChild(tag)`), { files: { 'orivon-electron/guest.js': preload } })
+    const view = frame.view as any
+    await until('the guest', () => log.includes('did-attach 2'))
+    place(frame, { x: 10, y: 20, width: 200, height: 100 })
+    expect((tab.view as any).asked.preferences.preload).toBe(`${APP}/src/guest.js`)
+    const guest = await loadFrame(app, tab, 2, '<!doctype html><html><head><title>Guest</title></head><body></body></html>', GUEST_MARK)
+    await until('its load', () => log.includes('page did-finish-load '))
+    expect(log.filter((line) => /preload/.test(line))).toEqual(['window preload /main.html', 'guest preload /guest.html'])
+    expect([view.tag.getURL(), view.tag.getTitle(), await view.tag.executeJavaScript('1 + 1')]).toEqual([`file://${APP}/guest.html`, 'Guest', 2])
+    const element = frameOf(tab, 2, GUEST_MARK) as HTMLElement
+    await until('its place', () => element.style.getPropertyValue('width') === '200px')
+    await view.tag.send('to-guest', { n: 1 })
+    await until('the answer', () => log.includes('page ipc-message to-host'))
+    expect([log.filter((line) => line.startsWith('guest heard')), view.heard]).toEqual([['guest heard {"n":1}'], [{ back: { n: 1 } }, 2]])
+    expect(guest.document.title).toBe('Guest')
+    view.tag.remove()
+    await until('it goes', () => frameOf(tab, 2, GUEST_MARK) === null && log.includes('main destroyed '))
+  })
+
+  it('at a data: address has a document apart, with nothing of the app or of Orivon in it', async () => {
+    const frames: IsolatedFrames[] = []
+    const { tab, frame, log } = await open(page('', `${LISTEN}
+      tag.src = 'data:text/html,<title>Apart</title><p>x</p>'
+      document.body.appendChild(tag)`), { before: (held) => { frames.push(openIsolatedFrames(held, pages)) } })
+    await until('its load', () => log.includes('page did-finish-load '))
+    const [guest] = frames[0]?.opened as [HeldPage]
+    const has = (name: string): boolean => (guest.view as any)[name] !== undefined
+    expect([(frame.view as any).tag.getTitle(), has('orivon'), has('require'), has('process'), has(RUNTIME_GLOBAL)]).toEqual(['Apart', false, false, false, false])
+    expect((tab.view as any).guest.getURL()).toBe('data:text/html,<title>Apart</title><p>x</p>')
+    expect(log.filter((line) => line.startsWith('window preload'))).toEqual(['window preload /main.html'])
+  })
+})
