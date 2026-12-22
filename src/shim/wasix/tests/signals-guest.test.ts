@@ -1,5 +1,5 @@
 // What a guest does with the INTR the kernel answers when a signal ends a wait: a read goes on after the handler, a
-// sleep woken by a signal with nothing to do sleeps out the rest, and every other call answers the program.
+// sleep goes on until its time, and every other call answers the program.
 
 import { describe, expect, it } from 'vitest'
 import { GuestMemory } from '../../wasi/memory.js'
@@ -44,21 +44,19 @@ describe('a call a signal ends', () => {
     expect(local('fd_read')(0, 8, 1, 16)).toBe(INTR)
   })
 
-  it('sleeps out the rest after a signal nothing has to answer, and reports one a handler may need', () => {
-    const harmless = guestOf([{ result: INTR, signals: [17] }, { result: 0 }])
-    expect(harmless.local('thread_sleep')(1_000_000_000n)).toBe(0)
-    expect(harmless.calls).toHaveLength(2)
-    const left = BigInt(harmless.calls[1]?.split(' ')[1] as string)
-    expect(left).toBeGreaterThan(0n)
-    expect(left).toBeLessThanOrEqual(1_000_000_000n)
-
-    const other = guestOf([{ result: INTR, signals: [10] }, { result: 0 }])
-    expect(other.local('thread_sleep')(1_000_000_000n)).toBe(INTR)
-    expect(other.calls).toHaveLength(1)
+  it('sleeps out the rest after a signal, handled or not', () => {
+    for (const signal of [17, 10]) {
+      const { calls, local } = guestOf([{ result: INTR, signals: [signal] }, { result: 0 }])
+      expect(local('thread_sleep')(1_000_000_000n)).toBe(0)
+      expect(calls).toHaveLength(2)
+      const left = BigInt(calls[1]?.split(' ')[1] as string)
+      expect(left).toBeGreaterThan(0n)
+      expect(left).toBeLessThanOrEqual(1_000_000_000n)
+    }
   })
 
-  it('shortens a lone clock subscription while it sleeps out the rest, and puts its timeout back', () => {
-    const { guest, memory, calls, local } = guestOf([{ result: INTR, signals: [28] }, { result: 0 }])
+  it('shortens a clock subscription while it sleeps out the rest, and puts its timeout back', () => {
+    const { guest, memory, calls, local } = guestOf([{ result: INTR, signals: [10] }, { result: 0 }])
     const view = new DataView(memory.buffer)
     view.setBigUint64(24, 500_000_000n, true)
     const seen: bigint[] = []

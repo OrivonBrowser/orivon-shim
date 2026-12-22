@@ -63,11 +63,22 @@ export class GuestMemory {
     return new DataView(this.#memory.buffer)
   }
 
+  /**
+   * The view, for bytes up to `end`. Past what this thread knows of a shared memory, another thread may have grown it:
+   * the engine says so only when it gets to it, and `grow(0)` brings the length up to date at once.
+   */
+  #viewTo (end: number): DataView {
+    const view = this.view
+    if (end <= view.byteLength || Object.prototype.toString.call(view.buffer) !== '[object SharedArrayBuffer]') return view
+    this.#memory?.grow(0)
+    return this.view
+  }
+
   /** A fresh window onto guest memory; RangeError when out of bounds, which the host reports as FAULT. */
   bytes (ptr: number, len: number): Uint8Array {
-    const { buffer } = this.view
     const start = unsigned(ptr)
     const length = unsigned(len)
+    const { buffer } = this.#viewTo(start + length)
     if (start + length > buffer.byteLength) throw new RangeError('guest pointer out of bounds')
     return new Uint8Array(buffer, start, length)
   }
@@ -82,17 +93,17 @@ export class GuestMemory {
     }
   }
 
-  u8 (ptr: number, value: number): void { this.view.setUint8(unsigned(ptr), value) }
-  u16 (ptr: number, value: number): void { this.view.setUint16(unsigned(ptr), value, true) }
-  u32 (ptr: number, value: number): void { this.view.setUint32(unsigned(ptr), value, true) }
-  u64 (ptr: number, value: bigint): void { this.view.setBigUint64(unsigned(ptr), value, true) }
-  readU32 (ptr: number): number { return this.view.getUint32(unsigned(ptr), true) }
-  readU64 (ptr: number): bigint { return this.view.getBigUint64(unsigned(ptr), true) }
-  readU16 (ptr: number): number { return this.view.getUint16(unsigned(ptr), true) }
-  readU8 (ptr: number): number { return this.view.getUint8(unsigned(ptr)) }
+  u8 (ptr: number, value: number): void { this.#viewTo(unsigned(ptr) + 1).setUint8(unsigned(ptr), value) }
+  u16 (ptr: number, value: number): void { this.#viewTo(unsigned(ptr) + 2).setUint16(unsigned(ptr), value, true) }
+  u32 (ptr: number, value: number): void { this.#viewTo(unsigned(ptr) + 4).setUint32(unsigned(ptr), value, true) }
+  u64 (ptr: number, value: bigint): void { this.#viewTo(unsigned(ptr) + 8).setBigUint64(unsigned(ptr), value, true) }
+  readU32 (ptr: number): number { return this.#viewTo(unsigned(ptr) + 4).getUint32(unsigned(ptr), true) }
+  readU64 (ptr: number): bigint { return this.#viewTo(unsigned(ptr) + 8).getBigUint64(unsigned(ptr), true) }
+  readU16 (ptr: number): number { return this.#viewTo(unsigned(ptr) + 2).getUint16(unsigned(ptr), true) }
+  readU8 (ptr: number): number { return this.#viewTo(unsigned(ptr) + 1).getUint8(unsigned(ptr)) }
 
   iovecs (ptr: number, count: number): Iovec[] {
-    const view = this.view
+    const view = this.#viewTo(unsigned(ptr) + unsigned(count) * IOVEC_SIZE)
     const out: Iovec[] = []
     for (let i = 0; i < unsigned(count); i++) {
       const at = unsigned(ptr) + i * IOVEC_SIZE
