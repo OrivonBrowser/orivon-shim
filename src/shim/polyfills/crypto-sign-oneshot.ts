@@ -16,7 +16,7 @@ import type { AsymmetricKey, OkpKey, RsaKey as RsaSigningKey } from './crypto-ke
 import { isMlDsa, isMlKem, isSlhDsa, signEd448, signPq, verifyEd448, verifyPq } from './crypto-pq-algorithms.js'
 import type { PqKey } from './crypto-pq-encoding.js'
 import {
-  type KeyObject, asymmetricKeyOf, bytesOf, createPrivateKey, createPublicKey, invalidValue, isBinary, isCryptoKey, isKeyObject, wrongKeyObjectType, wrongType
+  KeyObject, asymmetricKeyOf, bytesOf, createPrivateKey, createPublicKey, invalidValue, isBinary, isCryptoKey, isKeyObject, wrongKeyObjectType, wrongType
 } from './crypto-key-object.js'
 import { type RsaOptions, signRsa, verifyRsa } from './crypto-rsa-signature.js'
 import { type Digest, defaultDigest, resolveDigest } from './crypto-sign-digest.js'
@@ -74,8 +74,6 @@ const keyRequired = (): Error => codedError(Error, 'ERR_CRYPTO_SIGN_KEY_REQUIRED
 
 // ---------------------------------------------------------------------------------------------------- the key
 
-export const cryptoKeyRefusal = (api: string): Error => refuseShim(api, 'unimplemented', `${api}: it takes a CryptoKey, whose key material the platform gives only asynchronously through crypto.subtle.exportKey.`)
-
 /** The material of a `KeyObject` used as the key of a call: private for `sign`, public or private for `verify`. */
 export function materialOf (key: KeyObject, need: 'private' | 'public'): AsymmetricKey {
   if (key.type === 'secret') throw wrongKeyObjectType('secret', need === 'private' ? 'private' : 'private or public')
@@ -93,12 +91,12 @@ function readKey (key: unknown, need: 'private' | 'public', api: string): Asymme
   const make = need === 'private' ? createPrivateKey : createPublicKey
   const material = (made: KeyObject): AsymmetricKey => materialOf(made, need)
   if (isKeyObject(key)) return material(key)
-  if (isCryptoKey(key)) throw cryptoKeyRefusal(api)
+  if (isCryptoKey(key)) return material(KeyObject.from(key))
   if (typeof key === 'string' || isBinary(key)) return material(make(key))
   if (typeof key !== 'object' || key === null) throw wrongType('key', KEY_TYPES, key)
   const { key: data, format } = key as { key?: unknown, format?: unknown }
   if (isKeyObject(data)) return material(data)
-  if (isCryptoKey(data)) throw cryptoKeyRefusal(api)
+  if (isCryptoKey(data)) return material(KeyObject.from(data))
   if (format !== 'jwk' && typeof data !== 'string' && !isBinary(data)) throw wrongType('key.key', KEY_TYPES, data)
   return material(make(key))
 }
@@ -159,8 +157,8 @@ type Spend = () => Uint8Array
 export function preparedSignature (key: unknown, api: string, refuseKey: () => void): (digest: Digest, spend: Spend) => Buffer {
   if (!key) throw keyRequired()
   const options = readOptions(key)
-  refuseKey()
   const material = readKey(key, 'private', api)
+  refuseKey()
   refuseUnbuilt(material, options, api)
   return (digest, spend) => {
     return runJob(() => {
@@ -179,8 +177,8 @@ export function preparedVerification (
   if (typeof key !== 'string' && (typeof key !== 'object' || key === null)) readKey(key, 'public', api)
   const options = readOptions(key)
   const proof = textOrBytes(signature, 'signature', encoding).slice()
-  refuseKey()
   const material = readKey(key, 'public', api)
+  refuseKey()
   refuseUnbuilt(material, options, api)
   return (digest, spend) => {
     return runJob(() => {

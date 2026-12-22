@@ -27,7 +27,7 @@ type Api = typeof nodeCrypto
 const shim = page as unknown as Api
 const real = nodeCrypto
 
-beforeEach(() => { reached.publicEncrypt = 0; reached.publicDecrypt = 0; reached.verify = 0; reached.power = 0 })
+beforeEach(() => { reached.publicEncrypt = 0; reached.publicDecrypt = 0; reached.power = 0 })
 
 /** A random odd number of exactly `bits` bits, as the base64url text a JWK holds. */
 function randomNumber (bits: number): string {

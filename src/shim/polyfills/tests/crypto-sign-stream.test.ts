@@ -11,7 +11,8 @@ type Api = typeof nodeCrypto
 const shim = page as unknown as Api
 const pem = { privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } } as const
 const rsa = nodeCrypto.generateKeyPairSync('rsa', { modulusLength: 2048, ...pem })
-const pss = nodeCrypto.generateKeyPairSync('rsa-pss', { modulusLength: 2048, hashAlgorithm: 'sha256', mgf1HashAlgorithm: 'sha256', saltLength: 32, ...pem })
+const generate = nodeCrypto.generateKeyPairSync as unknown as (type: string, options: object) => { publicKey: string, privateKey: string }
+const pss = generate('rsa-pss', { modulusLength: 2048, hashAlgorithm: 'sha256', mgf1HashAlgorithm: 'sha256', saltLength: 32, ...pem })
 const ec = nodeCrypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1', ...pem })
 const ed = nodeCrypto.generateKeyPairSync('ed25519', pem)
 const x = nodeCrypto.generateKeyPairSync('x25519', pem)
@@ -131,5 +132,16 @@ describe('the shape of Node\'s classes', () => {
     })
     expect(signature.toString('hex')).toBe(nodeCrypto.sign('sha256', Buffer.from('abcd'), rsa.privateKey).toString('hex'))
     expect(shim.createVerify('sha256').update('YWJjZA==', 'base64').verify(rsa.publicKey, signature.toString('base64'), 'base64')).toBe(true)
+  })
+})
+
+describe('a CryptoKey of crypto.webcrypto.subtle', () => {
+  it('is the key of createSign and createVerify, and of createHmac', async () => {
+    const pair = await page.webcrypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']) as CryptoKeyPair
+    const signature = shim.createSign('sha256').update('a').sign(pair.privateKey as never)
+    expect(shim.createVerify('sha256').update('a').verify(pair.publicKey as never, signature)).toBe(true)
+    const raw = Buffer.alloc(32, 7)
+    const secret = await page.webcrypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, true, ['sign'])
+    expect(shim.createHmac('sha256', secret as never).update('a').digest('hex')).toBe(nodeCrypto.createHmac('sha256', raw).update('a').digest('hex'))
   })
 })
