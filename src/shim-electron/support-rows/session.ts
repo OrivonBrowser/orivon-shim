@@ -128,7 +128,8 @@ export const MEMBERS: readonly SupportRow[] = [
     'extensions run in the app\'s own pages only'),
   ...each('session')('partial', 'registerPreloadScript', 'A `frame` script runs in every window and view page of the session before the window\'s own ' +
     'preload, in the order registered. Its file is one the build bundled, listed by its path as the app\'s processes are; another path is refused ' +
-    'by name, since a tab bundles nothing at run time. A `service-worker` script is refused: a tab runs no preload in a service worker.',
+    'by name, since a tab bundles nothing at run time. A `service-worker` script is refused: the browser loads a worker\'s script itself and ' +
+    'it never passes through the shim, and the shim starts no worker for a scheme the app serves with `allowServiceWorkers`.',
     'frame scripts the build listed; no service-worker scripts'),
   ...each('session')('different', 'unregisterPreloadScript getPreloadScripts setPreloads getPreloads', 'As Electron\'s, over the session\'s list; ' +
     '`setPreloads` replaces the `frame` scripts, and refuses a path as `registerPreloadScript` does.', 'the session\'s preload list'),
@@ -146,15 +147,19 @@ export const MEMBERS: readonly SupportRow[] = [
     '`XMLHttpRequest` and new `WebSocket`s of its pages: `offline` fails them, `latency` delays them, the throughputs pace their bodies (a ' +
     '`WebSocket`\'s and an `XMLHttpRequest`\'s answer are not paced). Node\'s `http` and `navigator.onLine` do not change, as in Electron. ' +
     'What the browser loads by itself (images, scripts, styles, frames) is not held back.', 'not what the browser loads by itself'),
-  ...each('session')('throws', 'createInterruptedDownload', 'Throws an error that names the function: a download of an earlier run is not ' +
-    'taken up again.', 'throws: downloads are not resumed across runs'),
+  ...each('session')('different', 'createInterruptedDownload', 'As Electron\'s: `will-download` fires with an `interrupted` item (no `webContents`) ' +
+    'whose `resume()` sends `Range` and `If-Range` and writes onto the file at `path`; an answer of 200, a shorter file or no `eTag` or ' +
+    '`lastModified` starts it again. The request is the page\'s or the session\'s, not the browser\'s download, and the file is the app\'s own: ' +
+    'it is not handed to the person\'s downloads.', 'resumes into the app\'s own file'),
   ...each('session')('different', 'netLog', 'A `netLog` of the session, as the module\'s; its rows say what it records.', 'see netLog'),
-  ...each('session')('partial', 'serviceWorkers serviceWorkers.getAllRunning serviceWorkers.getInfoFromVersionID serviceWorkers.getFromVersionID ' +
-    'serviceWorkers.getWorkerFromVersionID', 'The browser tells a page no version of its service workers: ' +
-    '`getAllRunning` answers none even while one runs, a version is unknown (the two `get` calls that throw for it in Electron throw), ' +
-    '`getWorkerFromVersionID` answers `undefined` and `startWorkerForScope` rejects, so no `ServiceWorkerMain` is ever given.',
-    'no service worker is listed or given'),
-  ...each('session')('rejects', 'serviceWorkers.startWorkerForScope', 'Rejects with Electron\'s message: the browser gives a page no hold on a ' +
-    'service worker.', 'rejects: no service worker is given'),
-  ...each('session')('different', 'serviceWorkers.on', 'Listeners are kept; no event fires.', 'no event fires')
+  ...each('session')('different', 'serviceWorkers serviceWorkers.getAllRunning serviceWorkers.getInfoFromVersionID serviceWorkers.getFromVersionID ' +
+    'serviceWorkers.getWorkerFromVersionID serviceWorkers.startWorkerForScope', 'The service workers of the site, read off `navigator.serviceWorker`, ' +
+    'the same for every session. A worker counts as running from when it is seen until it is redundant, whether or not the browser has stopped it ' +
+    'for idleness, and its version id is this run\'s; one registered before the app first reads `serviceWorkers` is listed a moment after. A ' +
+    '`ServiceWorkerMain` has `scope`, `scriptURL`, `versionId`, `isDestroyed`, `startTask`, `send` and `ipc`: `send` and `ipc` talk to a ' +
+    'preload script of the worker, which a tab runs none of, and `startTask` keeps no worker alive (the browser wakes it for the next event).',
+    'the site\'s service workers; idle ones count as running'),
+  ...each('session')('partial', 'serviceWorkers.on', '`registration-completed` fires as a page\'s `register` resolves and ' +
+    '`running-status-changed` as a worker appears (`starting`, `running`) or turns redundant (`stopping`, `stopped`). `console-message` never ' +
+    'fires: the browser shows a page nothing a worker logs.', 'no console-message')
 ]

@@ -46,8 +46,31 @@ describe('the preload scripts of a session', () => {
     session.registerPreloadScript({ type: 'frame', filePath: '/app/old.js' })
     session.setPreloads(['/app/a.js', '/app/b.js'])
     expect(session.getPreloads()).toEqual(['/app/a.js', '/app/b.js'])
-    expect(() => session.setPreloads(['/app/c.js', 'relative.js'])).toThrow('absolute path')
-    expect(session.getPreloads()).toEqual(['/app/a.js', '/app/b.js'])
+    // Deprecated: a path that is not absolute is logged and listed, not thrown.
+    const logged: unknown[] = []
+    const error = console.error
+    console.error = (line: unknown) => { logged.push(line) }
+    try {
+      session.setPreloads(['/app/c.js', 'relative.js'])
+    } finally {
+      console.error = error
+    }
+    expect(logged).toEqual(['preload script must have absolute path: relative.js'])
+    expect(session.getPreloads()).toEqual(['/app/c.js', 'relative.js'])
+    expect(() => session.setPreloads(undefined as never)).toThrow(TypeError)
+    expect(session.getPreloads()).toEqual([])
+  })
+
+  it('refuses an argument it cannot read with gin\'s words', () => {
+    const session = sessions() as any
+    const refused = (from: string): TypeError => new TypeError(`Error processing argument at index 0, conversion failure from ${from}`)
+    expect(() => session.registerPreloadScript()).toThrow(new TypeError('Insufficient number of arguments.'))
+    expect(() => session.registerPreloadScript(undefined)).toThrow(refused('undefined'))
+    expect(() => session.registerPreloadScript('/a.js')).toThrow(refused('/a.js'))
+    expect(() => session.registerPreloadScript({ type: 'frame' })).toThrow(refused(''))
+    expect(() => session.unregisterPreloadScript(4)).toThrow(refused(''))
+    expect(() => session.unregisterPreloadScript('x')).toThrow("Cannot unregister preload script with non-existing ID 'x'")
+    expect(session.registerPreloadScript({ type: 'frame', id: '', filePath: '/app/a.js' })).toBe('')
   })
 
   it('a page with no build refuses a registration by name', () => {

@@ -23,9 +23,10 @@ import { createConnections, type Connections } from './connections.js'
 import { resolveHost, type Lookup, type ResolvedHost } from './resolve-host.js'
 import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
+import { readInterrupted, type Interrupted, type InterruptedOptions } from './interrupted-download.js'
 import type { PermissionHandlers } from './permission-handlers.js'
 import type { SessionContents } from './session-pages.js'
-import { createServiceWorkers } from './session-service-workers.js'
+import { createServiceWorkerWatch, type ServiceWorkerWatch } from './session-service-workers.js'
 import { createPreloadScripts, type FindPreload, type PreloadRegistration, type PreloadScript, type PreloadScripts } from './session-preloads.js'
 import { STORAGE_KINDS, type StorageKind } from './session-storage.js'
 import { cookieAccess, createSessionCookies, type CookieStorage, type SessionCookies } from './session-cookies.js'
@@ -66,6 +67,8 @@ export interface SessionDeps {
   readonly created?: ((session: ElectronSession) => void) | undefined
   /** Told each time a `webRequest` listener is set in any session. */
   readonly listening?: (() => void) | undefined
+  /** The site's service workers, shared by the sessions; without it none is listed. */
+  readonly serviceWorkers?: (() => ServiceWorkerWatch) | undefined
   /** The realm's `dns`, for `resolveHost`. */
   readonly dns?: (() => Lookup | undefined) | undefined
   /** Where `webRequest` says a filter is written in a deprecated way. */
@@ -78,6 +81,7 @@ export interface SessionDeps {
 export interface SessionPagesLike {
   download: (session: unknown, url: string, contents?: SessionContents, options?: { readonly headers?: Record<string, string> | undefined }) => void
   clear: (session: unknown, kinds: readonly StorageKind[], cookies: boolean) => Promise<void>
+  interrupted: (session: unknown, from: Interrupted) => void
   armPermissions: () => void
 }
 
@@ -114,6 +118,8 @@ export interface ElectronSession extends EventEmitter {
   clearCodeCaches: () => Promise<void>
   /** Downloads `url` in the session, as `webContents.downloadURL` does in its page's. */
   downloadURL: (url: string, options?: { readonly headers?: Record<string, string> }) => void
+  /** Hands `will-download` a download of an earlier run as `interrupted`; `resume()` asks for the rest. */
+  createInterruptedDownload: (options: InterruptedOptions) => void
   setDownloadPath: (path: string) => void
   getDownloadPath: () => string | undefined
   /** `direct` and `system` resolve: the browser's own route is the one in use. A proxy rejects. */
@@ -256,6 +262,8 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     serviceWorkers: unknown
   }
 
+  const workers = deps.serviceWorkers?.() ?? createServiceWorkerWatch({ container: () => undefined, report })
+
   class Session extends EventEmitter implements ElectronSession {
     readonly cookies: SessionCookies
     readonly webRequest: ElectronWebRequest
@@ -351,6 +359,11 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
       deps.pages?.()?.download(this, String(url), undefined, options)
     }
 
+    createInterruptedDownload (options: InterruptedOptions): void {
+      const from = readInterrupted(options, Date.now())
+      deps.pages?.()?.interrupted(this, from)
+    }
+
     setDownloadPath (path: string): void { this[STATE].downloadPath = String(path) }
     getDownloadPath (): string | undefined { return this[STATE].downloadPath }
 
@@ -364,8 +377,9 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
 
     async forceReloadProxyConfig (): Promise<void> {}
 
-    registerPreloadScript (script: PreloadRegistration): string { return this[STATE].preloads.register(script) }
-    unregisterPreloadScript (id: string): void { this[STATE].preloads.unregister(id) }
+    // The arguments are passed on as given: Electron's error for none differs from its error for `undefined`.
+    registerPreloadScript (...given: [PreloadRegistration]): string { return this[STATE].preloads.register(...given) }
+    unregisterPreloadScript (...given: [string]): void { this[STATE].preloads.unregister(...given) }
     getPreloadScripts (): PreloadScript[] { return this[STATE].preloads.list() }
     setPreloads (preloads: readonly string[]): void { this[STATE].preloads.set(preloads) }
     getPreloads (): string[] { return this[STATE].preloads.paths() }
@@ -389,7 +403,7 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     }
 
     get serviceWorkers (): unknown {
-      return this[STATE].serviceWorkers ??= refusing(createServiceWorkers(), 'session.serviceWorkers')
+      return this[STATE].serviceWorkers ??= refusing(workers.create(), 'session.serviceWorkers')
     }
 
     setPermissionRequestHandler (handler: PermissionHandlers['request'] | null): void {

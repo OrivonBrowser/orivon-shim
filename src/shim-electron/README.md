@@ -314,6 +314,11 @@ window's or a view's.
 - **Downloads (`download-item.ts`, `downloads-out.ts`).** While the session has a `will-download` listener, a click on a
   download link and `downloadURL` are read through the page or the session into a `DownloadItem`. A save path is written
   with `fs`; `handToBrowser` gives the browser a file with no save path, or one in `getPath('downloads')`.
+- **Interrupted downloads (`interrupted-download.ts`).** `createInterruptedDownload` hands `will-download` an item that
+  asks for nothing until `resume()`, then asks with `Range` and `If-Range` and writes onto the file at `path`.
+- **Service workers (`session-service-workers.ts`).** `serviceWorkers` reads `navigator.serviceWorker`, and each page's
+  `register` is heard as the page joins. A page is told nothing of a worker's process, so a worker counts as running
+  until it is redundant, its version id is this run's, and every session lists the same ones.
 - **Permission handlers (`permission-handlers.ts`)** are asked before the browser, and can only narrow what the person
   granted.
 
