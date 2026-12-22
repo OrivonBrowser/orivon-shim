@@ -351,23 +351,29 @@ export function shiftMappings (mappings: string, text: string, insertions: reado
   }).join(';')
 }
 
-/** The mappings of a map from the transformed text to `text` itself: a segment at each line's start and after each insertion. */
+/**
+ * The mappings of a map from the transformed text to `text` itself: a segment at every word and mark, since a bundler
+ * that reads this map places a name by the segment before it.
+ */
 export function ownMappings (text: string, insertions: readonly Insertion[]): string {
   const lines = byLine(text, insertions)
+  const sources = text.split('\n')
   let sourceLine = 0
   let sourceColumn = 0
   return lines.map((here, n) => {
     let generated = 0
     let added = 0
-    let out = ''
-    for (const [at, length] of [[0, 0] as [number, number], ...here]) {
-      added += length
+    let next = 0
+    const out: string[] = []
+    for (const token of sources[n]!.matchAll(/[\p{ID_Continue}$]+|\S/gu)) {
+      const at = token.index
+      while (next < here.length && here[next]![0] <= at) added += here[next++]![1]
       const mapped = at + added
-      out += `${out === '' ? '' : ','}${encode(mapped - generated)}A${encode(n - sourceLine)}${encode(at - sourceColumn)}`
+      out.push(`${encode(mapped - generated)}A${encode(n - sourceLine)}${encode(at - sourceColumn)}`)
       generated = mapped
       sourceLine = n
       sourceColumn = at
     }
-    return out
+    return out.join(',')
   }).join(';')
 }

@@ -298,21 +298,24 @@ function shiftMappings(mappings, text, insertions) {
 }
 function ownMappings(text, insertions) {
   const lines = byLine(text, insertions);
+  const sources = text.split("\n");
   let sourceLine = 0;
   let sourceColumn = 0;
   return lines.map((here, n) => {
     let generated = 0;
     let added = 0;
-    let out = "";
-    for (const [at, length] of [[0, 0], ...here]) {
-      added += length;
+    let next = 0;
+    const out = [];
+    for (const token of sources[n].matchAll(/[\p{ID_Continue}$]+|\S/gu)) {
+      const at = token.index;
+      while (next < here.length && here[next][0] <= at) added += here[next++][1];
       const mapped = at + added;
-      out += `${out === "" ? "" : ","}${encode(mapped - generated)}A${encode(n - sourceLine)}${encode(at - sourceColumn)}`;
+      out.push(`${encode(mapped - generated)}A${encode(n - sourceLine)}${encode(at - sourceColumn)}`);
       generated = mapped;
       sourceLine = n;
       sourceColumn = at;
     }
-    return out;
+    return out.join(",");
   }).join(";");
 }
 
