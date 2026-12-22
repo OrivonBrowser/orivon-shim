@@ -9,6 +9,7 @@
 //   they do on Node, and `pipe` leaves the page's `process.stdout` open;
 // - the default buffer is 64 KiB, as Node's on Linux (the package keeps 16 KiB);
 // - `Readable.from` has Node 24's body (stream-from.ts);
+// - `Duplex.from(fn)` and `compose(fn)` give the stream the function answers;
 // - `duplexPair` (stream-duplex-pair.ts) and the six `fromWeb`/`toWeb` adapters (stream-web.ts), which the package lacks
 //   or leaves as stubs that throw;
 // - `_isUint8Array` tells a Uint8Array by the typed array's tag, as Node does, so another realm's array is one and an object
@@ -35,6 +36,27 @@ Readable.from = function (iterable: unknown, options?: object) {
 
 // process.stdout, stderr and stdin are streams of these two classes (globals.ts's stdio).
 registerStreamClasses({ Writable, Readable })
+
+// A function given to `Duplex.from` (and so to `compose`) may answer a stream, which Node hands back as it is; the package
+// reads it as an iterable instead, and what is written never reaches it. The package is given an empty iterable to build
+// its discarded stream from, and the answered one is returned.
+const packageFrom = Duplex.from
+Duplex.from = { from (this: unknown, body: unknown): unknown {
+  if (typeof body !== 'function') return packageFrom.call(Duplex, body as never)
+  let answered: unknown
+  const built = packageFrom.call(Duplex, ((...args: unknown[]) => {
+    const value = (body as (...given: unknown[]) => unknown)(...args)
+    if (!isDuplexNodeStream(value)) return value
+    answered = value
+    return []
+  }) as never)
+  return answered ?? built
+} }.from as typeof Duplex.from
+
+function isDuplexNodeStream (value: unknown): boolean {
+  const stream = value as { pipe?: unknown, on?: unknown, write?: unknown, _readableState?: unknown } | null | undefined
+  return stream !== null && stream !== undefined && typeof stream.pipe === 'function' && Boolean(stream._readableState) && typeof stream.on === 'function' && typeof stream.write === 'function'
+}
 
 delete (Readable.prototype as { asIndexedPairs?: unknown }).asIndexedPairs
 Duplex.prototype.destroy = Writable.prototype.destroy as typeof Duplex.prototype.destroy
