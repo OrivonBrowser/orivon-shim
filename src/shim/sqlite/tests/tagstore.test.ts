@@ -53,7 +53,16 @@ describe('the store', () => {
     return ['capacity', 'db'].map((name) => outcome(() => { store[name] = 5 }))
   }))
   const sizes: Array<[string, unknown]> = [['0', 0], ['1', 1], ['5', 5], ['-1', -1], ['-5', -5], ['1.5', 1.5], ['-1.5', -1.5], ['-0.5', -0.5], ['a string', '5'], ['null', null], ['undefined', undefined], ['NaN', Number.NaN], ['Infinity', Infinity], ['2^31', 2 ** 31], ['2^31 - 1', 2 ** 31 - 1], ['-2^31', -(2 ** 31)], ['-2^31 - 1', -(2 ** 31) - 1], ['2^32', 2 ** 32], ['a bigint', 5n]]
-  for (const [label, size] of sizes) same(`a size of ${label}`, withRows((db) => db.createTagStore(size).capacity))
+  // Node cuts the size with a C++ double-to-int cast. x86-64 answers the smallest int for NaN and for anything past 32 bits;
+  // arm64 saturates instead (0 for NaN, the largest int for Infinity, 2^31 and 2^32). The module gives Linux x64's answer, so off x64
+  // the four cases the cast decides are held to that answer, a literal measured on Node for Linux x64, rather than to the host's.
+  const castDecides = new Set(['NaN', 'Infinity', '2^31', '2^32'])
+  const LINUX_X64_ANSWER = { value: -2147483648 }
+  for (const [label, size] of sizes) {
+    if (process.arch !== 'x64' && castDecides.has(label)) {
+      it(`a size of ${label}`, () => expect(outcome(() => withRows((db) => db.createTagStore(size).capacity)(new DatabaseSync(':memory:')))).toEqual(LINUX_X64_ANSWER))
+    } else same(`a size of ${label}`, withRows((db) => db.createTagStore(size).capacity))
+  }
   same('a closed database makes none', (db) => { loose(db).close(); return loose(db).createTagStore() })
   same('a closed database refuses before it reads the size', (db) => { loose(db).close(); return loose(db).createTagStore('x') })
 })

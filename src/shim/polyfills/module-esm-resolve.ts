@@ -172,7 +172,7 @@ function resolvePackageTargetString (
   if (invalidSegmentRegEx.exec(target.slice(2)) !== null) {
     if (deprecatedInvalidSegmentRegEx.exec(target.slice(2)) === null) {
       if (!isPathMap) {
-        const request = pattern ? match.replace('*', () => subpath) : match + subpath
+        const request = pattern ? match.replace(patternRegEx, () => subpath) : match + subpath
         const resolvedTarget = pattern ? target.replace(patternRegEx, () => subpath) : target
         emitInvalidSegmentDeprecation(resolvedTarget, request, match, packageJSONUrl, internal, base, true)
       }
@@ -186,7 +186,7 @@ function resolvePackageTargetString (
   if (!resolvedPath.startsWith(packagePath)) throw invalidPackageTarget(match, target, packageJSONUrl, internal, base)
   if (subpath === '') return resolved
   if (invalidSegmentRegEx.exec(subpath) !== null) {
-    const request = pattern ? match.replace('*', () => subpath) : match + subpath
+    const request = pattern ? match.replace(patternRegEx, () => subpath) : match + subpath
     if (deprecatedInvalidSegmentRegEx.exec(subpath) === null) {
       if (!isPathMap) {
         const resolvedTarget = pattern ? target.replace(patternRegEx, () => subpath) : target
