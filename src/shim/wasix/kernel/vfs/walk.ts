@@ -2,7 +2,7 @@
 // left to right, so that a `..` after a link is its target's parent, as it is in a file system.
 
 import { fail } from './errno.js'
-import { placeOf } from './places.js'
+import { type Place, placeOf } from './places.js'
 
 /** Linux's own bound on the links one path may pass through, and on a path's length. */
 const MAX_FOLLOWED = 40
@@ -21,8 +21,8 @@ function partsOf (text: string): string[] {
   return text.split('/').filter((part) => part !== '' && part !== '.')
 }
 
-/** `base` is the absolute folder a relative `path` starts from. `linkAt` answers a link's target by the key of the files. */
-export function walk (base: string, path: string, followLast: boolean, linkAt: (key: string) => string | undefined): Walked {
+/** `base` is the absolute folder a relative `path` starts from. `linkAt` answers the target of the link at a place. */
+export function walk (base: string, path: string, followLast: boolean, linkAt: (place: Place) => string | undefined): Walked {
   if (path === '') fail('ENOENT')
   if (path.includes('\0')) fail('EINVAL')
   if (path.length > MAX_PATH) fail('ENAMETOOLONG')
@@ -39,8 +39,7 @@ export function walk (base: string, path: string, followLast: boolean, linkAt: (
     }
     done.push(part)
     if (queue.length === 0 && !followLast && !trailingSlash) break
-    const place = placeOf(`/${done.join('/')}`)
-    const target = place.kind === 'files' ? linkAt(place.key) : undefined
+    const target = linkAt(placeOf(`/${done.join('/')}`))
     if (target === undefined) continue
     if ((followed += 1) > MAX_FOLLOWED) fail('ELOOP')
     done.pop()
