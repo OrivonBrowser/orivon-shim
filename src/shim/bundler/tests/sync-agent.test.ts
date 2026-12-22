@@ -43,6 +43,7 @@ describe('a program that names one', () => {
   it.each([
     ['always', "import { execSync } from 'child_process'\nglobalThis.out = typeof execSync\n"],
     ['large', "const { readFileSync } = require('fs')\nglobalThis.out = typeof readFileSync\n"],
+    ['large', "import { WASI } from 'node:wasi'\nglobalThis.out = typeof WASI\n"],
     ['always', "const Database = require('better-sqlite3')\nglobalThis.out = typeof Database\n"]
   ])('is held by a top-level await in an ES module (%s)', async (need, source) => {
     const built = await build({ 'app.js': source }, 'esm')
