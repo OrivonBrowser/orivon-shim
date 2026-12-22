@@ -1989,7 +1989,7 @@ export function installGlobals (
     // '[object process]' in Node, which is how detect-node-style checks tell it apart.
     [Symbol.toStringTag]: 'process',
     platform: node.platform,
-    env: { HOME: root, USERPROFILE: root, APPDATA: root, TMPDIR: tmpdir, TMP: tmpdir, TEMP: tmpdir },
+    env: { HOME: root, USERPROFILE: root, APPDATA: root, TMPDIR: tmpdir, TMP: tmpdir, TEMP: tmpdir, PATH: '/usr/local/bin:/usr/bin:/bin' },
     version: `v${node.node}`,
     argv: [],
     execArgv: [],

@@ -173,7 +173,7 @@ function caught (run: () => unknown): { name: string, code?: string, message: st
 describe('process.execve', () => {
   it('checks its arguments with Node\'s errors, then says the platform cannot', () => {
     const proc = shimProcess()
-    vi.spyOn(proc, 'emitWarning' as never).mockImplementation((() => {}) as never)
+    Object.assign(proc, { emitWarning: () => {} })
     const node = (source: string): unknown => JSON.parse(execFileSync(process.execPath, ['--no-warnings', '-e', `try { ${source} } catch (e) { console.log(JSON.stringify({ name: e.name, code: e.code, message: e.message })) }`], { encoding: 'utf8' }))
     const execve = proc.execve as unknown as (...args: unknown[]) => never
     for (const source of ['process.execve(1)', 'process.execve("/x", {})', 'process.execve("/x", [1])', 'process.execve("/x", [], 2)', 'process.execve("/x", [], { A: 1 })']) {
