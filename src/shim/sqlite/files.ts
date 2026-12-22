@@ -5,8 +5,9 @@
 
 import { refuseShim } from '../errors.js'
 import { confineSync } from '../fs/paths.js'
-import { guardedSync, syncFsWithOpen, type SyncFileHandleWire } from '../fs/sync-orivon.js'
+import { guardedSync, syncFsForFiles, syncFsHasOpen, type SyncFileHandleWire } from '../fs/sync-orivon.js'
 import { VIRTUAL_TMPDIR } from '../virtual-root.js'
+import { pageSqliteFiles } from './page-database-files.js'
 
 const API = 'sqlite.DatabaseSync'
 
@@ -19,6 +20,12 @@ export interface SqliteFile {
   truncate (length: number): void
   sync (): void
   close (): void
+  /** Waits for what was written and throws what failed, where a write is not waited for: before a journal stops protecting it. */
+  commit? (): void
+  /** The most bytes the file can hold, where it has a limit: a write past it fails when it is made, not when it reaches the file. */
+  readonly most?: number | undefined
+  /** Drops what is kept of the file's bytes: another thread may have written it. */
+  forget? (): void
 }
 
 export interface SqliteFiles {
@@ -70,19 +77,20 @@ function wrap (handle: SyncFileHandleWire): SqliteFile {
     size: () => guardedSync(() => handle.stat().size),
     truncate: (length) => { guardedSync(() => { handle.truncate(length) }) },
     sync: () => { guardedSync(() => { handle.sync() }) },
-    close: () => { guardedSync(() => { handle.close() }) }
+    close: () => { guardedSync(() => { handle.close() }) },
+    ...('invalidate' in handle ? { forget: () => { (handle as unknown as { invalidate (): void }).invalidate() } } : {})
   }
 }
 
 /** The synchronous file calls, or a refusal that names why a database file cannot be opened here. `:memory:` never asks. */
 export function orivonSqliteFiles (): SqliteFiles {
-  let fs: ReturnType<typeof syncFsWithOpen>
+  let fs: ReturnType<typeof syncFsForFiles>
   try {
-    fs = syncFsWithOpen(API)
+    fs = syncFsForFiles(API)
   } catch {
     throw refuseShim(API, 'not-built',
-      'a database file needs synchronous file calls, which work only in a forked child or a worker_threads.Worker ' +
-      "of a cross-origin isolated app, not on the page. ':memory:' works everywhere")
+      'a database file needs synchronous file calls, which work on the page and in a forked child or a worker_threads.Worker ' +
+      "of a cross-origin isolated app. ':memory:' works everywhere")
   }
   const confined = (path: string): string => confineSync(path, 'open', API)
   const exists = (path: string): boolean => {
@@ -93,7 +101,7 @@ export function orivonSqliteFiles (): SqliteFiles {
       return false
     }
   }
-  return {
+  const files: SqliteFiles = {
     open (path, mode) {
       const target = confined(path)
       if (mode === 'read') return wrap(guardedSync(() => fs.open(target, 'r')))
@@ -134,4 +142,6 @@ export function orivonSqliteFiles (): SqliteFiles {
     touch: (path) => { guardedSync(() => { fs.writeFile(confined(path), new Uint8Array(1)) }) },
     temporaryPath: () => `${VIRTUAL_TMPDIR}/etilqs_${randomHex(16)}`
   }
+  // A Worker's twin holds a file open itself and waits for each call; the page's does neither.
+  return syncFsHasOpen() ? files : pageSqliteFiles(files, fs)
 }

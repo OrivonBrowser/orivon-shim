@@ -18,6 +18,8 @@ export interface BufferedFile extends SqliteFile {
   flush (): void
   /** Drops the pending bytes and the remembered size, for a file another writer may have changed. */
   forget (): void
+  /** Writes out what is pending and waits for it, where the file's own writes do not wait. */
+  commit (): void
 }
 
 export function bufferedFile (file: SqliteFile, limit = WRITE_BUFFER_LIMIT): BufferedFile {
@@ -44,12 +46,18 @@ export function bufferedFile (file: SqliteFile, limit = WRITE_BUFFER_LIMIT): Buf
       chunks = []
       length = 0
       size = undefined
+      file.forget?.()
+    },
+    commit () {
+      flush()
+      file.commit?.()
     },
     read (position, count) {
       flush()
       return file.read(position, count)
     },
     write (position, data) {
+      if (file.most !== undefined && position + data.length > file.most) throw Object.assign(new Error(`ENOSPC: the file cannot grow past ${file.most} bytes`), { code: 'ENOSPC' })
       if (length > 0 && position !== start + length) flush()
       if (length === 0) start = position
       chunks.push(data)

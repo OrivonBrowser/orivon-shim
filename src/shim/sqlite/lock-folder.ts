@@ -42,6 +42,10 @@ let exitHooked = false
 function hookExit (): void {
   if (exitHooked) return
   exitHooked = true
+  // A page that reloads or closes lets go too, after its posted writes are settled (fs/sync-agent.ts heard it first): a
+  // journal it leaves is played back by the next opener. One kept for going back keeps its lock.
+  const page = globalThis as unknown as { document?: unknown, addEventListener?: (name: string, listener: (event: { persisted?: boolean }) => void) => void }
+  if (page.document !== undefined) page.addEventListener?.('pagehide', (event) => { if (event.persisted !== true) for (const lock of [...held]) lock.release() })
   const host = (globalThis as unknown as { process?: { once?: (event: string, listener: () => void) => void } }).process
   host?.once?.('exit', () => { for (const lock of [...held]) lock.release() })
 }

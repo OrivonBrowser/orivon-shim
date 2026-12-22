@@ -46,13 +46,17 @@ export class DatabaseFile {
     this.#raw = files.open(path, mode)
     this.#writable = mode !== 'read'
     this.#folder = new FolderLock(files, path)
+    const raw = (): SqliteFile => this.#raw
     this.file = bufferedFile({
+      get most () { return raw().most },
       read: (position, length) => { this.verify(); return this.#raw.read(position, length) },
       write: (position, data) => { this.verify(); this.#events.beforeWrite(path); this.#raw.write(position, data) },
       size: () => { this.verify(); return this.#raw.size() },
       truncate: (length) => { this.verify(); this.#events.beforeWrite(path); this.#raw.truncate(length) },
-      sync: () => { this.#raw.sync() },
-      close: () => { this.#raw.close() }
+      sync: () => { this.verify(); this.#raw.sync() },
+      close: () => { this.#raw.close() },
+      commit: () => { this.verify(); this.#raw.commit?.() },
+      forget: () => { this.#raw.forget?.() }
     })
   }
 
@@ -122,9 +126,23 @@ export class DatabaseFile {
       else if (this.#folder.verify()) return true
     }
     if (!this.#folder.acquire(retry)) return false
+    this.#reopen()
     this.file.forget()
     this.#events.acquired(this.path)
     return true
+  }
+
+  /** Another thread may have replaced the file by renaming over it: the handle is opened again. A file since removed keeps the old one. */
+  #reopen (): void {
+    let raw: SqliteFile
+    try {
+      raw = this.#files.open(this.path, this.#writable ? 'readwrite' : 'read')
+    } catch (error) {
+      if ((error as { code?: unknown }).code === 'ENOENT') return
+      throw error
+    }
+    this.#raw.close()
+    this.#raw = raw
   }
 
   /** Keeps the folder a moment, so the next statement costs no file call, and lets go when the thread is idle. */

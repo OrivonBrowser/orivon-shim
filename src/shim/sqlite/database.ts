@@ -3,7 +3,7 @@
 // (vfs.ts). Everything is synchronous, as Node's is.
 
 import { codedError } from '../node-errors.js'
-import { installOrivonVfs, ORIVON_VFS_NAME } from './vfs.js'
+import { installOrivonVfs, ORIVON_VFS_NAME, takeRefusal } from './vfs.js'
 import { sqliteEngine, type Sqlite3 } from './engine.js'
 import { invalidArgType, invalidState, sqliteError, unbuilt } from './errors.js'
 import { orivonSqliteFiles } from './files.js'
@@ -177,7 +177,7 @@ class DatabaseSyncClass {
       const rc = capi.sqlite3_open_v2(this.#location, out, flags, inEngineMemory ? null as never : ORIVON_VFS_NAME)
       db = wasm.peekPtr(out)
       if (rc !== 0) {
-        const error = sqliteError(sqlite3, db)
+        const error = takeRefusal() ?? sqliteError(sqlite3, db)
         if (db !== 0) capi.sqlite3_close_v2(db)
         throw error
       }

@@ -217,3 +217,25 @@ file function of the app's files, which [`tests/better-sqlite3-image.test.ts`](t
 checks by recording every call. SQLite does not validate the bytes when it takes them, which is why a non-database
 fails at the first statement. The package's export carries the 64-bit sizes as numbers, so an image beyond 2^53 bytes
 cannot be named; the engine's own limit on a database in memory (1 GiB) is reached first.
+
+## On the page
+
+A page's synchronous channel has only calls by path, so the database's files there are the page's open files
+([`../fs/README.md`](../fs/README.md), "Descriptors on the page"), wrapped by
+[`page-database-files.ts`](page-database-files.ts). A forked child or a thread does not use this.
+
+- **With the synchronous helper** a database and its rollback journal are open files. Each write is posted to the
+  helper at once, in order; a sync waits, and so does a journal before it stops protecting its database, whatever
+  `synchronous` says, so a write that failed stops the commit. A page killed in mid-commit leaves a prefix of what it
+  posted, which the next open rolls back.
+- **Without the helper** (none is running yet, or the page has no child host) a database of 2 MiB or less is held
+  whole and its journal stays in memory. Each commit is written to `<database>.orivon-shim-commit` and renamed over
+  the database, so a crash leaves the old file or the new one. A journal left on disk is read and rolled back. Growing
+  past 2 MiB is SQLite's "database or disk is full"; opening a larger database is refused by name.
+- **A commit that spans attached databases** is atomic with the helper, and each file on its own without it.
+- **Temporary files** (a `VACUUM` copy, a sort that spills) stay in the page's memory.
+- **A thread reopens its file each time it takes the lock folder**, since a page without the helper replaces the file.
+- **A reload or a closed tab** lets the page's lock folder go after its posted writes are settled. A page that is
+  killed leaves the folder, and it is taken over once its beat is 20 s old.
+- **The helper dying** in the middle of a commit is noticed after a minute, during which the page does not respond.
+  The commit then fails or is written by path, and the journal protects the file either way.

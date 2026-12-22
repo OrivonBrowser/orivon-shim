@@ -18,6 +18,7 @@ const MAX_PATHNAME = 1024
 /** `sqlite3_open_v2`'s flag for the file that holds a database, the only kind SQLite locks. */
 const OPEN_MAIN_DB = 0x100
 const SQLITE_BUSY = 5
+const SQLITE_FULL = 13
 const SQLITE_IOERR_LOCK = 10 | (15 << 8)
 const SQLITE_IOERR_UNLOCK = 10 | (8 << 8)
 const FCNTL_COMMIT_PHASETWO = 22
@@ -35,6 +36,15 @@ interface OpenFile {
 
 /** The database files open in this realm, by `identity`. One module instance serves one realm. */
 const databases = new Map<string, DatabaseFile>()
+
+/** Why the last database file was not opened, where the shim refused it: SQLite would say only that it cannot open. */
+let refusal: Error | undefined
+
+export function takeRefusal (): Error | undefined {
+  const taken = refusal
+  refusal = undefined
+  return taken
+}
 
 /** For a caller that replaces a database file behind the VFS: connections open now keep the old one, later ones open the new one. */
 export function forgetDatabaseFile (path: string): void {
@@ -54,19 +64,23 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
   const accessed = new Map<string, boolean>()
 
   const isJournalOf = (path: string, database: string): boolean => path.endsWith('-journal') && orivonSqliteFiles().identity(path) === `${database}-journal`
-  /** A journal is about to stop protecting its database: the database's bytes are written out first, and only by the lock's holder. */
-  const commitPoint = (path: string): void => {
+  /**
+   * A journal is about to be rewritten or, when `ends`, to stop protecting its database: the database's bytes are written
+   * out first, and only by the lock's holder; when it ends they are also waited for, and a failure stops the commit.
+   */
+  const commitPoint = (path: string, ends: boolean): void => {
     if (!path.endsWith('-journal') || databases.size === 0) return
     const database = databases.get(orivonSqliteFiles().identity(path.slice(0, -'-journal'.length)))
     database?.verify()
     database?.file.flush()
+    if (ends) database?.file.commit()
   }
   const events = {
     acquired: (database: string): void => {
       for (const known of accessed.keys()) if (isJournalOf(known, database)) accessed.delete(known)
     },
     beforeWrite: (database: string): void => {
-      for (const entry of open.values()) if (entry.database === undefined && isJournalOf(entry.path, database)) entry.file.flush()
+      for (const entry of open.values()) if (entry.database === undefined && isJournalOf(entry.path, database)) entry.file.commit()
     }
   }
   /** The shared file of the database at `path`, opened when it is not, or when it was removed while connections held it. */
@@ -85,9 +99,20 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
 
   const fail = (error: unknown, code: number): number => {
     lastError = error instanceof Error ? error.message : String(error)
-    return code
+    return (error as { code?: unknown } | null)?.code === 'ENOSPC' ? SQLITE_FULL : code
   }
   const cString = (pointer: number): string => wasm.cstrToJs(pointer)
+  /** The end of a commit: the database's bytes are waited for, or published. */
+  const committed = (pFile: number): number => {
+    try {
+      const entry = open.get(pFile)
+      if (entry?.database !== undefined) entry.database.file.commit()
+      else entry?.file.flush()
+      return 0
+    } catch (error) {
+      return fail(error, capi.SQLITE_IOERR_WRITE)
+    }
+  }
   /** Writes out a file's pending bytes; a failed write is a write error whichever call asked. */
   const flushed = (pFile: number): number => {
     try {
@@ -149,8 +174,10 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
           try {
             const entry = open.get(pFile)!
             const header = Number(offset) === 0 && amount <= JOURNAL_HEADER_FIELDS && entry.path.endsWith('-journal')
-            if (header) commitPoint(entry.path)
-            entry.file.write(Number(offset), wasm.heap8u().slice(Number(pSrc), Number(pSrc) + amount))
+            const bytes = wasm.heap8u().slice(Number(pSrc), Number(pSrc) + amount)
+            // A header of zeros marks the journal finished: the commit of a connection that keeps the file.
+            if (header) commitPoint(entry.path, bytes.every((byte) => byte === 0))
+            entry.file.write(Number(offset), bytes)
             // A connection that keeps its lock ends a transaction by zeroing the journal header, after every signal a commit gives.
             if (header) entry.file.flush()
             return 0
@@ -162,7 +189,7 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
           const pending = flushed(pFile)
           if (pending !== 0) return pending
           try {
-            commitPoint(open.get(pFile)!.path)
+            commitPoint(open.get(pFile)!.path, true)
             open.get(pFile)!.file.truncate(Number(size))
             return 0
           } catch (error) {
@@ -214,7 +241,7 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
           return 0
         },
         // The end of a commit is also announced here, which is the only signal when the connection keeps its lock (exclusive mode).
-        xFileControl: (pFile: number, op: number) => op === FCNTL_COMMIT_PHASETWO ? flushed(pFile) : capi.SQLITE_NOTFOUND,
+        xFileControl: (pFile: number, op: number) => op === FCNTL_COMMIT_PHASETWO ? committed(pFile) : capi.SQLITE_NOTFOUND,
         xSectorSize: () => SECTOR_SIZE,
         xDeviceCharacteristics: () => 0
       }
@@ -257,13 +284,14 @@ export function installOrivonVfs (sqlite3: Sqlite3): void {
             wasm.poke32(pOutFlags, flags)
             return 0
           } catch (error) {
+            if ((error as { name?: unknown }).name === 'OrivonShimError') refusal = error as Error
             return fail(error, capi.SQLITE_CANTOPEN)
           }
         },
         xDelete (_pVfs: number, zName: number) {
           try {
             const path = cString(zName)
-            commitPoint(path)
+            commitPoint(path, true)
             orivonSqliteFiles().remove(path)
             accessed.set(path, false)
             return 0
