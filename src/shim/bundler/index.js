@@ -2548,6 +2548,11 @@ function shimPackageDir(name) {
 function sqliteEngine() {
   return join9(shimPackageDir("@sqlite.org/sqlite-wasm"), "dist", "index.mjs");
 }
+function engineAtRoot(source) {
+  const own = 'new URL("sqlite3.wasm", import.meta.url)';
+  if (!source.includes(own)) throw new Error("@sqlite.org/sqlite-wasm no longer reads sqlite3.wasm beside its module: see engineAtRoot");
+  return source.replace(own, `new URL("sqlite3.wasm", import.meta.url.replace(/\\/${CHILD_FOLDER}\\/.*$/, "/"))`);
+}
 function classicEngine(source) {
   const url = "const __orivonEngineUrl = globalThis[Symbol.for('orivon.shim.script-url')] || globalThis.document?.currentScript?.src || globalThis.location?.href\n";
   return url + source.replaceAll("import.meta.url", "__orivonEngineUrl");
@@ -2760,7 +2765,7 @@ function orivonShimPlugin(options = {}) {
       const format = build.initialOptions.format ?? (build.initialOptions.platform === "node" ? "cjs" : "iife");
       if (build.initialOptions.bundle === true) {
         build.onLoad({ filter: /[\\/]@sqlite\.org[\\/]sqlite-wasm[\\/]dist[\\/]index\.mjs$/, namespace: "file" }, (args) => {
-          const source = readFileSync10(args.path, "utf8");
+          const source = engineAtRoot(readFileSync10(args.path, "utf8"));
           return { contents: format === "esm" ? source : classicEngine(source), loader: "js", resolveDir: dirname11(args.path) };
         });
       }

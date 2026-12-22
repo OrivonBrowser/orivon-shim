@@ -73,6 +73,14 @@ async function inWorker (bundle: string, root: Awaited<ReturnType<typeof createR
 }
 
 describe('a Worker program that opens a database at its first statement', () => {
+  it.each(['esm', 'cjs'] as const)('asks for the engine beside the page\'s bundle, from a child\'s folder too (%s)', async (format) => {
+    const built = await esbuild.build({ stdin: { contents: PROGRAMS.esm, resolveDir: dir }, bundle: true, write: false, format, platform: 'browser', logLevel: 'silent', plugins: [orivonShimPlugin()] })
+    const address = /new URL\("sqlite3\.wasm", (.+?)\)\.href/.exec(built.outputFiles[0]!.text)![1]!.replace(/import\.meta\.url|__orivonEngineUrl/, 'at')
+    const asked = (at: string): string => new URL('sqlite3.wasm', new Function('at', `return ${address}`)(at) as string).href
+    expect(['https://a.example/page.js', 'https://a.example/orivon-child/db.mjs', 'https://a.example/app/orivon-child/src/db.mjs'].map(asked))
+      .toEqual(['https://a.example/sqlite3.wasm', 'https://a.example/sqlite3.wasm', 'https://a.example/app/sqlite3.wasm'])
+  })
+
   it.each([['esm', 'esm'], ['cjs', 'cjs'], ['iife', 'iife'], ['better-sqlite3', 'iife'], ['better-sqlite3', 'esm'], ['better-sqlite3', 'cjs']] as const)('%s, built as %s', async (name, format) => {
     const root = await createRealDiskFs()
     const entry = join(dir, `${name}-${format}.js`)

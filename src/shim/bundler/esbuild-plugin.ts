@@ -16,7 +16,7 @@ import { carryMapped as mapped } from './carry-mapped.ts'
 import { carryContext as carry, registerContext } from './context-step.ts'
 import { registerOptions, virtualDirnameStep } from './plugin-options.ts'
 import { registerBrowserBuildsWarning } from './browser-builds.ts'
-import { registerChildModules } from './child-modules.ts'
+import { CHILD_FOLDER, registerChildModules } from './child-modules.ts'
 import { NODE_EXPORT_EVERYWHERE, nodeExportOf, takesNodeBuilds, useNodeBuilds } from './program-platform.ts'
 import { requireMembersStep } from './require-members.ts'
 import { registerRequireEsm } from './require-esm.ts'
@@ -125,6 +125,16 @@ function shimPackageDir (name: string): string {
 /** The SQLite engine's browser build: the package's `node` export condition names a build that reads the disk with Node's own `fs`. */
 function sqliteEngine (): string {
   return join(shimPackageDir('@sqlite.org/sqlite-wasm'), 'dist', 'index.mjs')
+}
+
+/**
+ * The engine with the address of its wasm: beside the page's bundle, also for a child's, which the build writes into a
+ * folder of its own (`orivon-child/`, child-modules.ts) without a second copy of the file.
+ */
+function engineAtRoot (source: string): string {
+  const own = 'new URL("sqlite3.wasm", import.meta.url)'
+  if (!source.includes(own)) throw new Error('@sqlite.org/sqlite-wasm no longer reads sqlite3.wasm beside its module: see engineAtRoot')
+  return source.replace(own, `new URL("sqlite3.wasm", import.meta.url.replace(/\\/${CHILD_FOLDER}\\/.*$/, "/"))`)
 }
 
 /**
@@ -508,7 +518,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       const format = build.initialOptions.format ?? (build.initialOptions.platform === 'node' ? 'cjs' : 'iife')
       if (build.initialOptions.bundle === true) {
         build.onLoad({ filter: /[\\/]@sqlite\.org[\\/]sqlite-wasm[\\/]dist[\\/]index\.mjs$/, namespace: 'file' }, (args) => {
-          const source = readFileSync(args.path, 'utf8')
+          const source = engineAtRoot(readFileSync(args.path, 'utf8'))
           return { contents: format === 'esm' ? source : classicEngine(source), loader: 'js', resolveDir: dirname(args.path) }
         })
       }
