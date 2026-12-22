@@ -83,6 +83,7 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
   let watching = false
   /** The press of Alt, while nothing else has been pressed since. */
   let altDown: KeyboardEvent | undefined
+  // Where a `popup` with no point goes: the last place the pointer was pressed, in the tab or in a frame of it.
   let pointer: Pointer = { clientX: 0, clientY: 0 }
 
   const first = (): unknown => deps.windows.all()[0]
@@ -399,7 +400,8 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
         openTitle(at, true)
       }
     },
-    pointerdown: () => {
+    pointerdown: (x, y) => {
+      pointer = { clientX: x, clientY: y }
       altDown = undefined
       if (open === undefined && !bar.held) dismissBar()
     },
@@ -417,14 +419,6 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
       }
     }
   })
-
-  // Where a `popup` with no point goes: the last place the pointer was pressed.
-  const track = (event: Event): void => {
-    const { clientX, clientY } = event as MouseEvent
-    pointer = { clientX, clientY }
-  }
-  global.addEventListener?.('pointerdown', track, { capture: true, passive: true })
-  global.addEventListener?.('contextmenu', track, { capture: true, passive: true })
 
   // ---- `popup`
 

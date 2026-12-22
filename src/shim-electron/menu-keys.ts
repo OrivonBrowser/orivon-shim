@@ -8,7 +8,8 @@ export interface MenuKeyListeners {
   readonly keyup: (event: KeyboardEvent) => void
   /** After the page's own listeners, as Electron runs an accelerator only for a key the page did not take. */
   readonly keydown: (event: KeyboardEvent) => void
-  readonly pointerdown: () => void
+  /** A press, at its point in the tab. */
+  readonly pointerdown: (x: number, y: number) => void
   /** The pointer's height in the tab, and whether a button is held. */
   readonly pointermove: (y: number, buttons: number) => void
   /** The pointer left the tab. */
@@ -43,13 +44,16 @@ export function createMenuKeys (global: Partial<Target> & { readonly document?: 
       ;(global.setTimeout ?? setTimeout)(after, 0)
     }
     const up = (event: KeyboardEvent): void => { if (event.isTrusted) listeners.keyup(event) }
-    const pressed = (event: Event): void => { if (event.isTrusted) listeners.pointerdown() }
-    const moved = (event: MouseEvent): void => {
+    const offset = (): { left: number, top: number } => (target as Partial<Window>).frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 }
+    const pressed = (event: MouseEvent): void => {
       if (!event.isTrusted) return
-      const frame = (target as Partial<Window>).frameElement
-      listeners.pointermove(event.clientY + (frame?.getBoundingClientRect().top ?? 0), event.buttons)
+      const { left, top } = offset()
+      listeners.pointerdown(event.clientX + left, event.clientY + top)
     }
-    const all: Array<[string, EventListener]> = [['keydown', down as EventListener], ['keyup', up as EventListener], ['pointerdown', pressed], ['mousemove', moved as EventListener]]
+    const moved = (event: MouseEvent): void => {
+      if (event.isTrusted) listeners.pointermove(event.clientY + offset().top, event.buttons)
+    }
+    const all: Array<[string, EventListener]> = [['keydown', down as EventListener], ['keyup', up as EventListener], ['pointerdown', pressed as EventListener], ['mousemove', moved as EventListener]]
     for (const [type, listener] of all) target.addEventListener(type, listener, true)
     return () => { for (const [type, listener] of all) target.removeEventListener(type, listener, true) }
   }
