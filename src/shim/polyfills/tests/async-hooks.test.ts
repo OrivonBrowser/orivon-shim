@@ -1,5 +1,6 @@
+import nodeHooks from 'node:async_hooks'
 import { describe, expect, it } from 'vitest'
-import hooks, { AsyncLocalStorage, AsyncResource, createHook, executionAsyncId, executionAsyncResource, triggerAsyncId } from '../async-hooks.js'
+import hooks, { AsyncLocalStorage, AsyncResource, asyncWrapProviders, createHook, executionAsyncId, executionAsyncResource, triggerAsyncId } from '../async-hooks.js'
 
 describe('AsyncResource', () => {
   it('runInAsyncScope calls fn with this and args, returning its result', () => {
@@ -102,9 +103,20 @@ describe('AsyncLocalStorage', () => {
   })
 })
 
+describe('asyncWrapProviders', () => {
+  it('is Node\'s object as data: the same 69 names and values, null prototype, frozen, read-only', () => {
+    expect(Object.keys(asyncWrapProviders)).toHaveLength(69)
+    expect(Object.getPrototypeOf(asyncWrapProviders)).toBe(null)
+    expect(Object.isFrozen(asyncWrapProviders)).toBe(true)
+    expect(Object.getOwnPropertyDescriptors(asyncWrapProviders)).toEqual(Object.getOwnPropertyDescriptors(nodeHooks.asyncWrapProviders))
+    expect(Reflect.ownKeys(asyncWrapProviders)).toEqual(Reflect.ownKeys(nodeHooks.asyncWrapProviders))
+    expect((hooks as unknown as { asyncWrapProviders: unknown }).asyncWrapProviders).toBe(asyncWrapProviders)
+  })
+})
+
 describe('createHook', () => {
-  it('returns an inert hook whose enable and disable chain', () => {
-    const hook = createHook({ init () { throw new Error('never') } })
+  it('returns a hook whose enable and disable chain', () => {
+    const hook = createHook({ init () { throw new Error('never: nothing is made while it is enabled') } })
     expect(hook.enable()).toBe(hook)
     expect(hook.disable()).toBe(hook)
   })

@@ -57,8 +57,31 @@ describe('perf_hooks', () => {
     expect(perfHooks.PerformanceObserver).toBe(globalThis.PerformanceObserver)
   })
 
-  it('refuses the event-loop histograms by name', () => {
-    expect(() => (perfHooks as unknown as Record<string, () => void>).monitorEventLoopDelay!()).toThrow(/perf_hooks\.monitorEventLoopDelay/)
+  it('answers monitorEventLoopDelay with a histogram that fills while it is enabled', async () => {
+    const delay = perfHooks.monitorEventLoopDelay({ resolution: 1 })
+    expect(delay.count).toBe(0)
+    expect(delay.enable()).toBe(true)
+    expect(delay.enable()).toBe(false)
+    // However slow the runner is, one sample is what the timer owes: wait for it, and for no number of them.
+    while (delay.count < 1) await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(delay.disable()).toBe(true)
+    expect(delay.disable()).toBe(false)
+    const recorded = delay.count
+    expect(recorded).toBeGreaterThanOrEqual(1)
+    expect(delay.min).toBeGreaterThan(0)
+    expect(delay.max).toBeGreaterThanOrEqual(delay.min)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(delay.count).toBe(recorded)
+  })
+
+  it('answers createHistogram, the constants and the platform classes, none of which refuse', () => {
+    const histogram = perfHooks.createHistogram()
+    histogram.record(123456)
+    expect(histogram.max).toBe(123519)
+    expect(perfHooks.constants.NODE_PERFORMANCE_GC_MAJOR).toBe(4)
+    expect(perfHooks.Performance).toBe(globalThis.Performance)
+    expect(perfHooks.PerformanceObserverEntryList).toBe(globalThis.PerformanceObserverEntryList)
+    expect(perfHooks.PerformanceResourceTiming).toBe(globalThis.PerformanceResourceTiming)
   })
 })
 
