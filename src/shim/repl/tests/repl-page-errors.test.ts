@@ -53,5 +53,5 @@ describe('a REPL, and what a line throws later', () => {
     expect(printed(withoutFrames(shim).out)).toEqual(printed(withoutFrames(node).out))
     expect(shim.log).toEqual([])
     expect(shim.out).toContain('> 3\n')
-  }, 30000)
+  })
 })

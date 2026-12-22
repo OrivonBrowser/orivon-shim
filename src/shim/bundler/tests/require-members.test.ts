@@ -30,7 +30,13 @@ function inNode (root: string, entry: string): unknown {
   const report = "data:text/javascript,process.on('exit', () => process.stdout.write(JSON.stringify(globalThis.out)))"
   const ran = spawnSync(process.execPath, ['--import', report, join(root, entry)], { encoding: 'utf8' })
   expect(ran.stderr).toBe('')
-  return JSON.parse(ran.stdout.replaceAll(pathToFileURL(root).href, 'file:///orivon/app').replaceAll(root, '/orivon/app'))
+  // Each string is read before its folder is replaced: JSON writes a Windows path's backslashes doubled.
+  const url = pathToFileURL(root).href
+  return JSON.parse(ran.stdout, (_key, value: unknown) => {
+    if (typeof value !== 'string') return value
+    const named = value.replaceAll(url, 'file:///orivon/app')
+    return named.includes(root) ? named.replaceAll(root, '/orivon/app').replaceAll('\\', '/') : named
+  })
 }
 
 /** A site's files where nothing was written: what a `require` of the bundle's run time reads. */

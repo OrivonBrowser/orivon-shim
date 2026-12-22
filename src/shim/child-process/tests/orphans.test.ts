@@ -65,7 +65,7 @@ describe.skipIf(!hasJspi)('a detached child of a child that ends', () => {
     shim.after = true
 
     expect(shim).toEqual(real)
-  }, 20_000)
+  })
 })
 
 type Kill = (pid: number, signal?: string | number) => unknown
@@ -80,7 +80,8 @@ const outcome = (kill: Kill, pid: number): string => {
 }
 
 describe.skipIf(!hasJspi)('the group a negative pid names', () => {
-  it('is a detached child\'s, and no other\'s, as in Node', async () => {
+  // Windows has no process groups to signal.
+  it.skipIf(process.platform === 'win32')('is a detached child\'s, and no other\'s, as in Node', async () => {
     const run = async (fork: (detached: boolean) => { pid?: number | undefined, kill: () => unknown, once: (event: 'exit', listener: () => void) => unknown }, kill: Kill): Promise<string[]> => {
       const seen: string[] = []
       for (const detached of [true, false]) {
@@ -103,5 +104,5 @@ describe.skipIf(!hasJspi)('the group a negative pid names', () => {
     const shim = await run((detached) => fork('/child.js', [], { detached }), own.kill.bind(own))
 
     expect(shim).toEqual(real)
-  }, 20_000)
+  })
 })

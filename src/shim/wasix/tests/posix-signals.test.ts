@@ -8,7 +8,7 @@ import { buildGuest } from './support/guest-bundle.mjs'
 import { runProgram, type RunResult } from './support/run-program.js'
 
 let guestSource = ''
-beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
+beforeAll(async () => { guestSource = await buildGuest(esbuild) })
 
 const run = async (which: string): Promise<RunResult> =>
   await runProgram(fixture('posix-signals', 'asyncify'), { guestSource, args: ['posix-signals.wasm', which] })
@@ -18,7 +18,7 @@ describe('a signal in a sleep or a handler, and mapping a file', () => {
   it('sleeps on until its time after a handler that writes', async () => {
     const result = await run('sleep')
     expect(result.stdout).toBe('handler\nresult=0 full=1\n')
-  }, 25_000)
+  })
 
   it('goes on after a handler raises SIGABRT, and ends by the signal when a handler aborts', async () => {
     const result = await run('abort')

@@ -18,18 +18,22 @@ const CASES: Array<[Family, string]> = [
 ]
 
 describe('a realm that dies at any call of a change', () => {
-  it.each(CASES)('%s: %s is made whole or not at all', async (family, name) => {
-    vi.stubGlobal('BroadcastChannel', undefined)
-    const { before, after, deaths } = await deathsOf(name, family, async () => {
-      vi.resetModules()
-      const { linkTiming } = await import('../link-lock.js')
-      Object.assign(linkTiming, { stale: 30, look: 3, readerWait: 5, looks: 2 })
-      return await import('../fs.js')
+  for (const [family, name] of CASES) {
+    // Windows removes no folder that holds a file the stand-in disk still has open.
+    const windows = process.platform === 'win32' && family === 'without a channel' && name.startsWith('rm -r')
+    it.skipIf(windows)(`${family}: ${name} is made whole or not at all`, async () => {
+      vi.stubGlobal('BroadcastChannel', undefined)
+      const { before, after, deaths } = await deathsOf(name, family, async () => {
+        vi.resetModules()
+        const { linkTiming } = await import('../link-lock.js')
+        Object.assign(linkTiming, { stale: 30, look: 3, readerWait: 5, looks: 2 })
+        return await import('../fs.js')
+      })
+      expect(deaths.length).toBeGreaterThan(3)
+      for (const { at, found, hidden, lock } of deaths) {
+        expect([at, found]).toEqual([at, found['next'] !== undefined || JSON.stringify(found) === JSON.stringify(before) ? before : after])
+        expect([at, hidden, lock]).toEqual([at, hiddenIn(found), ['free']])
+      }
     })
-    expect(deaths.length).toBeGreaterThan(3)
-    for (const { at, found, hidden, lock } of deaths) {
-      expect([at, found]).toEqual([at, found['next'] !== undefined || JSON.stringify(found) === JSON.stringify(before) ? before : after])
-      expect([at, hidden, lock]).toEqual([at, hiddenIn(found), ['free']])
-    }
-  })
+  }
 })

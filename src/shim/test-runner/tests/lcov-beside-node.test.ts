@@ -35,7 +35,8 @@ async function written (reporter: any, given: unknown[]): Promise<unknown[]> {
 }
 
 describe('lcov', () => {
-  it('writes what Node writes, called with or without new', async () => {
+  // Node writes the host's path separator.
+  it.skipIf(process.platform === 'win32')('writes what Node writes, called with or without new', async () => {
     const lcov = (module: any): any[] => [module.lcov(), new module.lcov()] // eslint-disable-line new-cap
     for (const [index, reporter] of lcov(node).entries()) {
       expect(await written(lcov(shim)[index], events)).toEqual(await written(reporter, events))

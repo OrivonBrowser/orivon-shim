@@ -9,7 +9,7 @@ import { buildGuest } from './support/guest-bundle.mjs'
 import { InputQueue, runProgram } from './support/run-program.js'
 
 let guestSource = ''
-beforeAll(async () => { guestSource = await buildGuest(esbuild) }, 30_000)
+beforeAll(async () => { guestSource = await buildGuest(esbuild) })
 
 const program = fixture('waiting')
 

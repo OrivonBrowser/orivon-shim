@@ -27,7 +27,7 @@ describe('top-level await, beside Node 24.11.1', () => {
     const node = await inNode(session)
     const shim = await inShim(session)
     expect(withoutFrames(shim)).toEqual(withoutFrames(node))
-  }, 30000)
+  })
 })
 
 describe('processTopLevelAwait', () => {

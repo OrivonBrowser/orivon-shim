@@ -1,3 +1,4 @@
+// Reference: Node on Linux.
 // `new WASI` beside the running Node's `node:wasi`: the standard descriptors the program is given, and where its paths may
 // go. The imports are called directly, over a memory of the test's own.
 

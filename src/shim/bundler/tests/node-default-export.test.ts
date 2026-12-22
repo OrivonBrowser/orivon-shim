@@ -47,4 +47,4 @@ it('answers a request another step of the plugin makes', async () => {
   const root = realpathSync(join(import.meta.dirname, '../../../..'))
   const built = await esbuild.build({ stdin: { contents: "export { decode } from 'fast-png'", resolveDir: root }, bundle: true, format: 'esm', platform: 'browser', write: false, metafile: true, logLevel: 'silent', plugins: [orivonShimPlugin()] })
   expect(Object.keys(built.metafile.inputs).filter((path) => path.includes('fflate')).length).toBeGreaterThan(0)
-}, 20_000)
+})

@@ -5,6 +5,7 @@ import * as nodeNet from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../../contracts/capability-api.js'
 import { createFakePortBroker } from '../../tests/support/fake-port-broker.js'
+import { HOST_IS_LINUX } from '../../tests/support/linux-errno.js'
 
 type GlobalWithOrivon = typeof globalThis & { orivon?: Orivon }
 type Handle = { listen: (backlog: number) => number, bind: (ip: string, port: number) => number, getsockname: (out: Record<string, unknown>) => number, send: (...args: unknown[]) => number, fd: number }
@@ -24,7 +25,8 @@ function install (): ReturnType<typeof createFakePortBroker> {
 }
 
 describe('net._createServerHandle', () => {
-  it.each([['192.0.2.1', 0, 4], [null, 80, 4]])('answers Node\'s error number for %s port %i', async (address, port, type) => {
+  // libuv numbers an error by the host system.
+  it.runIf(HOST_IS_LINUX).each([['192.0.2.1', 0, 4], [null, 80, 4]])('answers Node\'s error number for %s port %i', async (address, port, type) => {
     const { _createServerHandle } = await import('../net.js')
     expect(_createServerHandle(address, port, type)).toBe(nodeMake(address, port, type))
   })

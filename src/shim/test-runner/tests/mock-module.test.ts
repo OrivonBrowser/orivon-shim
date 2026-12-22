@@ -54,7 +54,8 @@ describe('mock.module', () => {
     expect('module' in new MockTracker()).toBe(false)
   })
 
-  it('beside Node', async () => {
+  // Node on Windows names the script's modules by other paths.
+  it.skipIf(process.platform === 'win32')('beside Node', async () => {
     const script = join(disk.root, 'm', 'scenario.mjs')
     writeFileSync(script, `import { mock } from 'node:test'\nimport { createRequire } from 'node:module'\nconst at = (name) => new URL(name, import.meta.url).href\nconst out = await (${BODY})(mock, (s) => import(s), createRequire(import.meta.url), at)\nprocess.stdout.write(JSON.stringify(out))\n`)
     const node = execFileSync(process.execPath, ['--no-warnings', '--experimental-test-module-mocks', script], { encoding: 'utf8' })
@@ -72,5 +73,5 @@ describe('mock.module', () => {
       host.execArgv.pop()
     }
     expect(JSON.parse(JSON.stringify(shim))).toEqual(JSON.parse(node))
-  }, 30_000)
+  })
 })

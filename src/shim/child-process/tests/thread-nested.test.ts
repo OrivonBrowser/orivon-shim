@@ -130,7 +130,7 @@ describe('a thread that starts a thread', () => {
     expect(ids).toHaveLength(60)
     expect(new Set(ids).size).toBe(60)
     await outer.terminate()
-  }, 30_000)
+  })
 
   it('numbers a chain of threads each starting the next, as deep as the root answers', async () => {
     const ids: number[] = []
