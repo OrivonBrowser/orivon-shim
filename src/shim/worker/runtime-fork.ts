@@ -14,6 +14,7 @@ import type { GlobalsTarget, ProcessHost, ShimProcess } from '../globals-types.j
 import { NODE_IDENTITY } from '../node-identity.js'
 import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../virtual-root.js'
 import { Liveness, trackScope } from './liveness.js'
+import { heldProgram, programAt } from './held-program.js'
 import { createOrivonClient } from './orivon-client.js'
 import type { ParentChannel } from './parent.js'
 import { FORK_LIVENESS_SYMBOL } from './symbols.js'
@@ -263,7 +264,9 @@ export async function runFork (start: ForkStart, parent: ParentChannel, scope: F
   parent.post({ type: 'started' })
   liveness.ref()
   try {
+    programAt(scope, start.url)
     await load(start.url)
+    await heldProgram(scope)
   } catch (error) {
     crash(error)
   }

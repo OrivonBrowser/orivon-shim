@@ -44,7 +44,7 @@ const MODULES: Readonly<Record<string, string>> = {
   'orivon-node-shim/sqlite-held-esm': join('sqlite', 'held-esm.ts')
 }
 
-interface Entry { readonly need: SyncNeed, readonly database: boolean, readonly exportsDefault: boolean }
+interface Entry { readonly need: SyncNeed, readonly database: boolean, readonly exportsAnything: boolean, readonly exportsDefault: boolean }
 
 export interface SyncHoldOptions {
   /** `modules: 'shared'`: the helper's code is the shared runtime's, so the bundle gets the wait alone. */
@@ -64,21 +64,21 @@ function entryFile (build: PluginBuild, path: string): string | undefined {
   return found === undefined ? undefined : realpathSync(found)
 }
 
-interface Source { readonly need: SyncNeed | undefined, readonly database: boolean, readonly imports: readonly (readonly [string, ImportKind])[], readonly exportsDefault: boolean }
+interface Source { readonly need: SyncNeed | undefined, readonly database: boolean, readonly imports: readonly (readonly [string, ImportKind])[], readonly exportsAnything: boolean, readonly exportsDefault: boolean }
 
 const IMPORTS = /(?:\brequire\s*\(\s*|\bimport\s*\(\s*|\bimport\s*|\bfrom\s*)(["'])((?:(?!\1)[^\n\\])+)\1/g
 
 /** What a file names and imports, read with its comments left out. A file esbuild cannot compile alone is read as it is. */
 async function readSource (build: PluginBuild, file: string): Promise<Source> {
   let source: string
-  try { source = readFileSync(file, 'utf8') } catch { return { need: undefined, database: false, imports: [], exportsDefault: false } }
+  try { source = readFileSync(file, 'utf8') } catch { return { need: undefined, database: false, imports: [], exportsAnything: false, exportsDefault: false } }
   let code = source
   try {
     const loader = build.initialOptions.loader?.[extname(file)] ?? LOADERS[extname(file)] ?? 'js'
     code = (await build.esbuild.transform(source, { loader, minifyWhitespace: true, legalComments: 'none', logLevel: 'silent' })).code
   } catch {}
   const imports = [...code.matchAll(IMPORTS)].map((match) => [match[2]!, match[0].startsWith('require') ? 'require-call' : 'import-statement'] as const)
-  return { need: ALWAYS.test(code) ? 'always' : LARGE.test(code) ? 'large' : undefined, database: DATABASE.test(code), imports, exportsDefault: /\bexport\s*default\b|\bas default\b/.test(code) }
+  return { need: ALWAYS.test(code) ? 'always' : LARGE.test(code) ? 'large' : undefined, database: DATABASE.test(code), imports, exportsAnything: /\bexports?\b/.test(code), exportsDefault: /\bexport\s*default\b|\bas default\b/.test(code) }
 }
 
 /**
@@ -111,7 +111,9 @@ async function needOfEntry (build: PluginBuild, entry: string, isShimTree: (file
     }))
     level = next
   }
-  return need === undefined ? undefined : { need, database, exportsDefault: (await read(entry)).exportsDefault }
+  if (need === undefined) return undefined
+  const { exportsAnything, exportsDefault } = await read(entry)
+  return { need, database, exportsAnything, exportsDefault }
 }
 
 /** The entry in place of `file`: the wait, then the program. */
@@ -132,7 +134,8 @@ function heldEntry (file: string, entry: Entry, format: string, shared: boolean)
   const engine = entry.database ? ", function () { return require('orivon-node-shim/sqlite-held').engine() }" : ''
   return [
     ...(slot === '' ? [] : [`require(${JSON.stringify(slot)})`]),
-    `module.exports = require('orivon-node-shim/sync-hold').hold(function () { return require(${held}) }, ${JSON.stringify(entry.need)}${engine})`,
+    // A Worker has no `module`: only a program that exports something passes it on.
+    `${entry.exportsAnything ? 'module.exports = ' : ''}require('orivon-node-shim/sync-hold').hold(function () { return require(${held}) }, ${JSON.stringify(entry.need)}${engine})`,
     ''
   ].join('\n')
 }

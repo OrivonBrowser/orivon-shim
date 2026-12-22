@@ -22,6 +22,7 @@ import { seedEnvironmentData } from './environment-data.js'
 import { type NodeMessagePort, wrapPort } from './node-port.js'
 import { wrapPortsDeep } from './deep-ports.js'
 import { registerBuiltin } from '../polyfills/cjs-builtins.js'
+import { heldProgram, programAt } from './held-program.js'
 import { FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from './symbols.js'
 import { followDirectory, installLinkHub } from './thread-hub.js'
 import { installThreadMessages } from './thread-messages.js'
@@ -118,7 +119,11 @@ export async function runThread (start: ThreadStart, parent: ParentChannel, scop
       try { for (const [name, exports] of Object.entries(await loadBuiltins())) registerBuiltin(name, exports) } finally { globals.deferPorts = false }
     }
     if (start.evalSource !== undefined) runWorkerScript(scope, start.evalSource, start.cwd)
-    else await load(start.url)
+    else {
+      programAt(scope, start.url)
+      await load(start.url)
+    }
+    await heldProgram(scope)
   } catch (error) {
     crash(error)
   }

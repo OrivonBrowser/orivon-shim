@@ -91,11 +91,14 @@ export function begin (need: Need): (() => void) | Promise<() => void> {
   return wait.then(start)
 }
 
-/** For a classic script, which cannot await: runs `run` now, or once the helper can be asked and `also` has settled. */
+/**
+ * For a classic script, which cannot await: runs `run` now, or once the helper can be asked and `also` has settled.
+ * The held program is left where a Worker's runtime awaits it (worker/runtime-thread.ts, runtime-fork.ts).
+ */
 export function hold (run: () => unknown, need: Need, also?: () => Promise<unknown>): unknown {
   const first = waiting(need)
-  // What else a page's program needs before its first line, such as the SQLite engine.
-  const wait = also === undefined || realm.document === undefined ? first : Promise.all([first, also()])
+  // What else the program needs before its first line, in a page or a Worker, such as the SQLite engine.
+  const wait = also === undefined ? first : Promise.all([first, also()])
   if (wait === undefined) return run()
   const start = watchLate()
   const held = wait.then(() => {

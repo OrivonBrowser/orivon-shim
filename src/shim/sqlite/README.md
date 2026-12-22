@@ -32,9 +32,13 @@ confinement and synchronous channel `fs.openSync` uses), [`../virtual-root.ts`](
 
 ## What an app must do
 
-- **Nothing, for the engine, in a bundle the package's plugin builds as an ES module.** The engine starts
-  asynchronously and `new DatabaseSync()` cannot wait, so the plugin puts its load before an entry whose program
-  or packages name `DatabaseSync` or `better-sqlite3` ([`held.ts`](held.ts)). Another build imports
+- **Nothing, for the engine, in a bundle the package's plugin builds**, as an ES module or a classic script, for a
+  page, a thread or a child. The engine starts asynchronously and `new DatabaseSync()` cannot wait, so the plugin puts
+  its load before an entry whose program or packages name `DatabaseSync` or `better-sqlite3` ([`held.ts`](held.ts)).
+  A classic script then starts after `load` has settled: a Worker's runtime waits for it
+  ([`../worker/held-program.ts`](../worker/held-program.ts)) and says where the script is served, which the engine
+  reads to fetch `sqlite3.wasm` ([`tests/sqlite-worker.test.ts`](../bundler/tests/sqlite-worker.test.ts)).
+  Another build imports
   [`ready.ts`](ready.ts) before the code that requires `node:sqlite` (`@orivon/shim/node/sqlite/ready`, the compiled
   module, which shares the engine with `@orivon/shim/node/sqlite`): it is one top-level `await`, so the bundle is an
   ES module. `index.ts` never imports it, since a bundler refuses a `require()` of anything that contains a top-level
