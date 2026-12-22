@@ -71,7 +71,10 @@ start, which a program's first lines do not give, so the plugin holds an entry o
 imports and reads which names the program's own files and packages use (`sync-agent.ts`, `SYNC_NAMES`). A synchronous child or database holds every load; a call
 on large files holds only where the site is known to hold one. An ES module entry waits with a top-level `await`, a
 classic script runs from a callback, and either still hears `DOMContentLoaded` and `load`. A program that names none is
-built as without this. The plugin writes the helper's file beside the bundle and warns where the app's manifest does not
+built as without this. A program that both calls `Atomics.wait` and imports `worker_threads`, in the same files or
+across them, is held the same way until a spare thread is up, since a page that waits cannot start one
+([`../worker/README.md`](../worker/README.md)); `inject` puts the page's own `Atomics.wait` where a bundle names it.
+The plugin writes the helper's file beside the bundle and warns where the app's manifest does not
 list it. A file that names
 `loadEnvFile` is given `fs` and `util` (`named-features.ts`).
 
