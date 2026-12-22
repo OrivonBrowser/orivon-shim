@@ -19,8 +19,8 @@ export const MEMBERS: readonly SupportRow[] = [
     '(`localhost`, `127.0.0.1`) that the build lists no page for is refused by name. A page of the app\'s own shown here can reach the window that shows it, since both are the app\'s site.', 'a guest laid over the element; a local server is refused'),
   ...tag('different', 'partition', `Names the session main sees as the guest's. ${FOR_THEM}Their data is kept in one store for every guest of the app; a page ` +
     'of the app\'s own keeps its `localStorage` and the like with the rest of the app.', 'the session main sees; the stored data is not apart'),
-  ...tag('different', 'preload', 'Runs before the scripts of a page of the app\'s own, with `ipcRenderer`, where the build bundled the script. A page of another ' +
-    'site and a `data:` page run none.', 'runs in a page of the app\'s own, in no other'),
+  ...tag('different', 'preload', 'Runs before the scripts of a page of the app\'s own, with `ipcRenderer`: the build\'s bundle of the script, or else the file ' +
+    'as `session.registerPreloadScript` reads one. A page of another site and a `data:` page run none.', 'runs in a page of the app\'s own, in no other'),
   ...tag('different', 'nodeintegration', 'With `webpreferences="contextIsolation=no"`, and in a window with both, a page of the app\'s own has what a ' +
     'window\'s page has of Node here. Any other guest has no `process`, no `Buffer` and no `orivon`.', 'gives Node to a page of the app\'s own alone'),
   ...tag('different', 'allowpopups', 'With it the windows the guest asks for are put to its `setWindowOpenHandler`, as those of a window; without it none opens and ' +

@@ -67,12 +67,17 @@ interface State {
   preloads: readonly BundleRef[] | undefined
   /** `true`: the page's scripts have nothing of Node and no `orivon`. */
   bare?: boolean | undefined
+  /** `webPreferences` leave the preloads out of the sandbox, as Electron decides it. */
+  nodeModules: boolean
   /** The session the window's `webPreferences` names: `session` itself, or the `partition` it names; neither for the default one. */
   chosen: SessionChoice
 }
 
 /** What of a window's `webPreferences` names its session. */
 export interface SessionChoice {
+  /** With `nodeIntegration`, whether the preloads are sandboxed. */
+  readonly sandbox?: unknown
+  readonly nodeIntegration?: unknown
   readonly session?: unknown
   readonly partition?: unknown
 }
@@ -257,7 +262,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       history: createPageHistory(() => seat.realm()),
       audio: createPageAudio(() => seat.realm()),
       events: undefined,
-      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open, leave, starting: () => { state.debug?.newDocument(); watchOpens(state); documentStarting(env.app, this) }, before: () => cookieAccess((this.session as { cookies?: unknown } | undefined)?.cookies)?.loading(), ready: () => { state.events?.loaded() }, preloads: () => [...(this.session as { [PRELOADS]?: () => readonly BundleRef[] } | undefined)?.[PRELOADS]?.() ?? [], ...state.preloads ?? []], windowPreload: () => state.preloads === undefined, bare: () => state.bare === true }),
+      load: createPageLoad(env, { contents: this, seat, frame: this.mainFrame, open, leave, starting: () => { state.debug?.newDocument(); watchOpens(state); documentStarting(env.app, this) }, before: () => cookieAccess((this.session as { cookies?: unknown } | undefined)?.cookies)?.loading(), ready: () => { state.events?.loaded() }, preloads: () => [...(this.session as { [PRELOADS]?: () => readonly BundleRef[] } | undefined)?.[PRELOADS]?.() ?? [], ...state.preloads ?? []], windowPreload: () => state.preloads === undefined, bare: () => state.bare === true, nodeModules: () => state.nodeModules === true }),
       styles: new Map(),
       opener: undefined,
       watched: undefined,
@@ -267,7 +272,8 @@ export class WebContents extends EventEmitter implements WebContentsLike {
       destroyed: false,
       debug: undefined,
       preloads: undefined,
-      chosen: {}
+      chosen: {},
+      nodeModules: false
     }
     this[STATE] = state
     state.events = createContentsEvents({
@@ -560,6 +566,7 @@ export function dropDocument (contents: WebContents): boolean {
 /** Puts `contents` in the session its window's `webPreferences` names (`session` or `partition`), as the window is constructed. */
 export function chooseSession (contents: WebContents, preferences: SessionChoice | null | undefined): void {
   contents[STATE].chosen = { session: preferences?.session, partition: preferences?.partition }
+  contents[STATE].nodeModules = preferences?.sandbox === false || (preferences?.nodeIntegration === true && preferences.sandbox !== true)
 }
 
 /** Has the page of `contents` run `bundles` before its scripts, and not the preload of the app's windows: a `<webview>`'s guest. A `bare` one's scripts have nothing of Node and no `orivon`. */

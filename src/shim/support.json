@@ -3715,7 +3715,7 @@
         {
           "level": "different",
           "members": ["BrowserWindow"],
-          "note": "The first window constructed is the tab: its size, frame and other options are not applied, but for `show`, `backgroundColor`, `webPreferences.webSecurity`, `session` and `partition`, and `autoHideMenuBar`, `frame` and `titleBarStyle`, which its menu bar reads. A later window is painted inside the tab while it is shown (`show` left out shows it), at its size and place, over its `parent`, with `modal`, `alwaysOnTop` and its other window options; one made with `show: false` and never shown runs laid out and never painted. Its page is any the build lists, the one the first window shows among them, which then runs a second copy of it, with its preload, over the one main; `about:blank`; a `data:` address of HTML, which runs apart from the app, with no preload, and where `nodeIntegration: true` with `contextIsolation: false` and no `sandbox: true` gives `require('electron').ipcRenderer`, without `sendSync`, and nothing else of Electron or Node (any other module refuses by name, and there is no `process`); or, under `web.embed`, another site. Any other address fails to load (`did-fail-load`) with an error that names it, and that window is not painted. `webPreferences.session`, or else `partition`, puts the window in that session. With `webSecurity: false` the window's page reads other sites' answers, as in Electron: its `fetch`, and its asynchronous `XMLHttpRequest`, send a request to another origin through the shim's `http` or `https`, which needs the network permission of the host and carries the cookies of the window's session, never the person's, through its `webRequest` hooks. A request body is read whole before it leaves, and `cache`, `integrity` and `keepalive` are not applied. The tab's page is also main's, so main's `fetch` goes the same way.",
+          "note": "The first window constructed is the tab: its size, frame and other options are not applied, but for `show`, `backgroundColor`, `webPreferences.webSecurity`, `session`, `partition`, `preload` and `sandbox`, and `autoHideMenuBar`, `frame` and `titleBarStyle`, which its menu bar reads. A later window is painted inside the tab while it is shown (`show` left out shows it), at its size and place, over its `parent`, with `modal`, `alwaysOnTop` and its other window options; one made with `show: false` and never shown runs laid out and never painted. Its page is any the build lists, the one the first window shows among them, which then runs a second copy of it, with its preload, over the one main; `about:blank`; a `data:` address of HTML, which runs apart from the app, with no preload, and where `nodeIntegration: true` with `contextIsolation: false` and no `sandbox: true` gives `require('electron').ipcRenderer`, without `sendSync`, and nothing else of Electron or Node (any other module refuses by name, and there is no `process`); or, under `web.embed`, another site. Any other address fails to load (`did-fail-load`) with an error that names it, and that window is not painted. `webPreferences.session`, or else `partition`, puts the window in that session. The window's preload is the one the build bundled; a `webPreferences.preload` naming a file outside the app's install folder, or any where the build bundled none, is read from the app's files as `session.registerPreloadScript` reads one. With `webSecurity: false` the window's page reads other sites' answers, as in Electron: its `fetch`, and its asynchronous `XMLHttpRequest`, send a request to another origin through the shim's `http` or `https`, which needs the network permission of the host and carries the cookies of the window's session, never the person's, through its `webRequest` hooks. A request body is read whole before it leaves, and `cache`, `integrity` and `keepalive` are not applied. The tab's page is also main's, so main's `fetch` goes the same way.",
           "report": "the first window is the tab, a later one is painted in it",
           "absent": false,
           "behaviour": "different",
@@ -5183,8 +5183,8 @@
         {
           "level": "partial",
           "members": ["registerPreloadScript"],
-          "note": "A `frame` script runs in every window and view page of the session before the window's own preload, in the order registered. Its file is one the build bundled, listed by its path as the app's processes are; another path is refused by name, since a tab bundles nothing at run time. A `service-worker` script is refused: the browser loads a worker's script itself and it never passes through the shim, and the shim starts no worker for a scheme the app serves with `allowServiceWorkers`.",
-          "report": "frame scripts the build listed; no service-worker scripts",
+          "note": "A `frame` script runs in every window and view page of the session before the window's own preload, in the order registered. A file the build listed runs as its bundle. Any other is read from the app's own files as each page loads and runs as CommonJS, with `require` of `electron` and, out of the sandbox, of Node's modules; a page whose own policy leaves `'unsafe-eval'` out runs none of it, and a missing file is reported in the page's console in Electron's words. A `service-worker` script is refused: the browser loads a worker's script itself and it never passes through the shim, and the shim starts no worker for a scheme the app serves with `allowServiceWorkers`.",
+          "report": "a file the build did not list is evaluated as CommonJS; no service-worker scripts",
           "absent": false,
           "behaviour": "partial",
           "kind": "instance",
@@ -5193,7 +5193,7 @@
         {
           "level": "different",
           "members": ["unregisterPreloadScript"],
-          "note": "As Electron's, over the session's list; `setPreloads` replaces the `frame` scripts, and refuses a path as `registerPreloadScript` does.",
+          "note": "As Electron's, over the session's list; `setPreloads` replaces the `frame` scripts, and takes a path as `registerPreloadScript` does.",
           "report": "the session's preload list",
           "absent": false,
           "behaviour": "different",
@@ -5203,7 +5203,7 @@
         {
           "level": "different",
           "members": ["getPreloadScripts"],
-          "note": "As Electron's, over the session's list; `setPreloads` replaces the `frame` scripts, and refuses a path as `registerPreloadScript` does.",
+          "note": "As Electron's, over the session's list; `setPreloads` replaces the `frame` scripts, and takes a path as `registerPreloadScript` does.",
           "report": "the session's preload list",
           "absent": false,
           "behaviour": "different",
@@ -5213,7 +5213,7 @@
         {
           "level": "different",
           "members": ["setPreloads"],
-          "note": "As Electron's, over the session's list; `setPreloads` replaces the `frame` scripts, and refuses a path as `registerPreloadScript` does.",
+          "note": "As Electron's, over the session's list; `setPreloads` replaces the `frame` scripts, and takes a path as `registerPreloadScript` does.",
           "report": "the session's preload list",
           "absent": false,
           "behaviour": "different",
@@ -5223,7 +5223,7 @@
         {
           "level": "different",
           "members": ["getPreloads"],
-          "note": "As Electron's, over the session's list; `setPreloads` replaces the `frame` scripts, and refuses a path as `registerPreloadScript` does.",
+          "note": "As Electron's, over the session's list; `setPreloads` replaces the `frame` scripts, and takes a path as `registerPreloadScript` does.",
           "report": "the session's preload list",
           "absent": false,
           "behaviour": "different",
@@ -16454,7 +16454,7 @@
         {
           "level": "different",
           "members": ["preload"],
-          "note": "Runs before the scripts of a page of the app's own, with `ipcRenderer`, where the build bundled the script. A page of another site and a `data:` page run none.",
+          "note": "Runs before the scripts of a page of the app's own, with `ipcRenderer`: the build's bundle of the script, or else the file as `session.registerPreloadScript` reads one. A page of another site and a `data:` page run none.",
           "report": "runs in a page of the app's own, in no other",
           "absent": false,
           "behaviour": "different",

@@ -60,6 +60,7 @@ import { Tray } from './tray.js'
 import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 import { createUnlisted } from './unlisted.js'
+import { preloadFile } from './preload-file.js'
 import { listedProcesses, unlistedPreload, utilityProcessModule } from './utility-process.js'
 import { refuse } from './errors.js'
 import { realmOf, dropDocument } from './web-contents.js'
@@ -316,11 +317,22 @@ function sessionNetwork (global: RealmGlobal, electron: RuntimeEnv['electron'], 
   }
 }
 
-/** The bundle the build of `config` made of the preload script at `path`, which `api` was given; throws, naming both, where it made none. */
-function preloadBundle (config: BootConfig, api: string, path: string): BundleRef {
+/**
+ * The bundle the build of `config` made of the preload script at `path`, which `api` was given. Where it made none, the
+ * file is read from the app's own files as each page is loaded (`preload-file.ts`). A name more than one bundle has is
+ * refused.
+ */
+function preloadBundle (global: RealmGlobal, config: BootConfig, api: string, path: string): BundleRef {
   const listed = { ...config, processes: config.preloads ?? {} }
   const found = listedProcesses(listed, path)
-  if (found.length !== 1) throw refuse(api, 'desktop-shell', unlistedPreload(api, path, listed, found))
+  if (found.length === 0) {
+    const read = (): string | undefined => {
+      const bytes = readAppFile(global, path)
+      return bytes === undefined ? undefined : new TextDecoder().decode(bytes)
+    }
+    return preloadFile(path, read, unlistedPreload(api, path, listed, found))
+  }
+  if (found.length > 1) throw refuse(api, 'desktop-shell', unlistedPreload(api, path, listed, found))
   return listed.processes[found[0]!]!
 }
 
@@ -371,7 +383,15 @@ const windowModel: CreateWindowModel = (env) => {
     served: createServedPages(env, identityStep),
     pageRealm: (realm, contents) => { emulatePage(realm, () => contents.session); pages.add(realm, contents); of.add(realm, contents) },
     schemes: () => schemesOf(env.electron),
-    ...(env.config === null ? {} : { preload: (path: string) => preloadBundle(env.config!, '<webview preload>', path) }),
+    ...(env.config === null ? {} : { preload: (path: string) => preloadBundle(env.global, env.config!, '<webview preload>', path),
+      // A window's own preload is the bundle the build made, unless it names a file that is not one of the app's install.
+      windowPreload: (path: string) => {
+        const config = env.config!
+        const installed = path.startsWith(`${config.appPath}/`)
+        const listed = listedProcesses({ ...config, processes: config.preloads ?? {} }, path).length > 0
+        return listed || (installed && config.preload !== null) ? undefined : preloadBundle(env.global, config, 'webPreferences.preload', path)
+      }
+    }),
     openToOtherOrigins: (realm, contents, page) => {
       // A view's empty page joins here and nowhere else.
       if (page !== undefined && page.apart !== true) of.add(realm, contents)
@@ -419,7 +439,7 @@ const sessionModule: ModuleFactory = ({ global, config, electron, app, windows, 
     sessionData,
     preload: config === null
       ? undefined
-      : (api, path) => preloadBundle(config, api, path),
+      : (api, path) => preloadBundle(global, config, api, path),
     pages: () => sessionPages.get(global),
     serviceWorkers: () => workerWatch(global, report),
     ownOrigin: () => global.location?.origin,
