@@ -91,6 +91,21 @@ als.run('S', () => clash()).then((v) => console.log(JSON.stringify(v)))
   }, 90_000)
 })
 
+describe('a storage disabled inside a nested run', () => {
+  it('stays disabled after the inner run returns, as in Node', async () => {
+    const entry = `const { AsyncLocalStorage } = require('async_hooks')
+const one = new AsyncLocalStorage(), two = new AsyncLocalStorage()
+const seen = []
+one.run(1, () => { two.run(2, () => { one.disable() }); seen.push(one.getStore() ?? null, two.getStore() ?? null) })
+seen.push(one.getStore() ?? null)
+console.log(JSON.stringify(seen))
+`
+    const dir = app({ 'entry.js': entry })
+    await bundle(dir, 'entry.js')
+    expect(run(join(dir, 'out.mjs'))).toEqual(run(join(dir, 'entry.js')))
+  }, 60_000)
+})
+
 describe('the ids of an await while a hook is enabled', () => {
   it('are its own after it resumes, and the caller\'s are untouched', async () => {
     const dir = app({ 'entry.mjs': `import { createHook, executionAsyncId } from 'async_hooks'
