@@ -212,6 +212,10 @@ A string that reads as a negative number names a pipe there, as in Node.
 
 ### `dns`: the result order, the address resolvers and the constants
 
+**[`dgram-connect.ts`](dgram-connect.ts) is `connect`, `disconnect` and `remoteAddress`.** The browser has no connected
+UDP socket, so the peer is held beside the socket: a send goes to it, a datagram from anyone else is dropped before
+`'message'`, and the calls Node refuses in either state are refused with Node's errors.
+
 **[`dns-lookup.ts`](dns-lookup.ts) holds `lookup` and `dns.promises.lookup`** over `orivon.net.lookup`, in a file of its own: `dgram` resolves the
 name of a datagram's destination with it, a `net` connect that names a `family` or a `blockList` the name of its host, and the DNS client sends
 over `dgram` and `net`, so a `lookup` that lived in [`dns.ts`](dns.ts) beside the resolver would make them import each other, which a bundle
@@ -297,7 +301,8 @@ forms and `dns.promises.setServers` the promise form's alone. A name goes on the
 as punycode when it has non-ASCII characters (the engine's host parsing), and a name Node refuses with `EBADNAME` is refused
 before anything is sent. A resolver starts with no server, so nothing is asked of a third party until the app names one;
 `resolve4` and `resolve6` then answer through the lookup (above), `reverse` fails `ENOTFOUND` and every other type fails
-`UNKNOWN_ARES_ERROR`, which is what Node's resolver answers for an empty list. [`dns-servers.ts`](dns-servers.ts) reads a
+`ECONNREFUSED`, which is what Node answers on a computer with no resolver (`UNKNOWN_ARES_ERROR` once an empty list was
+given, as Node's does). [`dns-servers.ts`](dns-servers.ts) reads a
 server list as Node does (a bare address, `host:port` for IPv4, `[v6]` and `[v6]:port`; duplicates kept once, port 0 as 53)
 and writes it back as the system does. [`dns-errors.ts`](dns-errors.ts) words the errors of a call and checks its arguments.
 
