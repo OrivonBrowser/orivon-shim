@@ -15,7 +15,7 @@ import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from '../virtual-root.js'
 import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import { syncFs } from './sync-orivon.js'
 import { fsError, pathText, toFsError, type FsCall, type NodeFsError, type PathLike } from './errors.js'
-import { followLinks, hasLinks, loadTable, loadTableSync, namesAnything } from './links.js'
+import { followLinks, hasLinks, keyOf, learnLinks, learnLinksSync, loadTable, loadTableSync, namesAnything } from './links.js'
 
 export { fsError, pathText, type FsCall, type NodeFsError, type PathLike }
 
@@ -120,7 +120,7 @@ interface Confined { readonly confined: string, readonly inTmpdir: boolean }
  * outside the app's files, or into a picked path, fails as any path there fails, naming the path as the app passed it.
  * The table must be loaded; with no link in it this answers `lexical`, as before links existed.
  */
-function follow (path: PathLike, syscall: string, followLast: boolean, lexical: string): Confined {
+function follow (path: PathLike, syscall: string, followLast: boolean | 'names', lexical: string): Confined {
   const text = againstWorkingDirectory(pathText(path))
   const followed = hasLinks() ? followLinks(text, followLast, syscall) : undefined
   if (followed === undefined) return { confined: lexical, inTmpdir: isInTmpdir(path) }
@@ -137,13 +137,13 @@ function pickedLinkError (syscall: string, path: string): NodeFsError {
 }
 
 /** `toConfinedPath` after the links in `path` are followed (links.ts), the entries listed and read by the synchronous twin (with none, the links this realm already holds). */
-function linkedSync (path: PathLike, syscall: string, followLast: boolean): Confined {
+function linkedSync (path: PathLike, syscall: string, followLast: boolean | 'names'): Confined {
   const lexical = toConfinedPath(path, syscall)
   if (namesAnything(againstWorkingDirectory(pathText(path)))) loadTableSync()
   return follow(path, syscall, followLast, lexical)
 }
 
-export function toLinkedConfinedPath (path: PathLike, syscall: string, followLast = true): string {
+export function toLinkedConfinedPath (path: PathLike, syscall: string, followLast: boolean | 'names' = true): string {
   return linkedSync(path, syscall, followLast).confined
 }
 
@@ -163,7 +163,7 @@ export function isInTmpdir (path: PathLike): boolean {
  * call of a realm lists the link entries (links.ts); a path outside the root fails before anything is asked.
  * `followLast` is false for the calls that act on a link itself.
  */
-export async function confine (path: PathLike, syscall: string, followLast = true): Promise<string> {
+export async function confine (path: PathLike, syscall: string, followLast: boolean | 'names' = true): Promise<string> {
   const lexical = toConfinedPath(path, syscall)
   if (namesAnything(againstWorkingDirectory(pathText(path)))) await loadTable()
   const { confined, inTmpdir } = follow(path, syscall, followLast, lexical)
@@ -183,7 +183,7 @@ export async function confine (path: PathLike, syscall: string, followLast = tru
  * `api` names the call for `syncFs`'s own refusal outside a Worker, where
  * the mkdir attempt below throws and is swallowed the same "best effort" way.
  */
-export function confineSync (path: PathLike, syscall: string, api: string, followLast = true): string {
+export function confineSync (path: PathLike, syscall: string, api: string, followLast: boolean | 'names' = true): string {
   const { confined, inTmpdir } = linkedSync(path, syscall, followLast)
   if (!tmpdirReadySync && inTmpdir) {
     try {
@@ -201,4 +201,45 @@ export function assertMode (mode: unknown): void {
   if (typeof mode === 'string' ? /^[0-7]+$/.test(mode) : typeof mode === 'number' && Number.isInteger(mode) && mode >= 0 && mode <= 0xffffffff) return
   throw codedError(TypeError, typeof mode === 'string' ? 'ERR_INVALID_ARG_VALUE' : 'ERR_INVALID_ARG_TYPE',
     `The argument 'mode' must be a 32-bit unsigned integer or an octal string. Received ${String(mode)}`)
+}
+
+/** Whether `error` could be a link another realm made that this one has not met: the host sees its empty file where a folder should be. */
+const throughAFile = (error: unknown): boolean => (error as { code?: string }).code === 'ENOTDIR'
+
+/**
+ * `run` of the confined `path`, and once more where the outcome (an `ENOTDIR`, or what `unsure` says of the answer) may be
+ * a link this realm does not know yet and reading the store again changes where the path leads.
+ */
+export async function throughNewLinks<T> (path: PathLike, syscall: string, confined: string, run: (at: string) => Promise<T>, unsure: (value: T) => boolean = () => false): Promise<{ readonly value: T, readonly confined: string }> {
+  const again = async (): Promise<string | undefined> => {
+    if (!await learnLinks(keyOf(confined))) return undefined
+    const next = await confine(path, syscall)
+    return next === confined ? undefined : next
+  }
+  try {
+    const value = await run(confined)
+    const next = unsure(value) ? await again() : undefined
+    return next === undefined ? { value, confined } : { value: await run(next), confined: next }
+  } catch (error) {
+    const next = throughAFile(error) ? await again() : undefined
+    if (next === undefined) throw error
+    return { value: await run(next), confined: next }
+  }
+}
+
+export function throughNewLinksSync<T> (path: PathLike, syscall: string, api: string, confined: string, run: (at: string) => T, unsure: (value: T) => boolean = () => false): { readonly value: T, readonly confined: string } {
+  const again = (): string | undefined => {
+    if (!learnLinksSync(keyOf(confined))) return undefined
+    const next = confineSync(path, syscall, api)
+    return next === confined ? undefined : next
+  }
+  try {
+    const value = run(confined)
+    const next = unsure(value) ? again() : undefined
+    return next === undefined ? { value, confined } : { value: run(next), confined: next }
+  } catch (error) {
+    const next = throughAFile(error) ? again() : undefined
+    if (next === undefined) throw error
+    return { value: run(next), confined: next }
+  }
 }

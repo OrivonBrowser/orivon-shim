@@ -25,7 +25,7 @@
         {
           "level": "different",
           "members": ["mkdir"],
-          "note": "`mode` is checked and not kept, as no file here has a mode. The rest is Node's, including the first folder a `recursive` call made.",
+          "note": "`mode` is kept for every folder the call made, less the umask, and nothing enforces it. The rest is Node's, including the first folder a `recursive` call made.",
           "report": "mode is checked and not kept",
           "absent": false
         },
@@ -40,7 +40,7 @@
           "level": "different",
           "members": ["cp"],
           "note": "Answers as Node does, with its errors and its words, but a time that `preserveTimestamps` keeps lives in the page and only the shim's `stat` shows it, permission bits are not copied, and entries are copied in the order the folder lists them, so a copy that fails part way may stop with other files done. A link is copied as a link the shim keeps, its target resolved against the app's folder unless `verbatimSymlinks` is set.",
-          "report": "kept times live in the page, no permission bits are copied",
+          "report": "kept times are not the disk's, no permission bits are copied",
           "absent": false
         },
         {
@@ -142,14 +142,14 @@
         {
           "level": "different",
           "members": ["stat", "lstat", "fstat"],
-          "note": "Only `size`, `mtime`, `isFile` and `isDirectory` are real. Every other field is a fixed value. `stat` follows a link the shim keeps, and `lstat` reports it as one: `isSymbolicLink()` is true and `size` is the length of its target.",
+          "note": "`mode`, the times, `nlink` and the owner (1000) are what Node shows for a file made under the usual umask, or what `chmod`, `utimes` and `link` set; `ino` is a hash of the path, and `dev`, `rdev`, `blksize` and `blocks` are fixed or worked out from the size. `stat` follows a link the shim keeps, and `lstat` reports it as one: `isSymbolicLink()` is true and `size` is the length of its target.",
           "report": "most Stats fields are fixed answers",
           "absent": false
         },
         {
           "level": "different",
           "members": ["statSync", "lstatSync"],
-          "note": "Only `size`, `mtime`, `isFile` and `isDirectory` are real. Every other field is a fixed value. `statSync` follows a link the shim keeps, and `lstatSync` reports it as one: `isSymbolicLink()` is true and `size` is the length of its target. In a Worker it needs `crossOriginIsolated`.",
+          "note": "`mode`, the times, `nlink` and the owner (1000) are what Node shows for a file made under the usual umask, or what `chmod`, `utimes` and `link` set; `ino` is a hash of the path, and `dev`, `rdev`, `blksize` and `blocks` are fixed or worked out from the size. `statSync` follows a link the shim keeps, and `lstatSync` reports it as one: `isSymbolicLink()` is true and `size` is the length of its target. In a Worker it needs `crossOriginIsolated`.",
           "report": "most Stats fields are fixed answers",
           "absent": false
         },
@@ -163,8 +163,8 @@
         {
           "level": "different",
           "members": ["writeFile"],
-          "note": "Writes what Node writes, a path, a descriptor or a `FileHandle`, with `flag`, `signal` and `flush`, and fails `ENOENT` for a folder that is not there. `mode` is checked and not kept, as no file here has a mode.",
-          "report": "mode is checked and not kept",
+          "note": "Writes what Node writes, a path, a descriptor or a `FileHandle`, with `flag`, `signal` and `flush`, and fails `ENOENT` for a folder that is not there. The `mode` of a file it makes is kept and not enforced.",
+          "report": "mode is kept and not enforced",
           "absent": false
         },
         {
@@ -177,14 +177,14 @@
         {
           "level": "different",
           "members": ["watch"],
-          "note": "Sees only the writes your own site made.",
+          "note": "Sees only the writes your own site made. In a folder or file the person picked, where other programs write too, it looks every two seconds instead, at most 200 entries a look, and tells what changed.",
           "report": "writes made outside this site are missed",
           "absent": false
         },
         {
           "level": "different",
           "members": ["chmod", "fchmod", "lchmod", "chmodSync", "lchmodSync"],
-          "note": "Check their arguments and that the path exists, then do nothing: no mode is stored. `lchmod` exists here, though Node on Linux has none.",
+          "note": "The mode is kept and `stat` answers it from then on; nothing enforces it, so a file without read bits is still read. The shim keeps it in `.orivon-shim-links/` at the site's root, so it outlives a reload and every page, Worker and tab of the site sees it, and the disk, a child process and other programs do not. `lchmod` exists here, though Node on Linux has none.",
           "report": "the mode is checked, never set",
           "absent": false
         },
@@ -198,7 +198,7 @@
         {
           "level": "different",
           "members": ["symlink", "symlinkSync"],
-          "note": "The shim keeps a link itself, as an empty file and an entry file of its own in `.orivon-shim-links/` at the site's root, so only the shim's own `fs` sees it: a WASI program, a child process and the disk see an empty file. A link that leads outside the site's files fails `EACCES` when it is followed, one that leads to a picked path is refused when followed, and none can be made under `/orivon/picked` (`EPERM`). `type` is accepted and changes nothing. A link another Worker or the page made is learnt when a `stat` or `lstat` meets its empty file. `symlinkSync` works on the page, and in a Worker it needs `crossOriginIsolated`.",
+          "note": "The shim keeps a link itself, as an empty file and an entry file of its own in `.orivon-shim-links/` at the site's root, so only the shim's own `fs` sees it: a WASI program, a child process and the disk see an empty file. A link that leads outside the site's files fails `EACCES` when it is followed, one that leads to a picked path is refused when followed, and none can be made under `/orivon/picked` (`EPERM`). `type` is accepted and changes nothing. A link another Worker, page or tab makes is known at once, and a read, listing or `stat` that could not be answered without it looks again. `symlinkSync` works on the page, and in a Worker it needs `crossOriginIsolated`.",
           "report": "links exist only for this site's own fs calls",
           "absent": false
         },
@@ -233,15 +233,15 @@
         {
           "level": "different",
           "members": ["link", "linkSync"],
-          "note": "Fail with `EPERM`, naming both paths, once the arguments are checked, the source exists and the destination is free, as on a volume with no hard links: no second name is made, and a library that falls back on a copy works. `linkSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `existsSync` does.",
+          "note": "Two names for one file, kept by the shim: the bytes move to a hidden file and each name leads to it, so a write through one is seen through the other, `nlink` and `ino` agree, and the last removal takes the bytes. A WASI program, a child process and the disk see each name as an empty file. A folder is `EPERM`, a taken name `EEXIST`, and a picked file or folder `EXDEV`. `linkSync` works on the page, and in a Worker it needs `crossOriginIsolated`.",
           "report": "hard links cannot be made",
           "absent": false
         },
         {
           "level": "different",
           "members": ["utimes", "futimes", "lutimes", "utimesSync", "lutimesSync"],
-          "note": "The times are kept in a table of this page or Worker, not on the disk. A `stat` of the file answers them, with the change time set to the call, until the file is written, removed or replaced: the table then finds another size or modification time and drops them. `rename` moves them. Another realm of the site, a WASI program, a child process and the disk never see them, and a reload loses them. The table holds 100000 files. `lutimes` sets the times of a link the shim keeps, `futimes` takes any open descriptor, and a time of `NaN` is left as it is. `utimesSync` and `lutimesSync` work on the page, and in a Worker they need `crossOriginIsolated`.",
-          "report": "times live in a table of this page or Worker",
+          "note": "The times are kept by the shim, and `stat` answers them until the file is written, removed or replaced; `rename` moves them. The shim keeps it in `.orivon-shim-links/` at the site's root, so it outlives a reload and every page, Worker and tab of the site sees it, and the disk, a child process and other programs do not. A time within 2 s of now also writes the file's first byte again (in a folder, makes and removes a file), so the disk's own time moves. `futimes` takes a descriptor from `open`, `lutimes` sets the times of a link the shim keeps, and a time of `NaN` is left as it is. `utimesSync` and `lutimesSync` work on the page, where they move the disk's time of a folder or an empty file only, and in a Worker they need `crossOriginIsolated`.",
+          "report": "times are kept by the shim, not on the disk",
           "absent": false
         },
         {
@@ -380,7 +380,7 @@
         {
           "level": "different",
           "members": ["mkdir"],
-          "note": "`mode` is checked and not kept, as no file here has a mode. The rest is Node's, including the first folder a `recursive` call made.",
+          "note": "`mode` is kept for every folder the call made, less the umask, and nothing enforces it. The rest is Node's, including the first folder a `recursive` call made.",
           "report": "mode is checked and not kept",
           "absent": false
         },
@@ -395,7 +395,7 @@
           "level": "different",
           "members": ["cp"],
           "note": "Answers as Node does, with its errors and its words, but a time that `preserveTimestamps` keeps lives in the page and only the shim's `stat` shows it, permission bits are not copied, and entries are copied in the order the folder lists them, so a copy that fails part way may stop with other files done. A link is copied as a link the shim keeps, its target resolved against the app's folder unless `verbatimSymlinks` is set.",
-          "report": "kept times live in the page, no permission bits are copied",
+          "report": "kept times are not the disk's, no permission bits are copied",
           "absent": false
         },
         {
@@ -429,7 +429,7 @@
         {
           "level": "different",
           "members": ["stat", "lstat"],
-          "note": "Only `size`, `mtime`, `isFile` and `isDirectory` are real. Every other field is a fixed value. `stat` follows a link the shim keeps, and `lstat` reports it as one: `isSymbolicLink()` is true and `size` is the length of its target.",
+          "note": "`mode`, the times, `nlink` and the owner (1000) are what Node shows for a file made under the usual umask, or what `chmod`, `utimes` and `link` set; `ino` is a hash of the path, and `dev`, `rdev`, `blksize` and `blocks` are fixed or worked out from the size. `stat` follows a link the shim keeps, and `lstat` reports it as one: `isSymbolicLink()` is true and `size` is the length of its target.",
           "report": "most Stats fields are fixed answers",
           "absent": false
         },
@@ -443,8 +443,8 @@
         {
           "level": "different",
           "members": ["writeFile"],
-          "note": "Writes what Node writes, a path, a descriptor or a `FileHandle`, with `flag`, `signal` and `flush`, and fails `ENOENT` for a folder that is not there. `mode` is checked and not kept, as no file here has a mode. The data may be an iterable, as in Node.",
-          "report": "mode is checked and not kept",
+          "note": "Writes what Node writes, a path, a descriptor or a `FileHandle`, with `flag`, `signal` and `flush`, and fails `ENOENT` for a folder that is not there. The `mode` of a file it makes is kept and not enforced. The data may be an iterable, as in Node.",
+          "report": "mode is kept and not enforced",
           "absent": false
         },
         {
@@ -457,14 +457,14 @@
         {
           "level": "different",
           "members": ["watch"],
-          "note": "Sees only the writes your own site made.",
+          "note": "Sees only the writes your own site made. In a folder or file the person picked, where other programs write too, it looks every two seconds instead, at most 200 entries a look, and tells what changed.",
           "report": "writes made outside this site are missed",
           "absent": false
         },
         {
           "level": "different",
           "members": ["chmod", "lchmod"],
-          "note": "Check their arguments and that the path exists, then do nothing: no mode is stored.",
+          "note": "The mode is kept and `stat` answers it from then on; nothing enforces it, so a file without read bits is still read. The shim keeps it in `.orivon-shim-links/` at the site's root, so it outlives a reload and every page, Worker and tab of the site sees it, and the disk, a child process and other programs do not.",
           "report": "the mode is checked, never set",
           "absent": false
         },
@@ -478,7 +478,7 @@
         {
           "level": "different",
           "members": ["symlink"],
-          "note": "The shim keeps a link itself, as an empty file and an entry file of its own in `.orivon-shim-links/` at the site's root, so only the shim's own `fs` sees it: a WASI program, a child process and the disk see an empty file. A link that leads outside the site's files fails `EACCES` when it is followed, one that leads to a picked path is refused when followed, and none can be made under `/orivon/picked` (`EPERM`). `type` is accepted and changes nothing. A link another Worker or the page made is learnt when a `stat` or `lstat` meets its empty file.",
+          "note": "The shim keeps a link itself, as an empty file and an entry file of its own in `.orivon-shim-links/` at the site's root, so only the shim's own `fs` sees it: a WASI program, a child process and the disk see an empty file. A link that leads outside the site's files fails `EACCES` when it is followed, one that leads to a picked path is refused when followed, and none can be made under `/orivon/picked` (`EPERM`). `type` is accepted and changes nothing. A link another Worker, page or tab makes is known at once, and a read, listing or `stat` that could not be answered without it looks again.",
           "report": "links exist only for this site's own fs calls",
           "absent": false
         },
@@ -492,8 +492,8 @@
         {
           "level": "different",
           "members": ["utimes", "lutimes"],
-          "note": "As `fs.utimes` and `fs.lutimes`: the times are kept in a table of this page or Worker, not on the disk, and only a `stat` of the file in this realm answers them.",
-          "report": "times live in a table of this page or Worker",
+          "note": "As `fs.utimes` and `fs.lutimes`.",
+          "report": "times are kept by the shim, not on the disk",
           "absent": false
         },
         {
@@ -506,7 +506,7 @@
         {
           "level": "different",
           "members": ["link"],
-          "note": "Fails with `EPERM`, naming both paths, once the arguments are checked, the source exists and the destination is free, as on a volume with no hard links: no second name is made.",
+          "note": "Two names for one file, kept by the shim: the bytes move to a hidden file and each name leads to it, so a write through one is seen through the other, `nlink` and `ino` agree, and the last removal takes the bytes. A WASI program, a child process and the disk see each name as an empty file. A folder is `EPERM`, a taken name `EEXIST`, and a picked file or folder `EXDEV`.",
           "report": "hard links cannot be made",
           "absent": false
         },

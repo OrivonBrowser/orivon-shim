@@ -86,10 +86,7 @@ import {
   fchownSync,
   lchown
 } from './ownership.js'
-import {
-  link,
-  linkSyncWith
-} from './hard-links.js'
+import { link, linkSync } from './hard-links.js'
 import {
   fdatasync,
   fdatasyncSync,
@@ -177,7 +174,7 @@ import {
 import type { NodeDirent } from './stats.js'
 import { Buffer } from 'buffer'
 import { encodingOf } from '../encoding.js'
-import { pathText, toLinkedConfinedPath, type PathLike } from './paths.js'
+import { pathText, toLinkedConfinedPath, type PathLike, throughNewLinksSync } from './paths.js'
 import { isRootPath, rootIsDirectoryError } from './root.js'
 import { readdirRecursiveCallback, readdirRecursiveSync, wantsRecursive } from './readdir-recursive.js'
 import { guardedSync, readWholeSync, retriedSync } from './sync-orivon.js'
@@ -229,7 +226,7 @@ export {
   fchownSync,
   lchown
 } from './ownership.js'
-export { link } from './hard-links.js'
+export { link, linkSync } from './hard-links.js'
 export {
   fdatasync,
   fdatasyncSync,
@@ -318,7 +315,8 @@ export function readFileSync (path: PathLike | number, options?: ReadFileOptions
   // orivon.fs call underneath it is not.
   const confined = toLinkedConfinedPath(path, 'open')
   if (isRootPath(confined)) rootIsDirectoryError('read')
-  const bytes = guardedSync(() => readWholeSync(confined), { syscall: 'open', path })
+  const { value: bytes } = throughNewLinksSync(path, 'open', 'fs.readFileSync', confined,
+    (at) => guardedSync(() => readWholeSync(at), { syscall: 'open', path }), (read) => read.length === 0)
   return decodeFile(bytes, encodingOf(options))
 }
 
@@ -713,11 +711,6 @@ export function chownSync (path: PathLike, uid: number, gid: number): void {
 
 export function lchownSync (path: PathLike, uid: number, gid: number): void {
   chownSyncWith(existsSync, 'lchown', path, uid, gid)
-}
-
-/** Always `EPERM` once the arguments, the source and the destination are checked (hard-links.ts). */
-export function linkSync (existingPath: PathLike, newPath: PathLike): never {
-  return linkSyncWith(existsSync, existingPath, newPath)
 }
 
 export function statfsSync (path: PathLike, options?: StatfsOptions & { bigint?: false }): ReturnType<typeof statfsSyncWith>

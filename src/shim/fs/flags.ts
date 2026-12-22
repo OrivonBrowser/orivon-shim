@@ -12,7 +12,7 @@
 // (handle.ts). O_DIRECT is EINVAL from the open: it asks for aligned, unbuffered I/O that no call here can promise.
 
 import { FS_CONSTANTS as C } from './constants.js'
-import { fsError } from './paths.js'
+import { fsError } from './errors.js'
 import { invalidValue } from './arguments.js'
 
 /** The bits dropped without a trace: nothing here could tell they were set. */

@@ -11,7 +11,9 @@ import type { Found } from './core.js'
 import { announceWrite, watchersExist } from './notices.js'
 import { READ_CHUNK } from './picked.js'
 import { guardedSync, syncFs, type SyncFileHandleWire, type SyncOrivonFs } from './sync-orivon.js'
-import { dropTimesUnder } from './times.js'
+import { FILE_MODE, keepNewMode, modeOf } from './modes.js'
+import { flushRecordsSync, setRecord } from './records.js'
+import { keyOf } from './store-keys.js'
 
 const API = 'fs.copyFileSync'
 
@@ -96,7 +98,10 @@ function copySync (from: string, to: string, flags: number): void {
     }
     closeQuietly(reader)
   }
-  if (target !== undefined) dropTimesUnder(target.identity)
+  if (target !== undefined) setRecord(keyOf(target.identity), null)
+  const mode = modeOf(source.identity, false)
+  if (mode !== FILE_MODE) keepNewMode(confinedTo, mode)
+  flushRecordsSync(API)
   announceWrite(confinedTo, existed)
 }
 
