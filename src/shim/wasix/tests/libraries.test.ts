@@ -60,6 +60,13 @@ describe('a program that loads libraries', () => {
     ].join('\n'))
   })
 
+  it('keeps a signal for a thread that is still linking its libraries', async () => {
+    const result = await run('signal')
+    expect(result.stderr).toBe('')
+    expect(result.stdout).toBe('caught while starting: 1\n')
+    expect(result.code).toBe(0)
+  })
+
   it('ends a program that calls a function nothing defines, as the reference does', async () => {
     const result = await run('unresolved')
     expect(result.stdout).toBe('one: constructed\nopened\n')
