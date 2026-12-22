@@ -8,6 +8,7 @@ import { createKernel, type RunningKernel } from '../wasix/kernel/kernel.js'
 import { createGuestWorker } from '../wasix/kernel/launch.js'
 import { programOf } from '../wasix/kernel/programs/index.js'
 import { signalName } from '../wasix/signal-names.js'
+import { terminalOf } from '../wasix/kernel/terminal.js'
 import { createOrivonClient } from './orivon-client.js'
 import { OutputAcks, type ParentChannel } from './parent.js'
 import type { SpawnProgram, SpawnStart, StreamName } from './protocol.js'
@@ -41,6 +42,8 @@ export async function runThreaded (start: SpawnStart, program: Extract<SpawnProg
     else if (message.type === 'signal') {
       const first = kernel?.processes.values().next().value
       if (first !== undefined) kernel?.sendSignal(first, message.signal)
+    } else if (message.type === 'resize' && kernel !== undefined) {
+      terminalOf(kernel)?.resize({ columns: message.columns, rows: message.rows })
     }
   })
   // A copy crosses, never `data` itself: the guest's memory is shared and cannot be transferred.
@@ -71,7 +74,7 @@ export async function runThreaded (start: SpawnStart, program: Extract<SpawnProg
     fail(`the program cannot be started: ${String((error as Error)?.message ?? error)}`)
     return
   }
-  parent.post({ type: 'started' })
+  parent.post({ type: 'started', takesSignals: true })
   const status = await kernel.ended
   if ('code' in status) parent.post({ type: 'exit', code: status.code, signal: null })
   else parent.post({ type: 'exit', code: null, signal: signalName(status.signal) })

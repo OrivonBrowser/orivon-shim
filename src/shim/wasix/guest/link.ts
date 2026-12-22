@@ -4,6 +4,7 @@
 import { NO_RESULT, PREVIEW1, SIGNATURES, THREADS, WASIX, type CallName } from '../abi.js'
 import { E } from '../errno.js'
 import { localFunctions } from './local/index.js'
+import { reentrant } from './reentry.js'
 import type { Guest, ImportFunction } from './types.js'
 
 const MODULES: ReadonlySet<string> = new Set([PREVIEW1, WASIX, THREADS])
@@ -42,8 +43,9 @@ export function createLink (guest: Guest): Link {
   return (module, name) => {
     if (!MODULES.has(module)) return unknown(module, name)
     const own = local.get(name)
-    if (own !== undefined) return typeof own === 'function' ? checked(own) : own
-    return Object.hasOwn(SIGNATURES, name) ? kernelCall(name as CallName) : unknown(module, name)
+    // Through reentrant: a stack rewound through a signal handler calls the handler again, not the import's work.
+    if (own !== undefined) return typeof own === 'function' ? reentrant(guest, checked(own)) : own
+    return Object.hasOwn(SIGNATURES, name) ? reentrant(guest, kernelCall(name as CallName)) : unknown(module, name)
   }
 }
 
