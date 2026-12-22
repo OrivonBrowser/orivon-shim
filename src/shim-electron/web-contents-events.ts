@@ -433,7 +433,8 @@ export function createContentsEvents (to: EventTargets): ContentsEvents {
     // The page of a frame that has not joined yet is heard once it has.
     if (wanted && page === undefined && !waiting) {
       waiting = true
-      void to.seat.whenHost().then(() => { waiting = false; sync() })
+      // A window closed before its page loaded rejects, and there is nothing to hear.
+      void to.seat.whenHost().then(() => { waiting = false; sync() }, () => {})
     }
   }
 

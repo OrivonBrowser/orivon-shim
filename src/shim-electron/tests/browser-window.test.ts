@@ -433,3 +433,20 @@ describe('a later BrowserWindow, with several pages', () => {
     expect(windows.adopt({ global: fakeWindow('https://app.example/about.html'), page: fakePageHost(tasks) }).window).toBe(about)
   })
 })
+
+describe('a window closed before its page loads', () => {
+  it('raises nothing, as in Electron, with a listener that waits for the page', async () => {
+    const unhandled: unknown[] = []
+    const note = (reason: unknown): void => { unhandled.push(reason) }
+    process.on('unhandledRejection', note)
+    try {
+      const { BrowserWindow, tasks } = make()
+      const window = new BrowserWindow({ show: false })
+      window.webContents.on('before-input-event', () => {})
+      window.close()
+      expect(window.isDestroyed()).toBe(true)
+      await tasks.drain()
+      expect(unhandled).toEqual([])
+    } finally { process.off('unhandledRejection', note) }
+  })
+})
