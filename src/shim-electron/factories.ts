@@ -11,6 +11,8 @@
 import { createAppCore } from './app.js'
 import { addSessionMembers } from './app-session-members.js'
 import { createWindowModel, viewsOf, windowOptions } from './browser-window.js'
+import { createServedPages } from './served-page.js'
+import { identityStep } from './identity.js'
 import { ClipboardItem } from './clipboard-item.js'
 import { createClipboard, ASYNC_FROM } from './clipboard.js'
 import { createCookieStorage, type CookieFs } from './cookie-storage.js'
@@ -332,6 +334,7 @@ const windowModel: CreateWindowModel = (env) => {
   })
   sessionPages.set(env.global, of)
   const model = createWindowModel(env, {
+    served: createServedPages(env, identityStep),
     pageRealm: (realm, contents) => { pages.add(realm, contents); of.add(realm, contents) },
     schemes: () => schemesOf(env.electron),
     openToOtherOrigins: (realm, contents, page) => {

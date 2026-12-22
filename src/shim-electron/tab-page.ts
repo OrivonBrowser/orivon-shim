@@ -16,6 +16,7 @@ import { openShownPage, refuseUnlisted, type ShownPage } from './shown-page.js'
 import { mirrorPage } from './tab-mirror.js'
 import type { SchemeTable } from './protocol.js'
 import { frameHost, readDataAddress, writePage } from './view-frame.js'
+import type { ServedDocument, ServedPages } from './served-page.js'
 import { matchPage, type PageSeat, type PageWindow } from './window-load.js'
 import type { Orivon } from '../contracts/capability-api.js'
 
@@ -44,6 +45,8 @@ export interface FramedSeatOptions {
   readonly moved?: (() => void) | undefined
   /** The schemes the app's `protocol` serves, where it has any. */
   readonly schemes?: (() => SchemeTable | undefined) | undefined
+  /** Puts a document `protocol`'s handler serves in a frame. */
+  readonly served?: ServedPages | undefined
   readonly report: (error: unknown) => void
 }
 
@@ -89,6 +92,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   /** `true` once the target's unjoined document has been reported. */
   let told = false
   let zoom = 1
+  let served: ServedDocument | undefined
   let color: string | undefined
   let address = ''
   let settle = { resolve: (_host: PageHost): void => {}, reject: (_error: unknown): void => {} }
@@ -123,6 +127,15 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     if (full && element !== undefined) stopMirror = mirrorPage(tab, element, global)
     settle.resolve(host)
     moved()
+    // After `moved`, so the listeners of `webContents` hear a navigation first and may refuse it.
+    if (served !== undefined && element !== undefined) served.watch(element as HTMLIFrameElement, leave)
+  }
+
+  /** The served page goes to `url`: a navigation of its own, or a reload. */
+  const leave = (url: string): void => {
+    if (closed) return
+    left()
+    try { open(url, read(url)) } catch (error) { settle.reject(error) }
   }
 
   const contentWindow = (): (PageWindow & { location: Location }) | undefined =>
@@ -130,7 +143,8 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
 
   /** A document that has loaded with no boot of the app's in it. */
   const loaded = (): void => {
-    if (closed || current !== undefined || shown !== undefined) return
+    // A served document is seated by the runtime its writing starts.
+    if (closed || current !== undefined || shown !== undefined || target?.kind === 'served') return
     const frame = contentWindow()
     let href: string | undefined
     try { href = frame?.location.href } catch {}
@@ -172,7 +186,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   }
 
   /** An iframe of the tab: at `path`, or empty. */
-  const addFrame = (path: string | undefined): HTMLIFrameElement => {
+  const addFrame = (path: string | undefined, source?: string): HTMLIFrameElement => {
     const document = tab.document
     if (document?.documentElement == null) {
       throw refuse('BrowserWindow.loadURL', 'desktop-shell', `window ${String(options.id)} cannot load: a window's page runs in a frame of the tab's document, and this realm has no document.`)
@@ -195,6 +209,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     }
     made.addEventListener('load', loaded)
     if (path !== undefined) made.setAttribute('src', new URL(path, new URL('/', tab.location?.href ?? document.baseURI)).href)
+    if (source !== undefined) made.setAttribute('src', source)
     document.documentElement.appendChild(made)
     return made
   }
@@ -222,30 +237,37 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
         'The first window is the tab and has the first listed page; a later one runs hidden, in a listed page of its own.')
   }
 
-  /** The handler's answer for the address, written into an empty frame. */
+  /** The handler's document, in a frame that first loads an empty document of its own (`served-page.ts`). */
   const writeServed = async (next: Target & { kind: 'served' }): Promise<void> => {
-    const answer = await options.schemes?.()?.serve(new Request(next.url))
-    if (answer === undefined || !answer.ok) throw refuse('webContents.loadURL', 'desktop-shell', `the app's handler did not serve '${next.url}'.`)
-    const html = await answer.text()
+    const schemes = options.schemes?.()
+    if (schemes === undefined || options.served === undefined) throw refuse('webContents.loadURL', 'desktop-shell', `no handler serves '${next.url}'.`)
+    const document = await options.served.load(next.url, schemes)
     if (closed || target !== next) return
-    const made = addFrame(undefined)
+    const Blobs = tab as unknown as { Blob?: typeof Blob, URL?: typeof URL }
+    const Url = Blobs.URL ?? URL
+    const empty = Url.createObjectURL(new (Blobs.Blob ?? Blob)(['<!doctype html>'], { type: 'text/html' }))
+    const made = addFrame(undefined, empty)
     keep(made)
-    const frame = made.contentWindow as unknown as PageWindow | null
-    if (frame === null) throw refuse('webContents.loadURL', 'desktop-shell', 'the frame of this window has no page to write.')
-    writePage(frame, html, next.url)
-    seated(frame as unknown as RealmGlobal, frameHost(frame, report))
+    await new Promise<void>((resolve) => { made.addEventListener('load', () => { resolve() }, { once: true }) })
+    Url.revokeObjectURL(empty)
+    if (closed || target !== next) return
+    served = document
+    await document.write(made)
   }
 
   const open = (url: string, next: Target): void => {
     address = url
     target = next
+    // A served document's frame hears its own navigations: the app's next page gets a frame of its own.
+    const wasServed = served !== undefined
+    served = undefined
     stopMirror()
     expectDocument()
     expected = true
     told = false
     // The address's query and hash are given to the page while it is held (`window-load.ts`), so the frame's address is the page's path alone.
     if (next.kind === 'listed') {
-      if (element === undefined || shown !== undefined) {
+      if (element === undefined || shown !== undefined || wasServed) {
         discard()
         keep(addFrame(next.path))
       } else contentWindow()?.location.assign(new URL(next.path, new URL('/', tab.location?.href ?? '')).href)
@@ -288,6 +310,8 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       const to = parsed(url)
       if (to !== undefined && to.hash !== '' && bare(url) === bare(from)) return 'history'
       const was = parsed(from)
+      // An address a handler answers is a document of its own, whatever its name.
+      if (to !== undefined && options.schemes?.()?.handles(to) === true && listedPage(url, options.pages, true) === undefined) return 'document'
       // A route of a single page app: the same site, no file the build lists, and no file name at all.
       if (to !== undefined && was !== undefined && !written(url) && matchPage(url, options.pages) === undefined &&
         to.protocol === was.protocol && to.host === was.host && !to.pathname.slice(to.pathname.lastIndexOf('/') + 1).includes('.')) return 'history'
@@ -296,7 +320,8 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     },
     reload: () => {
       if (shown !== undefined) shown.reload()
-      else if (target?.kind === 'written' || target?.kind === 'served') open(address, { ...target })
+      else if (target?.kind === 'served') leave(address)
+      else if (target?.kind === 'written') open(address, { ...target })
       else contentWindow()?.location.reload()
     },
     zoom: (factor) => {
@@ -309,6 +334,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
       current?.host.paint(backgroundColor)
     },
     style: (css) => shown?.style(css),
+    answered: () => served === undefined ? undefined : [served.status, served.statusText],
     onMove: (listener) => { moves.push(listener) },
     onLeave: (listener) => { leaving.push(listener) },
     close: () => {

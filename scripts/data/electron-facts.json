@@ -3834,6 +3834,280 @@
         "notify dismiss default",
         "notify action default,0,1"
       ]
+    },
+    "served-documents": {
+      "first": {
+        "rejected": null,
+        "url": "app://-/index.html",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/index.html"
+          ],
+          [
+            "did-navigate",
+            "app://-/index.html",
+            200,
+            "OK"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "page": {
+        "href": "app://-/index.html",
+        "origin": "app://-",
+        "protocol": "app:",
+        "host": "-",
+        "pathname": "/index.html",
+        "documentURL": "app://-/index.html",
+        "baseURI": "app://-/index.html",
+        "inline": true,
+        "classic": "app://-/classic.js",
+        "module": "app://-/module.js"
+      },
+      "kept": {
+        "cookie": "",
+        "idb": true
+      },
+      "reloaded": {
+        "rejected": null,
+        "url": "app://-/index.html",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/index.html"
+          ],
+          [
+            "did-navigate",
+            "app://-/index.html",
+            200,
+            "OK"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "after": {
+        "stored": "v",
+        "cookie": ""
+      },
+      "link": {
+        "rejected": null,
+        "url": "app://-/next",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/next"
+          ],
+          [
+            "will-navigate",
+            "app://-/next"
+          ],
+          [
+            "did-navigate",
+            "app://-/next",
+            200,
+            "OK"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "location": {
+        "rejected": null,
+        "url": "app://-/index.html",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/index.html"
+          ],
+          [
+            "will-navigate",
+            "app://-/index.html"
+          ],
+          [
+            "did-navigate",
+            "app://-/index.html",
+            200,
+            "OK"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "pushed": {
+        "rejected": null,
+        "url": "app://-/pushed",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/pushed"
+          ],
+          [
+            "did-navigate-in-page",
+            "app://-/pushed"
+          ]
+        ]
+      },
+      "missing": {
+        "rejected": null,
+        "url": "app://-/missing",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/missing"
+          ],
+          [
+            "did-navigate",
+            "app://-/missing",
+            404,
+            "Not Found"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "unknown": {
+        "rejected": null,
+        "url": "app://-/nothing",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/nothing"
+          ],
+          [
+            "did-navigate",
+            "app://-/nothing",
+            404,
+            "Not Found"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "fails": {
+        "rejected": null,
+        "url": "app://-/fails",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/fails"
+          ],
+          [
+            "did-navigate",
+            "app://-/fails",
+            500,
+            "Internal Server Error"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "throws": {
+        "rejected": "ERR_UNEXPECTED (-9) loading 'app://-/throws'",
+        "url": "app://-/throws",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/throws"
+          ],
+          [
+            "did-fail-load",
+            -9,
+            "ERR_UNEXPECTED",
+            "app://-/throws"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "errored": {
+        "rejected": "ERR_FAILED (-2) loading 'app://-/errored'",
+        "url": "app://-/errored",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/errored"
+          ],
+          [
+            "did-fail-load",
+            -2,
+            "ERR_FAILED",
+            "app://-/errored"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "redirect": {
+        "rejected": null,
+        "url": "app://-/next",
+        "events": [
+          [
+            "did-start-navigation",
+            "app://-/redirect"
+          ],
+          [
+            "did-navigate",
+            "app://-/next",
+            200,
+            "OK"
+          ],
+          [
+            "dom-ready"
+          ],
+          [
+            "did-finish-load"
+          ]
+        ]
+      },
+      "unhandled": {
+        "rejected": "ERR_FAILED (-2) loading 'other://-/x'",
+        "url": "app://-/next",
+        "events": [
+          [
+            "did-start-navigation",
+            "other://-/x"
+          ]
+        ]
+      }
     }
   }
 }

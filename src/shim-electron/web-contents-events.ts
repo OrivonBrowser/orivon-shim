@@ -7,7 +7,7 @@
 
 import { inEveryFrame, type FramePlace } from './page-frames.js'
 import { OWN_FRAMES } from './web-frame-main.js'
-import { electronEvent, type ElectronEvent, type PageSeat, type PageWindow } from './window-load.js'
+import { APP_ADDRESS, electronEvent, type ElectronEvent, type PageSeat, type PageWindow } from './window-load.js'
 
 export interface EventTargets {
   readonly contents: {
@@ -243,7 +243,9 @@ export function createContentsEvents (to: EventTargets): ContentsEvents {
     const api = page.navigation as any
     const onNavigate = (event: any): void => {
       if (to.quiet()) return
-      const url = String(event.destination?.url ?? '')
+      const href = String(event.destination?.url ?? '')
+      // A served page's address is the app's, not the site's (`served-page.ts`).
+      const url = (page as { [APP_ADDRESS]?: (href: string) => string })[APP_ADDRESS]?.(href) ?? href
       const inPlace = event.destination?.sameDocument === true || event.hashChange === true
       const details = { url, isSameDocument: inPlace, isMainFrame: true, frame: to.frame(), initiator: to.frame() }
       fire('did-start-navigation', details, url, inPlace, true, ...ids())

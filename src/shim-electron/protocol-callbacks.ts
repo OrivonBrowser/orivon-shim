@@ -23,6 +23,9 @@ const NET_ERRORS: Readonly<Record<number, string>> = {
   [-102]: 'ERR_CONNECTION_REFUSED', [-105]: 'ERR_NAME_NOT_RESOLVED', [-300]: 'ERR_INVALID_URL', [-324]: 'ERR_EMPTY_RESPONSE'
 }
 
+/** The number Chromium gives the net error `name`. */
+export const netErrorCode = (name: string): number => Number(Object.keys(NET_ERRORS).find((code) => NET_ERRORS[Number(code)] === name) ?? (name === 'ERR_UNEXPECTED' ? -9 : -2))
+
 export const netErrorText = (code: number): string => `net::${NET_ERRORS[code] ?? 'ERR_FAILED'}`
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !ArrayBuffer.isView(value)

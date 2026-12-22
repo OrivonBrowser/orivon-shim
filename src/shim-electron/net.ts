@@ -88,8 +88,10 @@ export function createSessionFetch (realm: NetRealm, api: string, main?: MainNet
     if (url !== undefined && init?.bypassCustomProtocolHandlers !== true && table?.handles(url) === true) {
       return await table.serve(new Request(typeof input === 'object' && input !== null && 'url' in input ? input as Request : url.href, init))
     }
-    // A file the site does not serve is read from the app's files.
-    if (url?.protocol === 'file:' && rewriteAppFileUrl(url.href) === url.href) {
+    // A file is read from the app's files. The site is asked for one of its own only where there is no `fs`, or for a
+    // range: it answers with a redirect to a scheme its policy lets no `fetch` follow once the app holds `fs`.
+    const ranged = new Headers(init?.headers).has('range')
+    if (url?.protocol === 'file:' && (rewriteAppFileUrl(url.href) === url.href || (main?.fs?.() !== undefined && !ranged))) {
       const method = init?.method ?? (input as { method?: string } | null)?.method ?? 'GET'
       if (method.toUpperCase() !== 'GET') throw new TypeError('net::ERR_UNKNOWN_URL_SCHEME')
       return await fileResponse({ page: async (path) => await realm.fetch!(path) as Response, fs: main?.fs ?? (() => undefined) }, pathOfFileUrl(url))

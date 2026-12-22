@@ -10,8 +10,13 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('protocol')('different', 'handle', 'The handler answers the pages\' `fetch` and `XMLHttpRequest`, the elements that load an address (`img`, `video`, ' +
     '`audio`, `source`, `track`, `iframe`, `script`, `link`, `embed`, their `src`, `href`, `srcset` and `poster`), `net.fetch`, `session.fetch` and ' +
     'a `webRequest` redirect. An element is given a `blob:` of the whole answer (media plays once it has all come), and reads back the address the ' +
-    'page wrote. A navigation or window load of the scheme, a stylesheet\'s `url()` and a worker\'s script are not served. `handle` of `http`, ' +
-    '`https` or `file` intercepts it, never the site\'s own origin, which the site serves.', 'served to fetch and elements, not to navigations'),
+    'page wrote. A window that loads an address of the scheme, and a link, `location` or a reload of the page it shows, runs the handler\'s document ' +
+    'in a frame of the Web3site with the preload and its scripts, at the address\'s path on the Web3site\'s origin (`location.protocol` and ' +
+    '`location.origin` are the Web3site\'s), with the handler answering its `fetch` of its own paths. A file whose bytes are the Web3site\'s own at ' +
+    'that path loads from there, modules, `import()` and `url()` included; a classic script made at run time or inline is evaluated (top-level `let` ' +
+    'is its own), a stylesheet or image made at run time is put in as `<style>` or `data:`, and a module made at run time does not run unless it ' +
+    'imports nothing. A form that posts is not sent, and a worker\'s script of a scheme address is not served. `handle` of `http`, `https` or ' +
+    '`file` intercepts it, never the site\'s own origin, which the site serves.', 'a served page has the Web3site\'s origin'),
   ...of('protocol')('different', 'registerSchemesAsPrivileged', 'Does nothing before `ready`, and throws after it as Electron does: every scheme is ' +
     'served the same, so no privilege changes what a page may do with it.', 'privileges change nothing'),
   ...of('protocol')('works', 'unhandle isProtocolHandled isProtocolRegistered isProtocolIntercepted unregisterProtocol uninterceptProtocol', '', ''),

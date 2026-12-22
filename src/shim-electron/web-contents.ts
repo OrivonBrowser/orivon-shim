@@ -19,7 +19,7 @@ import { createDebugger, type ElectronDebugger } from './web-contents-debugger.j
 import { createPageAudio, type PageAudio } from './page-audio.js'
 import type { CreateWindowModel, EventName, IpcMainLike, IpcSide, Listener, RealmGlobal, WebContentsLike } from './seams.js'
 import { unimplementedMember } from './unimplemented.js'
-import { createPageLoad, fileAddress, type LoadFileOptions, type PageLoad, type PageSeat, type PageWindow } from './window-load.js'
+import { APP_ADDRESS, createPageLoad, fileAddress, type LoadFileOptions, type PageLoad, type PageSeat, type PageWindow } from './window-load.js'
 
 /** What the window model's factory is given. */
 export type WindowEnv = Parameters<CreateWindowModel>[0]
@@ -278,6 +278,10 @@ export class WebContents extends EventEmitter implements WebContentsLike {
     const { address } = load
     // The page of an `about:` or `data:` address answers that address: the `location` of the frame it was written into is not it.
     if (address === '' || /^(about|data):/i.test(address) || seat.host()?.held !== false) return address
+    // A served page's history moves its address as Electron's does (`served-page.ts`).
+    const realm = seat.realm() as { location?: { href?: string }, [APP_ADDRESS]?: (href: string) => string } | undefined
+    const own = realm?.location?.href === undefined ? undefined : realm[APP_ADDRESS]?.(realm.location.href)
+    if (own !== undefined) return own
     const hash = seat.realm()?.location?.hash
     if (hash === undefined) return address
     const at = address.indexOf('#')

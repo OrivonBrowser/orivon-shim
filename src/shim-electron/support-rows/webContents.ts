@@ -45,7 +45,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'shows another site\'s page in a `<webview>` under the `web.embed` grant (with no preload and no Node), and fires the load events. ' + FRAMED +
     ' There a load of another page, or the same one again, opens a new document, whose preload and scripts run anew, and only a change of hash keeps ' +
     'it. The tab\'s own page cannot be replaced: a later load there moves it to another path, query or hash under the same scheme and host, with ' +
-    '`history.pushState` and a `popstate` event, and rejects for any other address. A page that is not listed is refused by name, except one of a scheme `protocol` serves: its handler\'s answer is written into the frame with no Node, and the scripts and style sheets it names by that scheme do not load, nor does a link or `location` of the page to that scheme. A view\'s first load opens its frame (see `WebContentsView`): a page ' +
+    '`history.pushState` and a `popstate` event, and rejects for any other address. A page that is not listed is refused by name, except one of a scheme `protocol` serves, whose handler\'s document runs in the frame with the preload and its scripts (see `protocol.handle`). A view\'s first load opens its frame (see `WebContentsView`): a page ' +
     '`orivon.json` lists, `about:blank`, or a `data:` address of HTML written into the frame; `loadFile` of a view takes a listed page, and any other ' +
     'address is refused. Of the options only `baseURLForDataURL` is read, for a `data:` address: it is the written page\'s `<base>` and the origin ' +
     'its requests are sent as, never the page\'s own origin or address, which are the Web3site\'s. A view\'s page of `about:blank` or a `data:` ' +

@@ -34,6 +34,7 @@ import { refuse } from './errors.js'
 import { createFullScreen, type FullScreen } from './full-screen.js'
 import { addStyle } from './insert-css.js'
 import { createReplaceableSeat } from './page-seat.js'
+import type { ServedPages } from './served-page.js'
 import type { BrowserWindowLike, CreateWindowModel, FrameJoin, FrameSeat, PageHost, RealmGlobal, WindowModel } from './seams.js'
 import type { SchemeTable } from './protocol.js'
 import { createFramedSeat, listedPage, otherSite, written, type FramedSeatOptions } from './tab-page.js'
@@ -72,6 +73,8 @@ export interface WindowModelOptions {
   readonly pageRealm?: (realm: RealmGlobal, contents: WebContents) => void
   /** The schemes the app's `protocol` serves. */
   readonly schemes?: () => SchemeTable | undefined
+  /** Puts a document a handler of `protocol` serves in a frame. */
+  readonly served?: ServedPages
 }
 
 /** The views of each window model, for the `electron` module. */
@@ -190,6 +193,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     pages,
     window: () => window,
     schemes: beside.schemes,
+    served: beside.served,
     register: (element, path, join) => {
       frames.set(element, { owner: window, contents: window.webContents, webSecurity: window[STATE].webSecurity, path, join })
       return () => { frames.delete(element) }
