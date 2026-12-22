@@ -95,7 +95,7 @@ function withBrotli<T extends Engine> (Base: T, name: string, brotli: () => unkn
     }
 
     /** A stream the page built with the global class is an instance of this one too. */
-    static [Symbol.hasInstance] (value: unknown): boolean { return value instanceof Base }
+    static override [Symbol.hasInstance] (value: unknown): boolean { return value instanceof Base }
   }
   Object.defineProperty(Named, 'name', { value: name })
   return Named as unknown as T

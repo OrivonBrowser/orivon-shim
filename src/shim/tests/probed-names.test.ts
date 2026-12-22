@@ -34,7 +34,7 @@ describe('the lookups made on any object', () => {
     }
   })
 
-  it.each(LOCAL.map((entry) => [entry.specifier, entry.implementation] as const))('answer nothing on %s', async (_specifier, implementation) => {
+  it.each(LOCAL.map((entry) => [entry.specifier, entry.implementation ?? ''] as const))('answer nothing on %s', async (_specifier, implementation) => {
     const loaded = await import(/* @vite-ignore */ implementation.replace(/^\.\//, '../')) as { default?: unknown }
     const module = loaded.default
     if (module === null || (typeof module !== 'object' && typeof module !== 'function')) return
