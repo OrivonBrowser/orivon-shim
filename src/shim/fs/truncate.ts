@@ -12,6 +12,7 @@ import { announce } from './notices.js'
 import { assertRootOpenAllowed, isRootPath } from './root.js'
 import { confineSync, fsError, pathText, type PathLike } from './paths.js'
 import { guardedSync, syncFs, trySyncFs } from './sync-orivon.js'
+import { toFsError } from './errors.js'
 import { fromEventLoop } from '../uncaught.js'
 
 /** Node's length: an integer, and never below zero (a negative length truncates to nothing). */
@@ -58,7 +59,13 @@ function rewriteOnPage (path: PathLike, length: unknown): void {
   if (stat.isDirectory) throw fsError('EISDIR', 'illegal operation on a directory', 'open', pathText(path))
   const size = lengthOf(length)
   if (size === stat.size) return
-  const bytes = new Uint8Array(size)
+  let bytes: Uint8Array
+  try {
+    bytes = new Uint8Array(size)
+  } catch {
+    // A length no buffer holds is one no quota holds either.
+    throw toFsError(Object.assign(new Error('the length exceeds the storage quota'), { name: 'OrivonError', code: 'internal', platformCode: 'ENOSPC' }), { syscall: 'ftruncate' })
+  }
   if (size > 0) bytes.set(guardedSync(() => fs.readFile(confined), { syscall: 'read' }).subarray(0, size))
   guardedSync(() => { fs.writeFile(confined, bytes) }, { syscall: 'ftruncate' })
   announce(confined, 'change')
