@@ -20,7 +20,7 @@
 // --target=wasm32-wasip1`, whose configurations are named `<test>+wasip1`.
 
 import { spawn } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { availableParallelism, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -117,7 +117,11 @@ async function pool (items, work) {
 }
 
 const readJson = path => existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}
-const writeJson = (path, data) => { writeFileSync(path, JSON.stringify(Object.fromEntries(Object.entries(data).sort()), null, 1) + '\n') }
+// Renamed into place: a run killed while it writes leaves the last whole record.
+const writeJson = (path, data) => {
+  writeFileSync(`${path}.part`, JSON.stringify(Object.fromEntries(Object.entries(data).sort()), null, 1) + '\n')
+  renameSync(`${path}.part`, path)
+}
 
 async function build (programs) {
   const results = readJson(join(OUT, 'build.json'))
