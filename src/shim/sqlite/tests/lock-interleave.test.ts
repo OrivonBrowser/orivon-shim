@@ -17,6 +17,7 @@ vi.setConfig({ testTimeout: 240_000 })
 
 const SYNCHRONOUS = Symbol.for('orivon.synchronous')
 const DEADLINE = Symbol.for('orivon.shim.call-deadline')
+const TOKEN = Symbol.for('orivon.shim.realm-token')
 const DB = 'shared.sqlite3'
 const SCHEMA = 'create table t (id integer primary key, body text); create table counter (total integer); insert into counter values (0)'
 const ASLEEP_MS = 60_000
@@ -39,18 +40,22 @@ let unsure = 0
 class Realm {
   db: Database | undefined
   dead = false
+  /** The realm's own name, which its modules keep on its global. */
+  token: unknown
   constructor (readonly kind: Kind, readonly DatabaseSync: typeof import('../database.js').DatabaseSync, public orivon: object) {}
 
   /** Runs `work` as this realm: its file calls are its own kind's. */
   run<T> (work: () => T): T {
-    const [outer, orivon, deadline] = [running, (globalThis as { orivon?: unknown }).orivon, (globalThis as Record<symbol, unknown>)[DEADLINE]]
+    const { orivon, [DEADLINE]: deadline, [TOKEN]: token } = globalThis as Record<PropertyKey, unknown>
+    const outer = running
     running = this
-    Object.assign(globalThis, { orivon: this.orivon, [DEADLINE]: undefined })
+    Object.assign(globalThis, { orivon: this.orivon, [DEADLINE]: undefined, [TOKEN]: this.token })
     try {
       return work()
     } finally {
       running = outer
-      Object.assign(globalThis, { orivon, [DEADLINE]: deadline })
+      this.token = (globalThis as Record<symbol, unknown>)[TOKEN]
+      Object.assign(globalThis, { orivon, [DEADLINE]: deadline, [TOKEN]: token })
     }
   }
 
@@ -246,6 +251,16 @@ describe.each(KINDS)('a %s beside a %s', (one, two) => {
     expect(attempt(a, 'rollback')).toBe('done')
     expect(attempt(b, "insert into t (body) values ('b')")).toBe('done')
     expect(a.run(() => a.open().prepare('select body from t').all())).toEqual([{ body: 'b' }])
+  })
+
+  it('two copies of the module in one realm, as two bundles of a page have, keep each other out', async () => {
+    const [a, b] = [await realm(one), await realm(two)]
+    a.token = b.token = 'the same realm'
+    expect(attempt(a, SCHEMA)).toBe('done')
+    expect(attempt(a, "begin; insert into t (body) values ('a')")).toBe('done')
+    expect(attempt(b, "insert into t (body) values ('b')")).toEqual(LOCKED)
+    expect(attempt(a, 'commit')).toBe('done')
+    expect(attempt(b, "insert into t (body) values ('b')")).toBe('done')
   })
 
   it('a read finds its answer when the other rolls back before any file call of it', async () => {
