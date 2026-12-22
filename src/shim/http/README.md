@@ -2,8 +2,11 @@
 
 **What lives here.** Node's `http` client and server.
 
-- **Client** ([`client.ts`](client.ts), [`agent.ts`](agent.ts), [`https.ts`](https.ts)): every
-  request runs over its own real `net.Socket` (a `TLSSocket` for `https`) and is never pooled.
+- **Client** ([`client.ts`](client.ts) `ClientRequest` and the `request`/`get` factory, [`client-socket.ts`](client-socket.ts)
+  what happens on its socket, [`agent.ts`](agent.ts) and [`https-agent.ts`](https-agent.ts) the pools,
+  [`proxy.ts`](proxy.ts) the `proxyEnv` option, [`options.ts`](options.ts) the argument forms,
+  [`https.ts`](https.ts)): Node's `_http_client`, `_http_agent` and `https.Agent` ported, over a `net.Socket` (a
+  `TLSSocket` for `https`) and llhttp ([`../llhttp/`](../llhttp/)).
 - **Server** ([`server.ts`](server.ts), [`server-connection.ts`](server-connection.ts),
   [`server-response.ts`](server-response.ts), [`outgoing-message.ts`](outgoing-message.ts)):
   `http.createServer` over `net.Server`, hence over `orivon.net.listen`. [`https-server.ts`](https-server.ts)
@@ -19,8 +22,16 @@
 **Why the server exists.** Node apps commonly run a small HTTP server of their own on loopback, to
 serve pages or an API to themselves, and a ported one cannot run without `http.createServer`.
 
+**Connections.** A request asks its agent for a socket (`agent.addRequest`), so an agent that overrides `addRequest`,
+`createSocket` or `createConnection`, a proxy agent among them, decides where it goes. The global agents keep
+connections alive (`keepAlive`, 5 s idle), as Node 24's do. `socket.ref()` and `socket.unref()` do nothing. `https`
+connects with `tls.connect`, so a TLS option it cannot honour fails the request by name; TLS over an existing socket is
+not available, so a proxy tunnel for an `https` request fails and the request is never sent straight out. No session is
+resumed and no `'keylog'` or `'session'` event comes.
+
 **What it depends on.** [`../../contracts/`](../../contracts/), [`../errors.ts`](../errors.ts),
-[`../node-errors.ts`](../node-errors.ts), [`../unimplemented.ts`](../unimplemented.ts),
+[`../node-errors.ts`](../node-errors.ts),
+[`../arg-errors.ts`](../arg-errors.ts), [`../llhttp/`](../llhttp/), [`../polyfills/async-resource.ts`](../polyfills/async-resource.ts), [`../unimplemented.ts`](../unimplemented.ts),
 [`../stream-bytes.ts`](../stream-bytes.ts), [`../uncaught.ts`](../uncaught.ts) and [`../net/`](../net/).
 
 **What it must never import.** `electron`, or [`../../broker/`](https://github.com/OrivonBrowser/orivon-mvp/tree/main/src/broker): see the parent

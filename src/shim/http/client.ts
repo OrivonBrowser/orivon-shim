@@ -57,6 +57,18 @@ export function timerDuration (msecs: unknown, name: string): number {
   return MAX_TIMEOUT
 }
 
+/**
+ * A proxy agent built on `agent-base` answers `protocol` from a getter that reads the call stack for Node's own
+ * `https.js`, which a bundle does not have: it would answer 'http:' inside an https request, and connect in clear.
+ */
+function computesProtocol (agent: object): boolean {
+  for (let at: object | null = agent; at !== null; at = Object.getPrototypeOf(at) as object | null) {
+    const found = Object.getOwnPropertyDescriptor(at, 'protocol')
+    if (found !== undefined) return found.get !== undefined
+  }
+  return false
+}
+
 /** An HTTP request through a proxy `proxyEnv` names: the path in absolute form, and the proxy's headers. */
 function rewriteForProxiedHttp (request: ClientRequest, options: RequestOptions): void {
   const agent = request.agent
@@ -116,13 +128,16 @@ export class ClientRequest extends OutgoingMessage {
     this.agent = agent as Agent | undefined
 
     const protocol = (merged.protocol as string | undefined) || defaultAgent.protocol
-    const expected = (this.agent?.protocol) || defaultAgent.protocol
+    const computed = this.agent !== undefined && this.agent !== null && computesProtocol(this.agent)
+    const expected = (computed ? protocol : this.agent?.protocol) || defaultAgent.protocol
     if (merged.path && INVALID_PATH.test(String(merged.path))) throw codedError(TypeError, 'ERR_UNESCAPED_CHARACTERS', 'Request path contains unescaped characters')
     if (protocol !== expected) throw codedError(TypeError, 'ERR_INVALID_PROTOCOL', `Protocol "${protocol}" not supported. Expected "${expected}"`)
 
-    const defaultPort = (merged.defaultPort as number | undefined) || this.agent?.defaultPort
+    const defaultPort = (merged.defaultPort as number | undefined) || (computed ? defaultAgent.defaultPort : this.agent?.defaultPort)
     const rest: RequestOptions = { __proto__: null, ...merged } as unknown as RequestOptions
     delete rest._defaultAgent
+    // What `agent-base` reads to choose TLS, where Node's stack tells it.
+    if (computed && protocol === 'https:') { rest.protocol = protocol; rest.secureEndpoint = true }
     const port = rest.port = merged.port || defaultPort || 80
     const host = rest.host = validateHost(merged.hostname, 'hostname') || validateHost(merged.host, 'host') || 'localhost'
     const setHost = merged.setHost !== undefined ? Boolean(merged.setHost) : merged.setDefaultHeaders !== false
