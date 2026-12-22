@@ -208,8 +208,10 @@ describe('a path from showSaveDialog', () => {
     expect(node.readFileSync(file, 'utf8')).toBe('saved')
 
     const raised: unknown[] = []
-    const nextTick = vi.spyOn(process, 'nextTick').mockImplementation(((callback: () => void) => {
-      try { callback() } catch (error) { raised.push(error) }
+    // Node hands over the messages of the test runner by the same call, so every callback still runs, with its arguments and in its turn.
+    const later = process.nextTick.bind(process)
+    const nextTick = vi.spyOn(process, 'nextTick').mockImplementation(((callback: (...args: unknown[]) => void, ...args: unknown[]) => {
+      later(() => { try { callback(...args) } catch (error) { raised.push(error) } })
     }) as typeof process.nextTick)
     try {
       fail = true
