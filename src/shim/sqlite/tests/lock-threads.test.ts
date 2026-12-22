@@ -75,7 +75,7 @@ async function thread (timing: object = {}): Promise<Thread> {
   let next = 0
   await new Promise<void>((resolve, reject) => {
     worker.once('error', reject)
-    worker.on('message', (message: { ready?: true, id: number }) => {
+    worker.on('message', (message: { ready?: true, id: number, value?: unknown, error?: object }) => {
       if (message.ready === true) resolve()
       else waiting.get(message.id)?.(message)
     })

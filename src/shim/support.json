@@ -3267,7 +3267,7 @@
         {
           "level": "partial",
           "members": ["DatabaseSync", "StatementSync"],
-          "note": "Open a database file only in a forked child or an isolated Worker, without WAL. `aggregate` throws.",
+          "note": "Open a database file only in a forked child or an isolated Worker, without WAL. One thread at a time reads or writes it. `aggregate` throws.",
           "report": "a file database needs a forked child or Worker",
           "absent": false
         },
