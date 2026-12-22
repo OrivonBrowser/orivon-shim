@@ -206,16 +206,17 @@ export function attachSocket (request: ClientRequest, socket: PooledSocket): voi
   })
 
   const onResponse = (head: ParsedResponseHead, keepAlive: boolean, upgradeHead: boolean): number => {
+    const response = new IncomingMessage(socket)
+    response.joinDuplicateHeaders = request.joinDuplicateHeaders
+    response._setHead(head)
+    response.req = request
+    // What follows is this message's, also when nobody will read it: the first response has had its end.
+    current = response
     // A second response: the server answered twice.
     if (request.res) {
       socket.destroy()
       return 0
     }
-    const response = new IncomingMessage(socket)
-    response.joinDuplicateHeaders = request.joinDuplicateHeaders
-    response._setHead(head)
-    response.req = request
-    current = response
     const answered = (): void => { request.observed?.answered(head.statusCode, head.statusMessage, head.httpVersion, pairsOf(head.rawHeaders)) }
     if (upgradeHead || request.method === 'CONNECT') {
       answered()
