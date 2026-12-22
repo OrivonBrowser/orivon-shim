@@ -6,6 +6,7 @@
 
 import type { FileStat } from '../../contracts/handles.js'
 import { keptTimes } from './times.js'
+import { systemMode } from '../system-programs.js'
 
 interface StatsFields<Value extends number | bigint> {
   readonly dev: Value
@@ -212,7 +213,7 @@ export function toNodeStats (stat: FileStat, identity = '', linkTarget?: string)
   const times = keptTimes(identity, stat)
   return new NewStats(
     1,
-    link ? S_IFLNK | 0o777 : stat.isDirectory ? S_IFDIR | 0o700 : S_IFREG | 0o600,
+    systemMode(identity) ?? (link ? S_IFLNK | 0o777 : stat.isDirectory ? S_IFDIR | 0o700 : S_IFREG | 0o600),
     1,
     0,
     0,

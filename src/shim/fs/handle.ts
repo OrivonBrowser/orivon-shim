@@ -49,6 +49,7 @@ import { closeBlockingSide, handleOverBlocking, openBlockingSide, openFiles, rea
 import { toFsError } from './errors.js'
 import { standardSides } from './std-descriptors.js'
 import { pickedOpen, pickedTarget, READ_CHUNK } from './picked.js'
+import { systemHandle } from './system-bin.js'
 import { fromEventLoop, queueFromEventLoop, throwUncaught } from '../uncaught.js'
 
 export type NodeCallback<T> = (error: Error | null, result?: T) => void
@@ -207,6 +208,8 @@ export class NodeFileHandle extends EventEmitter {
   // `path` is mapped by fs/paths.ts's `confine`, the same as every other
   // fs call; the root ITSELF never reaches orivon.fs (fs/root.ts).
   private static async openFile (path: PathLike, flags: string): Promise<NodeFileHandle> {
+    const installed = systemHandle(path, flags)
+    if (installed !== undefined) return NodeFileHandle.register({ ...installed, cursor: new LocalCursor(0), flags }).handle
     const picked = pickedTarget(path, 'open')
     if (picked !== undefined) {
       const handle = await pickedOpen(picked, flags)
@@ -920,6 +923,8 @@ export class SyncNodeFileHandle {
   }
 
   private static openFile (path: PathLike, flags: string): SyncNodeFileHandle {
+    const installed = systemHandle(path, flags)
+    if (installed !== undefined) return new SyncNodeFileHandle(NodeFileHandle.register({ blocking: installed.blocking, cursor: new LocalCursor(0), path: installed.path, flags }))
     const confined = confineSync(path, 'open', 'fs.openSync')
     if (isRootPath(confined)) {
       assertRootOpenAllowed(flags)

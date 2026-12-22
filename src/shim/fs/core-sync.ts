@@ -28,6 +28,7 @@ import { nameIn } from './entry-name.js'
 import { kindOf, rememberStat } from './kind-cache.js'
 import { pickedExistsSync, pickedPresenceSync } from './picked.js'
 import { openHandleSync } from './handle.js'
+import { systemAccess, systemExists, systemFound, systemListing, systemMkdir, systemRealpath } from './system-bin.js'
 import { announce, announceWrite, watchersExist } from './notices.js'
 import { markRoot } from './root-index.js'
 import { listRootSync } from './root-list.js'
@@ -46,6 +47,8 @@ import { dirname, join } from 'path/posix'
 
 /** core.ts's findStat, blocking: `api` names the call that asked in the refusal where there is no synchronous channel. */
 export function findStatSync (path: PathLike, syscall: string, api: string, follows: boolean): Found {
+  const installed = systemFound(path, syscall)
+  if (installed !== undefined) return installed
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) return { stat: ancestorStat(), identity: ancestor.path }
   let confined = confineSync(path, syscall, api, follows)
@@ -144,6 +147,7 @@ function folderOrFileExistsSync (spelling: string): boolean {
 
 /** core.ts's doMkdir, blocking: the same answer, the first folder made when `recursive` made any. */
 export function doMkdirSync (path: PathLike, opts: MkdirOptions | undefined, call: FsCall = { syscall: 'mkdir', path }): string | undefined {
+  if (systemMkdir(path, opts)) return undefined
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) { assertAncestorMkdirAllowed(ancestor, opts); return undefined }
   const confined = confineSync(path, 'mkdir', 'fs.mkdirSync')
@@ -159,6 +163,8 @@ export function doMkdirSync (path: PathLike, opts: MkdirOptions | undefined, cal
 export function doReaddirSync (path: PathLike, options: ReaddirOptions & { withFileTypes: true }, syscall?: string, api?: string): readonly NodeDirent[]
 export function doReaddirSync (path: PathLike, options: ReaddirOptions | string | null | undefined, syscall?: string, api?: string): ReadonlyArray<string | Uint8Array | NodeDirent>
 export function doReaddirSync (path: PathLike, options: ReaddirOptions | string | null | undefined, syscall = 'scandir', api = 'fs.readdirSync'): ReadonlyArray<string | Uint8Array | NodeDirent> {
+  const installed = systemListing(path, options, syscall)
+  if (installed !== undefined) return installed
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) {
     const entry = ancestor.child
@@ -259,6 +265,8 @@ export function doRmdirSync (path: PathLike, opts: unknown): void {
 
 /** doRealpath's synchronous twin (core.ts's own doc comment has the detail): confirms the confined path, its links already followed, exists (over the twin's `stat`), then returns its normalised absolute path under the virtual root. */
 export function doRealpathSync (path: PathLike): string {
+  const installed = systemRealpath(path)
+  if (installed !== undefined) return installed
   const ancestor = ancestorOf(pathText(path))
   if (ancestor !== undefined) return ancestor.path
   const confined = confineSync(path, 'lstat', 'fs.realpathSync')
@@ -295,7 +303,8 @@ export function doUnlinkSync (path: PathLike): void {
   announce(confined, 'rename', true)
 }
 
-export function doAccessSync (path: PathLike, syscall = 'access', api = 'fs.accessSync'): void {
+export function doAccessSync (path: PathLike, syscall = 'access', api = 'fs.accessSync', mode?: unknown): void {
+  if (systemAccess(path, syscall, mode)) return
   if (ancestorOf(pathText(path)) !== undefined) return
   const confined = confineSync(path, syscall, api)
   if (isRootPath(confined)) return
@@ -314,6 +323,7 @@ export function doReadlinkSync (path: PathLike, options?: ReadFileOptions | stri
   const presence = pickedPresenceSync(path)
   if (presence === 'present') throw notALinkError(text)
   if (presence === 'absent') throw noSuchLinkError(text)
+  if (systemAccess(path, 'readlink')) throw notALinkError(text)
   try {
     if (ancestorOf(text) !== undefined) throw notALinkError(text)
     const confined = confineSync(path, 'readlink', 'fs.readlinkSync', false)
@@ -451,6 +461,8 @@ export function randomSuffix (): string {
 export function existsSyncCore (path: PathLike, readFileSyncFallback: (confined: string) => Uint8Array): boolean {
   const pickedAnswer = pickedExistsSync(path)
   if (pickedAnswer !== undefined) return pickedAnswer
+  const installed = systemExists(path)
+  if (installed !== undefined) return installed
   let confined: string
   try {
     if (ancestorOf(pathText(path)) !== undefined) return true

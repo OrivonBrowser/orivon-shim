@@ -159,9 +159,9 @@ async function * glob (pattern: string | readonly string[], options?: GlobOption
   yield * globIterate(pattern, options)
 }
 
-/** `mode` is accepted for Node signature parity; doAccess's own header says why it cannot be distinguished. */
-async function access (path: PathLike, _mode?: number): Promise<void> {
-  await doAccess(path)
+/** `mode` is read only for the system's programs (system-bin.ts); doAccess's own header says why elsewhere it is not. */
+async function access (path: PathLike, mode?: number): Promise<void> {
+  await doAccess(path, 'access', mode)
 }
 
 /** No mode to set (permissions.ts): succeeds after an existence check. */
