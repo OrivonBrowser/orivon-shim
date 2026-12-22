@@ -170,8 +170,11 @@ export function failedLoad (contents: Emitter, address: string, frame: LoadTarge
   }
 }
 
-/** The response code and status text `did-navigate` names: there is a response only for an address of the web. */
-const answered = (address: string): [number, string] => /^https?:/i.test(address) ? [200, 'OK'] : [-1, '']
+/** The response code and status text `did-navigate` names: there is a response for an address of the web, and for a file as Chromium reads it. */
+const answered = (address: string): [number, string] => /^(https?|file):/i.test(address) ? [200, 'OK'] : [-1, '']
+
+/** `address` as Chromium writes it: one of a host alone has the root's slash (`app://-/`). */
+const rooted = (address: string): string => address.replace(/^([a-z][a-z\d+.-]*:\/\/[^/?#]+)(?=[?#]|$)/i, '$1/')
 
 /** What a load is driven on: one `webContents`, the seat of its page, and its end of the IPC bus. */
 export interface LoadTarget {
@@ -397,21 +400,24 @@ export function createPageLoad (env: Pick<RuntimeEnv, 'task' | 'report'>, target
     get address () { return address },
     get loading () { return loading },
     get moving () { return moving },
-    load: async (url, options) => {
+    load: async (given, options) => {
+      const url = rooted(given)
       // Asked with nothing in progress, the load begins inside this call: the address is kept, or refused, before it returns.
       const run = queue(async () => {
         try {
           await (first === undefined ? firstLoad(url, options) : laterLoad(url, first.url))
         } catch (error) {
-          // A load that failed has stopped, as Electron says after `did-fail-load`.
-          if (loading) {
-            loading = false
-            env.task(() => { fire(contents, 'did-stop-loading') })
-          }
+          const begun = loading
+          loading = false
+          env.task(() => {
+            failedLoad(contents, url, frame, env.report, error)
+            if (!begun) return
+            // The page Electron shows in the place of one that failed finishes loading as any other.
+            for (const event of ['dom-ready', 'did-finish-load', 'did-stop-loading']) fire(contents, event)
+          })
           throw error
         }
       })
-      void run.catch((error: unknown) => { env.task(() => { failedLoad(contents, url, frame, env.report, error) }) })
       return await run
     }
   }

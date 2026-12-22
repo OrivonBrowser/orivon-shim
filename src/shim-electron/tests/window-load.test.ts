@@ -125,6 +125,34 @@ describe('the first load of a window', () => {
     expect(seen[1]).toEqual([expect.objectContaining({ defaultPrevented: false }), true, 9, 7])
   })
 
+  it('names the address of a bare host with the root\'s slash, and a file as answered with 200', async () => {
+    for (const [given, address, ...status] of [['app://-', 'app://-/', -1, ''], ['mem://h?a=1#b', 'mem://h/?a=1#b', -1, ''], ['file:///orivon/app/a.html', 'file:///orivon/app/a.html', 200, 'OK']]) {
+      const { load, contents, tasks } = rig()
+      const heard: unknown[] = []
+      contents.on('did-navigate', (_event: unknown, ...args: unknown[]) => { heard.push(args) })
+      const loading = load.load(String(given))
+      expect(load.address).toBe(address)
+      await tasks.drain()
+      await loading
+      expect(heard).toEqual([[address, ...status]])
+    }
+  })
+
+  it('that fails once begun tells did-fail-load, then dom-ready, did-finish-load and did-stop-loading, as the page Electron shows for it does', async () => {
+    const error = Object.assign(new Error('ERR_UNEXPECTED (-9) loading \'app://-/throws\''), { errno: -9, code: 'ERR_UNEXPECTED' })
+    const tasks = manualTasks()
+    const { load, contents, tasks: own } = rig({ host: { ...fakePageHost(tasks, []), whenDomReady: async () => { throw error } } })
+    const heard: unknown[] = []
+    for (const name of ['did-fail-load', 'dom-ready', 'did-finish-load', 'did-stop-loading']) contents.on(name, (_event: unknown, ...args: unknown[]) => { heard.push([name, ...args.slice(0, 3)]) })
+    const loading = load.load('app://-/throws')
+    loading.catch(() => {})
+    await own.drain()
+    await expect(loading).rejects.toBe(error)
+    await own.drain()
+    expect(heard.map((each) => (each as unknown[]).slice(0, 3))).toEqual([['did-fail-load', -9, 'ERR_UNEXPECTED'], ['dom-ready'], ['did-finish-load'], ['did-stop-loading']])
+    expect([load.loading, load.address]).toEqual([false, 'app://-/throws'])
+  })
+
   it('is still loading inside a did-finish-load listener and no longer inside did-stop-loading', async () => {
     const { tasks, contents, load } = rig()
     const seen: boolean[] = []
