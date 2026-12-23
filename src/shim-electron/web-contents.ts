@@ -518,12 +518,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
    */
   get session (): unknown {
     const state = this[STATE]
-    const { session, partition } = state.chosen
-    if (typeof session === 'object' && session !== null) return session
-    const module = electronOf(state.env)?.session as { defaultSession?: unknown, fromPartition?: unknown } | null | undefined
-    const found = typeof partition === 'string' && partition !== '' && typeof module?.fromPartition === 'function'
-      ? (module.fromPartition as (name: string) => unknown)(partition)
-      : module?.defaultSession
+    const found = sessionFor(state.env, state.chosen)
     if (typeof found === 'object' && found !== null) return found
     state.noSession ??= unimplementedMember('webContents.session')
     return state.noSession
@@ -564,6 +559,15 @@ export function dropDocument (contents: WebContents): boolean {
   if (seat.crash === undefined) return false
   seat.crash()
   return true
+}
+
+/** The session `choice` names, as `webContents.session` reads it; `undefined` where the runtime has none. */
+export function sessionFor (env: WindowEnv, { session, partition }: SessionChoice): unknown {
+  if (typeof session === 'object' && session !== null) return session
+  const module = electronOf(env)?.session as { defaultSession?: unknown, fromPartition?: unknown } | null | undefined
+  return typeof partition === 'string' && partition !== '' && typeof module?.fromPartition === 'function'
+    ? (module.fromPartition as (name: string) => unknown)(partition)
+    : module?.defaultSession
 }
 
 /** Puts `contents` in the session its window's `webPreferences` names (`session` or `partition`), as the window is constructed. */

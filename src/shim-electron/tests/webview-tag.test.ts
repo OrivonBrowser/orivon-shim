@@ -11,6 +11,7 @@ import { until, type HeldPage } from './support/held-page.js'
 import { electronOf, frameOf, loadFrame, openTab, type Site } from './support/hidden-page.js'
 import { guestElement, type GuestElement } from './support/guest-element.js'
 import { openIsolatedFrames, type IsolatedFrames } from './support/isolated-frame.js'
+import { proxyOn } from './support/proxied-session.js'
 
 const APP = '/orivon/app/.orivon/install/app'
 const CONFIG: BootConfig = {
@@ -262,5 +263,36 @@ describe('a guest that is a page of the app\'s own', () => {
     expect([(frame.view as any).tag.getTitle(), has('orivon'), has('require'), has('process'), has(RUNTIME_GLOBAL)]).toEqual(['Apart', false, false, false, false])
     expect((tab.view as any).guest.getURL()).toBe('data:text/html,<title>Apart</title><p>x</p>')
     expect(log.filter((line) => line.startsWith('window preload'))).toEqual(['window preload /main.html'])
+  })
+})
+
+describe('a <webview> of a page in a frame, in a session with a proxy', () => {
+  const add = (frame: HeldPage, src: string): HTMLElement => {
+    const tag = frame.document.createElement('webview')
+    tag.setAttribute('src', src)
+    frame.document.body.appendChild(tag)
+    return tag
+  }
+
+  it('of another site is not loaded: no element of the browser is made, and the page\'s element says why', async () => {
+    const { tab, frame, log, made } = await open(page(''))
+    proxyOn((electronOf(tab) as any).session.defaultSession)
+    const tag = frame.document.createElement('webview')
+    const failed: unknown[] = []
+    tag.addEventListener('did-fail-load', (event) => { failed.push((event as unknown as { errorCode: number }).errorCode) })
+    tag.setAttribute('src', 'https://other.test/a')
+    frame.document.body.appendChild(tag)
+    await until('the failure', () => failed.length > 0)
+    expect([failed, made.length, log.filter((line) => line.startsWith('did-attach'))]).toEqual([[-130], 0, []])
+  })
+
+  it('of a page of the app\'s own is not sent to another site by loadURL', async () => {
+    const { app, tab, frame, log, made } = await open(page(''))
+    proxyOn((electronOf(tab) as any).session.defaultSession)
+    const tag = add(frame, 'guest.html') as HTMLElement & { loadURL: (url: string) => Promise<void> }
+    await loadFrame(app, tab, 2, '<!doctype html><html><head><title>Guest</title></head><body></body></html>', GUEST_MARK)
+    await until('the guest', () => log.includes('did-attach 2'))
+    await expect(tag.loadURL('https://other.test/b')).rejects.toThrow('ERR_PROXY_CONNECTION_FAILED')
+    expect(made.length).toBe(0)
   })
 })

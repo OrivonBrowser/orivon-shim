@@ -47,6 +47,8 @@ export interface GuestSeat {
 
 export interface GuestDeps {
   readonly tab: RealmGlobal
+  /** The session `preferences` name, read before a guest is made. */
+  readonly session: (preferences: Preferences) => unknown
   /** A new `webContents` over `seat`, with the next id, in the session `preferences` name; `popups` is `false` for one that opens none. */
   readonly contents: (seat: PageSeat, preferences: Preferences, popups: boolean) => WebContents
   readonly seat: (guest: GuestSeat) => PageSeat
@@ -160,6 +162,12 @@ export function createGuests (deps: GuestDeps): Guests {
     const asked = electronEvent()
     try { host.emit('will-attach-webview', asked, preferences, params) } catch (error) { deps.report(error) }
     if (asked.defaultPrevented) return undefined
+    // The browser would load another site around the session's proxy. Refused before anything is made: the browser's own element must not be written to.
+    const address = String(params.src ?? '')
+    if (otherSite(deps.tab, address) && proxyRefusal(deps.session(preferences), address) !== undefined) {
+      tell('did-fail-load', { errorCode: -130, errorDescription: 'ERR_PROXY_CONNECTION_FAILED', validatedURL: address, isMainFrame: true })
+      return undefined
+    }
     let element: HTMLElement | undefined
     /** `true` once the browser's element answers its methods. */
     let ready = false
@@ -218,13 +226,6 @@ export function createGuests (deps: GuestDeps): Guests {
 
     const seat = native === undefined ? deps.seat({ contents: () => contents, preferences, framed, closed }) : overElement(deps.tab, native, framed)
     const contents = deps.contents(seat, preferences, popups)
-    // The browser would load another site around the session's proxy.
-    const address = String(params.src ?? '')
-    if (otherSite(deps.tab, address) && proxyRefusal((contents as { session?: unknown }).session, address) !== undefined) {
-      contents.close()
-      tell('did-fail-load', { errorCode: -130, errorDescription: 'ERR_PROXY_CONNECTION_FAILED', validatedURL: address, isMainFrame: true })
-      return undefined
-    }
     dress(contents, host, popups, () => element, () => ready)
     if (typeof params.useragent === 'string' && params.useragent !== '') contents.setUserAgent(params.useragent)
     let bundles: BundleRef[] = []
@@ -391,7 +392,31 @@ export function createGuests (deps: GuestDeps): Guests {
           if (params.src !== src) tag.setAttribute('src', String(params.src))
         })
       }
+      hold(tag, guest)
       return true
+    }
+    /** A proxy set since the guest was shown: its element, which the browser loads itself, is sent to no other site. */
+    const hold = (tag: HTMLElement, guest: TagGuest): void => {
+      const session = (): unknown => (guest.contents as { session?: unknown }).session
+      const refused = (address: unknown): Error | undefined => {
+        if (!live.has(tag)) return undefined
+        let href: string
+        try { href = new URL(String(address), document.baseURI).href } catch { return undefined }
+        return otherSite(realm, href) ? proxyRefusal(session(), href) : undefined
+      }
+      const element = tag as unknown as { loadURL: (url: unknown, options?: unknown) => Promise<void> }
+      const load = element.loadURL
+      const set = tag.setAttribute
+      Object.assign(tag, {
+        loadURL: (url: unknown, options?: unknown) => {
+          const error = refused(url)
+          return error === undefined ? load.call(tag, url, options) : Promise.reject(error)
+        },
+        setAttribute: (name: string, value: string) => {
+          if (String(name).toLowerCase() !== 'src' || refused(value) === undefined) set.call(tag, name, value)
+        }
+      })
+      Object.defineProperty(tag, 'src', { configurable: true, enumerable: true, get: () => srcOf(tag), set: (value: unknown) => { tag.setAttribute('src', String(value)) } })
     }
     const leaving = new Observer(() => {
       for (const [tag, guest] of live) {

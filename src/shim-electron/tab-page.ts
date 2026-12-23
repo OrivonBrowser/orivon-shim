@@ -43,6 +43,8 @@ export interface FramedSeatOptions {
   /** The listed page an address that names none by its path stands for: the first window's own page, loaded as `app://-/` or from a developer's server. */
   readonly same?: ((address: string) => { readonly path: string } | undefined) | undefined
   readonly window: () => Emitter | undefined
+  /** The session of a page that has no window: a `<webview>`'s guest. */
+  readonly session?: (() => unknown) | undefined
   /** Called with each element made to hold a page, and with `undefined` as it goes. */
   readonly framed?: ((element: HTMLElement | undefined) => void) | undefined
   /** Has the documents of `element` join through `join`; `path` names the page expected there. Answers what forgets it. */
@@ -278,7 +280,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   /** The page of another site, under the `web.embed` grant. */
   const showSite = async (next: Target, url: string): Promise<void> => {
     await refuseUnlisted(options.orivon, url)
-    const proxied = proxyRefusal((options.window() as { webContents?: { session?: unknown } } | undefined)?.webContents?.session, url)
+    const proxied = proxyRefusal(options.session?.() ?? (options.window() as { webContents?: { session?: unknown } } | undefined)?.webContents?.session, url)
     if (proxied !== undefined) throw proxied
     // The browser gives the tab its `<webview>` once the document is parsed.
     await parsedDocument(tab)
