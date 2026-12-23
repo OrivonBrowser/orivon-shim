@@ -1,13 +1,15 @@
 // Electron's `clipboard`, in the form of the version the app was built for: from Electron 44 it is the W3C shape
 // (`read`, `write` and `has` over `ClipboardItem`s, every answer a promise), before it the synchronous text, HTML,
 // image, RTF and buffer calls. Both sets of names exist either way. What is written reaches the system clipboard
-// through `clipboard-system.ts`; what is read is `clipboard-mirror.ts`'s. See README.md's Design notes.
+// through `clipboard-system.ts`; what is read is `clipboard-mirror.ts`'s, filled from the system by `clipboard-read.ts`
+// where the person allows. See README.md's Design notes.
 
 import { REFUSED_MEMBERS } from './generated/refused-members.js'
 import { Buffer } from 'buffer'
 
 import { BOOKMARK, ClipboardItem, type ClipboardValue } from './clipboard-item.js'
 import { createMirror, textContents, type Contents, type Mirror, type MirrorDocument } from './clipboard-mirror.js'
+import { createClipboardReader, type ClipboardReader } from './clipboard-read.js'
 import { createSystemClipboard, type SystemDeps } from './clipboard-system.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
@@ -75,8 +77,8 @@ function selectionMirror (document: ClipboardDeps['document']): Mirror {
   return { read: () => contents, write: (next) => { contents = next }, settled: async () => {}, onReplaced: () => {}, follow: () => {}, copied: () => {} }
 }
 
-/** `clipboard` over `mirror`; `system` puts a write where other programs see it. */
-function facade (deps: ClipboardDeps, mirror: Mirror, system: (contents: Contents) => Promise<void>): ElectronClipboard {
+/** `clipboard` over `mirror`; `system` puts a write where other programs see it, `reader` fills the mirror from there. */
+function facade (deps: ClipboardDeps, mirror: Mirror, system: (contents: Contents) => Promise<void>, reader?: ClipboardReader): ElectronClipboard {
   const { images } = deps
   const async = deps.electron >= ASYNC_FROM
 
@@ -86,15 +88,29 @@ function facade (deps: ClipboardDeps, mirror: Mirror, system: (contents: Content
   }
   /** A write of the older, synchronous names: nothing to wait for. */
   const put = (contents: Contents): void => { void write(contents) }
-  const value = (type: string): string | Uint8Array | undefined => mirror.read().get(type)
+  /** What the mirror holds, after telling the reader that the app reads. */
+  const now = (): Contents => {
+    reader?.use()
+    return mirror.read()
+  }
+  /** The same once what may be read has been, for the calls that answer a promise. */
+  const settled = async (): Promise<Contents> => {
+    reader?.use()
+    await reader?.ready()
+    await mirror.settled()
+    return mirror.read()
+  }
+  const value = (type: string): string | Uint8Array | undefined => now().get(type)
+  /** RTF and a buffer's formats never come from the system, so reading one does not say the app reads it. */
+  const held = (type: string): string | Uint8Array | undefined => mirror.read().get(type)
 
   return {
-    readText: async ? async () => { await mirror.settled(); return textOf(value('text/plain')) } : () => textOf(value('text/plain')),
+    readText: async ? async () => textOf((await settled()).get('text/plain')) : () => textOf(value('text/plain')),
     writeText: async
       ? async (text: string) => { await write(textContents(String(text))) }
       : (text: string) => { put(textContents(String(text))) },
     read: async
-      ? async () => { await mirror.settled(); return [itemOf(mirror.read())] }
+      ? async () => [itemOf(await settled())]
       : (format: string) => textOf(value(String(format))),
     write: async
       ? async (items: unknown) => {
@@ -111,26 +127,26 @@ function facade (deps: ClipboardDeps, mirror: Mirror, system: (contents: Content
         put(contents)
       },
     has: async
-      ? async (type: string) => { await mirror.settled(); return mirror.read().has(String(type)) }
-      : (format: string) => mirror.read().has(String(format)),
+      ? async (type: string) => (await settled()).has(String(type))
+      : (format: string) => now().has(String(format)),
     clear: () => { put(textContents('')); mirror.write(new Map()) },
 
     readHTML: () => textOf(value('text/html')),
     writeHTML: (markup: string) => { put(new Map([['text/html', String(markup)]])) },
-    readRTF: () => textOf(value('text/rtf')),
+    readRTF: () => textOf(held('text/rtf')),
     writeRTF: (text: string) => { put(new Map([['text/rtf', String(text)]])) },
     readImage: () => {
       const bytes = value('image/png') ?? value('image/jpeg')
       return bytes === undefined ? images.createEmpty() : images.createFromBuffer(bytesOf(bytes))
     },
     writeImage: (image: ClipboardImage) => { if (!image.isEmpty()) put(new Map([['image/png', image.toPNG()]])) },
-    readBuffer: (format: string) => bytesOf(value(String(format))),
+    readBuffer: (format: string) => bytesOf(held(String(format))),
     writeBuffer: (format: string, buffer: Uint8Array) => {
       if (!(buffer instanceof Uint8Array)) throw new TypeError('buffer must be a node Buffer')
       const type = String(format)
       put(new Map([[type, isText(type) ? textOf(buffer) : new Uint8Array(buffer)]]))
     },
-    availableFormats: () => [...mirror.read().keys()]
+    availableFormats: () => [...now().keys()]
   }
 }
 
@@ -167,7 +183,8 @@ export function createClipboard (deps: ClipboardDeps, made?: (mirror: Mirror) =>
   mirror.onReplaced(() => { system.drop() })
   made?.(mirror)
 
-  const known = named(facade(deps, mirror, system.write))
+  const reader = createClipboardReader({ document: deps.document, navigator: deps.navigator, mirror, waiting: system.pending })
+  const known = named(facade(deps, mirror, system.write, reader))
   const other = named(facade(deps, selectionMirror(deps.document), async () => {}))
   if (deps.electron < ASYNC_FROM) takeType(known, other)
   const selection = refusingProxy(other, (member) => notConsidered(`clipboard.selection.${member}`), REFUSED_MEMBERS.clipboard ?? [])
