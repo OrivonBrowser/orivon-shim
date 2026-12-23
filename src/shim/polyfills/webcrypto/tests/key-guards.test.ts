@@ -6,6 +6,13 @@ import { KeyObject } from '../../crypto-key-object.js'
 import { subtle } from '../index.js'
 import { openOaep } from '../rsa-sha3.js'
 
+// OpenSSL's raw RSA, recorded: its private operation is the one that blinds.
+const rsa = vi.hoisted(() => ({ runs: [] as boolean[] }))
+vi.mock('../../../crypto-engine/keys-pkey.js', async (original) => {
+  const actual = await original<typeof import('../../../crypto-engine/keys-pkey.js')>()
+  return { ...actual, rsaRaw: (...args: Parameters<typeof actual.rsaRaw>) => { rsa.runs.push(args[1]); return actual.rsaRaw(...args) } }
+})
+
 type Subtle = any // eslint-disable-line @typescript-eslint/no-explicit-any
 const shim = subtle as Subtle
 const real = node.subtle as Subtle
@@ -106,16 +113,16 @@ describe('KMAC verify of an empty signature', () => {
 describe('RSA with SHA-3', () => {
   const generate = async (name: string, usages: string[]): Promise<CryptoKeyPair> => await shim.generateKey({ name, hash: 'SHA3-256', modulusLength: 1024, publicExponent: new Uint8Array([1, 0, 1]) }, false, usages)
 
-  it('blinds its private operation', async () => {
+  it('runs its private operation in OpenSSL, which blinds it', async () => {
     const oaep = await generate('RSA-OAEP', ['encrypt', 'decrypt'])
     const pss = await generate('RSA-PSS', ['sign', 'verify'])
     const sealed = await shim.encrypt('RSA-OAEP', oaep.publicKey, data)
-    const random = vi.spyOn(globalThis.crypto, 'getRandomValues')
+    rsa.runs.length = 0
     expect(new Uint8Array(await shim.decrypt('RSA-OAEP', oaep.privateKey, sealed))).toEqual(data)
-    expect(random).toHaveBeenCalled()
-    random.mockClear()
+    expect(rsa.runs).toEqual([true])
+    rsa.runs.length = 0
     await shim.sign({ name: 'RSA-PSS', saltLength: 0 }, pss.privateKey, data)
-    expect(random).toHaveBeenCalled()
+    expect(rsa.runs).toEqual([true])
   })
 
   it('runs no public operation on a key OpenSSL runs none with', async () => {
