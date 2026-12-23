@@ -571,6 +571,12 @@ an origin of its own reports what it copied over its agent's port. A page cannot
 (`scripts/data/electron-facts.json`, `page-clipboard`). `clipboard.selection` is a mirror of its own that follows the
 page's selection; nothing in a page writes that clipboard.
 
+**Where the person allows reading, the mirror is filled from the system (`clipboard-read.ts`).** Nothing is read before
+the app calls a function that reads; the person is asked at the first such call that follows a click (`web-ask.ts`, the
+one way the package asks), and the system's text, HTML and PNG are then read at each such call, when the window gets the
+focus and after a copy, cut or paste in the page. A synchronous call answers what the mirror holds, so it can be old. An
+answer whose text is the mirror's is the same copy, which keeps the RTF and custom formats a page cannot read.
+
 **An image is its pixels per scale factor (`native-image.ts`, `image-codecs.ts`).** Premultiplied BGRA, as Skia keeps
 them, so `toBitmap` and `createFromBitmap` are Electron's; PNG is `fast-png`'s and JPEG `jpeg-js`'s, both synchronous,
 as `nativeImage`'s calls are. What a running Electron answers to the odd arguments is recorded
@@ -599,7 +605,13 @@ that holds the trash reject with Electron's message and the reason after it.
 the scheme answers it, and the root's `color-scheme` is set; `system` puts every original back.
 
 **`powerMonitor` reads sleep off the clocks (`power-monitor.ts`)** and counts idle time from input on the tab's page, so
-an app that locks an idle person out errs towards locking.
+an app that locks an idle person out errs towards locking. Where the person allows the site to know whether they are
+idle, `IdleDetector` says instead; `screen` lists every display through `getScreenDetails()` in the same way
+(`screen.ts`). Both ask at the first call that follows a click.
+
+**The tab's marks (`tab-marks.ts`).** `app.setBadgeCount` is the web's badge, `BrowserWindow.setProgressBar` of the first
+window and `webContents.openDevTools` are `orivon.app`'s, which a browser that does not offer them leaves undefined; the
+developer tools open only while a click or a key press is handled, and a page cannot close or see them.
 
 **IPC is two-sided, as in Electron (`ipc.ts`).** A page's `send`, `invoke`, `sendSync` and `postMessage` reach its
 `webContents`, `webContents.ipc`, then `ipcMain` (through `ipcMain.emit` as it stands at delivery), never the page's own
@@ -686,6 +698,7 @@ person chooses it, which Electron's does not.
 Windows, and the members of a window, a `webContents`, `app` and a session that nothing else gives).** Each was measured in
 a running Electron (the `exports-*` and `notification` cases). A name Electron has on macOS or Windows alone reads
 `undefined`, as on Linux. `webUtils.getPathForFile` answers a picked path (`picked-paths.ts`) over the file's own bytes, so a
-dropped file is read and never written. A `Notification` is a card in the page layer: a site that holds grants is refused
-the browser's own. `findInPage` marks with the CSS highlight API, and `sendInputEvent` dispatches untrusted events and does
+dropped file is read and never written. A `Notification` is the browser's own where the person allows the site to
+notify, asked at the first `show()`, which waits for no answer: until then a card in the page layer, as is one with `actions` or `hasReply`, which the
+browser's cannot draw (`notification.ts`). `findInPage` marks with the CSS highlight API, and `sendInputEvent` dispatches untrusted events and does
 by hand what the browser does on real input.

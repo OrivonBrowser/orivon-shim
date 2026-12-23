@@ -28,6 +28,8 @@ export interface SystemClipboard {
   writing: () => boolean
   /** Forgets a write that is still waiting for a click. */
   drop: () => void
+  /** `true` while a write waits for a click or for the browser's answer. */
+  pending: () => boolean
 }
 
 /** What a page may put on the clipboard of others beside text: PNG, and a custom type named `web <type>`. */
@@ -122,6 +124,7 @@ export function createSystemClipboard (deps: SystemDeps): SystemClipboard {
       }
     },
     writing: () => copying,
-    drop: () => { waiting = undefined }
+    drop: () => { waiting = undefined },
+    pending: () => waiting !== undefined
   }
 }

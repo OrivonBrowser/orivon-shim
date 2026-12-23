@@ -73,9 +73,10 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('app')('different', 'showAboutPanel setAboutPanelOptions', '`showAboutPanel` draws a panel over the page with the app\'s name and version, or what ' +
     '`setAboutPanelOptions` gave: `applicationName`, `applicationVersion`, `copyright`, `credits` and `website`, as text. The icon and the other ' +
     'options are not drawn.', 'an About panel drawn in the page'),
-  ...of('app')('inert', 'setBadgeCount setUserTasks isAccessibilitySupportEnabled isEmojiPanelSupported', 'Do nothing and answer `false`: a tab shows ' +
-    'no badge and has no task list, and a page cannot tell whether accessibility support is on.', 'does nothing and answers false', { returns: false }),
-  ...of('app')('inert', 'getBadgeCount badgeCount', 'Answer `0`: a tab shows no badge.', 'always 0', { returns: 0 }),
+  ...of('app')('inert', 'setUserTasks isAccessibilitySupportEnabled isEmojiPanelSupported', 'Do nothing and answer `false`: a tab has no task ' +
+    'list, and a page cannot tell whether accessibility support is on.', 'does nothing and answers false', { returns: false }),
+  ...of('app')('different', 'setBadgeCount getBadgeCount badgeCount', 'The web\'s badge, on the app\'s tab and icon: 0 and no count take it ' +
+    'away. Where the browser shows an app no badge, `setBadgeCount` answers `false` and the count stays 0.', 'the web\'s badge, where the browser shows it'),
   ...of('app')('inert', 'isUnityRunning', 'Answers `false`, as Electron did on a Linux desktop that is not Unity: a tab is in no desktop\'s ' +
     'launcher. Electron 44 has no such function; it is here for an app written for an older one.', 'always false', { returns: false }),
   ...of('app')('inert', 'isHardwareAccelerationEnabled', 'Answers `true`.', 'always true', { returns: true }),
