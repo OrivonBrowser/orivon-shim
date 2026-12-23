@@ -96,7 +96,7 @@ function screens (start: 'prompt' | 'granted', answer: Answer = 'granted') {
     return details
   })
   const realm = { navigator, getScreenDetails, screen: { width: 1000, height: 800 }, addEventListener: view.addEventListener.bind(view) }
-  return { is, details, getScreenDetails, screen: createScreen(realm as ScreenRealm) }
+  return { is, details, getScreenDetails, screen: createScreen(realm as unknown as ScreenRealm) }
 }
 
 describe('screen\'s displays, where the person allows them', () => {
