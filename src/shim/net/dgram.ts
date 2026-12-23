@@ -25,7 +25,7 @@ function settingsOf (typeOrOptions: unknown): Partial<SocketOptions> {
   return settings
 }
 
-/** createSocket('udp4' | 'udp6' | options[, messageListener]). `udp6` is an IPv4 socket: udpBind has no IPv6. */
+/** createSocket('udp4' | 'udp6' | options[, messageListener]). `udp6` is an IPv4 socket in a browser without IPv6 ones. */
 export function createSocket (typeOrOptions: unknown, messageListener?: (msg: Buffer, rinfo: unknown) => void): Socket {
   return new BoundSocket(udpBind, undefined, settingsOf(typeOrOptions), messageListener)
 }

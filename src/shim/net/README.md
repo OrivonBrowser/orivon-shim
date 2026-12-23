@@ -18,7 +18,9 @@ README's "What it must never import".
 a proxy, so `socket.ts` and `dgram-socket.ts` give the Node members a porting app is likely to hit
 as real methods, present so feature detection (`typeof socket.setBroadcast === 'function'`) still
 works. `ref`/`unref` are no-ops returning `this`, as Node's contract allows. The options of a dgram socket
-are in [`dgram-options.ts`](dgram-options.ts): those that only tune how a datagram travels (`setTTL`, `setMulticastTTL`,
+are in [`dgram-options.ts`](dgram-options.ts). `setTTL` goes with each datagram (`Datagram.ttl`) when it is below 64, the
+system's usual limit: a limit that cuts no path short is left off, because a datagram that names one is refused on the
+person's proxy or tunnel. Those that only tune how a datagram travels (`setMulticastTTL`,
 `setMulticastLoopback`, `setBroadcast`, `setMulticastInterface`, the two buffer sizes) check their arguments and the socket's
 state as Node does, change nothing, and answer what Node answers. The browser sends and receives with its own settings and
 refuses every datagram to a multicast or broadcast address, so no setting could change what is sent. A membership of a
@@ -199,6 +201,11 @@ each other's locks, so between them a server is there while a channel named afte
 ([`../fs/socket-entries.ts`](../fs/socket-entries.ts)), a file holding a mark that `fs` reads as a socket. A Worker
 that is ended without closing is noticed through its locks. That is what the platform specifies and Node's own locks
 do not do for a waiting request, so no test here covers it: *provisional* until a run in the browser shows it.
+
+**A `udp6` socket is an IPv6 socket where the browser opens one** (`family`), of both versions unless `ipv6Only` or bound
+to `::1`. The browser names an IPv4 sender in the plain form and takes an IPv4 destination in it, so the socket writes
+`::ffff:a.b.c.d` to the app and strips it from a send. Whether a socket is IPv6 is read from the address its handle
+reports.
 
 **[`dgram-socket.ts`](dgram-socket.ts) follows the states of Node's `lib/dgram.js`**, and [`dgram-args.ts`](dgram-args.ts)
 validates a `send` before the broker sees it: the broker's write path drops a malformed datagram silently. A send, a
