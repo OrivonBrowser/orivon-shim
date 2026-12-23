@@ -51,7 +51,8 @@ import { createProtocol, schemeTable, type SchemeTable } from './protocol.js'
 import { createSafeStorage, type SafeStorageNode } from './safe-storage.js'
 import { createScreen, type ScreenRealm } from './screen.js'
 import type { CreateWindowModel, ModuleFactory, RealmGlobal, RuntimeApi, RuntimeEnv, RuntimeFactories } from './seams.js'
-import { appUserAgent, createSession, sessionConnections, type ElectronSession } from './session.js'
+import { appLogin, proxyLayer } from './proxy-realm.js'
+import { appUserAgent, createSession, sessionConnections, sessionProxy, type ElectronSession } from './session.js'
 import { createSessionPages, type SessionPages } from './session-pages.js'
 import { createServiceWorkerWatch, type ServiceWorkerWatch } from './session-service-workers.js'
 import type { DownloadFs } from './download-item.js'
@@ -314,6 +315,7 @@ function sessionNetwork (global: RealmGlobal, electron: RuntimeEnv['electron'], 
     dns: () => runtimeModule<Lookup>(global, 'dns'),
     hooks: () => webRequestHooks(of()?.webRequest),
     connections: () => sessionConnections(of()),
+    proxy: () => sessionProxy(of()),
     warn: (message) => { warn(message) }
   }
 }
@@ -366,7 +368,7 @@ const windowModel: CreateWindowModel = (env) => {
       const sent = network(contents)
       return {
         hooks: () => sent.hooks?.(),
-        deps: { node: sent.node, cookies: () => cookieAccess(sent.cookies()), userAgent: sent.userAgent, hooks: sent.hooks, connections: sent.connections, schemes: sent.schemes, warn: sent.warn }
+        deps: { node: sent.node, cookies: () => cookieAccess(sent.cookies()), userAgent: sent.userAgent, hooks: sent.hooks, connections: sent.connections, proxy: sent.proxy, schemes: sent.schemes, warn: sent.warn }
       }
     }
   })
@@ -406,6 +408,7 @@ const windowModel: CreateWindowModel = (env) => {
         userAgent: sent.userAgent,
         hooks: sent.hooks,
         connections: sent.connections,
+        proxy: sent.proxy,
         schemes: sent.schemes,
         webContents: contents,
         origin: page?.origin,
@@ -441,6 +444,12 @@ const sessionModule: ModuleFactory = ({ global, config, electron, app, windows, 
       folder: () => folder === '' ? sessionData() : folder.startsWith('/') ? folder : `${sessionData()}/${folder}`
     }, 'Custom Dictionary.txt'),
     sessionData,
+    proxy: (session: ElectronSession) => ({
+      layer: () => proxyLayer(runtimeOf(global)),
+      home: () => global.location?.origin,
+      userAgent: () => appUserAgent(session) ?? browserUserAgent(global.navigator),
+      login: async (challenge, url) => await appLogin(electron().app as never, challenge, url, report)
+    }),
     preload: config === null
       ? undefined
       : (api, path) => preloadBundle(global, config, api, path),

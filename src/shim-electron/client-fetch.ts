@@ -20,6 +20,7 @@
 
 import { markOtherSite } from './answer-source.js'
 import type { Connections } from './connections.js'
+import type { AskLogin, ProxyRoute } from './proxy-route.js'
 import type { CookieAccess } from './session-cookies.js'
 import type { SchemeTable } from './protocol.js'
 import { internalRedirect, netError, type AnswerHead, type Asker, type HookTrip, type Outgoing, type RequestHooks } from './web-request.js'
@@ -89,6 +90,10 @@ export interface ClientOptions {
   readonly answered?: ((head: AnswerHead) => void) | undefined
   /** The session's open connections: each request's is noted there until it is closed, so the session can close it. */
   readonly connections?: Connections | undefined
+  /** The session's proxy: each address of the request goes the way it says. */
+  readonly proxy?: ProxyRoute | undefined
+  /** Asked for a proxy's password in place of the app's `'login'`, as `net.request` asks its own listener. */
+  readonly proxyLogin?: AskLogin | undefined
 }
 
 const MAX_REDIRECTS = 20
@@ -106,7 +111,7 @@ const setCookieLines = (raw: readonly string[]): string[] => raw.filter((_, at) 
  * its reason. The connection is noted in `connections` until it is closed; closing it from there fails the request, or
  * its answer's body, with the error it is given.
  */
-function send (node: NodeLayer, url: URL, method: string, headers: ReadonlyMap<string, string>, body: Uint8Array | undefined, signal: AbortSignal, connections?: Connections): Promise<Answer> {
+function send (node: NodeLayer, url: URL, method: string, headers: ReadonlyMap<string, string>, body: Uint8Array | undefined, signal: AbortSignal, connections?: Connections, override?: Record<string, unknown>): Promise<Answer> {
   return new Promise((resolve, reject) => {
     let answered: NodeAnswer | undefined
     const client = url.protocol === 'https:' ? node.https : node.http
@@ -116,7 +121,8 @@ function send (node: NodeLayer, url: URL, method: string, headers: ReadonlyMap<s
       port: url.port === '' ? undefined : Number(url.port),
       path: `${url.pathname}${url.search}`,
       method,
-      headers: Object.fromEntries(headers)
+      headers: Object.fromEntries(headers),
+      ...override
     }, (answer) => {
       signal.removeEventListener('abort', stop)
       answered = answer
@@ -296,7 +302,8 @@ export async function clientFetch (options: ClientOptions, first: URL, request: 
     }
     if (body !== undefined) headers.set('content-length', String(body.length))
     else headers.delete('content-length')
-    let answer: Answer = await send(node, url, method, headers, body, signal, options.connections).catch((error: unknown) => { throw fail(error) })
+    const dial = async (given: ReadonlyMap<string, string>, override?: Record<string, unknown>): Promise<Answer> => await send(node, url, method, given, body, signal, options.connections, override)
+    let answer: Answer = await (options.proxy === undefined ? dial(headers) : options.proxy.through(url, headers, dial, signal, options.proxyLogin)).catch((error: unknown) => { throw fail(error) })
     if (trip !== undefined) {
       const { body: stream } = answer
       const head = await trip.headersReceived(sent, answer).catch((error: unknown) => { stream.destroy(); throw fail(error) })

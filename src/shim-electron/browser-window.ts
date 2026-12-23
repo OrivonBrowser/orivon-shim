@@ -54,7 +54,7 @@ import type { BundleRef } from './boot-contract.js'
 import type { BrowserWindowLike, CreateWindowModel, FrameJoin, FrameSeat, PageHost, RealmGlobal, WindowModel } from './seams.js'
 import type { SchemeTable } from './protocol.js'
 import { createFramedSeat, listedPage, otherSite, written } from './tab-page.js'
-import { WebContents, choosePreloads, chooseSession, destroyContents, sideOf, type WindowEnv } from './web-contents.js'
+import { WebContents, choosePreloads, chooseSession, destroyContents, sessionFor, sideOf, type WindowEnv } from './web-contents.js'
 import { createViews, ViewWindow, type ViewLike, type Views } from './web-contents-view.js'
 import { createGuests, type Guests, type Preferences } from './webview-guests.js'
 import { arrivedAddress, electronEvent, failedLoad, matchPage, type PageSeat, type PageWindow } from './window-load.js'
@@ -629,6 +629,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
 
   const guests: Guests = createGuests({
     tab: env.global,
+    session: (preferences) => sessionFor(pageEnv, preferences),
     contents: (seat, preferences, popups) => {
       const contents = new WebContents(popups ? pageEnv : { ...pageEnv, openPage: () => ({ view: null }) }, ++contentsMade, seat)
       chooseSession(contents, preferences)
@@ -643,6 +644,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       pages: listed,
       same: tabPage,
       window: () => undefined,
+      session: () => (contents() as { session?: unknown }).session,
       schemes: beside.schemes,
       served: beside.served,
       runtime: runtimeAddress,

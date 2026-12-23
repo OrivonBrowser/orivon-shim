@@ -8,12 +8,16 @@
 //   browser's CORS rule, judged after `onHeadersReceived` (`other-origins.ts`), and so through the hooks. It needs the
 //   site's network permission for the host. A page without web security is already through the client. A frame of
 //   another site is never answered by the shim: its document would have the app's origin (`answer-source.ts`).
+// - a session with a proxy hears every request of another origin the proxy takes, and the shim's client sends it
+//   through the proxy (`proxy-route.ts`, `proxy-page.ts`). What the browser fetches before the shim can act takes the
+//   ordinary route, and the console says so once; a frame of another site is not loaded.
 
 import { clientFetch } from './client-fetch.js'
 import { installSchemeElements, type ElementRealm } from './scheme-elements.js'
 import { openToSchemes, type SchemeRealm } from './scheme-fetch.js'
 import { isOpened, openToOtherOrigins, type OtherOriginsDeps } from './other-origins.js'
 import type { SchemeTable } from './protocol.js'
+import { installProxyPage, proxyRefusal, warnOnce, type ProxyPageRealm } from './proxy-page.js'
 import { heardBy } from './scheme-hooks.js'
 import { installSocketHooks } from './socket-hooks.js'
 import type { RealmGlobal } from './seams.js'
@@ -59,9 +63,24 @@ export function createPageRequests (deps: PageRequestsDeps): PageRequests {
     const origin = realm.location?.origin
     // What the app serves is heard by the session's hooks too, as a request of this page.
     const table = served === undefined ? undefined : heardBy(served, hooks, contents, origin)
-    /** Whether a listener of the page's session hears a request of this kind for `url`, which is another origin's. */
+    const proxied = (url: URL): boolean => network.proxy?.()?.applies(url) === true
+
+    /** Whether a listener or the proxy of the page's session takes a request of this kind for `url`, which is another origin's. */
     const heard = (url: URL, type: ResourceType): boolean =>
-      (url.protocol === 'http:' || url.protocol === 'https:') && url.origin !== origin && hooks()?.matches(url, type) === true
+      (url.protocol === 'http:' || url.protocol === 'https:') && url.origin !== origin && (proxied(url) || hooks()?.matches(url, type) === true)
+
+    /** A frame of another site in a session with a proxy, which is refused. */
+    const refused = (url: URL): Error | undefined => proxyRefusal(contents.session, url.href, network.warn)
+
+    /** What a listener is asked of an element the browser has begun to load, which no proxy is in time for. */
+    const begun = async (url: URL, type: ResourceType): Promise<URL> => {
+      if (proxied(url)) {
+        const error = framed(type) ? refused(url) : undefined
+        if (error !== undefined) throw error
+        warnOnce(contents, 'What the page\'s own file names (an image, a script, a stylesheet) is asked for by the browser before the shim can act, so it does not go through the session\'s proxy.', network.warn)
+      }
+      return await asked(url, type)
+    }
 
     /** Whether it is a document in the page: another site's is loaded by the browser, in its own origin, so a listener can stop it or send it elsewhere, and hears no more of it. */
     const framed = (type: ResourceType): boolean => type === 'subFrame' || type === 'object'
@@ -81,8 +100,13 @@ export function createPageRequests (deps: PageRequestsDeps): PageRequests {
     installSocketHooks(realm, { hooks, contents, origin, network })
     installSchemeElements(realm as unknown as ElementRealm, {
       wants: (url, type) => table?.handles(url) === true || (heard(url, type) && (framed(type) || network.node() !== undefined)),
-      goes: async (url, type) => table?.handles(url) === true || !framed(type) ? undefined : await asked(url, type),
-      asks: (url, type) => table?.handles(url) === true ? undefined : asked(url, type),
+      goes: async (url, type) => {
+        if (table?.handles(url) === true || !framed(type)) return undefined
+        const error = refused(url)
+        if (error !== undefined) throw error
+        return await asked(url, type)
+      },
+      asks: (url, type) => table?.handles(url) === true ? undefined : begun(url, type),
       load: async (url, type) => {
         if (table?.handles(url) === true) return await table.serve(new Request(url.href), type)
         const node = network.node()
@@ -96,9 +120,30 @@ export function createPageRequests (deps: PageRequestsDeps): PageRequests {
           page: false,
           schemes: table,
           hooks: rules === undefined ? undefined : { hooks: rules, asker: { resourceType: type, webContents: contents, initiatorOrigin: origin } },
-          connections: network.connections?.()
+          connections: network.connections?.(),
+          proxy: network.proxy?.()
         }, url, new Request(url.href))
       }
+    })
+    installProxyPage(realm as unknown as ProxyPageRealm, {
+      route: () => network.proxy?.(),
+      node: network.node,
+      userAgent: network.userAgent,
+      send: async (url, request) => {
+        const node = network.node()
+        if (node === undefined) return
+        const answer = await clientFetch({
+          node,
+          access: network.cookies(),
+          userAgent: network.userAgent(),
+          classes: globalThis,
+          page: true,
+          connections: network.connections?.(),
+          proxy: network.proxy?.()
+        }, url, request)
+        await answer.body?.cancel()
+      },
+      warn: network.warn
     })
   }
 
