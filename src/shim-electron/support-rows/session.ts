@@ -13,7 +13,14 @@ const HOOKED = 'Once a listener is set, a request for another origin than the si
   'loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. ' +
   'A request of a page for a scheme the app serves is shown around its handler: `fetch`, `XMLHttpRequest`, the elements the shim loads and ' +
   'a document the handler serves (`mainFrame`). ' +
-  'Never shown: one to the site\'s own origin that no handler answers, a navigation of the web, a stylesheet\'s `url()` and a WebSocket. The filter\'s `urls`, `excludeUrls` and ' +
+  'A page\'s `new WebSocket` to an address a filter takes is shown too (`webSocket`): the socket is `CONNECTING` until the listeners have answered. ' +
+  'Where only `onBeforeRequest`, `onResponseStarted`, `onCompleted` or `onErrorOccurred` take it, it is the browser\'s own socket, which needs no more ' +
+  'permission than before and whose events carry no headers. Where `onBeforeSendHeaders`, `onSendHeaders` or `onHeadersReceived` does, the shim\'s ' +
+  'client carries it, under the site\'s network permission for the host: `permessage-deflate` is not offered, `Sec-WebSocket-Key` is not among the ' +
+  'headers shown, `Connection`, `Upgrade` and the `Sec-WebSocket-*` headers leave as the handshake sets them whatever a listener gives back, a ' +
+  '`statusLine` given back changes no more than what later events show, and it sends the session\'s cookies, not the browser\'s. A Worker\'s ' +
+  'WebSocket is not shown, and main\'s global `WebSocket`, which is the tab page\'s, is, where Electron\'s is not. ' +
+  'Never shown: one to the site\'s own origin that no handler answers, a navigation of the web and a stylesheet\'s `url()`. The filter\'s `urls`, `excludeUrls` and ' +
   '`types` apply; the details are Electron\'s, without `frame` and `ip`.'
 
 /** The `about` of the export's module in `support.json`. */
@@ -86,23 +93,25 @@ export const MEMBERS: readonly SupportRow[] = [
     '`permissions.query`: a no refuses with `NotAllowedError`, and a yes goes on to the browser, which asks the person as ever. The handler cannot ' +
     'grant what the person did not.', 'can refuse; the person still grants'),
   ...each('session')('different', 'webRequest.onBeforeRequest', `${HOOKED} \`cancel\` fails the request as one the browser blocked, and \`redirectURL\` ` +
-    'sends it to that http or https address instead, with its method and body.', 'other origins only; cancel, redirectURL apply'),
+    'sends it to that http or https address instead, with its method and body; a WebSocket\'s `redirectURL` is ignored, as in Electron.',
+    'other origins and WebSockets; cancel applies'),
   ...each('session')('different', 'webRequest.onBeforeSendHeaders', `${HOOKED} The request leaves with the \`requestHeaders\` given back, the ` +
     'session\'s `Cookie` among them, and `cancel` fails it. Names are shown as HTTP/1.1 writes them (`User-Agent`) and read back in any case. The ' +
-    'browser\'s own headers (`Origin`, `Referer`, `Sec-Fetch-*`) are not among them unless the listener adds them.',
-    'other origins only; headers and cancel apply'),
-  ...each('session')('different', 'webRequest.onSendHeaders', `${HOOKED} It sees the headers as they leave.`, 'called for other origins only'),
+    'browser\'s own headers (`Origin`, `Referer`, `Sec-Fetch-*`) are not among them unless the listener adds them, except a WebSocket\'s `Origin`.',
+    'other origins and WebSockets; headers, cancel'),
+  ...each('session')('different', 'webRequest.onSendHeaders', `${HOOKED} It sees the headers as they leave.`, 'other origins and WebSockets'),
   ...each('session')('different', 'webRequest.onHeadersReceived', `${HOOKED} The answer carries the \`responseHeaders\` given back from then on, ` +
     'so a `Set-Cookie` taken out is not kept in the session, and `statusLine` beside them sets its status; `cancel` fails the request. Names are ' +
     'shown in lower case, as Chromium shows an answer that came over HTTP/2, and read back in any case.',
-    'other origins only; headers, status, cancel apply'),
-  ...each('session')('different', 'webRequest.onResponseStarted', HOOKED, 'called for other origins only'),
+    'other origins and WebSockets; headers, cancel'),
+  ...each('session')('different', 'webRequest.onResponseStarted', HOOKED, 'other origins and WebSockets'),
   ...each('session')('different', 'webRequest.onBeforeRedirect', `${HOOKED} A \`redirectURL\` of \`onBeforeRequest\` is one too, a 307 Internal ` +
     'Redirect.', 'called for other origins only'),
-  ...each('session')('different', 'webRequest.onCompleted', `${HOOKED} It is called once the body has been read whole; for a scheme the app serves, as the answer is handed over.`,
-    'called for other origins only'),
+  ...each('session')('different', 'webRequest.onCompleted', `${HOOKED} It is called once the body has been read whole; for a scheme the app serves, as the answer is handed over. For a WebSocket it is called as the socket opens, with \`error\` \`net::ERR_WS_UPGRADE\` as Electron gives it.`,
+    'other origins and WebSockets'),
   ...each('session')('different', 'webRequest.onErrorOccurred', `${HOOKED} \`error\` is Chromium's name for why: \`net::ERR_BLOCKED_BY_CLIENT\` ` +
-    'for a request a hook cancelled, `net::ERR_ACCESS_DENIED` for a host the site was not granted.', 'called for other origins only'),
+    'for a request a hook cancelled, `net::ERR_ACCESS_DENIED` for a host the site was not granted. A WebSocket that fails for another reason, ' +
+    'a host not granted included, says `net::ERR_FAILED`.', 'other origins and WebSockets'),
   ...each('session')('inert', 'setDevicePermissionHandler setDisplayMediaRequestHandler setBluetoothPairingHandler setCertificateVerifyProc ' +
     'setUSBProtectedClassesHandler',
     'The handler is never called: permissions are the ones the person granted the site, and the browser checks certificates itself.', 'never called: ' +

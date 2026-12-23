@@ -419,9 +419,17 @@ web security, and, once a first listener is set, the other-origin requests of ev
 the elements that load an address. Of an element the browser's parser made, and of a frame of another site, only
 `onBeforeRequest` hears: the browser has asked for it, or loads it itself. A request of a page for a scheme the app serves passes them too, around its handler
 (`scheme-hooks.ts`), where `onCompleted` is called as the answer is handed over. A request to the site's own origin that no
-handler answers, a navigation of the web, a stylesheet's `url()` and a WebSocket pass no hook. The client speaks HTTP/1.1, so `requestHeaders` names are written as HTTP/1.1 writes them,
+handler answers, a navigation of the web and a stylesheet's `url()` pass no hook. The client speaks HTTP/1.1, so `requestHeaders` names are written as HTTP/1.1 writes them,
 `responseHeaders` names in lower case as Chromium shows an HTTP/2 answer, and what a hook gives back is read without
 regard to case.
+
+**A page's `new WebSocket` passes the hooks too (`socket-hooks.ts`, `socket-facade.ts`).** The constructor is wrapped
+once some listener's filter could take a `ws:` or `wss:` address. A socket one takes is a `WebSocket` of the page that is
+`CONNECTING` until the listeners have answered. It is the browser's own socket behind it unless
+`onBeforeSendHeaders`, `onSendHeaders` or `onHeadersReceived` takes the address; then it is the shim's `http.WebSocket`
+(the realm's Node layer, under the site's network permission), which sends the headers the listeners leave and hands
+`onHeadersReceived` the server's answer before it is checked. The order and the answers are Electron's
+(`ProxyingWebSocket`): `redirectURL` is ignored, and `onCompleted` says `net::ERR_WS_UPGRADE` as the socket opens.
 
 **The schemes of an app are served in the page (`protocol.ts`, `protocol-callbacks.ts`, `scheme-fetch.ts`,
 `scheme-elements.ts`, `file-response.ts`).** A service worker sees only http(s), so nothing of the browser can ask an

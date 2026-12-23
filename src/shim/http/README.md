@@ -135,6 +135,9 @@ second argument may also be `{ protocols, headers }`; `dispatcher` is accepted a
   `Sec-WebSocket-Version`, `Sec-WebSocket-Protocol`, `Sec-Fetch-Mode`) replace the app's; `Host` is dropped and `Origin`
   passes. Names go out in lower case, where Node sends them as written. A `Sec-WebSocket-Protocol` given there with no
   `protocols` fails the connection, where Node opens it.
+- **A caller may hear the handshake** through the options' `Symbol.for('orivon.shim.websocketHandshake')` member: it is
+  given the server's answer before it is checked and answers the headers to check, or fails the connection; with
+  `exact`, no default header is added. `session.webRequest` of the `electron` package uses it.
 - **A port of 0** is refused as a dial of port 0 is (`ECONNREFUSED`, as the `cause`), and dials nothing: the request
   client reads 0 as the scheme's port.
 - **An `on*` attribute keeps a function and reads anything else back as `null`**, where Node reads an object back. A
