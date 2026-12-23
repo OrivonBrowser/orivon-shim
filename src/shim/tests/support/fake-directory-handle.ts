@@ -37,18 +37,18 @@ export function createFakeDirectoryHandle (): FakeDirectoryHandle {
     throw failure('notFound', 'ENOENT', `ENOENT: no such file or directory, stat '${path}'`)
   }
 
-  const handle: DirectoryHandle = {
+  const handle = {
     id: 'fake-directory-handle',
     closed: new Promise(() => {}),
     close: async () => {},
-    readdir: async (path) => {
+    readdir: (async (path?: string) => {
       calls.push(`readdir ${path ?? ''}`)
       const at = path === undefined ? '' : confine(path)
       if (!dirs.has(at)) throw failure('notFound', 'ENOENT', `ENOENT: no such file or directory, scandir '${at}'`)
       const names = new Set<string>()
       for (const entry of [...files.keys(), ...dirs]) if (entry !== '' && parentOf(entry) === at) names.add(entry.split('/').at(-1) as string)
       return [...names].sort()
-    },
+    }) as unknown as DirectoryHandle['readdir'],
     stat: async (path) => { calls.push(`stat ${path ?? ''}`); return statOf(path === undefined ? '' : confine(path)) },
     mkdir: async (path, opts) => {
       calls.push(`mkdir ${path}`)
@@ -109,7 +109,7 @@ export function createFakeDirectoryHandle (): FakeDirectoryHandle {
         sync: async () => { await sync(); flush() }
       }
     }
-  }
+  } satisfies Omit<DirectoryHandle, 'rmdir' | 'watch'> as DirectoryHandle
 
   return {
     handle,

@@ -148,18 +148,18 @@ export async function createRealDiskFs (existing?: string): Promise<RealDiskFs> 
   const resolve = (path: string): string => join(root, path)
   const guard = <T>(run: () => T): T => { try { return run() } catch (error) { mapError(error) } }
 
-  const fs: Orivon['fs'] = {
+  const fs = {
     readFile: async (path) => { denyIfRoot(path); try { return new Uint8Array(await readFile(resolve(path))) } catch (error) { mapError(error) } },
     writeFile: async (path, data) => { denyIfRoot(path); try { await writeFile(resolve(path), data) } catch (error) { mapError(error) } },
     readFileSync: (path) => { denyIfRoot(path); return guard(() => new Uint8Array(readFileSync(resolve(path)))) },
     open: async (path, flags) => { denyIfRoot(path); try { return wrapHandle(await open(resolve(path), flags), String(flags).startsWith('a')) } catch (error) { mapError(error) } },
     mkdir: async (path, opts) => { denyIfRoot(path); try { await mkdir(resolve(path), { recursive: opts?.recursive }) } catch (error) { mapError(error) } },
-    readdir: async (path) => { denyIfRoot(path); try { return await readdir(resolve(path)) } catch (error) { mapError(error) } },
+    readdir: (async (path: string) => { denyIfRoot(path); try { return await readdir(resolve(path)) } catch (error) { mapError(error) } }) as unknown as Orivon['fs']['readdir'],
     stat: async (path) => { denyIfRoot(path); try { return toFileStat(await stat(resolve(path))) } catch (error) { mapError(error) } },
     rm: async (path, opts) => { denyIfRoot(path); try { await rm(resolve(path), { recursive: opts?.recursive ?? false }) } catch (error) { mapError(error) } },
     rename: async (from, to) => { denyIfRoot(from); denyIfRoot(to); try { await rename(resolve(from), resolve(to)) } catch (error) { mapError(error) } },
     userSelected: (async () => { throw new Error('not used by nedb-storage.test.ts') }) as Orivon['fs']['userSelected']
-  }
+  } satisfies Omit<Orivon['fs'], 'rmdir' | 'utimes' | 'chmod'> as Orivon['fs']
 
   return {
     orivon: { version: 0, fs, app: undefined, net: undefined, id: undefined } as unknown as Orivon,
