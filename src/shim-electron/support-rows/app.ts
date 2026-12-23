@@ -90,7 +90,8 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('app')('different', 'getAccessibilitySupportFeatures getApplicationNameForProtocol', 'Answer an empty list and `\'\'`: a page cannot ask the system.', 'answers empty'),
   ...of('app')('works', 'getApplicationInfoForProtocol', 'Rejects with Electron\'s message, as Linux does for an address nothing handles.', ''),
   ...of('app')('different', 'resolveProxy', 'Is `session.defaultSession.resolveProxy`.', 'as session.resolveProxy'),
-  ...of('app')('different', 'setProxy', 'Is `session.defaultSession.setProxy`.', 'as session.setProxy'),
+  ...of('app')('different', 'setProxy', 'What the page\'s own file names is fetched by the browser on the person\'s own route, so the ' +
+    'app\'s proxy does not hide it. Is `session.defaultSession.setProxy`.', 'as session.setProxy', { level: 'security' }),
   ...of('app')('partial', 'importCertificate', 'Keeps a PKCS#12 file for the run, and answers `0`, a wrong password `-701`, a bad file `-708` and a missing one `-1`. ' +
     'The shim\'s TLS connections that bring no certificate of their own offer it through `select-client-certificate`, which fires as each is made ' +
     'whether or not the server asks, with no `webContents`; the browser\'s own requests do not use it.',

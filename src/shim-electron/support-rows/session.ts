@@ -55,7 +55,8 @@ export const MEMBERS: readonly SupportRow[] = [
     'will-download for download links and downloadURL', { events: ['will-download'] }),
   ...each('session')('different', 'downloadURL setDownloadPath getDownloadPath', 'As the `will-download` row says; `setDownloadPath` names the ' +
     'folder a download with no save path is written to.', 'through will-download'),
-  ...each('session')('different', 'setProxy', 'A proxy, a PAC script or `auto_detect` sends the session\'s requests that the shim can send ' +
+  ...each('session')('different', 'setProxy', 'What the page\'s own file names is fetched by the browser on the person\'s own route, so the app\'s proxy does not ' +
+    'hide it. A proxy, a PAC script or `auto_detect` sends the session\'s requests that the shim can send ' +
     'through it: `net.fetch`, `net.request`, `session.fetch`, its downloads, and every request to another origin of its pages (`fetch`, asynchronous ' +
     '`XMLHttpRequest`, the elements a script sets, `sendBeacon`, `WebSocket`). `proxyRules` and `proxyBypassRules` are read as Chromium reads ' +
     'them, `http`, `https`, `socks4`, `socks5` and `direct://` among them, loopback straight unless `<-loopback>`. It goes over Orivon\'s own route, ' +
@@ -68,12 +69,12 @@ export const MEMBERS: readonly SupportRow[] = [
     '`EventSource` are refused. No name behind a proxy is looked up outside it, SOCKS4 excepted, which Chromium looks up too. A `WebSocket` sends ' +
     'no cookie, and one under a PAC script takes its proxy as it connects. What the browser sends itself takes the ordinary route: an image, a ' +
     'stylesheet or a script the page\'s own file names, a stylesheet\'s `url()` and fonts, a navigation and a form, a worker\'s and a service ' +
-    'worker\'s requests, those of a document in a sandboxed frame, a `fetch` the page kept before the first proxy was set, and a frame already ' +
-    'loaded when it was set. Node\'s `http`, `https`, `net` and main\'s global `fetch` do not use it, as in Electron, and the site\'s own files ' +
+    'worker\'s requests, those of a document in a sandboxed frame, a `fetch` the page kept before the first proxy was set, and a page of another ' +
+    'site already shown when it was set, with its reloads and its own navigations. Node\'s `http`, `https`, `net` and main\'s global `fetch` do not use it, as in Electron, and the site\'s own files ' +
     'never do. `direct`, `system` and an empty configuration leave the ordinary route. A PAC script needs `\'unsafe-eval\'` in the site\'s ' +
     '`script-src` (else `setProxy` rejects and says so), sees `127.0.0.1` as `myIpAddress()`, and one that cannot be had or fails fails the ' +
     'request. `auto_detect` asks `http://wpad/wpad.dat`, and with no answer takes the ordinary route.',
-    'the shim\'s requests go through it; the browser\'s own do not'),
+    'the shim\'s requests go through it; the browser\'s own do not', { level: 'security' }),
   ...each('session')('different', 'forceReloadProxyConfig', 'Closes the connections of the proxy and reads a PAC script again.', 'reads the PAC script again'),
   ...each('session')('different', 'cookies.get cookies.set cookies.remove cookies.flushStore', 'A store of the session\'s own, never the person\'s ' +
     'browser cookies: in the default session and a `persist:` partition a cookie with an expiry is kept in the app\'s private files and is back at ' +
