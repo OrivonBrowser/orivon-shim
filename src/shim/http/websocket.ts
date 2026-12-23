@@ -43,6 +43,11 @@ export interface HandshakeHearer {
   /** The `headers` option is every header sent besides the handshake's own: no default is added. */
   readonly exact?: boolean
   /**
+   * Called once the connection is made and before anything is sent: resolves with more headers for the `headers`
+   * option, or `null` to fail the connection. A connection that is refused never calls it.
+   */
+  readonly sending?: () => Promise<Record<string, string> | null>
+  /**
    * The server's answer, before it is checked. Resolves with the headers, by lower-case name, to check in its place,
    * or `null` to fail the connection.
    */
@@ -280,7 +285,23 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
         return
       }
       state.request = request
-      request.on('socket', (socket: RequestSocket) => { this.#timeOpening(socket) })
+      const sending = this.#hearer?.sending
+      request.on('socket', (socket: RequestSocket) => {
+        this.#timeOpening(socket)
+        if (sending === undefined) return
+        // The head is not written before `end()`, so what the hearer gives is still to be set.
+        const send = (): void => {
+          void sending().then((given) => {
+            if (state.finished) return
+            if (given === null) { this.#end('WebSocket handshake was not sent', undefined); return }
+            const more = readConnectOptions({ headers: given }).headers
+            for (const [name, value] of Object.entries(handshakeHeaders(key, protocols, [...extra, ...more], this.#hearer?.exact === true))) request.setHeader(name, value)
+            request.end()
+          }).catch((error: unknown) => { this.#end(`WebSocket connection failed: ${(error as Error).message}`, error) })
+        }
+        if ((socket as { pending?: boolean }).pending === false) send()
+        else socket.once('connect', send)
+      })
       request.on('upgrade', (res: IncomingMessage, socket: RequestSocket, head: Uint8Array) => { this.#upgraded(res, socket, head, expected, protocols) })
       request.on('response', (res: IncomingMessage) => {
         res.resume()
@@ -291,7 +312,7 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
         else void this.#hear(res).then(refuse, refuse)
       })
       request.on('error', (error: Error) => { this.#end(`WebSocket connection failed: ${error.message}`, error) })
-      request.end()
+      if (sending === undefined) request.end()
     }
 
     /** `res` as the hearer is told it. */

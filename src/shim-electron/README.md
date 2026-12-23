@@ -428,7 +428,9 @@ once some listener's filter could take a `ws:` or `wss:` address. A socket one t
 `CONNECTING` until the listeners have answered. It is the browser's own socket behind it unless
 `onBeforeSendHeaders`, `onSendHeaders` or `onHeadersReceived` takes the address; then it is the shim's `http.WebSocket`
 (the realm's Node layer, under the site's network permission), which sends the headers the listeners leave and hands
-`onHeadersReceived` the server's answer before it is checked. The order and the answers are Electron's
+`onHeadersReceived` the server's answer before it is checked. The header listeners are asked once that client's
+connection is made; a connection the site has no permission for is never made, and the socket is the browser's instead,
+with one warning a host. The order and the answers are Electron's
 (`ProxyingWebSocket`): `redirectURL` is ignored, and `onCompleted` says `net::ERR_WS_UPGRADE` as the socket opens.
 
 **The schemes of an app are served in the page (`protocol.ts`, `protocol-callbacks.ts`, `scheme-fetch.ts`,

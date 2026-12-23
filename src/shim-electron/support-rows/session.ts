@@ -16,7 +16,8 @@ const HOOKED = 'Once a listener is set, a request for another origin than the si
   'A page\'s `new WebSocket` to an address a filter takes is shown too (`webSocket`): the socket is `CONNECTING` until the listeners have answered. ' +
   'Where only `onBeforeRequest`, `onResponseStarted`, `onCompleted` or `onErrorOccurred` take it, it is the browser\'s own socket, which needs no more ' +
   'permission than before and whose events carry no headers. Where `onBeforeSendHeaders`, `onSendHeaders` or `onHeadersReceived` does, the shim\'s ' +
-  'client carries it, under the site\'s network permission for the host: `permessage-deflate` is not offered, `Sec-WebSocket-Key` is not among the ' +
+  'client carries it, under the site\'s network permission for the host; a host without it keeps the browser\'s socket, the header listeners ' +
+  'are not called for it and one warning a host says which permission would let them. A socket the client carries differs so: `permessage-deflate` is not offered, `Sec-WebSocket-Key` is not among the ' +
   'headers shown, `Connection`, `Upgrade` and the `Sec-WebSocket-*` headers leave as the handshake sets them whatever a listener gives back, a ' +
   '`statusLine` given back changes no more than what later events show, and it sends the session\'s cookies, not the browser\'s. A Worker\'s ' +
   'WebSocket is not shown, and main\'s global `WebSocket`, which is the tab page\'s, is, where Electron\'s is not. ' +

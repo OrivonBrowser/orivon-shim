@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Duplex } from 'node:stream'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createWebSocket } from '../../shim/http/websocket.js'
 import type { ElectronModule } from '../runtime.js'
 import type { RealmGlobal } from '../seams.js'
@@ -229,13 +229,38 @@ describe('a WebSocket under session.webRequest', () => {
     expect(heard[3]![1].statusCode).toBe(403)
   })
 
-  it('needs the site\'s permission for the host once a listener reads headers', async () => {
+  it('leaves a host the site has no permission for to the browser, with one warning, and asks no header listener', async () => {
     const echo = await server()
-    const { electron, realm } = page()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { electron, realm, dials } = page()
+    const heard = listen(electron, EVERY, { onBeforeSendHeaders: () => ({ requestHeaders: { 'User-Agent': 'Mine' } }) })
+    expect(await talk(new realm.WebSocket(echo.url), 'hi')).toEqual(['open 1', 'message hi', 'close 1000 true 3'])
+    expect(await talk(new realm.WebSocket(echo.url), 'hi')).toContain('message hi')
+    expect(heard.map(([event]) => event)).toEqual(['onBeforeRequest', 'onResponseStarted', 'onCompleted', 'onBeforeRequest', 'onResponseStarted', 'onCompleted'])
+    expect([echo.seen.length, echo.seen[0]!['user-agent'] === 'Mine', dials.length]).toEqual([2, false, 2])
+    const warnings = warn.mock.calls.map((call) => call.join(' ')).filter((line) => line.includes('WebSocket'))
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain(`"127.0.0.1:${String(echo.port)}" entry in net.tcp.connect`)
+    warn.mockRestore()
+  })
+
+  it('cancels at onBeforeRequest a socket of a host the site has no permission for', async () => {
+    const echo = await server()
+    const { electron, realm, dials } = page()
+    const heard = listen(electron, EVERY, { onBeforeRequest: () => ({ cancel: true }) })
+    expect(await talk(new realm.WebSocket(echo.url))).toEqual(['error', 'close 1006 false 3'])
+    expect(heard.map(([event]) => event)).toEqual(['onBeforeRequest', 'onErrorOccurred'])
+    expect([echo.seen.length, dials.length]).toEqual([0, 0])
+  })
+
+  it('fails, and does not turn to the browser, where the server refuses the connection', async () => {
+    const echo = await server()
+    const { electron, realm } = page([echo])
+    await echo.close()
+    servers.splice(servers.indexOf(echo), 1)
     const heard = listen(electron, EVERY)
     expect(await talk(new realm.WebSocket(echo.url))).toEqual(['error', 'close 1006 false 3'])
-    expect(echo.seen.length).toBe(0)
-    expect(heard.at(-1)![0]).toBe('onErrorOccurred')
+    expect(heard.map(([event]) => event)).toEqual(['onBeforeRequest', 'onErrorOccurred'])
   })
 
   it('closes a socket that is still waiting for a listener, and never opens it', async () => {

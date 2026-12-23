@@ -7,7 +7,9 @@
 // Who carries the socket depends on what listens. Where nothing reads or changes headers it is the browser's own, which
 // needs no permission of the site's beyond what it had. Where `onBeforeSendHeaders`, `onSendHeaders` or
 // `onHeadersReceived` takes the address, it is the shim's `http.WebSocket` over `orivon.net`, under the site's network
-// permission, which sends what the listeners leave and tells them the server's answer.
+// permission, which sends what the listeners leave and tells them the server's answer. The listeners are asked for
+// headers once its connection is made, so a host the site has no permission for is known before any of them is: that
+// socket is the browser's after all, as an element of such a host loads as the browser loads it, with one warning.
 
 import { DISCONNECTED, HEARS, emulationOf } from './net-emulation.js'
 import type { PageContents, PageNetwork } from './page-requests.js'
@@ -20,6 +22,8 @@ export interface SocketHooksDeps {
   readonly contents: PageContents
   readonly origin: string | undefined
   readonly network: PageNetwork['deps']
+  /** The hosts already warned of. */
+  readonly warned?: Set<string>
 }
 
 type PageRealm = SocketRealm & {
@@ -95,9 +99,11 @@ function heardSocket (realm: PageRealm, deps: SocketHooksDeps, hooks: RequestHoo
     trip?.errorOccurred(outgoing, error)
   }
   let release: (() => void) | undefined
+  let dialing: WebSocket | undefined
   const facade: Facade = createFacade(realm, newTarget, asked.url.href, () => {
     errored('net::ERR_FAILED')
     controller.abort()
+    dialing?.close()
   })
   const refuse = (error: string): void => {
     errored(error)
@@ -105,6 +111,18 @@ function heardSocket (realm: PageRealm, deps: SocketHooksDeps, hooks: RequestHoo
     release?.()
   }
   let head: AnswerHead = { status: 101, statusText: 'Switching Protocols', httpVersion: '1.1', raw: [] }
+  const browsers = (): void => {
+    follow(Reflect.construct(underlying, asked.protocols.length === 0 ? [asked.url.href] : [asked.url.href, asked.protocols]) as WebSocket)
+  }
+  /** Says once a host why the listeners could not change the headers of this socket, and what would let them. */
+  const warnUnchanged = (): void => {
+    const secure = asked.url.protocol === 'wss:'
+    const host = `${asked.url.hostname}:${asked.url.port === '' ? (secure ? '443' : '80') : asked.url.port}`
+    if (deps.warned?.has(host) === true) return
+    deps.warned?.add(host)
+    deps.network.warn(`session.webRequest could not change the headers of the WebSocket to ${asked.url.protocol}//${host}: the site has no network permission for that host. ` +
+      `It is opened by the browser instead. A "${host}" entry in net.${secure ? 'https' : 'tcp'}.connect of the manifest would let the listeners change them.`)
+  }
   const follow = (inner: WebSocket): void => {
     facade.follow(inner, (name) => {
       if (name === 'open' && !settled) {
@@ -122,16 +140,21 @@ function heardSocket (realm: PageRealm, deps: SocketHooksDeps, hooks: RequestHoo
     if (emulationOf(deps.contents.session)?.offline === true) { refuse(DISCONNECTED); return }
     const Own = (deps.network.node()?.http as { WebSocket?: new (url: string, options: object) => WebSocket } | undefined)?.WebSocket
     if (trip === undefined || Own === undefined || !hooks.matches(asked.url, 'webSocket', HEADER_EVENTS)) {
-      follow(Reflect.construct(underlying, asked.protocols.length === 0 ? [asked.url.href] : [asked.url.href, asked.protocols]) as WebSocket)
+      browsers()
       return
     }
     // The session's cookies are kept by the address the web page of the same host has.
     const cookieUrl = asked.url.href.replace(/^ws/, 'http')
-    const headers = await trip.beforeSendHeaders(outgoing, await handshake(realm, deps, asked, cookieUrl))
-    if (headers === 'cancel') { refuse('net::ERR_BLOCKED_BY_CLIENT'); return }
-    if (controller.signal.aborted) return
-    trip.sendHeaders(outgoing, headers)
     let inner: WebSocket | undefined
+    let connected = false
+    const sending = async (): Promise<Record<string, string> | null> => {
+      connected = true
+      follow(inner!)
+      const headers = await trip.beforeSendHeaders(outgoing, await handshake(realm, deps, asked, cookieUrl))
+      if (headers === 'cancel') { errored('net::ERR_BLOCKED_BY_CLIENT'); return null }
+      trip.sendHeaders(outgoing, headers)
+      return Object.fromEntries(headers)
+    }
     const answered = async (answer: { statusCode: number, statusMessage: string, httpVersion: string, rawHeaders: readonly string[] }): Promise<Record<string, string> | null> => {
       const given = await trip.headersReceived(outgoing, { status: answer.statusCode, statusText: answer.statusMessage, httpVersion: answer.httpVersion, raw: answer.rawHeaders })
       if (given === 'cancel') { errored('net::ERR_BLOCKED_BY_CLIENT'); return null }
@@ -139,9 +162,17 @@ function heardSocket (realm: PageRealm, deps: SocketHooksDeps, hooks: RequestHoo
       await deps.network.cookies()?.keep(cookieUrl, setCookies(given.raw))
       return headerRecord(given.raw)
     }
-    inner = new Own(asked.url.href, { protocols: asked.protocols, headers: Object.fromEntries(headers), [HANDSHAKE]: { exact: true, answered } })
+    inner = new Own(asked.url.href, { protocols: asked.protocols, [HANDSHAKE]: { exact: true, sending, answered } })
+    dialing = inner
     release = deps.network.connections?.()?.open(() => { inner?.close() })
-    follow(inner)
+    // Until the connection is made, nothing of the shim's socket is told to the page: a refusal of the site's permission leaves it to the browser.
+    inner.addEventListener('error', (event) => {
+      if (connected || controller.signal.aborted) return
+      release?.()
+      if ((event as { error?: { cause?: { code?: unknown } } }).error?.cause?.code !== 'EACCES') { refuse('net::ERR_FAILED'); return }
+      warnUnchanged()
+      browsers()
+    })
   }
   void open().catch(() => { refuse('net::ERR_FAILED') })
   return facade.socket
@@ -158,11 +189,12 @@ export function installSocketHooks (realm: object, deps: SocketHooksDeps): void 
     return hooks !== undefined && asked !== undefined && hooks.matches(asked.url, 'webSocket') ? { asked, hooks } : undefined
   }
   const hears = (address: unknown): boolean => taken([address]) !== undefined
+  const warned = new Set<string>()
   page.WebSocket = new Proxy(Native, {
     construct (target, args: unknown[], newTarget: Function) {
       const found = taken(args)
       if (found === undefined) return Reflect.construct(target, args, newTarget) as object
-      return heardSocket(page, deps, found.hooks, target, newTarget, found.asked)
+      return heardSocket(page, { ...deps, warned }, found.hooks, target, newTarget, found.asked)
     },
     get (target, key, receiver) {
       return key === HEARS ? hears : Reflect.get(target, key, receiver) as unknown
