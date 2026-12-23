@@ -15,12 +15,13 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('app')('works', 'whenReady isReady setName', '', ''),
   ...of('app')('different', LISTEN,
     '`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `session-created`, `open-url`, `second-instance`, `browser-window-focus` and ' +
-    '`browser-window-blur` fire. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its ' +
+    '`browser-window-blur` fire. `login` fires when a session\'s proxy asks for a name and password (`authInfo.isProxy`, Basic only, ' +
+    'else `net::ERR_PROXY_AUTH_UNSUPPORTED`), with no `webContents`; a server\'s own `401` does not fire it. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its ' +
     'window, and as the page is reloaded or left. A tab, window or browser that the person closes runs no script of the page, so none of them ' +
     'fires then: save what must be kept as it changes. `activate`, `open-file` and the other events of macOS never fire, and nor do the ones ' +
     'only a dock or a file association gives.',
     'closing the tab or browser fires no quit event', { events: ['will-finish-launching', 'ready', 'web-contents-created', 'browser-window-created',
-    'session-created', 'open-url', 'second-instance', 'browser-window-focus', 'browser-window-blur', 'before-quit', 'will-quit', 'quit', 'window-all-closed'] }),
+    'session-created', 'login', 'open-url', 'second-instance', 'browser-window-focus', 'browser-window-blur', 'before-quit', 'will-quit', 'quit', 'window-all-closed'] }),
   ...of('app')('works', EMITTER, '', ''),
   ...of('app')('different', 'getVersion', NAME_AND_VERSION, 'answers from the manifest'),
   ...of('app')('different', 'getName', NAME_AND_VERSION, 'answers from package.json, else from the manifest'),
@@ -88,8 +89,8 @@ export const MEMBERS: readonly SupportRow[] = [
     'reads the graphics card from WebGL'),
   ...of('app')('different', 'getAccessibilitySupportFeatures getApplicationNameForProtocol', 'Answer an empty list and `\'\'`: a page cannot ask the system.', 'answers empty'),
   ...of('app')('works', 'getApplicationInfoForProtocol', 'Rejects with Electron\'s message, as Linux does for an address nothing handles.', ''),
-  ...of('app')('different', 'resolveProxy', 'Answers `DIRECT`: a page does not know the route its requests take.', 'always DIRECT'),
-  ...of('app')('partial', 'setProxy', 'Is `session.defaultSession.setProxy`.', 'as session.setProxy'),
+  ...of('app')('different', 'resolveProxy', 'Is `session.defaultSession.resolveProxy`.', 'as session.resolveProxy'),
+  ...of('app')('different', 'setProxy', 'Is `session.defaultSession.setProxy`.', 'as session.setProxy'),
   ...of('app')('partial', 'importCertificate', 'Keeps a PKCS#12 file for the run, and answers `0`, a wrong password `-701`, a bad file `-708` and a missing one `-1`. ' +
     'The shim\'s TLS connections that bring no certificate of their own offer it through `select-client-certificate`, which fires as each is made ' +
     'whether or not the server asks, with no `webContents`; the browser\'s own requests do not use it.',

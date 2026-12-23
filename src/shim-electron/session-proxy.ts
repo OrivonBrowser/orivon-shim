@@ -15,6 +15,11 @@ export interface SessionProxy {
   readonly resolve: (url: unknown) => Promise<string>
 }
 
+/** Said once, as the first proxy is set. */
+let said = false
+const UNSEEN = 'session.setProxy: the requests of the shim go through this proxy. What the browser sends itself (what the page\'s own file names, ' +
+  'stylesheet url() and fonts, navigations, workers) takes the ordinary route.'
+
 /** `env`: what a proxy is reached with, or `undefined` in a realm that has none. `changed` is told of each new proxy. */
 export function createSessionProxy (env: RouteEnv | undefined, changed: () => void): SessionProxy {
   let route: ProxyRoute | undefined
@@ -42,6 +47,10 @@ export function createSessionProxy (env: RouteEnv | undefined, changed: () => vo
       }
       if ((next.mode === 'pac_script' || next.mode === 'auto_detect') && !canEvaluate()) {
         throw refuse('session.setProxy', 'desktop-shell', 'session.setProxy cannot run a PAC script here: add \'unsafe-eval\' to script-src of the site\'s Content-Security-Policy.')
+      }
+      if (!said) {
+        said = true
+        console.warn(UNSEEN)
       }
       await use(next)
     },

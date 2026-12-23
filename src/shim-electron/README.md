@@ -299,6 +299,23 @@ the real ones would go. `tests/seams.test.ts` composes the fakes and runs one ap
 `seams.ts` states is the order a test sees. `tests/support/real-page.ts` starts the runtime of a page with no boot over
 the real parts, in a realm the test builds; a test of what `electron` answers as a whole goes through it.
 
+## A session's proxy
+
+`session.setProxy` sends the shim's own requests through the app's proxy; the browser's own never take it.
+
+| File | What it holds |
+|---|---|
+| `proxy-rules.ts` | `proxyRules`, `proxyBypassRules`, the modes, the PAC strings, as Chromium reads them |
+| `proxy-connect.ts` | A connection through SOCKS 4, SOCKS 5 and HTTP `CONNECT` proxies |
+| `proxy-route.ts` | One session's proxy: the list tried in order, the connections kept, passwords, the request sent through |
+| `proxy-pac.ts` | A PAC script and its standard functions |
+| `proxy-page.ts` | A page's `WebSocket`, `EventSource`, `sendBeacon` and frames under a proxy |
+| `session-proxy.ts`, `proxy-realm.ts` | What `setProxy` keeps, and what it takes from the realm |
+
+It fails closed: a request the shim can see and cannot send through the proxy is refused. The rows of `setProxy`
+name what the browser sends itself, which the shim cannot reach. A connection to the proxy is an ordinary
+`orivon.net` connection, so the site's network permission covers the proxy alone.
+
 ## Design notes
 
 **Preloads read at run time (`preload-file.ts`).** A path the build listed no bundle for is a file of the app's own,

@@ -339,8 +339,10 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     }
 
     async closeAllConnections (): Promise<void> {
+      // The requests in flight are failed first, so each fails as aborted and not as its proxy's socket closing.
+      const closing = this[CONNECTIONS].closeAll()
       this[PROXY].route()?.closeConnections()
-      await this[CONNECTIONS].closeAll()
+      await closing
     }
 
     /**
