@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { createSession } from '../session.js'
 import { createSessionPages, type SessionContents } from '../session-pages.js'
 import { fakeDatabases, fakeStorage } from './support/fake-storage.js'
+import { proxyOn } from './support/proxied-session.js'
 
 const HREF = 'https://app.example/index.html'
 
@@ -317,5 +318,41 @@ describe('a frame of a window\'s page', () => {
     framing(window, blank)
     pages.add(window.realm, contents(2, 'persist:work'))
     expect(blank.realm.localStorage).toBe(origin)
+  })
+})
+
+describe('a download link to another site, in a session with a proxy', () => {
+  const href = 'https://other.test/a.txt'
+  /** Clicks `href` outside the document and in it; answers what was kept from the browser. */
+  function clicked (proxied: boolean, address = href): { outside: boolean, within: boolean, fetched: string[] } {
+    const { session, pages, tab, tabContents } = setUp()
+    const fetched: string[] = []
+    tab.realm.fetch = async (given: unknown) => { fetched.push(String((given as { url?: string }).url ?? given)); return new Response('file') }
+    pages.add(tab.realm, tabContents)
+    // Handing a finished file to the browser needs a document that makes links.
+    Object.assign(tab.realm.document, { createElement: () => Object.assign(new tab.Anchor(), { click () {} }) })
+    if (proxied) proxyOn(session.defaultSession)
+    const link = (): InstanceType<typeof tab.Anchor> => Object.assign(new tab.Anchor(), { href: address, attributes: { download: 'a.txt' } })
+    let outside = false
+    const anchor = link()
+    anchor.addEventListener('click', (event) => { queueMicrotask(() => { outside = event.defaultPrevented }) })
+    anchor.click()
+    let within = false
+    const inDocument = link()
+    for (const run of tab.listeners) run({ defaultPrevented: false, button: 0, target: { closest: () => inDocument }, preventDefault: () => { within = true } })
+    return { get outside () { return outside }, get within () { return within }, fetched }
+  }
+
+  it('is kept from the browser, clicked in the document or out of it', async () => {
+    const answer = clicked(true)
+    await settle()
+    expect([answer.outside, answer.within]).toEqual([true, true])
+  })
+
+  it('is left to the browser with no proxy, and so is a link of the site\'s own with one', async () => {
+    for (const answer of [clicked(false), clicked(true, 'https://app.example/files/a.txt')]) {
+      await settle()
+      expect([answer.outside, answer.within, answer.fetched]).toEqual([false, false, []])
+    }
   })
 })

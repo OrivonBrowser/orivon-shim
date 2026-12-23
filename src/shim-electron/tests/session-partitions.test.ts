@@ -129,10 +129,11 @@ describe('session.fromPartition', () => {
     await expect(again.defaultSession.cookies.get()).resolves.toEqual([])
   })
 
-  it('what the rows say of a session holds on a partition\'s: a permission handler is taken, setProxy rejects by name, a name Electron does not have is undefined', async () => {
+  it('what the rows say of a session holds on a partition\'s: a permission handler is taken, a proxy is its own, a name Electron does not have is undefined', async () => {
     const potoken = page().electron.session.fromPartition('potoken') as Record<string, any>
     expect([potoken.setPermissionCheckHandler(() => false), potoken.setPermissionRequestHandler(() => {})]).toEqual([undefined, undefined])
-    await expect(potoken.setProxy({ proxyRules: 'http://127.0.0.1:1' })).rejects.toMatchObject({ name: 'ElectronShimError', api: 'session.setProxy' })
+    await potoken.setProxy({ proxyRules: 'http://127.0.0.1:1' })
+    await expect(potoken.resolveProxy('http://far.invalid/')).resolves.toBe('PROXY 127.0.0.1:1')
     await expect(potoken.getCacheSize()).resolves.toBe(0)
     expect(potoken.anything).toBeUndefined()
     expect(potoken.on('will-download', () => {})).toBe(potoken)

@@ -28,7 +28,7 @@ import { EVERY_REQUEST, parseFilter, type RequestFilter, type ResourceType } fro
 
 const EVENTS = ['onBeforeRequest', 'onBeforeSendHeaders', 'onSendHeaders', 'onHeadersReceived', 'onResponseStarted', 'onBeforeRedirect', 'onCompleted',
   'onErrorOccurred'] as const
-type HookEvent = typeof EVENTS[number]
+export type HookEvent = typeof EVENTS[number]
 
 export type ElectronWebRequest = Record<HookEvent, (...args: unknown[]) => void>
 
@@ -78,15 +78,18 @@ export interface HookTrip {
   headersReceived: (request: Outgoing, head: AnswerHead) => Promise<'cancel' | AnswerHead>
   beforeRedirect: (request: Outgoing, head: AnswerHead, to: string) => void
   responseStarted: (request: Outgoing, head: AnswerHead) => void
-  completed: (request: Outgoing, head: AnswerHead) => void
+  /** `error` is `net::OK`, and `net::ERR_WS_UPGRADE` for a WebSocket that opened. */
+  completed: (request: Outgoing, head: AnswerHead, error?: string) => void
   errorOccurred: (request: Outgoing, error: string) => void
 }
 
 export interface RequestHooks {
   /** The hooks of a new request; `undefined` while no listener is set, so the request goes as it would without them. */
   trip: (asker: Asker, signal: AbortSignal) => HookTrip | undefined
-  /** Whether a listener's filter takes a request of `type` for `url`. */
-  matches: (url: URL, type: ResourceType) => boolean
+  /** Whether a listener's filter takes a request of `type` for `url`, of the listeners of `events` where they are named. */
+  matches: (url: URL, type: ResourceType, events?: readonly HookEvent[]) => boolean
+  /** Whether any listener's filter could take some WebSocket. */
+  hearsSockets: () => boolean
 }
 
 /** The answer an `onBeforeRequest` redirect is: a 307 that never left. */
@@ -130,7 +133,7 @@ export function webRequestHooks (webRequest: unknown): RequestHooks | undefined 
 }
 
 /** `name` as HTTP/1.1 writes it: `user-agent` is `User-Agent`. */
-const spelled = (name: string): string => name.replace(/(^|-)([a-z])/g, (_, dash: string, letter: string) => `${dash}${letter.toUpperCase()}`)
+const spelled = (name: string): string => name.replace(/(^|-)([a-z])/g, (_, dash: string, letter: string) => `${dash}${letter.toUpperCase()}`).replace('Websocket', 'WebSocket')
 
 /** The headers of a request as Electron gives them: each name as HTTP/1.1 writes it, with its value. */
 const shownHeaders = (headers: ReadonlyMap<string, string>): Record<string, string> => Object.fromEntries([...headers].map(([name, value]) => [spelled(name), value]))
@@ -279,14 +282,16 @@ export function createWebRequest (deps: WebRequestDeps): ElectronWebRequest {
       },
       beforeRedirect: (request, head, to) => { tell('onBeforeRedirect', request, () => detailsOf(request, { redirectURL: to, ...answered(head) })) },
       responseStarted: (request, head) => { tell('onResponseStarted', request, () => detailsOf(request, answered(head))) },
-      completed: (request, head) => { tell('onCompleted', request, () => detailsOf(request, { ...answered(head), error: 'net::OK' })) },
+      completed: (request, head, error = 'net::OK') => { tell('onCompleted', request, () => detailsOf(request, { ...answered(head), error })) },
       errorOccurred: (request, error) => { tell('onErrorOccurred', request, () => detailsOf(request, { fromCache: false, error })) }
     }
   }
 
   const webRequest = Object.fromEntries(EVENTS.map((event) => [event, setter(event)])) as ElectronWebRequest
-  const matches = (url: URL, type: ResourceType): boolean => [...listeners.values()].some((hook) => hook.filter.matches(url, type)) ||
-    [...extras.values()].some((hooks) => [...hooks].some((hook) => hook.matches(url, type)))
+  const matches = (url: URL, type: ResourceType, events: readonly HookEvent[] = EVENTS): boolean =>
+    events.some((event) => listeners.get(event)?.filter.matches(url, type) === true || [...extras.get(event) ?? []].some((hook) => hook.matches(url, type)))
+  // An extension's filter is a function, so any of its hooks may take a WebSocket.
+  const hearsSockets = (): boolean => extras.size > 0 || [...listeners.values()].some((hook) => hook.filter.sockets)
   const add = (event: string, hook: ExtraHook): (() => void) => {
     let hooks = extras.get(event)
     if (hooks === undefined) { hooks = new Set(); extras.set(event, hooks) }
@@ -294,5 +299,5 @@ export function createWebRequest (deps: WebRequestDeps): ElectronWebRequest {
     deps.listening?.()
     return () => { hooks.delete(hook); if (hooks.size === 0) extras.delete(event) }
   }
-  return Object.assign(webRequest, { [HOOKS]: { trip, matches } satisfies RequestHooks, [EXTRA]: add })
+  return Object.assign(webRequest, { [HOOKS]: { trip, matches, hearsSockets } satisfies RequestHooks, [EXTRA]: add })
 }

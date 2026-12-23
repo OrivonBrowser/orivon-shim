@@ -2,6 +2,8 @@
 // has no Node and no preload; what a `webContents` reads of it is answered off the element.
 
 import { refuse } from './errors.js'
+import { proxyRefusal } from './proxy-page.js'
+import { watchShown } from './proxy-shown.js'
 import type { PageHost, RealmGlobal } from './seams.js'
 import { hearShown, type ShownListener } from './shown-events.js'
 import { APP_ADDRESS } from './window-load.js'
@@ -13,6 +15,7 @@ interface WebviewLike extends HTMLElement {
   getURL?: () => string
   getTitle?: () => string
   executeJavaScript?: (code: string) => Promise<unknown>
+  stop?: () => void
   insertCSS?: (css: string) => Promise<string>
   removeInsertedCSS?: (key: string) => Promise<void>
   reload?: () => void
@@ -46,8 +49,21 @@ export async function refuseUnlisted (orivon: Orivon, address: string): Promise<
     `Add "${origin}" to capabilities.web.embed.origins in orivon.json.`)
 }
 
-/** Puts a `<webview>` of `address` in the tab, styled by `lay`; `popup` hears the windows the page asks for. */
-export function openShownPage (tab: RealmGlobal, address: string, lay: (element: HTMLElement) => void): ShownPage {
+/** What an element says of where its page goes, after the fact. */
+export const MOVES = ['did-start-navigation', 'will-navigate', 'did-redirect-navigation', 'did-navigate']
+
+/** Tells `element` that its page failed to load at `address`, as one a proxy refuses does. */
+export function sayProxyFailed (realm: RealmGlobal, element: HTMLElement, address: string): void {
+  const Made = (realm as { Event?: typeof Event }).Event ?? Event
+  element.dispatchEvent(Object.assign(new Made('did-fail-load'), { errorCode: -130, errorDescription: 'ERR_PROXY_CONNECTION_FAILED', validatedURL: address, isMainFrame: true }))
+}
+
+/**
+ * Puts a `<webview>` of `address` in the tab, styled by `lay`; `popup` hears the windows the page asks for. With the
+ * `session` it is shown in, it is taken down once that session has a proxy for where it is: as `setProxy` resolves, or
+ * as it is heard to have moved there, by when the browser has sent that move's first request.
+ */
+export function openShownPage (tab: RealmGlobal, address: string, lay: (element: HTMLElement) => void, session?: unknown): ShownPage {
   const document = tab.document as Document
   const element = document.createElement('webview') as WebviewLike
   // Where the browser gave the page no such element, one of that name loads nothing and says nothing.
@@ -96,7 +112,26 @@ export function openShownPage (tab: RealmGlobal, address: string, lay: (element:
   })
   element.setAttribute('src', address)
   document.documentElement.appendChild(element)
+  let unwatch = (): void => {}
+  if (session !== undefined) {
+    const takeDown = (at: string): void => {
+      if (!element.isConnected || proxyRefusal(session, at) === undefined) return
+      unwatch()
+      try { if (answers) element.stop?.() } catch { /* an element that answers no longer */ }
+      answers = false
+      sayProxyFailed(tab, element, at)
+      element.remove()
+    }
+    unwatch = watchShown(session, () => { takeDown(current()) })
+    for (const name of MOVES) {
+      element.addEventListener(name, (event) => {
+        const moved = event as Event & { url?: string, isMainFrame?: boolean }
+        if (moved.isMainFrame !== false && typeof moved.url === 'string') takeDown(moved.url)
+      })
+    }
+  }
   return {
+    gone: () => { unwatch() },
     element,
     global,
     host: {

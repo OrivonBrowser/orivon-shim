@@ -299,6 +299,25 @@ the real ones would go. `tests/seams.test.ts` composes the fakes and runs one ap
 `seams.ts` states is the order a test sees. `tests/support/real-page.ts` starts the runtime of a page with no boot over
 the real parts, in a realm the test builds; a test of what `electron` answers as a whole goes through it.
 
+## A session's proxy
+
+`session.setProxy` sends the shim's own requests through the app's proxy; the browser's own never take it.
+
+| File | What it holds |
+|---|---|
+| `proxy-rules.ts` | `proxyRules`, `proxyBypassRules`, the modes, the PAC strings, as Chromium reads them |
+| `proxy-connect.ts` | A connection through SOCKS 4, SOCKS 5 and HTTP `CONNECT` proxies |
+| `proxy-route.ts` | One session's proxy: the list tried in order, the connections kept, passwords, the request sent through |
+| `proxy-pac.ts` | A PAC script and its standard functions |
+| `proxy-page.ts` | A page's `EventSource`, `sendBeacon` and frames under a proxy (its `WebSocket`: `socket-hooks.ts`) |
+| `session-proxy.ts`, `proxy-realm.ts` | What `setProxy` keeps, and what it takes from the realm |
+| `proxy-shown.ts` | The shown pages of other sites, which a proxy set later takes down |
+
+It fails closed: a request the shim can see and cannot send through the proxy is refused. Rules that ask for a proxy and
+give none to use are refused too and the session keeps what it had, where Chromium would send those requests straight. The rows of `setProxy`
+name what the browser sends itself, which the shim cannot reach. A connection to the proxy is an ordinary
+`orivon.net` connection, so the site's network permission covers the proxy alone.
+
 ## Design notes
 
 **Preloads read at run time (`preload-file.ts`).** A path the build listed no bundle for is a file of the app's own,
@@ -419,9 +438,22 @@ web security, and, once a first listener is set, the other-origin requests of ev
 the elements that load an address. Of an element the browser's parser made, and of a frame of another site, only
 `onBeforeRequest` hears: the browser has asked for it, or loads it itself. A request of a page for a scheme the app serves passes them too, around its handler
 (`scheme-hooks.ts`), where `onCompleted` is called as the answer is handed over. A request to the site's own origin that no
-handler answers, a navigation of the web, a stylesheet's `url()` and a WebSocket pass no hook. The client speaks HTTP/1.1, so `requestHeaders` names are written as HTTP/1.1 writes them,
+handler answers, a navigation of the web and a stylesheet's `url()` pass no hook. The client speaks HTTP/1.1, so `requestHeaders` names are written as HTTP/1.1 writes them,
 `responseHeaders` names in lower case as Chromium shows an HTTP/2 answer, and what a hook gives back is read without
 regard to case.
+
+**A page's `new WebSocket` passes the hooks and the proxy (`socket-hooks.ts`, `socket-facade.ts`).** It is the one
+wrapper of the constructor, put on once a listener's filter could take a `ws:` or `wss:` address or the session has a
+proxy. A socket one takes is a `WebSocket` of the page that is `CONNECTING` until the listeners have answered. Where the
+proxy takes the address, the shim's `http.WebSocket` is tunnelled through it with the session's cookies, heard by every
+listener, and fails with the proxy's error: it is never the browser's own socket, which would go around the proxy. With
+no proxy for the address (none set, a bypass rule, or a PAC script that answers `DIRECT`), it is the browser's own
+socket behind it unless `onBeforeSendHeaders`, `onSendHeaders` or `onHeadersReceived` takes the address; then it is the
+shim's `http.WebSocket` (the realm's Node layer, under the site's network permission), which sends the headers the
+listeners leave and hands `onHeadersReceived` the server's answer before it is checked. The header listeners are asked
+once that client's connection is made; a connection the site has no permission for is never made, and the socket is the
+browser's instead, with one warning a host. The order and the answers are Electron's (`ProxyingWebSocket`):
+`redirectURL` is ignored, and `onCompleted` says `net::ERR_WS_UPGRADE` as the socket opens.
 
 **The schemes of an app are served in the page (`protocol.ts`, `protocol-callbacks.ts`, `scheme-fetch.ts`,
 `scheme-elements.ts`, `file-response.ts`).** A service worker sees only http(s), so nothing of the browser can ask an

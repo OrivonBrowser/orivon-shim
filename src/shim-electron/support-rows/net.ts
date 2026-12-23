@@ -17,7 +17,7 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('net')('works', 'isOnline online', 'Read `navigator.onLine` of the tab\'s page, from the page of a hidden window too.', ''),
   ...of('net')('different', 'request', 'Electron\'s `ClientRequest` and `IncomingMessage` over the shim\'s `http` client, in the request\'s ' +
     'session: its events in Electron\'s order, its redirect modes (a redirect to another origin leaves the app\'s `Authorization` and `Cookie` headers ' +
-    'behind), `login` for basic authentication, its cookies with `useSessionCookies`. The ' +
+    'behind), `login` for basic authentication and for a proxy\'s, its cookies with `useSessionCookies`. The ' +
     'body is read whole before the request leaves, `chunkedEncoding` among it, and the browser\'s own headers (`Accept-Language`, ' +
     '`Sec-Fetch-*`) are not added. It needs the site\'s network permission for the host, a request to the site\'s own origin too.',
     'the shim\'s client; the body is read whole first'),
