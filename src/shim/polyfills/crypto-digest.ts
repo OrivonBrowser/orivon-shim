@@ -1,7 +1,7 @@
 // One running digest, as Node's native `Hash` and `Hmac` handles keep it: fed with updates, asked for its bytes once and
 // answering the same bytes after that, copied as it stands. Also the errors OpenSSL gives a digest it will not run.
 
-import { hmac } from '@noble/hashes/hmac.js'
+import { HmacContext } from '../crypto-engine/keys-mac.js'
 import type { Digest } from './crypto-kdf-digests.js'
 
 const LIBRARY = 'digital envelope routines'
@@ -46,7 +46,7 @@ export class RunningDigest {
   static hmac (found: Digest, key: Uint8Array): RunningDigest {
     if (found.xof !== undefined) throw new Error('error:00000000:lib(0)::reason(0)')
     if (found.hash === undefined) throw unsupportedDigest('short')
-    return new RunningDigest(hmac.create(found.hash, key) as unknown as Running, undefined)
+    return new RunningDigest(HmacContext.create(found.name, key) as unknown as Running, undefined)
   }
 
   update (data: Uint8Array): void {

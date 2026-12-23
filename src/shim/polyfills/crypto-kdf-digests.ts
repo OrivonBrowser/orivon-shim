@@ -13,6 +13,8 @@ import { md5sha1 } from './crypto-md5-sha1.js'
 import { sm3 } from './crypto-sm3.js'
 
 export interface Digest {
+  /** What OpenSSL calls it, where the key engine computes with it. */
+  readonly name: string
   /** The hash of `@noble/hashes`; `undefined` for an extendable-output digest and for one Node's OpenSSL lacks too. */
   readonly hash: CHash | undefined
   /** The function of an extendable-output digest, whose output takes any length. */
@@ -23,10 +25,12 @@ export interface Digest {
   readonly size: number
 }
 
-const digest = (size: number, hash: CHash | undefined, subtle?: Digest['subtle'], xof?: CHashXOF): Digest => ({ size, hash, xof, subtle })
+type Facts = Omit<Digest, 'name'>
+
+const digest = (size: number, hash: CHash | undefined, subtle?: Digest['subtle'], xof?: CHashXOF): Facts => ({ size, hash, xof, subtle })
 
 /** Each digest with every name Node answers to it, in lower case: OpenSSL matches a name without regard to case. */
-const FAMILIES: ReadonlyArray<readonly [Digest, readonly string[]]> = [
+const FAMILIES: ReadonlyArray<readonly [Facts, readonly string[]]> = [
   [digest(20, sha1, 'SHA-1'), ['sha1', 'sha-1', 'ssl3-sha1', 'rsa-sha1', 'rsa-sha1-2', 'sha1withrsaencryption', 'dss1', '1.3.14.3.2.26']],
   [digest(28, sha224), ['sha224', 'sha-224', 'sha2-224', 'rsa-sha224', 'sha224withrsaencryption', '2.16.840.1.101.3.4.2.4']],
   [digest(32, sha256, 'SHA-256'), ['sha256', 'sha-256', 'sha2-256', 'rsa-sha256', 'sha256withrsaencryption', '2.16.840.1.101.3.4.2.1']],
@@ -53,7 +57,10 @@ const FAMILIES: ReadonlyArray<readonly [Digest, readonly string[]]> = [
   [digest(64, undefined), ['whirlpool', '1.0.10118.3.0.55']]
 ]
 
-const BY_NAME: ReadonlyMap<string, Digest> = new Map(FAMILIES.flatMap(([each, names]) => names.map((name) => [name, each] as const)))
+const BY_NAME: ReadonlyMap<string, Digest> = new Map(FAMILIES.flatMap(([facts, names]) => {
+  const each: Digest = { name: names[0]!, ...facts }
+  return names.map((name) => [name, each] as const)
+}))
 
 /**
  * The digest Node calls `name`, or `undefined` for a name it knows no digest by. OpenSSL reads the name

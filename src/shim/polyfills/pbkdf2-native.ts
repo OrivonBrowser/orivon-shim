@@ -1,10 +1,11 @@
 // `crypto.pbkdf2` and `pbkdf2Sync`: Node's argument checks and errors over every digest Node derives with
 // (crypto-kdf-digests.ts). The callback form hands SHA-1 and the SHA-2 digests of 256 bits and over to SubtleCrypto
-// (600,000 rounds of sha256 take about 120 ms there and seconds in JavaScript); the rest, and `pbkdf2Sync`, run
-// `@noble/hashes`, the callback form in short slices between which the page runs.
+// (600,000 rounds of sha256 take about 120 ms there and seconds in JavaScript); the rest of the callback form runs
+// `@noble/hashes` in short slices between which the page runs, and `pbkdf2Sync` runs OpenSSL's (crypto-engine/).
 
-import { pbkdf2 as derive, pbkdf2Async as deriveAsync } from '@noble/hashes/pbkdf2.js'
+import { pbkdf2Async as deriveAsync } from '@noble/hashes/pbkdf2.js'
 import { Buffer } from 'buffer'
+import { pbkdf2Derive } from '../crypto-engine/keys-mac.js'
 import { codedError } from '../node-errors.js'
 import { queueFromEventLoop } from '../uncaught.js'
 import { bytesOf, validateFunction, validateInt32, validateString } from './crypto-kdf-args.js'
@@ -36,9 +37,9 @@ const bufferOf = (bytes: Uint8Array): Buffer => Buffer.from(bytes.buffer as Arra
 
 export function pbkdf2Sync (password: unknown, salt: unknown, iterations: unknown, keylen: unknown, digest: unknown): Buffer {
   const given = check(password, salt, iterations, keylen, digest)
-  const { hash } = digestOf(given.digest)
+  const { hash, name } = digestOf(given.digest)
   if (hash === undefined || given.keylen === 0) throw derivingFailed()
-  return bufferOf(derive(hash, given.password, given.salt, { c: given.iterations, dkLen: given.keylen }))
+  return bufferOf(pbkdf2Derive(name, given.password, given.salt, given.iterations, given.keylen))
 }
 
 async function bits (given: Given, found: Digest): Promise<Buffer> {

@@ -38,15 +38,15 @@ export const CONFIGURE_OPTIONS = [
 ] as const
 
 /** Parallel compile jobs: a shared machine is not this build's to fill. */
-const JOBS = Math.min(4, availableParallelism())
+export const JOBS = Math.min(4, availableParallelism())
 
-function run (command: string, args: readonly string[], cwd?: string, env?: Record<string, string>): void {
+export function run (command: string, args: readonly string[], cwd?: string, env?: Record<string, string>): void {
   const done = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 1 << 28, cwd, env: { ...process.env, ...env } })
   if (done.status !== 0) throw new Error(`${command} failed (${String(done.status)}): ${done.stderr.slice(-4000)}${done.error?.message ?? ''}`)
 }
 
 /** An unpacked OpenSSL release: the folder given, or the release tarball fetched into `scratch` and checked. */
-async function sourceFolder (given: string | undefined, scratch: string): Promise<string> {
+export async function sourceFolder (given: string | undefined, scratch: string): Promise<string> {
   if (given !== undefined) return given
   const response = await fetch(TARBALL_URL)
   if (!response.ok) throw new Error(`${TARBALL_URL}: ${String(response.status)}`)
