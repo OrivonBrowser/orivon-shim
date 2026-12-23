@@ -1,59 +1,15 @@
 // A page's `new WebSocket` under `session.webRequest`. The page's own WebSocket is Node's, to a server of this
 // computer; the shim's, which carries a socket once a listener reads or changes headers, dials what the site is granted.
 
-import { createHash } from 'node:crypto'
-import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import type { Duplex } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createWebSocket } from '../../shim/http/websocket.js'
 import type { ElectronModule } from '../runtime.js'
 import type { RealmGlobal } from '../seams.js'
+import { echoServer, type Echo } from './support/echo-server.js'
 import { grantedHttp } from './support/granted-http.js'
 import { realPage } from './support/real-page.js'
 
 const SITE = 'http://site.test'
-
-interface Echo {
-  readonly url: string
-  readonly port: number
-  /** The headers of each handshake the server read. */
-  readonly seen: IncomingHttpHeaders[]
-  close: () => Promise<void>
-}
-
-/** A server that answers a handshake (403 for `/no`) and sends each text frame back. */
-async function echoServer (): Promise<Echo> {
-  const seen: IncomingHttpHeaders[] = []
-  const open = new Set<Duplex>()
-  const server: Server = createServer()
-  server.on('upgrade', (request, socket) => {
-    seen.push(request.headers)
-    open.add(socket)
-    socket.on('error', () => {})
-    if (request.url === '/no') { socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'); return }
-    const accept = createHash('sha1').update(`${String(request.headers['sec-websocket-key'])}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64')
-    const protocol = request.headers['sec-websocket-protocol']?.split(',')[0]
-    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n` +
-      `${protocol === undefined ? '' : `Sec-WebSocket-Protocol: ${protocol}\r\n`}Set-Cookie: kept=yes\r\n\r\n`)
-    socket.on('data', (frame: Buffer) => {
-      const opcode = frame[0]! & 0x0f
-      const length = frame[1]! & 0x7f
-      const mask = frame.subarray(2, 6)
-      const payload = frame.subarray(6, 6 + length).map((byte, at) => byte ^ mask[at % 4]!)
-      socket.write(Buffer.concat([Buffer.from([0x80 | opcode, length]), payload]))
-      if (opcode === 8) socket.end()
-    })
-  })
-  await new Promise<void>((done) => { server.listen(0, '127.0.0.1', done) })
-  const { port } = server.address() as AddressInfo
-  return {
-    url: `ws://127.0.0.1:${String(port)}`,
-    port,
-    seen,
-    close: async () => { await new Promise<void>((done) => { for (const each of open) each.destroy(); server.close(() => { done() }) }) }
-  }
-}
 
 const servers: Echo[] = []
 afterEach(async () => { await Promise.all(servers.splice(0).map(async (each) => { await each.close() })) })

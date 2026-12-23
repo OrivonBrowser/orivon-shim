@@ -309,7 +309,7 @@ the real parts, in a realm the test builds; a test of what `electron` answers as
 | `proxy-connect.ts` | A connection through SOCKS 4, SOCKS 5 and HTTP `CONNECT` proxies |
 | `proxy-route.ts` | One session's proxy: the list tried in order, the connections kept, passwords, the request sent through |
 | `proxy-pac.ts` | A PAC script and its standard functions |
-| `proxy-page.ts` | A page's `WebSocket`, `EventSource`, `sendBeacon` and frames under a proxy |
+| `proxy-page.ts` | A page's `EventSource`, `sendBeacon` and frames under a proxy (its `WebSocket`: `socket-hooks.ts`) |
 | `session-proxy.ts`, `proxy-realm.ts` | What `setProxy` keeps, and what it takes from the realm |
 
 It fails closed: a request the shim can see and cannot send through the proxy is refused. Rules that ask for a proxy and
@@ -441,15 +441,18 @@ handler answers, a navigation of the web and a stylesheet's `url()` pass no hook
 `responseHeaders` names in lower case as Chromium shows an HTTP/2 answer, and what a hook gives back is read without
 regard to case.
 
-**A page's `new WebSocket` passes the hooks too (`socket-hooks.ts`, `socket-facade.ts`).** The constructor is wrapped
-once some listener's filter could take a `ws:` or `wss:` address. A socket one takes is a `WebSocket` of the page that is
-`CONNECTING` until the listeners have answered. It is the browser's own socket behind it unless
-`onBeforeSendHeaders`, `onSendHeaders` or `onHeadersReceived` takes the address; then it is the shim's `http.WebSocket`
-(the realm's Node layer, under the site's network permission), which sends the headers the listeners leave and hands
-`onHeadersReceived` the server's answer before it is checked. The header listeners are asked once that client's
-connection is made; a connection the site has no permission for is never made, and the socket is the browser's instead,
-with one warning a host. The order and the answers are Electron's
-(`ProxyingWebSocket`): `redirectURL` is ignored, and `onCompleted` says `net::ERR_WS_UPGRADE` as the socket opens.
+**A page's `new WebSocket` passes the hooks and the proxy (`socket-hooks.ts`, `socket-facade.ts`).** It is the one
+wrapper of the constructor, put on once a listener's filter could take a `ws:` or `wss:` address or the session has a
+proxy. A socket one takes is a `WebSocket` of the page that is `CONNECTING` until the listeners have answered. Where the
+proxy takes the address, the shim's `http.WebSocket` is tunnelled through it with the session's cookies, heard by every
+listener, and fails with the proxy's error: it is never the browser's own socket, which would go around the proxy. With
+no proxy for the address (none set, a bypass rule, or a PAC script that answers `DIRECT`), it is the browser's own
+socket behind it unless `onBeforeSendHeaders`, `onSendHeaders` or `onHeadersReceived` takes the address; then it is the
+shim's `http.WebSocket` (the realm's Node layer, under the site's network permission), which sends the headers the
+listeners leave and hands `onHeadersReceived` the server's answer before it is checked. The header listeners are asked
+once that client's connection is made; a connection the site has no permission for is never made, and the socket is the
+browser's instead, with one warning a host. The order and the answers are Electron's (`ProxyingWebSocket`):
+`redirectURL` is ignored, and `onCompleted` says `net::ERR_WS_UPGRADE` as the socket opens.
 
 **The schemes of an app are served in the page (`protocol.ts`, `protocol-callbacks.ts`, `scheme-fetch.ts`,
 `scheme-elements.ts`, `file-response.ts`).** A service worker sees only http(s), so nothing of the browser can ask an

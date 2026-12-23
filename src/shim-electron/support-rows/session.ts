@@ -74,10 +74,10 @@ export const MEMBERS: readonly SupportRow[] = [
     'Chromium on purpose, rules that ask for a proxy and give none to use, for every address or for one scheme, make `setProxy` reject and keep ' +
     'what the session had, since those requests would leave without one. Nothing the shim sees is ' +
     'sent around it: a page of another site in a frame or a `<webview>`, a synchronous `XMLHttpRequest`, one with a name and password, and an ' +
-    '`EventSource` are refused. No name behind a proxy is looked up outside it, SOCKS4 excepted, which Chromium looks up too. A `WebSocket` sends ' +
-    'no cookie, and one under a PAC script takes its proxy as it connects. What the browser sends itself takes the ordinary route: an image, a ' +
+    '`EventSource` are refused. No name behind a proxy is looked up outside it, SOCKS4 excepted, which Chromium looks up too. A `WebSocket` under a PAC ' +
+    'script takes its proxy as it connects, and one the script sends `DIRECT` is as with no proxy. What the browser sends itself takes the ordinary route: an image, a ' +
     'stylesheet or a script the page\'s own file names, a stylesheet\'s `url()` and fonts, a navigation and a form, a worker\'s and a service ' +
-    'worker\'s requests, those of a document in a sandboxed frame, a `fetch` the page kept before the first proxy was set, and a page of another ' +
+    'worker\'s requests, those of a document in a sandboxed frame, a `fetch` or a `WebSocket` the page kept before the first proxy was set, and a page of another ' +
     'site already shown when it was set, with its reloads and its own navigations. Node\'s `http`, `https`, `net` and main\'s global `fetch` do not use it, as in Electron, and the site\'s own files ' +
     'never do. `direct`, `system` and an empty configuration leave the ordinary route. A PAC script needs `\'unsafe-eval\'` in the site\'s ' +
     '`script-src` (else `setProxy` rejects and says so), sees `127.0.0.1` as `myIpAddress()`, and one that cannot be had or fails fails the ' +

@@ -127,8 +127,6 @@ export function createPageRequests (deps: PageRequestsDeps): PageRequests {
     })
     installProxyPage(realm as unknown as ProxyPageRealm, {
       route: () => network.proxy?.(),
-      node: network.node,
-      userAgent: network.userAgent,
       send: async (url, request) => {
         const node = network.node()
         if (node === undefined) return

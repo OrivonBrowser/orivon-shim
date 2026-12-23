@@ -4,6 +4,7 @@
 import { Window } from 'happy-dom'
 import { describe, expect, it, vi } from 'vitest'
 import { otherOriginXhr, type XhrDeps } from '../other-origins-xhr.js'
+import { installSocketHooks, type SocketHooksDeps } from '../socket-hooks.js'
 import { createPageRequests } from '../page-requests.js'
 import { installProxyPage, proxyRefusal, type ProxyPageRealm } from '../proxy-page.js'
 import { createProxyRoute, type ProxyRoute } from '../proxy-route.js'
@@ -17,7 +18,10 @@ const PROXY = Symbol.for('orivon.electron.sessionProxy')
 const sessionWith = (proxy: ProxyRoute): object => ({ [PROXY]: { route: () => proxy } })
 const settle = async (): Promise<void> => { for (let at = 0; at < 5; at++) await new Promise<void>((resolve) => { setTimeout(resolve, 0) }) }
 
-function pageRealm (): ProxyPageRealm & { readonly made: string[], readonly beacons: string[] } {
+const socketDeps = (proxy: ProxyRoute | undefined, node: () => unknown = () => undefined): SocketHooksDeps =>
+  ({ hooks: () => undefined, contents: { id: 1 }, origin: 'http://site.test', network: { proxy: () => proxy, node } as never })
+
+function pageRealm (): ProxyPageRealm & { WebSocket: new (url: string, protocols?: string) => object } & { readonly made: string[], readonly beacons: string[] } {
   const made: string[] = []
   const beacons: string[] = []
   class Browsers { constructor (url: unknown) { made.push(String(url)) } }
@@ -34,10 +38,9 @@ function pageRealm (): ProxyPageRealm & { readonly made: string[], readonly beac
 function install (realm: ProxyPageRealm, proxy: ProxyRoute | undefined, more: Partial<Parameters<typeof installProxyPage>[1]> = {}): { warnings: string[], sent: string[] } {
   const warnings: string[] = []
   const sent: string[] = []
+  installSocketHooks(realm, socketDeps(proxy))
   installProxyPage(realm, {
     route: () => proxy,
-    node: () => undefined,
-    userAgent: () => 'agent/1',
     send: async (url) => { sent.push(url.href) },
     warn: (message) => { warnings.push(message) },
     ...more
@@ -67,18 +70,6 @@ describe('a page of a session with a proxy', () => {
     const realm = pageRealm()
     install(realm, route())
     expect(() => new realm.WebSocket('wss://far.invalid/')).toThrow('net::ERR_PROXY_CONNECTION_FAILED')
-    expect(realm.made).toEqual([])
-  })
-
-  it('carries a WebSocket through the proxy with the page\'s origin, and it is a WebSocket of the page\'s', () => {
-    const realm = pageRealm()
-    const given: unknown[] = []
-    class Carried { constructor (url: string, options: unknown) { given.push(url, options) } }
-    const http = { WebSocket: { [Symbol.for('orivon.shim.websocketOver')]: () => Carried } }
-    install(realm, route(), { node: () => ({ http, https: http }) })
-    const socket = new realm.WebSocket('wss://far.invalid/live', 'chat') as object
-    expect(socket instanceof Carried && socket instanceof realm.WebSocket).toBe(true)
-    expect(given).toEqual(['wss://far.invalid/live', { protocols: 'chat', headers: [['user-agent', 'agent/1'], ['origin', 'http://site.test']] }])
     expect(realm.made).toEqual([])
   })
 

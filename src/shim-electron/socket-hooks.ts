@@ -1,20 +1,24 @@
-// A page's `new WebSocket` under `session.webRequest` (`web-request.ts`). Once a listener's filter could take a
-// WebSocket, the page's constructor is wrapped; a socket whose address a listener takes is asked about, and any other
-// is the browser's. The order and the answers are Electron's (`ProxyingWebSocket`): `onBeforeRequest` (`cancel` only:
-// Electron ignores a WebSocket's `redirectURL`), `onBeforeSendHeaders`, `onSendHeaders`, `onHeadersReceived`,
-// `onResponseStarted`, then `onCompleted` with `net::ERR_WS_UPGRADE` once it opens, or `onErrorOccurred`.
+// A page's `new WebSocket` under `session.webRequest` (`web-request.ts`) and `session.setProxy`: the one wrapper of the
+// page's constructor, put on once a listener's filter could take a WebSocket or the session has a proxy. A socket whose
+// address a listener or the proxy takes is asked about, and any other is the browser's. The order and the answers are
+// Electron's (`ProxyingWebSocket`): `onBeforeRequest` (`cancel` only: Electron ignores a WebSocket's `redirectURL`),
+// `onBeforeSendHeaders`, `onSendHeaders`, `onHeadersReceived`, `onResponseStarted`, then `onCompleted` with
+// `net::ERR_WS_UPGRADE` once it opens, or `onErrorOccurred`.
 //
-// Who carries the socket depends on what listens. Where nothing reads or changes headers it is the browser's own, which
-// needs no permission of the site's beyond what it had. Where `onBeforeSendHeaders`, `onSendHeaders` or
-// `onHeadersReceived` takes the address, it is the shim's `http.WebSocket` over `orivon.net`, under the site's network
-// permission, which sends what the listeners leave and tells them the server's answer. The listeners are asked for
-// headers once its connection is made, so a host the site has no permission for is known before any of them is: that
-// socket is the browser's after all, as an element of such a host loads as the browser loads it, with one warning.
+// Who carries the socket depends on the proxy and on what listens. A proxy that takes the address is the shim's
+// `http.WebSocket` tunnelled through it, with the session's cookies, under the site's network permission for the proxy.
+// It fails with the proxy's error and never becomes the browser's own socket, which would go around the proxy. With no
+// proxy for the address, a socket nothing reads or changes headers of is the browser's own, which needs no permission
+// of the site's beyond what it had; where `onBeforeSendHeaders`, `onSendHeaders` or `onHeadersReceived` takes it, it is
+// the shim's over `orivon.net`, under the site's network permission, which sends what the listeners leave and tells
+// them the server's answer. The listeners are asked for headers once its connection is made, so a host the site has no
+// permission for is known before any of them is: that socket is the browser's after all, with one warning.
 
 import { DISCONNECTED, HEARS, emulationOf } from './net-emulation.js'
 import type { PageContents, PageNetwork } from './page-requests.js'
+import type { ProxyRoute } from './proxy-route.js'
 import { createFacade, type Facade, type SocketRealm } from './socket-facade.js'
-import type { AnswerHead, HookEvent, Outgoing, RequestHooks } from './web-request.js'
+import { netError, type AnswerHead, type HookEvent, type Outgoing, type RequestHooks } from './web-request.js'
 
 export interface SocketHooksDeps {
   /** The hooks of the page's session, read at each socket. */
@@ -34,6 +38,8 @@ type PageRealm = SocketRealm & {
 
 /** The shim's `http.WebSocket` hears its handshake through this option (`src/shim/http/websocket.ts`, which this folder may not import). */
 const HANDSHAKE = Symbol.for('orivon.shim.websocketHandshake')
+/** Its class over request functions of one's own, which is how a socket is carried through a proxy. */
+const WEBSOCKET_OVER = Symbol.for('orivon.shim.websocketOver')
 
 const HEADER_EVENTS: readonly HookEvent[] = ['onBeforeSendHeaders', 'onSendHeaders', 'onHeadersReceived']
 const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
@@ -86,10 +92,27 @@ async function handshake (realm: PageRealm, deps: SocketHooksDeps, asked: Asked,
   return headers
 }
 
+type Own = new (url: string, options: object) => WebSocket
+
+/** The proxy of the page's session, where it takes `url`. */
+function proxyFor (deps: SocketHooksDeps, url: URL): ProxyRoute | undefined {
+  const route = deps.network.proxy?.()
+  return route?.applies(url) === true ? route : undefined
+}
+
+/** The shim's `WebSocket` whose handshake goes through `route`, or `undefined` where the page has none to make it of. */
+function carriedBy (deps: SocketHooksDeps, route: ProxyRoute, url: URL): Own | undefined {
+  const node = deps.network.node() as { http?: any, https?: any } | undefined
+  const over = node?.http?.WebSocket?.[WEBSOCKET_OVER] as ((requests: object) => Own) | undefined
+  if (over === undefined) return undefined
+  const request = (client: any) => (options: object, ...rest: unknown[]) => client.request({ ...options, ...route.tunnelled(url) }, ...rest)
+  return over({ http: request(node!.http), https: request(node!.https) })
+}
+
 /** The socket the page holds for `asked`, opened once the listeners have answered. */
-function heardSocket (realm: PageRealm, deps: SocketHooksDeps, hooks: RequestHooks, underlying: Function, newTarget: Function, asked: Asked): object {
+function heardSocket (realm: PageRealm, deps: SocketHooksDeps, hooks: RequestHooks | undefined, underlying: Function, newTarget: Function, asked: Asked): object {
   const controller = new AbortController()
-  const trip = hooks.trip({ resourceType: 'webSocket', webContents: deps.contents, initiatorOrigin: deps.origin }, controller.signal)
+  const trip = hooks?.trip({ resourceType: 'webSocket', webContents: deps.contents, initiatorOrigin: deps.origin }, controller.signal)
   const outgoing: Outgoing = { url: asked.url, method: 'GET', body: undefined }
   // The first end of the request is the one the listeners hear.
   let settled = false
@@ -135,13 +158,32 @@ function heardSocket (realm: PageRealm, deps: SocketHooksDeps, hooks: RequestHoo
     })
   }
 
+  /** Refuses the socket with what Chromium calls `error`. */
+  const failed = (error: unknown): void => { refuse(netError(error)) }
+
   const open = async (): Promise<void> => {
     if (await trip?.beforeRequest(outgoing) === 'cancel') { refuse('net::ERR_BLOCKED_BY_CLIENT'); return }
+    if (controller.signal.aborted) return
     if (emulationOf(deps.contents.session)?.offline === true) { refuse(DISCONNECTED); return }
-    const Own = (deps.network.node()?.http as { WebSocket?: new (url: string, options: object) => WebSocket } | undefined)?.WebSocket
-    if (trip === undefined || Own === undefined || !hooks.matches(asked.url, 'webSocket', HEADER_EVENTS)) {
-      browsers()
-      return
+    // Read here, not at `new`: a proxy set while a listener was deciding covers this socket too.
+    let route = proxyFor(deps, asked.url)
+    if (route !== undefined) {
+      // A PAC script that sends this address straight is a bypass, known only once it has been asked.
+      let servers: Awaited<ReturnType<ProxyRoute['proxiesFor']>>
+      try { servers = await route.proxiesFor(asked.url) } catch (error) { failed(error); return }
+      if (controller.signal.aborted) return
+      if (servers.every((server) => server.scheme === 'direct')) route = undefined
+    }
+    let Made: Own | undefined
+    if (route !== undefined) {
+      Made = carriedBy(deps, route, asked.url)
+      if (Made === undefined) { refuse('net::ERR_PROXY_CONNECTION_FAILED'); return }
+    } else {
+      Made = (deps.network.node()?.http as { WebSocket?: Own } | undefined)?.WebSocket
+      if (Made === undefined || hooks === undefined || !hooks.matches(asked.url, 'webSocket', HEADER_EVENTS)) {
+        browsers()
+        return
+      }
     }
     // The session's cookies are kept by the address the web page of the same host has.
     const cookieUrl = asked.url.href.replace(/^ws/, 'http')
@@ -150,26 +192,30 @@ function heardSocket (realm: PageRealm, deps: SocketHooksDeps, hooks: RequestHoo
     const sending = async (): Promise<Record<string, string> | null> => {
       connected = true
       follow(inner!)
-      const headers = await trip.beforeSendHeaders(outgoing, await handshake(realm, deps, asked, cookieUrl))
+      const made = await handshake(realm, deps, asked, cookieUrl)
+      const headers = trip === undefined ? made : await trip.beforeSendHeaders(outgoing, made)
       if (headers === 'cancel') { errored('net::ERR_BLOCKED_BY_CLIENT'); return null }
-      trip.sendHeaders(outgoing, headers)
+      trip?.sendHeaders(outgoing, headers)
       return Object.fromEntries(headers)
     }
     const answered = async (answer: { statusCode: number, statusMessage: string, httpVersion: string, rawHeaders: readonly string[] }): Promise<Record<string, string> | null> => {
-      const given = await trip.headersReceived(outgoing, { status: answer.statusCode, statusText: answer.statusMessage, httpVersion: answer.httpVersion, raw: answer.rawHeaders })
+      const got = { status: answer.statusCode, statusText: answer.statusMessage, httpVersion: answer.httpVersion, raw: answer.rawHeaders }
+      const given = trip === undefined ? got : await trip.headersReceived(outgoing, got)
       if (given === 'cancel') { errored('net::ERR_BLOCKED_BY_CLIENT'); return null }
       head = given
       await deps.network.cookies()?.keep(cookieUrl, setCookies(given.raw))
       return headerRecord(given.raw)
     }
-    inner = new Own(asked.url.href, { protocols: asked.protocols, [HANDSHAKE]: { exact: true, sending, answered } })
+    inner = new Made(asked.url.href, { protocols: asked.protocols, [HANDSHAKE]: { exact: true, sending, answered } })
     dialing = inner
     release = deps.network.connections?.()?.open(() => { inner?.close() })
     // Until the connection is made, nothing of the shim's socket is told to the page: a refusal of the site's permission leaves it to the browser.
     inner.addEventListener('error', (event) => {
       if (connected || controller.signal.aborted) return
       release?.()
-      if ((event as { error?: { cause?: { code?: unknown } } }).error?.cause?.code !== 'EACCES') { refuse('net::ERR_FAILED'); return }
+      const cause = (event as { error?: { cause?: { code?: unknown } } }).error?.cause
+      if (route !== undefined) { failed(cause); return }
+      if (cause?.code !== 'EACCES' || proxyFor(deps, asked.url) !== undefined) { refuse('net::ERR_FAILED'); return }
       warnUnchanged()
       browsers()
     })
@@ -178,15 +224,19 @@ function heardSocket (realm: PageRealm, deps: SocketHooksDeps, hooks: RequestHoo
   return facade.socket
 }
 
-/** Has `realm`'s `WebSocket` ask the hooks of the page's session, once some listener could take a socket. Safe to call again. */
+/** Has `realm`'s `WebSocket` ask the hooks and the proxy of the page's session, once either could take a socket. Safe to call again. */
 export function installSocketHooks (realm: object, deps: SocketHooksDeps): void {
-  const page = realm as PageRealm
+  const page = realm as PageRealm & { readonly DOMException?: typeof DOMException }
   const Native = page.WebSocket as (Function & { [HEARS]?: unknown }) | undefined
-  if (typeof Native !== 'function' || Native[HEARS] !== undefined || deps.hooks()?.hearsSockets() !== true) return
-  const taken = (args: readonly unknown[]): { readonly asked: Asked, readonly hooks: RequestHooks } | undefined => {
+  if (typeof Native !== 'function' || Native[HEARS] !== undefined) return
+  if (deps.hooks()?.hearsSockets() !== true && deps.network.proxy?.() === undefined) return
+  const taken = (args: readonly unknown[]): { readonly asked: Asked, readonly hooks: RequestHooks | undefined, readonly proxy: ProxyRoute | undefined } | undefined => {
     const hooks = deps.hooks()
-    const asked = hooks === undefined ? undefined : read(page, args)
-    return hooks !== undefined && asked !== undefined && hooks.matches(asked.url, 'webSocket') ? { asked, hooks } : undefined
+    if (hooks === undefined && deps.network.proxy?.() === undefined) return undefined
+    const asked = read(page, args)
+    if (asked === undefined) return undefined
+    const proxy = proxyFor(deps, asked.url)
+    return proxy !== undefined || hooks?.matches(asked.url, 'webSocket') === true ? { asked, hooks, proxy } : undefined
   }
   const hears = (address: unknown): boolean => taken([address]) !== undefined
   const warned = new Set<string>()
@@ -194,6 +244,10 @@ export function installSocketHooks (realm: object, deps: SocketHooksDeps): void 
     construct (target, args: unknown[], newTarget: Function) {
       const found = taken(args)
       if (found === undefined) return Reflect.construct(target, args, newTarget) as object
+      // The browser's own socket would go around a proxy: with nothing to carry it through one, there is none.
+      if (found.proxy !== undefined && carriedBy(deps, found.proxy, found.asked.url) === undefined) {
+        throw new (page.DOMException ?? DOMException)('net::ERR_PROXY_CONNECTION_FAILED', 'NetworkError')
+      }
       return heardSocket(page, { ...deps, warned }, found.hooks, target, newTarget, found.asked)
     },
     get (target, key, receiver) {
