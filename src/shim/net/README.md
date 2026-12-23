@@ -242,7 +242,8 @@ what c-ares refuses before it asks (an empty label, a label past 63 characters, 
 stays `denied`. The answer has no time to live, so `{ ttl: true }` gives `ttl: 0`, the value Node itself gives an answer from
 a hosts file, which tells a cache to ask again. `localhost` and names under it answer loopback without asking the browser,
 as Node does. This path serves a resolver no server was set on; once one was, the query goes to the client below.
-The lookup is the browser's own name resolution, so every name it resolves answers here (the next section).
+The lookup is the browser's own name resolution, so every name it resolves answers here (the next section). A browser
+with `orivon.net.resolve` is asked first (below).
 
 **[`dns-constants.ts`](dns-constants.ts) holds the 27 values `dns` exports as data**, Node 24's own; `dns/promises` and
 `dns.promises` hold the 24 error codes and not the three hint flags, as Node's do.
@@ -261,9 +262,21 @@ names under it answer loopback without asking. A name the browser cannot resolve
 
 **A server the app sets takes the call over.** Once `setServers` (the module's, `dns.promises`' for the promise form, or a
 `Resolver`'s own) names a server, `resolve4`, `resolve6` and `resolve` of every type send the question to it, the name as
-the app wrote it, and the browser is not asked; an empty list is no server, so the browser answers again. `lookup` does not
-read the servers, as Node's does not: it asks the browser whether a server is set or not. Every record type other than
-`A` and `AAAA` has no answer from the browser, so it needs servers the app sets.
+the app wrote it, and the browser is not asked. `lookup` does not read the servers, as Node's does not: it asks the
+browser whether a server is set or not.
+
+### `dns`: record types with no server set
+
+**A resolver the app gave no list asks `orivon.net.resolve`** ([`dns-browser.ts`](dns-browser.ts)), where the browser has
+it: every record type, `reverse` and so `lookupService`. The browser answers each record's data as DNS carries it, and
+`answerPacket` puts those records into a DNS message, which the same reader as for a server's answer shapes
+([`dns-records.ts`](dns-records.ts)), so a type is read in one place. `resolveAny` asks each type Node's answer can hold
+side by side and keeps the records the asked name owns. `cancel()` aborts the call's `signal`. `A` and `AAAA` go to
+`resolve` first, for their time to live, and go on to `lookup` when it answers that the name does not exist or may not be
+asked: a name the browser serves itself is refused there. A list the app gave, even an empty one, is its own, and a
+browser without `resolve` leaves every resolver as one on a computer with none.
+[`dns-browser-resolve.test.ts`](tests/dns-browser-resolve.test.ts) holds each answer against Node's own resolver.
+
 [`dns-browser-names.test.ts`](tests/dns-browser-names.test.ts) holds each of these: a stand-in for `orivon.net.lookup` that
 knows `.eth` names and says what it was asked, and a DNS server in the test process for the calls with a server set.
 
@@ -303,16 +316,16 @@ method per record type, named and measured as Node's (`queryMx`, two parameters)
 form. The module's own functions are those methods bound to a default resolver; `dns.setServers` replaces the default of both
 forms and `dns.promises.setServers` the promise form's alone. A name goes on the wire in lower case, without its trailing dot,
 as punycode when it has non-ASCII characters (the engine's host parsing), and a name Node refuses with `EBADNAME` is refused
-before anything is sent. A resolver starts with no server, so nothing is asked of a third party until the app names one;
-`resolve4` and `resolve6` then answer through the lookup (above), `reverse` fails `ENOTFOUND` and every other type fails
-`ECONNREFUSED`, which is what Node answers on a computer with no resolver (`UNKNOWN_ARES_ERROR` once an empty list was
+before anything is sent. A resolver starts with no server of its own and asks the browser (above). In a browser without
+`orivon.net.resolve`, `resolve4` and `resolve6` answer through the lookup, `reverse` fails `ENOTFOUND` and every other type
+fails `ECONNREFUSED`, which is what Node answers on a computer with no resolver (`UNKNOWN_ARES_ERROR` once an empty list was
 given, as Node's does). [`dns-servers.ts`](dns-servers.ts) reads a
 server list as Node does (a bare address, `host:port` for IPv4, `[v6]` and `[v6]:port`; duplicates kept once, port 0 as 53)
 and writes it back as the system does. [`dns-errors.ts`](dns-errors.ts) words the errors of a call and checks its arguments.
 
 **[`dns-records.ts`](dns-records.ts) turns a response into the array a call gives**, per record type (its section follows); **[`dns-services.ts`](dns-services.ts)
 holds the port names `lookupService` gives**, a fixed table of the common TCP services, since a page has no services file. The
-host name of `lookupService` is the first `PTR` answer of the servers the app set.
+host name of `lookupService` is the first `PTR` answer, of the servers the app set or of the browser.
 
 **The tests ask a DNS server in the test process** ([`../tests/support/dns-test-server.ts`](../tests/support/dns-test-server.ts):
 a UDP socket and, when asked, a TCP listener on the same port), point Node's own `dns.Resolver` and the shim's at it, and

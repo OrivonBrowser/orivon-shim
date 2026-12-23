@@ -219,6 +219,7 @@ export class Channel {
   private roster: { servers: readonly Server[], failures: number[] } = { servers: [], failures: [] }
   localAddress: { ipv4: string | undefined, ipv6: string | undefined } = { ipv4: undefined, ipv6: undefined }
   private readonly flights = new Set<Flight>()
+  private readonly asked = new Set<AbortController>()
   private readonly ports = { local: new UdpPort(true), network: new UdpPort(false) }
 
   constructor (readonly options: ChannelOptions) {}
@@ -235,9 +236,25 @@ export class Channel {
 
   /** Fails every query in flight with `ECANCELLED`; a query made afterwards is made as usual. */
   cancel (): void {
+    for (const question of [...this.asked]) question.abort()
     for (const flight of [...this.flights]) {
       flight.cancelled = true
       flight.abort?.()
+    }
+  }
+
+  /** Runs `ask` with a signal `cancel` aborts; an answer that arrives after it is not given. */
+  async abandonable<T> (ask: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const question = new AbortController()
+    this.asked.add(question)
+    try {
+      const answer = await ask(question.signal)
+      if (question.signal.aborted) throw new QueryFailure('ECANCELLED')
+      return answer
+    } catch (error) {
+      throw question.signal.aborted ? new QueryFailure('ECANCELLED') : error
+    } finally {
+      this.asked.delete(question)
     }
   }
 

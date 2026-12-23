@@ -20,7 +20,7 @@ export function queryError (code: string, syscall: string, name: string, orivonC
 }
 
 /** The code of Node's resolver a failure of the browser's lookup reads as. */
-function resolverCode (error: OrivonError): string {
+export function resolverCode (error: OrivonError): string {
   if (error.platformCode !== undefined && RESOLVER_CODES.has(error.platformCode)) return error.platformCode
   if (error.code === 'timeout') return 'ETIMEOUT'
   return error.code === 'unreachable' ? 'ENOTFOUND' : 'ESERVFAIL'
