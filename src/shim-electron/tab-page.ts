@@ -16,6 +16,7 @@ import { FRAME_SIZE_ATTRIBUTE, layFrame, paintFrame, zoomFrame } from './frame-b
 import { FRAME_MARK, FRAME_SIZE, openHiddenFrame } from './hidden-frame.js'
 import type { Emitter, FrameJoin, IpcSide, PageHost, RealmGlobal } from './seams.js'
 import type { ShownListener } from './shown-events.js'
+import { proxyRefusal } from './proxy-page.js'
 import { openShownPage, refuseUnlisted, type ShownPage } from './shown-page.js'
 import { openIsolatedPage, type IsolatedDocument } from './isolated-page.js'
 import { mirrorPage } from './tab-mirror.js'
@@ -277,6 +278,8 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   /** The page of another site, under the `web.embed` grant. */
   const showSite = async (next: Target, url: string): Promise<void> => {
     await refuseUnlisted(options.orivon, url)
+    const proxied = proxyRefusal((options.window() as { webContents?: { session?: unknown } } | undefined)?.webContents?.session, url)
+    if (proxied !== undefined) throw proxied
     // The browser gives the tab its `<webview>` once the document is parsed.
     await parsedDocument(tab)
     if (closed || target !== next) return

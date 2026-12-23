@@ -25,6 +25,8 @@ import { EventEmitter } from './emitter.js'
 import { refuse } from './errors.js'
 import { readInterrupted, type Interrupted, type InterruptedOptions } from './interrupted-download.js'
 import type { PermissionHandlers } from './permission-handlers.js'
+import type { ProxyRoute, RouteEnv } from './proxy-route.js'
+import { createSessionProxy, type SessionProxy } from './session-proxy.js'
 import type { SessionContents } from './session-pages.js'
 import { createServiceWorkerWatch, type ServiceWorkerWatch } from './session-service-workers.js'
 import { createPreloadScripts, type FindPreload, type PreloadRegistration, type PreloadScript, type PreloadScripts } from './session-preloads.js'
@@ -71,6 +73,8 @@ export interface SessionDeps {
   readonly serviceWorkers?: (() => ServiceWorkerWatch) | undefined
   /** The realm's `dns`, for `resolveHost`. */
   readonly dns?: (() => Lookup | undefined) | undefined
+  /** What a session reaches a proxy with; without it `setProxy` takes no proxy. */
+  readonly proxy?: ((session: ElectronSession) => RouteEnv) | undefined
   /** Where `webRequest` says a filter is written in a deprecated way. */
   readonly warn?: ((message: string) => void) | undefined
   /** The bytes of a request body as a `webRequest` listener reads them: a `Buffer` of the realm's Node layer, where it has one. */
@@ -122,9 +126,10 @@ export interface ElectronSession extends EventEmitter {
   createInterruptedDownload: (options: InterruptedOptions) => void
   setDownloadPath: (path: string) => void
   getDownloadPath: () => string | undefined
-  /** `direct` and `system` resolve: the browser's own route is the one in use. A proxy rejects. */
+  /** The session's requests the shim sends go through the proxy named; `direct` and `system` leave the ordinary route. */
   setProxy: (config?: ProxyConfig) => Promise<void>
   forceReloadProxyConfig: () => Promise<void>
+  resolveProxy: (url: string) => Promise<string>
   setPermissionRequestHandler: (handler: PermissionHandlers['request'] | null) => void
   setPermissionCheckHandler: (handler: PermissionHandlers['check'] | null) => void
   /** Adds a script that runs in each page of the session before the window's preload, and answers its id. */
@@ -141,6 +146,7 @@ export interface ProxyConfig {
   readonly mode?: unknown
   readonly proxyRules?: unknown
   readonly pacScript?: unknown
+  readonly proxyBypassRules?: unknown
 }
 
 /** The options of `clearData` that are read. */
@@ -162,6 +168,7 @@ const refusing = <T extends object>(known: T, name: string, list: string = name)
 const SET_AGENT = Symbol.for('orivon.electron.sessionUserAgent')
 const CONNECTIONS = Symbol.for('orivon.electron.sessionConnections')
 const DOWNLOAD_FOR = Symbol.for('orivon.electron.sessionDownloadFor')
+const PROXY = Symbol.for('orivon.electron.sessionProxy')
 const PARTITION = Symbol.for('orivon.electron.sessionPartition')
 const HANDLERS = Symbol.for('orivon.electron.sessionPermissionHandlers')
 const PRELOADS = Symbol.for('orivon.electron.sessionPreloads')
@@ -194,6 +201,12 @@ export function appUserAgent (session: unknown): string | undefined {
 export function sessionConnections (session: unknown): Connections | undefined {
   if (typeof session !== 'object' || session === null) return undefined
   return (session as { [CONNECTIONS]?: Connections })[CONNECTIONS]
+}
+
+/** The proxy `setProxy` gave `session`, or `undefined` while it takes the ordinary route. */
+export function sessionProxy (session: unknown): ProxyRoute | undefined {
+  if (typeof session !== 'object' || session === null) return undefined
+  return (session as { [PROXY]?: SessionProxy })[PROXY]?.route()
 }
 
 /** The hosts of `origins`, a list of origins; a TypeError names the first that is not one. */
@@ -271,6 +284,8 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     // Under a symbol: no listing of the session shows it, and the shim's client reads it through the Proxy around the session.
     readonly [SET_AGENT] = (): string | undefined => this[STATE].userAgent
     readonly [CONNECTIONS] = createConnections()
+    // Made as a session is, so that the requests of the shim read it through the Proxy around the session.
+    readonly [PROXY]: SessionProxy = createSessionProxy(deps.proxy?.(this), () => { deps.listening?.() })
     readonly [DOWNLOAD_FOR] = (url: string, contents: SessionContents, options?: { readonly headers?: Record<string, string> }): void => {
       deps.pages?.()?.download(this, url, contents, options)
     }
@@ -323,7 +338,10 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
       if (here) await deps.pages?.()?.clear(this, kinds, cookies)
     }
 
-    async closeAllConnections (): Promise<void> { await this[CONNECTIONS].closeAll() }
+    async closeAllConnections (): Promise<void> {
+      this[PROXY].route()?.closeConnections()
+      await this[CONNECTIONS].closeAll()
+    }
 
     /**
      * Synchronous in what it refuses, as Electron's is. The cookies of an origin are those of its host and of the
@@ -351,7 +369,7 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
 
     // What the shim keeps of an answer or a name is nothing, and the browser's caches are not a page's to drop.
     async clearCache (): Promise<void> {}
-    async clearAuthCache (): Promise<void> {}
+    async clearAuthCache (): Promise<void> { this[PROXY].route()?.forgetPasswords() }
     async clearHostResolverCache (): Promise<void> {}
     async clearCodeCaches (): Promise<void> {}
 
@@ -367,15 +385,9 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     setDownloadPath (path: string): void { this[STATE].downloadPath = String(path) }
     getDownloadPath (): string | undefined { return this[STATE].downloadPath }
 
-    async setProxy (config?: ProxyConfig): Promise<void> {
-      const { mode, proxyRules, pacScript } = config ?? {}
-      const own = mode === 'direct' || mode === 'system' || (mode === undefined && !pacScript && (!proxyRules || proxyRules === 'direct://'))
-      if (own) return
-      throw refuse('session.setProxy', 'desktop-shell',
-        'session.setProxy cannot send this app through a proxy: the route is Orivon\'s own setting. Only the direct and system modes resolve.')
-    }
-
-    async forceReloadProxyConfig (): Promise<void> {}
+    async setProxy (config?: ProxyConfig): Promise<void> { await this[PROXY].set(config) }
+    async forceReloadProxyConfig (): Promise<void> { await this[PROXY].reload() }
+    async resolveProxy (url: string): Promise<string> { return await this[PROXY].resolve(url) }
 
     // The arguments are passed on as given: Electron's error for none differs from its error for `undefined`.
     registerPreloadScript (...given: [PreloadRegistration]): string { return this[STATE].preloads.register(...given) }

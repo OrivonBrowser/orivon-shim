@@ -18,6 +18,7 @@ import { refuse } from './errors.js'
 import { CLIP_ATTRIBUTE, PLACE_ATTRIBUTE, layFrame } from './frame-box.js'
 import { FRAME_MARK } from './hidden-frame.js'
 import type { RealmGlobal } from './seams.js'
+import { proxyRefusal } from './proxy-page.js'
 import { openShownPage } from './shown-page.js'
 import { otherSite } from './tab-page.js'
 import type { WebContents } from './web-contents.js'
@@ -145,6 +146,8 @@ export function createGuests (deps: GuestDeps): Guests {
     members.loadURL = (url: string, options?: unknown) => {
       const shown = own()
       const address = String(url)
+      const proxied = otherSite(deps.tab, address) ? proxyRefusal((contents as { session?: unknown }).session, address) : undefined
+      if (proxied !== undefined) return Promise.reject(proxied)
       if (shown?.loadURL !== undefined && otherSite(deps.tab, address)) return shown.loadURL(address, options)
       return (Object.getPrototypeOf(contents) as Members).loadURL?.call(contents, address, options)
     }
@@ -157,7 +160,6 @@ export function createGuests (deps: GuestDeps): Guests {
     const asked = electronEvent()
     try { host.emit('will-attach-webview', asked, preferences, params) } catch (error) { deps.report(error) }
     if (asked.defaultPrevented) return undefined
-
     let element: HTMLElement | undefined
     /** `true` once the browser's element answers its methods. */
     let ready = false
@@ -216,6 +218,13 @@ export function createGuests (deps: GuestDeps): Guests {
 
     const seat = native === undefined ? deps.seat({ contents: () => contents, preferences, framed, closed }) : overElement(deps.tab, native, framed)
     const contents = deps.contents(seat, preferences, popups)
+    // The browser would load another site around the session's proxy.
+    const address = String(params.src ?? '')
+    if (otherSite(deps.tab, address) && proxyRefusal((contents as { session?: unknown }).session, address) !== undefined) {
+      contents.close()
+      tell('did-fail-load', { errorCode: -130, errorDescription: 'ERR_PROXY_CONNECTION_FAILED', validatedURL: address, isMainFrame: true })
+      return undefined
+    }
     dress(contents, host, popups, () => element, () => ready)
     if (typeof params.useragent === 'string' && params.useragent !== '') contents.setUserAgent(params.useragent)
     let bundles: BundleRef[] = []

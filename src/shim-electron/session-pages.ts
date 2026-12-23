@@ -10,7 +10,7 @@ import { interruptedDownload, type Interrupted } from './interrupted-download.js
 import type { EventEmitter } from './emitter.js'
 import { inEveryFrame } from './page-frames.js'
 import { installPermissionHandlers } from './permission-handlers.js'
-import { sessionHandlers, sessionPartition } from './session.js'
+import { sessionHandlers, sessionPartition, sessionProxy } from './session.js'
 import { clearStorage, createPartitionRun, filterStorageEvents, hidePartitions, holdsPartitionKeys, holdsPartitions, installStorage, nativeStorages, type NativeStorages, type StorageKind, type StorageRealm } from './session-storage.js'
 
 export interface SessionContents {
@@ -118,6 +118,16 @@ export function createSessionPages (deps: SessionPagesDeps): SessionPages {
   /** `true` while the app listens for the session's downloads: with no listener the browser keeps its own. */
   const listening = (session: unknown): boolean => ((session as EventEmitter | undefined)?.listenerCount?.('will-download') ?? 0) > 0
 
+  /** `true` for a link of another site whose download the browser would fetch around the session's proxy. */
+  const proxied = (session: unknown, page: StorageRealm, href: unknown): boolean => {
+    const route = sessionProxy(session)
+    if (route === undefined) return false
+    try {
+      const url = new URL(String(href))
+      return url.origin !== page.location?.origin && route.applies(url)
+    } catch { return false }
+  }
+
   /** `address` read as the page's `fetch` reads it, another origin through the session's. */
   const ask = async (session: unknown, page: Page, address: string, init: object): Promise<Response> => {
     const { realm } = page
@@ -158,7 +168,7 @@ export function createSessionPages (deps: SessionPagesDeps): SessionPages {
       if (event.defaultPrevented || event.button !== 0) return
       const from = event.composedPath?.()[0] ?? event.target
       const link = from?.closest?.('a[download], area[download]')
-      if (link === null || link === undefined || isHandOff(link) || !listening(sessionOf(contents))) return
+      if (link === null || link === undefined || isHandOff(link) || !(listening(sessionOf(contents)) || proxied(sessionOf(contents), realm, link.href))) return
       take(link, event)
     })
     // A link that is in no document is clicked by script, and its click reaches no window.
@@ -169,7 +179,7 @@ export function createSessionPages (deps: SessionPagesDeps): SessionPages {
       if (typeof own !== 'function') continue
       prototype[name] = function (this: any, ...args: unknown[]): unknown {
         const clicks = name === 'click' || (args[0] as { type?: unknown } | undefined)?.type === 'click'
-        if (!clicks || this.isConnected !== false || this.hasAttribute?.('download') !== true || isHandOff(this) || !listening(sessionOf(contents))) return own.apply(this, args)
+        if (!clicks || this.isConnected !== false || this.hasAttribute?.('download') !== true || isHandOff(this) || !(listening(sessionOf(contents)) || proxied(sessionOf(contents), realm, this.href))) return own.apply(this, args)
         const heard = (event: any): void => { if (!event.defaultPrevented) take(this, event) }
         // Added last, so the link's own listeners run first.
         this.addEventListener('click', heard)

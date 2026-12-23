@@ -42,6 +42,7 @@ import { clientFetch, opaqueAnswer, type NodeLayer, type ResponseClasses } from 
 import type { Connections } from './connections.js'
 import { allowsOrigin, mayCross } from './cors-preflight.js'
 import type { SchemeTable } from './protocol.js'
+import type { ProxyRoute } from './proxy-route.js'
 import { otherOriginXhr, type XhrDeps } from './other-origins-xhr.js'
 import type { RealmGlobal } from './seams.js'
 import type { CookieAccess } from './session-cookies.js'
@@ -58,6 +59,8 @@ export interface OtherOriginsDeps {
   readonly hooks?: (() => RequestHooks | undefined) | undefined
   /** The connections the session holds open, read at each request. */
   readonly connections?: (() => Connections | undefined) | undefined
+  /** The session's proxy, read at each request. */
+  readonly proxy?: (() => ProxyRoute | undefined) | undefined
   /** The `webContents` of the window whose page this is. */
   readonly webContents?: { readonly id: number } | undefined
   /** The origin the page has in Electron, where it is not the site's: a view's page with no boot. */
@@ -156,7 +159,7 @@ export function openToOtherOrigins (realm: PageRealm, given: OtherOriginsDeps): 
     // The header a browser adds for a page of that origin: to another origin, and to its own for a method that may change something.
     const own = origin !== undefined && (!same || (request.method !== 'GET' && request.method !== 'HEAD')) ? new Headers([['origin', origin]]) : undefined
     const connections = deps.connections?.()
-    const common = { node, userAgent: deps.userAgent(), classes, page: true, hooks: hooks === undefined ? undefined : { hooks, asker }, connections }
+    const common = { node, userAgent: deps.userAgent(), classes, page: true, hooks: hooks === undefined ? undefined : { hooks, asker }, connections, proxy: deps.proxy?.() }
     /** Whether the page may send this request, by now a `method`, to `to`. */
     const crosses = async (to: URL, method: string): Promise<boolean> => {
       if (origin === undefined || deps.cors !== true || to.origin === origin) return true
@@ -195,6 +198,9 @@ export function openToOtherOrigins (realm: PageRealm, given: OtherOriginsDeps): 
   realm.XMLHttpRequest = otherOriginXhr(Native, {
     resolve: (address) => addressOf(realm, address),
     takes: (url) => taken(url) && layer() !== undefined,
+    // What the shim cannot send through the session's proxy is not sent around it.
+    refuses: (url) => isOther(realm, url) && state.deps.proxy?.()?.applies(url) === true,
+    warn: (message) => { deps.warn(message) },
     send: async (request) => {
       const node = deps.node()
       if (node === undefined) throw new TypeError('Failed to fetch')

@@ -8,6 +8,7 @@
 
 import { refuse } from './errors.js'
 import type { Connections } from './connections.js'
+import type { ProxyRoute } from './proxy-route.js'
 import { rewriteAppFileUrl } from './file-urls.js'
 import { fileResponse, markServed, pathOfFileUrl, type FileReader } from './file-response.js'
 import { createRequest, type RequestDeps, type RequestOptions } from './net-request.js'
@@ -49,6 +50,8 @@ export interface MainNetwork {
   /** The connections the session holds open, which `closeAllConnections` closes. */
   readonly connections?: (() => Connections | undefined) | undefined
   readonly warn: (message: string) => void
+  /** The session's proxy, which the shim's requests go through. */
+  readonly proxy?: (() => ProxyRoute | undefined) | undefined
   /** The schemes the app serves, asked before a request leaves. */
   readonly schemes?: (() => SchemeTable | undefined) | undefined
   /** The realm's `fs.promises`, which reads a `file:` address the site does not serve. */
@@ -81,6 +84,7 @@ export function createSessionFetch (realm: NetRealm, api: string, main?: MainNet
       userAgent: main.userAgent,
       hooks: main.hooks,
       connections: main.connections,
+      proxy: main.proxy,
       schemes: main.schemes,
       warn: main.warn
     })

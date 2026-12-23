@@ -41,6 +41,8 @@ const { request, get } = createHttpModule({
 export { request, get }
 
 export const WebSocket = createWebSocket({ http: request, https: httpsRequest })
+// The `electron` package carries a page's WebSocket through a session's proxy with a class of requests of its own.
+;(WebSocket as unknown as Record<symbol, unknown>)[Symbol.for('orivon.shim.websocketOver')] = createWebSocket
 export { CloseEvent, MessageEvent }
 
 /**
