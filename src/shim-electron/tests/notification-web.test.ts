@@ -28,34 +28,43 @@ function browser (start: 'default' | 'granted' | 'denied', answer: 'granted' | '
   return { Web: FakeNative as unknown as WebNotificationClass, made, state, requestPermission }
 }
 
+/** A page whose `document` is asked for only when a card is drawn: asking for it is the card. */
 function setup (Web: WebNotificationClass | undefined) {
   const focus = vi.fn()
   const report = vi.fn()
-  // No document: a card that is called for draws nothing here, and `show` says so by not firing.
+  const drawn = vi.fn()
   const Notification = createNotification({
-    realm: { Notification: Web, focus } as unknown as NotificationDeps['realm'],
+    realm: { Notification: Web, focus, get document () { drawn(); return undefined } } as unknown as NotificationDeps['realm'],
     theme: () => ({ shouldUseDarkColors: false }) as never,
     task: (run) => { run() },
     report
   })
-  return { Notification, focus, report }
+  return { Notification, focus, report, drawn }
 }
 
 const settle = async (): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, 0)) }
 
 describe('Notification through the browser', () => {
-  it('asks once, shows when the answer comes, and hands over what the app gave', async () => {
-    const { Web, made, requestPermission } = browser('default', 'granted')
-    const { Notification } = setup(Web)
-    const first = new Notification({ title: 'T', body: 'B', silent: true, id: 'a', icon: 'data:image/png;base64,abcd', timeoutType: 'never' })
-    const second = new Notification({ title: 'U' })
-    first.show()
-    second.show()
-    expect(made).toHaveLength(0)
-    await settle()
+  it('draws cards while the question is open, and is the browser\'s from the answer on', async () => {
+    let allow: () => void = () => {}
+    const { Web, made, state, requestPermission } = browser('default')
+    requestPermission.mockImplementation(async () => await new Promise<'granted'>((resolve) => {
+      allow = () => {
+        state.permission = 'granted'
+        resolve('granted')
+      }
+    }))
+    const { Notification, drawn } = setup(Web)
+    for (const title of ['1', '2', '3']) new Notification({ title }).show()
+    expect(drawn).toHaveBeenCalledTimes(3)
     expect(requestPermission).toHaveBeenCalledTimes(1)
-    expect(made.map((each) => each.title)).toEqual(['T', 'U'])
+    allow()
+    await settle()
+    expect(made).toHaveLength(0)
+    new Notification({ title: '4', body: 'B', silent: true, id: 'a', icon: 'data:image/png;base64,abcd', timeoutType: 'never' }).show()
+    expect(made.map((each) => each.title)).toEqual(['4'])
     expect(made[0]!.options).toEqual({ body: 'B', silent: true, tag: 'a', icon: 'data:image/png;base64,abcd', requireInteraction: true })
+    expect(drawn).toHaveBeenCalledTimes(3)
   })
 
   it('emits show, click with the tab focused, and close only when the person closed it', async () => {
@@ -89,19 +98,5 @@ describe('Notification through the browser', () => {
     note.show()
     expect(made[0]!.closed).toBe(true)
     expect(close).not.toHaveBeenCalled()
-  })
-
-  it('shows nothing for a notification closed before the answer, and nothing while the question is open', async () => {
-    const answered = browser('default', 'granted')
-    const note = new (setup(answered.Web).Notification)()
-    note.show()
-    note.close()
-    await settle()
-    expect(answered.made).toHaveLength(0)
-
-    const open = browser('default', 'never')
-    new (setup(open.Web).Notification)().show()
-    await settle()
-    expect(open.made).toHaveLength(0)
   })
 })

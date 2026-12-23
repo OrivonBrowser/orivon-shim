@@ -1,6 +1,6 @@
 // `Notification` of the main process: the browser's own where the person allows the site to notify, else a card drawn
 // by the shim in the page layer, seen only while the tab is in sight; never both for one notification. The first `show()`
-// asks, and what was shown while the question is open appears when it is answered. A card keeps what only a card can do:
+// asks and waits for nothing: until the person allows it, each one is a card to its end. A card keeps what only a card can do:
 // `actions` and `hasReply`. What both do follows the facts case `notification.cjs` of Electron on Linux: `show` follows
 // each `show()`, replacing what it showed before; a click answers `click`, an action `action`, one closed by the person
 // or left to run out `close`, and `close()` says nothing. `reply` is Electron's on macOS and Windows; a card with
@@ -120,10 +120,11 @@ export function createNotification (deps: NotificationDeps) {
     return typeof found === 'function' && typeof found.requestPermission === 'function' ? found : undefined
   }
   /** The one question of the page: a person who dismissed it is not asked again. */
-  let asked: Promise<unknown> | undefined
-  const ask = (found: WebNotificationClass): Promise<unknown> => {
-    asked ??= (async () => await found.requestPermission())().catch(() => 'denied')
-    return asked
+  let asked = false
+  const ask = (found: WebNotificationClass): void => {
+    if (asked) return
+    asked = true
+    void (async () => await found.requestPermission())().catch(deps.report)
   }
 
   return class Notification extends EventEmitter implements NotificationLike {
@@ -154,8 +155,6 @@ export function createNotification (deps: NotificationDeps) {
     #card: HTMLElement | undefined
     #timer: ReturnType<typeof setTimeout> | undefined
     #native: WebNotification | undefined
-    /** Counts `show` and `close`: an answer to an earlier question shows nothing. */
-    #round = 0
 
     constructor (options: NotificationOptions | null = {}) {
       super()
@@ -180,15 +179,11 @@ export function createNotification (deps: NotificationDeps) {
 
     show (): void {
       this.#remove()
-      const round = ++this.#round
       const found = web()
-      if (found === undefined || this.#needsCard() || found.permission === 'denied') { this.#drawCard(); return }
+      if (found === undefined || this.#needsCard()) { this.#drawCard(); return }
       if (found.permission === 'granted') { this.#showNative(found); return }
-      void ask(found).then(() => {
-        if (round !== this.#round) return
-        if (found.permission === 'granted') this.#showNative(found)
-        else this.#drawCard()
-      }).catch((error: unknown) => { deps.report(error) })
+      this.#drawCard()
+      if (found.permission === 'default') ask(found)
     }
 
     #needsCard (): boolean {
@@ -299,10 +294,7 @@ export function createNotification (deps: NotificationDeps) {
     }
 
     /** Takes the notification away. Electron on Linux says nothing of one the app closed. */
-    close (): void {
-      this.#round++
-      this.#remove()
-    }
+    close (): void { this.#remove() }
 
     #dismiss (): void {
       this.#remove()

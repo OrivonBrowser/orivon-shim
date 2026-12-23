@@ -667,6 +667,6 @@ Windows, and the members of a window, a `webContents`, `app` and a session that 
 a running Electron (the `exports-*` and `notification` cases). A name Electron has on macOS or Windows alone reads
 `undefined`, as on Linux. `webUtils.getPathForFile` answers a picked path (`picked-paths.ts`) over the file's own bytes, so a
 dropped file is read and never written. A `Notification` is the browser's own where the person allows the site to
-notify, asked at the first `show()`, and else a card in the page layer, as is one with `actions` or `hasReply`, which the
+notify, asked at the first `show()`, which waits for no answer: until then a card in the page layer, as is one with `actions` or `hasReply`, which the
 browser's cannot draw (`notification.ts`). `findInPage` marks with the CSS highlight API, and `sendInputEvent` dispatches untrusted events and does
 by hand what the browser does on real input.

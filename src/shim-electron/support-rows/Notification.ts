@@ -7,8 +7,8 @@ export const ABOUT = 'The browser\'s own notification, or a card in the page'
 
 /** Which of the two a notification is. */
 const WHICH = 'The browser\'s own notification once the person allows the site to notify: the first `show()` asks, which Electron never does, ' +
-  'and what was shown while the question is open appears when it is answered. Without the permission, and where `actions` or `hasReply` are ' +
-  'given, it is a card in the page, seen only while the tab is in sight.'
+  'and waits for no answer. Until the person allows it, and where `actions` or `hasReply` are given, a notification is a card in the page, seen ' +
+  'only while the tab is in sight; one shown as a card stays one.'
 /** The row of the export itself. */
 export const OWN: readonly SupportRow[] = [
   ...of('')('partial', 'Notification', WHICH + ' `actions` are buttons of the card, `hasReply` a field, and `sound`, `subtitle` apart from a ' +

@@ -3815,7 +3815,7 @@
         {
           "level": "partial",
           "members": ["Notification"],
-          "note": "The browser's own notification once the person allows the site to notify: the first `show()` asks, which Electron never does, and what was shown while the question is open appears when it is answered. Without the permission, and where `actions` or `hasReply` are given, it is a card in the page, seen only while the tab is in sight. `actions` are buttons of the card, `hasReply` a field, and `sound`, `subtitle` apart from a card's line, and `urgency` change nothing but how a screen reader hears a card.",
+          "note": "The browser's own notification once the person allows the site to notify: the first `show()` asks, which Electron never does, and waits for no answer. Until the person allows it, and where `actions` or `hasReply` are given, a notification is a card in the page, seen only while the tab is in sight; one shown as a card stays one. `actions` are buttons of the card, `hasReply` a field, and `sound`, `subtitle` apart from a card's line, and `urgency` change nothing but how a screen reader hears a card.",
           "report": "asks the person; else a card in the page",
           "absent": false,
           "behaviour": "partial",
@@ -13618,7 +13618,7 @@
         {
           "level": "partial",
           "members": ["show"],
-          "note": "The browser's own notification once the person allows the site to notify: the first `show()` asks, which Electron never does, and what was shown while the question is open appears when it is answered. Without the permission, and where `actions` or `hasReply` are given, it is a card in the page, seen only while the tab is in sight. A click on the browser's own brings the tab forward. A card left alone for ten seconds goes and fires `close`, unless `timeoutType` is `never`; the browser's own goes when the system takes it.",
+          "note": "The browser's own notification once the person allows the site to notify: the first `show()` asks, which Electron never does, and waits for no answer. Until the person allows it, and where `actions` or `hasReply` are given, a notification is a card in the page, seen only while the tab is in sight; one shown as a card stays one. A click on the browser's own brings the tab forward. A card left alone for ten seconds goes and fires `close`, unless `timeoutType` is `never`; the browser's own goes when the system takes it.",
           "report": "asks the person; else a card in the page",
           "absent": false,
           "behaviour": "partial",
