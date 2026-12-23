@@ -10,8 +10,10 @@
 
 import { Buffer } from 'buffer'
 import { bigIntToBytes, bytesToBigInt, concatBytes } from './crypto-asn1.js'
-import { type Curve, decodePoint, encodePoint, multiply, power, publicPoint, x25519, x25519PublicKey } from './crypto-curves.js'
+import { type Curve, decodePoint, encodePoint, power } from './crypto-curves.js'
 import type { AsymmetricKey, EcKey, OkpKey, RsaKey } from './crypto-key-encoding.js'
+import { deriveSecret } from '../crypto-engine/keys-pkey.js'
+import { agreedSecret, ecPrivate, ecPublic, handleOf, publicBytes } from './crypto-key-handle.js'
 import { curve448PublicKey, curve448Seed, decapsulatePq, encapsulatePq, isMlKem, x448Secret } from './crypto-pq-algorithms.js'
 import type { PqKey } from './crypto-pq-encoding.js'
 import { randomBytes, randomScalar } from './crypto-keygen.js'
@@ -102,10 +104,12 @@ function encapsulateEc (key: EcKey): Encapsulated {
   if (suite === undefined) throw failed('encapsulation')
   const recipient = recipientPoint(key)
   const scalar = randomScalar(curve)
-  const shared = multiply(curve, bytesToBigInt(scalar), recipient.x, recipient.y)
+  const own = ecPrivate(curve.oid, scalar)
+  const theirs = ecPublic(curve.oid, recipient.encoded)
+  const shared = theirs === undefined ? undefined : deriveSecret(own, theirs)
   if (shared === undefined) throw failed('encapsulation')
-  const ciphertext = publicPoint(curve, scalar)
-  return { sharedKey: extractAndExpand(suite, bigIntToBytes(shared.x, curve.size), concatBytes(ciphertext, recipient.encoded)), ciphertext }
+  const ciphertext = publicBytes(own, 1 + 2 * curve.size)
+  return { sharedKey: extractAndExpand(suite, shared, concatBytes(ciphertext, recipient.encoded)), ciphertext }
 }
 
 function decapsulateEc (key: EcKey, ciphertext: Uint8Array): Uint8Array {
@@ -115,27 +119,28 @@ function decapsulateEc (key: EcKey, ciphertext: Uint8Array): Uint8Array {
   // The hybrid forms (06, 07) are read as the point they name, and enter the context as they were sent.
   const point = decodePoint(curve, ciphertext)
   if (point === undefined) throw failed('decapsulation')
-  const shared = multiply(curve, bytesToBigInt(key.d!), point.x, point.y)
+  const theirs = ecPublic(curve.oid, encodePoint(curve, point.x, point.y, 'uncompressed'))
+  const shared = theirs === undefined ? undefined : deriveSecret(handleOf(key, true)!, theirs)
   if (shared === undefined) throw failed('decapsulation')
-  return extractAndExpand(suite, bigIntToBytes(shared.x, curve.size), concatBytes(ciphertext, recipientPoint(key).encoded))
+  return extractAndExpand(suite, shared, concatBytes(ciphertext, recipientPoint(key).encoded))
 }
 
 /** X25519's Diffie-Hellman value, which OpenSSL refuses to hand out when a point of small order made it all zeros. */
-function x25519Value (scalar: Uint8Array, point: Uint8Array, operation: Operation): Uint8Array {
-  const value = x25519(scalar, point)
-  if (value.every((byte) => byte === 0)) throw failed(operation)
+function x25519Value (own: OkpKey, peer: Uint8Array, operation: Operation): Uint8Array {
+  const value = agreedSecret(own, { kind: 'x25519', publicKey: peer } as OkpKey)
+  if (value === undefined) throw failed(operation)
   return value
 }
 
 function encapsulateX25519 (key: Extract<AsymmetricKey, { kind: 'x25519' }>): Encapsulated {
-  const scalar = randomBytes(32)
-  const ciphertext = x25519PublicKey(scalar)
-  return { sharedKey: extractAndExpand(x25519Suite(), x25519Value(scalar, key.publicKey, 'encapsulation'), concatBytes(ciphertext, key.publicKey)), ciphertext }
+  const own = { kind: 'x25519', seed: randomBytes(32) } as OkpKey
+  const ciphertext = publicBytes(handleOf(own, true)!, 32)
+  return { sharedKey: extractAndExpand(x25519Suite(), x25519Value(own, key.publicKey, 'encapsulation'), concatBytes(ciphertext, key.publicKey)), ciphertext }
 }
 
 function decapsulateX25519 (key: Extract<AsymmetricKey, { kind: 'x25519' }>, ciphertext: Uint8Array): Uint8Array {
   if (ciphertext.length !== 32) throw failed('decapsulation')
-  return extractAndExpand(x25519Suite(), x25519Value(key.seed!, ciphertext, 'decapsulation'), concatBytes(ciphertext, key.publicKey))
+  return extractAndExpand(x25519Suite(), x25519Value(key, ciphertext, 'decapsulation'), concatBytes(ciphertext, key.publicKey))
 }
 
 function encapsulateX448 (publicKey: Uint8Array): Encapsulated {
