@@ -4,7 +4,7 @@
 import { createHmac as nodeCreateHmac, createPrivateKey as nodePrivateKey, createPublicKey as nodePublicKey, createSecretKey as nodeSecretKey, generateKeyPairSync, privateDecrypt as nodePrivateDecrypt, publicEncrypt as nodePublicEncrypt, sign as nodeSign, verify as nodeVerify, webcrypto as node, KeyObject as NodeKeyObject } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHmac } from '../../crypto-hash-stream.js'
-import { privateDecrypt, publicEncrypt } from '../../crypto-key-args.js'
+import { privateDecrypt, publicEncrypt } from '../../crypto-rsa-crypt.js'
 import { createPrivateKey, createPublicKey, createSecretKey, KeyObject } from '../../crypto-key-object.js'
 import { sign, verify } from '../../crypto-sign-oneshot.js'
 import { subtle } from '../index.js'

@@ -8,6 +8,7 @@ import { queueFromEventLoop } from '../uncaught.js'
 
 /** The OpenSSL errors the one-shot primitives raise: the hexadecimal error code, the library and the reason, as OpenSSL prints them. */
 export const OPENSSL = {
+  pssCannotEncrypt: ['1C8000B2', 'Provider routines', 'operation not supported for this keytype'],
   invalidDigest: ['1C80007A', 'Provider routines', 'invalid digest'],
   unsupportedKeyType: ['03000096', 'digital envelope routines', 'operation not supported for this keytype'],
   digestNotAllowed: ['1C8000AE', 'Provider routines', 'digest not allowed'],

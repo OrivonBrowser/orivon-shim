@@ -4,6 +4,8 @@
 
 import { KeysFailure, keysEngine, type Scope } from './keys-engine.js'
 
+/** The bytes of a 16384-bit modulus, the largest OpenSSL takes. */
+const LARGEST_MODULUS = 2048
 /** `RSA_NO_PADDING`. */
 const NO_PADDING = 3
 /** More than the largest signature (SLH-DSA's, under 50 kB). */
@@ -58,6 +60,37 @@ export function rsaRaw (key: KeyHandle, secret: boolean, block: Uint8Array): Uin
     const input = scope.bytes(block)
     return scope.output(block.length, secret ? 'EVP_PKEY_decrypt' : 'EVP_PKEY_encrypt', (out, length) =>
       secret ? x.EVP_PKEY_decrypt!(context, out, length, input, block.length) : x.EVP_PKEY_encrypt!(context, out, length, input, block.length))
+  })
+}
+
+/** What one of RSA's four operations is asked to do. */
+export interface RsaCrypt {
+  readonly operation: 'encrypt' | 'decrypt' | 'sign' | 'verify_recover'
+  /** OpenSSL's number for the padding. */
+  readonly padding: number
+  readonly oaepDigest?: string | undefined
+  readonly label?: Uint8Array | undefined
+}
+
+/** Encryption, decryption, and the private-key encryption and public-key recovery, with OpenSSL's own padding. */
+export function rsaCrypt (key: KeyHandle, { operation, padding, oaepDigest, label }: RsaCrypt, data: Uint8Array): Uint8Array {
+  return withContext(key, (scope, context) => {
+    const { x } = scope
+    scope.ok('init', x[`EVP_PKEY_${operation}_init`]!(context))
+    scope.ok('EVP_PKEY_CTX_set_rsa_padding', x.EVP_PKEY_CTX_set_rsa_padding!(context, padding))
+    if (oaepDigest !== undefined) scope.ok('EVP_PKEY_CTX_set_rsa_oaep_md_name', x.EVP_PKEY_CTX_set_rsa_oaep_md_name!(context, scope.text(oaepDigest), 0))
+    if (label !== undefined && label.length > 0) {
+      // The context takes the buffer and frees it.
+      const owned = x.CRYPTO_malloc!(label.length, 0, 0) >>> 0
+      if (owned === 0) scope.fail('CRYPTO_malloc')
+      scope.engine.heap().set(label, owned)
+      if (x.EVP_PKEY_CTX_set0_rsa_oaep_label!(context, owned, label.length) !== 1) {
+        x.CRYPTO_free!(owned, 0, 0)
+        scope.fail('EVP_PKEY_CTX_set0_rsa_oaep_label')
+      }
+    }
+    const input = scope.bytes(data)
+    return scope.output(LARGEST_MODULUS, `EVP_PKEY_${operation}`, (out, length) => x[`EVP_PKEY_${operation}`]!(context, out, length, input, data.length))
   })
 }
 

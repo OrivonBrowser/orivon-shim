@@ -36,7 +36,7 @@ export const KEYS_EXPORTS = [
   'EVP_PKEY_free', 'EVP_PKEY_CTX_new_from_pkey', 'EVP_PKEY_CTX_new_from_name', 'EVP_PKEY_CTX_free', 'EVP_PKEY_CTX_set_params',
   'EVP_PKEY_keygen_init', 'EVP_PKEY_generate', 'EVP_PKEY_CTX_set_rsa_padding', 'EVP_PKEY_CTX_set_rsa_oaep_md_name',
   'EVP_PKEY_CTX_set0_rsa_oaep_label', 'EVP_PKEY_encrypt_init', 'EVP_PKEY_encrypt', 'EVP_PKEY_decrypt_init', 'EVP_PKEY_decrypt',
-  'EVP_PKEY_sign_init', 'EVP_PKEY_sign', 'EVP_PKEY_verify_init', 'EVP_PKEY_verify',
+  'EVP_PKEY_sign_init', 'EVP_PKEY_sign', 'EVP_PKEY_verify_init', 'EVP_PKEY_verify', 'EVP_PKEY_verify_recover_init', 'EVP_PKEY_verify_recover',
   'EVP_PKEY_derive_init', 'EVP_PKEY_derive_set_peer', 'EVP_PKEY_derive',
   'EVP_MD_CTX_new', 'EVP_MD_CTX_free', 'EVP_DigestSignInit_ex', 'EVP_DigestSign', 'EVP_DigestVerifyInit_ex', 'EVP_DigestVerify',
   'BN_new', 'BN_clear_free', 'BN_bin2bn', 'BN_bn2binpad', 'BN_CTX_new', 'BN_CTX_free', 'BN_set_flags',

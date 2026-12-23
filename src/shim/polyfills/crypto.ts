@@ -2,7 +2,7 @@
 // subtle (webcrypto/), getRandomValues and randomUUID, which crypto-browserify predates, and a
 // pbkdf2 that reaches SubtleCrypto without `process.browser`, and Sign and Verify
 // over the one-shot signatures (crypto-signature.ts), and KeyObject with the three
-// create*Key functions, which the package's sign, verify, RSA, cipher and HMAC functions accept (crypto-key-args.ts), and the
+// create*Key functions, which the signing, RSA (crypto-rsa-crypt.ts), cipher and HMAC functions accept, and the
 // four generateKey* functions (crypto-keygen.ts), and the one-shot sign, verify and diffieHellman (crypto-sign-oneshot.ts,
 // crypto-key-agreement.ts), the four prime functions (crypto-prime.ts), and the key derivation functions hkdf, scrypt and
 // argon2 (crypto-kdf.ts), Certificate (crypto-certificate.ts) with the key encapsulation functions (crypto-kem.ts), and the certificate
@@ -19,7 +19,7 @@ import { hash } from './crypto-hash.js'
 import { createHash, createHmac, getHashes, Hash, Hmac } from './crypto-hash-stream.js'
 import { argon2, argon2Sync, hkdf, hkdfSync, scrypt, scryptSync } from './crypto-kdf.js'
 import { diffieHellman } from './crypto-key-agreement.js'
-import { privateDecrypt, privateEncrypt, publicDecrypt, publicEncrypt } from './crypto-key-args.js'
+import { privateDecrypt, privateEncrypt, publicDecrypt, publicEncrypt } from './crypto-rsa-crypt.js'
 import { decapsulate, encapsulate } from './crypto-kem.js'
 import { createPrivateKey, createPublicKey, createSecretKey, KeyObject } from './crypto-key-object.js'
 import { generateKey, generateKeyPair, generateKeyPairSync, generateKeySync } from './crypto-keygen.js'
@@ -59,7 +59,7 @@ export const DiffieHellmanGroup = ownCopy(cryptoBrowserify.DiffieHellmanGroup)
 export { createSign, createVerify, Sign, Verify, pbkdf2, pbkdf2Sync, randomInt }
 // Digests (crypto-hash-stream.ts) and Node's constants (crypto-constants.ts).
 export { createHash, createHmac, getHashes, Hash, Hmac, constants }
-// Keys (crypto-key-object.ts), and the functions that take one as their key (crypto-key-args.ts).
+// Keys (crypto-key-object.ts), and the functions that take one as their key (crypto-ciphers.ts, crypto-rsa-crypt.ts).
 export { KeyObject, createSecretKey, createPublicKey, createPrivateKey }
 export { createCipheriv, createDecipheriv, publicEncrypt, privateEncrypt, publicDecrypt, privateDecrypt }
 // Ciphers (crypto-ciphers.ts).

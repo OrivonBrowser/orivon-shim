@@ -2,23 +2,20 @@
 // exponent of more than 64 bits) must never reach an exponentiation, whichever call carries it: OpenSSL runs no public
 // operation with it, and Node answers at once. `createVerify` gives false, `publicEncrypt` and `publicDecrypt` throw
 // `ERR_OSSL_RSA_BAD_E_VALUE` or `ERR_OSSL_RSA_MODULUS_TOO_LARGE`, and `encapsulate` fails here. The gate is held to Node's
-// answer for each key, and to the work done: the package that exponentiates (crypto-browserify's functions) and OpenSSL's
-// operation, which signatures use, count the calls that reach them, so no assertion stands on a clock.
+// answer for each key, and to the work done: OpenSSL's RSA operations, encryption's and signatures', count the calls that reach them, so no assertion stands on a clock.
 
 import * as nodeCrypto from 'node:crypto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const reached = vi.hoisted(() => ({ publicEncrypt: 0, publicDecrypt: 0, rsa: 0 }))
 
-vi.mock('crypto-browserify', async (importOriginal) => {
-  const { default: real } = await importOriginal<{ default: Record<string, (...args: unknown[]) => unknown> }>()
-  const counted = (name: 'publicEncrypt' | 'publicDecrypt') => (...args: unknown[]) => { reached[name]++; return Reflect.apply(real[name]!, real, args) }
-  return { default: { ...real, publicEncrypt: counted('publicEncrypt'), publicDecrypt: counted('publicDecrypt') } }
-})
-
 vi.mock('../../crypto-engine/keys-pkey.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../crypto-engine/keys-pkey.js')>()
-  return { ...actual, rsaRaw: (...args: Parameters<typeof actual.rsaRaw>) => { reached.rsa++; return actual.rsaRaw(...args) } }
+  return {
+    ...actual,
+    rsaRaw: (...args: Parameters<typeof actual.rsaRaw>) => { reached.rsa++; return actual.rsaRaw(...args) },
+    rsaCrypt: (...args: Parameters<typeof actual.rsaCrypt>) => { reached[args[1].operation === 'encrypt' ? 'publicEncrypt' : 'publicDecrypt']++; return actual.rsaCrypt(...args) }
+  }
 })
 
 const page = await import('../crypto.js')
@@ -152,9 +149,9 @@ describe('a public RSA key OpenSSL runs no operation with', () => {
     })
   })
 
-  it('a key the page cannot read gets the package\'s own failure, as before', () => {
-    expect(failureOf(() => shim.publicEncrypt('not a key', Buffer.from('x')))).toHaveProperty('name')
-    expect(reached.publicEncrypt).toBe(1)
+  it('a key the page cannot read fails as Node does, before any operation', () => {
+    expect(failureOf(() => shim.publicEncrypt('not a key', Buffer.from('x')))).toEqual(failureOf(() => real.publicEncrypt('not a key', Buffer.from('x'))))
+    expect(reached.publicEncrypt).toBe(0)
   })
 
   it('an EC key is not gated', () => {
