@@ -16,6 +16,7 @@ function files (move: Rm): ReturnType<ShellDeps['fs']> {
     writeFile: async () => {},
     rename: async (from: string) => { await move(from, { recursive: true }) },
     rm: async () => {},
+    open: async () => { throw new Error('not opened by a move') },
     stat: async () => ({ isFile: () => false })
   }
 }
@@ -131,10 +132,10 @@ describe('shell.trashItem', () => {
       'Failed to move item to trash: EACCES: permission denied (outside this app\'s files, which live under /orivon/app)')
   })
 
-  it('rejects, and deletes nothing, for a file or folder the person picked: it is not one of the site\'s own', async () => {
+  it('rejects, and moves nothing, for a picked path whose pick is gone', async () => {
     const { shell, removed } = setup()
     await expect(shell.trashItem('/orivon/picked/0123abcd/film.mp4')).rejects.toThrow(
-      'Failed to move item to trash: /orivon/picked/0123abcd/film.mp4 is a file or folder the person picked, not one of this site\'s own files')
+      'Failed to move item to trash: the pick behind /orivon/picked/0123abcd/film.mp4 did not survive a reload, or was revoked: ask the person to pick it again')
     expect(removed).not.toHaveBeenCalled()
   })
 

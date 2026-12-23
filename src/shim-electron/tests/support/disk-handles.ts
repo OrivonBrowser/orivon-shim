@@ -1,6 +1,6 @@
 // Picked handles over a real folder, so what a pick holds and writes is judged against what Node reads of the same files.
 
-import { readdirSync, readFileSync, statSync, writeFileSync, promises } from 'node:fs'
+import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync, promises } from 'node:fs'
 import { join } from 'node:path'
 import type { DirectoryHandle, FileHandle } from '../../../contracts/handles.js'
 
@@ -15,7 +15,13 @@ export function fileHandle (at: string): FileHandle {
     closed: new Promise<void>(() => {}),
     close: async () => {},
     stat: async () => stat(at),
-    read: async ({ position, length }: { position: number, length: number }) => new Uint8Array(readFileSync(at).subarray(position, position + length)),
+    read: async ({ position, length }: { position: number, length: number }) => {
+      const file = openSync(at, 'r')
+      try {
+        const buffer = new Uint8Array(length)
+        return buffer.subarray(0, readSync(file, buffer, 0, length, position))
+      } finally { closeSync(file) }
+    },
     write: async ({ position, data }: { position: number, data: Uint8Array }) => {
       const before = readFileSync(at)
       const out = new Uint8Array(Math.max(before.length, position + data.length))

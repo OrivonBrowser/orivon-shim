@@ -1,5 +1,6 @@
 // `shell`, as a tab can do it: the browser is the system's handler for a URL (`openExternal`), a file is handed to the
-// browser (`open-path.ts`), a deletion goes to a trash in the site's private folder (`trash.ts`), `beep` is a tone
+// browser (`open-path.ts`), a deletion goes to a trash in the site's private folder (`trash.ts`, `trash-picked.ts` for
+// what is in a picked folder), `beep` is a tone
 // (`beep.ts`), and the shortcut calls read `undefined`, as on Linux, where Electron has neither.
 
 import { createBeep, type BeepRealm } from './beep.js'
@@ -7,7 +8,8 @@ import { refuse } from './errors.js'
 import { createOpenPath, type OpenPathDeps, type OpenPathFs } from './open-path.js'
 import { resolvePickedPath } from './picked-paths.js'
 import { REFUSED_MEMBERS } from './generated/refused-members.js'
-import { createTrash, type TrashFs } from './trash.js'
+import { trashPicked } from './trash-picked.js'
+import { createTrash, type Trash, type TrashFs } from './trash.js'
 import { notConsidered, refusingProxy } from './unimplemented.js'
 
 export interface ElectronShell {
@@ -39,18 +41,16 @@ function trashFailure (reason: string, cause?: unknown): Error {
   return new Error(`${TRASH_FAILED}: ${reason}`, cause === undefined ? undefined : { cause })
 }
 
-async function trashItem (deps: ShellDeps, trash: ReturnType<typeof createTrash>, path: unknown): Promise<void> {
+async function trashItem (deps: ShellDeps, trash: Trash, path: unknown): Promise<void> {
   if (typeof path !== 'string' || path === '') {
     throw refuse('shell.trashItem', 'invalid-usage', 'shell.trashItem needs the path of a file or folder, as a string.')
   }
-  // A pick is the person's file, which `fs` could delete through its handle; only the site's own files are this call's.
-  if (resolvePickedPath(path) !== undefined) {
-    throw trashFailure(`${path} is a file or folder the person picked, not one of this site's own files`)
-  }
   const fs = deps.fs()
   if (fs === undefined) throw trashFailure('this page has no file system of the site\'s own to delete from')
+  const picked = resolvePickedPath(path)
   try {
-    await trash(fs, path)
+    if (picked === undefined) await trash.move(fs, path)
+    else await trashPicked(fs, async () => await trash.prepare(fs), picked, path)
   } catch (error) {
     throw trashFailure(error instanceof Error ? error.message : String(error), error)
   }
