@@ -540,10 +540,10 @@ export interface SecureListener {
  */
 export function secureListener (options: Record<string, unknown>): SecureListener {
   const state = new SecureListenerState(options)
-  const listen = Object.assign(async ({ port, scope }: Parameters<NetListenFn>[0]): ReturnType<NetListenFn> => {
+  const listen = Object.assign(async (opts: Parameters<NetListenFn>[0]): ReturnType<NetListenFn> => {
     // Loaded ahead of the first connection; a failure is that connection's own.
     void loadTlsEngine().catch(() => {})
-    return await getOrivon().net.listen({ port, scope })
+    return await getOrivon().net.listen(opts)
   }, { [kListenKind]: 'tcp' })
   return {
     state,

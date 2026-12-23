@@ -126,6 +126,11 @@ its TCP handshake, which is the difference from a screen made before the dial. A
 accepted handle after its `maxConnections` check and closes a listed one with no `connection` and no `drop`; a listed TLS client is
 closed before any byte of its handshake is answered, as Node closes it. The `http` and `https` modules pass the option on as [`../http/README.md`](../http/README.md) says.
 
+**A listen opens the IP versions Node's would** ([`../bind-scope.ts`](../bind-scope.ts), `familyForHost`): no host or `::`
+both on one port (`ipv6Only` IPv6 alone), `::1` IPv6 alone, any other host IPv4. A browser without `family` is asked
+nothing new, which `orivon.net.localAddresses` tells apart, since an option cannot be asked about. The browser reports
+an IPv4 peer in the plain form, so a socket accepted by an IPv6 listener writes Node's `::ffff:a.b.c.d`.
+
 **[`server.ts`](server.ts) and [`dgram-socket.ts`](dgram-socket.ts) map a bind address onto a
 scope, and refuse an address that is neither loopback nor "every interface"**
 ([`../bind-scope.ts`](../bind-scope.ts), `ADR-0034`). `127.0.0.1`, `::1` and `localhost` ask for
