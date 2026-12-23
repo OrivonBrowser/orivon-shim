@@ -1298,7 +1298,7 @@
         {
           "level": "security",
           "members": ["pbkdf2", "pbkdf2Sync"],
-          "note": "OpenSSL 3.5.4's own code, written to take the same time whatever the key, compiled to WebAssembly in the page, which promises nothing about time. Do not assume constant-time behaviour with a secret key. `pbkdf2Sync` runs that. Every digest Node derives with, with Node's keys and errors. The callback form with sha1, sha256, sha384 or sha512 goes to Web Crypto; any other digest it derives in JavaScript (`@noble/hashes`), between whose slices the page runs.",
+          "note": "OpenSSL 3.5.4's own code, written to take the same time whatever the key, compiled to WebAssembly in the page, which promises nothing about time. Do not assume constant-time behaviour with a secret key. `pbkdf2Sync` runs that, and fails for a key of 512 MiB or more, where Node makes it. Every digest Node derives with, with Node's keys and errors. The callback form with sha1, sha256, sha384 or sha512 goes to Web Crypto; any other digest it derives in JavaScript (`@noble/hashes`), between whose slices the page runs.",
           "report": "not constant-time: {0} runs as WebAssembly or JavaScript",
           "absent": false
         },
@@ -1323,14 +1323,14 @@
             "getDiffieHellman", "createECDH"
           ],
           "note": "`createECDH` computes public keys and shared secrets with OpenSSL's code compiled to WebAssembly; `DiffieHellman` runs as JavaScript. Do not assume constant-time behaviour with a secret key. `createECDH` has 6 curves, secp256k1 and P-256 among them.",
-          "report": "not constant-time: key exchange runs as WebAssembly or JavaScript",
+          "report": "not constant-time: {0} runs as WebAssembly or JavaScript",
           "absent": false
         },
         {
           "level": "security",
           "members": ["publicEncrypt", "publicDecrypt", "privateEncrypt", "privateDecrypt"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key.",
-          "report": "not constant-time: runs as JavaScript",
+          "note": "OpenSSL 3.5.4's own code, written to take the same time whatever the key, compiled to WebAssembly in the page, which promises nothing about time. Do not assume constant-time behaviour with a secret key. OAEP, PKCS#1 v1.5 (a bad ciphertext is answered with OpenSSL's implicit rejection, as in Node) and no padding, with Node's errors.",
+          "report": "not constant-time: {0} runs as WebAssembly",
           "absent": false
         },
         {
