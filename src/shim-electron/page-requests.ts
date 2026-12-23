@@ -17,7 +17,6 @@ import type { SchemeTable } from './protocol.js'
 import { heardBy } from './scheme-hooks.js'
 import { installSocketHooks } from './socket-hooks.js'
 import type { RealmGlobal } from './seams.js'
-import { cookieAccess } from './session-cookies.js'
 import type { ResourceType } from './web-request-filter.js'
 import type { RequestHooks } from './web-request.js'
 
@@ -91,7 +90,7 @@ export function createPageRequests (deps: PageRequestsDeps): PageRequests {
         const rules = hooks()
         return await clientFetch({
           node,
-          access: cookieAccess(network.cookies()),
+          access: network.cookies(),
           userAgent: network.userAgent(),
           classes: globalThis,
           page: false,
