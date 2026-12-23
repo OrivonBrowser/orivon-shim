@@ -13,6 +13,7 @@
 // handle-contracts.md's binding requirement 5: a synchronous member answers from a value captured at acquisition,
 // never from a cache an event fills in later. Acquisition is `load()`, which the boot awaits before main runs.
 
+import { badgeCountOf, setBadge, type MarksRealm } from './tab-marks.js'
 import { createAppQuit, type QuitWindow } from './app-quit.js'
 import { createAppLinks, currentDefaults, feedOpenUrl, type ElectronAppLinks } from './app-links.js'
 import { EventEmitter } from './emitter.js'
@@ -75,7 +76,7 @@ export interface ElectronApp extends EventEmitter, AppLike, ElectronAppLinks {
   name: string
   /** The page's `navigator.userAgent` until assigned; then what was assigned. No request reads it: the browser sets the header. */
   userAgentFallback: string
-  /** `0`, and assigning it changes nothing, as `setBadgeCount` does. */
+  /** `getBadgeCount()` and `setBadgeCount()` as a property. */
   badgeCount: number
   /** `productName`, else `name`, of `<appPath>/package.json` (read once by `load()`), else the manifest's `name`; or what `setName` gave. */
   getName (): string
@@ -124,7 +125,7 @@ export interface ElectronApp extends EventEmitter, AppLike, ElectronAppLinks {
   enableSandbox (): void
   /** Does nothing: there is no About panel. */
   setAboutPanelOptions (options: object): void
-  /** `false`, and nothing is kept: a tab shows no badge, as a Linux desktop without a launcher that draws one. */
+  /** The web's badge on the app's tab and icon; `false`, and nothing kept, where the browser shows an app none. */
   setBadgeCount (count?: number): boolean
   getBadgeCount (): number
   /**
@@ -352,6 +353,9 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
   /** Every change to the listeners passes here, so the page listens for links exactly while `open-url` has one. */
   const synced = <T>(result: T): T => { feed.sync(); return result }
 
+  /** What `setBadgeCount` put on the badge. */
+  let badge = 0
+
   class App extends EventEmitter implements ElectronApp {
     readonly commandLine = commandLine
     get isPackaged (): boolean { return true }
@@ -360,8 +364,8 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
     set name (value: string) { renamed = String(value) }
     get userAgentFallback (): string { return agent ?? env.global.navigator?.userAgent ?? '' }
     set userAgentFallback (value: string) { agent = String(value) }
-    get badgeCount (): number { return 0 }
-    set badgeCount (_count: number) {}
+    get badgeCount (): number { return badge }
+    set badgeCount (count: number) { this.setBadgeCount(count) }
 
     override on (event: EventName, listener: Listener): this { return synced(super.on(event, listener)) }
     override addListener (event: EventName, listener: Listener): this { return synced(super.addListener(event, listener)) }
@@ -424,8 +428,14 @@ export function createAppCore (env: RuntimeEnv): AppCore & { readonly app: Elect
     disableHardwareAcceleration (): void { beforeReady('disableHardwareAcceleration') }
     enableSandbox (): void { beforeReady('enableSandbox') }
     setAboutPanelOptions (): void {}
-    setBadgeCount (): boolean { return false }
-    getBadgeCount (): number { return 0 }
+    setBadgeCount (count?: number): boolean {
+      const next = badgeCountOf(count)
+      if (!setBadge(env.global as MarksRealm, next)) return false
+      badge = next
+      return true
+    }
+
+    getBadgeCount (): number { return badge }
     isUnityRunning (): boolean { return false }
     getGPUFeatureStatus (): Record<string, string> { return Object.fromEntries(GPU_FEATURES.map((feature) => [feature, 'enabled'])) }
     getAppMetrics (): ProcessMetric[] {
