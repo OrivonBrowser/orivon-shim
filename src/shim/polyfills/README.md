@@ -232,7 +232,9 @@ Chromium measures.
 `process`'s, and `userInfo()`, `version()` and `machine()` answer fixed placeholders that agree with them (a user
 that is not root, with the virtual root as its home). `getPriority()` and `setPriority()` check their arguments as
 Node does and keep no priority. `os.constants` and `os.devNull` are Node 24's Linux x64 values, written out as data in
-[`os-constants.ts`](os-constants.ts) and built with Node's own attributes, never read from the host.
+[`os-constants.ts`](os-constants.ts) and built with Node's own attributes, never read from the host. `networkInterfaces()` answers
+at once, and the computer's other addresses come from `orivon.net.localAddresses`, which answers later: the question is
+asked at the first call, and as the program starts where a file names it ([`os-interfaces.ts`](os-interfaces.ts)).
 
 **`async_hooks` reports what a page can see.**
 [`async-hooks.ts`](async-hooks.ts) holds `AsyncLocalStorage` and the ids of the running code,

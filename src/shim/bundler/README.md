@@ -475,6 +475,7 @@ app's code does.
 | `dlopen` | the addon loader, which sets `process.dlopen` |
 | `loadEnvFile` | `fs` and `util` |
 | `process.binding` | the bindings that are data or plain calls (`polyfills/process-bindings.ts`) |
+| `networkInterfaces`, in a file that names `os` | a question to the browser for the computer's addresses as the program starts (`polyfills/os-interfaces.ts`), also under `modules: 'shared'` |
 | `getEventListeners` | a recorder of the listeners added to a platform `EventTarget` |
 
 A word built while the program runs is not seen. The module is loaded before the file's first statement that names the
