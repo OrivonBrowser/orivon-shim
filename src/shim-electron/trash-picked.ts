@@ -8,7 +8,8 @@
 // stays inside the picked folder is copied as what it points at. The deletion never goes through one: every folder is
 // first asked to go without `recursive`, which removes a link and is refused (`ERR_FS_EISDIR`) by a real folder.
 
-import type { DirectoryHandle, FileStat } from '../contracts/handles.js'
+import type { DirectoryHandle, FileHandle, FileStat } from '../contracts/handles.js'
+import { patience, patiently } from './picked-budget.js'
 import type { PickedResolution } from './picked-paths.js'
 import { PICKED_ROOT } from './picked-paths.js'
 import { infoText, release, reserve, type Reservation, type TrashFile, type TrashFs } from './trash.js'
@@ -20,6 +21,8 @@ const MAX_DEPTH = 64
 const MAX_ENTRIES = 200_000
 /** How many of the names left behind an error lists. */
 const NAMED = 5
+/** The longest one call on the pick waits for the site's call budget, which a folder of many files meets. */
+const WAIT_MS = 30_000
 
 type Node =
   | { readonly rel: string, readonly size: number, readonly mtimeMs: number }
@@ -44,6 +47,23 @@ const reasonOf = (error: unknown): string => {
 }
 
 const nameOf = (rel: string): string => rel.slice(rel.lastIndexOf('/') + 1)
+
+/** The calls made here on the pick, each asked again while the browser answers that the site is calling too often. */
+function patient (folder: DirectoryHandle): DirectoryHandle {
+  const call = async <T>(run: () => Promise<T>): Promise<T> => await patiently(patience(WAIT_MS), run)
+  return {
+    stat: async (path?: string) => await call(async () => await folder.stat(path)),
+    readdir: async (path?: string) => await call(async () => await folder.readdir(path)),
+    rm: async (path: string, opts?: { recursive?: boolean }) => { await call(async () => { await folder.rm(path, opts) }) },
+    open: async (path: string, flags: string) => {
+      const file = await call(async () => await folder.open(path, flags))
+      return {
+        read: async (opts: Parameters<FileHandle['read']>[0]) => await call(async () => await file.read(opts)),
+        close: async () => { await call(async () => { await file.close() }) }
+      } as FileHandle
+    }
+  } as DirectoryHandle
+}
 
 async function walk (folder: DirectoryHandle, rel: string, depth = 0, seen = { count: 0 }): Promise<Node> {
   let stat: FileStat
@@ -190,7 +210,7 @@ function target (picked: PickedResolution, path: string): { folder: DirectoryHan
     throw new Error(`${path} was picked by itself, and the browser gives no call that deletes it: only what is in a picked folder can go to the trash`)
   }
   if (relative === '') throw new Error(`${path} is the picked folder itself, which cannot be removed: only what is in it`)
-  return { folder: entry.handle, id: entry.id, rel: relative }
+  return { folder: patient(entry.handle), id: entry.id, rel: relative }
 }
 
 /** Copies `path` into the trash `prepare` answers, then deletes it through its pick. */

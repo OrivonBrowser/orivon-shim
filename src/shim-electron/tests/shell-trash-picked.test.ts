@@ -387,6 +387,37 @@ describe('a failure once the deletion began keeps the whole copy', () => {
   })
 })
 
+describe('the site\'s call budget', () => {
+  it('is waited for: calls the browser refuses as too frequent are asked again', async () => {
+    await put('a/one.txt', 'one')
+    await put('a/deeper/two.txt', 'two')
+    const page = await load()
+    const folder = directoryHandle(theirs)
+    const asked = new Set<string>()
+    let refusals = 0
+    // Every call is refused the first time it is made.
+    const busy = async <T>(key: string, run: () => Promise<T>): Promise<T> => {
+      if (!asked.has(key)) {
+        asked.add(key)
+        refusals++
+        throw Object.assign(new Error('this origin is calling too frequently; wait and retry'), { code: 'limit' })
+      }
+      return await run()
+    }
+    const root = page.pick({
+      ...folder,
+      stat: async (path?: string) => await busy(`stat ${String(path)}`, async () => await folder.stat(path)),
+      readdir: async (path?: string) => await busy(`readdir ${String(path)}`, async () => await folder.readdir(path)),
+      rm: async (path, opts) => { await busy(`rm ${path} ${String(opts?.recursive)}`, async () => { await folder.rm(path, opts) }) },
+      open: async (path: string, flags: string) => await busy(`open ${path}`, async () => await folder.open(path, flags))
+    } as DirectoryHandle)
+    await page.shell.trashItem(`${root}/a`)
+    expect(refusals).toBeGreaterThan(5)
+    expect(await there('a')).toBe(false)
+    expect([await held(page, 'a/one.txt'), await held(page, 'a/deeper/two.txt')]).toEqual(['one', 'two'])
+  })
+})
+
 describe('a large file', () => {
   it('goes through whole, never more than 1 MiB of it read at once', async () => {
     const size = 200 * 1024 * 1024

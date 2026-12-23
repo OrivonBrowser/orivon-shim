@@ -11425,8 +11425,8 @@
         {
           "level": "different",
           "members": ["trashItem"],
-          "note": "Moves the file or folder to a trash in the site's private folder (`.local/share/Trash`), kept 30 days; the person's own trash is not reached. It reaches the site's own files only: a path with nothing there, a path outside them, one the person picked and a folder that holds the trash reject.",
-          "report": "moves to the site's own trash",
+          "note": "Moves the file or folder to a trash in the site's private folder (`.local/share/Trash`), kept 30 days; the person's own trash is not reached, so the system's file manager cannot restore it. A file or folder of a picked folder is copied there, the copy read back against the original, and only then deleted through the pick; the copy takes the site's space and keeps no dates or permissions. A symbolic link that stays in the picked folder is copied as what it points at and only the link is removed, since a pick cannot tell the two apart. It rejects, leaving the original: a file picked by itself and a picked folder itself (nothing deletes them), a link that leads out of the pick or nowhere, what is neither file nor folder, what changes while it is copied, a copy that does not fit, a path with nothing there, one outside the site's files and a folder that holds the trash. A deletion that fails part way rejects, names what is left and keeps the whole copy.",
+          "report": "moves to the site's own trash, not the computer's",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
