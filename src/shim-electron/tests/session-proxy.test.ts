@@ -55,7 +55,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-interface App { readonly electron: ElectronModule, readonly session: any, readonly app: any, readonly own: ReturnType<typeof vi.fn> }
+interface App { readonly page: { fetch?: (url: string) => Promise<Response> }, readonly electron: ElectronModule, readonly session: any, readonly app: any, readonly own: ReturnType<typeof vi.fn> }
 
 function app (): App {
   const own = vi.fn(async () => new Response('from the browser'))
@@ -63,7 +63,7 @@ function app (): App {
   const dns = { lookup: (host: string, _options: unknown, callback: (error: Error | null, address: string) => void) => { lookups.push(host); callback(null, '127.0.0.1') } }
   const modules: Record<string, unknown> = { http: httpModule, https: httpsModule, net: netModule, tls: tlsModule, dns, stream, buffer: { Buffer } }
   Object.assign(global, { __orivonElectron: { runtime: { require: (specifier: string) => modules[specifier] } } })
-  return { electron, session: (electron.session as any).defaultSession, app: electron.app, own }
+  return { page: global as App['page'], electron, session: (electron.session as any).defaultSession, app: electron.app, own }
 }
 
 /** Grants the site the proxies alone. */
@@ -126,6 +126,16 @@ describe('a session with a proxy', () => {
     await expect(text(session.fetch(`http://target.invalid:${String(port)}/direct`))).resolves.toBe('target saw /direct')
     await session.setProxy({ proxyRules: '127.0.0.1:1', proxyBypassRules: '*.invalid' })
     await expect(text(session.fetch(`http://target.invalid:${String(port)}/bypassed`))).resolves.toBe('target saw /bypassed')
+  })
+
+  it('takes the page\'s own fetch of another origin too, under the browser\'s CORS rule, the browser sending nothing', async () => {
+    const proxy = await httpProxy()
+    const { session, page, own } = app()
+    only(proxy)
+    await session.setProxy({ proxyRules: `127.0.0.1:${String(proxy.port)}` })
+    // The target allows no origin, so the page may not read the answer it asked for.
+    await expect(page.fetch!(`http://target.invalid:${String(port)}/page`)).rejects.toThrow('Failed to fetch')
+    expect([seen, proxy.targets, own.mock.calls.length, lookups]).toEqual([['/page'], [`target.invalid:${String(port)}`], 0, []])
   })
 
   it('fails closed where no proxy can be reached: ERR_PROXY_CONNECTION_FAILED with the refusal as its cause', async () => {
