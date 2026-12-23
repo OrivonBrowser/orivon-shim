@@ -2,12 +2,14 @@
 // temporary folder for the site's files. The pick is either a real folder on disk (`support/disk-handles.ts`) or the
 // in-memory one. What is judged: the original is deleted only once the trash holds a whole, checked copy of it.
 
-import { lstat, mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { realpathSync } from 'node:fs'
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Orivon } from '../../contracts/capability-api.js'
-import type { DirectoryHandle } from '../../contracts/handles.js'
+import type { DirectoryHandle, FileHandle } from '../../contracts/handles.js'
 import { createFakeDirectoryHandle } from '../../shim/tests/support/fake-directory-handle.js'
 import { createRealDiskFs, type RealDiskFs } from '../../shim/tests/support/real-disk-fs.js'
 import { directoryHandle } from './support/disk-handles.js'
@@ -102,5 +104,136 @@ describe('shell.trashItem of what is in a picked folder', () => {
     expect(await theirText('a.txt')).toBe('data')
     expect(await entries(page, 'files')).toEqual([])
     expect(await entries(page, 'info')).toEqual([])
+  })
+})
+
+/** The folder as the browser hands it over: a path whose real place is outside it is denied. */
+function confined (): DirectoryHandle {
+  const handle = directoryHandle(theirs)
+  const root = realpathSync(theirs)
+  return {
+    ...handle,
+    stat: async (path?: string) => {
+      const real = realpathSync(join(theirs, path ?? ''))
+      if (real !== root && !real.startsWith(root + sep)) throw Object.assign(new Error('the path is outside the picked folder'), { code: 'denied' })
+      return await handle.stat(path)
+    }
+  } as DirectoryHandle
+}
+
+/** Rejects, and leaves the pick and the trash as they were. */
+async function refused (page: Loaded, path: string, message: RegExp): Promise<void> {
+  const error = await rejection(page.shell.trashItem(path))
+  expect(error.message).toMatch(/^Failed to move item to trash: /)
+  expect(error.message).toMatch(message)
+  expect(await entries(page, 'files')).toEqual([])
+  expect(await entries(page, 'info')).toEqual([])
+}
+
+const failure = (platformCode: string): Error => Object.assign(new Error('the filesystem operation failed'), { code: 'internal', platformCode })
+
+/** Every file of the site's own folder opened from now on goes through `change`. */
+function onSiteFiles (change: (file: FileHandle, path: string, flags: string) => FileHandle): void {
+  const fs = disk.orivon.fs
+  const open = fs.open
+  fs.open = async (path, flags) => change(await open(path, flags), path, String(flags))
+}
+
+// Links and pipes are made as Linux and macOS make them.
+const POSIX = process.platform !== 'win32'
+
+describe('what cannot be copied faithfully is refused before anything is deleted', () => {
+  it.skipIf(!POSIX)('refuses a folder holding a link that leads out of the pick, or nowhere', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'orivon-shim-outside-'))
+    await writeFile(join(outside, 'secret'), 'secret')
+    await put('a/one.txt')
+    await put('b/one.txt')
+    await symlink(join(outside, 'secret'), join(theirs, 'a/out'))
+    await symlink(join(theirs, 'missing'), join(theirs, 'b/nowhere'))
+    const page = await load()
+    const root = page.pick(confined())
+    await refused(page, `${root}/a`, /a\/out cannot be read/)
+    await refused(page, `${root}/b`, /b\/nowhere cannot be read/)
+    expect([await there('a/one.txt'), await there('a/out'), await there('b/one.txt')]).toEqual([true, true, true])
+    await rm(outside, { recursive: true })
+  })
+
+  it.skipIf(!POSIX)('refuses what is neither a file nor a folder', async () => {
+    await put('a/one.txt')
+    execFileSync('mkfifo', [join(theirs, 'a/pipe')])
+    const page = await load()
+    await refused(page, `${page.pick()}/a`, /a\/pipe is neither a file nor a folder/)
+    expect(await there('a/one.txt')).toBe(true)
+  })
+
+  it.skipIf(!POSIX)('stops at a link that points back up, which would make a tree with no end', async () => {
+    await put('a/one.txt')
+    await symlink('..', join(theirs, 'a/up'))
+    const page = await load()
+    await refused(page, `${page.pick()}/a`, /too deep/)
+    expect(await there('a/one.txt')).toBe(true)
+  })
+
+  it.skipIf(!POSIX)('copies a link that stays inside the pick as what it points at, and removes the link alone', async () => {
+    await put('elsewhere/kept.txt', 'kept')
+    await put('a/one.txt', 'one')
+    await symlink(join(theirs, 'elsewhere'), join(theirs, 'a/to-folder'))
+    await symlink(join(theirs, 'elsewhere/kept.txt'), join(theirs, 'a/to-file'))
+    await symlink(join(theirs, 'a/one.txt'), join(theirs, 'a/zz-to-sibling'))
+    const page = await load()
+    await page.shell.trashItem(`${page.pick()}/a`)
+    expect(await there('a')).toBe(false)
+    expect(await theirText('elsewhere/kept.txt')).toBe('kept')
+    expect([await held(page, 'a/to-folder/kept.txt'), await held(page, 'a/to-file'), await held(page, 'a/zz-to-sibling')]).toEqual(['kept', 'kept', 'one'])
+  })
+
+  it.each([
+    ['is written to', async () => { await writeFile(join(theirs, 'a.bin'), 'longer than it was') }],
+    ['keeps its size and date but not its bytes', async () => {
+      const { mtime, atime } = await lstat(join(theirs, 'a.bin'))
+      await writeFile(join(theirs, 'a.bin'), 'WORDS')
+      await utimes(join(theirs, 'a.bin'), atime, mtime)
+    }]
+  ])('refuses a file that %s while it is copied', async (_case, change) => {
+    await put('a.bin', 'words')
+    const page = await load()
+    const handle = directoryHandle(theirs)
+    let reads = 0
+    const root = page.pick({
+      ...handle,
+      open: async (path: string, flags: string) => {
+        const file = await handle.open(path, flags)
+        return { ...file, read: async (opts) => { const bytes = await file.read(opts); if (++reads === 1) await change(); return bytes } }
+      }
+    } as DirectoryHandle)
+    await refused(page, `${root}/a.bin`, /a\.bin (changed while|does not read back)|the copy of a\.bin/)
+    expect(await there('a.bin')).toBe(true)
+  })
+
+  it('refuses, and deletes nothing, when something appears in the folder while it is copied', async () => {
+    await put('a/one.txt')
+    const page = await load()
+    const handle = directoryHandle(theirs)
+    const root = page.pick({
+      ...handle,
+      open: async (path: string, flags: string) => { await put('a/late.txt', 'late'); return await handle.open(path, flags) }
+    } as DirectoryHandle)
+    await refused(page, `${root}/a`, /a changed while it was being copied/)
+    expect([await there('a/one.txt'), await there('a/late.txt')]).toEqual([true, true])
+  })
+})
+
+describe('a copy that does not fit in the site\'s space', () => {
+  it('is cleared away, and the original stays', async () => {
+    await put('a/one.txt', 'one')
+    await put('a/two.txt', 'two')
+    const page = await load()
+    let copies = 0
+    onSiteFiles((file, path) => {
+      if (!path.includes('Trash/files/') || ++copies < 3) return file
+      return { ...file, write: async () => { throw failure('ENOSPC') } }
+    })
+    await refused(page, `${page.pick()}/a`, /ENOSPC/)
+    expect([await theirText('a/one.txt'), await theirText('a/two.txt')]).toEqual(['one', 'two'])
   })
 })
