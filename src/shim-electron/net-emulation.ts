@@ -14,6 +14,8 @@ export interface Conditions {
 }
 
 export const DISCONNECTED = 'net::ERR_INTERNET_DISCONNECTED'
+/** On a page's `WebSocket` that `session.webRequest` hears: whether it would hear one to the address given. */
+export const HEARS = Symbol.for('orivon.electron.hearsSocket')
 
 const conditions = new WeakMap<object, Conditions>()
 const pages: Array<{ realm: object, session: () => unknown, wrapped: boolean }> = []
@@ -108,7 +110,9 @@ function wrap (page: { realm: object, session: () => unknown, wrapped: boolean }
   if (typeof Socket === 'function') {
     realm.WebSocket = new Proxy(Socket, {
       construct (target, args: unknown[], newTarget) {
-        if (now()?.offline !== true) return Reflect.construct(target, args, newTarget) as object
+        // A socket `session.webRequest` hears (`socket-hooks.ts`) is told it is offline by what carries it.
+        const heard = (target as { [HEARS]?: (address: unknown) => boolean })[HEARS]
+        if (now()?.offline !== true || heard?.(args[0]) === true) return Reflect.construct(target, args, newTarget) as object
         // Port 1 of this machine is refused by the browser before anything is sent: the socket fails as one with no network does.
         const address = new URL(String(args[0]))
         return Reflect.construct(target, [`${address.protocol === 'ws:' || address.protocol === 'http:' ? 'ws' : 'wss'}://127.0.0.1:1/`, ...args.slice(1)], newTarget) as object

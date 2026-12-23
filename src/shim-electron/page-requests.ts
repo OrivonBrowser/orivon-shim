@@ -15,6 +15,7 @@ import { openToSchemes, type SchemeRealm } from './scheme-fetch.js'
 import { isOpened, openToOtherOrigins, type OtherOriginsDeps } from './other-origins.js'
 import type { SchemeTable } from './protocol.js'
 import { heardBy } from './scheme-hooks.js'
+import { installSocketHooks } from './socket-hooks.js'
 import type { RealmGlobal } from './seams.js'
 import { cookieAccess } from './session-cookies.js'
 import type { ResourceType } from './web-request-filter.js'
@@ -78,6 +79,7 @@ export function createPageRequests (deps: PageRequestsDeps): PageRequests {
       openToOtherOrigins(realm, { ...network, webContents: contents, origin, cors: true, only: (url) => heard(url, 'xhr') })
     }
     if (table !== undefined) openToSchemes(realm as SchemeRealm, table)
+    installSocketHooks(realm, { hooks, contents, origin, network })
     installSchemeElements(realm as unknown as ElementRealm, {
       wants: (url, type) => table?.handles(url) === true || (heard(url, type) && (framed(type) || network.node() !== undefined)),
       goes: async (url, type) => table?.handles(url) === true || !framed(type) ? undefined : await asked(url, type),

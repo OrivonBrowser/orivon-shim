@@ -29,10 +29,12 @@ export interface UrlPattern {
 
 export interface RequestFilter {
   matches: (url: URL, type: ResourceType) => boolean
+  /** Whether some WebSocket's address could pass: a pattern of `ws:` or `wss:`, and no `types` that leaves `webSocket` out. */
+  readonly sockets: boolean
 }
 
 /** Every request: the filter of a listener given none. */
-export const EVERY_REQUEST: RequestFilter = { matches: () => true }
+export const EVERY_REQUEST: RequestFilter = { matches: () => true, sockets: true }
 
 const refused = (pattern: string, why: string): TypeError => new TypeError(`Invalid url pattern ${pattern}: ${why}`)
 
@@ -131,7 +133,9 @@ export function parseFilter (given: object, warn: (message: string) => void): Re
   const exclude = patternList(excludeUrls) ?? []
   const kinds: string[] = Array.isArray(types) && types.every((each) => typeof each === 'string') ? types : []
   for (const kind of kinds) if (!FILTER_TYPES.has(kind)) throw new TypeError(`Invalid type ${kind}`)
+  const patterns = Array.isArray(urls) && urls.length > 0 ? urls as string[] : ['<all_urls>']
   return {
+    sockets: patterns.some((each) => each === '<all_urls>' || /^wss?:/i.test(each)) && (kinds.length === 0 || kinds.includes('webSocket')),
     matches: (url, type) => include.some((each) => each.matches(url)) && !exclude.some((each) => each.matches(url)) &&
       (kinds.length === 0 || kinds.includes(type))
   }
