@@ -35,6 +35,14 @@ const gone = (error: unknown): boolean => {
   return code === 'notFound' || code === 'ENOENT' || platformCode === 'ENOENT'
 }
 
+/** A path the system gives up on, which a link pointing back up makes. macOS does so before `MAX_DEPTH` is reached. */
+const endless = (error: unknown): boolean => {
+  const { code, platformCode } = error as Failure
+  return [code, platformCode].some((value) => value === 'ELOOP' || value === 'ENAMETOOLONG')
+}
+
+const tooDeep = (rel: string, cause?: unknown): Error => new Error(`${rel} is nested too deep to copy (a link may point back up)`, { cause })
+
 /** A real folder's refusal of an `rm` without `recursive`. */
 const isFolder = (error: unknown): boolean => {
   const { code, platformCode } = error as Failure
@@ -71,13 +79,14 @@ async function walk (folder: DirectoryHandle, rel: string, depth = 0, seen = { c
     stat = await folder.stat(rel)
   } catch (error) {
     if (depth === 0 && gone(error)) throw new Error(`ENOENT: no such file or directory, ${rel}`, { cause: error })
+    if (endless(error)) throw tooDeep(rel, error)
     throw new Error(`${rel} cannot be read, so it cannot be copied (a link that leads nowhere or out of the picked folder, ` +
       `or something that is being removed): ${reasonOf(error)}`, { cause: error })
   }
   if (++seen.count > MAX_ENTRIES) throw new Error(`there are more than ${String(MAX_ENTRIES)} files and folders to copy (a link may point back up)`)
   if (stat.isFile) return { rel, size: stat.size, mtimeMs: stat.mtimeMs }
   if (!stat.isDirectory) throw new Error(`${rel} is neither a file nor a folder, and cannot be copied`)
-  if (depth >= MAX_DEPTH) throw new Error(`${rel} is nested too deep to copy (a link may point back up)`)
+  if (depth >= MAX_DEPTH) throw tooDeep(rel)
   const children: Node[] = []
   for (const name of [...await folder.readdir(rel)].sort()) children.push(await walk(folder, `${rel}/${name}`, depth + 1, seen))
   return { rel, children }

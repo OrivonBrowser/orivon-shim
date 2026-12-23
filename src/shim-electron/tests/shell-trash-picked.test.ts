@@ -174,6 +174,18 @@ describe('what cannot be copied faithfully is refused before anything is deleted
     expect(await there('a/one.txt')).toBe(true)
   })
 
+  it.each(['ELOOP', 'ENAMETOOLONG'])('calls a path the system gives up on with %s too deep', async (code) => {
+    await put('a/one.txt')
+    const page = await load()
+    const handle = directoryHandle(theirs)
+    const root = page.pick({
+      ...handle,
+      stat: async (path?: string) => { if (path === 'a/one.txt') throw failure(code); return await handle.stat(path) }
+    } as DirectoryHandle)
+    await refused(page, `${root}/a`, /a\/one\.txt is nested too deep to copy/)
+    expect(await there('a/one.txt')).toBe(true)
+  })
+
   it.skipIf(!POSIX)('copies a link that stays inside the pick as what it points at, and removes the link alone', async () => {
     await put('elsewhere/kept.txt', 'kept')
     await put('a/one.txt', 'one')
