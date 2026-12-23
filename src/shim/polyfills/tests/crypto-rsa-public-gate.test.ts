@@ -2,13 +2,13 @@
 // exponent of more than 64 bits) must never reach an exponentiation, whichever call carries it: OpenSSL runs no public
 // operation with it, and Node answers at once. `createVerify` gives false, `publicEncrypt` and `publicDecrypt` throw
 // `ERR_OSSL_RSA_BAD_E_VALUE` or `ERR_OSSL_RSA_MODULUS_TOO_LARGE`, and `encapsulate` fails here. The gate is held to Node's
-// answer for each key, and to the work done: the package that exponentiates (crypto-browserify's functions) and the page's
-// own `power`, which signatures use, count the calls that reach them, so no assertion stands on a clock.
+// answer for each key, and to the work done: the package that exponentiates (crypto-browserify's functions) and OpenSSL's
+// operation, which signatures use, count the calls that reach them, so no assertion stands on a clock.
 
 import * as nodeCrypto from 'node:crypto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const reached = vi.hoisted(() => ({ publicEncrypt: 0, publicDecrypt: 0, power: 0 }))
+const reached = vi.hoisted(() => ({ publicEncrypt: 0, publicDecrypt: 0, rsa: 0 }))
 
 vi.mock('crypto-browserify', async (importOriginal) => {
   const { default: real } = await importOriginal<{ default: Record<string, (...args: unknown[]) => unknown> }>()
@@ -16,9 +16,9 @@ vi.mock('crypto-browserify', async (importOriginal) => {
   return { default: { ...real, publicEncrypt: counted('publicEncrypt'), publicDecrypt: counted('publicDecrypt') } }
 })
 
-vi.mock('../crypto-curves.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../crypto-curves.js')>()
-  return { ...actual, power: (...args: Parameters<typeof actual.power>) => { reached.power++; return actual.power(...args) } }
+vi.mock('../../crypto-engine/keys-pkey.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../crypto-engine/keys-pkey.js')>()
+  return { ...actual, rsaRaw: (...args: Parameters<typeof actual.rsaRaw>) => { reached.rsa++; return actual.rsaRaw(...args) } }
 })
 
 const page = await import('../crypto.js')
@@ -27,7 +27,7 @@ type Api = typeof nodeCrypto
 const shim = page as unknown as Api
 const real = nodeCrypto
 
-beforeEach(() => { reached.publicEncrypt = 0; reached.publicDecrypt = 0; reached.power = 0 })
+beforeEach(() => { reached.publicEncrypt = 0; reached.publicDecrypt = 0; reached.rsa = 0 })
 
 /** A random odd number of exactly `bits` bits, as the base64url text a JWK holds. */
 function randomNumber (bits: number): string {
@@ -82,7 +82,7 @@ describe('a public RSA key OpenSSL runs no operation with', () => {
     it('createVerify answers false, with no exponentiation', () => {
       expect(real.createVerify('sha256').update('x').verify(key(real, jwk), signature)).toBe(false)
       expect(shim.createVerify('sha256').update('x').verify(key(shim, jwk), signature)).toBe(false)
-      expect(reached.power).toBe(0)
+      expect(reached.rsa).toBe(0)
     })
 
     it('createVerify answers false for a PEM text and for a key read from a private key, as for a KeyObject', () => {
@@ -103,7 +103,7 @@ describe('a public RSA key OpenSSL runs no operation with', () => {
       expect(failureOf(() => shim.publicEncrypt({ key: key(shim, jwk).export({ type: 'spki', format: 'pem' }), padding: nodeCrypto.constants.RSA_PKCS1_PADDING }, data)))
         .toEqual(failureOf(() => real.publicEncrypt({ key: key(real, jwk), padding: nodeCrypto.constants.RSA_PKCS1_PADDING }, data)))
       expect(reached.publicEncrypt).toBe(0)
-      expect(reached.power).toBe(0)
+      expect(reached.rsa).toBe(0)
     })
 
     it(`publicDecrypt throws ${error} as Node does, with its error stack and no exponentiation`, () => {
@@ -113,7 +113,7 @@ describe('a public RSA key OpenSSL runs no operation with', () => {
       expect(failureOf(() => shim.publicDecrypt({ key: key(shim, jwk).export({ type: 'spki', format: 'pem' }), padding: nodeCrypto.constants.RSA_NO_PADDING }, signature)))
         .toEqual(failureOf(() => real.publicDecrypt({ key: key(real, jwk), padding: nodeCrypto.constants.RSA_NO_PADDING }, signature)))
       expect(reached.publicDecrypt).toBe(0)
-      expect(reached.power).toBe(0)
+      expect(reached.rsa).toBe(0)
     })
 
     it('publicEncrypt and publicDecrypt check the buffer before the key, as Node does', () => {
@@ -132,7 +132,7 @@ describe('a public RSA key OpenSSL runs no operation with', () => {
       expect(sync).toMatchObject({ code: 'ERR_CRYPTO_OPERATION_FAILED', message: 'Failed to perform encapsulation' })
       const asynchronous = await new Promise<Error | null>((resolve) => { shim.encapsulate(key(shim, jwk), (failure) => resolve(failure)) })
       expect(asynchronous?.message).toBe('Deriving bits failed')
-      expect(reached.power).toBe(0)
+      expect(reached.rsa).toBe(0)
     })
   })
 
@@ -148,7 +148,7 @@ describe('a public RSA key OpenSSL runs no operation with', () => {
       const made = shim.encapsulate(key(shim, jwk))!
       expect(made.ciphertext.length).toBe(size)
       expect(made.ciphertext.every((byte) => byte === 0)).toBe(false)
-      expect(reached.power).toBeGreaterThan(0)
+      expect(reached.rsa).toBeGreaterThan(0)
     })
   })
 

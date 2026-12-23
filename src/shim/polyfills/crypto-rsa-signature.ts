@@ -1,13 +1,13 @@
-// RSA signatures for `crypto.sign` and `crypto.verify`: PKCS#1 v1.5 and PSS (RFC 8017), on the `bigint` arithmetic of
-// crypto-curves.ts and the keys of crypto-key-encoding.ts. The checks and their order follow OpenSSL's provider, which
+// RSA signatures for `crypto.sign` and `crypto.verify`: the PKCS#1 v1.5 and PSS encodings (RFC 8017), written here over
+// OpenSSL's exponentiation (../crypto-engine/), and the keys of crypto-key-encoding.ts. The checks and their order follow OpenSSL's provider, which
 // is what Node runs: which padding a key allows, which digest a restricted RSA-PSS key allows, how a salt length that
 // is negative names one (the digest's size, the largest the key holds, whatever the signature has), and which of
-// these fails the call and which only gives a signature that does not verify. Not constant-time: README.md's Design
-// notes on T26 say what grade `crypto` is.
+// these fails the call and which only gives a signature that does not verify. The encodings work on a digest and on public values.
 
 import { refuseShim } from '../errors.js'
 import { bigIntToBytes, bytesToBigInt, concatBytes } from './crypto-asn1.js'
-import { power } from './crypto-curves.js'
+import { rsaRaw } from '../crypto-engine/keys-pkey.js'
+import { handleOf } from './crypto-key-handle.js'
 import { type Digest, defaultDigest, resolveDigest } from './crypto-sign-digest.js'
 import { type Description, OPENSSL, openssl } from './crypto-sign-failure.js'
 import type { RsaKey } from './crypto-key-encoding.js'
@@ -72,56 +72,16 @@ function modeOf (key: RsaKey, digest: Digest | undefined, options: RsaOptions, o
 
 // ---------------------------------------------------------------------------------------------------- the key's operations
 
-/** `value` to the private exponent: through the Chinese remainder theorem, and checked by the public exponent so a fault never leaves as a signature. */
-function exponentiate (key: RsaKey, value: bigint): bigint {
-  const { d, p, q, dp, dq, qi } = key.secret!
-  const m1 = power(value, dp, p)
-  const m2 = power(value, dq, q)
-  const h = (((qi * (m1 - m2)) % p) + p) % p
-  const result = m2 + h * q
-  return power(result, key.e, key.n) === value ? result : power(value, d, key.n)
-}
-
-/** The inverse of `value` modulo `modulus` by the extended Euclidean algorithm, or `undefined` where the two share a divisor. */
-function inverseModulo (value: bigint, modulus: bigint): bigint | undefined {
-  let [previous, current, previousFactor, currentFactor] = [modulus, value % modulus, 0n, 1n]
-  while (current !== 0n) {
-    const quotient = previous / current
-    ;[previous, current] = [current, previous - quotient * current]
-    ;[previousFactor, currentFactor] = [currentFactor, previousFactor - quotient * currentFactor]
-  }
-  return previous === 1n ? ((previousFactor % modulus) + modulus) % modulus : undefined
-}
-
-interface Blinding { factor: bigint, inverse: bigint }
-
-/** A factor from 2 to n - 1 with no divisor in common with `n`, drawn from the platform's random numbers, and its inverse; `undefined` for a modulus that has none (after enough draws that a real one never reaches the end). */
-function randomBlinding (n: bigint): Blinding | undefined {
-  const size = Math.ceil(bitLength(n) / 8)
-  for (let draw = 0; draw < 64; draw++) {
-    const bytes = new Uint8Array(size)
-    for (let at = 0; at < size; at += 65_536) globalThis.crypto.getRandomValues(bytes.subarray(at, at + 65_536))
-    const factor = bytesToBigInt(bytes) % n
-    const inverse = factor < 2n ? undefined : inverseModulo(factor, n)
-    if (inverse !== undefined) return { factor, inverse }
-  }
-  return undefined
-}
-
 /**
- * `value` to the private exponent, blinded as OpenSSL blinds it: the exponentiations work on `value` times a random factor to the
- * public exponent, and the result is multiplied by the factor's inverse, so how long they take says nothing about `value`, which
- * `decapsulate` takes from the caller. A remainder is quick where its base is below the prime, so an unblinded operation's time
- * tells whether a chosen ciphertext is. `factor` is the blinding factor, which tests fix; a call draws its own.
+ * `value`, below the modulus, to the private exponent: OpenSSL's operation (../crypto-engine/), blinded, in time that does
+ * not depend on the key, and checked by the public exponent so a fault of the Chinese remainder never leaves it.
  */
-export function privateOperation (key: RsaKey, value: bigint, factor?: bigint): bigint {
-  const { n, e } = key
-  const blinding = factor === undefined ? randomBlinding(n) : { factor, inverse: inverseModulo(factor, n)! }
-  if (blinding === undefined) return exponentiate(key, value)
-  return (exponentiate(key, (value * power(blinding.factor, e, n)) % n) * blinding.inverse) % n
+export function privateOperation (key: RsaKey, value: bigint): bigint {
+  return bytesToBigInt(rsaRaw(handleOf(key, true)!, true, bigIntToBytes(value, sizeOf(key))))
 }
 
-const publicOperation = (key: RsaKey, value: bigint): bigint => power(value, key.e, key.n)
+/** `value` to the public exponent, over public numbers. */
+const publicOperation = (key: RsaKey, value: bigint): bigint => bytesToBigInt(rsaRaw(handleOf(key, false)!, false, bigIntToBytes(value, sizeOf(key))))
 
 // What OpenSSL's public operation refuses before it computes: a modulus above 16384 bits, an exponent not below the
 // modulus, and above 3072 bits of modulus an exponent of more than 64 bits. The private operation has no such limits.
