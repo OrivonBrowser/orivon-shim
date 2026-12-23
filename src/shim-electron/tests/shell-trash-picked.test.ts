@@ -237,3 +237,50 @@ describe('a copy that does not fit in the site\'s space', () => {
     expect([await theirText('a/one.txt'), await theirText('a/two.txt')]).toEqual(['one', 'two'])
   })
 })
+
+describe('two deletions of one name, and the clean-up of old entries', () => {
+  it('keep every entry whole: two picked files, one of the site\'s own, and an unclaimed file in the trash', async () => {
+    await put('one/n.txt', 'first')
+    await put('two/n.txt', 'second')
+    const page = await load()
+    await page.fs.promises.mkdir(`${page.trash}/files`, { recursive: true })
+    await page.fs.promises.mkdir(`${page.trash}/info`, { recursive: true })
+    await page.fs.promises.writeFile(`${page.trash}/files/old`, 'o')
+    await page.fs.promises.writeFile(`${page.trash}/info/old.trashinfo`, '[Trash Info]\nDeletionDate=2000-01-01T00:00:00\n')
+    // A file with no info beside it: its name is not taken over.
+    await page.fs.promises.writeFile(`${page.trash}/files/n.txt`, 'left over')
+    await page.fs.promises.mkdir('mine', { recursive: true })
+    await page.fs.promises.writeFile('mine/m.txt', 'mine')
+    const root = page.pick()
+    await Promise.all([
+      page.shell.trashItem(`${root}/one/n.txt`), page.shell.trashItem(`${root}/two/n.txt`), page.shell.trashItem('/orivon/app/mine/m.txt')
+    ])
+    expect(await entries(page, 'files')).toEqual(['m.txt', 'n.txt', 'n.txt.2', 'n.txt.3'])
+    expect(await entries(page, 'info')).toEqual(['m.txt.trashinfo', 'n.txt.2.trashinfo', 'n.txt.3.trashinfo'])
+    expect(await held(page, 'n.txt')).toBe('left over')
+    expect([await held(page, 'n.txt.2'), await held(page, 'n.txt.3')].sort()).toEqual(['first', 'second'])
+    expect([await there('one/n.txt'), await there('two/n.txt')]).toEqual([false, false])
+  })
+
+  it('give two folders of one name their own entries, never one merged folder', async () => {
+    await put('one/d/a.txt', 'a')
+    await put('two/d/b.txt', 'b')
+    const page = await load()
+    const root = page.pick()
+    await Promise.all([page.shell.trashItem(`${root}/one/d`), page.shell.trashItem(`${root}/two/d`)])
+    expect(await entries(page, 'files')).toEqual(['d', 'd.2'])
+    const names = await Promise.all(['d', 'd.2'].map(async (name) => await page.fs.promises.readdir(`${page.trash}/files/${name}`)))
+    expect(names.flat().sort()).toEqual(['a.txt', 'b.txt'])
+  })
+
+  it('leave a whole copy when the same file is deleted twice at once', async () => {
+    await put('n.txt', 'only')
+    const page = await load()
+    const root = page.pick()
+    const results = await Promise.allSettled([page.shell.trashItem(`${root}/n.txt`), page.shell.trashItem(`${root}/n.txt`)])
+    expect(results.some((result) => result.status === 'fulfilled')).toBe(true)
+    const copies = await Promise.all((await entries(page, 'files')).map(async (name) => await held(page, name)))
+    expect(copies.length).toBeGreaterThan(0)
+    expect(copies.every((text) => text === 'only')).toBe(true)
+  })
+})
