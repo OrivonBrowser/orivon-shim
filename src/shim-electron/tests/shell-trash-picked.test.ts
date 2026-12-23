@@ -4,7 +4,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { realpathSync } from 'node:fs'
-import { lstat, mkdir, mkdtemp, readFile, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, open, mkdtemp, readFile, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -283,4 +283,136 @@ describe('two deletions of one name, and the clean-up of old entries', () => {
     expect(copies.length).toBeGreaterThan(0)
     expect(copies.every((text) => text === 'only')).toBe(true)
   })
+})
+
+const inCopy = (path: string): boolean => path.includes('Trash/files/')
+
+/** The pick's folder, whose `rm` of the path `failing` accepts is refused with `code`. */
+function refusingRm (failing: (path: string) => boolean, code: string): DirectoryHandle {
+  const handle = directoryHandle(theirs)
+  return { ...handle, rm: async (path, opts) => { if (failing(path)) throw failure(code); await handle.rm(path, opts) } } as DirectoryHandle
+}
+
+describe('a failure before the deletion', () => {
+  it.each<[string, RegExp, (file: FileHandle, path: string, flags: string) => FileHandle]>([
+    ['the copy cannot be written', /EIO/, (file, path) => inCopy(path) ? { ...file, write: async () => { throw failure('EIO') } } : file],
+    ['the copy cannot be flushed', /EIO/, (file, path) => inCopy(path) ? { ...file, sync: async () => { throw failure('EIO') } } : file],
+    ['the copy reads back with another byte', /does not read back/, (file, path, flags) => inCopy(path) && flags === 'r'
+      ? { ...file, read: async (opts) => (await file.read(opts)).map((byte, at) => at === 0 ? byte ^ 1 : byte) }
+      : file],
+    ['the copy is shorter than the original', /not the size/, (file, path, flags) => inCopy(path) && flags === 'r'
+      ? { ...file, stat: async () => ({ ...await file.stat(), size: 1 }) }
+      : file],
+    ['the info file cannot be written', /EIO/, (file, path, flags) => path.includes('Trash/info/') && flags === 'w'
+      ? { ...file, write: async () => { throw failure('EIO') } }
+      : file]
+  ])('where %s leaves the original whole and the trash empty', async (_case, message, change) => {
+    await put('a/one.txt', 'one')
+    await put('a/deeper/two.txt', 'two')
+    const page = await load()
+    onSiteFiles(change)
+    await refused(page, `${page.pick()}/a`, message)
+    expect([await theirText('a/one.txt'), await theirText('a/deeper/two.txt')]).toEqual(['one', 'two'])
+  })
+
+  it('leaves a copy that could not be cleared away marked as unfinished', async () => {
+    await put('n.txt', 'words')
+    const page = await load()
+    onSiteFiles((file, path) => inCopy(path) ? { ...file, sync: async () => { throw failure('EIO') } } : file)
+    disk.orivon.fs.rm = async () => { throw failure('EIO') }
+    await rejection(page.shell.trashItem(`${page.pick()}/n.txt`))
+    expect(await page.fs.promises.readFile(`${page.trash}/info/n.txt.trashinfo`, 'utf8')).toContain('X-Unfinished=true')
+    expect(await theirText('n.txt')).toBe('words')
+  })
+})
+
+describe('a failure once the deletion began keeps the whole copy', () => {
+  const copied = async (page: Loaded): Promise<string[]> => [await held(page, 'a/one.txt'), await held(page, 'a/two.txt'), await held(page, 'a/z/three.txt')]
+
+  async function three (): Promise<void> {
+    await put('a/one.txt', 'one')
+    await put('a/two.txt', 'two')
+    await put('a/z/three.txt', 'three')
+  }
+
+  it('names what is left of a folder', async () => {
+    await three()
+    const page = await load()
+    const root = page.pick(refusingRm((path) => path === 'a/two.txt', 'EACCES'))
+    const error = await rejection(page.shell.trashItem(`${root}/a`))
+    expect(error.message).toMatch(/^Failed to move item to trash: not all of it could be deleted \(EACCES/)
+    expect(error.message).toContain('still there: a/two.txt, a/z/three.txt. A whole copy is in the trash at ')
+    expect([await there('a/one.txt'), await there('a/two.txt'), await there('a/z/three.txt')]).toEqual([false, true, true])
+    expect(await copied(page)).toEqual(['one', 'two', 'three'])
+    expect(await entries(page, 'info')).toEqual(['a.trashinfo'])
+  })
+
+  it('keeps the copy of a file whose own removal fails', async () => {
+    await put('n.txt', 'words')
+    const page = await load()
+    const root = page.pick(refusingRm(() => true, 'EACCES'))
+    expect((await rejection(page.shell.trashItem(`${root}/n.txt`))).message).toContain('still there: n.txt')
+    expect([await theirText('n.txt'), await held(page, 'n.txt')]).toEqual(['words', 'words'])
+  })
+
+  it('does not go into a folder whose removal is refused for any reason but its being one', async () => {
+    await three()
+    const page = await load()
+    const root = page.pick(refusingRm((path) => path === 'a', 'EPERM'))
+    await rejection(page.shell.trashItem(`${root}/a`))
+    expect([await there('a/one.txt'), await there('a/z/three.txt')]).toEqual([true, true])
+    expect(await copied(page)).toEqual(['one', 'two', 'three'])
+  })
+
+  it('keeps a file that appears in the folder while it is deleted, and one that changes', async () => {
+    await three()
+    const page = await load()
+    const handle = directoryHandle(theirs)
+    const root = page.pick({
+      ...handle,
+      rm: async (path, opts) => { if (path === 'a/one.txt') await put('a/z/late.txt', 'late'); await handle.rm(path, opts) }
+    } as DirectoryHandle)
+    expect((await rejection(page.shell.trashItem(`${root}/a`))).message).toContain('a/z/late.txt was not copied')
+    expect(await theirText('a/z/late.txt')).toBe('late')
+    expect(await copied(page)).toEqual(['one', 'two', 'three'])
+
+    await put('b/one.txt', 'one')
+    await put('b/two.txt', 'two')
+    const other = page.pick({
+      ...handle,
+      rm: async (path, opts) => { if (path === 'b/one.txt') await put('b/two.txt', 'written since'); await handle.rm(path, opts) }
+    } as DirectoryHandle)
+    expect((await rejection(page.shell.trashItem(`${other}/b`))).message).toContain('b/two.txt changed')
+    expect(await theirText('b/two.txt')).toBe('written since')
+  })
+})
+
+describe('a large file', () => {
+  it('goes through whole, never more than 1 MiB of it read at once', async () => {
+    const size = 200 * 1024 * 1024
+    const marks = [0, 1024 * 1024 - 1, 1024 * 1024, size / 2, size - 1]
+    await put('big.bin', '')
+    await truncate(join(theirs, 'big.bin'), size)
+    const file = await open(join(theirs, 'big.bin'), 'r+')
+    for (const at of marks) await file.write(Uint8Array.of(7), 0, 1, at)
+    await file.close()
+    const page = await load()
+    let largest = 0
+    let read = 0
+    const counted = (handle: FileHandle): FileHandle => ({
+      ...handle,
+      read: async (opts) => { largest = Math.max(largest, opts.length); read += opts.length; return await handle.read(opts) }
+    })
+    onSiteFiles(counted)
+    const folder = directoryHandle(theirs)
+    await page.shell.trashItem(`${page.pick({ ...folder, open: async (path: string, flags: string) => counted(await folder.open(path, flags)) } as DirectoryHandle)}/big.bin`)
+    expect(largest).toBe(1024 * 1024)
+    // The original twice (to copy, then to compare) and the copy once.
+    expect(read).toBe(3 * size)
+    expect(await there('big.bin')).toBe(false)
+    const copy = await page.fs.promises.open(`${page.trash}/files/big.bin`, 'r')
+    expect((await copy.stat()).size).toBe(size)
+    for (const at of marks) expect((await copy.read(new Uint8Array(1), 0, 1, at)).buffer).toEqual(Uint8Array.of(7))
+    await copy.close()
+  }, 600_000)
 })
