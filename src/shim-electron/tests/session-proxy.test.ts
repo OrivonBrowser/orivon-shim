@@ -169,6 +169,19 @@ describe('a session with a proxy', () => {
   })
 })
 
+describe('rules that give no proxy to use', () => {
+  it('are refused by setProxy, and the session keeps the proxy it had', async () => {
+    const proxy = await httpProxy()
+    const { session } = app()
+    only(proxy)
+    await session.setProxy({ proxyRules: `127.0.0.1:${String(proxy.port)}` })
+    await expect(session.setProxy({ proxyRules: 'http://alice:hunter2@127.0.0.1:1' }))
+      .rejects.toThrow("from '127.0.0.1:1' (its user name and password left out) in proxyRules")
+    await expect(session.setProxy({ proxyRules: 'https=quic://x;http=127.0.0.1:1' })).rejects.toThrow('The proxy is as it was.')
+    await expect(session.resolveProxy('http://target.invalid/')).resolves.toBe(`PROXY 127.0.0.1:${String(proxy.port)}`)
+  })
+})
+
 describe('a proxy that wants a password', () => {
   const login = { username: 'me', password: 's3cret-word' }
 

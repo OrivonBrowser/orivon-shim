@@ -61,6 +61,38 @@ export function parseProxyRules (rules: string): ProxyRules {
   return out
 }
 
+/**
+ * Why `rules` cannot be followed, or `undefined`. A list with no proxy in it, a scheme that is not one, and an entry that
+ * would be skipped would each send requests straight that the app meant for a proxy. `direct://` is a list the app wrote.
+ */
+function unreadableRules (rules: string): string | undefined {
+  const usable = (list: string, scheme: ProxyScheme): boolean => list.split(',').some((entry) => parseProxyServer(entry, scheme) !== undefined)
+  let start = 0
+  let lists = 0
+  for (const part of rules.split(';')) {
+    const at = start
+    start += part.length + 1
+    if (part.trim() === '') continue
+    const equals = part.indexOf('=')
+    const key = part.slice(0, equals === -1 ? 0 : equals).trim().toLowerCase()
+    const readable = equals === -1
+      ? lists === 0 && usable(part, 'http')
+      : ['http', 'https', 'ftp', 'socks'].includes(key) && usable(part.slice(equals + 1), key === 'socks' ? 'socks4' : 'http')
+    if (!readable) {
+      // Only what follows the last `@` of the whole text is quoted: whatever stands before one may be a password, a
+      // piece of it that a `;` cut off among them.
+      const hidden = rules.lastIndexOf('@') + 1
+      const shown = rules.slice(Math.max(at, hidden), at + part.length).trim()
+      const name = hidden <= at ? `'${shown}'` : shown === '' ? 'an entry that may hold a password' : `'${shown}' (its user name and password left out)`
+      return `no proxy can be read from ${name} in proxyRules. An entry is [scheme://]host[:port], with no user name or password.`
+    }
+    // A list with no scheme stands for every address, and nothing after it is read.
+    if (equals === -1) return undefined
+    lists++
+  }
+  return lists === 0 ? 'proxyRules names no proxy.' : undefined
+}
+
 /** The proxies `url` is sent through, in order; `[DIRECT]` where no rule names one. */
 export function proxiesByRules (rules: ProxyRules, url: URL): readonly ProxyServer[] {
   const listed = (list: readonly ProxyServer[] | undefined): readonly ProxyServer[] | undefined => list === undefined || list.length === 0 ? undefined : list
@@ -183,14 +215,20 @@ const MODES: readonly ProxyMode[] = ['direct', 'auto_detect', 'pac_script', 'fix
 
 /**
  * Electron's `ProxyConfig`: with no `mode`, `pac_script` where a script is named and `fixed_servers` else, which with no
- * rules is `direct`. Throws for a mode Electron has not.
+ * rules is `direct`. Throws for a mode Electron has not, and where a proxy is asked for and the rules give none to use:
+ * Chromium goes straight then, which this does not.
  */
 export function readProxyConfig (config: { readonly mode?: unknown, readonly proxyRules?: unknown, readonly pacScript?: unknown, readonly proxyBypassRules?: unknown } | undefined): ProxySettings {
   const text = (value: unknown): string => typeof value === 'string' ? value : ''
   const pacScript = text(config?.pacScript)
   const given = config?.mode ?? (pacScript === '' ? 'fixed_servers' : 'pac_script')
   if (!MODES.includes(given as ProxyMode)) throw new TypeError(`setProxy: '${String(given)}' is not a proxy mode. It is one of ${MODES.join(', ')}.`)
-  const rules = parseProxyRules(text(config?.proxyRules))
+  const written = text(config?.proxyRules)
+  if (given === 'fixed_servers' && (config?.mode !== undefined || written !== '')) {
+    const why = unreadableRules(written)
+    if (why !== undefined) throw new Error(`setProxy: ${why} The proxy is as it was.`)
+  }
+  const rules = parseProxyRules(written)
   const named = Object.values(rules).some((list) => (list as readonly ProxyServer[]).some((each) => each.scheme !== 'direct'))
   const mode = given === 'fixed_servers' && !named ? 'direct' : given as ProxyMode
   return { mode, rules, bypasses: parseBypassRules(text(config?.proxyBypassRules)), pacScript }

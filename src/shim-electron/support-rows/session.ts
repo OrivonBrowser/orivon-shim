@@ -61,7 +61,9 @@ export const MEMBERS: readonly SupportRow[] = [
     'them, `http`, `https`, `socks4`, `socks5` and `direct://` among them, loopback straight unless `<-loopback>`. It goes over Orivon\'s own route, ' +
     'so the person\'s proxy or tunnel stays underneath, and needs no permission of its own: the site\'s network permission covers the proxy\'s ' +
     'address, and the hosts behind it need none, since the browser never connects to them. A proxy that cannot be reached, or one the permission ' +
-    'does not cover, fails the request with `net::ERR_PROXY_CONNECTION_FAILED`, after the next of the list was tried. Nothing the shim sees is ' +
+    'does not cover, fails the request with `net::ERR_PROXY_CONNECTION_FAILED`, after the next of the list was tried. Unlike ' +
+    'Chromium on purpose, rules that ask for a proxy and give none to use, for every address or for one scheme, make `setProxy` reject and keep ' +
+    'what the session had, since those requests would leave without one. Nothing the shim sees is ' +
     'sent around it: a page of another site in a frame or a `<webview>`, a synchronous `XMLHttpRequest`, one with a name and password, and an ' +
     '`EventSource` are refused. No name behind a proxy is looked up outside it, SOCKS4 excepted, which Chromium looks up too. A `WebSocket` sends ' +
     'no cookie, and one under a PAC script takes its proxy as it connects. What the browser sends itself takes the ordinary route: an image, a ' +

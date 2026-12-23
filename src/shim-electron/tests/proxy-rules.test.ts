@@ -78,12 +78,44 @@ describe('the mode', () => {
     [{ proxyRules: 'direct://' }, 'direct'],
     [{ proxyRules: 'p:1' }, 'fixed_servers'],
     [{ pacScript: 'http://x.test/p.pac' }, 'pac_script'],
-    [{ mode: 'fixed_servers' }, 'direct'],
+    [{ proxyRules: '' }, 'direct'],
+    [{ proxyRules: 'p:1;' }, 'fixed_servers'],
+    [{ proxyRules: 'http=nope/x,p:1' }, 'fixed_servers'],
+    [{ proxyRules: 'https=direct://;http=p:1' }, 'fixed_servers'],
     [{ mode: 'system', proxyRules: 'p:1' }, 'system'],
     [{ mode: 'direct', proxyRules: 'p:1' }, 'direct'],
     [{ mode: 'auto_detect' }, 'auto_detect']
   ])('%o is %s', (config, mode) => {
     expect(readProxyConfig(config).mode).toBe(mode)
+  })
+
+  it.each([
+    [{ mode: 'fixed_servers' }, 'proxyRules names no proxy'],
+    [{ proxyRules: ' ; ' }, 'proxyRules names no proxy'],
+    [{ proxyRules: 'quic://x:1' }, "from 'quic://x:1' in"],
+    [{ proxyRules: 'foopy:99999,bar/path' }, "from 'foopy:99999,bar/path' in"],
+    [{ proxyRules: 'https=quic://x;http=ok:80' }, "from 'https=quic://x' in"],
+    [{ proxyRules: 'http=ok:80;https=' }, "from 'https=' in"],
+    [{ proxyRules: 'http=ok:80;htps=p:1' }, "from 'htps=p:1' in"],
+    [{ proxyRules: 'http=ok:80;p:1' }, "from 'p:1' in"],
+    [{ mode: 'fixed_servers', proxyRules: 'ftp://nothing' }, "from 'ftp://nothing' in"]
+  ])('refuses %o, which would send requests straight that were meant for a proxy', (config, said) => {
+    expect(() => readProxyConfig(config)).toThrow(said)
+  })
+
+  it.each([
+    'alice:hunter2@foopy:80',
+    'http://alice:hunter2@foopy:80',
+    'https=http://alice:hunter2@foopy;http=ok:80',
+    'alice:hun;ter2@foopy',
+    'alice:hun,ter2@foopy',
+    'alice:hu@nter2@foopy',
+    'http=alice:x=hunter2;y@foopy'
+  ])('names no user name or password of %s', (proxyRules) => {
+    let message = ''
+    try { readProxyConfig({ proxyRules }) } catch (error) { message = (error as Error).message }
+    expect(message).toContain('proxyRules')
+    expect(message).not.toMatch(/alice|hun|ter2|nter/)
   })
 
   it('refuses a mode Electron has not', () => {
