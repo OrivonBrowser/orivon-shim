@@ -4,22 +4,25 @@
 // A `Resolver` is built as Node builds one (lib/internal/dns/utils.js, callback_resolver.js, promises.js): a base class
 // holding the channel and the four methods every resolver has, and a subclass whose prototype carries one method per
 // record type, each named as Node's (`queryMx`) and measured at two parameters. The channel (dns-client.ts) holds the
-// servers, the timing options and the queries in flight. A resolver that no server was set on answers `resolve4` and
-// `resolve6` through the browser's lookup (dns-resolve.ts) and every other type with `ECONNREFUSED`, which is what Node
-// answers on a computer with no resolver (`UNKNOWN_ARES_ERROR` once an empty list was given, as Node's does); `reverse`
-// and `lookupService` fail `ENOTFOUND`. The module's default resolver starts with no server, so nothing is asked of a
-// third party until the app names one.
+// servers, the timing options and the queries in flight. A resolver that no server was set on asks the browser
+// (dns-browser.ts). In a browser that resolves no record types it answers `resolve4` and `resolve6` through the lookup
+// (dns-resolve.ts) and every other type with `ECONNREFUSED`, which is what Node answers on a computer with no resolver
+// (`UNKNOWN_ARES_ERROR` once an empty list was given, as Node's does); `reverse` and `lookupService` fail `ENOTFOUND`.
 
 import { invalidArgType, invalidOption, outOfRangeError } from '../arg-errors.js'
 import { codedError } from '../node-errors.js'
 import { fromEventLoop } from '../uncaught.js'
 import { validatePort } from './args.js'
 import { invalidArgValue } from './dns-args.js'
+import { ANY_TYPES, answerPacket, browserFailure, browserRecords, browserResolves } from './dns-browser.js'
 import { Channel, QueryFailure, isDenial } from './dns-client.js'
 import type { ChannelOptions } from './dns-client.js'
+import type { Packet } from 'dns-packet'
+import type { DnsRecord } from '../../contracts/dns.js'
 import { asNodeFunction, isBadName, queryError, validateCallback, validateName, wantsTtl } from './dns-errors.js'
 import { BadResponseError, NoDataError, shapeAnswers } from './dns-records.js'
 import { lookupAddresses } from './dns-resolve.js'
+import type { AddressRecords } from './dns-resolve.js'
 import { formatServer, parseServers } from './dns-servers.js'
 import { serviceName } from './dns-services.js'
 import { isIP } from './isip.js'
@@ -99,6 +102,11 @@ async function exchangeAndShape (channel: Channel, rrtype: string, wire: string,
   const rcode = packet.flags & 15
   const failure = RCODE_FAILURES[rcode] ?? (rcode >= 12 ? 'ESERVFAIL' : undefined)
   if (failure !== undefined) throw queryError(failure, binding, hostname)
+  return shaped(rrtype, packet, binding, hostname, ttl)
+}
+
+/** Node's answer for the records of a message, its errors worded for the call. */
+function shaped (rrtype: string, packet: Packet, binding: string, hostname: string, ttl: boolean): unknown {
   try {
     return shapeAnswers(rrtype, packet, { ttl })
   } catch (error) {
@@ -108,14 +116,83 @@ async function exchangeAndShape (channel: Channel, rrtype: string, wire: string,
   }
 }
 
-/** `resolve<Type>` of `name`: through the browser's lookup for an address record a resolver with no server is asked for, else through the servers. */
+/** Whether the browser is asked: a resolver the app never gave a list, in a browser that resolves record types. An empty list the app gave is its own. */
+function asksBrowser (channel: Channel): boolean {
+  return channel.servers.length === 0 && !channel.named && browserResolves()
+}
+
+/** The records of `rrtype` of `wire`, asked of the browser; `cancel` abandons the question. */
+async function asked (channel: Channel, rrtype: string, wire: string): Promise<readonly DnsRecord[]> {
+  return await channel.abandonable(async (signal) => await browserRecords(rrtype, wire, signal))
+}
+
+/** A failure of the browser's answer as the call's error. */
+function browserError (error: unknown, binding: string, hostname: string): unknown {
+  return error instanceof QueryFailure ? queryError(error.code, binding, hostname) : browserFailure(error, binding, hostname)
+}
+
+/** `resolve<Type>` of `wire` through the browser. */
+async function browserAnswer (channel: Channel, rrtype: string, wire: string, binding: string, hostname: string, ttl: boolean): Promise<unknown> {
+  if (rrtype === 'ANY') return await browserAny(channel, wire, binding, hostname)
+  let records: readonly DnsRecord[]
+  try {
+    records = await asked(channel, rrtype, wire)
+  } catch (error) {
+    throw browserError(error, binding, hostname)
+  }
+  return shaped(rrtype, answerPacket(rrtype, wire, records), binding, hostname, ttl)
+}
+
+/**
+ * `resolveAny`: each type it can hold, asked side by side. Only the records the asked name itself owns are joined, so an
+ * alias answers its CNAME alone, as a server answers `ANY` for one. A type that failed is left out unless nothing
+ * answered.
+ */
+async function browserAny (channel: Channel, wire: string, binding: string, hostname: string): Promise<unknown> {
+  const outcomes = await Promise.allSettled(ANY_TYPES.map(async (type) => await asked(channel, type, wire)))
+  const failures = outcomes.flatMap((outcome) => outcome.status === 'rejected' ? [outcome.reason as unknown] : [])
+  const cancelled = failures.find((reason) => reason instanceof QueryFailure)
+  if (cancelled !== undefined) throw browserError(cancelled, binding, hostname)
+  const records = new Map<string, DnsRecord>()
+  for (const outcome of outcomes) {
+    if (outcome.status !== 'fulfilled') continue
+    for (const record of outcome.value) {
+      if ((record.name === '' ? '.' : record.name.toLowerCase()) === wire) records.set(`${String(record.type)} ${record.data.join(',')}`, record)
+    }
+  }
+  if (records.size === 0 && failures.length > 0) throw browserError(failures[0], binding, hostname)
+  return shaped('ANY', answerPacket('ANY', wire, [...records.values()]), binding, hostname, false)
+}
+
+/**
+ * The addresses of one family, asked of the browser's DNS for their time to live. `undefined` where the lookup is the
+ * one to answer: a name the browser serves itself, or one it does not ask the public DNS for, does not exist there, and
+ * a question that cannot go the person's route is refused there.
+ */
+async function browserAddresses (channel: Channel, rrtype: string, binding: string, name: string, ttl: boolean): Promise<AddressRecords | undefined> {
+  const wire = wireName(name)
+  if (wire === undefined) return undefined
+  try {
+    return await browserAnswer(channel, rrtype, wire, binding, name, ttl) as AddressRecords
+  } catch (error) {
+    const code = (error as { code?: unknown }).code
+    if (code === 'ENOTFOUND' || code === 'EACCES') return undefined
+    throw error
+  }
+}
+
+/** `resolve<Type>` of `name`: an address record of a resolver with no server through the browser, else through the servers. */
 async function resolveRecords (channel: Channel, rrtype: string, binding: string, name: string, ttl: boolean): Promise<unknown> {
-  if ((rrtype === 'A' || rrtype === 'AAAA') && channel.servers.length === 0) return await lookupAddresses(name, rrtype === 'A' ? 4 : 6, ttl)
+  if ((rrtype === 'A' || rrtype === 'AAAA') && channel.servers.length === 0) {
+    const viaDns = asksBrowser(channel) ? async (): Promise<AddressRecords | undefined> => await browserAddresses(channel, rrtype, binding, name, ttl) : undefined
+    return await lookupAddresses(name, rrtype === 'A' ? 4 : 6, ttl, viaDns)
+  }
   // Given an empty list: what Node answers for it.
   if (channel.servers.length === 0 && channel.named) throw queryError('UNKNOWN_ARES_ERROR', binding, name)
   const wire = wireName(name)
   if (wire === undefined) throw queryError('EBADNAME', binding, name)
-  // Never given a list: what Node answers on a computer with no resolver.
+  if (asksBrowser(channel)) return await browserAnswer(channel, rrtype, wire, binding, name, ttl)
+  // Never given a list, and no browser to ask: what Node answers on a computer with no resolver.
   if (channel.servers.length === 0) throw queryError('ECONNREFUSED', binding, name)
   return await exchangeAndShape(channel, rrtype, wire, binding, name, ttl)
 }
@@ -151,6 +228,7 @@ function arpaName (ip: string): string | undefined {
 
 /** `reverse(ip)`: the names the address's PTR record points to. */
 async function reverseRecords (channel: Channel, ip: string, arpa: string): Promise<unknown[]> {
+  if (asksBrowser(channel)) return await browserAnswer(channel, 'PTR', arpa, 'getHostByAddr', ip, false) as unknown[]
   if (channel.servers.length === 0) throw queryError('ENOTFOUND', 'getHostByAddr', ip)
   // A PTR answer is always an array of names.
   return await exchangeAndShape(channel, 'PTR', arpa, 'getHostByAddr', ip, false) as unknown[]

@@ -38,7 +38,7 @@ function refusal (syscall: string, head: string, address: string, port: number, 
  * interface is one the shim narrows to this device when the wide one is refused, so both permissions are named; an
  * ask for this device is covered by either.
  */
-export function refusedOpen (error: unknown, syscall: 'listen' | 'bind', host: string | undefined, port: number): NodeShapedError | undefined {
+export function refusedOpen (error: unknown, syscall: 'listen' | 'bind', host: string | undefined, port: number, any = '0.0.0.0'): NodeShapedError | undefined {
   const words = refusalWords(error)
   if (words === undefined) return undefined
   const [protocol, action, key] = syscall === 'listen' ? ['TCP', 'listen on', 'net.tcp.listen'] : ['UDP', 'bind', 'net.udp.bind']
@@ -49,7 +49,7 @@ export function refusedOpen (error: unknown, syscall: 'listen' | 'bind', host: s
   const permission = local ? `${key}.local or ${key}.network` : `${key}.network, or ${again} ${key}.local for this device only`
   // Node words a refused listen with the system's text, a refused bind of a datagram socket without.
   const head = syscall === 'listen' ? 'listen EACCES: permission denied' : 'bind EACCES'
-  return refusal(syscall, head, host ?? '0.0.0.0', port,
+  return refusal(syscall, head, host ?? any, port,
     `Orivon refused to ${action} ${what} ${where} (${words}). It needs ${listed} ${permission}.`)
 }
 

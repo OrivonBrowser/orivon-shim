@@ -73,7 +73,7 @@ export function withLinuxNames (fs: WasiFs, windows = onWindows()): WasiFs {
   return {
     stat: async (path) => await told(path, async () => await fs.stat(path)),
     open: async (path, flags) => await told(path, async () => await fs.open(path, flags)),
-    readdir: async (path) => await told(path, async () => await fs.readdir(path)),
+    readdir: (async (path: string) => await told(path, async () => await fs.readdir(path))) as WasiFs['readdir'],
     mkdir: async (path, options) => { await told(path, async () => { await fs.mkdir(path, options) }) },
     rm: async (path, options) => {
       folders.clear()

@@ -251,7 +251,7 @@ function heldFolder (held: Held, handle: DirectoryHandle): DirectoryHandle {
     get id () { return handle.id },
     get closed () { return handle.closed },
     close: async () => { await afterWrites(held, async () => { await handle.close() }) },
-    readdir: async (path) => await afterWrites(held, async () => await handle.readdir(path)),
+    readdir: (async (path?: string) => await afterWrites(held, async () => await handle.readdir(path))) as DirectoryHandle['readdir'],
     stat: async (path) => await afterWrites(held, async () => await handle.stat(path)),
     readFile: async (path) => await afterWrites(held, async () => await handle.readFile(path)),
     writeFile: async (path, data) => {
@@ -297,7 +297,7 @@ function heldFolder (held: Held, handle: DirectoryHandle): DirectoryHandle {
       }
       return heldFile(held, file, path)
     }
-  }
+  } satisfies Omit<DirectoryHandle, 'rmdir' | 'watch'> as DirectoryHandle
 }
 
 // ---- Holding a pick

@@ -5,7 +5,7 @@
 // This directory references only its own siblings -- no electron, no node:*,
 // no package -- and emits almost no runtime code; ./limits.js and
 // ./ipc.js hold the only two runtime values. See
-// scripts/check-contracts-pure.mjs and
+// scripts/guards/contracts-pure.mjs and
 // docs/planning/repo-and-parallel-work-design.md Part B.
 //
 // The two specifications this transcribes are the highest-care artefacts in
@@ -33,7 +33,11 @@ export type {
   LookupAddress,
   FileHandle,
   FileStat,
+  DirectoryEntry,
   DirectoryHandle,
+  FolderChange,
+  FolderWatch,
+  FolderWatchOptions,
   IdentityHandle,
   WebContext
 } from './handles.js'
@@ -61,10 +65,11 @@ export type {
   Pattern
 } from './manifest.js'
 
+export type { OrivonFs } from './fs.js'
+
 export type {
   Orivon,
   OrivonNet,
-  OrivonFs,
   OrivonId,
   OrivonWeb,
   EmbedPopup,
@@ -73,6 +78,10 @@ export type {
   WebContextOptions,
   OrivonSecrets,
   ConnectOptions,
+  IpFamily,
+  ResolveOptions,
+  DnsRecord,
+  DnsRecordType,
   SecureConnectOptions,
   SecureListenOptions,
   BindScope

@@ -1,7 +1,8 @@
 // What a Node or WASI program's bind address asks `orivon.net.listen` and
 // `udpBind` for (ADR-0034), shared by the `net`, `dgram` and `wasi:sockets`
 // shims so all three answer the same way.
-import type { BindScope } from '../contracts/index.js'
+import type { BindScope, IpFamily } from '../contracts/index.js'
+import { orivonIfAny } from './orivon-global.js'
 
 /** Node's own spellings of the loopback interface; the broker's `'local'` binds `127.0.0.1`. */
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '::1'])
@@ -21,6 +22,36 @@ export function scopeForHost (host: string | undefined): BindScope | undefined {
   if (LOOPBACK_HOSTS.has(name)) return 'local'
   if (ANY_INTERFACE_HOSTS.has(name)) return 'network'
   return undefined
+}
+
+/**
+ * Whether the browser opens IPv6 listeners and sockets (`family`). An option cannot be asked about, so this reads
+ * `orivon.net.localAddresses`, which came with it. A browser without it opens IPv4 and is asked nothing new.
+ */
+export function ipFamilies (): boolean {
+  return typeof orivonIfAny()?.net?.localAddresses === 'function'
+}
+
+/**
+ * The IP versions Node opens for a `listen` on `host`: with none, or `::`, both on one port unless `ipv6Only`; `::1`
+ * IPv6 alone; any other host IPv4.
+ */
+export function familyForHost (host: string | undefined, ipv6Only: boolean): IpFamily {
+  const name = host?.toLowerCase()
+  if (name === '::1') return 'ipv6'
+  if (name === undefined || (ANY_INTERFACE_HOSTS.has(name) && name !== '0.0.0.0')) return ipv6Only ? 'ipv6' : 'both'
+  return 'ipv4'
+}
+
+/** The `family` to send for a `listen` on `host`: nothing for IPv4, the default, or in a browser without the option. */
+export function familyOption (host: string | undefined, ipv6Only: boolean): { family?: IpFamily } {
+  const family = familyForHost(host, ipv6Only)
+  return family === 'ipv4' || !ipFamilies() ? {} : { family }
+}
+
+/** An IPv4 address as Node reports it on a listener or socket of both versions: `::ffff:a.b.c.d`. */
+export function mappedIpv4 (address: string): string {
+  return /^\d+\.\d+\.\d+\.\d+$/.test(address) ? `::ffff:${address}` : address
 }
 
 /**

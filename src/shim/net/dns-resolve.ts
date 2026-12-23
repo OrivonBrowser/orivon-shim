@@ -1,8 +1,9 @@
 // The address records over the browser's lookup: what `resolve4`, `resolve6` and `resolve` of `A` and `AAAA` answer for a
 // resolver that no server was set on (dns-resolver.ts sends the query to the servers when one was).
 //
-// The browser has no DNS client an app can address: `orivon.net.lookup` is the one question it answers, and it answers
-// with the addresses of both families in the resolver's order. So a query for A records asks it for the name and keeps
+// Where the browser resolves record types (dns-browser.ts) that is asked first. Otherwise, and for a name it does not
+// answer, `orivon.net.lookup` is the question: it answers with the addresses of both families in the resolver's order.
+// So a query for A records asks it for the name and keeps
 // the IPv4 addresses, one for AAAA keeps the IPv6 ones, and the failures are Node's: a name that does not exist is
 // `ENOTFOUND`, one that exists with no address of the family is `ENODATA`, a name that cannot be a name is
 // `EBADNAME`, each worded `queryA ENOTFOUND example.test` with `syscall` `queryA` or `queryAaaa` and the `hostname`.
@@ -37,14 +38,19 @@ function records (addresses: readonly string[], ttl: boolean): AddressRecords {
   return ttl ? addresses.map((address) => ({ address, ttl: ANSWER_TTL })) : [...addresses]
 }
 
-/** The addresses of `family` the name has, or the failure Node gives where it has none. */
-export async function lookupAddresses (name: string, family: Family, ttl: boolean): Promise<AddressRecords> {
+/**
+ * The addresses of `family` the name has, or the failure Node gives where it has none. `viaDns` is asked first for a name
+ * that passes Node's checks, and answers `undefined` where the lookup is to answer.
+ */
+export async function lookupAddresses (name: string, family: Family, ttl: boolean, viaDns?: () => Promise<AddressRecords | undefined>): Promise<AddressRecords> {
   const { syscall, kept, loopback } = ADDRESS_QUERIES[family]
   if (name === '' || name === '.') throw queryError('ENODATA', syscall, name)
   const literal = isIP(name)
   if (literal === 6 || isBadName(name)) throw queryError('EBADNAME', syscall, name)
   if (literal === 4) throw queryError('ENOTFOUND', syscall, name)
   if (isLocalhost(name)) return records([loopback], ttl)
+  const asked = await viaDns?.()
+  if (asked !== undefined) return asked
   let found: readonly { address: string, family: 'IPv4' | 'IPv6' }[]
   try {
     found = await brokerAddresses(name.endsWith('.') ? name.slice(0, -1) : name, syscall)

@@ -1,6 +1,7 @@
 // The options of a datagram socket, answered as Node 24 answers them.
 //
-// An option that only tunes how a datagram travels (the time to live, the loopback of multicast, broadcast, the
+// `setTTL` is carried by the datagrams of a browser that takes a time to live (dgram-socket.ts).
+// Every other option that only tunes how a datagram travels (the loopback of multicast, broadcast, the
 // interface a multicast leaves by, the size of the buffers) does nothing here: the browser sends and receives with its
 // own settings, and a datagram it sends to a multicast or broadcast address is refused whatever the socket asked for
 // (a send the browser refuses already reports success, see the table). It checks its arguments, and the state of the

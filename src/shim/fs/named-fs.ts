@@ -121,7 +121,7 @@ export function namedFs (fs: NamedFs): NamedFs {
         if (isAbandoned(at)) await fs.rm(at).catch(() => {})
       }),
     stat: async (path) => await atName<FileStat>(path, async (at) => await fs.stat(at), async (stat) => isEmptyFile(stat), async () => {}),
-    readdir: async (path) => await fs.readdir(path),
+    readdir: (async (path: string) => await fs.readdir(path)) as NamedFs['readdir'],
     mkdir: async (path, options) => { await fs.mkdir(path, options) },
     rm: async (path, options) => {
       if (!hasStore()) return await fs.rm(path, options)

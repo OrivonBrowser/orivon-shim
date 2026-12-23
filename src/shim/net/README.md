@@ -18,7 +18,9 @@ README's "What it must never import".
 a proxy, so `socket.ts` and `dgram-socket.ts` give the Node members a porting app is likely to hit
 as real methods, present so feature detection (`typeof socket.setBroadcast === 'function'`) still
 works. `ref`/`unref` are no-ops returning `this`, as Node's contract allows. The options of a dgram socket
-are in [`dgram-options.ts`](dgram-options.ts): those that only tune how a datagram travels (`setTTL`, `setMulticastTTL`,
+are in [`dgram-options.ts`](dgram-options.ts). `setTTL` goes with each datagram (`Datagram.ttl`) when it is below 64, the
+system's usual limit: a limit that cuts no path short is left off, because a datagram that names one is refused on the
+person's proxy or tunnel. Those that only tune how a datagram travels (`setMulticastTTL`,
 `setMulticastLoopback`, `setBroadcast`, `setMulticastInterface`, the two buffer sizes) check their arguments and the socket's
 state as Node does, change nothing, and answer what Node answers. The browser sends and receives with its own settings and
 refuses every datagram to a multicast or broadcast address, so no setting could change what is sent. A membership of a
@@ -126,6 +128,11 @@ its TCP handshake, which is the difference from a screen made before the dial. A
 accepted handle after its `maxConnections` check and closes a listed one with no `connection` and no `drop`; a listed TLS client is
 closed before any byte of its handshake is answered, as Node closes it. The `http` and `https` modules pass the option on as [`../http/README.md`](../http/README.md) says.
 
+**A listen opens the IP versions Node's would** ([`../bind-scope.ts`](../bind-scope.ts), `familyForHost`): no host or `::`
+both on one port (`ipv6Only` IPv6 alone), `::1` IPv6 alone, any other host IPv4. A browser without `family` is asked
+nothing new, which `orivon.net.localAddresses` tells apart, since an option cannot be asked about. The browser reports
+an IPv4 peer in the plain form, so a socket accepted by an IPv6 listener writes Node's `::ffff:a.b.c.d`.
+
 **[`server.ts`](server.ts) and [`dgram-socket.ts`](dgram-socket.ts) map a bind address onto a
 scope, and refuse an address that is neither loopback nor "every interface"**
 ([`../bind-scope.ts`](../bind-scope.ts), `ADR-0034`). `127.0.0.1`, `::1` and `localhost` ask for
@@ -195,6 +202,11 @@ each other's locks, so between them a server is there while a channel named afte
 that is ended without closing is noticed through its locks. That is what the platform specifies and Node's own locks
 do not do for a waiting request, so no test here covers it: *provisional* until a run in the browser shows it.
 
+**A `udp6` socket is an IPv6 socket where the browser opens one** (`family`), of both versions unless `ipv6Only` or bound
+to `::1`. The browser names an IPv4 sender in the plain form and takes an IPv4 destination in it, so the socket writes
+`::ffff:a.b.c.d` to the app and strips it from a send. Whether a socket is IPv6 is read from the address its handle
+reports.
+
 **[`dgram-socket.ts`](dgram-socket.ts) follows the states of Node's `lib/dgram.js`**, and [`dgram-args.ts`](dgram-args.ts)
 validates a `send` before the broker sees it: the broker's write path drops a malformed datagram silently. A send, a
 `connect` or a `close` made before the bind has finished waits for it, in order. `orivon.net` has no connected datagram
@@ -242,7 +254,8 @@ what c-ares refuses before it asks (an empty label, a label past 63 characters, 
 stays `denied`. The answer has no time to live, so `{ ttl: true }` gives `ttl: 0`, the value Node itself gives an answer from
 a hosts file, which tells a cache to ask again. `localhost` and names under it answer loopback without asking the browser,
 as Node does. This path serves a resolver no server was set on; once one was, the query goes to the client below.
-The lookup is the browser's own name resolution, so every name it resolves answers here (the next section).
+The lookup is the browser's own name resolution, so every name it resolves answers here (the next section). A browser
+with `orivon.net.resolve` is asked first (below).
 
 **[`dns-constants.ts`](dns-constants.ts) holds the 27 values `dns` exports as data**, Node 24's own; `dns/promises` and
 `dns.promises` hold the 24 error codes and not the three hint flags, as Node's do.
@@ -261,9 +274,21 @@ names under it answer loopback without asking. A name the browser cannot resolve
 
 **A server the app sets takes the call over.** Once `setServers` (the module's, `dns.promises`' for the promise form, or a
 `Resolver`'s own) names a server, `resolve4`, `resolve6` and `resolve` of every type send the question to it, the name as
-the app wrote it, and the browser is not asked; an empty list is no server, so the browser answers again. `lookup` does not
-read the servers, as Node's does not: it asks the browser whether a server is set or not. Every record type other than
-`A` and `AAAA` has no answer from the browser, so it needs servers the app sets.
+the app wrote it, and the browser is not asked. `lookup` does not read the servers, as Node's does not: it asks the
+browser whether a server is set or not.
+
+### `dns`: record types with no server set
+
+**A resolver the app gave no list asks `orivon.net.resolve`** ([`dns-browser.ts`](dns-browser.ts)), where the browser has
+it: every record type, `reverse` and so `lookupService`. The browser answers each record's data as DNS carries it, and
+`answerPacket` puts those records into a DNS message, which the same reader as for a server's answer shapes
+([`dns-records.ts`](dns-records.ts)), so a type is read in one place. `resolveAny` asks each type Node's answer can hold
+side by side and keeps the records the asked name owns. `cancel()` aborts the call's `signal`. `A` and `AAAA` go to
+`resolve` first, for their time to live, and go on to `lookup` when it answers that the name does not exist or may not be
+asked: a name the browser serves itself is refused there. A list the app gave, even an empty one, is its own, and a
+browser without `resolve` leaves every resolver as one on a computer with none.
+[`dns-browser-resolve.test.ts`](tests/dns-browser-resolve.test.ts) holds each answer against Node's own resolver.
+
 [`dns-browser-names.test.ts`](tests/dns-browser-names.test.ts) holds each of these: a stand-in for `orivon.net.lookup` that
 knows `.eth` names and says what it was asked, and a DNS server in the test process for the calls with a server set.
 
@@ -303,16 +328,16 @@ method per record type, named and measured as Node's (`queryMx`, two parameters)
 form. The module's own functions are those methods bound to a default resolver; `dns.setServers` replaces the default of both
 forms and `dns.promises.setServers` the promise form's alone. A name goes on the wire in lower case, without its trailing dot,
 as punycode when it has non-ASCII characters (the engine's host parsing), and a name Node refuses with `EBADNAME` is refused
-before anything is sent. A resolver starts with no server, so nothing is asked of a third party until the app names one;
-`resolve4` and `resolve6` then answer through the lookup (above), `reverse` fails `ENOTFOUND` and every other type fails
-`ECONNREFUSED`, which is what Node answers on a computer with no resolver (`UNKNOWN_ARES_ERROR` once an empty list was
+before anything is sent. A resolver starts with no server of its own and asks the browser (above). In a browser without
+`orivon.net.resolve`, `resolve4` and `resolve6` answer through the lookup, `reverse` fails `ENOTFOUND` and every other type
+fails `ECONNREFUSED`, which is what Node answers on a computer with no resolver (`UNKNOWN_ARES_ERROR` once an empty list was
 given, as Node's does). [`dns-servers.ts`](dns-servers.ts) reads a
 server list as Node does (a bare address, `host:port` for IPv4, `[v6]` and `[v6]:port`; duplicates kept once, port 0 as 53)
 and writes it back as the system does. [`dns-errors.ts`](dns-errors.ts) words the errors of a call and checks its arguments.
 
 **[`dns-records.ts`](dns-records.ts) turns a response into the array a call gives**, per record type (its section follows); **[`dns-services.ts`](dns-services.ts)
 holds the port names `lookupService` gives**, a fixed table of the common TCP services, since a page has no services file. The
-host name of `lookupService` is the first `PTR` answer of the servers the app set.
+host name of `lookupService` is the first `PTR` answer, of the servers the app set or of the browser.
 
 **The tests ask a DNS server in the test process** ([`../tests/support/dns-test-server.ts`](../tests/support/dns-test-server.ts):
 a UDP socket and, when asked, a TCP listener on the same port), point Node's own `dns.Resolver` and the shim's at it, and

@@ -37,7 +37,7 @@ function windowsDisk (fs: WasiFs): WasiFs {
   }
   return {
     stat: async (path) => await worded(async () => await fs.stat(path)),
-    readdir: async (path) => await worded(async () => await fs.readdir(path)),
+    readdir: (async (path: string) => await worded(async () => await fs.readdir(path))) as WasiFs['readdir'],
     mkdir: async (path, options) => { await worded(async () => { await fs.mkdir(path, options) }) },
     rm: async (path, options) => { await worded(async () => { await fs.rm(path, options) }) },
     open: async (path, flags) => {

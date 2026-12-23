@@ -3,7 +3,7 @@
 // at the link's path with an entry of its own, a hard link is several such names of one hidden file (fs/named-fs.ts leads
 // each call there).
 
-import type { OrivonFs } from '../../../../contracts/capability-api.js'
+import type { OrivonFs } from '../../../../contracts/fs.js'
 import type { FileStat } from '../../../../contracts/handles.js'
 import { change, type Order } from '../../../fs/link-changes.js'
 import { useLinkFs } from '../../../fs/link-store.js'
