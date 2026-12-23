@@ -77,8 +77,10 @@ export const MEMBERS: readonly SupportRow[] = [
     '`EventSource` are refused. No name behind a proxy is looked up outside it, SOCKS4 excepted, which Chromium looks up too. A `WebSocket` under a PAC ' +
     'script takes its proxy as it connects, and one the script sends `DIRECT` is as with no proxy. What the browser sends itself takes the ordinary route: an image, a ' +
     'stylesheet or a script the page\'s own file names, a stylesheet\'s `url()` and fonts, a navigation and a form, a worker\'s and a service ' +
-    'worker\'s requests, those of a document in a sandboxed frame, a `fetch` or a `WebSocket` the page kept before the first proxy was set, and a page of another ' +
-    'site already shown when it was set, with its reloads and its own navigations. Node\'s `http`, `https`, `net` and main\'s global `fetch` do not use it, as in Electron, and the site\'s own files ' +
+    'worker\'s requests, those of a document in a sandboxed frame, and a `fetch` or a `WebSocket` the page kept before the first proxy was set. A page of ' +
+    'another site already shown where the proxy takes its address is taken down as `setProxy` resolves (`did-fail-load`, ' +
+    '`net::ERR_PROXY_CONNECTION_FAILED`). One the bypass rules send straight stays, and is taken down when it is heard to have moved where ' +
+    'the proxy takes it, by when the first request of that move has left the ordinary way. Node\'s `http`, `https`, `net` and main\'s global `fetch` do not use it, as in Electron, and the site\'s own files ' +
     'never do. `direct`, `system` and an empty configuration leave the ordinary route. A PAC script needs `\'unsafe-eval\'` in the site\'s ' +
     '`script-src` (else `setProxy` rejects and says so), sees `127.0.0.1` as `myIpAddress()`, and one that cannot be had or fails fails the ' +
     'request. `auto_detect` asks `http://wpad/wpad.dat`, and with no answer takes the ordinary route.',

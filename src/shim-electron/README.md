@@ -311,6 +311,7 @@ the real parts, in a realm the test builds; a test of what `electron` answers as
 | `proxy-pac.ts` | A PAC script and its standard functions |
 | `proxy-page.ts` | A page's `EventSource`, `sendBeacon` and frames under a proxy (its `WebSocket`: `socket-hooks.ts`) |
 | `session-proxy.ts`, `proxy-realm.ts` | What `setProxy` keeps, and what it takes from the realm |
+| `proxy-shown.ts` | The shown pages of other sites, which a proxy set later takes down |
 
 It fails closed: a request the shim can see and cannot send through the proxy is refused. Rules that ask for a proxy and
 give none to use are refused too and the session keeps what it had, where Chromium would send those requests straight. The rows of `setProxy`

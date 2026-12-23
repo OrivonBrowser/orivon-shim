@@ -280,12 +280,14 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   /** The page of another site, under the `web.embed` grant. */
   const showSite = async (next: Target, url: string): Promise<void> => {
     await refuseUnlisted(options.orivon, url)
-    const proxied = proxyRefusal(options.session?.() ?? (options.window() as { webContents?: { session?: unknown } } | undefined)?.webContents?.session, url)
-    if (proxied !== undefined) throw proxied
     // The browser gives the tab its `<webview>` once the document is parsed.
     await parsedDocument(tab)
     if (closed || target !== next) return
-    const page = openShownPage(tab, url, (made) => { dress(made); layFrame(made) })
+    // Asked here, not before the wait: a proxy set meanwhile covers this page too.
+    const session = options.session?.() ?? (options.window() as { webContents?: { session?: unknown } } | undefined)?.webContents?.session
+    const proxied = proxyRefusal(session, url)
+    if (proxied !== undefined) throw proxied
+    const page = openShownPage(tab, url, (made) => { dress(made); layFrame(made) }, session)
     page.listen?.((name, args) => { if (shown === page) for (const listener of heard) listener(name, args) })
     seatShown(page)
   }

@@ -13,7 +13,7 @@ import { openPage, type HeldPage } from './support/held-page.js'
 import { openIsolatedFrames, startFittedRuntime, type IsolatedFrames } from './support/isolated-frame.js'
 import { pageOrivon } from './support/real-page.js'
 import { guestElement, type GuestElement } from './support/guest-element.js'
-import { proxyOn } from './support/proxied-session.js'
+import { nodeLayerFor, proxyOn } from './support/proxied-session.js'
 
 const pages: HeldPage[] = []
 
@@ -289,8 +289,10 @@ describe('electron.View', () => {
 })
 
 describe('a view of a session with a proxy, sent to another site', () => {
+  let session: () => any
   async function sent (proxied: boolean): Promise<{ made: GuestElement[], load: Promise<unknown> }> {
     const { held, electron } = await tab()
+    session = () => { nodeLayerFor(held.global); return electron.session.defaultSession }
     const made: GuestElement[] = []
     guestElement(held, made)
     const { app: own } = held.global.orivon as unknown as { app: { manifest: () => Promise<Record<string, unknown>> } }
@@ -305,6 +307,16 @@ describe('a view of a session with a proxy, sent to another site', () => {
     const { made, load } = await sent(true)
     await expect(load).rejects.toThrow('ERR_PROXY_CONNECTION_FAILED')
     expect(made.length).toBe(0)
+  })
+
+  it('takes down one shown before the proxy is set, as setProxy resolves', async () => {
+    const { made, load } = await sent(false)
+    await new Promise<void>((resolve) => { const look = (): void => { if (made.length > 0) resolve(); else setTimeout(look, 1) }; look() })
+    made[0]!.ready()
+    const failed = expect(load).rejects.toThrow('ERR_PROXY_CONNECTION_FAILED')
+    await session().setProxy({ proxyRules: '127.0.0.1:9' })
+    await failed
+    expect(made[0]!.isConnected).toBe(false)
   })
 
   it('with no proxy is shown in one, as before', async () => {

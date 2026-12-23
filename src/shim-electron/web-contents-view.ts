@@ -424,7 +424,7 @@ export function createViews (deps: ViewDeps): Views {
           if (contents.isDestroyed() || last !== mine) return
           const proxied = proxyRefusal((contents as { session?: unknown }).session, address)
           if (proxied !== undefined) throw proxied
-          const site = shown = openShownPage(deps.tab, address, mark)
+          const site = shown = openShownPage(deps.tab, address, mark, (contents as { session?: unknown }).session)
           site.listen?.((name, args) => { if (shown === site) for (const listener of heard) listener(name, args) })
           hold(site.element)
           seated(site.global, site.host)

@@ -26,6 +26,7 @@ import { refuse } from './errors.js'
 import { readInterrupted, type Interrupted, type InterruptedOptions } from './interrupted-download.js'
 import type { PermissionHandlers } from './permission-handlers.js'
 import type { ProxyRoute, RouteEnv } from './proxy-route.js'
+import { sweepShown } from './proxy-shown.js'
 import { createSessionProxy, type SessionProxy } from './session-proxy.js'
 import type { SessionContents } from './session-pages.js'
 import { createServiceWorkerWatch, type ServiceWorkerWatch } from './session-service-workers.js'
@@ -387,7 +388,10 @@ export function createSession (deps: SessionDeps): ElectronSessionModule {
     setDownloadPath (path: string): void { this[STATE].downloadPath = String(path) }
     getDownloadPath (): string | undefined { return this[STATE].downloadPath }
 
-    async setProxy (config?: ProxyConfig): Promise<void> { await this[PROXY].set(config) }
+    async setProxy (config?: ProxyConfig): Promise<void> {
+      await this[PROXY].set(config)
+      sweepShown(this)
+    }
     async forceReloadProxyConfig (): Promise<void> { await this[PROXY].reload() }
     async resolveProxy (url: string): Promise<string> { return await this[PROXY].resolve(url) }
 

@@ -8,7 +8,7 @@ import { RUNTIME_GLOBAL } from '../seams.js'
 import { until, type HeldPage } from './support/held-page.js'
 import { frameOf, joinFrame, loadFrame, openTab, type Site } from './support/hidden-page.js'
 import { guestElement, type GuestElement } from './support/guest-element.js'
-import { proxyOn } from './support/proxied-session.js'
+import { nodeLayerFor, proxyOn } from './support/proxied-session.js'
 import { createFramedSeat } from '../tab-page.js'
 import { openPage } from './support/held-page.js'
 
@@ -129,6 +129,54 @@ describe('a window of a session with a proxy, sent to another site', () => {
     void win.loadURL('https://other.test/a').catch(() => {})
     await until('the element', () => made.length === 1)
     expect(made[0]?.getAttribute('src')).toBe('https://other.test/a')
+  })
+
+  /** The window sent to another site with no proxy set, its element answering; `load` is the load that sent it. */
+  const shownAlready = async (made: GuestElement[]): Promise<{ contents: any, load: Promise<unknown>, failed: unknown[][] }> => {
+    const { tab, win } = await started(made)
+    nodeLayerFor(tab.global)
+    const contents = (win as unknown as { webContents: any }).webContents
+    const failed: unknown[][] = []
+    contents.on('did-fail-load', (_event: unknown, code: number, description: string, url: string) => { failed.push([code, description, url]) })
+    const load = win.loadURL('https://other.test/a')
+    load.catch(() => {})
+    await until('the element', () => made.length === 1)
+    made[0]!.ready()
+    return { contents, load, failed }
+  }
+  const REFUSED = [-130, 'ERR_PROXY_CONNECTION_FAILED']
+
+  it('takes down one shown before a proxy is set that covers it, as setProxy resolves', async () => {
+    const made: GuestElement[] = []
+    const { contents, load, failed } = await shownAlready(made)
+    made[0]!.says('did-finish-load')
+    made[0]!.says('did-stop-loading')
+    await load
+    await contents.session.setProxy({ proxyRules: '127.0.0.1:9' })
+    expect([made[0]!.isConnected, failed.map((each) => each.slice(0, 3))]).toEqual([false, [[...REFUSED, 'https://other.test/a']]])
+    await contents.session.setProxy({ proxyRules: '127.0.0.1:9' })
+    expect(failed).toHaveLength(1)
+  })
+
+  it('fails the load of one still loading', async () => {
+    const made: GuestElement[] = []
+    const { contents, load } = await shownAlready(made)
+    await contents.session.setProxy({ proxyRules: '127.0.0.1:9' })
+    await expect(load).rejects.toThrow('ERR_PROXY_CONNECTION_FAILED')
+    expect(made[0]!.isConnected).toBe(false)
+  })
+
+  it.each(['will-navigate', 'did-redirect-navigation', 'did-navigate'])('leaves one the rules bypass, and takes it down on %s to where the proxy takes it', async (name) => {
+    const made: GuestElement[] = []
+    const { contents, load, failed } = await shownAlready(made)
+    made[0]!.says('did-finish-load')
+    made[0]!.says('did-stop-loading')
+    await load
+    await contents.session.setProxy({ proxyRules: '127.0.0.1:9', proxyBypassRules: 'other.test' })
+    made[0]!.says(name, { url: 'https://other.test/b' })
+    expect([made[0]!.isConnected, failed]).toEqual([true, []])
+    made[0]!.says(name, { url: 'https://far.test/c' })
+    expect([made[0]!.isConnected, failed.map((each) => each.slice(0, 3))]).toEqual([false, [[...REFUSED, 'https://far.test/c']]])
   })
 
   it.each([[true, 0], [false, 1]])('takes the session of a page with no window, a guest\'s, from beside it: proxy %s', async (proxied, shown) => {

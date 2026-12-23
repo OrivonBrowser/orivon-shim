@@ -9,7 +9,7 @@ import { GUEST_MARK } from '../webview-guests.js'
 import { until, type HeldPage } from './support/held-page.js'
 import { electronOf, loadFrame, openTab, type Site } from './support/hidden-page.js'
 import { dressGuest, guestElement, type GuestElement } from './support/guest-element.js'
-import { proxyOn } from './support/proxied-session.js'
+import { nodeLayerFor, proxyOn } from './support/proxied-session.js'
 
 const APP = '/orivon/app/.orivon/install/app'
 const CONFIG: BootConfig = {
@@ -179,6 +179,34 @@ describe('the <webview> of the tab\'s own page, in a session with a proxy', () =
     proxyOn(session(tab))
     await go(tab, tag)
     expect([tag.asked.filter((line) => line.startsWith('loadURL')), tag.getAttribute('src')]).toEqual([[], 'https://other.test/a'])
+  })
+
+  const shownGuest = async (): Promise<{ tab: HeldPage, log: string[], tag: GuestElement, failed: unknown[] }> => {
+    const { tab, log } = await open('', true)
+    const tag = await added(tab, 'https://other.test/a')
+    const failed: unknown[] = []
+    tag.addEventListener('did-fail-load', (event) => { const said = event as unknown as { errorCode: number, validatedURL: string }; failed.push([said.errorCode, said.validatedURL]) })
+    await until('the guest', () => log.includes('did-attach 2'))
+    tag.ready()
+    nodeLayerFor(tab.global)
+    return { tab, log, tag, failed }
+  }
+  const guests = (tab: HeldPage): number => (electronOf(tab) as any).webContents.getAllWebContents().length
+
+  it('takes down a guest shown before the proxy is set, as setProxy resolves', async () => {
+    const { tab, tag, failed } = await shownGuest()
+    expect(guests(tab)).toBe(2)
+    await (session(tab) as any).setProxy({ proxyRules: '127.0.0.1:9' })
+    expect([failed, partitionOf(tag), tag.getAttribute('partition'), guests(tab)]).toEqual([[[-130, 'https://other.test/a']], 'persist:', null, 1])
+  })
+
+  it('leaves a guest the rules bypass, and takes it down when it moves to where the proxy takes it', async () => {
+    const { tab, tag, failed } = await shownGuest()
+    await (session(tab) as any).setProxy({ proxyRules: '127.0.0.1:9', proxyBypassRules: 'other.test' })
+    tag.says('will-navigate', { url: 'https://other.test/b' })
+    expect([failed, guests(tab)]).toEqual([[], 2])
+    tag.says('will-navigate', { url: 'https://far.test/c' })
+    expect([failed, partitionOf(tag), guests(tab)]).toEqual([[[-130, 'https://far.test/c']], 'persist:', 1])
   })
 
   it('with no proxy, the same guest goes where it is sent', async () => {

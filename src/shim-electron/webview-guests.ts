@@ -19,7 +19,8 @@ import { CLIP_ATTRIBUTE, PLACE_ATTRIBUTE, layFrame } from './frame-box.js'
 import { FRAME_MARK } from './hidden-frame.js'
 import type { RealmGlobal } from './seams.js'
 import { proxyRefusal } from './proxy-page.js'
-import { openShownPage } from './shown-page.js'
+import { watchShown } from './proxy-shown.js'
+import { MOVES, openShownPage, sayProxyFailed } from './shown-page.js'
 import { otherSite } from './tab-page.js'
 import type { WebContents } from './web-contents.js'
 import { clipPath, inTab, meet, pageScale, type TagBox } from './webview-box.js'
@@ -403,6 +404,28 @@ export function createGuests (deps: GuestDeps): Guests {
         let href: string
         try { href = new URL(String(address), document.baseURI).href } catch { return undefined }
         return otherSite(realm, href) ? proxyRefusal(session(), href) : undefined
+      }
+      const unwatch = watchShown(session(), () => {
+        let at = srcOf(tag)
+        try { at = (tag as unknown as { getURL?: () => string }).getURL?.() || at } catch { /* not ready: it is where it was sent */ }
+        if (!live.has(tag)) unwatch()
+        else takeDown(at)
+      })
+      /** Ends the guest where the proxy takes `at`, leaving the element with nothing, as one refused from the start. */
+      const takeDown = (at: string): void => {
+        if (refused(at) === undefined) return
+        live.delete(tag)
+        unwatch()
+        try { (tag as unknown as { stop?: () => void }).stop?.() } catch { /* not ready: there is nothing to stop */ }
+        sayProxyFailed(realm, tag, at)
+        quieten(tag, true)
+        guest.close()
+      }
+      for (const name of MOVES) {
+        tag.addEventListener(name, (event) => {
+          const moved = event as Event & { url?: string, isMainFrame?: boolean }
+          if (moved.isMainFrame !== false && typeof moved.url === 'string') takeDown(moved.url)
+        })
       }
       const element = tag as unknown as { loadURL: (url: unknown, options?: unknown) => Promise<void> }
       const load = element.loadURL
