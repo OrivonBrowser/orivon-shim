@@ -219,7 +219,7 @@ export function toNodeStats (stat: FileStat, identity = '', linkTarget?: string,
   const times = keptTimes(identity, stat)
   return new NewStats(
     1,
-    systemMode(identity) ?? (socket ? S_IFSOCK | 0o755 : link ? S_IFLNK | 0o777 : (stat.isDirectory ? S_IFDIR : S_IFREG) | modeOf(identity, stat.isDirectory)),
+    systemMode(identity) ?? (socket ? S_IFSOCK | 0o755 : link ? S_IFLNK | 0o777 : (stat.isDirectory ? S_IFDIR : S_IFREG) | modeOf(identity, stat.isDirectory, stat)),
     linkCount(identity),
     OWNER,
     OWNER,

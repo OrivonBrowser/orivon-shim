@@ -10,7 +10,7 @@ import { confine, fsError, type PathLike } from './paths.js'
 import { ancestorOf } from './ancestors.js'
 import { openHandle, type NodeFileHandle } from './handle.js'
 import { READ_CHUNK } from './picked.js'
-import { FILE_MODE, keepNewMode, modeOf } from './modes.js'
+import { FILE_MODE, keepNewMode, diskModeOf, modeOf } from './modes.js'
 import { flushRecords, setRecord } from './records.js'
 import { keyOf } from './store-keys.js'
 
@@ -84,8 +84,9 @@ async function copyThroughHandles (from: string, to: string, flags: number): Pro
   await closeQuietly(reader)
   // libuv gives the destination the source's mode, and a file written over starts its times again.
   if (target !== undefined) setRecord(keyOf(target.identity), null)
-  const mode = modeOf(source.identity, false)
-  if (mode !== FILE_MODE) keepNewMode(await confine(to, 'copyfile'), mode)
+  const mode = modeOf(source.identity, false, source.stat)
+  // A file written over keeps the disk's own mode, so the source's is kept wherever that differs.
+  if (mode !== (diskModeOf(target?.stat) ?? FILE_MODE)) keepNewMode(await confine(to, 'copyfile'), mode)
   await flushRecords()
 }
 

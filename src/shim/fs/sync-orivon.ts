@@ -41,6 +41,9 @@ export interface SyncOrivonFs {
   readdir (path: string): readonly string[]
   rm (path: string, opts?: { recursive?: boolean }): void
   rename (from: string, to: string): void
+  rmdir?(path: string): void
+  utimes?(path: string, times: { atimeMs?: number, mtimeMs?: number }): void
+  chmod?(path: string, mode: number): void
   /** Absent on the page's twin: a synchronous handle would need the main process to hold state for a blocked caller. */
   open?(path: string, flags: string): SyncFileHandleWire
 }
@@ -59,11 +62,22 @@ function largeFile (twin: SyncOrivonFs, path: string, refusal: unknown): Uint8Ar
   throw refusal
 }
 
+/** `rmdir`, `utimes` and `chmod` where the twin has them (disk-entries.ts), each made by `made`; none where it has not. */
+function newMembers (twin: SyncOrivonFs, made: (run: () => void) => void): Partial<SyncOrivonFs> {
+  const { rmdir, utimes, chmod } = twin
+  return {
+    ...(rmdir === undefined ? {} : { rmdir: (path: string) => { pageHooks.settle(path); made(() => { rmdir(path) }) } }),
+    ...(utimes === undefined ? {} : { utimes: (path: string, times: { atimeMs?: number, mtimeMs?: number }) => { pageHooks.settle(path); made(() => { utimes(path, times) }) } }),
+    ...(chmod === undefined ? {} : { chmod: (path: string, mode: number) => { made(() => { chmod(path, mode) }) } })
+  }
+}
+
 /** The page's twin with what its cap refuses handed to the helper (sync-agent.ts). */
 function withLargeFiles (twin: SyncOrivonFs): SyncOrivonFs {
   return {
     stat: (path) => { pageHooks.settle(path); return twin.stat(path) },
-    readdir: (path) => twin.readdir(path),
+    readdir: (path, ...opts: []) => twin.readdir(path, ...opts),
+    ...newMembers(twin, (run) => run()),
     mkdir: (path, opts) => { twin.mkdir(path, opts) },
     rename: (from, to) => {
       pageHooks.settle(from)
@@ -103,7 +117,8 @@ function withLargeFiles (twin: SyncOrivonFs): SyncOrivonFs {
 function waiting (twin: SyncOrivonFs): SyncOrivonFs {
   return {
     stat: (path) => retriedSync(() => twin.stat(path)),
-    readdir: (path) => retriedSync(() => twin.readdir(path)),
+    readdir: (path, ...opts: []) => retriedSync(() => twin.readdir(path, ...opts)),
+    ...newMembers(twin, retriedSync),
     mkdir: (path, opts) => { retriedSync(() => { twin.mkdir(path, opts) }) },
     rename: (from, to) => { retriedSync(() => { twin.rename(from, to) }) },
     readFile: (path) => retriedSync(() => twin.readFile(path)),

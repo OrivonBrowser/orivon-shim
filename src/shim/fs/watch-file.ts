@@ -10,8 +10,10 @@ import { invalidArgType } from '../arg-errors.js'
 import { queueFromEventLoop } from '../uncaught.js'
 import { handleFrame } from '../async-context/handle-frame.js'
 import { doStat } from './core.js'
+import { hearPickedFile } from './watch-heard.js'
 import { pathText, type PathLike } from './errors.js'
 import { workingDirectory } from './paths.js'
+import { pickedTarget } from './picked.js'
 import { statsFor, zeroedStats, type NodeBigIntStats, type NodeStats } from './stats.js'
 import { validateFunction, validateUint32, validatedPath } from './validators.js'
 
@@ -27,6 +29,8 @@ type BigIntStatListener = (current: NodeBigIntStats, previous: NodeBigIntStats) 
 
 /** Poll interval in milliseconds: Node keeps libev's 5007. */
 const DEFAULT_INTERVAL = 5007
+/** How often a path the browser watches is still asked about: a change made on a network drive may go unheard. */
+const HEARD_INTERVAL = 60_000
 /** The status `uv_fs_poll` keeps for a stat that failed without a number of its own: EIO. */
 const UNKNOWN_FAILURE = -5
 
@@ -41,6 +45,12 @@ interface Poll {
   busy: number
   lastGood: NodeStats | undefined
   timer: unknown
+  /** Set while the browser's watch says when to look, and what stops that watch. */
+  heard: boolean
+  unhear: (() => void) | undefined
+  /** A stat is being made, and another was asked for meanwhile. */
+  looking: boolean
+  again: boolean
 }
 
 /** The negative errno of a failed stat, which is how libuv tells one failure from the next. */
@@ -85,9 +95,39 @@ export class StatWatcher extends EventEmitter {
   [kStart] (path: string, persistent: unknown, interval: unknown): void {
     if (this.#poll !== undefined) return
     validateUint32(interval, 'interval')
-    const poll: Poll = { path, interval: (interval as number) || 1, startedAt: Date.now(), busy: 0, lastGood: undefined, timer: undefined }
+    const poll: Poll = { path, interval: (interval as number) || 1, startedAt: Date.now(), busy: 0, lastGood: undefined, timer: undefined, heard: false, unhear: undefined, looking: false, again: false }
     this.#poll = poll
     if (!persistent) this.unref()
+    void this.#step(poll)
+    void this.#hear(poll)
+  }
+
+  /** In a picked folder the browser watches, a change is looked at when it is heard. */
+  async #hear (poll: Poll): Promise<void> {
+    let target
+    try {
+      target = pickedTarget(poll.path, 'watch')
+    } catch {
+      return
+    }
+    if (target === undefined) return
+    const unhear = await hearPickedFile(target, {
+      heard: () => { poll.heard = true; this.#look(poll) },
+      look: () => { this.#look(poll) },
+      lost: () => { poll.heard = false; this.#look(poll) }
+    })
+    if (this.#poll === poll) poll.unhear = unhear
+    else unhear?.()
+  }
+
+  /** A stat now, rather than at the end of the interval. */
+  #look (poll: Poll): void {
+    if (this.#poll !== poll) return
+    if (poll.looking) {
+      poll.again = true
+      return
+    }
+    clearTimeout(poll.timer as Parameters<typeof clearTimeout>[0])
     void this.#step(poll)
   }
 
@@ -97,6 +137,7 @@ export class StatWatcher extends EventEmitter {
     if (poll === undefined) return
     this.#poll = undefined
     this.#frame.end()
+    poll.unhear?.()
     clearTimeout(poll.timer as Parameters<typeof clearTimeout>[0])
     queueFromEventLoop(() => { this.emit('stop') })
   }
@@ -143,6 +184,7 @@ export class StatWatcher extends EventEmitter {
 
   /** One stat, and what it changes: `uv_fs_poll`'s `poll_cb`. */
   async #step (poll: Poll): Promise<void> {
+    poll.looking = true
     poll.startedAt = Date.now()
     let answer: NodeStats | undefined
     let status = 0
@@ -164,7 +206,10 @@ export class StatWatcher extends EventEmitter {
     }
     // A listener may have stopped the watcher; the next stat comes an interval after this one began.
     if (this.#poll !== poll) return
-    const wait = poll.interval - ((Date.now() - poll.startedAt) % poll.interval)
+    const interval = poll.heard ? Math.max(poll.interval, HEARD_INTERVAL) : poll.interval
+    const wait = poll.again ? 0 : interval - ((Date.now() - poll.startedAt) % interval)
+    poll.looking = false
+    poll.again = false
     poll.timer = setTimeout(() => { void this.#step(poll) }, wait)
     if (!this.#referenced) (poll.timer as Timer).unref?.()
   }

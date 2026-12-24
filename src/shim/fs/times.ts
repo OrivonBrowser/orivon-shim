@@ -1,6 +1,7 @@
-// The times `utimes`, `lutimes` and `futimes` set. orivon.fs reports a file's size, kind and mtime and has no call that
-// sets a time, so the shim keeps them in the store (records.ts), keyed by the path the stat is of, and `toNodeStats` reads
-// them. A file with no record answers its mtime for all four, as `stats.ts` says. Every page, thread and tab of the app
+// The times `utimes`, `lutimes` and `futimes` set. The disk takes the modification and access dates of the app's own
+// files (disk-entries.ts) and reports the first of them; what it does not report or would not take, and every time of a
+// link, a picked path or a browser without `utimes`, the shim keeps in the store (records.ts), keyed by the path the stat
+// is of, and `toNodeStats` reads it, over the disk's. A file with no record answers its mtime for all four, as `stats.ts` says. Every page, thread and tab of the app
 // sees them, and they outlive a reload.
 //
 // Times stand for the file as it was when they were set. The record holds the size and mtime the host reported then, and
@@ -10,8 +11,9 @@
 
 import { keyOf, under } from './store-keys.js'
 import {
-  forgetTimes, hasRecords, loadRecordsSync, recordKeysUnder, recordOf, setRecord, type FileRecord
+  forgetTimes, hasRecords, loadRecordsSync, onlyRepeats, recordKeysUnder, recordOf, setRecord, type FileRecord
 } from './records.js'
+import { isRootPath } from './root.js'
 import { fsError } from './errors.js'
 import type { FileStat } from '../../contracts/handles.js'
 
@@ -78,37 +80,56 @@ function timesOf (key: string, record: FileRecord | undefined, host: FileStat): 
 /** One time to set: its milliseconds, and its nanoseconds where the caller has them. */
 interface NewTime { readonly ms: number, readonly ns?: bigint | undefined }
 
-/** Keeps `atime` and `mtime` for the file `identity`; an undefined one stays what it is. The change time is now. */
-function keep (identity: string, host: FileStat, atime: NewTime | undefined, mtime: NewTime | undefined): void {
+/** Whether `identity` is a file or folder of the app's own files, whose dates and mode the disk can hold. */
+export function onDisk (identity: string): boolean {
+  return identity !== '' && !identity.startsWith('/') && !isRootPath(identity)
+}
+
+/** What of `utimes`' seconds the disk is asked to set: a time before 1970, or none, stays with the record. */
+export function diskTimes (atimeSeconds: number, mtimeSeconds: number): { atimeMs?: number, mtimeMs?: number } {
+  const [atimeMs, mtimeMs] = [atimeSeconds, mtimeSeconds].map((seconds) => Number.isNaN(seconds) ? undefined : hostMilliseconds(seconds))
+  return {
+    ...(atimeMs !== undefined && atimeMs >= 0 ? { atimeMs } : {}),
+    ...(mtimeMs !== undefined && mtimeMs >= 0 ? { mtimeMs } : {})
+  }
+}
+
+const same = (one: number, other: number): boolean => Math.abs(one - other) < 0.001
+
+/**
+ * Keeps `atime` and `mtime` for the file `identity`; an undefined one stays what it is. The change time is now. `host` is
+ * the stat before the call and `written` the one after the disk was given what it takes, the same where it was given nothing.
+ */
+function keep (identity: string, host: FileStat, atime: NewTime | undefined, mtime: NewTime | undefined, written: FileStat = host): void {
   if (atime === undefined && mtime === undefined) return
   const key = keyOf(identity)
   const record = recordOf(key)
   const current = timesOf(key, record, host)
   const accessed = atime ?? { ms: current?.atimeMs ?? host.mtimeMs, ns: current?.atimeNs }
   const modified = mtime ?? { ms: current?.mtimeMs ?? host.mtimeMs, ns: current?.mtimeNs }
-  setRecord(key, {
-    ...record,
-    birthtimeMs: record?.birthtimeMs ?? host.mtimeMs,
-    ctimeMs: Date.now(),
-    times: {
-      atimeMs: accessed.ms,
-      mtimeMs: modified.ms,
-      ...(accessed.ns === undefined ? {} : { atimeNs: String(accessed.ns) }),
-      ...(modified.ns === undefined ? {} : { mtimeNs: String(modified.ns) }),
-      size: host.size,
-      hostMtimeMs: host.mtimeMs
-    }
-  })
+  const { times: _replaced, ...rest } = record ?? {}
+  const times = {
+    atimeMs: accessed.ms,
+    mtimeMs: modified.ms,
+    ...(accessed.ns === undefined ? {} : { atimeNs: String(accessed.ns) }),
+    ...(modified.ns === undefined ? {} : { mtimeNs: String(modified.ns) }),
+    size: written.size,
+    hostMtimeMs: written.mtimeMs
+  }
+  // What the disk now says needs no record: both dates are its modification date.
+  const repeats = written !== host && accessed.ns === undefined && modified.ns === undefined && same(accessed.ms, written.mtimeMs) && same(modified.ms, written.mtimeMs)
+  const next: FileRecord = { ...rest, birthtimeMs: record?.birthtimeMs ?? host.mtimeMs, ctimeMs: Date.now(), ...(repeats ? {} : { times }) }
+  setRecord(key, onlyRepeats(next, written.mtimeMs) ? null : next)
 }
 
 /**
  * Sets the times of the file `identity`, which a stat has just found to be `host`. `NaN` leaves that time as it is, as the
  * host reads it; the change time is now. `syscall` and `path` name the call in the error for a time the host cannot hold.
  */
-export function keepTimes (identity: string, host: FileStat, atimeSeconds: number, mtimeSeconds: number, syscall: string, path?: string): void {
+export function keepTimes (identity: string, host: FileStat, atimeSeconds: number, mtimeSeconds: number, syscall: string, path?: string, written?: FileStat): void {
   checkTimes(atimeSeconds, mtimeSeconds, syscall, path)
   const time = (seconds: number): NewTime | undefined => Number.isNaN(seconds) ? undefined : { ms: hostMilliseconds(seconds) }
-  keep(identity, host, time(atimeSeconds), time(mtimeSeconds))
+  keep(identity, host, time(atimeSeconds), time(mtimeSeconds), written)
 }
 
 /** keepTimes for the nanoseconds a WASI program names: an undefined time is left as it is. */

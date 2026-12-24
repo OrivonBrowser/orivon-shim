@@ -230,3 +230,24 @@ describe('a large file that was there before, and no asynchronous call', () => {
     expect(host.forks).toBe(0)
   }, 60_000)
 })
+
+describe('a large file another program put there, met in a listing that says kinds', () => {
+  /** The browser's listing with `kinds`: names and what each is, no size. */
+  function kindsListing (): void {
+    Object.assign((realm['orivon'] as { fs: object }).fs, {
+      readdir: async (path: string) => node.readdirSync(join(root, path), { withFileTypes: true })
+        .map((entry) => ({ name: entry.name, isFile: entry.isFile(), isDirectory: entry.isDirectory() }))
+    })
+  }
+
+  it('is read whole synchronously after the listing', async () => {
+    node.mkdirSync(join(root, 'dir'))
+    node.mkdirSync(join(beside, 'dir'))
+    left('dir/big')
+    kindsListing()
+    await besideNode(async (fs) => {
+      const names = (await fs.promises.readdir('dir', { withFileTypes: true })).map((entry) => entry.name)
+      return [names, digest(fs.readFileSync('dir/big'))]
+    })
+  })
+})

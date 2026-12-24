@@ -7,6 +7,8 @@
 import type { FileStat } from '../../contracts/handles.js'
 import { getOrivon } from '../orivon-global.js'
 import { fsQueue, retryLimited } from '../limit-retry.js'
+import { flushRecords, recordOf, setRecord } from './records.js'
+import { keyOf } from './store-keys.js'
 
 export const SOCKET_MARK = new TextEncoder().encode('\0orivon-local-socket\0')
 
@@ -45,6 +47,9 @@ export async function createSocketEntry (confined: string): Promise<void> {
   const handle = await asked(async () => await getOrivon().fs.open(confined, 'wx'))
   await handle.close()
   await asked(async () => { await getOrivon().fs.writeFile(confined, SOCKET_MARK) })
+  // A listing that says kinds says no size: this is how it knows which file to look at.
+  setRecord(keyOf(confined), { ...recordOf(keyOf(confined)), socket: true })
+  await flushRecords()
 }
 
 /** Removes the entry, unless the app has put something else at the path meanwhile. */

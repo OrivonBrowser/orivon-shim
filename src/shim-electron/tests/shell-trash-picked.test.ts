@@ -4,7 +4,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { realpathSync } from 'node:fs'
-import { lstat, mkdir, open, mkdtemp, readFile, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, open, mkdtemp, readFile, rm, rmdir, symlink, truncate, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -396,6 +396,39 @@ describe('a failure once the deletion began keeps the whole copy', () => {
     } as DirectoryHandle)
     expect((await rejection(page.shell.trashItem(`${other}/b`))).message).toContain('b/two.txt changed')
     expect(await theirText('b/two.txt')).toBe('written since')
+  })
+})
+
+describe('where the pick has rmdir', () => {
+  const withRmdir = (before: (path: string) => Promise<void> = async () => {}): DirectoryHandle => {
+    const handle = directoryHandle(theirs)
+    return { ...handle, rmdir: async (path) => { await before(path); await rmdir(join(theirs, path)) } } as DirectoryHandle
+  }
+
+  it('ends a folder with it, so a file made as it goes is kept', async () => {
+    await put('a/one.txt', 'one')
+    const page = await load()
+    const root = page.pick(withRmdir(async (path) => { if (path === 'a') await put('a/late.txt', 'late') }))
+    const error = await rejection(page.shell.trashItem(`${root}/a`))
+    expect(error.message).toMatch(/^Failed to move item to trash: not all of it could be deleted/)
+    expect(await theirText('a/late.txt')).toBe('late')
+    expect(await held(page, 'a/one.txt')).toBe('one')
+  })
+
+  it('takes the whole folder', async () => {
+    await put('a/b/one.txt', 'one')
+    const page = await load()
+    await page.shell.trashItem(`${page.pick(withRmdir())}/a`)
+    expect(await there('a')).toBe(false)
+  })
+
+  it('removes as before where the call has no method, as inside a Worker of an older browser', async () => {
+    await put('a/one.txt', 'one')
+    const page = await load()
+    const handle = directoryHandle(theirs)
+    const root = page.pick({ ...handle, rmdir: async () => { throw new Error('the page has no method rmdir') } } as DirectoryHandle)
+    await page.shell.trashItem(`${root}/a`)
+    expect(await there('a')).toBe(false)
   })
 })
 

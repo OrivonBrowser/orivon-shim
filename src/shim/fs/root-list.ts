@@ -2,6 +2,7 @@
 // name whose file is gone is dropped from both. Names come in the order Node's `scandir` sorts them.
 
 import type { FileStat } from '../../contracts/handles.js'
+import { listRootKinds, listRootKindsSync, type Listed } from './disk-entries.js'
 import { createListing, entryStatSync, isVanished } from './entry-kinds.js'
 import { storeFs } from './link-store.js'
 import { guarded } from './paths.js'
@@ -47,6 +48,20 @@ export function rootNamesSync (syscall: string, api: string): readonly string[] 
     if (!isVanished(error)) throw error
   }
   return namesOf(marked)
+}
+
+/** The listing without the shim's own folders, in name order. */
+function ofTheApp (listed: Listed | undefined): Listed | undefined {
+  return listed === undefined ? undefined : { kinds: listed.kinds, names: listed.names.filter((name) => !isShimFolder(name)).sort() }
+}
+
+/** The root as the disk has it where the browser lists it, else `undefined`: the index is read instead. */
+export async function listRootDisk (syscall: string): Promise<Listed | undefined> {
+  return ofTheApp(await listRootKinds({ syscall, path: '.' }))
+}
+
+export function listRootDiskSync (syscall: string, api: string): Listed | undefined {
+  return ofTheApp(listRootKindsSync({ syscall, path: '.' }, api))
 }
 
 export async function listRoot (syscall: string): Promise<RootEntries> {

@@ -24,7 +24,12 @@ function installFakeOrivon (): Call[] {
       mkdir: record('mkdir'),
       rm: record('rm'),
       rename: record('rename'),
-      readdir: async (...args: unknown[]) => { calls.push({ op: 'readdir', args }); return [] },
+      // A browser that does not list the root refuses '.', as outside the app's files.
+      readdir: async (...args: unknown[]) => {
+        calls.push({ op: 'readdir', args })
+        if (args[0] === '.') throw Object.assign(new Error('denied'), { name: 'OrivonError', code: 'denied' })
+        return []
+      },
       stat: async (...args: unknown[]) => { calls.push({ op: 'stat', args }); const folder = args[0] === 'a' || args[0] === 'tmp'; return { size: 1, isFile: !folder, isDirectory: folder, mtimeMs: 0 } },
       open: async (...args: unknown[]) => { calls.push({ op: 'open', args }); return createFakeFileHandle().handle }
     }
@@ -130,11 +135,12 @@ describe('the root itself', () => {
     expect(calls).toEqual([])
   })
 
-  it('readdir() reads the shim\'s index, and never asks orivon.fs to list the root', async () => {
+  it('readdir() reads the shim\'s index where orivon.fs does not list the root, and asks it only once', async () => {
     const calls = installFakeOrivon()
     const { promises } = await import('../fs.js')
     expect(await promises.readdir(VIRTUAL_ROOT)).toEqual([])
-    expect(calls.map(({ op, args }) => [op, args[0]])).toEqual([['readdir', '.orivon-shim-root']])
+    expect(await promises.readdir(VIRTUAL_ROOT)).toEqual([])
+    expect(calls.map(({ op, args }) => [op, args[0]])).toEqual([['readdir', '.'], ['readdir', '.orivon-shim-root'], ['readdir', '.orivon-shim-root']])
   })
 
   it('mkdir -p and open(r) keep their local answers when written absolute', async () => {
