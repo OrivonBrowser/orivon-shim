@@ -16,6 +16,7 @@ import { pageFs, type PageMail, whileWaiting } from './page-wait.js'
 import { decode, Mailbox } from './port-mailbox.js'
 import { type WireError, toWireError } from './protocol.js'
 import { servePicked } from './served-picks.js'
+import type { PickCalls } from './symbols.js'
 import { isWritableDescriptor, type Relayed, relayWritable, type WritableDescriptor } from './relayed-writable.js'
 import { CALL_BY, LATE, NOTICES, ReplyWriter, STORE_CHANGE, STORE_SHARED, type SharesNames, encodeReply } from './sync-channel.js'
 
@@ -216,7 +217,7 @@ function channelOf (buffer: unknown): ReplyWriter | undefined {
   }
 }
 
-export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: RunSpawnSync, mail?: PageMail): OrivonServer {
+export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: RunSpawnSync, mail?: PageMail, picks?: PickCalls): OrivonServer {
   const handles = new Map<number, LiveHandle>()
   const readers = new Map<number, ReadableStreamDefaultReader<unknown>>()
   /** The writable streams a Worker holds, until each is over. */
@@ -365,7 +366,7 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
         const before = 'sent' in request ? request.sent?.flatMap(([id, count]) => writables.get(id)?.written(count) ?? []) ?? [] : []
         if (before.length > 0) await Promise.all(before)
         const { fn, self } = 'path' in request && request.path[0] === 'picked'
-          ? { fn: async (...args: unknown[]) => await servePicked(orivon, request.path[1] ?? '', args), self: undefined }
+          ? { fn: async (...args: unknown[]) => await servePicked(orivon, request.path[1] ?? '', args, picks), self: undefined }
           : target(request)
         if (typeof fn !== 'function') throw new TypeError(`orivon has no method ${'path' in request ? request.path.join('.') : request.method}`)
         // Its Worker is gone, and another realm may already have what it held.

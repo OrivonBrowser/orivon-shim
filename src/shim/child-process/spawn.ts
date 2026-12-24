@@ -32,6 +32,7 @@ import { scriptRun } from './shebang.js'
 import type { ProgramStarter } from '../shell/run.js'
 import { createRemoteWorker, hasChildHost } from './host-client.js'
 import { carriedWorker } from '../worker/origin-link.js'
+import { answeringPicks } from '../worker/picked-link.js'
 import { realmsForStart } from '../worker/realm-views.js'
 import { runSpawnSync, type SpawnSyncRequest } from './spawn-sync.js'
 import { queueFromEventLoop } from '../uncaught.js'
@@ -161,7 +162,7 @@ export async function launchChild (
   if (viaHost && hasChildHost()) {
     child.input.useMessages()
     const start = hostStart.type === 'fork' ? { ...hostStart, ...realmsForStart() } : hostStart
-    child.attach(carriedWorker((origin) => createRemoteWorker({ ...start, origin })), { dispose: async () => {} })
+    child.attach(answeringPicks(carriedWorker((origin) => createRemoteWorker({ ...start, origin })), getOrivon), { dispose: async () => {} })
     return
   }
 
