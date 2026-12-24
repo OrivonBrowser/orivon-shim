@@ -22,6 +22,7 @@ export function movable (first: FileHandle, reopen: (path: string) => Promise<Fi
   let back: () => void = () => {}
   let busy = 0
   let idle: (() => void) | undefined
+  let closed = false
   const use = async <T>(call: (handle: FileHandle) => Promise<T>): Promise<T> => {
     while (away !== undefined) await away
     busy += 1
@@ -35,7 +36,12 @@ export function movable (first: FileHandle, reopen: (path: string) => Promise<Fi
   const handle: FileHandle = {
     id: first.id,
     closed: first.closed,
-    close: async () => { await use(async (at) => { await at.close() }) },
+    close: async () => {
+      closed = true
+      // A file given back is closed already: the rename that holds it sees it was closed and leaves it so.
+      if (away !== undefined) await away
+      else await use(async (at) => { await at.close() })
+    },
     read: async (options) => await use(async (at) => await at.read(options)),
     write: async (options) => await use(async (at) => await at.write(options)),
     stat: async () => await use(async (at) => await at.stat()),
@@ -48,12 +54,20 @@ export function movable (first: FileHandle, reopen: (path: string) => Promise<Fi
     giveBack: async () => {
       away = new Promise((resolve) => { back = resolve })
       while (busy > 0) await new Promise<void>((resolve) => { idle = resolve })
-      alsoClose()
-      await real.close()
+      try {
+        alsoClose()
+      } finally {
+        await real.close()
+      }
     },
     takeBack: async (path) => {
       try {
-        real = await reopen(path)
+        if (closed) return
+        const next = await reopen(path)
+        real = next
+        if (!closed) return
+        // Closed while it was being opened.
+        try { alsoClose() } finally { await next.close() }
       } finally {
         // A file that could not be opened again fails its next call as a closed one does.
         away = undefined

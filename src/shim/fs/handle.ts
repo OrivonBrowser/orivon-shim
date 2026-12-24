@@ -56,6 +56,7 @@ import {
 import { besidePageFile } from './page-files.js'
 import { guardedSync, syncFs, syncFsForFiles, syncFsHasOpen, syncFsWithOpen, trySyncFs, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
 import { heldWith, movable } from './open-moves.js'
+import { retryLimited } from '../limit-retry.js'
 import { closeBlockingSide, handleOverBlocking, openBlockingSide, openFiles, readable, reopenFlags, takeDescriptor, type OpenFile } from './open-files.js'
 import { toFsError, type FsCall } from './errors.js'
 import { extraPipe, pipeSides, standardSides } from './std-descriptors.js'
@@ -263,9 +264,9 @@ export class NodeFileHandle extends EventEmitter {
     // Where an open file cannot be moved, one that a rename can give back and open again by its new name.
     const asynchronous = onWindows()
       ? movable(beside, async (to) => {
-        const again = await getOrivon().fs.open(to, reopenFlags(flags))
+        const again = await retryLimited(async () => await getOrivon().fs.open(to, reopenFlags(flags)))
         const side = openBlockingSide(to, flags)
-        Object.assign(file, side, { blockingClosed: false })
+        Object.assign(file, { blocking: side.blocking, refused: side.refused, blockingClosed: false })
         return besidePageFile(again, side.blocking)
       }, () => { closeBlockingSide(file) })
       : beside

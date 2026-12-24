@@ -82,6 +82,43 @@ describe.each([
   }, 30_000)
 })
 
+/** The folder `d`, with `d/f` held open, renamed to `e`: rename 1 is refused, the file is given back, 2 moves the folder. */
+describe.each([
+  ['moving the folder', (on: Windows) => { on.fail('rename', [2]) }, false],
+  ['moving the folder, over the call budget', (on: Windows) => { on.fail('rename', [2], busy) }, true],
+  ['opening the file again, over the call budget', (on: Windows) => { on.fail('open', [1], busy) }, true],
+  ['opening the file again', (on: Windows) => { on.fail('open', [1]) }, true],
+  ['closing the file to give it back', () => {}, true]
+] as const)('a folder rename that fails %s', (name, arrange, succeeds) => {
+  it('answers the calls waiting on the open file and leaves it whole', async () => {
+    const on = await windows()
+    await on.fs.promises.mkdir('d')
+    await on.fs.promises.writeFile('d/f', 'old')
+    if (name === 'closing the file to give it back') {
+      const open = on.files.open as Member
+      let first = true
+      on.files.open = async (...args) => {
+        const handle = await open(...args) as { close: () => Promise<void> }
+        if (!first) return handle
+        first = false
+        return Object.assign(Object.create(handle) as object, { close: async () => { await handle.close(); throw refusal() } })
+      }
+    }
+    const handle = await on.fs.promises.open('d/f', 'r')
+    arrange(on)
+    const renamed = rejectionOf(async () => { await on.fs.promises.rename('d', 'e') })
+    const read = rejectionOf(async () => { await text(handle) })
+    const failed = await renamed
+    await read
+    const closingFails = name === 'closing the file to give it back'
+    expect(failed === undefined).toBe(succeeds && !closingFails)
+    expect(await onDisk(on)).toEqual(failed === undefined ? { 'e/f': 'old' } : { 'd/f': 'old' })
+    await rejectionOf(async () => { await text(handle) })
+    await handle.close()
+    expect(on.rules.heldOpen()).toEqual([])
+  }, 30_000)
+})
+
 describe('two renames at once', () => {
   it('both take one open target, and it holds the one made last', async () => {
     const on = await windows()
@@ -97,4 +134,90 @@ describe('two renames at once', () => {
     await handle.close()
     expect(on.rules.heldOpen()).toEqual([])
   })
+
+  it('of one folder, one after the other, leave the open file readable under its last name', async () => {
+    const on = await windows()
+    await on.fs.promises.mkdir('a/b', { recursive: true })
+    await on.fs.promises.writeFile('a/b/f', 'old')
+    const handle = await on.fs.promises.open('a/b/f', 'r')
+    const both = Promise.all([on.fs.promises.rename('a/b', 'a/c'), on.fs.promises.rename('a', 'z')])
+    const read = text(handle)
+    await both
+    expect(await read).toBe('old')
+    expect(await onDisk(on)).toEqual({ 'z/c/f': 'old' })
+    expect(await text(handle)).toBe('old')
+    await handle.close()
+    expect(on.rules.heldOpen()).toEqual([])
+  })
+
+  it('does not open again a file the app closes while its folder moves', async () => {
+    const on = await windows()
+    await on.fs.promises.mkdir('d')
+    await on.fs.promises.writeFile('d/f', 'old')
+    const handle = await on.fs.promises.open('d/f', 'r')
+    const renamed = on.fs.promises.rename('d', 'e')
+    const real = on.files.rename as Member
+    let closing: Promise<void> | undefined
+    let calls = 0
+    on.files.rename = async (...args) => {
+      calls += 1
+      if (calls === 2) closing = handle.close()
+      return await real(...args)
+    }
+    await renamed
+    await closing
+    expect(on.rules.heldOpen()).toEqual([])
+    expect(await onDisk(on)).toEqual({ 'e/f': 'old' })
+  })
+})
+
+describe('what a rename gives back, it takes back without waiting on the calls that wait for it', () => {
+  it('closes both sides of a file closed while its folder moves, in a Worker', async () => {
+    vi.stubGlobal('navigator', { platform: 'Win32' })
+    const on = await loadShim('worker')
+    const twin = (globalThis as unknown as { orivon: Record<symbol, { fs: { open: (path: string, flags: string) => { close: () => void } } }> }).orivon[Symbol.for('orivon.synchronous')]!.fs
+    const open = twin.open
+    let held = 0
+    twin.open = (path, flags) => {
+      const file = open(path, flags)
+      held += 1
+      return { ...file, close: () => { held -= 1; file.close() } }
+    }
+    const files = (globalThis as unknown as { orivon: { fs: Record<string, Member> } }).orivon.fs
+    windowsRules(files as never)
+    await on.fs.promises.mkdir('d')
+    await on.fs.promises.writeFile('d/f', 'old')
+    const handle = await on.fs.promises.open('d/f', 'r')
+    const real = files.rename as Member
+    let closing: Promise<void> | undefined
+    let calls = 0
+    files.rename = async (...args) => {
+      calls += 1
+      if (calls === 2) closing = handle.close()
+      return await real(...args)
+    }
+    await on.fs.promises.rename('d', 'e')
+    await closing
+    expect(held).toBe(0)
+  })
+
+  it('opens a picked file again while every place for a call is held by one waiting for it', async () => {
+    vi.stubGlobal('navigator', { platform: 'Win32' })
+    const on = await loadShim()
+    const { registerPickedDirectory } = await import('../../../shim-electron/picked-paths.js')
+    const { directoryHandle } = await import('../../../shim-electron/tests/support/disk-handles.js')
+    const { mkdir, writeFile } = await import('node:fs/promises')
+    const theirs = join(on.disk.root, 'theirs')
+    await mkdir(join(theirs, 'd'), { recursive: true })
+    await writeFile(join(theirs, 'd/f'), 'old')
+    const folder = directoryHandle(theirs)
+    windowsRules(folder)
+    const root = registerPickedDirectory(folder)
+    const handle = await on.fs.promises.open(`${root}/d/f`, 'r')
+    const renamed = on.fs.promises.rename(`${root}/d`, `${root}/e`)
+    const reads = Array.from({ length: 300 }, async () => await text(handle))
+    await renamed
+    expect(new Set(await Promise.all(reads))).toEqual(new Set(['old']))
+    await handle.close()
+  }, 30_000)
 })

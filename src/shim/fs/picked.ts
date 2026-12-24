@@ -294,10 +294,11 @@ export async function pickedRename (from: PickedTarget | undefined, to: PickedTa
   }
 }
 
-/** A file a rename moved, opened again where it is now: `path` is its stand-in path. */
+/** A file a rename moved, opened again where it is now: `path` is its stand-in path. Asked of the handle itself, outside the line of `fs` calls (open-moves.ts). */
 export async function pickedReopen (path: string, flags: string): Promise<FileHandle> {
-  const target = pickedTarget(path, 'open') as PickedTarget
-  return await pickedOpen(target, /^(w|xw)/.test(flags) ? 'r+' : flags.replace('x', ''))
+  const { folder, rel } = pickedTarget(path, 'open') as PickedTarget
+  const again = /^(w|xw)/.test(flags) ? 'r+' : flags.replace('x', '')
+  return await openFlagged(async (at, mode) => await retryLimited(async () => await (folder as DirectoryHandle).open(at, mode)), rel, again)
 }
 
 /** `fs.open` on a pick: the handle `NodeFileHandle` wraps. A folder opens read-only as a directory; a file shares the pick's handle. */
