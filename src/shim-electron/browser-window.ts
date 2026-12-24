@@ -509,6 +509,8 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       const loaded = (realm.document as object | undefined) ?? realm
       if (seen.has(loaded)) return
       seen.add(loaded)
+      // What `close` answered for the page before is not this page's.
+      window[STAYED]()
       stack.bindPage(half, realm)
       half.system?.hearUnload(realm, () => window[UNLOADING](), () => { window[STAYED]() })
       const document = realm.document as Document | undefined
@@ -619,12 +621,14 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     [STAYED] (): void { this.#heard = undefined }
 
     /**
-     * The person closed the window of the system: it is gone, so a listener that keeps the window gets it back in the
-     * tab, hidden. `close` is not said again where the page's going already said it.
+     * The person closed the window of the system: it is gone. Where the page's going said `close`, it is not said
+     * again, and a page the browser asked about and the person left closes the window. A window that went without a
+     * word says it now, and a listener that keeps it gets it back in the tab, hidden.
      */
     [GONE] (): void {
       if (this[STATE].destroyed) return
-      const prevented = this.#heard === undefined ? this.#saysClose() : this.#heard.prevented
+      // `#heard` is left only where the page went after `close`: not prevented, or prevented and then left by the person.
+      const prevented = this.#heard === undefined && this.#saysClose()
       this.#heard = undefined
       if (this[STATE].destroyed) return
       if (!prevented) { this.closed(); return }

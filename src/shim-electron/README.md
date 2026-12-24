@@ -127,7 +127,7 @@ before its page is loaded: otherwise nothing says it is ever to be seen. It is t
 through `opener` (`tabOf`, which the tab must expect it for), and joins by `adopt`, matched by its window as a frame is
 by its element. A page sizes, moves, focuses and closes such a window and no more, so what a window cannot do there
 brings its page back into a frame, to be painted from then on for this site (kept under the partitions' prefix in
-`localStorage`): `hide`, a `close` the app prevents and the person overrules, and a view or a `<webview>`,
+`localStorage`): `hide`, a `close` the app prevents for a page the browser does not ask about, and a view or a `<webview>`,
 which are drawn in the tab. The person's close is heard in the page's `beforeunload`, after `navigate` has told a navigation from it
 (`hearUnload`), so a prevented `close` has the browser ask while the page is still there; a close the app or the tab
 makes keeps the page's `beforeunload` out (`silenceUnload`). A refused window is painted, and none is asked for again until the tab is loaded anew.
