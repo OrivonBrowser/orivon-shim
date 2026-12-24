@@ -23,7 +23,7 @@ import { lookup } from './dns-lookup.js'
 import * as options from './dgram-options.js'
 import { notRunning, type SocketState } from './dgram-options.js'
 import { refusedOpen } from './refused.js'
-import { ipFamilies, mappedIpv4, openAtScope, scopeForHost } from '../bind-scope.js'
+import { bindTarget, ipFamilies, mappedIpv4, openBound, type BindTarget } from '../bind-scope.js'
 import { listenSpec } from './server-handle.js'
 import { portReleased, releasingPort } from '../port-releases.js'
 import type { BindScope, IpFamily } from '../../contracts/index.js'
@@ -39,7 +39,7 @@ import { kAdopt, kShare, registerHandleClass } from './passable.js'
 import { Buffer } from 'buffer'
 import { adoptable } from '../callable-class.js'
 
-export type UdpBindFn = (opts: { port: number, scope: BindScope, family?: IpFamily }) => Promise<UdpSocket>
+export type UdpBindFn = (opts: { port: number, scope: BindScope, family?: IpFamily, address?: string }) => Promise<UdpSocket>
 /** Resolves a send's hostname to a literal of the socket's family (4 unless named); dns.lookup unless a test supplies one. */
 export type UdpLookupFn = (hostname: string, family?: 4 | 6) => Promise<string>
 
@@ -104,7 +104,7 @@ function defaultLookup (hostname: string, family: 4 | 6 = 4): Promise<string> {
 function bindError (error: unknown, host: string | undefined, port: number): ReturnType<typeof toNodeError> {
   const refused = refusedOpen(error, 'bind', host, port)
   if (refused !== undefined) return refused
-  return toNodeError(error, { syscall: 'bind', address: host ?? '0.0.0.0', port })
+  return toNodeError(error, { syscall: 'bind', address: host ?? '0.0.0.0', ...(port > 0 ? { port } : {}) })
 }
 
 /** The error of a bind or a connect to an address of the other family, which the system refuses as an argument. */
@@ -242,11 +242,11 @@ export class Socket extends adoptable(EventEmitter) {
     this.resolveAddress(address, (error, ip) => {
       if (this.closing) return
       if (error !== null) { this.bindFailed(error); return }
-      const wanted = scopeForHost(ip)
-      // The browser binds loopback or every interface: any other address is one this computer does not give.
-      if (wanted === undefined) { this.bindFailed(systemError('EADDRNOTAVAIL', 'bind', { address: ip, ...(port !== 0 ? { port } : {}) })); return }
+      const target = bindTarget(ip)
+      // An address the browser cannot open is one this computer does not give.
+      if (target === undefined) { this.bindFailed(systemError('EADDRNOTAVAIL', 'bind', { address: ip, ...(port !== 0 ? { port } : {}) })); return }
       if (ipFamilies() && isIP(ip) !== (this.type === 'udp6' ? 6 : 4)) { this.bindFailed(wrongFamily('bind', ip, port)); return }
-      this.open(port, ip, wanted)
+      this.open(port, ip, target)
     })
     return this
   }
@@ -258,20 +258,20 @@ export class Socket extends adoptable(EventEmitter) {
     this.emit('error', error)
   }
 
-  private open (port: number, host: string, wanted: BindScope): void {
+  private open (port: number, host: string, target: BindTarget): void {
     // A port this realm is still letting go of is asked for once the broker
     // has let it go (../port-releases.ts); a socket closed meanwhile never asks.
     // `this.bindFn` can throw synchronously (getOrivon() does), and every
     // failure here surfaces through 'error', never a throw.
     const before = portReleased('udp', port)
     this.bindPort = port
-    const family: { family?: IpFamily } = this.type === 'udp6' && ipFamilies()
+    const family: { family?: IpFamily } = this.type === 'udp6' && target.address === undefined && ipFamilies()
       ? { family: host === '::1' || this.settings.ipv6Only === true ? 'ipv6' : 'both' }
       : {}
     const promise = (async () => {
       if (before !== undefined) await before
       if (this.closing) return null
-      return await openAtScope((scope) => this.bindFn({ port, scope, ...family }), wanted)
+      return await openBound(async (scope, chosen) => await this.bindFn({ port, scope, ...family, ...chosen }), target)
     })()
     this.bindPromise = promise
     // Two-argument then(): a 'listening' listener that throws is the app's own

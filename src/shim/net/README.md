@@ -133,15 +133,21 @@ both on one port (`ipv6Only` IPv6 alone), `::1` IPv6 alone, any other host IPv4.
 nothing new, which `orivon.net.localAddresses` tells apart, since an option cannot be asked about. The browser reports
 an IPv4 peer in the plain form, so a socket accepted by an IPv6 listener writes Node's `::ffff:a.b.c.d`.
 
-**[`server.ts`](server.ts) and [`dgram-socket.ts`](dgram-socket.ts) map a bind address onto a
-scope, and refuse an address that is neither loopback nor "every interface"**
-([`../bind-scope.ts`](../bind-scope.ts), `ADR-0034`). `127.0.0.1`, `::1` and `localhost` ask for
+**A listen or a bind on one address** (`bindTarget`) asks `orivon.net` for that `address`, at the `'local'` scope for
+one in `127.0.0.0/8` and at `'network'` otherwise, and `address()` answers it. An address this computer does not have is
+Node's `EADDRNOTAVAIL`. A permission that refuses it is not asked again more narrowly. What was opened is read back: a
+browser that ignored the option opened the scope's own, which is closed and reported `EADDRNOTAVAIL`. A browser
+without the option (`chosenEndpoints`) is asked nothing and refuses the same way. A name, and an address with a zone,
+refuse in every browser.
+
+**[`server.ts`](server.ts) and [`dgram-socket.ts`](dgram-socket.ts) map every other bind address onto a
+scope** ([`../bind-scope.ts`](../bind-scope.ts), `ADR-0034`). `127.0.0.1`, `::1` and `localhost` ask for
 `'local'`; no host, `0.0.0.0` and `::` ask for `'network'`, which is Node's own default. An app
 holding only the local grant that binds with no host is not refused: the `'network'` ask is
 refused as `'denied'`, is asked again as `'local'`, and `address()` reports the loopback address
 it actually got. An app holding the network grant is served on every interface as before. A
 refusal of any other host names the fix; a warning would be quiet exactly where the mistake is a
-security one, and the broker binds loopback or every interface, never one other address. Accepted
+security one, and a listener is never opened wider than the address asked. Accepted
 sockets close with the server, unlike Node: the broker closes derived handles with the server
 handle ([`handle-contracts.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/architecture/handle-contracts.md) section TcpServer).
 
