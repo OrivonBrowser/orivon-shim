@@ -601,7 +601,8 @@ moved there with `fs.promises` of the runtime's Node layer, so it moves what `fs
 **What is in a picked folder is copied, then deleted (`trash-picked.ts`).** The order keeps the person's file safe: walk
 it, copy it 1 MiB at a time, flush, read each copy back byte by byte against the original, walk again and compare names,
 sizes and dates, write the entry's `.trashinfo` (until then it is marked `X-Unfinished=true`), and only then delete
-through the pick, file by file, stopping at a file that changed or a folder something appeared in. A folder of many
+through the pick, file by file, stopping at a file that changed or a folder something appeared in. A folder ends
+with the pick's `rmdir` where the browser has it, which takes it only while empty, so a file made meanwhile is kept. A folder of many
 files meets the site's call budget, so each call on the pick is asked again while the browser answers that it is busy. A failure before the
 deletion removes the copy; one during it keeps the copy and names what is left. A pick has no `lstat`, so a link that
 stays inside the folder is copied as what it points at; the deletion asks every folder to go without `recursive` first,

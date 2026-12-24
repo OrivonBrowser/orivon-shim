@@ -33,6 +33,7 @@ import { dataKeyOf } from './store-keys.js'
 import { followRemoval, followRename } from './open-paths.js'
 import { isKeptLink } from './open-links.js'
 import { onWindows } from './host-system.js'
+import { renameWithOpenFiles } from './open-moves.js'
 import { pageHooks } from './page-hooks.js'
 import type { DirectoryEntry, FileStat } from '../../contracts/handles.js'
 import { systemEntry } from '../system-programs.js'
@@ -798,7 +799,11 @@ export async function doRename (from: PathLike, to: PathLike): Promise<void> {
     const [folder, file] = await Promise.all([source, target].map(async (path) => await guarded(async () => await fs.stat(path)).catch(() => undefined)))
     assertNoFolderOverFile(folder, file, from, to)
   }
-  const moved = await renameOne(source, target, call, async () => { await guarded(async () => { await getOrivon().fs.rename(source, target) }, call) })
+  const moved = await renameOne(source, target, call, async () => {
+    const { fs } = getOrivon()
+    const rename = async (from: string, to: string): Promise<void> => { await fs.rename(from, to) }
+    await guarded(async () => { if (onWindows()) await renameWithOpenFiles(source, target, rename, async (path) => { await fs.rm(path) }); else await rename(source, target) }, call)
+  })
   if (!moved) return
   pageHooks.moved(source, target)
   await loadRecords()

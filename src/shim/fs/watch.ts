@@ -1,7 +1,8 @@
 // fs.watch and fs.promises.watch, over the notices fs/notices.ts collects:
 // a watcher sees only what was written through this shim, by this context or
-// another of the same app. In a folder or file the person picked, where other
-// programs write too, it looks every two seconds instead (watch-picked.ts).
+// another of the same app. In a folder the person picked, where other programs
+// write too, the browser watches (watch-heard.ts), and where it cannot the shim
+// looks every two seconds (watch-picked.ts).
 // README.md's Design notes have the limits.
 
 import { EventEmitter } from 'events'
@@ -14,7 +15,7 @@ import { normalizeNoticePath, subscribe, type WatchKind } from './notices.js'
 import { queueFromEventLoop } from '../uncaught.js'
 import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import { pickedPresenceSync, pickedTarget, type PickedTarget } from './picked.js'
-import { pollPicked } from './watch-picked.js'
+import { watchPicked } from './watch-heard.js'
 import { handleFrame } from '../async-context/handle-frame.js'
 
 export interface WatchOptions {
@@ -59,7 +60,9 @@ export class FSWatcher extends EventEmitter {
     this.#buffer = options.encoding === 'buffer'
     const tell = (kind: WatchKind, filename: string): void => { this.#frame.call(() => { this.emit('change', kind, this.#buffer ? Buffer.from(filename) : filename) }) }
     this.#unsubscribe = picked !== undefined
-      ? pollPicked(picked, this.#recursive, watched.split('/').pop() ?? watched, (kind, name) => { queueFromEventLoop(() => { if (!this.#closed) tell(kind, name) }) })
+      ? watchPicked(picked, this.#recursive, watched.split('/').pop() ?? watched,
+        (kind, name) => { queueFromEventLoop(() => { if (!this.#closed) tell(kind, name) }) },
+        (error) => { queueFromEventLoop(() => { this.#fail(error) }) })
       : subscribe((path, kind, others) => {
         const filename = filenameFor(this.#watched, path, this.#recursive) ?? (others?.includes(this.#watched) === true ? this.#watched.split('/').pop() : undefined)
         if (filename !== undefined) tell(kind, filename)
@@ -91,12 +94,27 @@ export class FSWatcher extends EventEmitter {
 
   close (): void {
     if (this.#closed) return
+    this.#shut()
+    this.#frame.end()
+    queueFromEventLoop(() => { this.emit('close') })
+  }
+
+  #shut (): void {
     this.unref()
     this.#closed = true
     this.#unsubscribe?.()
     this.#unsubscribe = undefined
-    this.#frame.end()
-    queueFromEventLoop(() => { this.emit('close') })
+  }
+
+  /** The watch cannot go on: Node closes its handle and emits `'error'`, with no `'close'`. */
+  #fail (error: Error): void {
+    if (this.#closed) return
+    this.#shut()
+    try {
+      this.#frame.call(() => { this.emit('error', error) })
+    } finally {
+      this.#frame.end()
+    }
   }
 }
 
@@ -139,13 +157,21 @@ export function watchPromise (path: PathLike, options: WatchOptions = {}): Async
       const queue: WatchEvent[] = []
       let wake: (() => void) | undefined
       let done = false
+      let failure: Error | undefined
       watcher.on('change', (eventType: WatchKind, filename: string | Buffer) => { queue.push({ eventType, filename }); wake?.() })
       watcher.on('close', () => { done = true; wake?.() })
+      watcher.on('error', (error: Error) => { failure = error; wake?.() })
       return {
         async next (): Promise<IteratorResult<WatchEvent>> {
           for (;;) {
             const event = queue.shift()
             if (event !== undefined) return { value: event, done: false }
+            if (failure !== undefined) {
+              const error = failure
+              failure = undefined
+              done = true
+              throw error
+            }
             if (done) {
               if (options.signal?.aborted === true) throw Object.assign(new Error('The operation was aborted'), { name: 'AbortError', code: 'ABORT_ERR' })
               return { value: undefined, done: true }

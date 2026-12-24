@@ -63,6 +63,8 @@ function patient (folder: DirectoryHandle): DirectoryHandle {
     stat: async (path?: string) => await call(async () => await folder.stat(path)),
     readdir: async (path?: string) => await call(async () => await folder.readdir(path)),
     rm: async (path: string, opts?: { recursive?: boolean }) => { await call(async () => { await folder.rm(path, opts) }) },
+    // `undefined` on a browser without it.
+    ...(typeof folder.rmdir === 'function' ? { rmdir: async (path: string) => { await call(async () => { await folder.rmdir(path) }) } } : {}),
     open: async (path: string, flags: string) => {
       const file = await call(async () => await folder.open(path, flags))
       return {
@@ -188,6 +190,20 @@ async function remove (folder: DirectoryHandle, node: Node): Promise<void> {
   for (const child of node.children) await remove(folder, child)
   const [appeared] = await folder.readdir(rel)
   if (appeared !== undefined) throw new Error(`${rel}/${appeared} was not copied, so its folder is kept`)
+  await removeEmptied(folder, rel)
+}
+
+/** `rmdir` takes a folder only while it is empty, so a file made in between is never deleted uncopied. */
+async function removeEmptied (folder: DirectoryHandle, rel: string): Promise<void> {
+  if (typeof folder.rmdir === 'function') {
+    try {
+      await folder.rmdir(rel)
+      return
+    } catch (error) {
+      // A Worker's handle names every call, and fails the ones the page's does not have.
+      if (!String((error as Failure).message).includes('has no method')) throw error
+    }
+  }
   await folder.rm(rel, { recursive: true })
 }
 

@@ -53,8 +53,13 @@ for a program that names a call that reads, and every name and stat for one that
 `existsSync`, `readdirSync`; `bundler/sync-agent.ts`). What is there and not held is
 `EAGAIN` and is read behind; a file over the limit or a folder too large to list is `ENOSYS` naming the asynchronous call. `chmodSync`, `chownSync`, `linkSync`, `statfsSync`
 and a sandbox preopen have no picked form and throw `ENOSYS` (`toConfinedPath`), and `symlinkSync` is `EPERM`. A write to a pick is
-not announced to `fs.watch` (`notices.ts`). An id no pick answers (the page reloaded, or it is a Worker whose shim holds a table
-of its own) is `ENOENT` and says to pick again, not another pick's file.
+not announced to `fs.watch` (`notices.ts`). An id no pick answers (the page reloaded) is `ENOENT` and says to pick again, not another pick's file.
+
+**In a Worker a picked path is the page's** ([`picked-elsewhere.ts`](picked-elsewhere.ts),
+[`../worker/served-picks.ts`](../worker/served-picks.ts)). The dialog ran in the page, so a forked child's or a worker
+thread's own table has no such id: the asynchronous calls, streams, open files and `fs.watch` cross to the page as the
+Worker's other `orivon.*` calls do, through every Worker in between. The `*Sync` forms there do not: they are `ENOENT`, as
+`existsSync` answers false.
 
 **The directories above the app's files are answered locally** ([`ancestors.ts`](ancestors.ts)). Provisional, AI recommendation: `/` and
 `/orivon` (every parent of the virtual root) exist as read-only directories, because a program that makes a folder walks them
@@ -440,7 +445,7 @@ none is known, it stops posting its notices; a watcher that subscribes later ann
 posting resumes. A persistent
 watcher (the default) keeps a forked child alive until `close()` or `unref()`, as it keeps a Node
 process; `persistent: false` does not. `fs.promises.watch` is an async iterator over the same
-events, and `signal` closes either form. `watchFile` and `unwatchFile` poll instead (below), so they
+events, and `signal` closes either form. A picked folder is watched otherwise (below). `watchFile` and `unwatchFile` poll, so they
 see writes from outside the shim too. Provisional: whether `orivon.fs` should carry a real change feed,
 which would settle the outside-the-shim gap for `fs.watch`.
 
@@ -494,9 +499,18 @@ without `recursive` fail with Node's errors. `flags.ts` takes the `O_*` bits it 
 `O_DIRECTORY` wants a folder, four more change nothing here), answers `O_DIRECT` with `EINVAL` from the open, as a file system without direct I/O does, and
 refuses the others by name.
 
-**A watcher of a picked folder or file looks for itself** ([`watch-picked.ts`](watch-picked.ts)): every two seconds it lists what it
-watches and reads size and time, at most 200 entries a look, and tells what changed as `rename` or `change`. The first look only
-records. Other programs write in a picked folder and nothing announces it.
+**A watcher in a picked folder hears the browser** ([`watch-heard.ts`](watch-heard.ts), over `DirectoryHandle.watch`), since
+other programs write there and no notice of the shim carries it. A change names a path to look at again, never what happened:
+a name that came, went or moved is `rename`; new content is `change`, or `rename` where a look finds the path gone. A new
+file therefore says `rename` alone, where Node on Linux adds a `change`. The app's own writes are heard from the browser
+alone, so once. When the browser lost track of a part, every name below it is listed (at most 200 listings) and told as
+`rename`. A watched file is its folder watched, filtered to its name. The watched folder going away says `rename` with its
+name and then nothing, as Node does; the browser's limit and a lost pick end the watcher with `'error'`. `watchFile` of a
+file there makes its `stat` when the watch says so, and once a minute besides.
+
+**Where the browser has no watch, and in a picked file, a watcher looks for itself** ([`watch-picked.ts`](watch-picked.ts)):
+every two seconds it lists what it watches and reads size and time, at most 200 entries a look, and tells what changed as
+`rename` or `change`. The first look only records.
 
 **`fs.watchFile` polls with `stat`, as Node's does** ([`watch-file.ts`](watch-file.ts)). It is libuv's `uv_fs_poll` told in
 JavaScript: the first `stat` is made at once, the next an `interval` after it began (5007 ms unless given, less the time the
@@ -536,6 +550,12 @@ too). macOS writes at the position given on a file opened to append, so there ea
 asynchronous ones, a WASIX program's included, take turns by a web lock named after the file; a synchronous one cannot wait
 its turn, so another realm's append between its two calls is written over. Windows puts a folder renamed onto a file in the
 file's place, so there both are looked at first and the answer is `ENOTDIR`.
+
+**Windows will not move what is open**, so `fs.rename` there gets past it ([`rename-over-open.ts`](rename-over-open.ts), which the
+WASI hosts share; [`open-moves.ts`](open-moves.ts)): an open file in the way is moved aside, its name taken, and then removed,
+and the open files of a renamed folder are closed and opened again by their new names, their calls waiting meanwhile. This
+covers files this realm opened with `fs.open` or `fs.promises.open`, in the app's files or a picked folder. A file another
+Worker, page or program holds open, one opened by `openSync` alone, and `renameSync` still fail `EPERM` or `EACCES` there.
 
 ## Large files on the page
 

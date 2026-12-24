@@ -10,6 +10,7 @@ import { encode, Mailbox, PLATFORM } from './port-mailbox.js'
 import type { CallBody, HandleDescriptor, Request, ServerMessage } from './orivon-server.js'
 import type { WireError } from './protocol.js'
 import { opensByName } from './by-name.js'
+import { PICKS } from './symbols.js'
 import { callDeadline } from './call-deadline.js'
 import { isWritableDescriptor, type Sending, sendingWritable } from './relayed-writable.js'
 import { holdHandle, kHandleRef, trackHandle } from '../net/handle-ref.js'
@@ -94,7 +95,7 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
         if (signal?.aborted === true) onAbort()
       })
       // An open file keeps nothing running, as in Node: only its calls in flight do.
-      if ('path' in body && body.path[0] === 'fs' && typeof value === 'object' && value !== null) holdHandle(value, false)
+      if ('path' in body && (body.path[0] === 'fs' || body.path[0] === 'picked') && typeof value === 'object' && value !== null) holdHandle(value, false)
       return value
     } finally {
       signal?.removeEventListener('abort', onAbort)
@@ -211,7 +212,8 @@ export function createOrivonClient (port: MessagePort, activity?: ClientActivity
     if (name === 'net' && (member === 'connect' || member === 'connectSecure')) return async (opts: unknown) => await callAbandonable([name, member], opts)
     return async (...args: unknown[]) => await call({ path: [name, member], args })
   }, new Map<symbol, () => unknown>([
-    [SYNCHRONOUS, () => synchronous], [SPAWN_SYNC, () => spawnSync], [CALL_BY, () => callBy], [STORE_CHANGE, () => storeChange], [STORE_SHARED, () => shared]
+    [SYNCHRONOUS, () => synchronous], [SPAWN_SYNC, () => spawnSync], [CALL_BY, () => callBy], [STORE_CHANGE, () => storeChange], [STORE_SHARED, () => shared],
+    [PICKS, () => (id: string, member: string, args: readonly unknown[]) => call({ path: ['picked', member], args: [id, ...args] })]
   ]))
 }
 

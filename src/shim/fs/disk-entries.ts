@@ -5,7 +5,6 @@
 
 import type { DirectoryEntry } from '../../contracts/handles.js'
 import { getOrivon } from '../orivon-global.js'
-import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import { guarded } from './paths.js'
 import { fsError, pathText, type FsCall } from './errors.js'
 import { onWindows } from './host-system.js'
@@ -27,7 +26,7 @@ function noteLacking (member: Member): void {
   else known.add(member)
 }
 
-const hasNoMethod = (error: unknown): boolean => /^orivon has no method/.test(String((error as { message?: unknown } | null)?.message))
+const hasNoMethod = (error: unknown): boolean => /^(orivon|the pick) has no method/.test(String((error as { message?: unknown } | null)?.message))
 
 /** A listing: the names, and what each is where the browser says. */
 export interface Listed {
@@ -89,11 +88,16 @@ export function listRootKindsSync (call: FsCall, api: string): Listed | undefine
 
 /** A picked folder's listing with its kinds; a picked file's folder, and a browser without them, answer names. */
 export async function listPickedKinds (target: PickedTarget, names: () => Promise<readonly string[]>): Promise<Listed> {
-  const resolved = resolvePickedPath(target.path)
-  if (resolved?.status !== 'pick' || resolved.entry.kind === 'file') return { names: await names() }
-  const { handle } = resolved.entry
+  const { folder } = target
+  if (folder === undefined) return { names: await names() }
   const at = target.rel === '' ? undefined : target.rel
-  return listedFrom(await guarded(async () => await (handle.readdir.bind(handle) as unknown as ReaddirKinds)(at, { kinds: true })))
+  try {
+    return listedFrom(await guarded(async () => await (folder.readdir.bind(folder) as unknown as ReaddirKinds)(at, { kinds: true })))
+  } catch (error) {
+    // In a Worker a picked file is found to be one only when the page is asked, and has no listing of its own there.
+    if (!hasNoMethod(error)) throw error
+    return { names: await names() }
+  }
 }
 
 /** Runs one call of `member`, answering false where the browser has none. */
@@ -188,9 +192,8 @@ export function diskRmdirSync (at: string, call: FsCall, api: string): boolean {
 
 /** Node's legacy `rmdir` of a picked path: in one step where the pick's folder has it, else as picked.ts makes it. */
 export async function removePickedFolder (target: PickedTarget, call: FsCall): Promise<void> {
-  const resolved = resolvePickedPath(target.path)
-  if (resolved?.status === 'pick' && resolved.entry.kind !== 'file' && target.rel !== '') {
-    const { handle } = resolved.entry
+  const handle = target.folder
+  if (handle !== undefined && target.rel !== '') {
     const rmdir = (handle as { rmdir?: (path: string) => Promise<void> }).rmdir
     if (typeof rmdir === 'function' && await ask('rmdir', call, async () => { await rmdir.call(handle, target.rel) })) return
   }

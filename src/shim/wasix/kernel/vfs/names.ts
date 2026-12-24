@@ -7,6 +7,7 @@ import { ask, statIfPresent } from './host.js'
 import type { MemoryFs } from './memory.js'
 import { createHardLink, createLink, fileAt, linkAt, sameFile } from './links.js'
 import { expectedFolderAbove } from './places.js'
+import { renameOverOpen } from '../../../fs/rename-over-open.js'
 import { MAX_PATH } from './walk.js'
 import type { Found, Vfs } from './vfs.js'
 
@@ -180,30 +181,14 @@ export async function renamePath (vfs: Vfs, fromBase: string, from: string, toBa
   })
 }
 
-/**
- * Linux moves a file onto one that is open, and a folder with open files in it. Windows refuses both, so there the open file
- * is moved out of the way and removed once its name is taken, and the folder's files are given back and opened again by
- * their new names when next used. Between the two moves of the first the name leads nowhere, which another program can see.
- */
+/** A rename past the files this program holds open, where the system will not move them (../../../fs/rename-over-open.ts). */
 async function move (vfs: Vfs, from: string, to: string): Promise<void> {
-  const rename = async (source: string, target: string): Promise<void> => { await ask(async () => { await vfs.fs.rename(source, target) }) }
-  try {
-    await rename(from, to)
-  } catch (error) {
-    if (!isErrno(error, 'EPERM') && !isErrno(error, 'EACCES') && !isErrno(error, 'EBUSY')) throw error
-    if (vfs.handles.holds(to)) {
-      const aside = `${to}.replaced-${crypto.randomUUID()}`
-      await rename(to, aside)
-      try {
-        await rename(from, to)
-      } catch (again) {
-        await rename(aside, to)
-        throw again
-      }
-      await ask(async () => { await vfs.fs.rm(aside) })
-    } else if (await vfs.handles.giveBackIn(from)) await rename(from, to)
-    else throw error
-  }
+  await renameOverOpen({
+    rename: async (source, target) => { await ask(async () => { await vfs.fs.rename(source, target) }) },
+    rm: async (path) => { await ask(async () => { await vfs.fs.rm(path) }) },
+    holds: (key) => vfs.handles.holds(key),
+    giveBackIn: async (folder) => await vfs.handles.giveBackIn(folder)
+  }, from, to, (error) => isErrno(error, 'EPERM') || isErrno(error, 'EACCES') || isErrno(error, 'EBUSY'))
 }
 
 /** Why a rename failed, as Linux says it: a host system may word the same refusal otherwise. */

@@ -66,7 +66,7 @@ export function blockingOpener (): ((path: string, flags: string) => SyncFileHan
 }
 
 /** The flags that open the same file a second time: it must not be truncated or refused for existing. */
-function reopenFlags (flags: string): string {
+export function reopenFlags (flags: string): string {
   if (flags === CREATE_IN_PLACE || /^(w|xw)/.test(flags)) return 'r+'
   if (/^(ax|xa)/.test(flags)) return flags.includes('+') ? 'a+' : 'a'
   return flags

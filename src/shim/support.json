@@ -10,9 +10,16 @@
       "rows": [
         {
           "level": "full",
-          "members": ["close", "fsync", "ftruncate", "rename", "unlink", "read", "write"],
+          "members": ["close", "fsync", "ftruncate", "unlink", "read", "write"],
           "note": "",
           "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["rename"],
+          "note": "Moves a file or folder as Node does. On Windows, which will not move what is open, the files this realm holds open are moved past (of two names for a moment the target leads nowhere, which another program can see); `renameSync`, a descriptor from `openSync` alone and a file another Worker or program holds still fail while the file is open.",
+          "report": "on Windows a rename of what another Worker holds open fails",
           "absent": false
         },
         {
@@ -170,7 +177,7 @@
         {
           "level": "different",
           "members": ["watch"],
-          "note": "Sees only the writes your own site made. In a folder or file the person picked, where other programs write too, it looks every two seconds instead, at most 200 calls a look, so a large tree is covered over several looks and a change in it is told later, and tells what changed. A folder listed like one it is in, as a link back to it is, is not walked.",
+          "note": "Sees only the writes your own site made. In a folder the person picked it hears the browser's own watch, so what other programs write is heard too, each change once: `rename` for a name that came, went or moved and `change` for new content, where a new file says `rename` alone and, after more changes than the browser keeps, every name below is told as `rename` and a removed one is not named. The watch starts a moment after the call, and ends with an `error` event at the browser's limit of watched folders (`ENOSPC`) or when the pick is lost (`ENOENT`). A symbolic link is not followed. In a picked file, and in a browser with no watch, it looks every two seconds instead, at most 200 calls a look, so a large tree is told of later.",
           "report": "writes made outside this site are missed",
           "absent": false
         },
@@ -331,7 +338,7 @@
         {
           "level": "different",
           "members": ["watchFile", "unwatchFile"],
-          "note": "Poll with `stat` as Node does: the first stat at once, then one an `interval` after it began (5007 ms by default), one poller for a path whatever its listeners, and a path with no file answers an all-zero `Stats`. The `Stats` are this shim's, so a change of size, kind or modification time is heard, where Node also hears one of owner or permissions. Each stat is a call to `orivon.fs`, and a browser slows the timers of a hidden page to one a second.",
+          "note": "Poll with `stat` as Node does: the first stat at once, then one an `interval` after it began (5007 ms by default), one poller for a path whatever its listeners, and a path with no file answers an all-zero `Stats`. A file in a picked folder the browser watches is stat when a change is heard, sooner than the interval, and otherwise once a minute or an `interval`, whichever is longer. The `Stats` are this shim's, so a change of size, kind or modification time is heard, where Node also hears one of owner or permissions. Each stat is a call to `orivon.fs`, and a browser slows the timers of a hidden page to one a second.",
           "report": "polls with stat; owner and permission changes are not heard",
           "absent": false
         },
@@ -358,9 +365,16 @@
       "rows": [
         {
           "level": "full",
-          "members": ["rename", "unlink"],
+          "members": ["unlink"],
           "note": "",
           "report": "",
+          "absent": false
+        },
+        {
+          "level": "different",
+          "members": ["rename"],
+          "note": "Moves a file or folder as Node does. On Windows, which will not move what is open, the files this realm holds open are moved past (of two names for a moment the target leads nowhere, which another program can see); `renameSync`, a descriptor from `openSync` alone and a file another Worker or program holds still fail while the file is open.",
+          "report": "on Windows a rename of what another Worker holds open fails",
           "absent": false
         },
         {
@@ -450,7 +464,7 @@
         {
           "level": "different",
           "members": ["watch"],
-          "note": "Sees only the writes your own site made. In a folder or file the person picked, where other programs write too, it looks every two seconds instead, at most 200 calls a look, so a large tree is covered over several looks and a change in it is told later, and tells what changed. A folder listed like one it is in, as a link back to it is, is not walked.",
+          "note": "Sees only the writes your own site made. In a folder the person picked it hears the browser's own watch, so what other programs write is heard too, each change once: `rename` for a name that came, went or moved and `change` for new content, where a new file says `rename` alone and, after more changes than the browser keeps, every name below is told as `rename` and a removed one is not named. The watch starts a moment after the call, and ends with an `error` event at the browser's limit of watched folders (`ENOSPC`) or when the pick is lost (`ENOENT`). A symbolic link is not followed. In a picked file, and in a browser with no watch, it looks every two seconds instead, at most 200 calls a look, so a large tree is told of later.",
           "report": "writes made outside this site are missed",
           "absent": false
         },
