@@ -9,8 +9,9 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { builtinModules, createRequire } from 'node:module'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { OnResolveArgs, OnResolveResult, Plugin, PluginBuild, TransformFailure } from 'esbuild'
+import type { BuildOptions, OnResolveArgs, OnResolveResult, Plugin, PluginBuild, TransformFailure } from 'esbuild'
 import { globalBindingsStep } from './global-bindings.ts'
+import { bareGlobalsStep, withBareGlobals } from './bare-globals-step.ts'
 import { FEATURE_MODULES, namedFeaturesStep } from './named-features.ts'
 import { carryMapped as mapped } from './carry-mapped.ts'
 import { carryContext as carry, registerContext } from './context-step.ts'
@@ -311,6 +312,12 @@ function shimPackages (): Set<string> {
   return seen
 }
 
+/** True where every entry of a build is a file of the shim itself. */
+function isShimScript (entries: BuildOptions['entryPoints']): boolean {
+  const files = Array.isArray(entries) ? entries.map((entry) => typeof entry === 'string' ? entry : entry.in) : Object.values(entries ?? {})
+  return files.length > 0 && files.every((file) => resolve(file).startsWith(SHIM_DIR))
+}
+
 /**
  * True for a file of the shim or of a package the shim depends on: those run in a page, so a
  * package's `browser` field applies to them. Another package of this checkout does not.
@@ -526,11 +533,15 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
           return { contents: format === 'esm' ? source : classicEngine(source), loader: 'js', resolveDir: dirname(args.path) }
         })
       }
+      // A page's bundle may run where nothing installed Node's globals (a Worker the app starts itself). A bundle for
+      // Node has them, one with shared modules runs in the realms the boot gave them to, and the shim's own Worker
+      // scripts install theirs (worker/early-globals.ts).
+      const bare = build.initialOptions.platform !== 'node' && options.modules !== 'shared' && !isShimScript(build.initialOptions.entryPoints)
       // Every change to an app's own files is a step of this one pass, in the order given.
       // An Electron app's processes are listed in its manifest and built by their own builds (`dirname`).
       const forked = options.dirname === undefined ? [registerChildModules(build, options, TABLE.virtualRoot, join(SHIM_DIR, 'child-signals-install.ts'), (each) => [orivonShimPlugin(each)]).step] : []
       const warned = options.builds === undefined && !takesNodeBuilds(options.builds, options.role) ? [registerBrowserBuildsWarning(build, isShimTree, pooled ? THREAD_POOLS : undefined)] : []
-      registerSourcePass(build, PACKAGE_SOURCES, [...warned, ...optional.steps, ...forked, ...(options.dirname === undefined && options.role !== 'preload' ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : []), namedFeaturesStep(build, options.modules === 'shared', isShimTree), globalBindingsStep(build, isShimTree), requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree), ...(context.step === undefined ? [] : [context.step])])
+      registerSourcePass(build, PACKAGE_SOURCES, [...warned, ...optional.steps, ...forked, ...(options.dirname === undefined && options.role !== 'preload' ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : []), namedFeaturesStep(build, options.modules === 'shared', isShimTree), globalBindingsStep(build, isShimTree), ...(bare ? [bareGlobalsStep(build, isShimTree)] : []), requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree), ...(context.step === undefined ? [] : [context.step])])
       build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join(SHIM_DIR, FEATURE_MODULES[args.path as keyof typeof FEATURE_MODULES]) } : undefined)
       const packageRows: Record<string, Promise<Awaited<ReturnType<PluginBuild['resolve']>>>> = {}
       // `Atomics.wait` where the app's graph names it (polyfills/atomics-wait.ts); elsewhere an empty module stands in, so
@@ -602,7 +613,8 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
         const source = readFileSync(args.path, 'utf8')
         try {
           const { code } = await build.esbuild.transform(source, { loader: 'ts', tsconfigRaw: shimTsconfigRaw, sourcefile: args.path, sourcemap })
-          return { contents: withNotice(await context.shimFile(code, args.path)), loader: 'js' }
+          const given = bare && !args.path.endsWith('bare-globals.ts') ? await withBareGlobals(build, code, 'js') ?? code : code
+          return { contents: withNotice(await context.shimFile(given, args.path)), loader: 'js' }
         } catch (failure) {
           const errors = (failure as Partial<TransformFailure>).errors
           if (errors === undefined) throw failure

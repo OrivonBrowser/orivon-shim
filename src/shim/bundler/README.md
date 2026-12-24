@@ -86,6 +86,11 @@ A file that names a member Node has on a global and a page lacks is given it ([`
 `named-features.ts` imports the file that adds it, and `global-bindings.ts`, in a file that names `brotli`, binds
 `CompressionStream` and `DecompressionStream` to classes that take it.
 
+A Worker the app starts itself (`new Worker(url)`) has none of Node's globals: nothing installed them there. In a
+page's bundle, each module of the shim and of its dependencies that reads `process`, `global`, `Buffer` or
+`setImmediate` imports [`../bare-globals.ts`](../bare-globals.ts) first, which installs them where there is no
+`process` and no `window`. The app's own code there gets them from that moment, not before.
+
 
 A bundle split into chunks needs the file beside the chunk that holds the engine; a single-file
 bundle needs it beside that file. `loadSqliteEngine({ wasmBinary })` in a ready module of the app's

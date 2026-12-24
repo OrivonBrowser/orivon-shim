@@ -17,6 +17,7 @@ export const FEATURE_MODULES = {
   'orivon-node-shim/util': 'polyfills/util.ts',
   'orivon-node-shim/process-bindings': 'polyfills/process-bindings.ts',
   'orivon-node-shim/os-interfaces': 'polyfills/os-interfaces.ts',
+  'orivon-node-shim/bare-globals': 'bare-globals.ts',
   'orivon-node-shim/event-target-listeners': 'polyfills/event-target-listeners.ts',
   'orivon-node-shim/global-ports': 'node-globals/ports.ts',
   'orivon-node-shim/global-stream-from': 'node-globals/stream-from.ts',
