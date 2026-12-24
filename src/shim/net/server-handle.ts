@@ -3,7 +3,7 @@
 // was asked and the browser is asked at `listen`, so a taken or refused port is the server's 'error', not this
 // call's number. What cannot bind at all is the number Node answers.
 
-import { scopeForHost } from '../bind-scope.js'
+import { bindTarget } from '../bind-scope.js'
 import { isIP } from './isip.js'
 
 const EACCES = -13
@@ -29,7 +29,7 @@ export function listenSpec (value: unknown): HandleSpec | undefined {
 /** The negative error number of a bind of `port` at `address` that cannot succeed, or `undefined`. */
 export function bindRefusal (address: string | undefined, port: number, fd: unknown): number | undefined {
   if (typeof fd === 'number' && fd >= 0) return EINVAL
-  if (address !== undefined && scopeForHost(address) === undefined) return isIP(address) === 0 ? EINVAL : EADDRNOTAVAIL
+  if (address !== undefined && bindTarget(address) === undefined) return isIP(address) === 0 ? EINVAL : EADDRNOTAVAIL
   if (port > 0 && port < 1024) return EACCES
   return undefined
 }
