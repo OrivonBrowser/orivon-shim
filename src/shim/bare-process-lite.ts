@@ -3,7 +3,7 @@
 // imports ./bare-globals.ts, which puts the whole process in this one's place (bundler/bare-globals-step.ts).
 
 import { nodeVersion } from './node-builtin-exports.generated.json'
-import { VIRTUAL_ROOT } from './virtual-root.js'
+import { VIRTUAL_ROOT, VIRTUAL_TMPDIR } from './virtual-root.js'
 
 const realm = globalThis as unknown as Record<string | symbol, unknown>
 
@@ -20,8 +20,12 @@ const stream = (print: (text: string) => void): object => ({
 if (realm['window'] === undefined && realm['process'] === undefined) {
   const process = {
     [LITE]: true,
-    env: {},
-    argv: ['node'],
+    // The variables the whole process starts with (globals.ts, which is serialised and may name no module's value).
+    env: {
+      HOME: VIRTUAL_ROOT, USERPROFILE: VIRTUAL_ROOT, APPDATA: VIRTUAL_ROOT, TMPDIR: VIRTUAL_TMPDIR, TMP: VIRTUAL_TMPDIR, TEMP: VIRTUAL_TMPDIR,
+      PATH: '/usr/local/bin:/usr/bin:/bin', USER: 'user', LOGNAME: 'user', SHELL: '/bin/sh', LANG: 'C.UTF-8', PWD: VIRTUAL_ROOT
+    },
+    argv: [],
     execArgv: [],
     platform: 'linux',
     arch: 'x64',

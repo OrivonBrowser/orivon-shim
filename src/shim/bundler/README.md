@@ -101,9 +101,13 @@ page's bundle, each module of the shim and of its dependencies that reads `proce
 [`../bare-buffer.ts`](../bare-buffer.ts) for `Buffer`, [`../bare-globals.ts`](../bare-globals.ts) for the whole
 process, and [`../bare-process-lite.ts`](../bare-process-lite.ts) for the modules listed there, which ask for little of
 it, so that a page of `path`, `util` or `events` alone does not carry the whole. A bundle with a module that needs the
-whole process has it in place of the lite one. The app's own code there gets them from that moment, not before, and in
-a bundle of the listed modules alone its `process` is the lite one.
+whole process has it in place of the lite one.
 
+A file of the app's own, or of one of its packages, is given the same imports by what it names, so it has them from its
+first line. `process.env`, `platform`, `arch`, `cwd()`, `nextTick`, `version`, `versions.node`, `argv` and `execArgv`
+are the lite process's. Any other member, `process` as a value or a computed member takes the whole process, `Buffer`
+takes `bare-buffer.ts`, and `global`, `setImmediate` and `clearImmediate` take the whole. `typeof` of a bare name takes
+nothing. The builds of a child take nothing for these files: its host installs the globals.
 
 A bundle split into chunks needs the file beside the chunk that holds the engine; a single-file
 bundle needs it beside that file. `loadSqliteEngine({ wasmBinary })` in a ready module of the app's

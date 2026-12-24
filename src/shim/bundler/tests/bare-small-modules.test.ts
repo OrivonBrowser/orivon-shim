@@ -3,9 +3,9 @@
 // (../../bare-process-lite.ts).
 
 import { fileURLToPath } from 'node:url'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { createContext, runInContext } from 'node:vm'
 import esbuild from 'esbuild'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -14,10 +14,14 @@ import { orivonShimPlugin } from '../esbuild-plugin.js'
 const dirs: string[] = []
 afterAll(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }) })
 
-async function bundled (source: string, minify = false): Promise<{ text: string, inputs: string[] }> {
+async function bundled (source: string, minify = false, files: Record<string, string> = {}): Promise<{ text: string, inputs: string[] }> {
   const dir = mkdtempSync(join(tmpdir(), 'orivon-small-'))
   dirs.push(dir)
   writeFileSync(join(dir, 'entry.mjs'), source)
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true })
+    writeFileSync(join(dir, name), text)
+  }
   const built = await esbuild.build({
     entryPoints: [join(dir, 'entry.mjs')], bundle: true, platform: 'browser', format: 'iife', write: false, logLevel: 'silent', minify, metafile: true,
     plugins: [orivonShimPlugin()], nodePaths: [fileURLToPath(new URL('../../../../node_modules', import.meta.url))]
@@ -73,5 +77,64 @@ describe('a bundle that needs the whole process', () => {
     const scope = workerScope([])
     runInContext((await bundled("import path from 'path'\nimport { Readable } from 'stream'\nself.done = [path.resolve('a'), typeof process.hrtime, typeof process.on('x', () => {}).listenerCount, process.listenerCount('x'), typeof Readable, typeof Buffer]\n")).text, scope)
     expect(JSON.parse(JSON.stringify(scope.done))).toEqual(['/orivon/app/a', 'function', 'function', 1, 'function', 'function'])
+  }, 120_000)
+})
+
+/** What a bundle was given: the files that install Node's globals. */
+const installers = (inputs: readonly string[]): string[] => inputs.flatMap((input) => /src\/shim\/(bare-(?:globals|process-lite|buffer))\.ts$/.exec(input)?.[1] ?? []).sort()
+
+async function inBareWorker (source: string, files?: Record<string, string>): Promise<{ answer: unknown, installed: string[] }> {
+  const scope = workerScope([])
+  const built = await bundled(source, false, files)
+  runInContext(built.text, scope)
+  const done = await (scope.done as Promise<unknown>)
+  return { answer: done === undefined ? undefined : JSON.parse(JSON.stringify(done)), installed: installers(built.inputs) }
+}
+
+/** The app's own lines in a plain Worker: what they ask, what they are given and what they read. */
+// The whole process takes the lite one's place, so it comes with it; `Buffer`'s own modules ask only the lite one.
+const LITE = ['bare-process-lite']
+const WHOLE = ['bare-globals', 'bare-process-lite']
+const BUFFER = ['bare-buffer', 'bare-process-lite']
+
+const OWN: ReadonlyArray<readonly [string, string, readonly string[], unknown]> = [
+  ['names none of them', 'self.done = 1', [], 1],
+  ['only asks whether there is one', "self.done = [typeof process, typeof Buffer, typeof globalThis.setImmediate]", [], ['undefined', 'undefined', 'undefined']],
+  ['reads what the lite process has', 'self.done = [process.env.HOME, process.cwd(), process.platform, globalThis.process.arch, process.versions.node.length > 0, process.argv.length]', LITE, ['/orivon/app', '/orivon/app', 'linux', 'x64', true, 0]],
+  ['reads another member', 'self.done = [typeof process.hrtime, process.env.HOME]', WHOLE, ['function', '/orivon/app']],
+  ['reads another version', 'self.done = typeof process.versions.openssl', WHOLE, 'string'],
+  ['hands process on', 'const of = (given) => typeof given.memoryUsage; self.done = of(process)', WHOLE, 'function'],
+  ['reads a computed member', "const name = 'emit' + 'Warning'; self.done = [typeof process[name], process.listenerCount('warning')]", WHOLE, ['function', 1]],
+  ['names Buffer', "self.done = Buffer.from('hi').toString('hex')", BUFFER, '6869'],
+  ['writes Buffer out in full', 'self.done = globalThis.Buffer.alloc(2).length', BUFFER, 2],
+  ['names setImmediate and global', 'self.done = new Promise((resolve) => setImmediate(() => resolve(global === globalThis)))', WHOLE, true]
+]
+
+describe.each(OWN)('a plain Worker of the app\'s that %s', (_name, source, installed, answer) => {
+  it('is given what it names and no more, from its first line', async () => {
+    expect(await inBareWorker(source)).toEqual({ answer, installed })
+  }, 120_000)
+})
+
+describe('the app\'s packages and the two processes', () => {
+  it('gives a package of the app\'s what it names, an ES module or CommonJS', async () => {
+    const built = await inBareWorker("import named from 'uses-buffer'\nself.done = named\n", {
+      'node_modules/uses-buffer/index.js': "const hex = Buffer.from('a').toString('hex')\nmodule.exports = [hex, typeof process.hrtime]\n"
+    })
+    expect(built).toEqual({ answer: ['61', 'function'], installed: ['bare-buffer', 'bare-globals', 'bare-process-lite'] })
+  }, 120_000)
+
+  it('keeps a variable set on the lite process when the whole one takes its place', async () => {
+    const { answer } = await inBareWorker("import './first.mjs'\nimport seen from './second.mjs'\nself.done = seen\n", {
+      'first.mjs': "process.env.SET = 'kept'\nglobalThis.held = process.env\n",
+      'second.mjs': 'export default [process.env.SET, typeof process.hrtime, process.env === globalThis.held]\n'
+    })
+    expect(answer).toEqual(['kept', 'function', true])
+  }, 120_000)
+
+  it('starts both with the same variables', async () => {
+    const lite = await inBareWorker('self.done = process.env')
+    const whole = await inBareWorker('self.done = [process.env, typeof process.hrtime]')
+    expect((whole.answer as unknown[])[0]).toEqual(lite.answer)
   }, 120_000)
 })

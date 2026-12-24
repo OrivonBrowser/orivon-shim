@@ -10,7 +10,10 @@ const realm = globalThis as unknown as Record<string, unknown> & { window?: unkn
 
 if (realm.window === undefined && (realm.process === undefined || realm.process[LITE] === true)) {
   // What ./bare-process-lite.ts gave goes first: the whole process takes its place.
-  if (realm.process !== undefined) for (const name of ['process', 'global', 'setImmediate', 'clearImmediate']) Reflect.deleteProperty(realm, name)
+  const lite = realm.process as { env: Record<string, string>, argv: string[] } | undefined
+  if (lite !== undefined) for (const name of ['process', 'global', 'setImmediate', 'clearImmediate']) Reflect.deleteProperty(realm, name)
   realm[BARE as unknown as string] = true
   installGlobals({ root: VIRTUAL_ROOT, tmpdir: VIRTUAL_TMPDIR, node: NODE_IDENTITY }, realm as unknown as GlobalsTarget)
+  // A module that ran before may hold these two, or have set a variable: the whole process keeps them.
+  if (lite !== undefined) Object.assign(realm.process as object, { env: Object.assign(lite.env, { ...(realm.process as unknown as typeof lite).env, ...lite.env }), argv: lite.argv })
 }

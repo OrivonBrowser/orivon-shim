@@ -133,21 +133,53 @@ var LITE_MODULES = [
   "polyfills/assert/call-tracker",
   "polyfills/assert/equality"
 ].map((name) => `/src/shim/${name}.ts`).concat(["/minimatch/dist/esm/index.js", "/available-typed-arrays/index.js", "/which-typed-array/index.js", "/util/util.js"]);
+var APP_LITE = /^\??\.(?:(?:env|platform|arch|cwd|nextTick|version|argv|execArgv)\b|versions\??\.node\b)/;
 var NEEDS_NO_BUFFER = "/src/shim/polyfills/deep-equal.ts";
 var NAMES2 = ["global", "process", "Buffer", "setImmediate", "clearImmediate"];
 var MENTIONED = new RegExp(`\\b(?:${NAMES2.join("|")})\\b`);
 var PROBES2 = Object.fromEntries(NAMES2.map((name) => [name, `__orivon_shim_bare_${name}`]));
 var WRITTEN_OUT = /\b(?:globalThis|self)\??\.(process|Buffer|setImmediate)\b/g;
+var APP_WRITTEN_OUT = new RegExp(`\\b(?:globalThis|self)\\??\\.(${NAMES2.join("|")})\\b`, "g");
+var PROBE_USE = new RegExp(`\\b__orivon_shim_bare_(${NAMES2.join("|")})\\b`, "g");
 var answers = /* @__PURE__ */ new Map();
-async function withBareGlobals(build, source, loader, file, module) {
+function shimWants(file) {
+  const lite = LITE_MODULES.some((end) => file.endsWith(end));
+  const noBuffer = file.endsWith(NEEDS_NO_BUFFER);
+  return {
+    kind: `shim ${String(lite)} ${String(noBuffer)}`,
+    choose: (code) => {
+      const read3 = new Set(NAMES2.filter((name) => code.includes(PROBES2[name])));
+      for (const [, name] of code.matchAll(WRITTEN_OUT)) read3.add(name);
+      const buffer = read3.delete("Buffer") && !noBuffer;
+      return [...read3.size === 0 ? [] : [lite ? BARE_PROCESS_LITE : BARE_GLOBALS], ...buffer ? [BARE_BUFFER] : []];
+    }
+  };
+}
+var APP_WANTS = {
+  kind: "app",
+  choose: (code) => {
+    let lite = false;
+    let whole = false;
+    let buffer = false;
+    const probed = code.replace(APP_WRITTEN_OUT, (_, name) => PROBES2[name]);
+    for (const use of probed.matchAll(PROBE_USE)) {
+      const name = use[1];
+      const after = probed.slice(use.index + use[0].length, use.index + use[0].length + 32);
+      if (!/^\s*(?:[.[(]|\?\.)/.test(after) && /typeof\s*\(?\s*$/.test(probed.slice(Math.max(0, use.index - 12), use.index))) continue;
+      if (name === "Buffer") buffer = true;
+      else if (name === "process" && APP_LITE.test(after)) lite = true;
+      else whole = true;
+    }
+    return [...whole ? [BARE_GLOBALS] : lite ? [BARE_PROCESS_LITE] : [], ...buffer ? [BARE_BUFFER] : []];
+  }
+};
+async function withBareGlobals(build, source, loader, file, module, app) {
   if (!MENTIONED.test(source)) return void 0;
-  const path = file.replaceAll("\\", "/");
-  const lite = LITE_MODULES.some((end) => path.endsWith(end));
-  const noBuffer = path.endsWith(NEEDS_NO_BUFFER);
-  const key = `${loader}\0${String(lite)}${String(noBuffer)}\0${source}`;
+  const wants = app === true ? APP_WANTS : shimWants(file.replaceAll("\\", "/"));
+  const key = `${loader}\0${wants.kind}\0${source}`;
   let answer = answers.get(key);
   if (answer === void 0) {
-    answer = readAnswer(build, source, loader, lite, noBuffer, module);
+    answer = readAnswer(build, source, loader, wants.choose, module);
     answers.set(key, answer);
   }
   try {
@@ -157,12 +189,9 @@ async function withBareGlobals(build, source, loader, file, module) {
     return void 0;
   }
 }
-async function readAnswer(build, source, loader, lite, noBuffer, known) {
+async function readAnswer(build, source, loader, choose, known) {
   const { code } = await build.esbuild.transform(source, { loader, define: PROBES2, logLevel: "silent" });
-  const read3 = new Set(NAMES2.filter((name) => code.includes(PROBES2[name])));
-  for (const [, name] of code.matchAll(WRITTEN_OUT)) read3.add(name);
-  const buffer = read3.delete("Buffer") && !noBuffer;
-  const wanted2 = [...read3.size === 0 ? [] : [lite ? BARE_PROCESS_LITE : BARE_GLOBALS], ...buffer ? [BARE_BUFFER] : []];
+  const wanted2 = choose(code);
   if (wanted2.length === 0) return void 0;
   const module = known ?? await isModule(build, source, loader);
   return afterPrologue(source, wanted2.map((name) => module ? `import ${JSON.stringify(name)};` : `require(${JSON.stringify(name)});`).join(""));
@@ -171,10 +200,10 @@ async function isModule(build, source, loader) {
   const built = await build.esbuild.build({ stdin: { contents: source, loader, sourcefile: "file" }, metafile: true, write: false, bundle: false, logLevel: "silent" });
   return Object.values(built.metafile.inputs)[0]?.format === "esm";
 }
-function bareGlobalsStep(build, isShimTree2) {
+function bareGlobalsStep(build, isShimTree2, app) {
   return {
-    wants: (source, file) => MENTIONED.test(source) && isShimTree2(file),
-    apply: async (source, file, loader) => await withBareGlobals(build, source, loader, file)
+    wants: (source, file) => MENTIONED.test(source) && (app || isShimTree2(file)),
+    apply: async (source, file, loader) => await withBareGlobals(build, source, loader, file, void 0, isShimTree2(file) ? void 0 : true)
   };
 }
 
@@ -3282,7 +3311,7 @@ function orivonShimPlugin(options = {}) {
       const workerRuntimeUse = options.workerRuntimeUse ?? { found: false };
       const forked = options.dirname === void 0 ? [registerChildModules(build, { ...options, workerRuntimeUse }, TABLE.virtualRoot, join13(SHIM_DIR2, "child-signals-install.ts"), (each) => [orivonShimPlugin(each)]).step] : [];
       const warned = options.builds === void 0 && !takesNodeBuilds(options.builds, options.role) ? [registerBrowserBuildsWarning(build, isShimTree, pooled ? THREAD_POOLS : void 0)] : [];
-      registerSourcePass(build, PACKAGE_SOURCES, [...warned, ...optional.steps, ...forked, ...options.dirname === void 0 && options.role !== "preload" ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : [], namedFeaturesStep(build, options.modules === "shared", isShimTree), globalBindingsStep(build, isShimTree), ...bare2 ? [bareGlobalsStep(build, isShimTree)] : [], requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree), ...context.step === void 0 ? [] : [context.step], ...pools, requireEsm.step]);
+      registerSourcePass(build, PACKAGE_SOURCES, [...warned, ...optional.steps, ...forked, ...options.dirname === void 0 && options.role !== "preload" ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : [], namedFeaturesStep(build, options.modules === "shared", isShimTree), globalBindingsStep(build, isShimTree), ...bare2 ? [bareGlobalsStep(build, isShimTree, options.shared === void 0)] : [], requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree), ...context.step === void 0 ? [] : [context.step], ...pools, requireEsm.step]);
       if (options.workerRuntime === "file" && options.modules !== "shared") {
         build.initialOptions.metafile = true;
         registerWorkerRuntimeFile(build, options.shared?.from ?? "", workerRuntimeUse);
