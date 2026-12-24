@@ -47,6 +47,10 @@ export interface SystemPlace {
   focused (): boolean
   /** Whether the window holds a document the app's page did not join from: another site's, or one that has loaded. */
   elsewhere (): boolean
+  /** The window's document; `null` where it shows another site, which answers none. */
+  document (): unknown
+  /** Whether a document has taken the place of the blank one: the person allowed the window. */
+  committed (): boolean
   /** Calls `heard` for the focus and size events of the page's `window`, once for each document. */
   listen (realm: RealmGlobal, heard: (event: 'focus' | 'blur' | 'resize') => void): void
   /**
@@ -165,6 +169,10 @@ export function openSystemWindow (tab: RealmGlobal, url: string, size: { width: 
     },
     focus () { child.focus() },
     focused () { return joined && !child.closed && here() && pageFocused(child.document) },
+    document: documentNow,
+    committed () {
+      try { return (child as unknown as { location: Location }).location.href !== 'about:blank' } catch { return !child.closed }
+    },
     elsewhere () {
       if (child.closed) return false
       if (!here()) return true

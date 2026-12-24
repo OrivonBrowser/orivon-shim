@@ -346,6 +346,82 @@ describe('a window of the system', () => {
     expect([...inert]).toEqual([])
   })
 
+  /** The window's document has loaded: the person allowed it, and its boot has not joined. */
+  const loadedThere = (popup: Child): void => {
+    popup.load()
+    Object.assign(popup.document as object, { readyState: 'complete', URL: 'https://app.example/worker.html' })
+  }
+
+  it('shows the page last asked for where the person refuses the window', async () => {
+    const made = make()
+    const { window } = await second(made)
+    void window.loadURL('app://bundle/index.html').catch(() => {})
+    await made.tasks.drain()
+    made.popup.closed = true
+    await made.look()
+    expect(made.added.map((frame) => frame.attributes['src'])).toEqual(['https://app.example/index.html'])
+  })
+
+  it('that the person closed while its page was loading is closed, and the next one is still asked for', async () => {
+    const made = make()
+    const { window } = await second(made)
+    loadedThere(made.popup)
+    Object.assign(made.popup.document as object, { readyState: 'loading' })
+    await made.look()
+    made.popup.closed = true
+    await made.look()
+    expect([window.isDestroyed(), made.added.length]).toEqual([true, 0])
+    Object.assign(made.popup, { closed: false })
+    await second(made)
+    expect(made.realm.opened).toHaveLength(2)
+  })
+
+  it('whose page loads without joining the app says the load failed', async () => {
+    const made = make()
+    const { window } = await second(made)
+    const failed: unknown[] = []
+    window.webContents.on('did-fail-load', (_event: unknown, code: number) => { failed.push(code) })
+    loadedThere(made.popup)
+    await made.look()
+    await made.look()
+    expect(failed).toEqual([-2])
+  })
+
+  it('whose next page loads without joining says so once the page before it has gone', async () => {
+    const made = make()
+    const { window } = await second(made)
+    await made.join(made.popup)
+    const failed: unknown[] = []
+    window.webContents.on('did-fail-load', (_event: unknown, code: number) => { failed.push(code) })
+    Object.assign(made.popup.document as object, { readyState: 'complete', URL: 'https://app.example/worker.html' })
+    // orivon:locked-global -- a fake window of this test's own, whose address can be set as a window's can
+    Object.defineProperty(made.popup, 'location', { configurable: true, value: { href: 'https://app.example/worker.html' } })
+    void window.loadURL('app://bundle/index.html').catch(() => {})
+    await made.tasks.drain()
+    await made.look()
+    expect(failed).toEqual([])
+    // orivon:locked-global -- a fake window of this test's own, given the document of the page that did not join
+    Object.defineProperty(made.popup, 'document', { configurable: true, value: { readyState: 'complete', URL: 'https://app.example/index.html' } })
+    await made.look()
+    await made.look()
+    expect(failed).toEqual([-2])
+  })
+
+  it('loads a page of the app again once the window has gone to another site', async () => {
+    const made = make()
+    const { window } = await second(made)
+    await made.join(made.popup)
+    const set: string[] = []
+    const failed: string[] = []
+    // orivon:locked-global -- a fake window of this test's own, made to answer as another site's does
+    Object.defineProperty(made.popup, 'document', { configurable: true, get: () => { throw new Error('cross-origin') } })
+    // orivon:locked-global -- a fake window of this test's own, made to answer as another site's does
+    Object.defineProperty(made.popup, 'location', { configurable: true, get: () => ({ get href (): string { throw new Error('cross-origin') }, set href (to: string) { set.push(to) } }) })
+    void window.loadURL('app://bundle/index.html').catch((error: Error) => { failed.push(error.message) })
+    await made.tasks.drain()
+    expect([set, failed]).toEqual([['https://app.example/index.html'], []])
+  })
+
   it('says once what a page cannot do to it', async () => {
     const made = make()
     const { window } = await second(made)
