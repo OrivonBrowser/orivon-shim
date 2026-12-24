@@ -29,13 +29,15 @@ const CONFIG: BootConfig = {
 interface FakeFrame { readonly attributes: Record<string, string>, readonly style: { cssText: string }, setAttribute: (n: string, v: string) => void, addEventListener: () => void }
 
 /** A window the fake browser made: an empty document until `load`, and what a page asked of it. */
-type Child = FakeWindow & { closed: boolean, asked: string[], load: () => void, close: () => void }
+type Child = FakeWindow & { closed: boolean, asked: string[], navigates: Array<() => void>, load: () => void, close: () => void }
 
 function child (): Child {
   const made = fakeWindow('about:blank') as Child
   Object.assign(made, {
     closed: false,
     asked: [] as string[],
+    navigates: [] as Array<() => void>,
+    navigation: { addEventListener: (_type: string, listener: () => void) => { made.navigates.push(listener) } },
     innerWidth: 500,
     innerHeight: 400,
     screenX: 100,
@@ -258,6 +260,63 @@ describe('a window of the system', () => {
     expect(browsers).toHaveBeenCalledTimes(1)
     expect(unload(made.popup).silenced).toBe(true)
     expect(events).not.toContain('close')
+  })
+
+  describe('the person closing it', () => {
+    const listening = async (keep: (window: Win, event: { preventDefault: () => void }) => void) => {
+      const made = make()
+      const { window, events } = await second(made)
+      await made.join(made.popup)
+      window.on('close', (event: { preventDefault: () => void }) => { keep(window, event) })
+      const closes = (): number => events.filter((name) => name === 'close').length
+      const gone = async (): Promise<void> => { made.popup.closed = true; await made.look(); await made.tasks.drain() }
+      return { made, window, closes, gone }
+    }
+
+    it('says close while its page is alive, and closes with no second close', async () => {
+      const { made, window, closes, gone } = await listening(() => {})
+      expect(unload(made.popup)).toEqual({ refused: false, silenced: false })
+      expect([closes(), window.isDestroyed()]).toEqual([1, false])
+      await gone()
+      expect([closes(), window.isDestroyed()]).toEqual([1, true])
+    })
+
+    it('has the browser ask where a listener prevents close, and says nothing more when the person leaves', async () => {
+      const { made, window, closes, gone } = await listening((_window, event) => { event.preventDefault() })
+      expect(unload(made.popup).refused).toBe(true)
+      expect(closes()).toBe(1)
+      await gone()
+      expect([closes(), window.isDestroyed(), window.isVisible(), made.added.length]).toEqual([1, false, false, 1])
+    })
+
+    it('says close again after the person stayed', async () => {
+      const { made, closes } = await listening((_window, event) => { event.preventDefault() })
+      unload(made.popup)
+      made.popup.fire('pointerdown', { composedPath: () => [] })
+      unload(made.popup)
+      expect(closes()).toBe(2)
+    })
+
+    it('lets the page go with no question where a listener prevents close and hides the window', async () => {
+      const { made, window, closes } = await listening((each, event) => { event.preventDefault(); each.hide() })
+      expect(unload(made.popup)).toEqual({ refused: false, silenced: true })
+      expect([closes(), window.isDestroyed(), made.added.length]).toEqual([1, false, 1])
+    })
+
+    it('is not what a navigation or a reload of the page is', async () => {
+      const { made, closes } = await listening((_window, event) => { event.preventDefault() })
+      for (const listener of made.popup.navigates) listener()
+      expect(unload(made.popup).refused).toBe(false)
+      expect(closes()).toBe(0)
+    })
+
+    it('closes the window though a close listener throws, which is run once', async () => {
+      const thrown = vi.fn(() => { throw new Error('the app') })
+      const { window, gone, made } = await listening(thrown)
+      await gone()
+      await made.look()
+      expect([thrown.mock.calls.length, window.isDestroyed()]).toEqual([1, true])
+    })
   })
 
   it('says once what a page cannot do to it', async () => {
