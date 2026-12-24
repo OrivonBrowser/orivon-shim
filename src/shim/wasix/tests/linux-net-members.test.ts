@@ -49,8 +49,25 @@ async function listener (port: number): Promise<Datagrams> {
   return socket
 }
 
+/**
+ * Whether one plain socket of this computer hears another in a group. macOS keeps it back from a program the person has not
+ * allowed the local network, says so to nobody, and on a computer of a test service nobody is there to allow it.
+ */
+async function hearsItself (): Promise<boolean> {
+  const port = await free()
+  const [one, other] = [await listener(port), createSocket('udp4')]
+  const heard = new Promise<boolean>((resolve) => { one.once('message', () => { resolve(true) }); setTimeout(() => { resolve(false) }, 2000) })
+  other.on('error', () => {})
+  other.send('?', port, GROUP)
+  const answer = await heard
+  one.close()
+  other.close()
+  return answer
+}
+
 describe.skipIf(OWN === undefined)('a multicast group, with udp.discovery', () => {
-  it('hears a datagram another socket of the computer sends and sends one to it', async () => {
+  it('hears a datagram another socket of the computer sends and sends one to it', async ({ skip }) => {
+    if (process.platform === 'darwin' && !await hearsItself()) skip('no program without the local network permission hears a group here')
     const port = await free()
     const other = await listener(port + 1)
     const heard: string[] = []
@@ -59,10 +76,10 @@ describe.skipIf(OWN === undefined)('a multicast group, with udp.discovery', () =
     const result = await run(['group', String(port)], { socketNet: memberNet() }, (line) => {
       if (line === 'joined') sender.send('from outside', port, GROUP)
     })
+    expect(result.stdout).toBe('joined\ngot from outside\nsent 16\necho of its own once\n')
     await vi.waitFor(() => { expect(heard).toEqual(['from the program']) })
     sender.close()
     other.close()
-    expect(result.stdout).toBe('joined\ngot from outside\nsent 16\necho of its own once\n')
   })
 
   it('answers ENODEV without the grant, and says which member to add', async () => {
