@@ -17,6 +17,9 @@ export interface XhrDeps {
   readonly resolve: (address: string) => URL | undefined
   /** Whether the shim sends a request to `url`: another origin's http or https address, in a page with a Node layer. */
   readonly takes: (url: URL) => boolean
+  /** Whether a request of `url` that the browser would send must not be sent: the session has a proxy for it. */
+  readonly refuses?: ((url: URL) => boolean) | undefined
+  readonly warn?: ((message: string) => void) | undefined
   readonly send: (request: Request) => Promise<Response>
   readonly realm: {
     readonly Request: typeof Request
@@ -170,6 +173,10 @@ export function otherOriginXhr (Native: typeof XMLHttpRequest, deps: XhrDeps): t
       const target = deps.resolve(String(url))
       const [async, user, password] = rest
       const asynchronous = rest.length === 0 || Boolean(async)
+      if (target !== undefined && (!asynchronous || user != null || password != null) && deps.refuses?.(target) === true) {
+        deps.warn?.(`XMLHttpRequest: a synchronous request, or one with a name and password, to '${target.origin}' cannot go through the session's proxy, so it is refused (net::ERR_PROXY_CONNECTION_FAILED).`)
+        throw new deps.realm.DOMException('net::ERR_PROXY_CONNECTION_FAILED', 'NetworkError')
+      }
       if (target === undefined || !asynchronous || user != null || password != null || !deps.takes(target) || !TOKEN.test(String(method))) {
         super.open(method, url, ...(rest as [boolean, string | null, string | null]))
         return

@@ -12,6 +12,7 @@
 
 import { clientFetch, type NodeLayer } from './client-fetch.js'
 import type { Connections } from './connections.js'
+import type { ProxyRoute } from './proxy-route.js'
 import { netObserver } from './net-observer.js'
 import type { CookieAccess } from './session-cookies.js'
 import type { SchemeTable } from './protocol.js'
@@ -35,6 +36,8 @@ export interface MainFetchDeps {
   /** The connections the session holds open, read at each request. */
   readonly connections?: (() => Connections | undefined) | undefined
   readonly warn: (message: string) => void
+  /** The session's proxy, read at each request. */
+  readonly proxy?: (() => ProxyRoute | undefined) | undefined
   /** The schemes a `webRequest` redirect may lead to. */
   readonly schemes?: (() => SchemeTable | undefined) | undefined
 }
@@ -80,6 +83,6 @@ export function createMainFetch (deps: MainFetchDeps): (input: any, init?: any) 
     const hooks = deps.hooks?.()
     const asker = { resourceType: 'other' } as const
     const connections = deps.connections?.()
-    return await clientFetch({ node, access, userAgent: deps.userAgent(), classes: globalThis, own, page: false, schemes: deps.schemes?.(), hooks: hooks === undefined ? undefined : { hooks, asker }, connections }, url, request)
+    return await clientFetch({ node, access, userAgent: deps.userAgent(), classes: globalThis, own, page: false, schemes: deps.schemes?.(), hooks: hooks === undefined ? undefined : { hooks, asker }, connections, proxy: deps.proxy?.() }, url, request)
   }
 }

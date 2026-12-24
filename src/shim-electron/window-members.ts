@@ -10,6 +10,7 @@ export const WINDOW_ABSENT = [
   'excludedFromShownWindowsMenu', 'snapped', 'tabbingIdentifier'
 ] as const
 
+import { setProgressBar, type MarksRealm } from './tab-marks.js'
 import { addWindowProperties } from './window-properties.js'
 
 interface WindowShape {
@@ -28,6 +29,8 @@ export interface WindowMemberDeps {
   readonly realmOf: (contents: unknown) => { document?: { activeElement?: unknown } } | undefined
   /** Four zero bytes as the runtime's `Buffer`: a tab has no window handle for another program to take. */
   readonly bytes: (data: Uint8Array) => unknown
+  /** The tab's realm, whose browser shows the tab's progress. */
+  readonly tabRealm: MarksRealm
 }
 
 /** `#abc` and `#aabbcc` as Electron answers a colour, `#AABBCC`; anything else as it was given. */
@@ -37,7 +40,7 @@ function asColor (color: string): string {
   return /^#[0-9a-f]{6}$/i.test(color) ? color.toUpperCase() : color
 }
 
-export function addWindowMembers ({ BaseWindow, BrowserWindow, realmOf, bytes }: WindowMemberDeps): void {
+export function addWindowMembers ({ BaseWindow, BrowserWindow, realmOf, bytes, tabRealm }: WindowMemberDeps): void {
   // What a window with no page has too: `BaseWindow` and `BrowserWindow` are siblings under one class.
   const prototype = BrowserWindow.prototype as Record<string, any>
   const base = Object.getPrototypeOf(prototype) as Record<string, any>
@@ -53,6 +56,10 @@ export function addWindowMembers ({ BaseWindow, BrowserWindow, realmOf, bytes }:
     getMediaSourceId (this: WindowShape) { return `window:${String(this.id)}:0` },
     getNativeWindowHandle () { return bytes(new Uint8Array(4)) },
     capturePage (this: WindowShape, area?: unknown, options?: unknown) { return this.webContents.capturePage(area, options) },
+    // The first window is the tab; a later one is painted inside it and has no place in a taskbar.
+    setProgressBar (this: WindowShape, progress: unknown, options?: { mode?: unknown }) {
+      if (this.id === 1) setProgressBar(tabRealm, progress, options)
+    },
     getRepresentedFilename () { return '' },
     // Linux has these names and they do nothing there: Quick Look and a window of another shape.
     previewFile () {},

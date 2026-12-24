@@ -101,10 +101,13 @@ export const MEMBERS: readonly SupportRow[] = [
     '`true` for the others, `[0, 0]` for the sizes, `1` for the opacity, no parent, and the later windows made its children.',
     'the tab answers as a plain window'),
   ...each('BrowserWindow')('inert',
-    'setSkipTaskbar setIcon setOverlayIcon setProgressBar setContentProtection setVisibleOnAllWorkspaces setSheetOffset ' +
+    'setSkipTaskbar setIcon setOverlayIcon setContentProtection setVisibleOnAllWorkspaces setSheetOffset ' +
     'setRepresentedFilename setDocumentEdited setVibrancy setBackgroundMaterial setTitleBarOverlay setTouchBar',
     `Do nothing: ${NO_WINDOW}, and a painted window has no taskbar, dock or desktop of its own. Its icon is its option\'s or its page\'s.`,
     'does nothing'),
+  ...each('BrowserWindow')('different', 'setProgressBar', 'The first window shows the progress on the tab and on the browser\'s taskbar icon: ' +
+    'below 0 removes it, above 1 and the `indeterminate` mode show work of unknown length, `none` removes it, and `error` and `paused` look as ' +
+    '`normal`. A later window\'s does nothing, as does a browser that offers no progress.', 'the first window\'s, on the tab'),
   ...each('BrowserWindow')('inert', 'isDocumentEdited isVisibleOnAllWorkspaces isContentProtected isTabletMode setThumbarButtons',
     'Answer `false`, as a plain window does on Linux.', 'always false', { returns: false }),
   ...each('BrowserWindow')('different', 'getNormalBounds', 'Answers the bounds a window had before it was maximised or full screen.',

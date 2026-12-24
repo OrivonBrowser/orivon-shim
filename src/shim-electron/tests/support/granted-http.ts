@@ -4,7 +4,7 @@
 // plain client: the tests' servers speak http, and nothing here reaches another computer.
 
 import http from 'node:http'
-import { connect as netConnect, type AddressInfo } from 'node:net'
+import { connect as netConnect, type AddressInfo, type Socket } from 'node:net'
 import { Duplex } from 'node:stream'
 import { createHttpModule } from '../../../shim/http/client.js'
 import type { TcpSocket } from '../../../contracts/handles.js'
@@ -43,10 +43,9 @@ export async function serve (answer: (request: http.IncomingMessage, response: h
 }
 
 /** A real loopback socket in the shape `orivon.net` answers a dial with. */
-async function openSocket (host: string, port: number): Promise<TcpSocket> {
-  const socket = netConnect({ host, port })
+export async function openSocket (host: string, port: number, socket: Socket = netConnect({ host, port }), connected: string = 'connect'): Promise<TcpSocket> {
   await new Promise<void>((resolve, reject) => {
-    socket.once('connect', resolve)
+    socket.once(connected, resolve)
     socket.once('error', reject)
   })
   const web = Duplex.toWeb(socket)

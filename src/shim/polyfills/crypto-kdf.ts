@@ -1,7 +1,7 @@
 // `crypto.hkdf`, `scrypt` and `argon2` with their `Sync` forms: Node's argument checks and errors over the key derivation
-// functions of `@noble/hashes`, which compute the same keys in JavaScript. `hkdf` hands the four digests SubtleCrypto
-// has to SubtleCrypto, and every other call computes here, so it blocks the page while it runs; the callback forms of
-// `scrypt` and `argon2` give the page back to its event loop between short slices of work.
+// functions of OpenSSL (crypto-engine/), so a `Sync` call blocks the page while it runs. `hkdf` hands the four digests
+// SubtleCrypto has to SubtleCrypto. The callback forms of `scrypt` and `argon2` run `@noble/hashes` in JavaScript,
+// which gives the page back to its event loop between short slices of work: one call into WebAssembly could not.
 //
 // Node validates what it is given before it does anything, and throws that from the call even for a callback form;
 // only a derivation that fails once started reaches the callback. This follows that: the checks are crypto-kdf-args.ts,
@@ -9,10 +9,10 @@
 // for `hkdf`) or a failed internal assertion (a `secret` that is not bytes), the call fails with the error a caller
 // can act on instead.
 
-import { argon2d, argon2dAsync, argon2i, argon2iAsync, argon2id, argon2idAsync } from '@noble/hashes/argon2.js'
-import { hkdf as deriveHkdf } from '@noble/hashes/hkdf.js'
-import { scrypt as deriveScrypt, scryptAsync as deriveScryptAsync } from '@noble/hashes/scrypt.js'
+import { argon2dAsync, argon2iAsync, argon2idAsync } from '@noble/hashes/argon2.js'
+import { scryptAsync as deriveScryptAsync } from '@noble/hashes/scrypt.js'
 import { Buffer } from 'buffer'
+import { argon2Derive, hkdfDerive, scryptDerive } from '../crypto-engine/keys-mac.js'
 import { codedError } from '../node-errors.js'
 import { queueFromEventLoop } from '../uncaught.js'
 import {
@@ -68,7 +68,7 @@ function hkdfCall (given: HkdfArguments): HkdfCall {
 /** The key as the `ArrayBuffer` Node returns. Nothing derives to zero bytes or with a digest the provider lacks: Node's job fails. */
 function hkdfBytes (call: HkdfCall): ArrayBuffer {
   if (call.length === 0 || call.digest.hash === undefined) throw derivingFailed()
-  return deriveHkdf(call.digest.hash, call.key, call.salt, call.info, call.length).slice().buffer
+  return hkdfDerive(call.digest.name, call.key, call.salt, call.info, call.length).buffer as ArrayBuffer
 }
 
 async function hkdfBits (call: HkdfCall): Promise<ArrayBuffer> {
@@ -185,7 +185,7 @@ export function scryptSync (password: unknown, salt: unknown, keylen: unknown, o
   checkScryptCost(call, maxmem)
   if (call.keylen === 0) return Buffer.alloc(0)
   try {
-    return bufferOf(deriveScrypt(call.password, call.salt, scryptOptions(call)))
+    return bufferOf(scryptDerive(call.password, call.salt, call.N, call.r, call.p, call.keylen))
   } catch (cause) {
     throw derivingFailed(cause)
   }
@@ -249,13 +249,12 @@ function argon2Options (call: Argon2Call): { t: number, m: number, p: number, dk
   }
 }
 
-const SYNC = { argon2d, argon2i, argon2id }
 const ASYNC = { argon2d: argon2dAsync, argon2i: argon2iAsync, argon2id: argon2idAsync }
 
 export function argon2Sync (algorithm: unknown, parameters: unknown): Buffer {
   const call = argon2Call(algorithm, parameters)
   try {
-    return bufferOf(SYNC[call.type](call.message, call.nonce, argon2Options(call)))
+    return bufferOf(argon2Derive(call.type, call))
   } catch (cause) {
     throw derivingFailed(cause)
   }

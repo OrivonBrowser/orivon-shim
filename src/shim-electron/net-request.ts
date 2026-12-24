@@ -9,6 +9,7 @@
 import { clientFetch, type NodeLayer } from './client-fetch.js'
 import type { MainNetwork } from './net.js'
 import { DISCONNECTED, emulated } from './net-emulation.js'
+import type { ProxyChallenge } from './proxy-connect.js'
 import { cookieAccess } from './session-cookies.js'
 import { netError, type AnswerHead } from './web-request.js'
 
@@ -238,13 +239,18 @@ export function classesOf (streams: Streams): { Request: any, Message: any } {
             redirected: (status, method, url, raw) => this.#redirected(status, method, url, raw),
             answered: (answered) => { head = answered },
             hooks: hooks === undefined ? undefined : { hooks, asker: { resourceType: 'other' } },
-            connections: network.connections?.()
+            connections: network.connections?.(),
+            proxy: network.proxy?.(),
+            // A request with a `login` listener of its own answers its proxy there.
+            proxyLogin: this.listenerCount('login') > 0 ? async (challenge) => await this.#proxyLogin(challenge) : undefined
           }, this.#url, request)
         }
         this.#uploaded = this.#total
         head ??= { status: answer.status, statusText: answer.statusText, httpVersion: '1.1', raw: [...answer.headers].flat() }
         const challenge = answer.headers.get(answer.status === 407 ? 'proxy-authenticate' : 'www-authenticate')
-        if (credentials === undefined && (answer.status === 401 || answer.status === 407) && /^\s*basic\b/i.test(challenge ?? '') && this.listenerCount('login') > 0) {
+        // A `407` from the session's proxy was asked about as the request was sent.
+        const asked = answer.status === 407 && network.proxy?.()?.applies(this.#url) === true
+        if (!asked && credentials === undefined && (answer.status === 401 || answer.status === 407) && /^\s*basic\b/i.test(challenge ?? '') && this.listenerCount('login') > 0) {
           const given = await this.#login(answer.status === 407, challenge!)
           if (given !== undefined) {
             await answer.body?.cancel().catch(() => {})
@@ -259,6 +265,14 @@ export function classesOf (streams: Streams): { Request: any, Message: any } {
         const cause = (error as { cause?: { message?: string } }).cause
         this.#fail(new Error(cause === undefined ? (error as Error).message : netError(cause)))
       }
+    }
+
+    async #proxyLogin (challenge: ProxyChallenge): Promise<{ username: string, password: string } | undefined> {
+      return await new Promise((resolve) => {
+        this.emit('login', challenge, (user?: string, password?: string) => {
+          resolve(user === undefined ? undefined : { username: user, password: password ?? '' })
+        })
+      })
     }
 
     async #login (isProxy: boolean, challenge: string): Promise<string | undefined> {

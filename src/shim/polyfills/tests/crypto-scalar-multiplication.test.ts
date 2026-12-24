@@ -5,7 +5,6 @@
 import * as nodeCrypto from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BX25519, BY25519, CURVES, type Curve, EDWARDS, type Edwards, L25519, P25519, ed25519PublicKey, edwardsMultiply, invert, multiply, publicPoint, scalarMultiply } from '../crypto-curves.js'
-import { signEd25519 } from '../crypto-eddsa.js'
 
 const hex = (value: Uint8Array): string => Buffer.from(value).toString('hex')
 const toBytes = (value: bigint, size: number): Buffer => Buffer.from(value.toString(16).padStart(size * 2, '0'), 'hex')
@@ -115,14 +114,11 @@ describe('Ed25519', () => {
     for (const count of counts) expect(count).toEqual([bitLength(L25519), bitLength(L25519) + 1])
   })
 
-  it('has the same number of steps for the public key of any seed and for the signature of any message', () => {
+  // The signature itself is OpenSSL's (`crypto-eddsa.ts`): only the public key is multiplied here.
+  it('has the same number of steps for the public key of any seed', () => {
     const seeds = [Buffer.alloc(32, 0), Buffer.alloc(32, 0xff), Buffer.from('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60', 'hex'), nodeCrypto.randomBytes(32)]
     const expected = [bitLength(L25519), bitLength(L25519) + 1]
     for (const seed of seeds) expect(operationsOf(() => ed25519PublicKey(seed))).toEqual(expected)
-    const publicKey = ed25519PublicKey(seeds[2]!)
-    for (const message of [Buffer.alloc(0), Buffer.from('a'), Buffer.alloc(1000, 7), nodeCrypto.randomBytes(100)]) {
-      expect(operationsOf(() => signEd25519(seeds[2]!, publicKey, message))).toEqual(expected)
-    }
   })
 
   it('gives the public key Node gives for each seed', () => {

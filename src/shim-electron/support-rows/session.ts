@@ -13,7 +13,15 @@ const HOOKED = 'Once a listener is set, a request for another origin than the si
   'loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. ' +
   'A request of a page for a scheme the app serves is shown around its handler: `fetch`, `XMLHttpRequest`, the elements the shim loads and ' +
   'a document the handler serves (`mainFrame`). ' +
-  'Never shown: one to the site\'s own origin that no handler answers, a navigation of the web, a stylesheet\'s `url()` and a WebSocket. The filter\'s `urls`, `excludeUrls` and ' +
+  'A page\'s `new WebSocket` to an address a filter takes is shown too (`webSocket`): the socket is `CONNECTING` until the listeners have answered. ' +
+  'Where only `onBeforeRequest`, `onResponseStarted`, `onCompleted` or `onErrorOccurred` take it, it is the browser\'s own socket, which needs no more ' +
+  'permission than before and whose events carry no headers. Where `onBeforeSendHeaders`, `onSendHeaders` or `onHeadersReceived` does, the shim\'s ' +
+  'client carries it, under the site\'s network permission for the host; a host without it keeps the browser\'s socket, the header listeners ' +
+  'are not called for it and one warning a host says which permission would let them. A socket the client carries differs so: `permessage-deflate` is not offered, `Sec-WebSocket-Key` is not among the ' +
+  'headers shown, `Connection`, `Upgrade` and the `Sec-WebSocket-*` headers leave as the handshake sets them whatever a listener gives back, a ' +
+  '`statusLine` given back changes no more than what later events show, and it sends the session\'s cookies, not the browser\'s. A Worker\'s ' +
+  'WebSocket is not shown, and main\'s global `WebSocket`, which is the tab page\'s, is, where Electron\'s is not. ' +
+  'Never shown: one to the site\'s own origin that no handler answers, a navigation of the web and a stylesheet\'s `url()`. The filter\'s `urls`, `excludeUrls` and ' +
   '`types` apply; the details are Electron\'s, without `frame` and `ip`.'
 
 /** The `about` of the export's module in `support.json`. */
@@ -55,9 +63,29 @@ export const MEMBERS: readonly SupportRow[] = [
     'will-download for download links and downloadURL', { events: ['will-download'] }),
   ...each('session')('different', 'downloadURL setDownloadPath getDownloadPath', 'As the `will-download` row says; `setDownloadPath` names the ' +
     'folder a download with no save path is written to.', 'through will-download'),
-  ...each('session')('partial', 'setProxy forceReloadProxyConfig', '`direct`, `system` and an empty configuration resolve and change nothing: the ' +
-    'route is the one Orivon takes, a proxy or a tunnel the person chose included. A proxy, a PAC script or `auto_detect` rejects with an error ' +
-    'that names it, so that nobody believes a proxy is in use when it is not.', 'direct and system resolve; a proxy rejects'),
+  ...each('session')('different', 'setProxy', 'What the page\'s own file names is fetched by the browser on the person\'s own route, so the app\'s proxy does not ' +
+    'hide it. A proxy, a PAC script or `auto_detect` sends the session\'s requests that the shim can send ' +
+    'through it: `net.fetch`, `net.request`, `session.fetch`, its downloads, and every request to another origin of its pages (`fetch`, asynchronous ' +
+    '`XMLHttpRequest`, the elements a script sets, `sendBeacon`, `WebSocket`). `proxyRules` and `proxyBypassRules` are read as Chromium reads ' +
+    'them, `http`, `https`, `socks4`, `socks5` and `direct://` among them, loopback straight unless `<-loopback>`. It goes over Orivon\'s own route, ' +
+    'so the person\'s proxy or tunnel stays underneath, and needs no permission of its own: the site\'s network permission covers the proxy\'s ' +
+    'address, and the hosts behind it need none, since the browser never connects to them. A proxy that cannot be reached, or one the permission ' +
+    'does not cover, fails the request with `net::ERR_PROXY_CONNECTION_FAILED`, after the next of the list was tried. Unlike ' +
+    'Chromium on purpose, rules that ask for a proxy and give none to use, for every address or for one scheme, make `setProxy` reject and keep ' +
+    'what the session had, since those requests would leave without one. Nothing the shim sees is ' +
+    'sent around it: a page of another site in a frame or a `<webview>`, a synchronous `XMLHttpRequest`, one with a name and password, and an ' +
+    '`EventSource` are refused. No name behind a proxy is looked up outside it, SOCKS4 excepted, which Chromium looks up too. A `WebSocket` under a PAC ' +
+    'script takes its proxy as it connects, and one the script sends `DIRECT` is as with no proxy. What the browser sends itself takes the ordinary route: an image, a ' +
+    'stylesheet or a script the page\'s own file names, a stylesheet\'s `url()` and fonts, a navigation and a form, a worker\'s and a service ' +
+    'worker\'s requests, those of a document in a sandboxed frame, and a `fetch` or a `WebSocket` the page kept before the first proxy was set. A page of ' +
+    'another site already shown where the proxy takes its address is taken down as `setProxy` resolves (`did-fail-load`, ' +
+    '`net::ERR_PROXY_CONNECTION_FAILED`). One the bypass rules send straight stays, and is taken down when it is heard to have moved where ' +
+    'the proxy takes it, by when the first request of that move has left the ordinary way. Node\'s `http`, `https`, `net` and main\'s global `fetch` do not use it, as in Electron, and the site\'s own files ' +
+    'never do. `direct`, `system` and an empty configuration leave the ordinary route. A PAC script needs `\'unsafe-eval\'` in the site\'s ' +
+    '`script-src` (else `setProxy` rejects and says so), sees `127.0.0.1` as `myIpAddress()`, and one that cannot be had or fails fails the ' +
+    'request. `auto_detect` asks `http://wpad/wpad.dat`, and with no answer takes the ordinary route.',
+    'the shim\'s requests go through it; the browser\'s own do not', { level: 'security' }),
+  ...each('session')('different', 'forceReloadProxyConfig', 'Closes the connections of the proxy and reads a PAC script again.', 'reads the PAC script again'),
   ...each('session')('different', 'cookies.get cookies.set cookies.remove cookies.flushStore', 'A store of the session\'s own, never the person\'s ' +
     'browser cookies: in the default session and a `persist:` partition a cookie with an expiry is kept in the app\'s private files and is back at ' +
     'the next start (a window\'s first script already reads it in `document.cookie`), one without lasts until the page closes, and in another partition every cookie lasts the run; `changed` fires. The app\'s own ' +
@@ -76,7 +104,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'With `origins`, the cookies of each origin\'s host and of the domains over it (Electron takes the whole registrable domain), and the storage ' +
     'where the site\'s own origin is one; with `excludeOrigins`, every other. Both together throw, as in Electron.', 'clears the session\'s data'),
   ...each('session')('different', 'clearCache clearAuthCache clearHostResolverCache clearCodeCaches', 'Resolve: the shim keeps no answer, name or ' +
-    'code of its own to drop, and the browser\'s caches of the site, which is the app itself, are not a page\'s to drop.', 'resolves; the browser owns its caches'),
+    'code of its own to drop but a proxy\'s password, which `clearAuthCache` forgets, and the browser\'s caches of the site, which is the app itself, are not a page\'s to drop.', 'resolves; the browser owns its caches'),
   ...each('session')('different', 'closeAllConnections', 'Closes the connections the shim\'s client holds open in the session, those of its `fetch` and ' +
     'of the pages in it whose requests that client sends, failing each request still in flight as aborted (`net::ERR_ABORTED`), and resolves once ' +
     'they are closed. A request the browser sends itself is no connection of the session\'s, and is left as it is.',
@@ -86,23 +114,25 @@ export const MEMBERS: readonly SupportRow[] = [
     '`permissions.query`: a no refuses with `NotAllowedError`, and a yes goes on to the browser, which asks the person as ever. The handler cannot ' +
     'grant what the person did not.', 'can refuse; the person still grants'),
   ...each('session')('different', 'webRequest.onBeforeRequest', `${HOOKED} \`cancel\` fails the request as one the browser blocked, and \`redirectURL\` ` +
-    'sends it to that http or https address instead, with its method and body.', 'other origins only; cancel, redirectURL apply'),
+    'sends it to that http or https address instead, with its method and body; a WebSocket\'s `redirectURL` is ignored, as in Electron.',
+    'other origins and WebSockets; cancel applies'),
   ...each('session')('different', 'webRequest.onBeforeSendHeaders', `${HOOKED} The request leaves with the \`requestHeaders\` given back, the ` +
     'session\'s `Cookie` among them, and `cancel` fails it. Names are shown as HTTP/1.1 writes them (`User-Agent`) and read back in any case. The ' +
-    'browser\'s own headers (`Origin`, `Referer`, `Sec-Fetch-*`) are not among them unless the listener adds them.',
-    'other origins only; headers and cancel apply'),
-  ...each('session')('different', 'webRequest.onSendHeaders', `${HOOKED} It sees the headers as they leave.`, 'called for other origins only'),
+    'browser\'s own headers (`Origin`, `Referer`, `Sec-Fetch-*`) are not among them unless the listener adds them, except a WebSocket\'s `Origin`.',
+    'other origins and WebSockets; headers, cancel'),
+  ...each('session')('different', 'webRequest.onSendHeaders', `${HOOKED} It sees the headers as they leave.`, 'other origins and WebSockets'),
   ...each('session')('different', 'webRequest.onHeadersReceived', `${HOOKED} The answer carries the \`responseHeaders\` given back from then on, ` +
     'so a `Set-Cookie` taken out is not kept in the session, and `statusLine` beside them sets its status; `cancel` fails the request. Names are ' +
     'shown in lower case, as Chromium shows an answer that came over HTTP/2, and read back in any case.',
-    'other origins only; headers, status, cancel apply'),
-  ...each('session')('different', 'webRequest.onResponseStarted', HOOKED, 'called for other origins only'),
+    'other origins and WebSockets; headers, cancel'),
+  ...each('session')('different', 'webRequest.onResponseStarted', HOOKED, 'other origins and WebSockets'),
   ...each('session')('different', 'webRequest.onBeforeRedirect', `${HOOKED} A \`redirectURL\` of \`onBeforeRequest\` is one too, a 307 Internal ` +
     'Redirect.', 'called for other origins only'),
-  ...each('session')('different', 'webRequest.onCompleted', `${HOOKED} It is called once the body has been read whole; for a scheme the app serves, as the answer is handed over.`,
-    'called for other origins only'),
+  ...each('session')('different', 'webRequest.onCompleted', `${HOOKED} It is called once the body has been read whole; for a scheme the app serves, as the answer is handed over. For a WebSocket it is called as the socket opens, with \`error\` \`net::ERR_WS_UPGRADE\` as Electron gives it.`,
+    'other origins and WebSockets'),
   ...each('session')('different', 'webRequest.onErrorOccurred', `${HOOKED} \`error\` is Chromium's name for why: \`net::ERR_BLOCKED_BY_CLIENT\` ` +
-    'for a request a hook cancelled, `net::ERR_ACCESS_DENIED` for a host the site was not granted.', 'called for other origins only'),
+    'for a request a hook cancelled, `net::ERR_ACCESS_DENIED` for a host the site was not granted. A WebSocket that fails for another reason, ' +
+    'a host not granted included, says `net::ERR_FAILED`.', 'other origins and WebSockets'),
   ...each('session')('inert', 'setDevicePermissionHandler setDisplayMediaRequestHandler setBluetoothPairingHandler setCertificateVerifyProc ' +
     'setUSBProtectedClassesHandler',
     'The handler is never called: permissions are the ones the person granted the site, and the browser checks certificates itself.', 'never called: ' +
@@ -115,7 +145,8 @@ export const MEMBERS: readonly SupportRow[] = [
     'in memory.', 'a folder of the private files'),
   ...each('session')('different', 'clearSharedDictionaryCache clearSharedDictionaryCacheForIsolationKey', 'Resolve: there is no dictionary of the app\'s to clear.', 'resolves; nothing to clear'),
   ...each('session')('different', 'getCacheSize getSharedDictionaryInfo getSharedDictionaryUsageInfo', 'Answer `0` and empty lists: what the browser keeps is not told to a page.', 'answers empty'),
-  ...each('session')('different', 'resolveProxy', 'Answers `DIRECT`: a page does not know the route its requests take.', 'always DIRECT'),
+  ...each('session')('different', 'resolveProxy', 'Answers the list the session\'s proxy gives the address, as Chromium writes it (`PROXY host:port; ' +
+    'SOCKS5 host:port`), and `DIRECT` with none: a page does not know the route Orivon takes.', 'the session\'s own proxy, else DIRECT'),
   ...each('session')('works', 'getBlobData', 'Rejects as Electron does for an unknown identifier: no request body of the app\'s is a blob here.', ''),
   ...each('session')('different', 'extensions getExtension getAllExtensions removeExtension', 'Answer for the extensions `loadExtension` loaded into the app\'s own pages.', 'extensions run in the app\'s own pages only'),
   ...each('session')('partial', 'loadExtension', 'Loads an extension of the app\'s ' +

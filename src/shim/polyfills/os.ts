@@ -17,6 +17,8 @@ import { invalidArgType, outOfRangeError } from '../arg-errors.js'
 import { Buffer } from './buffer.js'
 import { constants, devNull, type OsConstants } from './os-constants.js'
 import { registerPart } from './process-slots.js'
+import { orivonIfAny } from '../orivon-global.js'
+import type { LookupAddress } from '../../contracts/handles.js'
 import { pinNames } from '../pin-names.js'
 
 export const EOL = browserOs.EOL
@@ -80,15 +82,45 @@ interface InterfaceAddress {
   scopeid?: number
 }
 
-/** The loopback interface only: a page cannot read the computer's other addresses. */
+/** The computer's addresses as the browser last answered them. */
+let found: readonly LookupAddress[] | undefined
+let asking = false
+
+/**
+ * Asks the browser for the computer's addresses, which answers later than `networkInterfaces()` must. Only a site with
+ * a permission to listen on the network is told them, so without one nothing is asked, and a later call looks again.
+ */
+function askInterfaces (): void {
+  const orivon = orivonIfAny()
+  if (found !== undefined || asking || typeof orivon?.net?.localAddresses !== 'function') return
+  asking = true
+  void (async () => {
+    const grants = await orivon.app.grants()
+    if (grants.some((grant) => grant.capability === 'tcp.listen.network' || grant.capability === 'udp.bind.network')) {
+      found = await orivon.net.localAddresses()
+    }
+  })().catch(() => {}).finally(() => { asking = false })
+}
+
+/**
+ * The loopback interface, and once the browser has answered, one interface `eth0` with the computer's other addresses.
+ * The browser gives no interface name, netmask or hardware address, so those are plain ones.
+ */
 export function networkInterfaces (): Record<string, InterfaceAddress[]> {
+  askInterfaces()
   const mac = '00:00:00:00:00:00'
-  return {
+  const interfaces: Record<string, InterfaceAddress[]> = {
     lo: [
       { address: '127.0.0.1', netmask: '255.0.0.0', family: 'IPv4', mac, internal: true, cidr: '127.0.0.1/8' },
       { address: '::1', netmask: 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff', family: 'IPv6', mac, internal: true, cidr: '::1/128', scopeid: 0 }
     ]
   }
+  if (found !== undefined && found.length > 0) {
+    interfaces.eth0 = found.map(({ address, family }) => family === 'IPv4'
+      ? { address, netmask: '255.255.255.0', family, mac, internal: false, cidr: `${address}/24` }
+      : { address, netmask: 'ffff:ffff:ffff:ffff::', family, mac, internal: false, cidr: `${address}/64`, scopeid: 0 })
+  }
+  return interfaces
 }
 
 export function machine (): 'x86_64' { return MACHINE[NODE_IDENTITY.arch] }

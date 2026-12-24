@@ -6,6 +6,7 @@
 
 import { Buffer } from 'buffer'
 import { codedError } from '../node-errors.js'
+import { bytesOf as textOrBytes } from './crypto-bytes.js'
 import { receivedText } from '../arg-errors.js'
 import { refuseShim } from '../errors.js'
 import { type AsymmetricKey, UnrecognisedKeyError, UnsupportedKeyError, decodeAsymmetricDer, decodeJwk, encodeJwk, encodePkcs8, encodeRsaPrivate, encodeRsaPublic, encodeSec1, encodeSpki, hasPrivatePart, keyDetails, publicPart, samePublicKey } from './crypto-key-encoding.js'
@@ -85,15 +86,8 @@ export function bytesOf (value: ArrayBuffer | ArrayBufferView): Uint8Array {
 /** A copy of the bytes: a key made from a buffer does not change when the buffer does. */
 const copyOf = (value: ArrayBuffer | ArrayBufferView): Uint8Array => bytesOf(value).slice()
 
-function unknownEncoding (encoding: string): Error & { code: string } {
-  return codedError(TypeError, 'ERR_UNKNOWN_ENCODING', `Unknown encoding: ${encoding}`)
-}
-
-function textBytes (text: string, encoding: unknown): Uint8Array {
-  const name = typeof encoding === 'string' ? encoding : 'utf8'
-  if (!Buffer.isEncoding(name)) throw unknownEncoding(name)
-  return new Uint8Array(Buffer.from(text, name))
-}
+/** A string's bytes in the encoding given with it, as Node reads a key, a passphrase or a secret. */
+const textBytes = (text: string, encoding: unknown): Uint8Array => new Uint8Array(textOrBytes(text, 'key', encoding))
 
 // ---------------------------------------------------------------------------------------------------- the classes
 
@@ -300,7 +294,8 @@ function readInput (key: unknown, forPublic: boolean): KeyInput {
     if (typeof passphrase !== 'string' && !isBinary(passphrase)) throw invalidValue('options.passphrase', passphrase)
     secret = passphraseBytes(passphrase, encoding)
   }
-  return { data, format, type, passphrase: secret }
+  // The key itself, when it is text, is in that encoding too.
+  return { data: format !== 'jwk' && typeof data === 'string' ? textBytes(data, encoding) : data, format, type, passphrase: secret }
 }
 
 /** The DER of the key a PEM text holds, or what to do about it: the first block that is a key or a certificate. */

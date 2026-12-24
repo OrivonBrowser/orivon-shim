@@ -7,6 +7,10 @@ import type { BootConfig } from '../boot-contract.js'
 import { RUNTIME_GLOBAL } from '../seams.js'
 import { until, type HeldPage } from './support/held-page.js'
 import { frameOf, joinFrame, loadFrame, openTab, type Site } from './support/hidden-page.js'
+import { guestElement, type GuestElement } from './support/guest-element.js'
+import { nodeLayerFor, proxyOn } from './support/proxied-session.js'
+import { createFramedSeat } from '../tab-page.js'
+import { openPage } from './support/held-page.js'
 
 const APP = '/orivon/app/.orivon/install/app'
 const CONFIG: BootConfig = {
@@ -94,5 +98,110 @@ describe('the first window of an app with two pages', () => {
     win.webContents.send('note', 'once')
     await until('the note', () => log.length > 0)
     expect(log).toEqual(['main: note once'])
+  })
+})
+
+describe('a window of a session with a proxy, sent to another site', () => {
+  const listing = (held: HeldPage): void => {
+    const { app: own } = held.global.orivon as unknown as { app: { manifest: () => Promise<Record<string, unknown>> } }
+    const { manifest } = own
+    own.manifest = async () => ({ ...await manifest(), capabilities: { web: { embed: { origins: ['https://other.test'] } } } })
+  }
+  const started = async (made: GuestElement[]): Promise<{ tab: HeldPage, win: Win & { loadURL: (url: string) => Promise<void> } }> => {
+    const app: Site = { config: CONFIG, files: { 'orivon-electron/main.js': MAIN }, log: [], pages: opened }
+    const tab = await openTab(app, '<!doctype html><html><head></head><body></body></html>', (held) => { guestElement(held, made); listing(held) })
+    await loadFrame(app, tab, 1, page('main'))
+    await until('the first load', () => app.log.includes('main: loaded'))
+    return { tab, win: (tab.view as any).win }
+  }
+
+  it('has no <webview> of the browser\'s made for it, and says the proxy failed', async () => {
+    const made: GuestElement[] = []
+    const { tab, win } = await started(made)
+    proxyOn((tab.global as any).__orivonElectron.runtime.require('electron').session.defaultSession)
+    await expect(win.loadURL('https://other.test/a')).rejects.toThrow('ERR_PROXY_CONNECTION_FAILED')
+    expect(made.length).toBe(0)
+  })
+
+  it('with no proxy is shown in one, as before', async () => {
+    const made: GuestElement[] = []
+    const { win } = await started(made)
+    void win.loadURL('https://other.test/a').catch(() => {})
+    await until('the element', () => made.length === 1)
+    expect(made[0]?.getAttribute('src')).toBe('https://other.test/a')
+  })
+
+  /** The window sent to another site with no proxy set, its element answering; `load` is the load that sent it. */
+  const shownAlready = async (made: GuestElement[]): Promise<{ contents: any, load: Promise<unknown>, failed: unknown[][] }> => {
+    const { tab, win } = await started(made)
+    nodeLayerFor(tab.global)
+    const contents = (win as unknown as { webContents: any }).webContents
+    const failed: unknown[][] = []
+    contents.on('did-fail-load', (_event: unknown, code: number, description: string, url: string) => { failed.push([code, description, url]) })
+    const load = win.loadURL('https://other.test/a')
+    load.catch(() => {})
+    await until('the element', () => made.length === 1)
+    made[0]!.ready()
+    return { contents, load, failed }
+  }
+  const REFUSED = [-130, 'ERR_PROXY_CONNECTION_FAILED']
+
+  it('takes down one shown before a proxy is set that covers it, as setProxy resolves', async () => {
+    const made: GuestElement[] = []
+    const { contents, load, failed } = await shownAlready(made)
+    made[0]!.says('did-finish-load')
+    made[0]!.says('did-stop-loading')
+    await load
+    await contents.session.setProxy({ proxyRules: '127.0.0.1:9' })
+    expect([made[0]!.isConnected, failed.map((each) => each.slice(0, 3))]).toEqual([false, [[...REFUSED, 'https://other.test/a']]])
+    await contents.session.setProxy({ proxyRules: '127.0.0.1:9' })
+    expect(failed).toHaveLength(1)
+  })
+
+  it('fails the load of one still loading', async () => {
+    const made: GuestElement[] = []
+    const { contents, load } = await shownAlready(made)
+    await contents.session.setProxy({ proxyRules: '127.0.0.1:9' })
+    await expect(load).rejects.toThrow('ERR_PROXY_CONNECTION_FAILED')
+    expect(made[0]!.isConnected).toBe(false)
+  })
+
+  it.each(['will-navigate', 'did-redirect-navigation', 'did-navigate'])('leaves one the rules bypass, and takes it down on %s to where the proxy takes it', async (name) => {
+    const made: GuestElement[] = []
+    const { contents, load, failed } = await shownAlready(made)
+    made[0]!.says('did-finish-load')
+    made[0]!.says('did-stop-loading')
+    await load
+    await contents.session.setProxy({ proxyRules: '127.0.0.1:9', proxyBypassRules: 'other.test' })
+    made[0]!.says(name, { url: 'https://other.test/b' })
+    expect([made[0]!.isConnected, failed]).toEqual([true, []])
+    made[0]!.says(name, { url: 'https://far.test/c' })
+    expect([made[0]!.isConnected, failed.map((each) => each.slice(0, 3))]).toEqual([false, [[...REFUSED, 'https://far.test/c']]])
+  })
+
+  it.each([[true, 0], [false, 1]])('takes the session of a page with no window, a guest\'s, from beside it: proxy %s', async (proxied, shown) => {
+    const tab = await openPage({ html: '<!doctype html><html><head></head><body></body></html>', url: 'http://site.test/index.html' })
+    opened.push(tab)
+    tab.parsed()
+    const made: GuestElement[] = []
+    guestElement(tab, made)
+    const session = {}
+    if (proxied) proxyOn(session)
+    const seat = createFramedSeat({
+      tab: tab.global,
+      orivon: { app: { manifest: async () => ({ capabilities: { web: { embed: { origins: ['https://other.test'] } } } }) } } as never,
+      id: 2,
+      full: false,
+      pages: [],
+      window: () => undefined,
+      session: () => session,
+      register: () => () => {},
+      report: () => {}
+    })
+    const failed: string[] = []
+    seat.accept('https://other.test/a')
+    void seat.whenHost?.().catch((error: Error) => { failed.push(error.message) })
+    await until('the answer', () => failed.length > 0 || made.length > 0)
+    expect([made.length, failed.filter((message) => message.includes('ERR_PROXY_CONNECTION_FAILED')).length]).toEqual([shown, 1 - shown])
   })
 })

@@ -107,13 +107,13 @@ describe('rmdir while another program writes', () => {
   it('keeps a file made after the folder was seen empty, and says it is not empty', async () => {
     let intrude: (() => Promise<void>) | undefined
     const { vfs, root } = await world((fs) => ({
-      readdir: async (path) => {
+      readdir: (async (path: string) => {
         const names = await fs.readdir(path)
         const run = intrude
         intrude = undefined
         await run?.()
         return names
-      }
+      }) as WasiFs['readdir']
     }))
     await makeDirectory(vfs, '/', '/d')
     intrude = async () => { await writeFile(join(root, 'd', 'precious'), 'data') }

@@ -9,10 +9,7 @@ export const APP_ABSENT = [
   'startAppShimServer', 'stopAppShimServer', 'updateCurrentActivity'
 ] as const
 
-interface SessionShape { setProxy?: (config: object) => Promise<void> }
-
-/** A page cannot know the proxy a request of its takes: `DIRECT`, which is what Electron answers with none set. */
-const resolveProxy = async (): Promise<string> => 'DIRECT'
+interface SessionShape { setProxy?: (config: object) => Promise<void>, resolveProxy?: (url: string) => Promise<string> }
 
 export interface MenuModule { getApplicationMenu: () => unknown, setApplicationMenu: (menu: unknown) => void }
 
@@ -22,7 +19,8 @@ export function addAppMembers (app: object, defaultSession: () => unknown, menu:
     getApplicationNameForProtocol: () => '',
     // What Linux answers where no desktop file handles the address.
     getApplicationInfoForProtocol: () => Promise.reject(new Error('Unable to retrieve installation path to app')),
-    resolveProxy,
+    // The default session's, which is `DIRECT` with no proxy set: a page does not know the route Orivon takes.
+    resolveProxy: async (url: string) => (await (defaultSession() as SessionShape | undefined)?.resolveProxy?.(url)) ?? 'DIRECT',
     setProxy: async (config: object) => {
       const session = defaultSession() as SessionShape | undefined
       await session?.setProxy?.(config)
@@ -49,15 +47,13 @@ export function addSessionMembers<T> (session: T): T {
   const holder = shared === null || shared === Object.prototype ? one as Record<string, unknown> : shared
   const nothing = async (): Promise<void> => {}
   const members: Record<string, unknown> = {
-    // No shared dictionary and no spelling words of the app's are kept, and no proxy configuration is read.
+    // No shared dictionary and no spelling words of the app's are kept.
     clearSharedDictionaryCache: nothing,
     clearSharedDictionaryCacheForIsolationKey: nothing,
-    forceReloadProxyConfig: nothing,
     getCacheSize: async () => 0,
     getSharedDictionaryInfo: async () => [],
     getSharedDictionaryUsageInfo: async () => [],
     listWordsInSpellCheckerDictionary: async () => [],
-    resolveProxy,
     // No request body of the shim's is a blob of the session's, so no identifier names one.
     getBlobData: () => Promise.reject(new Error('Could not get blob data handle'))
   }

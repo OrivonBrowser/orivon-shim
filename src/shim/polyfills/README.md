@@ -54,6 +54,10 @@ The message of the error an `'error'` event with no listener throws quotes the v
 T26 in [`security-model.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/architecture/security-model.md) (A132). Closing that
 would be a `src/contracts/` change, not one here.
 
+**What runs where.** Ciphers, HMAC, the `Sync` derivations, ECDSA, EdDSA, RSA (signatures and encryption) and key
+agreement over `ec`, `x25519` and `x448` keys, and `DiffieHellman`, run OpenSSL compiled to WebAssembly. Key generation,
+primes, ML-DSA, ML-KEM, SLH-DSA and the reading and writing of keys run as JavaScript.
+
 **A key is its material, written byte for byte as Node writes it** ([`crypto-key-object.ts`](crypto-key-object.ts):
 `KeyObject`, `createSecretKey`, `createPublicKey`, `createPrivateKey`). The material of a key sits in a table
 there, not on the object, and `export` is the only way to read it. [`crypto-key-encoding.ts`](crypto-key-encoding.ts)
@@ -64,9 +68,10 @@ SEC1, SPKI, JWK), read by the structure of the bytes as OpenSSL's decoders do, s
 `DEK-Info` PEM) for AES-CBC and 3DES-CBC. [`crypto-asn1.ts`](crypto-asn1.ts) is the small DER and PEM codec and
 [`crypto-curves.ts`](crypto-curves.ts) the `bigint` curve arithmetic that derives a public key from a private one;
 neither depends on `asn1.js` or `elliptic`, which `crypto-browserify` carries (`crypto-ecdh.ts` below is the one file of this package that imports `elliptic`).
-[`crypto-key-args.ts`](crypto-key-args.ts) turns a `KeyObject` in the key position of
-`publicEncrypt`, `publicDecrypt`, `privateEncrypt`, `privateDecrypt`, `createCipheriv`, `createDecipheriv` and
-`createHmac` into the PEM or bytes `crypto-browserify` reads. What the page cannot do is refused by name: DSA, DH and other curves are key
+[`crypto-dh.ts`](crypto-dh.ts) is `DiffieHellman` and its groups: Node's class over `crypto-browserify`'s, which ignores
+the encodings it is given. [`crypto-rsa-crypt.ts`](crypto-rsa-crypt.ts) is `publicEncrypt`, `privateDecrypt`, `privateEncrypt` and `publicDecrypt`:
+it reads the key as Node does and runs OpenSSL's own OAEP and PKCS#1 v1.5, the implicit rejection of a bad PKCS#1
+ciphertext included. What the page cannot do is refused by name: DSA, DH and other curves are key
 types this build has no arithmetic for. A `CryptoKey` of `crypto.webcrypto.subtle` passes to and from a `KeyObject`
 ([`webcrypto/`](webcrypto/)); one of the page's own `crypto.subtle` gives its material only asynchronously and is refused. The key-handling code is JavaScript
 and not constant-time ([`../support.json`](../support.json) files the names at the `security` level).
@@ -166,11 +171,13 @@ installed first. What `util.ts` replaces, and why: its header.
 lacks. `pbkdf2` and `pbkdf2Sync` are [`pbkdf2-native.ts`](pbkdf2-native.ts), and `crypto.constants` is
 [`crypto-constants.ts`](crypto-constants.ts).
 
-**`hkdf`, `scrypt` and `argon2` are Node's checks over `@noble/hashes`.** [`crypto-kdf.ts`](crypto-kdf.ts) takes
+**`hkdf`, `scrypt` and `argon2` are Node's checks over OpenSSL** ([`../crypto-engine/`](../crypto-engine/)). [`crypto-kdf.ts`](crypto-kdf.ts) takes
 Node's arguments and throws Node's errors before it derives anything, as Node does even for a callback form
 ([`crypto-kdf-args.ts`](crypto-kdf-args.ts): the validators and the words of their messages, including the
-`Received ...` tail), and gives the derivation to the package's JavaScript, which returns the keys OpenSSL does.
-`hkdf` with a callback hands `sha1`, `sha256`, `sha384` and `sha512` to SubtleCrypto and computes the rest itself.
+`Received ...` tail), and gives the derivation to OpenSSL compiled to WebAssembly. `hkdf` with a callback hands `sha1`,
+`sha256`, `sha384` and `sha512` to SubtleCrypto. The callback forms of `scrypt` and `argon2` run `@noble/hashes`, which
+gives the page back to its event loop between slices; the `Sync` forms block it. A `Sync` derivation of 512 MiB or more,
+or one that needs 2 GiB of memory or more, fails, where Node makes it.
 Where Node's own check aborts its process (an `hkdf` length of 2^32 bytes or more) or fails an internal assertion
 (`argon2`'s `secret` that is not bytes), the call fails with the error a caller can act on. The cost limits of `scrypt`
 are OpenSSL's, in its order, since Node words a refusal after what OpenSSL says. The tests in `tests/crypto-hkdf.test.ts`,
@@ -232,7 +239,9 @@ Chromium measures.
 `process`'s, and `userInfo()`, `version()` and `machine()` answer fixed placeholders that agree with them (a user
 that is not root, with the virtual root as its home). `getPriority()` and `setPriority()` check their arguments as
 Node does and keep no priority. `os.constants` and `os.devNull` are Node 24's Linux x64 values, written out as data in
-[`os-constants.ts`](os-constants.ts) and built with Node's own attributes, never read from the host.
+[`os-constants.ts`](os-constants.ts) and built with Node's own attributes, never read from the host. `networkInterfaces()` answers
+at once, and the computer's other addresses come from `orivon.net.localAddresses`, which answers later: the question is
+asked at the first call, and as the program starts where a file names it ([`os-interfaces.ts`](os-interfaces.ts)).
 
 **`async_hooks` reports what a page can see.**
 [`async-hooks.ts`](async-hooks.ts) holds `AsyncLocalStorage` and the ids of the running code,

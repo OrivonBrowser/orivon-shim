@@ -76,6 +76,10 @@ out.derExplicit = attempt(() => shim.createSign('sha256').update('data').sign({ 
 const dhA = shim.getDiffieHellman('modp14'); dhA.generateKeys()
 const dhB = real.getDiffieHellman('modp14'); dhB.generateKeys()
 out.dh = hex(dhA.computeSecret(dhB.getPublicKey())) === hex(dhB.computeSecret(dhA.getPublicKey()))
+// In a page build the class is the shim's own, and it reads and writes the encodings it is given.
+const inText = shim.getDiffieHellman('modp14'); inText.generateKeys()
+const otherText = real.getDiffieHellman('modp14'); otherText.generateKeys()
+out.dhText = [attempt(() => inText.computeSecret(otherText.getPublicKey('hex'), 'hex', 'hex')), otherText.computeSecret(inText.getPublicKey('base64'), 'base64', 'hex')]
 const ecdhShim = shim.createECDH('secp256k1'); ecdhShim.generateKeys()
 const ecdhReal = real.createECDH('secp256k1'); ecdhReal.generateKeys()
 out.ecdh = hex(ecdhShim.computeSecret(ecdhReal.getPublicKey())) === hex(ecdhReal.computeSecret(ecdhShim.getPublicKey()))
@@ -117,7 +121,7 @@ const pair = (name: string): unknown[] => out[name] as unknown[]
 describe('the crypto a page build gets is JavaScript', () => {
   it('is made of the JavaScript packages, not of Node\'s crypto', () => {
     const has = (part: string): boolean => inputs.some((input) => input.includes(`node_modules/${part}`))
-    for (const part of ['sha.js/', 'create-hash/browser.js', 'pbkdf2/lib/sync-browser.js', 'browserify-sign/', 'diffie-hellman/', 'public-encrypt/', 'create-ecdh/', 'elliptic/']) {
+    for (const part of ['sha.js/', 'create-hash/browser.js', 'pbkdf2/lib/sync-browser.js', 'browserify-sign/', 'public-encrypt/', 'create-ecdh/', 'elliptic/']) {
       expect(has(part), part).toBe(true)
     }
   })
@@ -135,6 +139,11 @@ describe('the crypto a page build gets is JavaScript', () => {
     // The table says 10 to 55 times slower for a hash and about 40 for pbkdf2Sync; a busy machine can make one run of Node's look slow, so only the order is held.
     expect(hash.shim / hash.real).toBeGreaterThan(1)
     expect(derive.shim / derive.real).toBeGreaterThan(1)
+  })
+
+  it('Diffie-Hellman reads and writes its secrets in the encodings asked for', () => {
+    const [ours, theirs] = pair('dhText')
+    expect(ours).toBe(theirs)
   })
 
   it('pbkdf2Sync gives Node\'s key', () => {

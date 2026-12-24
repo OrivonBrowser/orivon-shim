@@ -87,7 +87,7 @@ export function materialOf (key: KeyObject, need: 'private' | 'public'): Asymmet
  * JWK with `format: 'jwk'`) and the options for reading it. What is read from bytes goes through `createPrivateKey` or
  * `createPublicKey`, which fail as Node does.
  */
-function readKey (key: unknown, need: 'private' | 'public', api: string): AsymmetricKey {
+export function readKey (key: unknown, need: 'private' | 'public', api: string): AsymmetricKey {
   const make = need === 'private' ? createPrivateKey : createPublicKey
   const material = (made: KeyObject): AsymmetricKey => materialOf(made, need)
   if (isKeyObject(key)) return material(key)

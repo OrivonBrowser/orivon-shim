@@ -107,14 +107,16 @@ describe('shell.trashItem over the site\'s own files', () => {
     expect(await disk.existsOnDisk('Downloads/film.mp4')).toBe(true)
   })
 
-  it('rejects for a file the person picked, and the pick is left as it was', async () => {
-    const { shell, picked, fs } = await load()
+  it('rejects for a file picked by itself, which nothing can delete, and the pick is left as it was', async () => {
+    const { shell, picked, fs, home } = await load()
     const pick = createFakeFileHandle(new TextEncoder().encode('theirs'))
     const path = picked.registerPickedFile(pick.handle, 'theirs.txt')
     const error = await rejection(shell.trashItem(path))
-    expect(error.message).toBe(`Failed to move item to trash: ${path} is a file or folder the person picked, not one of this site's own files`)
+    expect(error.message).toBe(`Failed to move item to trash: ${path} was picked by itself, and the browser gives no call that deletes it: ` +
+      'only what is in a picked folder can go to the trash')
     expect(new TextDecoder().decode(pick.bytes())).toBe('theirs')
     expect(await fs.promises.readFile(path, 'utf8')).toBe('theirs')
+    await expect(fs.promises.stat(`${home}/.local/share/Trash/files/theirs.txt`)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('answers every call with a promise: a bad argument rejects, nothing throws', async () => {

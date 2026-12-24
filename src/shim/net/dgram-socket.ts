@@ -23,10 +23,10 @@ import { lookup } from './dns-lookup.js'
 import * as options from './dgram-options.js'
 import { notRunning, type SocketState } from './dgram-options.js'
 import { refusedOpen } from './refused.js'
-import { openAtScope, scopeForHost } from '../bind-scope.js'
+import { ipFamilies, mappedIpv4, openAtScope, scopeForHost } from '../bind-scope.js'
 import { listenSpec } from './server-handle.js'
 import { portReleased, releasingPort } from '../port-releases.js'
-import type { BindScope } from '../../contracts/index.js'
+import type { BindScope, IpFamily } from '../../contracts/index.js'
 import { frameHere, fromEventLoop } from '../uncaught.js'
 import { holdHandle } from './handle-ref.js'
 import { born, callIn, gone } from './frames.js'
@@ -39,9 +39,9 @@ import { kAdopt, kShare, registerHandleClass } from './passable.js'
 import { Buffer } from 'buffer'
 import { adoptable } from '../callable-class.js'
 
-export type UdpBindFn = (opts: { port: number, scope: BindScope }) => Promise<UdpSocket>
-/** Resolves a send's hostname to an IPv4 literal; dns.lookup unless a test supplies one. */
-export type UdpLookupFn = (hostname: string) => Promise<string>
+export type UdpBindFn = (opts: { port: number, scope: BindScope, family?: IpFamily }) => Promise<UdpSocket>
+/** Resolves a send's hostname to a literal of the socket's family (4 unless named); dns.lookup unless a test supplies one. */
+export type UdpLookupFn = (hostname: string, family?: 4 | 6) => Promise<string>
 
 export interface RemoteInfo {
   address: string
@@ -56,6 +56,8 @@ type CustomLookup = (address: string, family: number, callback: (error: Error | 
 export interface SocketOptions {
   type: 'udp4' | 'udp6'
   lookup?: CustomLookup
+  /** A `udp6` socket takes IPv6 alone; without it, both versions on one port, as Node's does. */
+  ipv6Only?: boolean
   recvBufferSize?: number
   sendBufferSize?: number
   receiveBlockList?: BlockList
@@ -64,7 +66,10 @@ export interface SocketOptions {
 }
 
 type Peer = { address: string, port: number, family: 'IPv4' | 'IPv6' }
-type Writer = WritableStreamDefaultWriter<{ data: Uint8Array, address: string, port: number, family: 'IPv4' | 'IPv6' }>
+type Writer = WritableStreamDefaultWriter<Datagram>
+
+/** Linux's time to live for a datagram that names none. */
+const DEFAULT_TTL = 64
 
 /** What a buffer size reads before the app sets one: Linux's default. */
 const DEFAULT_BUFFER_SIZE = 212992
@@ -74,7 +79,7 @@ function familyOf (address: string): 'IPv4' | 'IPv6' {
 }
 
 function isLoopback (address: string): boolean {
-  return address.startsWith('127.') || address === '::1'
+  return address.startsWith('127.') || address.startsWith('::ffff:127.') || address === '::1'
 }
 
 function blocks (list: BlockList | undefined, address: string): boolean {
@@ -85,9 +90,9 @@ function ipBlocked (ip: string): Error {
   return codedError(Error, 'ERR_IP_BLOCKED', `IP(${ip}) is blocked by net.BlockList`)
 }
 
-function defaultLookup (hostname: string): Promise<string> {
+function defaultLookup (hostname: string, family: 4 | 6 = 4): Promise<string> {
   return new Promise((resolve, reject) => {
-    lookup(hostname, { family: 4 }, (error, address) => { if (error !== null) reject(error); else resolve(address) })
+    lookup(hostname, { family }, (error, address) => { if (error !== null) reject(error); else resolve(address) })
   })
 }
 
@@ -100,6 +105,11 @@ function bindError (error: unknown, host: string | undefined, port: number): Ret
   const refused = refusedOpen(error, 'bind', host, port)
   if (refused !== undefined) return refused
   return toNodeError(error, { syscall: 'bind', address: host ?? '0.0.0.0', port })
+}
+
+/** The error of a bind or a connect to an address of the other family, which the system refuses as an argument. */
+function wrongFamily (syscall: string, address: string, port: number): Error {
+  return systemError('EINVAL', syscall, { address, ...(port !== 0 ? { port } : {}) })
 }
 
 /** A datagram socket's share with other processes (`child.send(message, socket)`). */
@@ -144,6 +154,8 @@ export class Socket extends adoptable(EventEmitter) {
   private sendSize = 0
   private queuedBytes = 0
   private queuedSends = 0
+  /** What `setTTL` set. */
+  private ttl: number | undefined
   /** The context the socket was made in, which its messages and errors are told in. */
   private readonly made = born('UDPWRAP', this) ?? frameHere()
   private refed = true
@@ -175,7 +187,7 @@ export class Socket extends adoptable(EventEmitter) {
     const custom = this.settings.lookup
     if (custom !== undefined) { custom(address, this.type === 'udp6' ? 6 : 4, (error, ip) => { callback(error, ip as string) }); return }
     if (isIP(address) !== 0) { queueMicrotask(() => { fromEventLoop(() => { callback(null, address) }) }); return }
-    this.lookupFn(address).then(
+    this.lookupFn(address, this.type === 'udp6' && ipFamilies() ? 6 : 4).then(
       (ip) => { fromEventLoop(() => { callback(null, ip) }) },
       (error: unknown) => { fromEventLoop(() => { callback(toNodeError(error, { syscall: 'getaddrinfo', hostname: address }), '') }) })
   }
@@ -185,7 +197,11 @@ export class Socket extends adoptable(EventEmitter) {
     const handle = this.handle
     if (handle === null) throw systemError('EBADF', 'getsockname')
     // A socket connected over loopback reads the loopback address, as the system gives it.
-    const address = handle.localAddress === '0.0.0.0' && this.peer !== null && isLoopback(this.peer.address) ? '127.0.0.1' : handle.localAddress
+    let address = handle.localAddress
+    if (this.peer !== null && isLoopback(this.peer.address)) {
+      if (address === '0.0.0.0') address = '127.0.0.1'
+      else if (address === '::') address = this.peer.address.startsWith('::ffff:') ? '::ffff:127.0.0.1' : '::1'
+    }
     return { address, family: familyOf(address), port: handle.localPort }
   }
 
@@ -229,6 +245,7 @@ export class Socket extends adoptable(EventEmitter) {
       const wanted = scopeForHost(ip)
       // The browser binds loopback or every interface: any other address is one this computer does not give.
       if (wanted === undefined) { this.bindFailed(systemError('EADDRNOTAVAIL', 'bind', { address: ip, ...(port !== 0 ? { port } : {}) })); return }
+      if (ipFamilies() && isIP(ip) !== (this.type === 'udp6' ? 6 : 4)) { this.bindFailed(wrongFamily('bind', ip, port)); return }
       this.open(port, ip, wanted)
     })
     return this
@@ -248,10 +265,13 @@ export class Socket extends adoptable(EventEmitter) {
     // failure here surfaces through 'error', never a throw.
     const before = portReleased('udp', port)
     this.bindPort = port
+    const family: { family?: IpFamily } = this.type === 'udp6' && ipFamilies()
+      ? { family: host === '::1' || this.settings.ipv6Only === true ? 'ipv6' : 'both' }
+      : {}
     const promise = (async () => {
       if (before !== undefined) await before
       if (this.closing) return null
-      return await openAtScope((scope) => this.bindFn({ port, scope }), wanted)
+      return await openAtScope((scope) => this.bindFn({ port, scope, ...family }), wanted)
     })()
     this.bindPromise = promise
     // Two-argument then(): a 'listening' listener that throws is the app's own
@@ -307,7 +327,8 @@ export class Socket extends adoptable(EventEmitter) {
     if (callback) this.once('connect', callback)
     this.resolveAddress(address || (this.type === 'udp6' ? '::1' : '127.0.0.1'), (lookupError, ip) => {
       if (this.closing) return
-      const failure = lookupError ?? (blocks(this.settings.sendBlockList, ip) ? ipBlocked(ip) : null)
+      const to = lookupError === null ? this.destination(ip) : ip
+      const failure = lookupError ?? (blocks(this.settings.sendBlockList, ip) ? ipBlocked(ip) : typeof to === 'string' ? null : systemError(to.code, 'connect', { address: ip, port }))
       if (failure !== null) {
         this.connectState = 'disconnected'
         queueMicrotask(() => {
@@ -323,6 +344,19 @@ export class Socket extends adoptable(EventEmitter) {
     })
   }
 
+  /**
+   * The address the browser is given for a datagram to `ip`, or the code Node's socket fails with: a `udp4` socket
+   * reaches IPv4 alone, and a `udp6` one IPv6 and, unless it takes IPv6 alone, the IPv4 addresses written `::ffff:`.
+   */
+  private destination (ip: string): string | { code: 'EINVAL' | 'ENETUNREACH' } {
+    if (!ipFamilies()) return ip
+    if (this.type !== 'udp6') return isIP(ip) === 6 ? { code: 'EINVAL' } : ip
+    if (isIP(ip) === 4) return { code: 'EINVAL' }
+    const plain = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip)?.[1]
+    if (plain === undefined) return ip
+    return this.settings.ipv6Only === true || this.handle?.localAddress === '::1' ? { code: 'ENETUNREACH' } : plain
+  }
+
   disconnect (): void {
     if (this.connectState !== 'connected') throw codedError(Error, 'ERR_SOCKET_DGRAM_NOT_CONNECTED', 'Not connected')
     this.connectState = 'disconnected'
@@ -336,13 +370,17 @@ export class Socket extends adoptable(EventEmitter) {
         while (true) {
           const { done, value } = await reader.read()
           if (done) return
+          // On an IPv6 socket an IPv4 sender is written as Node writes it.
+          const datagram: Datagram = handle.localAddress.includes(':') && value.family === 'IPv4'
+            ? { ...value, address: mappedIpv4(value.address), family: 'IPv6' }
+            : value
           // A connected socket hears its peer only.
-          if (this.peer !== null && (value.address !== this.peer.address || value.port !== this.peer.port)) continue
-          if (blocks(this.settings.receiveBlockList, value.address)) continue
-          if (this[kShare]?.offer(value, this) === true) continue
-          const rinfo: RemoteInfo = { address: value.address, family: value.family, port: value.port, size: value.data.length }
+          if (this.peer !== null && (datagram.address !== this.peer.address || datagram.port !== this.peer.port)) continue
+          if (blocks(this.settings.receiveBlockList, datagram.address)) continue
+          if (this[kShare]?.offer(datagram, this) === true) continue
+          const rinfo: RemoteInfo = { address: datagram.address, family: datagram.family, port: datagram.port, size: datagram.data.length }
           // A 'message' listener that throws stops neither this loop nor the socket, as in Node.
-          callIn(this.made, () => { this.emit('message', Buffer.from(value.data), rinfo) })
+          callIn(this.made, () => { this.emit('message', Buffer.from(datagram.data), rinfo) })
         }
       } catch (error) {
         if (!this.closing) callIn(this.made, () => { this.emit('error', toNodeError(error)) })
@@ -390,11 +428,16 @@ export class Socket extends adoptable(EventEmitter) {
       if (peer === null && blocks(this.settings.sendBlockList, ip)) { report(ipBlocked(ip)); return }
       const context = { syscall: 'send', address: call.address ?? ip, port }
       if (size > LIMITS.maxDatagramBytes) { report(systemError('EMSGSIZE', 'send', context)); return }
-      ;(this.writer as Writer).write({ data: Buffer.concat(list), address: ip, port, family: familyOf(ip) })
+      const to = this.destination(ip)
+      if (typeof to !== 'string') { report(systemError(to.code, 'send', context)); return }
+      // A limit at or above the system's own cuts no path short, and a datagram that names one is not sent through a
+      // proxy or a tunnel, so only a lower one is named.
+      const hops = this.ttl !== undefined && this.ttl < DEFAULT_TTL && this.handle?.datagramTtl === true ? { ttl: this.ttl } : {}
+      ;(this.writer as Writer).write({ data: Buffer.concat(list), address: to, port, family: familyOf(to), ...hops })
         .then(() => { report(null) }, (error: unknown) => { report(toNodeError(error, context)) })
     }
     if (peer !== null) { put(peer.address); return }
-    this.resolveAddress(call.address ?? (this.type === 'udp6' && this.settings.lookup !== undefined ? '::1' : '127.0.0.1'), (error, ip) => {
+    this.resolveAddress(call.address ?? (this.type === 'udp6' && (this.settings.lookup !== undefined || ipFamilies()) ? '::1' : '127.0.0.1'), (error, ip) => {
       if (error === null) { put(ip); return }
       if (callback !== undefined) report(error)
       else if (!this.closing) this.emit('error', error)
@@ -460,7 +503,7 @@ export class Socket extends adoptable(EventEmitter) {
     return this.handle === null ? 'unbound' : 'bound'
   }
 
-  setTTL (ttl: number): number { return options.setTTL(this.optionState(), ttl) }
+  setTTL (ttl: number): number { const set = options.setTTL(this.optionState(), ttl); this.ttl = ttl | 0; return set }
   setMulticastTTL (ttl: number): number { return options.setMulticastTTL(this.optionState(), ttl) }
   setMulticastLoopback<T> (flag: T): T { return options.setMulticastLoopback(this.optionState(), flag) }
   setBroadcast (_flag: boolean): void { options.setBroadcast(this.optionState()) }

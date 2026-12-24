@@ -86,6 +86,11 @@ A file that names a member Node has on a global and a page lacks is given it ([`
 `named-features.ts` imports the file that adds it, and `global-bindings.ts`, in a file that names `brotli`, binds
 `CompressionStream` and `DecompressionStream` to classes that take it.
 
+A Worker the app starts itself (`new Worker(url)`) has none of Node's globals: nothing installed them there. In a
+page's bundle, each module of the shim and of its dependencies that reads `process`, `global`, `Buffer` or
+`setImmediate` imports [`../bare-globals.ts`](../bare-globals.ts) first, which installs them where there is no
+`process` and no `window`. The app's own code there gets them from that moment, not before.
+
 
 A bundle split into chunks needs the file beside the chunk that holds the engine; a single-file
 bundle needs it beside that file. `loadSqliteEngine({ wasmBinary })` in a ready module of the app's
@@ -475,6 +480,7 @@ app's code does.
 | `dlopen` | the addon loader, which sets `process.dlopen` |
 | `loadEnvFile` | `fs` and `util` |
 | `process.binding` | the bindings that are data or plain calls (`polyfills/process-bindings.ts`) |
+| `networkInterfaces`, in a file that names `os` | a question to the browser for the computer's addresses as the program starts (`polyfills/os-interfaces.ts`), also under `modules: 'shared'` |
 | `getEventListeners` | a recorder of the listeners added to a platform `EventTarget` |
 
 A word built while the program runs is not seen. The module is loaded before the file's first statement that names the

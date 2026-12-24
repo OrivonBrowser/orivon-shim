@@ -14,7 +14,7 @@
 
 import { EventEmitter } from 'events'
 import type { TcpServer, TcpSocket } from '../../contracts/handles.js'
-import { Socket, type SocketOptions } from './socket.js'
+import { Socket, kMapped, type SocketOptions } from './socket.js'
 import { codedError, systemError, toNodeError } from '../node-errors.js'
 import { isPipeName, validatePort } from './args.js'
 import { Listener, type ListenerOwner } from './listener.js'
@@ -24,10 +24,10 @@ import { holdHandle } from './handle-ref.js'
 import { refusedOpen } from './refused.js'
 import { refuseShim } from '../errors.js'
 import { invalidArgType, invalidOption } from '../arg-errors.js'
-import { openAtScope, scopeForHost } from '../bind-scope.js'
+import { familyOption, openAtScope, scopeForHost } from '../bind-scope.js'
 import { portReleased, releasingPort } from '../port-releases.js'
 import { inspectValue } from './inspect-value.js'
-import type { BindScope } from '../../contracts/index.js'
+import type { BindScope, IpFamily } from '../../contracts/index.js'
 import { fromEventLoop, queueFromEventLoop } from '../uncaught.js'
 import { born, gone, inFrame } from './frames.js'
 import { isIP } from './isip.js'
@@ -36,7 +36,7 @@ import { clusterListen, type SharedListen } from './cluster-hook.js'
 import { adoptable } from '../callable-class.js'
 import { kAdopt, kRelease, kShare, registerHandleClass } from './passable.js'
 
-export type NetListenFn = (opts: { port: number, scope: BindScope }) => Promise<TcpServer>
+export type NetListenFn = (opts: { port: number, scope: BindScope, family?: IpFamily }) => Promise<TcpServer>
 
 /**
  * Which listens of two functions may take over each other's kept handle: those that carry one kind here (every plain
@@ -99,6 +99,8 @@ interface ParsedListen {
   readonly exclusive: boolean
   readonly callback: (() => void) | undefined
   readonly fd?: number
+  /** `ipv6Only`: a listen with no host, or on `::`, takes IPv6 alone. */
+  readonly ipv6Only?: boolean
   /** Aborted, it closes the server. */
   readonly signal?: AbortSignal | undefined
 }
@@ -120,14 +122,15 @@ function parseListenArgs (args: readonly unknown[]): ParsedListen {
   if (typeof first === 'object' && first !== null) {
     const handle = listenSpec(first)
     if (handle !== undefined) return { ...handle, exclusive: false, callback }
-    const opts = first as { port?: unknown, host?: unknown, path?: unknown, fd?: unknown, exclusive?: unknown, signal?: unknown }
+    const opts = first as { port?: unknown, host?: unknown, path?: unknown, fd?: unknown, exclusive?: unknown, signal?: unknown, ipv6Only?: unknown }
     const signal = listenSignal(opts.signal)
     const exclusive = opts.exclusive === true
+    const ipv6Only = opts.ipv6Only === true
     // A descriptor the process was handed (socket activation): there is none here, which Node says as EINVAL.
     if (typeof opts.fd === 'number' && opts.fd >= 0) return { port: 0, host: undefined, path: undefined, exclusive, callback, fd: opts.fd, signal }
     // Node takes a port before a path, and refuses options that name neither.
     const port = opts.port === null || (opts.port === undefined && 'port' in opts) ? 0 : opts.port
-    if (typeof port === 'number' || typeof port === 'string') return { port: validatePort(port), host: named(opts.host), path: undefined, exclusive, callback, signal }
+    if (typeof port === 'number' || typeof port === 'string') return { port: validatePort(port), host: named(opts.host), path: undefined, exclusive, callback, signal, ipv6Only }
     if (typeof opts.path === 'string' && opts.path !== '' && isPipeName(opts.path)) return { port: 0, host: undefined, path: opts.path, exclusive, callback, signal }
     if (port === undefined && !('path' in opts)) {
       throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'options' must have the property "port" or "path". Received ${inspectValue(first)}`)
@@ -152,10 +155,10 @@ function parseListenArgs (args: readonly unknown[]): ParsedListen {
  * which a program greps for (`toNodeError` words it), and a listen the browser refused is Node's `EACCES` with what
  * was asked (`refused.ts`).
  */
-function listenError (error: unknown, host: string | undefined, port: number): ReturnType<typeof toNodeError> {
-  const refused = refusedOpen(error, 'listen', host, port)
+function listenError (error: unknown, host: string | undefined, port: number, any: string): ReturnType<typeof toNodeError> {
+  const refused = refusedOpen(error, 'listen', host, port, any)
   if (refused !== undefined) return refused
-  return toNodeError(error, { syscall: 'listen', address: host ?? '0.0.0.0', port })
+  return toNodeError(error, { syscall: 'listen', address: host ?? any, port })
 }
 
 /** One listen() on its way: waiting for its port, or asked of the broker and not answered. */
@@ -240,7 +243,7 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
    * open on it. After close() this may be called again at once, as in Node.
    */
   listen (...args: readonly unknown[]): this {
-    const { port, host, path, exclusive, callback, fd, signal } = parseListenArgs(args)
+    const { port, host, path, exclusive, callback, fd, signal, ipv6Only = false } = parseListenArgs(args)
     const wanted = scopeForHost(host)
     if (this.listener !== null || this.pending !== null) {
       throw codedError(Error, 'ERR_SERVER_ALREADY_LISTEN', 'Listen method has been called more than once without closing.')
@@ -266,9 +269,13 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
     }
     this.closing = false
     // A cluster worker's address is the primary's to say, and Node's worker answers null until it has.
-    const early = host === undefined && path === undefined && shared === undefined ? (wanted === 'local' ? '127.0.0.1' : '0.0.0.0') : undefined
+    const family = familyOption(host, ipv6Only)
+    const dual = family.family !== undefined
+    const early = host === undefined && path === undefined && shared === undefined
+      ? (wanted === 'local' ? (dual ? '::1' : '127.0.0.1') : (dual ? '::' : '0.0.0.0'))
+      : undefined
     const attempt: ListenAttempt = { port, asked: false, early, named: host !== undefined, answer: Promise.resolve(null), abandoned: false }
-    attempt.answer = path !== undefined ? this.openLocal(path, attempt) : this.openPort(port, host, wanted as BindScope, shared, attempt)
+    attempt.answer = path !== undefined ? this.openLocal(path, attempt) : this.openPort(port, host, wanted as BindScope, family, shared, attempt)
     this.pending = attempt
     if (signal !== undefined) this.closeOnAbort(signal)
     attempt.answer.then((listener) => {
@@ -283,7 +290,7 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
     }, (error: unknown) => {
       if (attempt.abandoned) return
       this.pending = null
-      fromEventLoop(() => { this.emit('error', path === undefined ? listenError(error, host, attempt.port) : error) })
+      fromEventLoop(() => { this.emit('error', path === undefined ? listenError(error, host, attempt.port, dual && host === undefined ? '::' : '0.0.0.0') : error) })
     })
     return this
   }
@@ -306,8 +313,10 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
 
   // Async, never a bare call: getOrivon() throws SYNCHRONOUSLY before the preload has run, and that must arrive as
   // 'error', never a throw out of listen().
-  private async openPort (port: number, host: string | undefined, wanted: BindScope, shared: SharedListen | undefined, attempt: ListenAttempt): Promise<Listener | null> {
-    const key = `${kindOf(this.doListen)}:${wanted}:${String(port)}`
+  private async openPort (port: number, host: string | undefined, wanted: BindScope, family: { family?: IpFamily }, shared: SharedListen | undefined, attempt: ListenAttempt): Promise<Listener | null> {
+    // A kept listener is taken over only by a listen for the same versions.
+    const kept = `${kindOf(this.doListen)}:${wanted}${family.family === undefined ? '' : `+${family.family}`}`
+    const key = `${kept}:${String(port)}`
     const reused = port === 0 || shared !== undefined ? undefined : Listener.takeKept(key)
     if (reused !== undefined) {
       await reused.settled()
@@ -321,9 +330,9 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
     // A cluster worker's listener is the primary's, and its connections do not end with it: closed at once, never kept.
     if (shared !== undefined) return new Listener(await shared({ port, host, server: this }), `cluster:${key}`, true)
     attempt.asked = true
-    const handle = await openAtScope((scope) => this.doListen({ port: attempt.port, scope }), wanted)
+    const handle = await openAtScope((scope) => this.doListen({ port: attempt.port, scope, ...family }), wanted)
     // Kept under the port it has, which a listen on port 0 learns only here.
-    return new Listener(handle, `${kindOf(this.doListen)}:${wanted}:${String(handle.localPort)}`)
+    return new Listener(handle, `${kept}:${String(handle.localPort)}`)
   }
 
   ended (): void {
@@ -341,7 +350,9 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
     if (listener !== null && this[kShare]?.offer(handle, listener, this) === true) return
     const secure = this.socketOptions[kSecureAccept]
     // Paused before it is attached, so nothing is read from a socket the program has not resumed, as in Node.
-    const options = { ...this.socketOptions, allowHalfOpen: this.allowHalfOpen, pauseOnCreate: this.pauseOnConnect }
+    // On an IPv6 listener an IPv4 peer and this end are reported as Node reports them on a server of both versions.
+    const mapped = listener?.handle.localAddress.includes(':') === true
+    const options = { ...this.socketOptions, allowHalfOpen: this.allowHalfOpen, pauseOnCreate: this.pauseOnConnect, [kMapped]: mapped }
     const socket = secure !== undefined ? secure.accept(handle, options) : Socket.fromAccepted(handle, options)
     if (this.maxConnections !== undefined && this.connections.size >= this.maxConnections) {
       socket.destroy()
@@ -350,8 +361,9 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
       return
     }
     // After the cap, as in Node: a peer the list holds is closed with no 'connection' and no 'drop'.
-    const version = typeof handle.remoteAddress === 'string' ? isIP(handle.remoteAddress) : 0
-    if (version !== 0 && isBlocked(this.blockList, handle.remoteAddress, version)) {
+    const peer = socket.remoteAddress
+    const version = typeof peer === 'string' ? isIP(peer) : 0
+    if (version !== 0 && isBlocked(this.blockList, peer as string, version)) {
       socket.destroy()
       return
     }
@@ -393,7 +405,7 @@ export class Server extends adoptable(EventEmitter) implements ListenerOwner {
     const pending = this.pending
     if (pending?.early === undefined) return null
     if (pending.port === 0 && !pending.asked) pending.port = choosePort()
-    return pending.port === 0 ? null : { address: pending.early, port: pending.port, family: 'IPv4' }
+    return pending.port === 0 ? null : { address: pending.early, port: pending.port, family: pending.early.includes(':') ? 'IPv6' : 'IPv4' }
   }
 
   /** The number of accepted connections still open, delivered asynchronously as in Node. */

@@ -29,6 +29,7 @@ import { getOrivon } from '../orivon-global.js'
 import { isIP } from './isip.js'
 import { blockListOption, ipBlocked, isBlocked, type AddressScreen } from './block-list-option.js'
 import { refusedConnect } from './refused.js'
+import { mappedIpv4 } from '../bind-scope.js'
 import { lookup as shimLookup } from './dns-lookup.js'
 import { connectPort, normalizeConnectArgs, type ConnectTarget } from './args.js'
 import { ConnectAbandoned, ConnectFailure, dialResolved, planConnect, type ConnectContext, type LookupPlan } from './connect-lookup.js'
@@ -47,7 +48,11 @@ export const kDial: unique symbol = Symbol('orivon-node-shim.dial')
 /** Node's `asyncReset` of a pooled handle: what the socket reads from here on runs in the caller's context. */
 export const kAsyncReset: unique symbol = Symbol('orivon-node-shim.asyncReset')
 
+/** Set on an accepted socket whose listener is IPv6: its IPv4 addresses read `::ffff:a.b.c.d`. */
+export const kMapped: unique symbol = Symbol('orivon-node-shim.mapped-ipv4')
+
 export interface SocketOptions {
+  [kMapped]?: boolean
   /** Default false, matching real Node: when the peer's FIN arrives, this side's writable auto-ends too, unless this is true. */
   allowHalfOpen?: boolean
   signal?: AbortSignal
@@ -466,6 +471,10 @@ class NetSocket extends adoptable(Duplex) {
     const server = frameHere()
     if (opts.pauseOnCreate === true) socket.pause()
     socket.attachHandle(handle)
+    if (opts[kMapped] === true) {
+      if (socket.remoteAddress !== undefined) socket.remoteAddress = mappedIpv4(socket.remoteAddress)
+      if (socket.localAddress !== undefined) socket.localAddress = mappedIpv4(socket.localAddress)
+    }
     // libuv accepts from no code's context, and the server's handle is what made this one.
     const root = rootFrame()
     socket.made = born('TCPWRAP', socket, server, root) ?? root

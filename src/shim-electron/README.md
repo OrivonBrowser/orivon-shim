@@ -299,6 +299,25 @@ the real ones would go. `tests/seams.test.ts` composes the fakes and runs one ap
 `seams.ts` states is the order a test sees. `tests/support/real-page.ts` starts the runtime of a page with no boot over
 the real parts, in a realm the test builds; a test of what `electron` answers as a whole goes through it.
 
+## A session's proxy
+
+`session.setProxy` sends the shim's own requests through the app's proxy; the browser's own never take it.
+
+| File | What it holds |
+|---|---|
+| `proxy-rules.ts` | `proxyRules`, `proxyBypassRules`, the modes, the PAC strings, as Chromium reads them |
+| `proxy-connect.ts` | A connection through SOCKS 4, SOCKS 5 and HTTP `CONNECT` proxies |
+| `proxy-route.ts` | One session's proxy: the list tried in order, the connections kept, passwords, the request sent through |
+| `proxy-pac.ts` | A PAC script and its standard functions |
+| `proxy-page.ts` | A page's `EventSource`, `sendBeacon` and frames under a proxy (its `WebSocket`: `socket-hooks.ts`) |
+| `session-proxy.ts`, `proxy-realm.ts` | What `setProxy` keeps, and what it takes from the realm |
+| `proxy-shown.ts` | The shown pages of other sites, which a proxy set later takes down |
+
+It fails closed: a request the shim can see and cannot send through the proxy is refused. Rules that ask for a proxy and
+give none to use are refused too and the session keeps what it had, where Chromium would send those requests straight. The rows of `setProxy`
+name what the browser sends itself, which the shim cannot reach. A connection to the proxy is an ordinary
+`orivon.net` connection, so the site's network permission covers the proxy alone.
+
 ## Design notes
 
 **Preloads read at run time (`preload-file.ts`).** A path the build listed no bundle for is a file of the app's own,
@@ -419,9 +438,22 @@ web security, and, once a first listener is set, the other-origin requests of ev
 the elements that load an address. Of an element the browser's parser made, and of a frame of another site, only
 `onBeforeRequest` hears: the browser has asked for it, or loads it itself. A request of a page for a scheme the app serves passes them too, around its handler
 (`scheme-hooks.ts`), where `onCompleted` is called as the answer is handed over. A request to the site's own origin that no
-handler answers, a navigation of the web, a stylesheet's `url()` and a WebSocket pass no hook. The client speaks HTTP/1.1, so `requestHeaders` names are written as HTTP/1.1 writes them,
+handler answers, a navigation of the web and a stylesheet's `url()` pass no hook. The client speaks HTTP/1.1, so `requestHeaders` names are written as HTTP/1.1 writes them,
 `responseHeaders` names in lower case as Chromium shows an HTTP/2 answer, and what a hook gives back is read without
 regard to case.
+
+**A page's `new WebSocket` passes the hooks and the proxy (`socket-hooks.ts`, `socket-facade.ts`).** It is the one
+wrapper of the constructor, put on once a listener's filter could take a `ws:` or `wss:` address or the session has a
+proxy. A socket one takes is a `WebSocket` of the page that is `CONNECTING` until the listeners have answered. Where the
+proxy takes the address, the shim's `http.WebSocket` is tunnelled through it with the session's cookies, heard by every
+listener, and fails with the proxy's error: it is never the browser's own socket, which would go around the proxy. With
+no proxy for the address (none set, a bypass rule, or a PAC script that answers `DIRECT`), it is the browser's own
+socket behind it unless `onBeforeSendHeaders`, `onSendHeaders` or `onHeadersReceived` takes the address; then it is the
+shim's `http.WebSocket` (the realm's Node layer, under the site's network permission), which sends the headers the
+listeners leave and hands `onHeadersReceived` the server's answer before it is checked. The header listeners are asked
+once that client's connection is made; a connection the site has no permission for is never made, and the socket is the
+browser's instead, with one warning a host. The order and the answers are Electron's (`ProxyingWebSocket`):
+`redirectURL` is ignored, and `onCompleted` says `net::ERR_WS_UPGRADE` as the socket opens.
 
 **The schemes of an app are served in the page (`protocol.ts`, `protocol-callbacks.ts`, `scheme-fetch.ts`,
 `scheme-elements.ts`, `file-response.ts`).** A service worker sees only http(s), so nothing of the browser can ask an
@@ -539,6 +571,15 @@ an origin of its own reports what it copied over its agent's port. A page cannot
 (`scripts/data/electron-facts.json`, `page-clipboard`). `clipboard.selection` is a mirror of its own that follows the
 page's selection; nothing in a page writes that clipboard.
 
+**Where the person allows reading, the mirror is filled from the system (`clipboard-read.ts`).** Nothing is read before
+the app calls a function that reads; the person is asked at the first such call that follows a click (`web-ask.ts`, the
+one way the package asks), and the system's text, HTML and PNG are then read at each such call, when the window gets the
+focus or becomes visible, and after a copy, cut or paste in the page. The permission is queried afresh each time: in
+Orivon an undecided one reads `denied`, and a status once answered never changes. A synchronous call answers what the mirror holds, so it can be old. An
+answer whose text is the mirror's is the same copy, which keeps the RTF and custom formats a page cannot read. A window's
+`focus` waits for that read, briefly, so a handler that reads finds the new copy, and no `blur` passes it
+(`focus-order.ts`).
+
 **An image is its pixels per scale factor (`native-image.ts`, `image-codecs.ts`).** Premultiplied BGRA, as Skia keeps
 them, so `toBitmap` and `createFromBitmap` are Electron's; PNG is `fast-png`'s and JPEG `jpeg-js`'s, both synchronous,
 as `nativeImage`'s calls are. What a running Electron answers to the odd arguments is recorded
@@ -554,9 +595,19 @@ absolute URL rejects with `invalid-usage` before any window is asked for. Electr
 
 **`shell.trashItem` moves to a trash of the site's own (`trash.ts`).** A tab reaches no trash of the person's, so the
 site's private folder holds one, laid out as a Linux desktop's, and entries older than 30 days are removed at the first
-deletion of a page. It goes through `fs.promises` of the runtime's Node layer, so it moves what `fs.rename` moves under
-the site's root. A path with nothing there, one outside the site's files, one a person picked (their file) and a folder
-that holds the trash reject with Electron's message and the reason after it.
+deletion of a page. What the person deleted is in the app's trash, not in the computer's. A file of the site's own is
+moved there with `fs.promises` of the runtime's Node layer, so it moves what `fs.rename` moves under the site's root.
+
+**What is in a picked folder is copied, then deleted (`trash-picked.ts`).** The order keeps the person's file safe: walk
+it, copy it 1 MiB at a time, flush, read each copy back byte by byte against the original, walk again and compare names,
+sizes and dates, write the entry's `.trashinfo` (until then it is marked `X-Unfinished=true`), and only then delete
+through the pick, file by file, stopping at a file that changed or a folder something appeared in. A folder of many
+files meets the site's call budget, so each call on the pick is asked again while the browser answers that it is busy. A failure before the
+deletion removes the copy; one during it keeps the copy and names what is left. A pick has no `lstat`, so a link that
+stays inside the folder is copied as what it points at; the deletion asks every folder to go without `recursive` first,
+which removes a link and is refused by a real folder, so it never deletes through one. A file or folder picked by itself
+has no call that deletes it, and is refused, as are a path with nothing there, one outside the site's files and a folder
+that holds the trash. The reason follows Electron's message.
 
 **`shell.openPath` hands a file to the browser (`open-path.ts`).** A type shown without running anything opens as a
 `blob:` tab; any other is a download, since a `blob:` of the app's own markup would run with the site's grants.
@@ -567,7 +618,13 @@ that holds the trash reject with Electron's message and the reason after it.
 the scheme answers it, and the root's `color-scheme` is set; `system` puts every original back.
 
 **`powerMonitor` reads sleep off the clocks (`power-monitor.ts`)** and counts idle time from input on the tab's page, so
-an app that locks an idle person out errs towards locking.
+an app that locks an idle person out errs towards locking. Where the person allows the site to know whether they are
+idle, `IdleDetector` says instead; `screen` lists every display through `getScreenDetails()` in the same way
+(`screen.ts`). Both ask at the first call that follows a click.
+
+**The tab's marks (`tab-marks.ts`).** `app.setBadgeCount` is the web's badge, `BrowserWindow.setProgressBar` of the first
+window and `webContents.openDevTools` are `orivon.app`'s, which a browser that does not offer them leaves undefined; the
+developer tools open only while a click or a key press is handled, and a page cannot close or see them.
 
 **IPC is two-sided, as in Electron (`ipc.ts`).** A page's `send`, `invoke`, `sendSync` and `postMessage` reach its
 `webContents`, `webContents.ipc`, then `ipcMain` (through `ipcMain.emit` as it stands at delivery), never the page's own
@@ -654,6 +711,8 @@ person chooses it, which Electron's does not.
 Windows, and the members of a window, a `webContents`, `app` and a session that nothing else gives).** Each was measured in
 a running Electron (the `exports-*` and `notification` cases). A name Electron has on macOS or Windows alone reads
 `undefined`, as on Linux. `webUtils.getPathForFile` answers a picked path (`picked-paths.ts`) over the file's own bytes, so a
-dropped file is read and never written. A `Notification` is a card in the page layer: a site that holds grants is refused
-the browser's own. `findInPage` marks with the CSS highlight API, and `sendInputEvent` dispatches untrusted events and does
+dropped file is read and never written. A `Notification` is the browser's own where the person allows the site to
+notify, asked at the first `show()`, which waits for no answer: until then a card in the page layer, as is one with `actions` or `hasReply`, which the
+browser's cannot draw (`notification.ts`); where the page is out of sight that one has the browser's own beside it, as one
+notification. `findInPage` marks with the CSS highlight API, and `sendInputEvent` dispatches untrusted events and does
 by hand what the browser does on real input.

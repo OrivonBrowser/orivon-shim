@@ -8,12 +8,13 @@ import * as nodeCrypto from 'node:crypto'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import * as page from '../crypto.js'
 
-// The page's own modular exponentiation counts the calls that reach it, so that "at once" is a number of exponentiations,
+// The page's RSA operation counts the calls that reach it, so that "at once" is a number of exponentiations,
 // not a number of milliseconds.
 const raised = vi.hoisted(() => ({ calls: 0 }))
-vi.mock('../crypto-curves.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../crypto-curves.js')>()
-  return { ...actual, power: (...args: Parameters<typeof actual.power>) => { raised.calls++; return actual.power(...args) } }
+// An RSA public operation is OpenSSL's `rsaRaw` (crypto-engine/keys-pkey.ts).
+vi.mock('../../crypto-engine/keys-pkey.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../crypto-engine/keys-pkey.js')>()
+  return { ...actual, rsaRaw: (...args: Parameters<typeof actual.rsaRaw>) => { raised.calls++; return actual.rsaRaw(...args) } }
 })
 
 interface Functions {

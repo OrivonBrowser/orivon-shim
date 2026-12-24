@@ -57,7 +57,9 @@ function fakeOrivon (options: FakeOptions = {}): { orivon: Orivon, app: OrivonAp
     requestGrant: async () => false,
     onOpenUrl: () => () => {},
     requestSchemeHandler: vi.fn(async () => false),
-    isSchemeHandler: async () => false
+    isSchemeHandler: async () => false,
+    setProgress: async () => {},
+    openDevTools: async () => false
   }
   const fs = {
     mkdir: vi.fn(async (path: string) => { made.push(path) }),
@@ -453,7 +455,7 @@ describe('app among the parts', () => {
 
 describe('the app of a page with no main, as the runtime starts it over the real parts', () => {
   function legacyOrivon (manifest: Manifest = MANIFEST): Pick<Orivon, 'app'> {
-    return { app: { manifest: vi.fn(async () => manifest), grants: vi.fn(async () => []), requestGrant: vi.fn(async () => false), onOpenUrl: vi.fn(() => () => {}), requestSchemeHandler: vi.fn(async () => false), isSchemeHandler: vi.fn(async () => false) } }
+    return { app: { manifest: vi.fn(async () => manifest), grants: vi.fn(async () => []), requestGrant: vi.fn(async () => false), onOpenUrl: vi.fn(() => () => {}), requestSchemeHandler: vi.fn(async () => false), isSchemeHandler: vi.fn(async () => false), setProgress: vi.fn(async () => {}), openDevTools: vi.fn(async () => false) } }
   }
   /** `electron.app` of a page with no boot: the runtime loads the app and makes it ready by itself. */
   const createApp = (orivon: Pick<Orivon, 'app'>): ElectronApp => realPage({ orivon: orivon as Orivon }).electron.app as ElectronApp

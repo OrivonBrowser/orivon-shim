@@ -106,9 +106,14 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('webContents')('different', 'focus', CONTENTS_FOCUS, 'focuses the page as far as a browser lets it'),
   ...each('webContents')('different', 'reload reloadIgnoringCache', 'Reloads a page in a frame, and main goes on running, as in Electron. The ' +
     'tab\'s own page is reloaded with the tab, which starts the app over, main included. ' + FRAMED, 'the tab\'s own page starts the app over'),
-  ...each('webContents')('inert', 'openDevTools closeDevTools toggleDevTools', 'Do nothing: the browser\'s DevTools are the person\'s to open.',
-    'does nothing: DevTools are the person\'s to open'),
-  ...each('webContents')('inert', 'isDevToolsOpened isDevToolsFocused isBeingCaptured',
+  ...each('webContents')('different', 'openDevTools toggleDevTools', 'Open the browser\'s DevTools for the tab while a click or a key press is ' +
+    'being handled, as the person\'s F12 does; the options are not read. Otherwise, or where the browser offers it to no app, they do nothing ' +
+    'and the console says why. `toggleDevTools` does not close them.', 'opens DevTools only at a click'),
+  ...each('webContents')('inert', 'closeDevTools', 'Does nothing and says so in the console: a page cannot close the browser\'s DevTools.',
+    'does nothing: DevTools are the person\'s to close'),
+  ...each('webContents')('inert', 'isDevToolsOpened', 'Answers `false` and says so in the console: a page cannot see the tab\'s DevTools.',
+    'always false', { returns: false }),
+  ...each('webContents')('inert', 'isDevToolsFocused isBeingCaptured',
     'Answer `false`: the page lives as long as the tab, and a page cannot see the tab\'s DevTools.', 'always false', { returns: false }),
   ...each('webContents')('different', 'setAudioMuted isAudioMuted isCurrentlyAudible', 'Mute the page\'s own sound and answer what was set. A muted ' +
     'page\'s `audio` and `video` elements are silent, the ones it has and the ones it plays later, and the page goes on reading the `muted` it set. ' +
@@ -152,7 +157,8 @@ export const MEMBERS: readonly SupportRow[] = [
   ...each('webContents')('different', 'undo redo cut copy delete selectAll unselect', 'Run the document command of that name where the focus ' +
     'is, in the page or in a frame of its own origin. `copy` and `cut` need no click.', 'runs the document command'),
   ...each('webContents')('partial', 'paste pasteAndMatchStyle', 'The browser refuses a page the paste command, so the clipboard\'s text is read ' +
-    'and typed in, which works only where the browser lets the site read the clipboard; else nothing is pasted and the console says so.',
+    'and typed in, which works only where the person lets the site read the clipboard, asked at a call that follows a click; else nothing is ' +
+    'pasted and the console says so.',
     'pastes only where the site may read the clipboard'),
   ...each('webContents')('different', 'downloadURL', 'A download in the window\'s session, as `session.downloadURL` makes one: its `will-download` ' +
     'fires, and unless prevented the file is saved where its listener says, or handed to the browser.', 'through the session\'s will-download'),

@@ -36,7 +36,9 @@ function fakeOrivon (protocols: readonly string[] | null, hooks: Hooks) {
         return stop
       },
       requestSchemeHandler,
-      isSchemeHandler: async (scheme) => hooks.holds?.includes(scheme) === true
+      isSchemeHandler: async (scheme) => hooks.holds?.includes(scheme) === true,
+      setProgress: async () => {},
+      openDevTools: async () => false
     }
   }
   return { orivon, heard, stops, requestSchemeHandler }

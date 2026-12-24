@@ -2,13 +2,23 @@
 // (`~/.local/share/Trash/files`, a `.trashinfo` beside each entry), so what an app told the person they could restore is
 // still there. Entries older than 30 days are removed at the first deletion of a page.
 
+/** A file of the site's folder, as far as a copy into the trash writes and reads it back. */
+export interface TrashFile {
+  read: (buffer: Uint8Array, offset: number, length: number, position: number) => Promise<{ bytesRead: number }>
+  write: (buffer: Uint8Array, offset: number, length: number, position: number) => Promise<{ bytesWritten: number }>
+  stat: () => Promise<{ size: number }>
+  sync: () => Promise<void>
+  close: () => Promise<void>
+}
+
 export interface TrashFs {
   lstat: (path: string) => Promise<unknown>
   realpath: (path: string) => Promise<string>
-  mkdir: (path: string, options: { recursive: true }) => Promise<unknown>
+  mkdir: (path: string, options: { recursive: boolean }) => Promise<unknown>
   readdir: (path: string) => Promise<string[]>
   readFile: (path: string, encoding: 'utf8') => Promise<string>
-  writeFile: (path: string, data: string, options: { flag: 'wx' }) => Promise<void>
+  writeFile: (path: string, data: string, options: { flag: 'wx' | 'w', flush?: boolean }) => Promise<void>
+  open: (path: string, flags: 'r' | 'wx') => Promise<TrashFile>
   rename: (from: string, to: string) => Promise<void>
   rm: (path: string, options: { recursive: true, force?: boolean }) => Promise<void>
 }
@@ -40,39 +50,81 @@ async function removeOld (fs: TrashFs, trash: string, now: number): Promise<void
   }
 }
 
-export function createTrash (home: () => string): (fs: TrashFs, path: string) => Promise<void> {
+/** A name of the trash held for one deletion: its `.trashinfo` is there, so no other deletion takes it. */
+export interface Reservation {
+  readonly info: string
+  readonly files: string
+}
+
+/** The text of a `.trashinfo`. `unfinished` marks a copy that is not whole yet, which nothing should restore. */
+export function infoText (original: string, unfinished = false): string {
+  return `[Trash Info]\nPath=${original.split('/').map(encodeURIComponent).join('/')}\nDeletionDate=${local(new Date())}\n${unfinished ? 'X-Unfinished=true\n' : ''}`
+}
+
+export async function release (fs: TrashFs, reserved: Reservation): Promise<void> {
+  await fs.rm(reserved.info, { recursive: true, force: true })
+}
+
+/**
+ * Takes the first free name of `name`, `name.2`, ... by writing its info file, so two deletions at once never share an
+ * entry. `claim` then makes what the entry holds; where the name's place in `files` is already taken, the next one is tried.
+ */
+export async function reserve<T> (fs: TrashFs, trash: string, name: string, text: string,
+  claim: (files: string) => Promise<T>): Promise<Reservation & { readonly claimed: T }> {
+  for (let count = 1; ; count++) {
+    const entry = count === 1 ? name : `${name}.${String(count)}`
+    const reserved = { info: `${trash}/info/${entry}.trashinfo`, files: `${trash}/files/${entry}` }
+    try {
+      await fs.writeFile(reserved.info, text, { flag: 'wx' })
+    } catch (error) {
+      if ((error as { code?: string }).code === 'EEXIST') continue
+      throw error
+    }
+    try {
+      return { ...reserved, claimed: await claim(reserved.files) }
+    } catch (error) {
+      await release(fs, reserved)
+      if ((error as { code?: string }).code !== 'EEXIST') throw error
+    }
+  }
+}
+
+export interface Trash {
+  /** Makes the trash and clears its old entries; its path. */
+  prepare: (fs: TrashFs) => Promise<string>
+  /** Moves a file or folder of the site's own into the trash. */
+  move: (fs: TrashFs, path: string) => Promise<void>
+}
+
+export function createTrash (home: () => string): Trash {
   let cleaned = false
-  return async (fs, path) => {
-    // Throws `fs`'s own error for a path that is not there, or not the site's, before anything is made.
-    await fs.lstat(path)
-    // A relative path is read as `fs` reads it, and a link is moved, not what it points at.
-    const source = path.startsWith('/') ? plain(path) : plain(await fs.realpath(path))
-    const trash = `${plain(home())}/.local/share/Trash`
-    if (`${trash}/`.startsWith(`${source === '/' ? '' : source}/`)) throw Object.assign(new Error(`EACCES: permission denied, ${path} holds the trash itself`), { code: 'EACCES' })
+  const folder = (): string => `${plain(home())}/.local/share/Trash`
+  const prepare = async (fs: TrashFs): Promise<string> => {
+    const trash = folder()
     await fs.mkdir(`${trash}/files`, { recursive: true })
     await fs.mkdir(`${trash}/info`, { recursive: true })
     if (!cleaned) {
       cleaned = true
       await removeOld(fs, trash, Date.now()).catch((error: unknown) => { console.warn('shell.trashItem: old entries of the trash could not be removed', error) })
     }
-    const name = source.slice(source.lastIndexOf('/') + 1)
-    const info = `[Trash Info]\nPath=${source.split('/').map(encodeURIComponent).join('/')}\nDeletionDate=${local(new Date())}\n`
-    for (let count = 1; ; count++) {
-      const entry = count === 1 ? name : `${name}.${String(count)}`
+    return trash
+  }
+  return {
+    prepare,
+    async move (fs, path) {
+      // Throws `fs`'s own error for a path that is not there, or not the site's, before anything is made.
+      await fs.lstat(path)
+      // A relative path is read as `fs` reads it, and a link is moved, not what it points at.
+      const source = path.startsWith('/') ? plain(path) : plain(await fs.realpath(path))
+      if (`${folder()}/`.startsWith(`${source === '/' ? '' : source}/`)) throw Object.assign(new Error(`EACCES: permission denied, ${path} holds the trash itself`), { code: 'EACCES' })
+      const trash = await prepare(fs)
+      const reserved = await reserve(fs, trash, source.slice(source.lastIndexOf('/') + 1), infoText(source), async () => {})
       try {
-        // The info file takes the name, so two deletions at once never share an entry.
-        await fs.writeFile(`${trash}/info/${entry}.trashinfo`, info, { flag: 'wx' })
+        await fs.rename(path, reserved.files)
       } catch (error) {
-        if ((error as { code?: string }).code === 'EEXIST') continue
+        await release(fs, reserved)
         throw error
       }
-      try {
-        await fs.rename(path, `${trash}/files/${entry}`)
-      } catch (error) {
-        await fs.rm(`${trash}/info/${entry}.trashinfo`, { recursive: true, force: true })
-        throw error
-      }
-      return
     }
   }
 }

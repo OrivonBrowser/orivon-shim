@@ -2,7 +2,7 @@
 // subtle (webcrypto/), getRandomValues and randomUUID, which crypto-browserify predates, and a
 // pbkdf2 that reaches SubtleCrypto without `process.browser`, and Sign and Verify
 // over the one-shot signatures (crypto-signature.ts), and KeyObject with the three
-// create*Key functions, which the package's sign, verify, RSA, cipher and HMAC functions accept (crypto-key-args.ts), and the
+// create*Key functions, which the signing, RSA (crypto-rsa-crypt.ts), cipher and HMAC functions accept, and the
 // four generateKey* functions (crypto-keygen.ts), and the one-shot sign, verify and diffieHellman (crypto-sign-oneshot.ts,
 // crypto-key-agreement.ts), the four prime functions (crypto-prime.ts), and the key derivation functions hkdf, scrypt and
 // argon2 (crypto-kdf.ts), Certificate (crypto-certificate.ts) with the key encapsulation functions (crypto-kem.ts), and the certificate
@@ -14,12 +14,13 @@ import { getCipherInfo } from './crypto-cipher-info.js'
 import { Cipheriv, createCipheriv, createDecipheriv, Decipheriv, getCiphers } from './crypto-ciphers.js'
 import { Certificate } from './crypto-certificate.js'
 import { constants } from './crypto-constants.js'
+import { createDiffieHellman, createDiffieHellmanGroup, DiffieHellman, DiffieHellmanGroup } from './crypto-dh.js'
 import { createECDH, ECDH, getCurves } from './crypto-ecdh.js'
 import { hash } from './crypto-hash.js'
 import { createHash, createHmac, getHashes, Hash, Hmac } from './crypto-hash-stream.js'
 import { argon2, argon2Sync, hkdf, hkdfSync, scrypt, scryptSync } from './crypto-kdf.js'
 import { diffieHellman } from './crypto-key-agreement.js'
-import { privateDecrypt, privateEncrypt, publicDecrypt, publicEncrypt } from './crypto-key-args.js'
+import { privateDecrypt, privateEncrypt, publicDecrypt, publicEncrypt } from './crypto-rsa-crypt.js'
 import { decapsulate, encapsulate } from './crypto-kem.js'
 import { createPrivateKey, createPublicKey, createSecretKey, KeyObject } from './crypto-key-object.js'
 import { generateKey, generateKeyPair, generateKeyPairSync, generateKeySync } from './crypto-keygen.js'
@@ -37,29 +38,14 @@ import { randomFill, randomFillSync } from './crypto-random-fill.js'
 import { randomInt } from './random-int.js'
 import { pinNames } from '../pin-names.js'
 
-export const {
-  randomBytes,
-  createDiffieHellman, createDiffieHellmanGroup, getDiffieHellman
-} = cryptoBrowserify
-
-/**
- * A function of its own that calls `target` and shares its prototype. crypto-browserify exports one function under
- * two names (`DiffieHellman` and `createDiffieHellman`), and a function has one `name`, which Node gives each export separately.
- */
-function ownCopy<F extends object> (target: F): F {
-  const call = target as unknown as (...args: unknown[]) => unknown
-  const copy = function (this: unknown, ...args: unknown[]): unknown { return Reflect.apply(call, this, args) }
-  copy.prototype = (target as { prototype?: unknown }).prototype
-  return copy as unknown as F
-}
-
-export const DiffieHellman = ownCopy(cryptoBrowserify.DiffieHellman)
-export const DiffieHellmanGroup = ownCopy(cryptoBrowserify.DiffieHellmanGroup)
+export const { randomBytes } = cryptoBrowserify
+// Node has one function under these two names.
+export const getDiffieHellman = createDiffieHellmanGroup
 
 export { createSign, createVerify, Sign, Verify, pbkdf2, pbkdf2Sync, randomInt }
 // Digests (crypto-hash-stream.ts) and Node's constants (crypto-constants.ts).
 export { createHash, createHmac, getHashes, Hash, Hmac, constants }
-// Keys (crypto-key-object.ts), and the functions that take one as their key (crypto-key-args.ts).
+// Keys (crypto-key-object.ts), and the functions that take one as their key (crypto-ciphers.ts, crypto-rsa-crypt.ts).
 export { KeyObject, createSecretKey, createPublicKey, createPrivateKey }
 export { createCipheriv, createDecipheriv, publicEncrypt, privateEncrypt, publicDecrypt, privateDecrypt }
 // Ciphers (crypto-ciphers.ts).
@@ -80,6 +66,8 @@ export { getCipherInfo, getCiphers }
 export { getFips, setFips, setEngine, secureHeapUsed }
 // Primes (crypto-prime.ts).
 export { checkPrime, checkPrimeSync, generatePrime, generatePrimeSync }
+// Diffie-Hellman over a modulus (crypto-dh.ts).
+export { createDiffieHellman, createDiffieHellmanGroup, DiffieHellman, DiffieHellmanGroup }
 // Key derivation (crypto-kdf.ts).
 export { argon2, argon2Sync, hkdf, hkdfSync, scrypt, scryptSync }
 // SPKAC (crypto-certificate.ts) and key encapsulation (crypto-kem.ts).
@@ -122,7 +110,7 @@ export default pinNames(nodeModule('crypto', {
   Certificate,
   encapsulate, decapsulate,
   X509Certificate,
-  DiffieHellman, DiffieHellmanGroup
+  createDiffieHellman, createDiffieHellmanGroup, getDiffieHellman, DiffieHellman, DiffieHellmanGroup
 }), {
   Certificate: 'Certificate',
   'Certificate#exportChallenge': 'exportChallenge',
@@ -134,7 +122,21 @@ export default pinNames(nodeModule('crypto', {
   Cipheriv: 'Cipheriv',
   Decipheriv: 'Decipheriv',
   DiffieHellman: 'DiffieHellman',
+  'DiffieHellman#computeSecret': 'dhComputeSecret',
+  'DiffieHellman#generateKeys': 'dhGenerateKeys',
+  'DiffieHellman#getGenerator': 'dhGetGenerator',
+  'DiffieHellman#getPrime': 'dhGetPrime',
+  'DiffieHellman#getPrivateKey': 'dhGetPrivateKey',
+  'DiffieHellman#getPublicKey': 'dhGetPublicKey',
+  'DiffieHellman#setPrivateKey': 'setPrivateKey',
+  'DiffieHellman#setPublicKey': 'setPublicKey',
   DiffieHellmanGroup: 'DiffieHellmanGroup',
+  'DiffieHellmanGroup#computeSecret': 'dhComputeSecret',
+  'DiffieHellmanGroup#generateKeys': 'dhGenerateKeys',
+  'DiffieHellmanGroup#getGenerator': 'dhGetGenerator',
+  'DiffieHellmanGroup#getPrime': 'dhGetPrime',
+  'DiffieHellmanGroup#getPrivateKey': 'dhGetPrivateKey',
+  'DiffieHellmanGroup#getPublicKey': 'dhGetPublicKey',
   ECDH: 'ECDH',
   'ECDH#computeSecret': 'dhComputeSecret',
   'ECDH#generateKeys': 'generateKeys',

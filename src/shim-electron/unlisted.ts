@@ -6,6 +6,7 @@ import { addAppMembers, type MenuModule } from './app-session-members.js'
 import { createBrowserViews, type BrowserViewDeps } from './browser-view.js'
 import { addContentsMembers, type ContentsMemberDeps } from './contents-members.js'
 import { createNotification, type NotificationDeps } from './notification.js'
+import type { MarksRealm } from './tab-marks.js'
 import { createPlatformExports, type PlatformRealm } from './platform-exports.js'
 import { createWebUtils } from './web-utils.js'
 import { addWindowMembers, type WindowMemberDeps } from './window-members.js'
@@ -26,7 +27,7 @@ export interface UnlistedDeps {
 export function createUnlisted (deps: UnlistedDeps): Record<string, unknown> {
   const { views, global, BrowserWindow } = deps
   addAppMembers(deps.app, deps.defaultSession, deps.menu)
-  addWindowMembers({ BrowserWindow, BaseWindow: deps.BaseWindow, ...deps.window })
+  addWindowMembers({ BrowserWindow, BaseWindow: deps.BaseWindow, ...deps.window, tabRealm: global as MarksRealm })
   addContentsMembers({ ...deps.contents, global, viewContents: () => views?.contents() ?? [] })
   const made: Record<string, unknown> = {
     ...createPlatformExports(global, views?.View),

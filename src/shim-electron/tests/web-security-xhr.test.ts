@@ -9,6 +9,7 @@ import { openToOtherOrigins } from '../other-origins.js'
 import { cookieAccess, createSessionCookies } from '../session-cookies.js'
 import { createWebRequest, webRequestHooks } from '../web-request.js'
 import { grantedHttp, serve, type Served } from './support/granted-http.js'
+import { testProxy } from './support/proxied-session.js'
 
 const servers: Served[] = []
 const windows: Window[] = []
@@ -27,14 +28,17 @@ let site: Served
 beforeEach(async () => { site = await server((_request, response) => { response.end('from the site') }) })
 
 /** The page, served from `site`, opened to the other origins of `granted`, with the session's `cookies`. */
-function opened (granted: readonly Served[], cookies = createSessionCookies()): { window: Window, XHR: typeof XMLHttpRequest, dials: string[] } {
+function opened (granted: readonly Served[], cookies = createSessionCookies(), proxy?: ReturnType<typeof testProxy>): { window: Window, XHR: typeof XMLHttpRequest, dials: string[], opened: string[] } {
   const window = new Window({ url: `${site.origin}/index.html` })
   windows.push(window)
   const { layer, dials } = grantedHttp(granted.map((each) => `127.0.0.1:${String(each.port)}`))
   const Browser = window.XMLHttpRequest
-  openToOtherOrigins(window as never, { node: () => layer, cookies: () => cookieAccess(cookies), userAgent: () => 'UA', warn: () => {} })
+  const opened: string[] = []
+  const open = Browser.prototype.open
+  Browser.prototype.open = function (this: InstanceType<typeof Browser>, ...args: Parameters<typeof open>) { opened.push(String(args[1])); return open.apply(this, args) }
+  openToOtherOrigins(window as never, { proxy: () => proxy, node: () => layer, cookies: () => cookieAccess(cookies), userAgent: () => 'UA', warn: () => {} })
   expect(window.XMLHttpRequest).not.toBe(Browser)
-  return { window, XHR: window.XMLHttpRequest as unknown as typeof XMLHttpRequest, dials }
+  return { window, XHR: window.XMLHttpRequest as unknown as typeof XMLHttpRequest, dials, opened }
 }
 
 /** Every event the object and its `upload` dispatch, with the state at the time, and the `on...` handlers that ran. */
@@ -194,5 +198,25 @@ describe('XMLHttpRequest and the session\'s webRequest hooks', () => {
     expect(heard).toMatchObject([{ resourceType: 'xhr', webContents: contents, webContentsId: 7, initiatorOrigin: site.origin, url: `${other.origin}/item` }])
     expect(other.seen[0]?.headers.referer).toBe('https://app.example/')
     await expect(cookies.get({ url: other.origin })).resolves.toEqual([])
+  })
+})
+
+describe('XMLHttpRequest the shim cannot send, in a session with a proxy', () => {
+  const forms: Array<[string, unknown[]]> = [['synchronous', [false]], ['with a name and password', [true, 'name', 'word']]]
+
+  it.each(forms)('is refused where it is %s, and the browser is not asked to open it', async (_form, rest) => {
+    const other = await server((_request, response) => { response.end('x') })
+    const { XHR, opened: asked, dials } = opened([other], createSessionCookies(), testProxy('<-loopback>'))
+    const xhr = new XHR()
+    expect(() => { (xhr.open as (...args: unknown[]) => void)('GET', `${other.origin}/a`, ...rest) }).toThrow('ERR_PROXY_CONNECTION_FAILED')
+    expect([asked, dials, other.seen.length]).toEqual([[], [], 0])
+  })
+
+  it.each(forms)('is the browser\'s where it is %s with no proxy', async (_form, rest) => {
+    const other = await server((_request, response) => { response.end('x') })
+    const { XHR, opened: asked } = opened([other])
+    const xhr = new XHR()
+    ;(xhr.open as (...args: unknown[]) => void)('GET', `${other.origin}/a`, ...rest)
+    expect(asked).toEqual([`${other.origin}/a`])
   })
 })

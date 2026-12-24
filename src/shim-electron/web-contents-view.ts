@@ -26,6 +26,7 @@ import type { BrowserWindowLike, FrameJoin, PageHost, RealmGlobal } from './seam
 import { openIsolatedPage } from './isolated-page.js'
 import type { PostedForm } from './served-page.js'
 import type { ShownListener } from './shown-events.js'
+import { proxyRefusal } from './proxy-page.js'
 import { openShownPage, refuseUnlisted, type ShownPage } from './shown-page.js'
 import { otherSite } from './tab-page.js'
 import { matchPage } from './window-load.js'
@@ -421,7 +422,9 @@ export function createViews (deps: ViewDeps): Views {
         const mayFail = failed
         void refuseUnlisted(deps.orivon, address).then(() => {
           if (contents.isDestroyed() || last !== mine) return
-          const site = shown = openShownPage(deps.tab, address, mark)
+          const proxied = proxyRefusal((contents as { session?: unknown }).session, address)
+          if (proxied !== undefined) throw proxied
+          const site = shown = openShownPage(deps.tab, address, mark, (contents as { session?: unknown }).session)
           site.listen?.((name, args) => { if (shown === site) for (const listener of heard) listener(name, args) })
           hold(site.element)
           seated(site.global, site.host)

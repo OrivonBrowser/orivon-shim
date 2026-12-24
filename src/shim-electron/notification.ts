@@ -1,9 +1,16 @@
-// `Notification` of the main process, drawn by the shim as a card in the page layer: Orivon refuses a site that holds
-// grants the browser's own notifications, so a card is what the person can be shown, and only while the tab is in
-// sight. What it does is what the facts case `notification.cjs` records of Electron on Linux: `show` follows each
-// `show()`, a card replacing the one it drew before; a click answers `click`, an action `action`, a card closed by the
-// person or left to run out `close`, and `close()` says nothing. `reply` is Electron's on macOS and Windows; a card
-// with `hasReply` has the field all the same, since an app that asked for one waits for the answer.
+// `Notification` of the main process: the browser's own where the person allows the site to notify, else a card drawn
+// by the shim in the page layer, seen only while the tab is in sight; never both for one notification. The first `show()`
+// asks and waits for nothing: until the person allows it, each one is a card to its end. The permission reads `denied`
+// for a site the person has not decided about too, so anything but `granted` asks, and a blocked site is answered at
+// once with no question. A card keeps what only a card can do:
+// `actions` and `hasReply`. What both do follows the facts case `notification.cjs` of Electron on Linux: `show` follows
+// each `show()`, replacing what it showed before; a click answers `click`, an action `action`, one closed by the person
+// or left to run out `close`, and `close()` says nothing. `reply` is Electron's on macOS and Windows; a card with
+// `hasReply` has the field all the same, since an app that asked for one waits for the answer.
+//
+// A card does not reach a person who is away. Where the site may notify and the page is out of sight, what only a card
+// can do has the browser's own beside it, the same notification: one `show`, and whichever is answered or closed first
+// takes the other.
 
 import { EventEmitter } from './emitter.js'
 import { createPageLayer, type Layer, type LayerRealm, type LayerTheme } from './page-layer.js'
@@ -29,9 +36,31 @@ export interface NotificationOptions {
   readonly id?: unknown
 }
 
+/** The browser's `Notification`, as much of it as is used. */
+export interface WebNotification {
+  onshow: (() => void) | null
+  onclick: (() => void) | null
+  onclose: (() => void) | null
+  onerror: (() => void) | null
+  close: () => void
+}
+
+export interface WebNotificationClass {
+  new (title: string, options: { body: string, silent: boolean, tag: string, icon?: string, requireInteraction: boolean }): WebNotification
+  readonly permission: string
+  requestPermission: () => unknown
+}
+
+export type NotificationRealm = LayerRealm & {
+  readonly Notification?: unknown
+  readonly focus?: () => void
+  readonly addEventListener?: (type: string, listener: () => void) => void
+  readonly removeEventListener?: (type: string, listener: () => void) => void
+}
+
 export interface NotificationDeps {
-  /** The tab's realm, where the cards are drawn. */
-  readonly realm: LayerRealm
+  /** The tab's realm, where the cards are drawn and the browser's notifications are made. */
+  readonly realm: NotificationRealm
   /** `electron.nativeTheme`, read when a card is drawn. */
   readonly theme: () => LayerTheme
   readonly task: (run: () => void) => void
@@ -93,6 +122,19 @@ export function createNotification (deps: NotificationDeps) {
     })
   }
 
+  /** The browser's class, or `undefined` where the page has none it can ask with. */
+  const web = (): WebNotificationClass | undefined => {
+    const found = deps.realm.Notification as WebNotificationClass | undefined
+    return typeof found === 'function' && typeof found.requestPermission === 'function' ? found : undefined
+  }
+  /** The one question of the page: a person who dismissed it is not asked again. */
+  let asked = false
+  const ask = (found: WebNotificationClass): void => {
+    if (asked) return
+    asked = true
+    void (async () => await found.requestPermission())().catch(deps.report)
+  }
+
   return class Notification extends EventEmitter implements NotificationLike {
     static isSupported (): boolean { return true }
     static async getHistory (): Promise<unknown[]> { return [] }
@@ -120,6 +162,9 @@ export function createNotification (deps: NotificationDeps) {
     toastXml: string
     #card: HTMLElement | undefined
     #timer: ReturnType<typeof setTimeout> | undefined
+    #native: WebNotification | undefined
+    /** Waits for the person's return, when a card's time starts to run. */
+    #returned: (() => void) | undefined
 
     constructor (options: NotificationOptions | null = {}) {
       super()
@@ -144,6 +189,61 @@ export function createNotification (deps: NotificationDeps) {
 
     show (): void {
       this.#remove()
+      const found = web()
+      const allowed = found?.permission === 'granted'
+      if (found !== undefined && allowed && !this.#needsCard()) { this.#showNative(found); return }
+      const away = allowed && this.#outOfSight()
+      this.#drawCard(away)
+      if (found !== undefined && away) this.#showNative(found, true)
+      if (found !== undefined && !allowed) ask(found)
+    }
+
+    #outOfSight (): boolean {
+      const document = deps.realm.document as { visibilityState?: string, hasFocus?: () => boolean } | undefined
+      return document?.visibilityState === 'hidden' || document?.hasFocus?.() === false
+    }
+
+    #needsCard (): boolean {
+      return this.hasReply || this.actions.some((action) => action?.type === undefined || action.type === 'button')
+    }
+
+    /** `beside` a card: the card says `show`, and the browser's own waits for the person as the card does. */
+    #showNative (found: WebNotificationClass, beside = false): void {
+      const address = iconAddress(this.icon)
+      let native: WebNotification
+      try {
+        native = new found(this.title, {
+          body: this.body,
+          silent: this.silent,
+          tag: this.id,
+          ...(address === undefined ? {} : { icon: address }),
+          requireInteraction: beside || this.timeoutType === 'never'
+        })
+      } catch {
+        if (!beside) this.#drawCard()
+        return
+      }
+      this.#native = native
+      native.onshow = () => { if (!beside) emitLater(this, 'show', {}) }
+      native.onclick = () => {
+        // The browser brings the tab forward for this call only inside the handler.
+        deps.realm.focus?.()
+        this.#remove()
+        emitLater(this, 'click', {})
+      }
+      native.onclose = () => {
+        if (this.#native !== native) return
+        this.#native = undefined
+        this.#dismiss()
+      }
+      native.onerror = () => {
+        if (!beside) emitLater(this, 'failed', {}, 'The browser could not show the notification.')
+        else if (this.#native === native) this.#native = undefined
+      }
+    }
+
+    /** `away`: nobody is there to see it, so its time starts when the person returns. */
+    #drawCard (away = false): void {
       const into = container()
       if (into === undefined) return
       const document = into.ownerDocument
@@ -211,12 +311,27 @@ export function createNotification (deps: NotificationDeps) {
 
       into.appendChild(card)
       this.#card = card
-      this.#startTimer()
+      if (away) this.#awaitReturn()
+      else this.#startTimer()
       emitLater(this, 'show', {})
     }
 
-    /** Takes the card away. Electron on Linux says nothing of a notification the app closed. */
+    /** Takes the notification away. Electron on Linux says nothing of one the app closed. */
     close (): void { this.#remove() }
+
+    #awaitReturn (): void {
+      this.#returned = () => {
+        if (this.#outOfSight()) return
+        this.#stopWaiting()
+        this.#startTimer()
+      }
+      deps.realm.addEventListener?.('focus', this.#returned)
+    }
+
+    #stopWaiting (): void {
+      if (this.#returned !== undefined) deps.realm.removeEventListener?.('focus', this.#returned)
+      this.#returned = undefined
+    }
 
     #dismiss (): void {
       this.#remove()
@@ -234,7 +349,17 @@ export function createNotification (deps: NotificationDeps) {
     }
 
     #remove (): void {
+      const native = this.#native
+      this.#native = undefined
+      if (native !== undefined) {
+        native.onshow = null
+        native.onclick = null
+        native.onclose = null
+        native.onerror = null
+        native.close()
+      }
       this.#stopTimer()
+      this.#stopWaiting()
       this.#card?.remove()
       this.#card = undefined
       if (stack !== undefined && stack.childElementCount === 0) {

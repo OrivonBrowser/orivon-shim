@@ -25,6 +25,35 @@ import { inFrame } from '../net/frames.js'
 
 export type WebSocketRequest = (...args: readonly unknown[]) => ClientRequest
 
+/**
+ * A caller that hears the handshake, given under this key of the constructor's options. `session.webRequest` of the
+ * `electron` package is one (it reads the key by this name, and may not import this folder).
+ */
+export const HANDSHAKE = Symbol.for('orivon.shim.websocketHandshake')
+
+export interface HandshakeAnswer {
+  readonly statusCode: number
+  readonly statusMessage: string
+  readonly httpVersion: string
+  /** Name, value, name, value. */
+  readonly rawHeaders: readonly string[]
+}
+
+export interface HandshakeHearer {
+  /** The `headers` option is every header sent besides the handshake's own: no default is added. */
+  readonly exact?: boolean
+  /**
+   * Called once the connection is made and before anything is sent: resolves with more headers for the `headers`
+   * option, or `null` to fail the connection. A connection that is refused never calls it.
+   */
+  readonly sending?: () => Promise<Record<string, string> | null>
+  /**
+   * The server's answer, before it is checked. Resolves with the headers, by lower-case name, to check in its place,
+   * or `null` to fail the connection.
+   */
+  readonly answered: (answer: HandshakeAnswer) => Promise<Record<string, string> | null>
+}
+
 /** The two clients a WebSocket opens its connection with: `http.request` for `ws:` and `https.request` for `wss:`. */
 export interface WebSocketRequests {
   readonly http: WebSocketRequest
@@ -122,10 +151,10 @@ function handshakeProblem (res: IncomingMessage, expectedAccept: string, request
  * (so an app's `User-Agent` or `Accept` replaces the default), then the ones the handshake sets and will not give up.
  * One entry per name, whatever its case.
  */
-function handshakeHeaders (key: string, protocols: readonly string[], extra: ReadonlyArray<readonly [string, string]>): Record<string, string> {
+function handshakeHeaders (key: string, protocols: readonly string[], extra: ReadonlyArray<readonly [string, string]>, exact: boolean): Record<string, string> {
   const headers = new Map<string, [string, string]>()
   const put = (name: string, value: string): void => { headers.set(name.toLowerCase(), [name, value]) }
-  for (const [name, value] of Object.entries({
+  for (const [name, value] of Object.entries(exact ? {} : {
     Accept: '*/*', 'Accept-Language': '*', 'User-Agent': 'node', Pragma: 'no-cache', 'Cache-Control': 'no-cache', 'Accept-Encoding': 'gzip, deflate'
   })) put(name, value)
   for (const [name, value] of extra) put(name, value)
@@ -140,6 +169,7 @@ function handshakeHeaders (key: string, protocols: readonly string[], extra: Rea
 export function createWebSocket (requests: WebSocketRequests): typeof globalThis.WebSocket {
   class WebSocket extends EventTarget {
     readonly #s: State
+    #hearer: HandshakeHearer | undefined
 
     static #stateOf (value: unknown): State {
       if (typeof value !== 'object' || value === null || !(#s in value)) throw illegalInvocation()
@@ -156,6 +186,7 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
         finished: false, openingTimer: undefined, closeSent: false, closeReceived: undefined, fragments: undefined, queued: 0,
         tail: Promise.resolve(), handlers: { open: null, error: null, close: null, message: null }
       }
+      this.#hearer = (rest[0] as { [HANDSHAKE]?: HandshakeHearer } | null | undefined)?.[HANDSHAKE]
       this.#connect(options.protocols, options.headers)
     }
 
@@ -240,7 +271,7 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
       const expected = acceptFor(key)
       // Read only when the answer arrives; a connection that never gets that far must not leave a rejection unhandled.
       expected.catch(() => {})
-      const headers = handshakeHeaders(key, protocols, extra)
+      const headers = handshakeHeaders(key, protocols, extra, this.#hearer?.exact === true)
       let request: ClientRequest
       try {
         // A port of 0 is dialed as written, and refused: the request client reads 0 as "the scheme's port".
@@ -254,16 +285,39 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
         return
       }
       state.request = request
-      request.on('socket', (socket: RequestSocket) => { this.#timeOpening(socket) })
+      const sending = this.#hearer?.sending
+      request.on('socket', (socket: RequestSocket) => {
+        this.#timeOpening(socket)
+        if (sending === undefined) return
+        // The head is not written before `end()`, so what the hearer gives is still to be set.
+        const send = (): void => {
+          void sending().then((given) => {
+            if (state.finished) return
+            if (given === null) { this.#end('WebSocket handshake was not sent', undefined); return }
+            const more = readConnectOptions({ headers: given }).headers
+            for (const [name, value] of Object.entries(handshakeHeaders(key, protocols, [...extra, ...more], this.#hearer?.exact === true))) request.setHeader(name, value)
+            request.end()
+          }).catch((error: unknown) => { this.#end(`WebSocket connection failed: ${(error as Error).message}`, error) })
+        }
+        if ((socket as { pending?: boolean }).pending === false) send()
+        else socket.once('connect', send)
+      })
       request.on('upgrade', (res: IncomingMessage, socket: RequestSocket, head: Uint8Array) => { this.#upgraded(res, socket, head, expected, protocols) })
       request.on('response', (res: IncomingMessage) => {
         res.resume()
         // A 101 that lacks `Connection: Upgrade` arrives as a response, as under Node: say what it lacked.
         const checked = res.statusCode === 101 ? handshakeProblem(res, '', protocols) : undefined
-        this.#end(checked !== undefined && 'problem' in checked ? checked.problem : `Unexpected server response: ${String(res.statusCode)}`, undefined)
+        const refuse = (): void => { this.#end(checked !== undefined && 'problem' in checked ? checked.problem : `Unexpected server response: ${String(res.statusCode)}`, undefined) }
+        if (this.#hearer === undefined) refuse()
+        else void this.#hear(res).then(refuse, refuse)
       })
       request.on('error', (error: Error) => { this.#end(`WebSocket connection failed: ${error.message}`, error) })
-      request.end()
+      if (sending === undefined) request.end()
+    }
+
+    /** `res` as the hearer is told it. */
+    async #hear (res: IncomingMessage): Promise<Record<string, string> | null> {
+      return await (this.#hearer as HandshakeHearer).answered({ statusCode: res.statusCode ?? 0, statusMessage: res.statusMessage ?? '', httpVersion: res.httpVersion ?? '1.1', rawHeaders: res.rawHeaders })
     }
 
     /** The server has this long, from the socket's connect, to answer the handshake: past it the connection fails. */
@@ -301,9 +355,11 @@ export function createWebSocket (requests: WebSocketRequests): typeof globalThis
       socket.on('error', (error: Error) => { this.#end(`WebSocket connection failed: ${error.message}`, error) })
       socket.on('end', () => { this.#ended() })
       socket.on('close', () => { this.#ended() })
-      void expected.then((accept) => {
+      const checked = this.#hearer === undefined ? expected.then((accept) => ({ accept, answer: res })) : Promise.all([expected, this.#hear(res)]).then(([accept, headers]) => ({ accept, answer: headers === null ? null : { headers } as unknown as IncomingMessage }))
+      void checked.then(({ accept, answer }) => {
         if (state.finished) return
-        const verdict = handshakeProblem(res, accept, requested)
+        if (answer === null) { this.#end('WebSocket handshake was refused', undefined); return }
+        const verdict = handshakeProblem(answer, accept, requested)
         if ('problem' in verdict) { this.#end(verdict.problem, undefined); return }
         state.protocol = verdict.protocol
         state.readyState = OPEN

@@ -1,7 +1,7 @@
 // State one running program's imports share: its memory, descriptors, the
 // orivon.fs it reaches files through, and whether it has been stopped.
 
-import type { OrivonFs } from '../../contracts/capability-api.js'
+import type { OrivonFs } from '../../contracts/fs.js'
 import type { FileStat } from '../../contracts/handles.js'
 import { fileAt, keyOf, linkCount } from '../fs/links.js'
 import { hasStore } from '../fs/link-store.js'

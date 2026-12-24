@@ -7,6 +7,7 @@
 // one window beside another is placed right. A window that would not fit the tab is fitted to it while it is
 // shown, as a window manager fits one to a small screen; one placed wholly off the screen is left off it.
 
+import { inFocusOrder } from './focus-order.js'
 import { layFrame, PLACE_ATTRIBUTE, SIZE_ATTRIBUTE_NAME } from './frame-box.js'
 import { electronEvent } from './window-load.js'
 import { createWindowChrome, CHROME_MARK, TITLE_HEIGHT, type ChromeButton, type ResizeEdge, type WindowChrome } from './window-frame.js'
@@ -516,8 +517,10 @@ export class PaintedWindow {
 
   /** The blur and focus of a change of the active window. */
   announce (event: 'focus' | 'blur'): void {
-    this.emit(event)
-    this.stack.appEvent(`browser-window-${event}`, this.source.window)
+    inFocusOrder(this.stack.tab, event, () => {
+      this.emit(event)
+      this.stack.appEvent(`browser-window-${event}`, this.source.window)
+    })
   }
 }
 

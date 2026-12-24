@@ -15,6 +15,7 @@ import { documentStarting } from './document-starting.js'
 import { cookieAccess } from './session-cookies.js'
 import { runEditCommand, type EditCommand } from './edit-commands.js'
 import { EventEmitter } from './emitter.js'
+import { cannotSeeDevTools, openDevTools, type MarksRealm } from './tab-marks.js'
 import { refuse } from './errors.js'
 import { addStyle } from './insert-css.js'
 import { createNavigationHistory, createPageHistory, type NavigationHistory, type PageHistory } from './navigation-history.js'
@@ -447,11 +448,17 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   isAudioMuted (): boolean { return this[STATE].audio.isMuted() }
   isCurrentlyAudible (): boolean { return this[STATE].audio.isAudible() }
 
-  /** The browser's DevTools are the person's to open: these four do nothing, and none is ever open. */
-  openDevTools (_options?: unknown): void {}
-  closeDevTools (): void {}
-  toggleDevTools (): void {}
-  isDevToolsOpened (): boolean { return false }
+  /**
+   * Opening is the browser's to do, at a click or a key press; a page cannot close its developer tools or see whether
+   * they are open, so `isDevToolsOpened` answers `false`.
+   */
+  openDevTools (_options?: unknown): void { openDevTools(this[STATE].env.global as MarksRealm, 'openDevTools') }
+  closeDevTools (): void { cannotSeeDevTools(this[STATE].env.global as MarksRealm, 'closeDevTools') }
+  toggleDevTools (): void { openDevTools(this[STATE].env.global as MarksRealm, 'toggleDevTools') }
+  isDevToolsOpened (): boolean {
+    cannotSeeDevTools(this[STATE].env.global as MarksRealm, 'isDevToolsOpened')
+    return false
+  }
 
   /** What `setUserAgent` was given, else the page's own. */
   getUserAgent (): string {
@@ -518,12 +525,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
    */
   get session (): unknown {
     const state = this[STATE]
-    const { session, partition } = state.chosen
-    if (typeof session === 'object' && session !== null) return session
-    const module = electronOf(state.env)?.session as { defaultSession?: unknown, fromPartition?: unknown } | null | undefined
-    const found = typeof partition === 'string' && partition !== '' && typeof module?.fromPartition === 'function'
-      ? (module.fromPartition as (name: string) => unknown)(partition)
-      : module?.defaultSession
+    const found = sessionFor(state.env, state.chosen)
     if (typeof found === 'object' && found !== null) return found
     state.noSession ??= unimplementedMember('webContents.session')
     return state.noSession
@@ -564,6 +566,15 @@ export function dropDocument (contents: WebContents): boolean {
   if (seat.crash === undefined) return false
   seat.crash()
   return true
+}
+
+/** The session `choice` names, as `webContents.session` reads it; `undefined` where the runtime has none. */
+export function sessionFor (env: WindowEnv, { session, partition }: SessionChoice): unknown {
+  if (typeof session === 'object' && session !== null) return session
+  const module = electronOf(env)?.session as { defaultSession?: unknown, fromPartition?: unknown } | null | undefined
+  return typeof partition === 'string' && partition !== '' && typeof module?.fromPartition === 'function'
+    ? (module.fromPartition as (name: string) => unknown)(partition)
+    : module?.defaultSession
 }
 
 /** Puts `contents` in the session its window's `webPreferences` names (`session` or `partition`), as the window is constructed. */

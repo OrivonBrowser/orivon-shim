@@ -4,8 +4,8 @@
 // Every pointer here is an unsigned address into the module's memory, and a view of that memory is taken again after
 // every call into the module, because a call may grow the memory and detach the old buffer.
 
-import { inflateRaw } from 'pako'
 import { CRYPTO_ENGINE_DEFLATED_BASE64 } from './engine-wasm.generated.js'
+import { importsFor, inflatedModule, ModuleMemory } from './wasm-host.js'
 
 /** What the module exports (./glue.c). */
 export interface CryptoExports {
@@ -35,54 +35,6 @@ export interface OpensslError {
 
 const ERROR_ROOM = 1024
 const SCRATCH_MOST = 1 << 17
-/** `__WASI_ERRNO_BADF`: the library has no file to open, read or write here. */
-const BADF = 8
-
-function importsFor (memoryOf: () => WebAssembly.Memory): WebAssembly.Imports {
-  const word = (at: number, value: number): void => { new DataView(memoryOf().buffer).setUint32(at, value, true) }
-  const none = (): number => BADF
-  return {
-    wasi_snapshot_preview1: {
-      environ_sizes_get (count: number, size: number): number {
-        word(count, 0)
-        word(size, 0)
-        return 0
-      },
-      environ_get: () => 0,
-      clock_time_get (_clock: number, _precision: bigint, result: number): number {
-        new DataView(memoryOf().buffer).setBigUint64(result, BigInt(Date.now()) * 1000000n, true)
-        return 0
-      },
-      random_get (at: number, length: number): number {
-        const bytes = new Uint8Array(memoryOf().buffer, at, length)
-        for (let done = 0; done < length; done += 65536) globalThis.crypto.getRandomValues(bytes.subarray(done, done + 65536))
-        return 0
-      },
-      fd_close: none,
-      fd_fdstat_get: none,
-      fd_fdstat_set_flags: none,
-      fd_prestat_get: none,
-      fd_prestat_dir_name: none,
-      fd_read: none,
-      fd_readdir: none,
-      fd_seek: none,
-      fd_write: none,
-      path_filestat_get: none,
-      path_open: none,
-      proc_exit (code: number): never {
-        throw new Error(`the cipher engine stopped itself with exit code ${String(code)}`)
-      }
-    }
-  }
-}
-
-/** The module's bytes: the generated file's base64 text, decoded and inflated. */
-function engineBytes (): Uint8Array {
-  const text = atob(CRYPTO_ENGINE_DEFLATED_BASE64)
-  const deflated = new Uint8Array(text.length)
-  for (let i = 0; i < text.length; i++) deflated[i] = text.charCodeAt(i)
-  return inflateRaw(deflated)
-}
 
 /** A cipher context of the library, and what passes through it. `free` wipes the key schedule. */
 export class CipherContext {
@@ -174,32 +126,14 @@ function ascii (text: string): Uint8Array {
 }
 
 /** An instantiated engine. */
-export class CryptoEngine {
-  #heap: Uint8Array | undefined
-  #view: DataView | undefined
+export class CryptoEngine extends ModuleMemory {
   /** Room kept for `update`, so a small piece costs no allocation. */
   #scratch = 0
   #scratchRoom = 0
 
   constructor (readonly exports: CryptoExports) {
+    super(exports.memory)
     exports._initialize()
-  }
-
-  /** The module's memory as bytes. Taken again after a call into the module: a call may grow the memory. */
-  heap (): Uint8Array {
-    const { buffer } = this.exports.memory
-    if (this.#heap === undefined || this.#heap.buffer !== buffer) this.#heap = new Uint8Array(buffer)
-    return this.#heap
-  }
-
-  view (): DataView {
-    const { buffer } = this.exports.memory
-    if (this.#view === undefined || this.#view.buffer !== buffer) this.#view = new DataView(buffer)
-    return this.#view
-  }
-
-  copy (pointer: number, length: number): Uint8Array {
-    return this.heap().slice(pointer, pointer + length)
   }
 
   /** `use` with `length` bytes of the module's memory that are kept for the next call, wiped after each. */
@@ -269,7 +203,7 @@ let dropped: FinalizationRegistry<number> | undefined
 export function cryptoEngine (): CryptoEngine {
   if (engine !== undefined) return engine
   let memory: WebAssembly.Memory | undefined
-  const module = new WebAssembly.Module(engineBytes() as unknown as BufferSource)
+  const module = new WebAssembly.Module(inflatedModule(CRYPTO_ENGINE_DEFLATED_BASE64) as unknown as BufferSource)
   const exports = new WebAssembly.Instance(module, importsFor(() => memory!)).exports as unknown as CryptoExports
   memory = exports.memory
   const made = new CryptoEngine(exports)

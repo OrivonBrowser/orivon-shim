@@ -2,6 +2,9 @@
 // ML-KEM and SLH-DSA, over bytes, from `@noble/curves` and `@noble/post-quantum`. No encodings and no Node errors: those
 // are crypto-pq-encoding.ts's and the members'. Not constant-time.
 
+import type { OkpKey } from './crypto-key-encoding.js'
+import { signMessage, verifyMessage } from '../crypto-engine/keys-pkey.js'
+import { agreedSecret, handleOf } from './crypto-key-handle.js'
 import { ed448, x448 } from '@noble/curves/ed448.js'
 import { ml_dsa44, ml_dsa65, ml_dsa87 } from '@noble/post-quantum/ml-dsa.js'
 import { ml_kem1024, ml_kem512, ml_kem768 } from '@noble/post-quantum/ml-kem.js'
@@ -31,22 +34,20 @@ export function curve448Seed (kind: Curve448): Uint8Array {
 
 export const curve448PublicKey = (kind: Curve448, seed: Uint8Array): Uint8Array => kind === 'ed448' ? ed448.getPublicKey(seed) : x448.getPublicKey(seed)
 
-export const signEd448 = (seed: Uint8Array, data: Uint8Array, context?: Uint8Array): Uint8Array =>
-  ed448.sign(data, seed, context === undefined ? {} : { context })
+export function signEd448 (seed: Uint8Array, data: Uint8Array, context?: Uint8Array): Uint8Array {
+  const key: OkpKey = { kind: 'ed448', seed, publicKey: curve448PublicKey('ed448', seed) }
+  return signMessage(handleOf(key, true)!, data, context)
+}
 
 export function verifyEd448 (publicKey: Uint8Array, data: Uint8Array, signature: Uint8Array, context?: Uint8Array): boolean {
-  try {
-    return ed448.verify(signature, data, publicKey, context === undefined ? { zip215: false } : { zip215: false, context })
-  } catch {
-    return false
-  }
+  const handle = handleOf({ kind: 'ed448', publicKey } as OkpKey, false)
+  return handle !== undefined && verifyMessage(handle, data, signature, context)
 }
 
 /** The X448 shared secret, or `undefined` where a point of small order made it all zeros. */
 export function x448Secret (seed: Uint8Array, publicKey: Uint8Array): Uint8Array | undefined {
-  let secret: Uint8Array
-  try { secret = x448.getSharedSecret(seed, publicKey) } catch { return undefined }
-  return secret.every((byte) => byte === 0) ? undefined : secret
+  const own: OkpKey = { kind: 'x448', seed, publicKey }
+  return publicKey.length === 56 ? agreedSecret(own, { kind: 'x448', publicKey } as OkpKey) : undefined
 }
 
 // ---------------------------------------------------------------------------------------------------- ML-DSA, ML-KEM, SLH-DSA

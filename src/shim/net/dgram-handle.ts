@@ -5,6 +5,7 @@
 import { Buffer } from 'buffer'
 import { getOrivon } from '../orivon-global.js'
 import { Socket } from './dgram-socket.js'
+import { isIP } from './isip.js'
 import { bindRefusal, handleBase, type HandleSpec } from './server-handle.js'
 
 interface SendRequest { oncomplete?: (status: number, sent: number) => void }
@@ -20,7 +21,8 @@ export function _createSocketHandle (address: string | null | undefined, port: n
   let receiving = false
   const own = (): Socket => {
     if (socket === undefined) {
-      socket = new Socket((opts) => getOrivon().net.udpBind(opts))
+      const six = addressType === 'udp6' || isIP(host ?? '') === 6
+      socket = new Socket((opts) => getOrivon().net.udpBind(opts), undefined, { type: six ? 'udp6' : 'udp4' })
       socket.on('error', () => {})
       socket.on('message', (message: unknown, rinfo: unknown) => {
         if (receiving) handle.onmessage?.((message as Uint8Array).length, handle, message, rinfo)

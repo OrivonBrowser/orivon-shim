@@ -68,6 +68,15 @@ globalThis.out = ids.filter((id) => process.getBuiltinModule(id) === undefined)`
     expect(built.out).toEqual([])
   }, 60_000)
 
+  it('that names networkInterfaces and os asks the browser for the computer\'s addresses as it starts, before any call', async () => {
+    const orivon = `globalThis.out = { asked: 0 }
+globalThis.orivon = { app: { grants: async () => [{ capability: 'udp.bind.network' }] }, net: { localAddresses: async () => { globalThis.out.asked++; return [] } } }
+`
+    const app = KINDS[kind]!(`const later = () => require('node:os').networkInterfaces()`)
+    const built = await run({ ...app, 'setup.mjs': PAGE + orivon }, { minify })
+    expect(built.out).toEqual({ asked: 1 })
+  }, 60_000)
+
   it('that names process.binding answers each binding the shim builds with names Node\'s has, uv and natives with all of them', async () => {
     const ids = ['uv', 'natives', 'icu', 'zlib', 'cares_wrap', 'spawn_sync', 'tty_wrap', 'buffer', 'fs']
     const built = await bundle(`globalThis.out = ${JSON.stringify(ids)}.map((id) => Object.keys(process.binding(id)))`)

@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { EventEmitter } from '../emitter.js'
+import { holdFocus } from '../focus-order.js'
 import type { RealmGlobal } from '../seams.js'
 import { watchTabWindow, type TabWindow } from '../tab-window-events.js'
 
@@ -54,6 +55,25 @@ describe('the tab\'s window events', () => {
     expect(made.listeners).toEqual([])
     win.on('resize', () => {})
     expect(made.listeners).toEqual(['resize'])
+  })
+
+  it('a focus that waits keeps its place before the blur that follows, on the window and on app', async () => {
+    const { made, win, app, seen } = watched()
+    let answer: () => void = () => {}
+    holdFocus(made.global, async () => await new Promise<void>((resolve) => { answer = resolve }))
+    win.on('focus', () => { seen.push('focus') })
+    win.on('blur', () => { seen.push('blur') })
+    app.on('browser-window-focus', () => { seen.push('app focus') })
+    app.on('browser-window-blur', () => { seen.push('app blur') })
+    for (const focused of [false, true, false]) {
+      made.state.focused = focused
+      made.view.dispatchEvent(new Event(focused ? 'focus' : 'blur'))
+      await wait(5)
+    }
+    expect(seen).toEqual(['blur', 'app blur'])
+    answer()
+    await wait(5)
+    expect(seen).toEqual(['blur', 'app blur', 'focus', 'app focus', 'blur', 'app blur'])
   })
 
   it('focus and blur, and browser-window-focus and -blur of app, read a task later', async () => {

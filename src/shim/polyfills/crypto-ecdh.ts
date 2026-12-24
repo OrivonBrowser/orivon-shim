@@ -5,6 +5,8 @@
 //
 // The arithmetic is JavaScript, so it is not constant-time. A private key comes from the page's own random source.
 
+import { type KeyHandle, deriveSecret } from '../crypto-engine/keys-pkey.js'
+import { ecPrivate, ecPublic, publicBytes } from './crypto-key-handle.js'
 import elliptic from 'elliptic'
 import type { BigNumber, BigNumberConstructor, Point } from 'elliptic'
 import { invalidArgType } from '../arg-errors.js'
@@ -32,7 +34,14 @@ const CURVES: ReadonlyMap<string, string> = new Map([
   ['secp256k1', 'secp256k1'], ['secp384r1', 'p384'], ['secp521r1', 'p521']
 ])
 
+/** Their object identifiers, by which OpenSSL reads a key. */
+const OIDS: Readonly<Record<string, string>> = {
+  prime192v1: '1.2.840.10045.3.1.1', prime256v1: '1.2.840.10045.3.1.7', secp224r1: '1.3.132.0.33',
+  secp256k1: '1.3.132.0.10', secp384r1: '1.3.132.0.34', secp521r1: '1.3.132.0.35'
+}
+
 interface CurveInfo {
+  readonly oid: string
   readonly ec: InstanceType<typeof elliptic.ec>
   readonly BN: BigNumberConstructor
   /** The field's prime, the base point's order and the bytes a coordinate takes. */
@@ -77,6 +86,7 @@ function curveNamed (name: string): CurveInfo {
   const ec = new elliptic.ec(wanted)
   const p = bigOf(ec.curve.p)
   const made: CurveInfo = {
+    oid: OIDS[name]!,
     ec, BN: ec.n.constructor as BigNumberConstructor, p, n: bigOf(ec.n), size: Math.ceil(p.toString(2).length / 8)
   }
   known.set(name, made)
@@ -156,9 +166,17 @@ function handleOf (self: unknown, method: string): Handle {
   return handle
 }
 
+/** OpenSSL's key of the private scalar `value`. */
+const privateKeyOf = (curve: CurveInfo, value: bigint): KeyHandle => ecPrivate(curve.oid, bytesFromBig(value))
+
+/** The public point of the private scalar, computed by OpenSSL. */
+function publicOf (curve: CurveInfo, value: bigint): Point {
+  return decodePoint(curve, publicBytes(privateKeyOf(curve, value), 1 + 2 * curve.size))!
+}
+
 function setPrivate (handle: Handle, key: bigint): void {
   handle.priv = key
-  handle.pub = handle.curve.ec.g.mul(new handle.curve.BN(key.toString(16), 16))
+  handle.pub = publicOf(handle.curve, key)
   handle.derived = true
 }
 
@@ -167,7 +185,7 @@ function pairIsValid (handle: Handle): boolean {
   const { pub, priv } = handle
   if (pub === undefined || pub.isInfinity()) return false
   if (priv === undefined || handle.derived) return true
-  return pub.eq(handle.curve.ec.g.mul(new handle.curve.BN(priv.toString(16), 16)))
+  return pub.eq(publicOf(handle.curve, priv))
 }
 
 export interface ECDHInstance {
@@ -211,8 +229,10 @@ ECDHClass.prototype.computeSecret = function computeSecret (this: ECDHInstance, 
   const other = decodePoint(handle.curve, bytes)
   if (other === undefined) throw codedError(Error, 'ERR_CRYPTO_ECDH_INVALID_PUBLIC_KEY', 'Public key is not valid for specified curve')
   if (handle.priv === undefined || other.isInfinity()) throw operationFailed('Failed to compute ECDH key')
-  const secret = other.mul(new handle.curve.BN(handle.priv.toString(16), 16)).getX().toArray('be', handle.curve.size)
-  return encodeBytes(Uint8Array.from(secret), outputEncoding)
+  const peer = ecPublic(handle.curve.oid, encodePoint(other, 'uncompressed'))
+  const secret = peer === undefined ? undefined : deriveSecret(privateKeyOf(handle.curve, handle.priv), peer)
+  if (secret === undefined) throw operationFailed('Failed to compute ECDH key')
+  return encodeBytes(secret, outputEncoding)
 }
 
 ECDHClass.prototype.getPublicKey = function getPublicKey (this: ECDHInstance, encoding?: unknown, format?: unknown) {

@@ -9,6 +9,7 @@ import { retryLimited, retryLimitedListen } from '../limit-retry.js'
 import { getOrivon } from '../orivon-global.js'
 import { Socket, createConnectFactory } from './socket.js'
 import { Server as ListenerServer, createServerFactory, serverArguments, kListenKind } from './server.js'
+import type { NetListenFn } from './server.js'
 import { callable } from '../callable-class.js'
 import { isIP, isIPv4, isIPv6 } from './isip.js'
 import { BlockList } from './block-list.js'
@@ -35,7 +36,7 @@ export {
   setDefaultAutoSelectFamily, setDefaultAutoSelectFamilyAttemptTimeout
 } from './auto-select-family.js'
 const connect = createConnectFactory(async (opts) => await retryLimited(async () => await getOrivon().net.connect(opts)))
-const listen = Object.assign(async (opts: { port: number, scope: 'local' | 'network' }) => await retryLimitedListen(async () => await getOrivon().net.listen(opts)), { [kListenKind]: 'tcp' })
+const listen = Object.assign(async (opts: Parameters<NetListenFn>[0]) => await retryLimitedListen(async () => await getOrivon().net.listen(opts)), { [kListenKind]: 'tcp' })
 const createServer = createServerFactory(listen)
 /** Node's `new net.Server([options][, connectionListener])`: the class takes how to listen before them. */
 export const Server = callable(ListenerServer, 'Server', 2, (args) => [listen, ...serverArguments(args)])

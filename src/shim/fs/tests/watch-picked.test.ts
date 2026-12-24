@@ -1,5 +1,6 @@
 // fs.watch in a folder the person picked: another program's writes, which no notice carries, are found by looking.
 
+import type { DirectoryHandle } from '../../../contracts/handles.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createFakeDirectoryHandle } from '../../tests/support/fake-directory-handle.js'
 import { loadShim, thrownBy, unloadShim } from './support/shim-on-disk.js'
@@ -80,7 +81,7 @@ describe('fs.watch of a picked folder, recursive', () => {
     }, (handle) => ({
       ...handle,
       stat: async (path) => { if (refuse) throw Object.assign(new Error('refused'), { code: 'limit' }); return await handle.stat(path) },
-      readdir: async (path) => { if (refuse) throw Object.assign(new Error('refused'), { code: 'limit' }); return await handle.readdir(path) }
+      readdir: (async (path?: string) => { if (refuse) throw Object.assign(new Error('refused'), { code: 'limit' }); return await handle.readdir(path) }) as DirectoryHandle['readdir']
     }))
     await vi.advanceTimersByTimeAsync(4000)
     refuse = true
@@ -96,7 +97,7 @@ describe('fs.watch of a picked folder, recursive', () => {
     const { fake, events, watcher } = await watched(async (made) => { await made.handle.writeFile('a', bytes) }, (handle) => ({
       ...handle,
       stat: async (path) => await handle.stat(link(path)),
-      readdir: async (path) => [...await handle.readdir(link(path)), 'self']
+      readdir: (async (path?: string) => [...await handle.readdir(link(path)), 'self']) as unknown as DirectoryHandle['readdir']
     }))
     await vi.advanceTimersByTimeAsync(10_000)
     const before = fake.calls.length

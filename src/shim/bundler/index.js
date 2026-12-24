@@ -107,6 +107,42 @@ function globalBindingsStep(build, skip2) {
   };
 }
 
+// bare-globals-step.ts
+var BARE_GLOBALS = "orivon-node-shim/bare-globals";
+var NAMES2 = ["global", "process", "Buffer", "setImmediate", "clearImmediate"];
+var MENTIONED = new RegExp(`\\b(?:${NAMES2.join("|")})\\b`);
+var PROBES2 = Object.fromEntries(NAMES2.map((name) => [name, `__orivon_shim_bare_${name}`]));
+var WRITTEN_OUT = /\b(?:globalThis|self)\??\.(?:process|Buffer|setImmediate)\b/;
+var answers = /* @__PURE__ */ new Map();
+async function withBareGlobals(build, source, loader) {
+  if (!MENTIONED.test(source)) return void 0;
+  const key = `${loader}\0${source}`;
+  let answer = answers.get(key);
+  if (answer === void 0) {
+    answer = readAnswer(build, source, loader);
+    answers.set(key, answer);
+  }
+  try {
+    return await answer;
+  } catch {
+    answers.delete(key);
+    return void 0;
+  }
+}
+async function readAnswer(build, source, loader) {
+  const { code } = await build.esbuild.transform(source, { loader, define: PROBES2, logLevel: "silent" });
+  if (!WRITTEN_OUT.test(code) && !Object.values(PROBES2).some((probe) => code.includes(probe))) return void 0;
+  const built = await build.esbuild.build({ stdin: { contents: source, loader, sourcefile: "file" }, metafile: true, write: false, bundle: false, logLevel: "silent" });
+  const module = Object.values(built.metafile.inputs)[0]?.format === "esm";
+  return afterPrologue(source, module ? `import ${JSON.stringify(BARE_GLOBALS)};` : `require(${JSON.stringify(BARE_GLOBALS)});`);
+}
+function bareGlobalsStep(build, isShimTree2) {
+  return {
+    wants: (source, file) => MENTIONED.test(source) && isShimTree2(file),
+    apply: async (source, _file, loader) => await withBareGlobals(build, source, loader)
+  };
+}
+
 // named-features.ts
 var FEATURE_MODULES = {
   "orivon-node-shim/builtins-all": "polyfills/cjs-builtins-all.ts",
@@ -116,6 +152,8 @@ var FEATURE_MODULES = {
   "orivon-node-shim/fs": "fs/fs.ts",
   "orivon-node-shim/util": "polyfills/util.ts",
   "orivon-node-shim/process-bindings": "polyfills/process-bindings.ts",
+  "orivon-node-shim/os-interfaces": "polyfills/os-interfaces.ts",
+  "orivon-node-shim/bare-globals": "bare-globals.ts",
   "orivon-node-shim/event-target-listeners": "polyfills/event-target-listeners.ts",
   "orivon-node-shim/global-ports": "node-globals/ports.ts",
   "orivon-node-shim/global-stream-from": "node-globals/stream-from.ts",
@@ -130,6 +168,8 @@ var FEATURES = [
   { words: [/\bdlopen\b/], modules: ["orivon-node-shim/addon"] },
   { words: [/\bloadEnvFile\b/], modules: ["orivon-node-shim/fs", "orivon-node-shim/util"] },
   { words: [/\bprocess(?:(?:\?\.|\.)binding\b|(?:\?\.)?\[\s*(['"`])binding\1\s*\])/], modules: ["orivon-node-shim/process-bindings"] },
+  // Asked as the program starts, so under a shared runtime too, which cannot know which app names it.
+  { words: [/\bnetworkInterfaces\b/, /(['"`])(?:node:)?os\1/], modules: ["orivon-node-shim/os-interfaces"], records: true },
   { words: [/\bgetEventListeners\b/], modules: ["orivon-node-shim/event-target-listeners"], records: true },
   // Node's globals that a page's lack a member of (node-globals/). A shared runtime carries `perf_hooks` and `console`.
   { words: [/\b(?:MessageChannel|MessagePort|BroadcastChannel)\b/], modules: ["orivon-node-shim/global-ports"], records: true },
@@ -1482,13 +1522,13 @@ function registerShared(build, role) {
   };
 }
 var SCOPED = ["__dirname", "__filename"];
-var PROBES2 = { __dirname: "__orivon_shim_free_dirname", __filename: "__orivon_shim_free_filename" };
+var PROBES3 = { __dirname: "__orivon_shim_free_dirname", __filename: "__orivon_shim_free_filename" };
 async function freeNames(build, source, loader) {
   const mentioned2 = SCOPED.filter((name) => source.includes(name));
   if (mentioned2.length === 0) return mentioned2;
   try {
-    const { code } = await build.esbuild.transform(source, { loader, define: PROBES2, logLevel: "silent" });
-    return mentioned2.filter((name) => code.includes(PROBES2[name]));
+    const { code } = await build.esbuild.transform(source, { loader, define: PROBES3, logLevel: "silent" });
+    return mentioned2.filter((name) => code.includes(PROBES3[name]));
   } catch {
     return mentioned2.filter((name) => !new RegExp(`\\b(?:const|let|var|class|function|import)\\b[^;\\n]*\\b${name}\\b`).test(source));
   }
@@ -2607,6 +2647,7 @@ function registerSyncHold(build, options) {
 // esbuild-plugin.ts
 var HERE = fileURLToPath4(new URL(".", import.meta.url));
 var SHIM_DIR2 = fileURLToPath4(new URL("../", import.meta.url));
+var SHIM_ELECTRON_DIR = fileURLToPath4(new URL("../../shim-electron/", import.meta.url));
 var PACKAGE_ROOT = fileURLToPath4(new URL("../../../", import.meta.url));
 var TABLE = JSON.parse(readFileSync10(`${HERE}alias-table.generated.json`, "utf8"));
 var virtualRoot = TABLE.virtualRoot;
@@ -2764,6 +2805,10 @@ function shimPackages() {
   shimPackageDirs = seen;
   return seen;
 }
+function isShimScript(entries) {
+  const files = Array.isArray(entries) ? entries.map((entry) => typeof entry === "string" ? entry : entry.in) : Object.values(entries ?? {});
+  return files.length > 0 && files.every((file) => [SHIM_DIR2, SHIM_ELECTRON_DIR].some((dir) => resolve8(file).startsWith(dir)));
+}
 function isShimTree(file) {
   if (file.startsWith(SHIM_DIR2)) return true;
   const dirs = shimPackages();
@@ -2878,9 +2923,10 @@ function orivonShimPlugin(options = {}) {
           return { contents: format === "esm" ? source : classicEngine(source), loader: "js", resolveDir: dirname12(args.path) };
         });
       }
+      const bare2 = build.initialOptions.platform !== "node" && options.modules !== "shared" && !isShimScript(build.initialOptions.entryPoints);
       const forked = options.dirname === void 0 ? [registerChildModules(build, options, TABLE.virtualRoot, join9(SHIM_DIR2, "child-signals-install.ts"), (each) => [orivonShimPlugin(each)]).step] : [];
       const warned = options.builds === void 0 && !takesNodeBuilds(options.builds, options.role) ? [registerBrowserBuildsWarning(build, isShimTree, pooled ? THREAD_POOLS : void 0)] : [];
-      registerSourcePass(build, PACKAGE_SOURCES, [...warned, ...optional.steps, ...forked, ...options.dirname === void 0 && options.role !== "preload" ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : [], namedFeaturesStep(build, options.modules === "shared", isShimTree), globalBindingsStep(build, isShimTree), requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree), ...context.step === void 0 ? [] : [context.step]]);
+      registerSourcePass(build, PACKAGE_SOURCES, [...warned, ...optional.steps, ...forked, ...options.dirname === void 0 && options.role !== "preload" ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : [], namedFeaturesStep(build, options.modules === "shared", isShimTree), globalBindingsStep(build, isShimTree), ...bare2 ? [bareGlobalsStep(build, isShimTree)] : [], requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree), ...context.step === void 0 ? [] : [context.step]]);
       build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join9(SHIM_DIR2, FEATURE_MODULES[args.path]) } : void 0);
       const packageRows = {};
       build.initialOptions.inject = [...build.initialOptions.inject ?? [], ATOMICS_WAIT];
@@ -2937,7 +2983,8 @@ function orivonShimPlugin(options = {}) {
         const source = readFileSync10(args.path, "utf8");
         try {
           const { code } = await build.esbuild.transform(source, { loader: "ts", tsconfigRaw: shimTsconfigRaw, sourcefile: args.path, sourcemap });
-          return { contents: withNotice(await context.shimFile(code, args.path)), loader: "js" };
+          const given = bare2 && !args.path.endsWith("bare-globals.ts") ? await withBareGlobals(build, code, "js") ?? code : code;
+          return { contents: withNotice(await context.shimFile(given, args.path)), loader: "js" };
         } catch (failure) {
           const errors = failure.errors;
           if (errors === void 0) throw failure;
@@ -2954,8 +3001,8 @@ module.exports = (typeof shaped === 'function' || (typeof shaped === 'object' &&
       }));
       build.onResolve({ filter: /^(?:node:|[a-z_])/ }, (args) => {
         if (args.pluginData === PACKAGE_RESOLVE_MARK) return void 0;
-        const bare2 = args.path.replace(/^node:/, "");
-        if (specifiers.has(bare2) || !(args.path.startsWith("node:") || NODE_BUILTINS.has(args.path))) return void 0;
+        const bare3 = args.path.replace(/^node:/, "");
+        if (specifiers.has(bare3) || !(args.path.startsWith("node:") || NODE_BUILTINS.has(args.path))) return void 0;
         return optional.standIn?.(args) ?? {
           errors: [{
             text: `'${args.path}' is a Node builtin the Orivon shim has no module for (imported from ${args.importer === "" ? "the entry point" : args.importer}); see src/shim/module-map.ts`

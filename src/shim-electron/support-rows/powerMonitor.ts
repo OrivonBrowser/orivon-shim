@@ -13,7 +13,10 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('powerMonitor')('different', 'isOnBatteryPower', 'Reads the page\'s battery: `false` until it has answered, a moment after the page starts.',
     'reads the page\'s battery'),
   ...of('powerMonitor')('different', 'getSystemIdleTime getSystemIdleState', 'Count from the last pointer or key event of the tab\'s page, so the person ' +
-    'working in another program counts as idle. The state is never `locked`.', 'idle time counts input in the app only'),
+    'working in another program counts as idle and the state is never `locked`, until they allow the site to know whether they are idle, asked ' +
+    'at the first such call that follows a click. From then the system says, a moment after the call that started it: a time from one minute up ' +
+    'is within a minute of the system\'s, `locked` is answered, and a shorter idle time still counts input in the app.',
+    'counts input in the app, unless idle detection is allowed'),
   ...of('powerMonitor')('inert', 'getCurrentThermalState', 'Answers `unknown`, as on Linux.', 'always unknown', { returns: 'unknown' }),
   ...of('powerMonitor')('different', 'onBatteryPower', 'Reads the page\'s battery: `false` until it has answered, a moment after the page ' +
     'starts.', 'from the page\'s battery')

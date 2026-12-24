@@ -645,7 +645,7 @@
             "platform", "type", "arch", "release", "hostname", "cpus", "uptime", "freemem", "totalmem",
             "loadavg", "networkInterfaces"
           ],
-          "note": "Fixed answers in Node's shapes: platform `linux`, arch `x64`, release `6.8.0`, `loadavg` `[0, 0, 0]` (as Node on Windows), `networkInterfaces` the loopback `lo` only, and the computer's other addresses are not listed. `totalmem` and `freemem` are the engine's heap limit and what is left of it (the device's memory as the browser rounds it where the engine tells neither). `uptime` is the seconds since the page or Worker started, as `process.uptime()` counts them, not the computer's, and `hostname` is `localhost`. Only the count of `cpus` is real.",
+          "note": "Fixed answers in Node's shapes: platform `linux`, arch `x64`, release `6.8.0`, `loadavg` `[0, 0, 0]` (as Node on Windows), `networkInterfaces` is the loopback `lo` and, for a site with a permission to listen on the network, one interface `eth0` with the computer's addresses as the browser lists them: no real interface names, netmasks (written as `/24` and `/64`) or hardware addresses (zeros), and no link-local or tunnel address. The browser is asked as the program starts, when a file names `networkInterfaces` and `os`, and at the first call otherwise; until it answers, without the permission, through a proxy or tunnel, and in a browser without the call, only `lo` is listed. The list is not asked again, so an address that changes later is not seen. `totalmem` and `freemem` are the engine's heap limit and what is left of it (the device's memory as the browser rounds it where the engine tells neither). `uptime` is the seconds since the page or Worker started, as `process.uptime()` counts them, not the computer's, and `hostname` is `localhost`. Only the count of `cpus` is real.",
           "report": "answers a fixed placeholder",
           "absent": false
         },
@@ -704,8 +704,8 @@
         {
           "level": "different",
           "members": ["createServer", "Server"],
-          "note": "The port must be 1024 or higher (a lower one is `EACCES`, as on Linux without root) and declared in the manifest. Binds loopback or every interface, IPv4 only: with no host, `::` or `0.0.0.0` it listens on every interface and `address()` answers `0.0.0.0`, and `::1` or `localhost` binds `127.0.0.1`. Any other host is `EADDRNOTAVAIL`, as an address of no interface here, and `{ fd }` is `EINVAL`. `close()` stops accepting and leaves open connections alone, as in Node; while one is open the browser still holds the port, so a connection made meanwhile is accepted and closed at once where Node refuses it, and a listen on that port with another host or other TLS options waits for the last one to end. A listen on a path or a Windows pipe name serves the app's own parts (its page, Workers and forked children): a path in the app's files has a socket entry there, and one outside them, such as under `/tmp`, has none, so `fs.existsSync` answers false for it. `blockList` works as in Node. With no host `address()` answers right after `listen`, as in Node: for port 0 it chooses the port when first read then, and one that turns out taken is the listen's `EADDRINUSE`; `listening` reads false until the port is bound, where Node reads true. `ref` and `unref` count in a forked child and a thread as in Node.",
-          "report": "binds IPv4 loopback or all; the port must be declared",
+          "note": "The port must be 1024 or higher (a lower one is `EACCES`, as on Linux without root) and declared in the manifest. Binds loopback or every interface. With no host or `::` it listens on every interface in both versions on one port (`ipv6Only` for IPv6 alone), and `address()` answers `::`; where the computer opens no IPv6 socket it is IPv4 alone, `0.0.0.0`, though `address()` read before `listening` has said `::`. `0.0.0.0` is IPv4, `::1` is IPv6 on this computer, and `127.0.0.1` or `localhost` IPv4. An IPv4 peer of an IPv6 listener reads `::ffff:a.b.c.d`, as in Node. A port that any program on the computer holds on `127.0.0.1` is `EADDRINUSE` for an IPv6 or two-version listen. With only the local permission, a listen with no host is on this computer and `address()` answers `::1`. In a cluster worker `ipv6Only` is not passed to the primary. A browser without IPv6 listeners opens IPv4 alone: no host, `::` and `0.0.0.0` answer `0.0.0.0`, and `::1` binds `127.0.0.1`. Any other host is `EADDRNOTAVAIL`, as an address of no interface here, and `{ fd }` is `EINVAL`. `close()` stops accepting and leaves open connections alone, as in Node; while one is open the browser still holds the port, so a connection made meanwhile is accepted and closed at once where Node refuses it, and a listen on that port with another host or other TLS options waits for the last one to end. A listen on a path or a Windows pipe name serves the app's own parts (its page, Workers and forked children): a path in the app's files has a socket entry there, and one outside them, such as under `/tmp`, has none, so `fs.existsSync` answers false for it. `blockList` works as in Node. With no host `address()` answers right after `listen`, as in Node: for port 0 it chooses the port when first read then, and one that turns out taken is the listen's `EADDRINUSE`; `listening` reads false until the port is bound, where Node reads true. `ref` and `unref` count in a forked child and a thread as in Node.",
+          "report": "binds loopback or all; the port must be declared",
           "absent": false
         },
         {
@@ -746,8 +746,8 @@
         {
           "level": "different",
           "members": ["createSocket", "Socket"],
-          "note": "`udp6` gives an IPv4 socket, and a send your permissions refuse is dropped silently. There is no multicast: `addMembership` and the other membership calls throw, and the options that tune delivery (`setTTL`, `setMulticastTTL`, `setMulticastLoopback`, `setBroadcast`, `setMulticastInterface` and the buffer sizes) do nothing. `connect` is the shim's own: the socket hears and sends to its peer only, and a peer that is not listening is not reported (`ECONNREFUSED` in Node). Binding an address other than loopback or every interface is Node's `EADDRNOTAVAIL`, `reuseAddr` and `reusePort` share no port, `bind({ fd })` is `ERR_INVALID_FD_TYPE`, and the buffer sizes read back what was set.",
-          "report": "udp6 is IPv4, and a refused send is dropped",
+          "note": "`udp6` is an IPv6 socket, of both versions on one port unless `ipv6Only`, as in Node: `address()` answers `::`, an IPv4 sender reads `::ffff:a.b.c.d`, and an address of the other family is Node's `EINVAL`. In a browser without IPv6 sockets, or a computer without IPv6, `udp6` gives an IPv4 socket. A port that any program on the computer holds on `127.0.0.1` is `EADDRINUSE` for a `udp6` bind. A send your permissions refuse is dropped silently. There is no multicast: `addMembership` and the other membership calls throw, and the options that tune delivery (`setMulticastTTL`, `setMulticastLoopback`, `setBroadcast`, `setMulticastInterface` and the buffer sizes) do nothing. `setTTL` below 64 goes with each datagram in a browser that takes it; with one set, a datagram to a destination reached through the person's proxy or tunnel, or on Windows to an IPv6 address, is not sent, where Node sends it. A `setTTL` of 64 or more is not carried, so a path of more than 64 hops is not reached. `connect` is the shim's own: the socket hears and sends to its peer only, and a peer that is not listening is not reported (`ECONNREFUSED` in Node). Binding an address other than loopback or every interface is Node's `EADDRNOTAVAIL`, `reuseAddr` and `reusePort` share no port, `bind({ fd })` is `ERR_INVALID_FD_TYPE`, and the buffer sizes read back what was set.",
+          "report": "no multicast, and a refused send is dropped",
           "absent": false
         },
         {
@@ -788,38 +788,38 @@
         {
           "level": "different",
           "members": ["resolve4", "resolve6"],
-          "note": "While no server has been set, answered through the same lookup as `lookup`, which is the browser's own name resolution, so every name it resolves answers, a `.eth` name included: the host must be in a permission you hold, private and loopback answers are filtered out, and the answer keeps the addresses of the family asked for. A name that does not exist fails `ENOTFOUND` and one with no address of the family `ENODATA`, worded `queryA ENOTFOUND host`. `{ ttl: true }` gives `ttl: 0`, since the lookup carries no time to live. Once the app has set servers (`setServers`, or a `Resolver`'s own), the query goes to them as every other record type does, and `ttl` is the record's.",
+          "note": "While no server has been set, a browser with `orivon.net.resolve` is asked for the records, so `{ ttl: true }` gives their time to live; a name it answers as not existing or refuses, such as one it serves itself, is then answered by the same lookup as `lookup`. A browser without it answers through that lookup alone, which is the browser's own name resolution, so every name it resolves answers, a `.eth` name included: the host must be in a permission you hold, private and loopback answers are filtered out, and the answer keeps the addresses of the family asked for. A name that does not exist fails `ENOTFOUND` and one with no address of the family `ENODATA`, worded `queryA ENOTFOUND host`. An answer of the lookup gives `ttl: 0` for `{ ttl: true }`, since it carries no time to live. Once the app has set servers (`setServers`, or a `Resolver`'s own), the query goes to them as every other record type does, and `ttl` is the record's.",
           "report": "{0} needs a permission you hold unless a server is set",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": [
             "resolve", "resolveAny", "resolveCaa", "resolveCname", "resolveMx", "resolveNaptr", "resolveNs",
             "resolvePtr", "resolveSoa", "resolveSrv", "resolveTlsa", "resolveTxt", "reverse"
           ],
-          "note": "Ask the servers the app set, not the system's: Node's default list is the computer's resolver, which a page has no way to read, so the default list is empty (`getServers()` is `[]`) and, until the app calls `setServers`, these calls fail `ECONNREFUSED`, Node's answer on a computer with no resolver (`reverse`: `ENOTFOUND`; after `setServers([])`, `UNKNOWN_ARES_ERROR`, as Node's). After `setServers` every record type answers. The query is a DNS message sent over `dgram` (a truncated answer is asked again over `net`), so the site's UDP and TCP permissions for each server's address apply, and a call the permissions refuse fails at once as the refusal says (`EACCES`, `orivonCode: 'denied'`, naming the permission that would cover it), not as a timeout, and no other server is asked. The sockets are IPv4, so a server named by an IPv6 address is never reached: the call ends `ETIMEOUT` (`ECONNREFUSED` where the browser reports the failed send), where Node's resolver reaches it. `tries`, `timeout` and `maxTimeout` are Node's options and the error codes are Node's. Each attempt goes to the server that has failed the fewest times in a row, the first of the list on a tie, and an answer clears a server's count, as c-ares chooses it; c-ares also asks a server that failed now and then once about five seconds have passed, and this resolver does not. The waits are not c-ares's: a call that a silent server never answers gives up after a different time than in Node (at the defaults, after about 22 s there and 30 s here). The answers have the shapes Node 24.11.1 gives, which are not all the ones its documentation shows: `resolveMx`, `resolveSrv` and `resolveCaa` put a `type` on every entry; `resolveSoa` answers the first SOA as one object whose intervals are signed 32-bit numbers (a refresh of 4294967295 reads `-1`); `resolveCaa`'s `critical` is the whole flags byte; `resolveTlsa` leaves a hole in its array for each record that stands before a TLSA one; `resolveCname` answers the target of the first CNAME of the response, or the name asked when it holds addresses and no CNAME; `resolveAny` joins the types in Node's fixed order, each entry with its own `type`; a TXT string and a CAA value read one character to a byte, so UTF-8 text arrives as its Latin-1 reading; and `{ ttl: true }` changes `resolve4` and `resolve6` only. A response with a record the resolver cannot read (an empty TXT, a class other than `IN`, `CH` or `HS`, ...) fails every call `EBADRESP`; one with nothing in its answer section fails `ENODATA`; one with records but none of the type is `ENODATA` for `A`, `AAAA`, `CNAME`, `NS` and `PTR`, `EBADRESP` for `SOA`, and an empty array for the other types. The shim reads a name and a CAA value through `dns-packet` first, so a name or a CAA value whose bytes are not UTF-8 arrives with U+FFFD in their place (three characters for each such byte in a CAA value, which is read one character to a byte), and a dot inside a name's label reads as a separator: the places a shape differs from Node's. No hosts file is read and no search domain is added. `resolve(name)`, `resolve(name, 'A')` and `resolve(name, 'AAAA')` follow the `resolve4` row: while no server is set they ask the browser's own name resolution, so every name it resolves answers, a `.eth` name included, and every other record type needs servers the app sets.",
-          "report": "{0} asks the servers you set; none is set at first",
+          "note": "While no server has been set, the browser is asked (`orivon.net.resolve`): the public DNS, where the person has their names asked, and never around their proxy or tunnel. Node asks the computer's own servers, so a name only they know (a `.local` or `home.arpa` name, a name of one label, the reverse name of a private or loopback address) is `ENOTFOUND`, where Node may answer it, and `getServers()` is `[]`. The host must be in a permission you hold, and the name of an address (`reverse`) needs a `\"*\"` pattern; a refusal is `EACCES` with `orivonCode: 'denied'`. `timeout` and `tries` do not apply to these questions, and `cancel()` abandons them. `resolveAny` asks for each type side by side and answers the records the name itself owns (an alias answers its CNAME alone), where a server chooses what to put in an `ANY` answer. A browser without `orivon.net.resolve` asks nobody until the app calls `setServers`: these calls fail `ECONNREFUSED`, Node's answer on a computer with no resolver (`reverse`: `ENOTFOUND`). After `setServers([])` they fail `UNKNOWN_ARES_ERROR`, as Node's. Once `setServers` names servers, those are asked, as Node asks them. The query is a DNS message sent over `dgram` (a truncated answer is asked again over `net`), so the site's UDP and TCP permissions for each server's address apply, and a call the permissions refuse fails at once as the refusal says (`EACCES`, `orivonCode: 'denied'`, naming the permission that would cover it), not as a timeout, and no other server is asked. The sockets are IPv4, so a server named by an IPv6 address is never reached: the call ends `ETIMEOUT` (`ECONNREFUSED` where the send is reported failed), where Node's resolver reaches it. `tries`, `timeout` and `maxTimeout` are Node's options and the error codes are Node's. Each attempt goes to the server that has failed the fewest times in a row, the first of the list on a tie, and an answer clears a server's count, as c-ares chooses it; c-ares also asks a server that failed now and then once about five seconds have passed, and this resolver does not. The waits are not c-ares's: a call that a silent server never answers gives up after a different time than in Node (at the defaults, after about 22 s there and 30 s here). The answers have the shapes Node 24.11.1 gives, which are not all the ones its documentation shows: `resolveMx`, `resolveSrv` and `resolveCaa` put a `type` on every entry; `resolveSoa` answers the first SOA as one object whose intervals are signed 32-bit numbers (a refresh of 4294967295 reads `-1`); `resolveCaa`'s `critical` is the whole flags byte; `resolveTlsa` leaves a hole in its array for each record that stands before a TLSA one; `resolveCname` answers the target of the first CNAME of the response, or the name asked when it holds addresses and no CNAME; `resolveAny` joins the types in Node's fixed order, each entry with its own `type`; a TXT string and a CAA value read one character to a byte, so UTF-8 text arrives as its Latin-1 reading; and `{ ttl: true }` changes `resolve4` and `resolve6` only. A response with a record the resolver cannot read (an empty TXT, a class other than `IN`, `CH` or `HS`, ...) fails every call `EBADRESP`; one with nothing in its answer section fails `ENODATA`; one with records but none of the type is `ENODATA` for `A`, `AAAA`, `CNAME`, `NS` and `PTR`, `EBADRESP` for `SOA`, and an empty array for the other types. The shim reads a name and a CAA value through `dns-packet` first, so a name or a CAA value whose bytes are not UTF-8 arrives with U+FFFD in their place (three characters for each such byte in a CAA value, which is read one character to a byte), and a dot inside a name's label reads as a separator: the places a shape differs from Node's. No hosts file is read and no search domain is added. `resolve(name)`, `resolve(name, 'A')` and `resolve(name, 'AAAA')` follow the `resolve4` row, so every name the browser resolves answers them, a `.eth` name included.",
+          "report": "{0} asks the browser's DNS until you set servers",
           "absent": false
         },
         {
           "level": "different",
           "members": ["getServers", "setServers"],
-          "note": "A resolver starts with no server (Node's starts with the system's list), so `getServers()` is `[]` until `setServers` is called. A server written with port `0` is the default port, 53, where Node's own call aborts the process. A server named by an IPv6 address is accepted, as Node accepts it, and never reached: the sockets are IPv4, so a query to it ends `ETIMEOUT` (`ECONNREFUSED` where the browser reports the failed send). `setLocalAddress` validates and keeps its addresses and uses neither: the browser binds the socket.",
-          "report": "starts with no server; setLocalAddress does nothing",
+          "note": "A resolver starts with no server of its own (Node's starts with the system's list, which a page cannot read), so `getServers()` is `[]` until `setServers` is called, while the calls ask the browser. A server written with port `0` is the default port, 53, where Node's own call aborts the process. A server named by an IPv6 address is accepted, as Node accepts it, and never reached: the sockets are IPv4, so a query to it ends `ETIMEOUT` (`ECONNREFUSED` where the send is reported failed). `setLocalAddress` validates and keeps its addresses and uses neither: the browser binds the socket.",
+          "report": "lists no server; setLocalAddress does nothing",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["Resolver"],
-          "note": "A new resolver has no server (Node's starts with the system's list, which a page cannot read), so until `setServers` is called only `resolve4` and `resolve6` answer, through the browser's lookup, and every other record type fails `ECONNREFUSED`. After `setServers` it works as Node's, except that a server named by an IPv6 address is never reached (the sockets are IPv4) and `setLocalAddress` validates and keeps its addresses and uses neither.",
-          "report": "has no server until setServers",
+          "note": "A new resolver has no server of its own, so `getServers()` is `[]` (Node's starts with the system's list, which a page cannot read), and it asks the browser as the module's functions do; a browser without `orivon.net.resolve` answers only `resolve4` and `resolve6` until `setServers` is called. After `setServers` it works as Node's, except that a server named by an IPv6 address is never reached (the sockets are IPv4) and `setLocalAddress` validates and keeps its addresses and uses neither.",
+          "report": "asks the browser until setServers",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["lookupService"],
-          "note": "The host name is the first `PTR` answer of the servers the app set (none set: `ENOTFOUND`, as `reverse`, so it cannot answer until the app calls `setServers`), and the service name comes from a fixed table of the common TCP port names written into the package, not the system's services file; a port the table lacks is named by its number.",
+          "note": "The host name is the first `PTR` answer, asked of the servers the app set, else of the browser (a browser without `orivon.net.resolve` answers `ENOTFOUND` until `setServers`); a private or loopback address has none there, where Node's system answers from its hosts file. The service name comes from a fixed table of the common TCP port names written into the package, not the system's services file; a port the table lacks is named by its number.",
           "report": "service names come from a fixed table",
           "absent": false
         },
@@ -859,38 +859,38 @@
         {
           "level": "different",
           "members": ["resolve4", "resolve6"],
-          "note": "While no server has been set, answered through the same lookup as `lookup`, which is the browser's own name resolution, so every name it resolves answers, a `.eth` name included: the host must be in a permission you hold, private and loopback answers are filtered out, and the answer keeps the addresses of the family asked for. A name that does not exist fails `ENOTFOUND` and one with no address of the family `ENODATA`, worded `queryA ENOTFOUND host`. `{ ttl: true }` gives `ttl: 0`, since the lookup carries no time to live. Once the app has set servers (`setServers`, or a `Resolver`'s own), the query goes to them as every other record type does, and `ttl` is the record's.",
+          "note": "While no server has been set, a browser with `orivon.net.resolve` is asked for the records, so `{ ttl: true }` gives their time to live; a name it answers as not existing or refuses, such as one it serves itself, is then answered by the same lookup as `lookup`. A browser without it answers through that lookup alone, which is the browser's own name resolution, so every name it resolves answers, a `.eth` name included: the host must be in a permission you hold, private and loopback answers are filtered out, and the answer keeps the addresses of the family asked for. A name that does not exist fails `ENOTFOUND` and one with no address of the family `ENODATA`, worded `queryA ENOTFOUND host`. An answer of the lookup gives `ttl: 0` for `{ ttl: true }`, since it carries no time to live. Once the app has set servers (`setServers`, or a `Resolver`'s own), the query goes to them as every other record type does, and `ttl` is the record's.",
           "report": "{0} needs a permission you hold unless a server is set",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": [
             "resolve", "resolveAny", "resolveCaa", "resolveCname", "resolveMx", "resolveNaptr", "resolveNs",
             "resolvePtr", "resolveSoa", "resolveSrv", "resolveTlsa", "resolveTxt", "reverse"
           ],
-          "note": "Ask the servers the app set, not the system's: Node's default list is the computer's resolver, which a page has no way to read, so the default list is empty (`getServers()` is `[]`) and, until the app calls `setServers`, these calls fail `ECONNREFUSED`, Node's answer on a computer with no resolver (`reverse`: `ENOTFOUND`; after `setServers([])`, `UNKNOWN_ARES_ERROR`, as Node's). After `setServers` every record type answers. The query is a DNS message sent over `dgram` (a truncated answer is asked again over `net`), so the site's UDP and TCP permissions for each server's address apply, and a call the permissions refuse fails at once as the refusal says (`EACCES`, `orivonCode: 'denied'`, naming the permission that would cover it), not as a timeout, and no other server is asked. The sockets are IPv4, so a server named by an IPv6 address is never reached: the call ends `ETIMEOUT` (`ECONNREFUSED` where the browser reports the failed send), where Node's resolver reaches it. `tries`, `timeout` and `maxTimeout` are Node's options and the error codes are Node's. Each attempt goes to the server that has failed the fewest times in a row, the first of the list on a tie, and an answer clears a server's count, as c-ares chooses it; c-ares also asks a server that failed now and then once about five seconds have passed, and this resolver does not. The waits are not c-ares's: a call that a silent server never answers gives up after a different time than in Node (at the defaults, after about 22 s there and 30 s here). The answers have the shapes Node 24.11.1 gives, which are not all the ones its documentation shows: `resolveMx`, `resolveSrv` and `resolveCaa` put a `type` on every entry; `resolveSoa` answers the first SOA as one object whose intervals are signed 32-bit numbers (a refresh of 4294967295 reads `-1`); `resolveCaa`'s `critical` is the whole flags byte; `resolveTlsa` leaves a hole in its array for each record that stands before a TLSA one; `resolveCname` answers the target of the first CNAME of the response, or the name asked when it holds addresses and no CNAME; `resolveAny` joins the types in Node's fixed order, each entry with its own `type`; a TXT string and a CAA value read one character to a byte, so UTF-8 text arrives as its Latin-1 reading; and `{ ttl: true }` changes `resolve4` and `resolve6` only. A response with a record the resolver cannot read (an empty TXT, a class other than `IN`, `CH` or `HS`, ...) fails every call `EBADRESP`; one with nothing in its answer section fails `ENODATA`; one with records but none of the type is `ENODATA` for `A`, `AAAA`, `CNAME`, `NS` and `PTR`, `EBADRESP` for `SOA`, and an empty array for the other types. The shim reads a name and a CAA value through `dns-packet` first, so a name or a CAA value whose bytes are not UTF-8 arrives with U+FFFD in their place (three characters for each such byte in a CAA value, which is read one character to a byte), and a dot inside a name's label reads as a separator: the places a shape differs from Node's. No hosts file is read and no search domain is added. `resolve(name)`, `resolve(name, 'A')` and `resolve(name, 'AAAA')` follow the `resolve4` row: while no server is set they ask the browser's own name resolution, so every name it resolves answers, a `.eth` name included, and every other record type needs servers the app sets.",
-          "report": "{0} asks the servers you set; none is set at first",
+          "note": "While no server has been set, the browser is asked (`orivon.net.resolve`): the public DNS, where the person has their names asked, and never around their proxy or tunnel. Node asks the computer's own servers, so a name only they know (a `.local` or `home.arpa` name, a name of one label, the reverse name of a private or loopback address) is `ENOTFOUND`, where Node may answer it, and `getServers()` is `[]`. The host must be in a permission you hold, and the name of an address (`reverse`) needs a `\"*\"` pattern; a refusal is `EACCES` with `orivonCode: 'denied'`. `timeout` and `tries` do not apply to these questions, and `cancel()` abandons them. `resolveAny` asks for each type side by side and answers the records the name itself owns (an alias answers its CNAME alone), where a server chooses what to put in an `ANY` answer. A browser without `orivon.net.resolve` asks nobody until the app calls `setServers`: these calls fail `ECONNREFUSED`, Node's answer on a computer with no resolver (`reverse`: `ENOTFOUND`). After `setServers([])` they fail `UNKNOWN_ARES_ERROR`, as Node's. Once `setServers` names servers, those are asked, as Node asks them. The query is a DNS message sent over `dgram` (a truncated answer is asked again over `net`), so the site's UDP and TCP permissions for each server's address apply, and a call the permissions refuse fails at once as the refusal says (`EACCES`, `orivonCode: 'denied'`, naming the permission that would cover it), not as a timeout, and no other server is asked. The sockets are IPv4, so a server named by an IPv6 address is never reached: the call ends `ETIMEOUT` (`ECONNREFUSED` where the send is reported failed), where Node's resolver reaches it. `tries`, `timeout` and `maxTimeout` are Node's options and the error codes are Node's. Each attempt goes to the server that has failed the fewest times in a row, the first of the list on a tie, and an answer clears a server's count, as c-ares chooses it; c-ares also asks a server that failed now and then once about five seconds have passed, and this resolver does not. The waits are not c-ares's: a call that a silent server never answers gives up after a different time than in Node (at the defaults, after about 22 s there and 30 s here). The answers have the shapes Node 24.11.1 gives, which are not all the ones its documentation shows: `resolveMx`, `resolveSrv` and `resolveCaa` put a `type` on every entry; `resolveSoa` answers the first SOA as one object whose intervals are signed 32-bit numbers (a refresh of 4294967295 reads `-1`); `resolveCaa`'s `critical` is the whole flags byte; `resolveTlsa` leaves a hole in its array for each record that stands before a TLSA one; `resolveCname` answers the target of the first CNAME of the response, or the name asked when it holds addresses and no CNAME; `resolveAny` joins the types in Node's fixed order, each entry with its own `type`; a TXT string and a CAA value read one character to a byte, so UTF-8 text arrives as its Latin-1 reading; and `{ ttl: true }` changes `resolve4` and `resolve6` only. A response with a record the resolver cannot read (an empty TXT, a class other than `IN`, `CH` or `HS`, ...) fails every call `EBADRESP`; one with nothing in its answer section fails `ENODATA`; one with records but none of the type is `ENODATA` for `A`, `AAAA`, `CNAME`, `NS` and `PTR`, `EBADRESP` for `SOA`, and an empty array for the other types. The shim reads a name and a CAA value through `dns-packet` first, so a name or a CAA value whose bytes are not UTF-8 arrives with U+FFFD in their place (three characters for each such byte in a CAA value, which is read one character to a byte), and a dot inside a name's label reads as a separator: the places a shape differs from Node's. No hosts file is read and no search domain is added. `resolve(name)`, `resolve(name, 'A')` and `resolve(name, 'AAAA')` follow the `resolve4` row, so every name the browser resolves answers them, a `.eth` name included.",
+          "report": "{0} asks the browser's DNS until you set servers",
           "absent": false
         },
         {
           "level": "different",
           "members": ["getServers", "setServers"],
-          "note": "A resolver starts with no server (Node's starts with the system's list), so `getServers()` is `[]` until `setServers` is called. A server written with port `0` is the default port, 53, where Node's own call aborts the process. A server named by an IPv6 address is accepted, as Node accepts it, and never reached: the sockets are IPv4, so a query to it ends `ETIMEOUT` (`ECONNREFUSED` where the browser reports the failed send). `setLocalAddress` validates and keeps its addresses and uses neither: the browser binds the socket.",
-          "report": "starts with no server; setLocalAddress does nothing",
+          "note": "A resolver starts with no server of its own (Node's starts with the system's list, which a page cannot read), so `getServers()` is `[]` until `setServers` is called, while the calls ask the browser. A server written with port `0` is the default port, 53, where Node's own call aborts the process. A server named by an IPv6 address is accepted, as Node accepts it, and never reached: the sockets are IPv4, so a query to it ends `ETIMEOUT` (`ECONNREFUSED` where the send is reported failed). `setLocalAddress` validates and keeps its addresses and uses neither: the browser binds the socket.",
+          "report": "lists no server; setLocalAddress does nothing",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["Resolver"],
-          "note": "A new resolver has no server (Node's starts with the system's list, which a page cannot read), so until `setServers` is called only `resolve4` and `resolve6` answer, through the browser's lookup, and every other record type fails `ECONNREFUSED`. After `setServers` it works as Node's, except that a server named by an IPv6 address is never reached (the sockets are IPv4) and `setLocalAddress` validates and keeps its addresses and uses neither.",
-          "report": "has no server until setServers",
+          "note": "A new resolver has no server of its own, so `getServers()` is `[]` (Node's starts with the system's list, which a page cannot read), and it asks the browser as the module's functions do; a browser without `orivon.net.resolve` answers only `resolve4` and `resolve6` until `setServers` is called. After `setServers` it works as Node's, except that a server named by an IPv6 address is never reached (the sockets are IPv4) and `setLocalAddress` validates and keeps its addresses and uses neither.",
+          "report": "asks the browser until setServers",
           "absent": false
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["lookupService"],
-          "note": "The host name is the first `PTR` answer of the servers the app set (none set: `ENOTFOUND`, as `reverse`, so it cannot answer until the app calls `setServers`), and the service name comes from a fixed table of the common TCP port names written into the package, not the system's services file; a port the table lacks is named by its number.",
+          "note": "The host name is the first `PTR` answer, asked of the servers the app set, else of the browser (a browser without `orivon.net.resolve` answers `ENOTFOUND` until `setServers`); a private or loopback address has none there, where Node's system answers from its hosts file. The service name comes from a fixed table of the common TCP port names written into the package, not the system's services file; a port the table lacks is named by its number.",
           "report": "service names come from a fixed table",
           "absent": false
         },
@@ -1291,15 +1291,15 @@
         {
           "level": "security",
           "members": ["Hmac", "createHmac"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`): do not assume constant-time behaviour with a secret key. Every digest Node makes a MAC with, with Node's bytes and errors, about 7 times slower. A `CryptoKey` of `crypto.webcrypto.subtle` is a key as a `KeyObject` is. A second `digest()` after the stream ended answers the MAC, where Node answers uninitialized bytes.",
-          "report": "not constant-time: {0} runs as JavaScript",
+          "note": "OpenSSL 3.5.4's own code, written to take the same time whatever the key, compiled to WebAssembly in the page, which promises nothing about time. Do not assume constant-time behaviour with a secret key. Every digest Node makes a MAC with, with Node's bytes and errors. A `CryptoKey` of `crypto.webcrypto.subtle` is a key as a `KeyObject` is. A second `digest()` after the stream ended answers the MAC, where Node answers uninitialized bytes.",
+          "report": "not constant-time: {0} runs as WebAssembly",
           "absent": false
         },
         {
           "level": "security",
           "members": ["pbkdf2", "pbkdf2Sync"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`): do not assume constant-time behaviour with a secret key. Every digest Node derives with, with Node's keys and errors, 5 to 10 times slower than Node. Only the callback form with sha1, sha256, sha384 or sha512 goes to Web Crypto; any other digest it derives in JavaScript too.",
-          "report": "not constant-time: {0} runs as JavaScript",
+          "note": "OpenSSL 3.5.4's own code, written to take the same time whatever the key, compiled to WebAssembly in the page, which promises nothing about time. Do not assume constant-time behaviour with a secret key. `pbkdf2Sync` runs that, and fails for a key of 512 MiB or more, where Node makes it. Every digest Node derives with, with Node's keys and errors. The callback form with sha1, sha256, sha384 or sha512 goes to Web Crypto; any other digest it derives in JavaScript (`@noble/hashes`), between whose slices the page runs.",
+          "report": "not constant-time: {0} runs as WebAssembly or JavaScript",
           "absent": false
         },
         {
@@ -1312,8 +1312,8 @@
         {
           "level": "security",
           "members": ["Sign", "Verify", "createSign", "createVerify"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. The same keys, digests and options as `sign` and `verify`: RSA with PKCS#1 v1.5 or PSS and any `saltLength`, ECDSA in DER or `ieee-p1363`. ECDSA nonces are random, as OpenSSL's are. A `CryptoKey` of `crypto.webcrypto.subtle` is a key, one of the page's own `crypto.subtle` is refused. X9.31 padding and the SHAKE, MD4, MDC2 and Whirlpool digests are refused by name.",
-          "report": "not constant-time: signing runs as JavaScript",
+          "note": "RSA and ECDSA are OpenSSL 3.5.4's own code, written to take the same time whatever the key, compiled to WebAssembly in the page, which promises nothing about time. Do not assume constant-time behaviour with a secret key. The same keys, digests and options as `sign` and `verify`: RSA with PKCS#1 v1.5 or PSS and any `saltLength`, ECDSA in DER or `ieee-p1363`. ECDSA nonces are random, as OpenSSL's are. A `CryptoKey` of `crypto.webcrypto.subtle` is a key, one of the page's own `crypto.subtle` is refused. X9.31 padding and the SHAKE, MD4, MDC2 and Whirlpool digests are refused by name.",
+          "report": "not constant-time: {0} runs as WebAssembly",
           "absent": false
         },
         {
@@ -1322,15 +1322,15 @@
             "DiffieHellman", "DiffieHellmanGroup", "createDiffieHellman", "createDiffieHellmanGroup",
             "getDiffieHellman", "createECDH"
           ],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. `createECDH` has 6 curves, secp256k1 and P-256 among them.",
-          "report": "not constant-time: key exchange runs as JavaScript",
+          "note": "Public keys and shared secrets are computed by OpenSSL 3.5.4's own code compiled to WebAssembly in the page, which promises nothing about time. Do not assume constant-time behaviour with a secret key. Node's encodings, errors, `verifyError` flags and groups (`modp1`, `modp2`, `modp5`, `modp14` to `modp18`). `createDiffieHellman(size)` draws its safe prime in JavaScript, which takes seconds for 512 bits and far longer above, as does the first read of `verifyError` for a modulus of no known group. `createECDH` has 6 curves, secp256k1 and P-256 among them.",
+          "report": "not constant-time: {0} runs as WebAssembly or JavaScript",
           "absent": false
         },
         {
           "level": "security",
           "members": ["publicEncrypt", "publicDecrypt", "privateEncrypt", "privateDecrypt"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key.",
-          "report": "not constant-time: runs as JavaScript",
+          "note": "OpenSSL 3.5.4's own code, written to take the same time whatever the key, compiled to WebAssembly in the page, which promises nothing about time. Do not assume constant-time behaviour with a secret key. OAEP, PKCS#1 v1.5 (a bad ciphertext is answered with OpenSSL's implicit rejection, as in Node) and no padding, with Node's errors.",
+          "report": "not constant-time: {0} runs as WebAssembly",
           "absent": false
         },
         {
@@ -1371,22 +1371,22 @@
         {
           "level": "security",
           "members": ["scrypt", "scryptSync", "argon2", "argon2Sync"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`). Do not assume constant-time behaviour with a secret key. The key is Node's, byte for byte, and takes about 1.1 to 2 times as long. The Sync forms block the page for the whole derivation; the callback forms give it back to its event loop every 10 ms. A key of 512 MiB or more, or a derivation that needs more memory than the page can allocate, fails with `Deriving bits failed`, where Node makes it.",
-          "report": "not constant-time: {0} runs as JavaScript",
+          "note": "The Sync forms: OpenSSL 3.5.4's own code, written to take the same time whatever the key, compiled to WebAssembly in the page, which promises nothing about time. The callback forms: JavaScript (`@noble/hashes`), slower, which gives the page back to its event loop every 10 ms. Do not assume constant-time behaviour with a secret key. The key is Node's, byte for byte. The Sync forms block the page for the whole derivation. A key of 512 MiB or more, or a derivation that needs 2 GiB of memory or more, fails with `Deriving bits failed`, where Node makes it.",
+          "report": "not constant-time: {0} runs as WebAssembly or JavaScript",
           "absent": false
         },
         {
           "level": "security",
           "members": ["hkdfSync"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL (`@noble/hashes`). Do not assume constant-time behaviour with a secret key. Every digest Node derives with, by every name Node knows it by. A length of 2^32 bytes or more is an error here, where Node's process aborts.",
-          "report": "not constant-time: runs as JavaScript",
+          "note": "OpenSSL 3.5.4's own code, written to take the same time whatever the key, compiled to WebAssembly in the page, which promises nothing about time. Do not assume constant-time behaviour with a secret key. Every digest Node derives with, by every name Node knows it by. A length of 2^32 bytes or more is an error here, where Node's process aborts.",
+          "report": "not constant-time: {0} runs as WebAssembly",
           "absent": false
         },
         {
           "level": "security",
           "members": ["hkdf"],
-          "note": "SubtleCrypto derives with sha1, sha256, sha384 and sha512. Every other digest runs as JavaScript (`@noble/hashes`), which is not constant-time with a secret key. A length of 2^32 bytes or more is an error here, where Node's process aborts.",
-          "report": "not constant-time: other digests run as JavaScript",
+          "note": "SubtleCrypto derives with sha1, sha256, sha384 and sha512. Every other digest runs as OpenSSL's code compiled to WebAssembly, which promises nothing about time. A length of 2^32 bytes or more is an error here, where Node's process aborts.",
+          "report": "not constant-time: {0} runs as WebAssembly",
           "absent": false
         },
         {
@@ -1399,29 +1399,29 @@
         {
           "level": "security",
           "members": ["sign", "verify", "diffieHellman"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key: a scalar multiplication takes the same number of steps whatever the scalar, so a signature's time does not grow with the bit length of its nonce, but BigInt arithmetic still takes a time that depends on its values. `sign` and `verify` take RSA keys (PKCS#1 v1.5 and, with `padding` and `saltLength`, PSS), ECDSA keys (P-256, P-384, P-521, secp256k1, with `dsaEncoding` `der` or `ieee-p1363`), Ed25519 and Ed448 keys, and ML-DSA and SLH-DSA keys (with their `context`), as a `KeyObject`, a PEM, a DER or a JWK, with or without the callback; `diffieHellman` takes EC keys of one curve, X25519 keys and X448 keys. Their arguments and errors are Node's, and an RSA PKCS#1 v1.5, Ed25519 or Ed448 signature has Node's bytes; an ECDSA, PSS, ML-DSA or SLH-DSA signature differs from Node's by its random nonce or salt, as one of Node's does from the next. An SLH-DSA signature of an `s` set takes seconds, on the page's thread. The digests are md5, sha1, the SHA-2 and SHA-3 digests, ripemd160, sm3, md5-sha1 and, on an EC key, BLAKE2; SHAKE, X9.31 padding and a CryptoKey are refused by name. The callback runs after the call has returned, on the page's own thread, not a pool's.",
-          "report": "not constant-time: signing runs as JavaScript",
+          "note": "RSA, ECDSA, Ed25519 and Ed448 signing and verifying, and `diffieHellman`, are OpenSSL 3.5.4's own code, written to take the same time whatever the key, compiled to WebAssembly in the page, which promises nothing about time. ML-DSA and SLH-DSA run as JavaScript. Do not assume constant-time behaviour with a secret key. `sign` and `verify` take RSA keys (PKCS#1 v1.5 and, with `padding` and `saltLength`, PSS), ECDSA keys (P-256, P-384, P-521, secp256k1, with `dsaEncoding` `der` or `ieee-p1363`), Ed25519 and Ed448 keys, and ML-DSA and SLH-DSA keys (with their `context`), as a `KeyObject`, a PEM, a DER or a JWK, with or without the callback; `diffieHellman` takes EC keys of one curve, X25519 keys and X448 keys. Their arguments and errors are Node's, and an RSA PKCS#1 v1.5, Ed25519 or Ed448 signature has Node's bytes; an ECDSA, PSS, ML-DSA or SLH-DSA signature differs from Node's by its random nonce or salt, as one of Node's does from the next. An SLH-DSA signature of an `s` set takes seconds, on the page's thread. The digests are md5, sha1, the SHA-2 and SHA-3 digests, ripemd160, sm3, md5-sha1 and, on an EC key, BLAKE2; SHAKE, X9.31 padding and a CryptoKey are refused by name. The callback runs after the call has returned, on the page's own thread, not a pool's.",
+          "report": "not constant-time: {0} runs as WebAssembly or JavaScript",
           "absent": false
         },
         {
           "level": "security",
           "members": ["Certificate"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour. `exportChallenge`, `exportPublicKey` and `verifySpkac`, as static members and as members of an instance (`Certificate` is called with or without `new`), read a SPKAC as OpenSSL reads one: the base64 text, then a SEQUENCE of the public key and challenge, the signature algorithm and the signature. A text that is no SPKAC gives `''` from the two exports and `false` from `verifySpkac`, as in Node. `verifySpkac` checks RSA PKCS#1 v1.5 (md5, sha1, sha224, sha256, sha384, sha512, ripemd160), RSA-PSS with its parameters, ECDSA (sha1 to sha512), Ed25519, Ed448, ML-DSA and SLH-DSA signatures, and answers `false` for an algorithm OpenSSL does not verify. A signature with a SHA-3 or SHA-512/t digest, and a public key of a type the page does not hold (DSA, a curve other than P-256, P-384, P-521 and secp256k1, an EC key written with explicit parameters), are refused by name. A SPKAC written in BER with indefinite lengths, or with a challenge made of several pieces, is read as no SPKAC.",
-          "report": "not constant-time: SPKAC checks run as JavaScript",
+          "note": "Do not assume constant-time behaviour: RSA, ECDSA and EdDSA signatures are checked over OpenSSL's code compiled to WebAssembly, the rest runs as JavaScript. `exportChallenge`, `exportPublicKey` and `verifySpkac`, as static members and as members of an instance (`Certificate` is called with or without `new`), read a SPKAC as OpenSSL reads one: the base64 text, then a SEQUENCE of the public key and challenge, the signature algorithm and the signature. A text that is no SPKAC gives `''` from the two exports and `false` from `verifySpkac`, as in Node. `verifySpkac` checks RSA PKCS#1 v1.5 (md5, sha1, sha224, sha256, sha384, sha512, ripemd160), RSA-PSS with its parameters, ECDSA (sha1 to sha512), Ed25519, Ed448, ML-DSA and SLH-DSA signatures, and answers `false` for an algorithm OpenSSL does not verify. A signature with a SHA-3 or SHA-512/t digest, and a public key of a type the page does not hold (DSA, a curve other than P-256, P-384, P-521 and secp256k1, an EC key written with explicit parameters), are refused by name. A SPKAC written in BER with indefinite lengths, or with a challenge made of several pieces, is read as no SPKAC.",
+          "report": "not constant-time: {0} runs as WebAssembly or JavaScript",
           "absent": false
         },
         {
           "level": "security",
           "members": ["encapsulate", "decapsulate"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. RSA keys use RSASVE (the shared key is a random value below the modulus, the ciphertext its power by the public exponent); P-256, P-384, P-521, X25519 and X448 keys use the Diffie-Hellman KEM of RFC 9180 with HKDF over SHA-256, SHA-384, SHA-512, SHA-256 and SHA-512; ML-KEM keys use ML-KEM. A ciphertext and shared key made by one side is decapsulated by the other. The key is a `KeyObject`, a PEM, a DER or a JWK, as in Node, and the arguments, results and errors are Node's: secp256k1, Ed25519, Ed448, ML-DSA, SLH-DSA and RSA-PSS keys fail with `ERR_CRYPTO_OPERATION_FAILED`, as they do there. So does `encapsulate` with an RSA public key OpenSSL runs no operation with (a modulus above 16384 bits, an exponent not below the modulus, or above 3072 bits of modulus an exponent of more than 64 bits): Node 24.11.1 gives such a key a random shared key and a ciphertext of zeros with no error, which this build does not copy. The callback runs after the call has returned, on the page's own thread, not a pool's. A key the page cannot read (the types `createPublicKey` refuses) cannot be used, and a CryptoKey is refused by name.",
-          "report": "not constant-time: key encapsulation runs as JavaScript",
+          "note": "RSA and the Diffie-Hellman KEMs run on OpenSSL's code compiled to WebAssembly, ML-KEM as JavaScript. Do not assume constant-time behaviour with a secret key. RSA keys use RSASVE (the shared key is a random value below the modulus, the ciphertext its power by the public exponent); P-256, P-384, P-521, X25519 and X448 keys use the Diffie-Hellman KEM of RFC 9180 with HKDF over SHA-256, SHA-384, SHA-512, SHA-256 and SHA-512; ML-KEM keys use ML-KEM. A ciphertext and shared key made by one side is decapsulated by the other. The key is a `KeyObject`, a PEM, a DER or a JWK, as in Node, and the arguments, results and errors are Node's: secp256k1, Ed25519, Ed448, ML-DSA, SLH-DSA and RSA-PSS keys fail with `ERR_CRYPTO_OPERATION_FAILED`, as they do there. So does `encapsulate` with an RSA public key OpenSSL runs no operation with (a modulus above 16384 bits, an exponent not below the modulus, or above 3072 bits of modulus an exponent of more than 64 bits): Node 24.11.1 gives such a key a random shared key and a ciphertext of zeros with no error, which this build does not copy. The callback runs after the call has returned, on the page's own thread, not a pool's. A key the page cannot read (the types `createPublicKey` refuses) cannot be used, and a CryptoKey is refused by name.",
+          "report": "not constant-time: {0} runs as WebAssembly or JavaScript",
           "absent": false
         },
         {
           "level": "security",
           "members": ["X509Certificate"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL: the certificate is read by this package's own DER reader and its signature checked by RSA, ECDSA, Ed25519, Ed448, ML-DSA and SLH-DSA code of this package's and its libraries', which is not constant-time. Node's class, over PEM or DER, with every property (subject, issuer, subjectAltName, infoAccess, the dates, the three fingerprints, keyUsage, serialNumber, raw, publicKey as a KeyObject, ca) and every method (checkHost, checkEmail, checkIP, checkIssued, checkPrivateKey, verify, toJSON, toString, toLegacyObject), its text forms byte for byte and its errors the OpenSSL ones, held to Node's own on the certificates `tls.rootCertificates` holds and on made ones. Left out, each refused by name: an attribute value that is a BIT STRING or a SEQUENCE (Node itself aborts on it), a certificate whose PEM is encrypted with a passphrase, `verify` of a signature by RSA with sha3 or sha512-224/256, DSA or SM2, of RSA-PSS whose mask digest is not its digest, `publicKey` and `toLegacyObject` of a key on a curve the page does not build (it has P-256, P-384, P-521 and secp256k1), a directory name written in BER (an indefinite length or a constructed string) inside the subjectAltName or the authority key identifier, which OpenSSL reads and the page cannot judge, so `subjectAltName`, `infoAccess`, `ca`, `checkHost`, `checkEmail`, `checkIP` and `checkIssued` of that certificate refuse, and `checkIssued` against an issuer whose key is DSA or SM2, or on a curve the page lacks, where the signature algorithm could suit it. An attribute value of a universal type that is no string (a REAL, an ObjectDescriptor, a RELATIVE-OID) is read by Node and refused by the page as no certificate. A name, algorithm or access method that OpenSSL has and the table of 276 this package carries lacks is printed by its dotted number. A KeyObject's text in an error message is the page's. A certificate is not structured-cloned or transferred.",
-          "report": "not constant-time: certificate checks run as JavaScript",
+          "note": "The certificate is read by this package's own DER reader; its RSA, ECDSA, Ed25519 and Ed448 signatures are checked over OpenSSL's code compiled to WebAssembly, ML-DSA and SLH-DSA ones in JavaScript. Node's class, over PEM or DER, with every property (subject, issuer, subjectAltName, infoAccess, the dates, the three fingerprints, keyUsage, serialNumber, raw, publicKey as a KeyObject, ca) and every method (checkHost, checkEmail, checkIP, checkIssued, checkPrivateKey, verify, toJSON, toString, toLegacyObject), its text forms byte for byte and its errors the OpenSSL ones, held to Node's own on the certificates `tls.rootCertificates` holds and on made ones. Left out, each refused by name: an attribute value that is a BIT STRING or a SEQUENCE (Node itself aborts on it), a certificate whose PEM is encrypted with a passphrase, `verify` of a signature by RSA with sha3 or sha512-224/256, DSA or SM2, of RSA-PSS whose mask digest is not its digest, `publicKey` and `toLegacyObject` of a key on a curve the page does not build (it has P-256, P-384, P-521 and secp256k1), a directory name written in BER (an indefinite length or a constructed string) inside the subjectAltName or the authority key identifier, which OpenSSL reads and the page cannot judge, so `subjectAltName`, `infoAccess`, `ca`, `checkHost`, `checkEmail`, `checkIP` and `checkIssued` of that certificate refuse, and `checkIssued` against an issuer whose key is DSA or SM2, or on a curve the page lacks, where the signature algorithm could suit it. An attribute value of a universal type that is no string (a REAL, an ObjectDescriptor, a RELATIVE-OID) is read by Node and refused by the page as no certificate. A name, algorithm or access method that OpenSSL has and the table of 276 this package carries lacks is printed by its dotted number. A KeyObject's text in an error message is the page's. A certificate is not structured-cloned or transferred.",
+          "report": "not constant-time: {0} runs as WebAssembly or JavaScript",
           "absent": false
         },
         {
@@ -1434,8 +1434,8 @@
         {
           "level": "security",
           "members": ["ECDH"],
-          "note": "Runs as JavaScript in the page, not as OpenSSL. Do not assume constant-time behaviour with a secret key. The class `createECDH` makes, with Node's point formats, encodings, errors and `ECDH.convertKey`, for 6 of OpenSSL's 82 curves (prime192v1, prime256v1, secp224r1, secp256k1, secp384r1, secp521r1). A curve OpenSSL has and the page lacks is refused by name.",
-          "report": "not constant-time: key exchange runs as JavaScript",
+          "note": "Public keys and shared secrets are computed by OpenSSL 3.5.4's own code, written to take the same time whatever the key, compiled to WebAssembly in the page, which promises nothing about time. Do not assume constant-time behaviour with a secret key. The class `createECDH` makes, with Node's point formats, encodings, errors and `ECDH.convertKey`, for 6 of OpenSSL's 82 curves (prime192v1, prime256v1, secp224r1, secp256k1, secp384r1, secp521r1). A curve OpenSSL has and the page lacks is refused by name.",
+          "report": "not constant-time: key exchange runs as WebAssembly",
           "absent": false
         },
         {
@@ -3813,12 +3813,12 @@
           "side": "both"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["Notification"],
-          "note": "Drawn as a card in the page, seen only while the tab is in sight: Orivon refuses a site the browser's own notifications. `actions` are buttons, `hasReply` a field, and `sound`, `subtitle` apart from its line, and `urgency` change nothing but how a screen reader hears it.",
-          "report": "a card in the page, seen while the tab is in sight",
+          "note": "The browser's own notification once the person allows the site to notify: the first `show()` asks, which Electron never does, and waits for no answer. Until the person allows it, and where `actions` or `hasReply` are given, a notification is a card in the page, seen only while the tab is in sight; one shown as a card stays one. Where the person allows the site and the page is hidden or without the focus, a card with `actions` or `hasReply` has the browser's own beside it, with no buttons, so it reaches a person who is away; the two are one notification, answered or closed once. `actions` are buttons of the card, `hasReply` a field, and `sound`, `subtitle` apart from a card's line, and `urgency` change nothing but how a screen reader hears a card.",
+          "report": "asks the person; else a card in the page",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         },
@@ -3865,7 +3865,7 @@
         {
           "level": "different",
           "members": ["WebSocket"],
-          "note": "The page's own `WebSocket`, to the hosts the site may reach. Electron's main has a class of its own with more options.",
+          "note": "The page's own `WebSocket`, to the hosts the site may reach. Electron's main has a class of its own with more options. A session's `webRequest` listener that takes a WebSocket is asked first (the `session.webRequest` rows).",
           "report": "the page's own WebSocket",
           "absent": false,
           "behaviour": "different",
@@ -4229,7 +4229,7 @@
         {
           "level": "different",
           "members": ["request"],
-          "note": "Electron's `ClientRequest` and `IncomingMessage` over the shim's `http` client, in the request's session: its events in Electron's order, its redirect modes (a redirect to another origin leaves the app's `Authorization` and `Cookie` headers behind), `login` for basic authentication, its cookies with `useSessionCookies`. The body is read whole before the request leaves, `chunkedEncoding` among it, and the browser's own headers (`Accept-Language`, `Sec-Fetch-*`) are not added. It needs the site's network permission for the host, a request to the site's own origin too.",
+          "note": "Electron's `ClientRequest` and `IncomingMessage` over the shim's `http` client, in the request's session: its events in Electron's order, its redirect modes (a redirect to another origin leaves the app's `Authorization` and `Cookie` headers behind), `login` for basic authentication and for a proxy's, its cookies with `useSessionCookies`. The body is read whole before the request leaves, `chunkedEncoding` among it, and the browser's own headers (`Accept-Language`, `Sec-Fetch-*`) are not added. It needs the site's network permission for the host, a request to the site's own origin too.",
           "report": "the shim's client; the body is read whole first",
           "absent": false,
           "behaviour": "different",
@@ -4710,22 +4710,22 @@
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "security",
           "members": ["setProxy"],
-          "note": "`direct`, `system` and an empty configuration resolve and change nothing: the route is the one Orivon takes, a proxy or a tunnel the person chose included. A proxy, a PAC script or `auto_detect` rejects with an error that names it, so that nobody believes a proxy is in use when it is not.",
-          "report": "direct and system resolve; a proxy rejects",
+          "note": "What the page's own file names is fetched by the browser on the person's own route, so the app's proxy does not hide it. A proxy, a PAC script or `auto_detect` sends the session's requests that the shim can send through it: `net.fetch`, `net.request`, `session.fetch`, its downloads, and every request to another origin of its pages (`fetch`, asynchronous `XMLHttpRequest`, the elements a script sets, `sendBeacon`, `WebSocket`). `proxyRules` and `proxyBypassRules` are read as Chromium reads them, `http`, `https`, `socks4`, `socks5` and `direct://` among them, loopback straight unless `<-loopback>`. It goes over Orivon's own route, so the person's proxy or tunnel stays underneath, and needs no permission of its own: the site's network permission covers the proxy's address, and the hosts behind it need none, since the browser never connects to them. A proxy that cannot be reached, or one the permission does not cover, fails the request with `net::ERR_PROXY_CONNECTION_FAILED`, after the next of the list was tried. Unlike Chromium on purpose, rules that ask for a proxy and give none to use, for every address or for one scheme, make `setProxy` reject and keep what the session had, since those requests would leave without one. Nothing the shim sees is sent around it: a page of another site in a frame or a `<webview>`, a synchronous `XMLHttpRequest`, one with a name and password, and an `EventSource` are refused. No name behind a proxy is looked up outside it, SOCKS4 excepted, which Chromium looks up too. A `WebSocket` under a PAC script takes its proxy as it connects, and one the script sends `DIRECT` is as with no proxy. What the browser sends itself takes the ordinary route: an image, a stylesheet or a script the page's own file names, a stylesheet's `url()` and fonts, a navigation and a form, a worker's and a service worker's requests, those of a document in a sandboxed frame, and a `fetch` or a `WebSocket` the page kept before the first proxy was set. A page of another site already shown where the proxy takes its address is taken down as `setProxy` resolves (`did-fail-load`, `net::ERR_PROXY_CONNECTION_FAILED`). One the bypass rules send straight stays, and is taken down when it is heard to have moved where the proxy takes it, by when the first request of that move has left the ordinary way. Node's `http`, `https`, `net` and main's global `fetch` do not use it, as in Electron, and the site's own files never do. `direct`, `system` and an empty configuration leave the ordinary route. A PAC script needs `'unsafe-eval'` in the site's `script-src` (else `setProxy` rejects and says so), sees `127.0.0.1` as `myIpAddress()`, and one that cannot be had or fails fails the request. `auto_detect` asks `http://wpad/wpad.dat`, and with no answer takes the ordinary route.",
+          "report": "the shim's requests go through it; the browser's own do not",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["forceReloadProxyConfig"],
-          "note": "`direct`, `system` and an empty configuration resolve and change nothing: the route is the one Orivon takes, a proxy or a tunnel the person chose included. A proxy, a PAC script or `auto_detect` rejects with an error that names it, so that nobody believes a proxy is in use when it is not.",
-          "report": "direct and system resolve; a proxy rejects",
+          "note": "Closes the connections of the proxy and reads a PAC script again.",
+          "report": "reads the PAC script again",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
@@ -4792,7 +4792,7 @@
         {
           "level": "different",
           "members": ["clearCache"],
-          "note": "Resolve: the shim keeps no answer, name or code of its own to drop, and the browser's caches of the site, which is the app itself, are not a page's to drop.",
+          "note": "Resolve: the shim keeps no answer, name or code of its own to drop but a proxy's password, which `clearAuthCache` forgets, and the browser's caches of the site, which is the app itself, are not a page's to drop.",
           "report": "resolves; the browser owns its caches",
           "absent": false,
           "behaviour": "different",
@@ -4802,7 +4802,7 @@
         {
           "level": "different",
           "members": ["clearAuthCache"],
-          "note": "Resolve: the shim keeps no answer, name or code of its own to drop, and the browser's caches of the site, which is the app itself, are not a page's to drop.",
+          "note": "Resolve: the shim keeps no answer, name or code of its own to drop but a proxy's password, which `clearAuthCache` forgets, and the browser's caches of the site, which is the app itself, are not a page's to drop.",
           "report": "resolves; the browser owns its caches",
           "absent": false,
           "behaviour": "different",
@@ -4812,7 +4812,7 @@
         {
           "level": "different",
           "members": ["clearHostResolverCache"],
-          "note": "Resolve: the shim keeps no answer, name or code of its own to drop, and the browser's caches of the site, which is the app itself, are not a page's to drop.",
+          "note": "Resolve: the shim keeps no answer, name or code of its own to drop but a proxy's password, which `clearAuthCache` forgets, and the browser's caches of the site, which is the app itself, are not a page's to drop.",
           "report": "resolves; the browser owns its caches",
           "absent": false,
           "behaviour": "different",
@@ -4822,7 +4822,7 @@
         {
           "level": "different",
           "members": ["clearCodeCaches"],
-          "note": "Resolve: the shim keeps no answer, name or code of its own to drop, and the browser's caches of the site, which is the app itself, are not a page's to drop.",
+          "note": "Resolve: the shim keeps no answer, name or code of its own to drop but a proxy's password, which `clearAuthCache` forgets, and the browser's caches of the site, which is the app itself, are not a page's to drop.",
           "report": "resolves; the browser owns its caches",
           "absent": false,
           "behaviour": "different",
@@ -4862,8 +4862,8 @@
         {
           "level": "different",
           "members": ["webRequest.onBeforeRequest"],
-          "note": "Once a listener is set, a request for another origin than the site's that a filter takes is shown to it: the pages' `fetch` and `XMLHttpRequest` (under the browser's CORS rule, judged after `onHeadersReceived`), the elements that load an address (images, media, scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. So are those of a view in it: its `about:blank` or `data:` page's. Those requests go through the shim's client, so they need the site's network permission for the host; an element whose host has none loads as the browser loads it. An element is asked for once and a cancelled one never, where a script sets its address or writes or copies its markup, and where it is a script of the page's own file that the build holds. An image, stylesheet or medium in the page's own file is asked for by the browser as it reads the file: only `onBeforeRequest` hears it, and a cancelled one is taken off the page, already fetched. A frame of another site is loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. A request of a page for a scheme the app serves is shown around its handler: `fetch`, `XMLHttpRequest`, the elements the shim loads and a document the handler serves (`mainFrame`). Never shown: one to the site's own origin that no handler answers, a navigation of the web, a stylesheet's `url()` and a WebSocket. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. `cancel` fails the request as one the browser blocked, and `redirectURL` sends it to that http or https address instead, with its method and body.",
-          "report": "other origins only; cancel, redirectURL apply",
+          "note": "Once a listener is set, a request for another origin than the site's that a filter takes is shown to it: the pages' `fetch` and `XMLHttpRequest` (under the browser's CORS rule, judged after `onHeadersReceived`), the elements that load an address (images, media, scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. So are those of a view in it: its `about:blank` or `data:` page's. Those requests go through the shim's client, so they need the site's network permission for the host; an element whose host has none loads as the browser loads it. An element is asked for once and a cancelled one never, where a script sets its address or writes or copies its markup, and where it is a script of the page's own file that the build holds. An image, stylesheet or medium in the page's own file is asked for by the browser as it reads the file: only `onBeforeRequest` hears it, and a cancelled one is taken off the page, already fetched. A frame of another site is loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. A request of a page for a scheme the app serves is shown around its handler: `fetch`, `XMLHttpRequest`, the elements the shim loads and a document the handler serves (`mainFrame`). A page's `new WebSocket` to an address a filter takes is shown too (`webSocket`): the socket is `CONNECTING` until the listeners have answered. Where only `onBeforeRequest`, `onResponseStarted`, `onCompleted` or `onErrorOccurred` take it, it is the browser's own socket, which needs no more permission than before and whose events carry no headers. Where `onBeforeSendHeaders`, `onSendHeaders` or `onHeadersReceived` does, the shim's client carries it, under the site's network permission for the host; a host without it keeps the browser's socket, the header listeners are not called for it and one warning a host says which permission would let them. A socket the client carries differs so: `permessage-deflate` is not offered, `Sec-WebSocket-Key` is not among the headers shown, `Connection`, `Upgrade` and the `Sec-WebSocket-*` headers leave as the handshake sets them whatever a listener gives back, a `statusLine` given back changes no more than what later events show, and it sends the session's cookies, not the browser's. A Worker's WebSocket is not shown, and main's global `WebSocket`, which is the tab page's, is, where Electron's is not. Never shown: one to the site's own origin that no handler answers, a navigation of the web and a stylesheet's `url()`. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. `cancel` fails the request as one the browser blocked, and `redirectURL` sends it to that http or https address instead, with its method and body; a WebSocket's `redirectURL` is ignored, as in Electron.",
+          "report": "other origins and WebSockets; cancel applies",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -4872,8 +4872,8 @@
         {
           "level": "different",
           "members": ["webRequest.onBeforeSendHeaders"],
-          "note": "Once a listener is set, a request for another origin than the site's that a filter takes is shown to it: the pages' `fetch` and `XMLHttpRequest` (under the browser's CORS rule, judged after `onHeadersReceived`), the elements that load an address (images, media, scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. So are those of a view in it: its `about:blank` or `data:` page's. Those requests go through the shim's client, so they need the site's network permission for the host; an element whose host has none loads as the browser loads it. An element is asked for once and a cancelled one never, where a script sets its address or writes or copies its markup, and where it is a script of the page's own file that the build holds. An image, stylesheet or medium in the page's own file is asked for by the browser as it reads the file: only `onBeforeRequest` hears it, and a cancelled one is taken off the page, already fetched. A frame of another site is loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. A request of a page for a scheme the app serves is shown around its handler: `fetch`, `XMLHttpRequest`, the elements the shim loads and a document the handler serves (`mainFrame`). Never shown: one to the site's own origin that no handler answers, a navigation of the web, a stylesheet's `url()` and a WebSocket. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. The request leaves with the `requestHeaders` given back, the session's `Cookie` among them, and `cancel` fails it. Names are shown as HTTP/1.1 writes them (`User-Agent`) and read back in any case. The browser's own headers (`Origin`, `Referer`, `Sec-Fetch-*`) are not among them unless the listener adds them.",
-          "report": "other origins only; headers and cancel apply",
+          "note": "Once a listener is set, a request for another origin than the site's that a filter takes is shown to it: the pages' `fetch` and `XMLHttpRequest` (under the browser's CORS rule, judged after `onHeadersReceived`), the elements that load an address (images, media, scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. So are those of a view in it: its `about:blank` or `data:` page's. Those requests go through the shim's client, so they need the site's network permission for the host; an element whose host has none loads as the browser loads it. An element is asked for once and a cancelled one never, where a script sets its address or writes or copies its markup, and where it is a script of the page's own file that the build holds. An image, stylesheet or medium in the page's own file is asked for by the browser as it reads the file: only `onBeforeRequest` hears it, and a cancelled one is taken off the page, already fetched. A frame of another site is loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. A request of a page for a scheme the app serves is shown around its handler: `fetch`, `XMLHttpRequest`, the elements the shim loads and a document the handler serves (`mainFrame`). A page's `new WebSocket` to an address a filter takes is shown too (`webSocket`): the socket is `CONNECTING` until the listeners have answered. Where only `onBeforeRequest`, `onResponseStarted`, `onCompleted` or `onErrorOccurred` take it, it is the browser's own socket, which needs no more permission than before and whose events carry no headers. Where `onBeforeSendHeaders`, `onSendHeaders` or `onHeadersReceived` does, the shim's client carries it, under the site's network permission for the host; a host without it keeps the browser's socket, the header listeners are not called for it and one warning a host says which permission would let them. A socket the client carries differs so: `permessage-deflate` is not offered, `Sec-WebSocket-Key` is not among the headers shown, `Connection`, `Upgrade` and the `Sec-WebSocket-*` headers leave as the handshake sets them whatever a listener gives back, a `statusLine` given back changes no more than what later events show, and it sends the session's cookies, not the browser's. A Worker's WebSocket is not shown, and main's global `WebSocket`, which is the tab page's, is, where Electron's is not. Never shown: one to the site's own origin that no handler answers, a navigation of the web and a stylesheet's `url()`. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. The request leaves with the `requestHeaders` given back, the session's `Cookie` among them, and `cancel` fails it. Names are shown as HTTP/1.1 writes them (`User-Agent`) and read back in any case. The browser's own headers (`Origin`, `Referer`, `Sec-Fetch-*`) are not among them unless the listener adds them, except a WebSocket's `Origin`.",
+          "report": "other origins and WebSockets; headers, cancel",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -4882,8 +4882,8 @@
         {
           "level": "different",
           "members": ["webRequest.onSendHeaders"],
-          "note": "Once a listener is set, a request for another origin than the site's that a filter takes is shown to it: the pages' `fetch` and `XMLHttpRequest` (under the browser's CORS rule, judged after `onHeadersReceived`), the elements that load an address (images, media, scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. So are those of a view in it: its `about:blank` or `data:` page's. Those requests go through the shim's client, so they need the site's network permission for the host; an element whose host has none loads as the browser loads it. An element is asked for once and a cancelled one never, where a script sets its address or writes or copies its markup, and where it is a script of the page's own file that the build holds. An image, stylesheet or medium in the page's own file is asked for by the browser as it reads the file: only `onBeforeRequest` hears it, and a cancelled one is taken off the page, already fetched. A frame of another site is loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. A request of a page for a scheme the app serves is shown around its handler: `fetch`, `XMLHttpRequest`, the elements the shim loads and a document the handler serves (`mainFrame`). Never shown: one to the site's own origin that no handler answers, a navigation of the web, a stylesheet's `url()` and a WebSocket. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. It sees the headers as they leave.",
-          "report": "called for other origins only",
+          "note": "Once a listener is set, a request for another origin than the site's that a filter takes is shown to it: the pages' `fetch` and `XMLHttpRequest` (under the browser's CORS rule, judged after `onHeadersReceived`), the elements that load an address (images, media, scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. So are those of a view in it: its `about:blank` or `data:` page's. Those requests go through the shim's client, so they need the site's network permission for the host; an element whose host has none loads as the browser loads it. An element is asked for once and a cancelled one never, where a script sets its address or writes or copies its markup, and where it is a script of the page's own file that the build holds. An image, stylesheet or medium in the page's own file is asked for by the browser as it reads the file: only `onBeforeRequest` hears it, and a cancelled one is taken off the page, already fetched. A frame of another site is loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. A request of a page for a scheme the app serves is shown around its handler: `fetch`, `XMLHttpRequest`, the elements the shim loads and a document the handler serves (`mainFrame`). A page's `new WebSocket` to an address a filter takes is shown too (`webSocket`): the socket is `CONNECTING` until the listeners have answered. Where only `onBeforeRequest`, `onResponseStarted`, `onCompleted` or `onErrorOccurred` take it, it is the browser's own socket, which needs no more permission than before and whose events carry no headers. Where `onBeforeSendHeaders`, `onSendHeaders` or `onHeadersReceived` does, the shim's client carries it, under the site's network permission for the host; a host without it keeps the browser's socket, the header listeners are not called for it and one warning a host says which permission would let them. A socket the client carries differs so: `permessage-deflate` is not offered, `Sec-WebSocket-Key` is not among the headers shown, `Connection`, `Upgrade` and the `Sec-WebSocket-*` headers leave as the handshake sets them whatever a listener gives back, a `statusLine` given back changes no more than what later events show, and it sends the session's cookies, not the browser's. A Worker's WebSocket is not shown, and main's global `WebSocket`, which is the tab page's, is, where Electron's is not. Never shown: one to the site's own origin that no handler answers, a navigation of the web and a stylesheet's `url()`. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. It sees the headers as they leave.",
+          "report": "other origins and WebSockets",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -4892,8 +4892,8 @@
         {
           "level": "different",
           "members": ["webRequest.onHeadersReceived"],
-          "note": "Once a listener is set, a request for another origin than the site's that a filter takes is shown to it: the pages' `fetch` and `XMLHttpRequest` (under the browser's CORS rule, judged after `onHeadersReceived`), the elements that load an address (images, media, scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. So are those of a view in it: its `about:blank` or `data:` page's. Those requests go through the shim's client, so they need the site's network permission for the host; an element whose host has none loads as the browser loads it. An element is asked for once and a cancelled one never, where a script sets its address or writes or copies its markup, and where it is a script of the page's own file that the build holds. An image, stylesheet or medium in the page's own file is asked for by the browser as it reads the file: only `onBeforeRequest` hears it, and a cancelled one is taken off the page, already fetched. A frame of another site is loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. A request of a page for a scheme the app serves is shown around its handler: `fetch`, `XMLHttpRequest`, the elements the shim loads and a document the handler serves (`mainFrame`). Never shown: one to the site's own origin that no handler answers, a navigation of the web, a stylesheet's `url()` and a WebSocket. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. The answer carries the `responseHeaders` given back from then on, so a `Set-Cookie` taken out is not kept in the session, and `statusLine` beside them sets its status; `cancel` fails the request. Names are shown in lower case, as Chromium shows an answer that came over HTTP/2, and read back in any case.",
-          "report": "other origins only; headers, status, cancel apply",
+          "note": "Once a listener is set, a request for another origin than the site's that a filter takes is shown to it: the pages' `fetch` and `XMLHttpRequest` (under the browser's CORS rule, judged after `onHeadersReceived`), the elements that load an address (images, media, scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. So are those of a view in it: its `about:blank` or `data:` page's. Those requests go through the shim's client, so they need the site's network permission for the host; an element whose host has none loads as the browser loads it. An element is asked for once and a cancelled one never, where a script sets its address or writes or copies its markup, and where it is a script of the page's own file that the build holds. An image, stylesheet or medium in the page's own file is asked for by the browser as it reads the file: only `onBeforeRequest` hears it, and a cancelled one is taken off the page, already fetched. A frame of another site is loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. A request of a page for a scheme the app serves is shown around its handler: `fetch`, `XMLHttpRequest`, the elements the shim loads and a document the handler serves (`mainFrame`). A page's `new WebSocket` to an address a filter takes is shown too (`webSocket`): the socket is `CONNECTING` until the listeners have answered. Where only `onBeforeRequest`, `onResponseStarted`, `onCompleted` or `onErrorOccurred` take it, it is the browser's own socket, which needs no more permission than before and whose events carry no headers. Where `onBeforeSendHeaders`, `onSendHeaders` or `onHeadersReceived` does, the shim's client carries it, under the site's network permission for the host; a host without it keeps the browser's socket, the header listeners are not called for it and one warning a host says which permission would let them. A socket the client carries differs so: `permessage-deflate` is not offered, `Sec-WebSocket-Key` is not among the headers shown, `Connection`, `Upgrade` and the `Sec-WebSocket-*` headers leave as the handshake sets them whatever a listener gives back, a `statusLine` given back changes no more than what later events show, and it sends the session's cookies, not the browser's. A Worker's WebSocket is not shown, and main's global `WebSocket`, which is the tab page's, is, where Electron's is not. Never shown: one to the site's own origin that no handler answers, a navigation of the web and a stylesheet's `url()`. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. The answer carries the `responseHeaders` given back from then on, so a `Set-Cookie` taken out is not kept in the session, and `statusLine` beside them sets its status; `cancel` fails the request. Names are shown in lower case, as Chromium shows an answer that came over HTTP/2, and read back in any case.",
+          "report": "other origins and WebSockets; headers, cancel",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -4902,8 +4902,8 @@
         {
           "level": "different",
           "members": ["webRequest.onResponseStarted"],
-          "note": "Once a listener is set, a request for another origin than the site's that a filter takes is shown to it: the pages' `fetch` and `XMLHttpRequest` (under the browser's CORS rule, judged after `onHeadersReceived`), the elements that load an address (images, media, scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. So are those of a view in it: its `about:blank` or `data:` page's. Those requests go through the shim's client, so they need the site's network permission for the host; an element whose host has none loads as the browser loads it. An element is asked for once and a cancelled one never, where a script sets its address or writes or copies its markup, and where it is a script of the page's own file that the build holds. An image, stylesheet or medium in the page's own file is asked for by the browser as it reads the file: only `onBeforeRequest` hears it, and a cancelled one is taken off the page, already fetched. A frame of another site is loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. A request of a page for a scheme the app serves is shown around its handler: `fetch`, `XMLHttpRequest`, the elements the shim loads and a document the handler serves (`mainFrame`). Never shown: one to the site's own origin that no handler answers, a navigation of the web, a stylesheet's `url()` and a WebSocket. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`.",
-          "report": "called for other origins only",
+          "note": "Once a listener is set, a request for another origin than the site's that a filter takes is shown to it: the pages' `fetch` and `XMLHttpRequest` (under the browser's CORS rule, judged after `onHeadersReceived`), the elements that load an address (images, media, scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. So are those of a view in it: its `about:blank` or `data:` page's. Those requests go through the shim's client, so they need the site's network permission for the host; an element whose host has none loads as the browser loads it. An element is asked for once and a cancelled one never, where a script sets its address or writes or copies its markup, and where it is a script of the page's own file that the build holds. An image, stylesheet or medium in the page's own file is asked for by the browser as it reads the file: only `onBeforeRequest` hears it, and a cancelled one is taken off the page, already fetched. A frame of another site is loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. A request of a page for a scheme the app serves is shown around its handler: `fetch`, `XMLHttpRequest`, the elements the shim loads and a document the handler serves (`mainFrame`). A page's `new WebSocket` to an address a filter takes is shown too (`webSocket`): the socket is `CONNECTING` until the listeners have answered. Where only `onBeforeRequest`, `onResponseStarted`, `onCompleted` or `onErrorOccurred` take it, it is the browser's own socket, which needs no more permission than before and whose events carry no headers. Where `onBeforeSendHeaders`, `onSendHeaders` or `onHeadersReceived` does, the shim's client carries it, under the site's network permission for the host; a host without it keeps the browser's socket, the header listeners are not called for it and one warning a host says which permission would let them. A socket the client carries differs so: `permessage-deflate` is not offered, `Sec-WebSocket-Key` is not among the headers shown, `Connection`, `Upgrade` and the `Sec-WebSocket-*` headers leave as the handshake sets them whatever a listener gives back, a `statusLine` given back changes no more than what later events show, and it sends the session's cookies, not the browser's. A Worker's WebSocket is not shown, and main's global `WebSocket`, which is the tab page's, is, where Electron's is not. Never shown: one to the site's own origin that no handler answers, a navigation of the web and a stylesheet's `url()`. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`.",
+          "report": "other origins and WebSockets",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -4912,7 +4912,7 @@
         {
           "level": "different",
           "members": ["webRequest.onBeforeRedirect"],
-          "note": "Once a listener is set, a request for another origin than the site's that a filter takes is shown to it: the pages' `fetch` and `XMLHttpRequest` (under the browser's CORS rule, judged after `onHeadersReceived`), the elements that load an address (images, media, scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. So are those of a view in it: its `about:blank` or `data:` page's. Those requests go through the shim's client, so they need the site's network permission for the host; an element whose host has none loads as the browser loads it. An element is asked for once and a cancelled one never, where a script sets its address or writes or copies its markup, and where it is a script of the page's own file that the build holds. An image, stylesheet or medium in the page's own file is asked for by the browser as it reads the file: only `onBeforeRequest` hears it, and a cancelled one is taken off the page, already fetched. A frame of another site is loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. A request of a page for a scheme the app serves is shown around its handler: `fetch`, `XMLHttpRequest`, the elements the shim loads and a document the handler serves (`mainFrame`). Never shown: one to the site's own origin that no handler answers, a navigation of the web, a stylesheet's `url()` and a WebSocket. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. A `redirectURL` of `onBeforeRequest` is one too, a 307 Internal Redirect.",
+          "note": "Once a listener is set, a request for another origin than the site's that a filter takes is shown to it: the pages' `fetch` and `XMLHttpRequest` (under the browser's CORS rule, judged after `onHeadersReceived`), the elements that load an address (images, media, scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. So are those of a view in it: its `about:blank` or `data:` page's. Those requests go through the shim's client, so they need the site's network permission for the host; an element whose host has none loads as the browser loads it. An element is asked for once and a cancelled one never, where a script sets its address or writes or copies its markup, and where it is a script of the page's own file that the build holds. An image, stylesheet or medium in the page's own file is asked for by the browser as it reads the file: only `onBeforeRequest` hears it, and a cancelled one is taken off the page, already fetched. A frame of another site is loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. A request of a page for a scheme the app serves is shown around its handler: `fetch`, `XMLHttpRequest`, the elements the shim loads and a document the handler serves (`mainFrame`). A page's `new WebSocket` to an address a filter takes is shown too (`webSocket`): the socket is `CONNECTING` until the listeners have answered. Where only `onBeforeRequest`, `onResponseStarted`, `onCompleted` or `onErrorOccurred` take it, it is the browser's own socket, which needs no more permission than before and whose events carry no headers. Where `onBeforeSendHeaders`, `onSendHeaders` or `onHeadersReceived` does, the shim's client carries it, under the site's network permission for the host; a host without it keeps the browser's socket, the header listeners are not called for it and one warning a host says which permission would let them. A socket the client carries differs so: `permessage-deflate` is not offered, `Sec-WebSocket-Key` is not among the headers shown, `Connection`, `Upgrade` and the `Sec-WebSocket-*` headers leave as the handshake sets them whatever a listener gives back, a `statusLine` given back changes no more than what later events show, and it sends the session's cookies, not the browser's. A Worker's WebSocket is not shown, and main's global `WebSocket`, which is the tab page's, is, where Electron's is not. Never shown: one to the site's own origin that no handler answers, a navigation of the web and a stylesheet's `url()`. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. A `redirectURL` of `onBeforeRequest` is one too, a 307 Internal Redirect.",
           "report": "called for other origins only",
           "absent": false,
           "behaviour": "different",
@@ -4922,8 +4922,8 @@
         {
           "level": "different",
           "members": ["webRequest.onCompleted"],
-          "note": "Once a listener is set, a request for another origin than the site's that a filter takes is shown to it: the pages' `fetch` and `XMLHttpRequest` (under the browser's CORS rule, judged after `onHeadersReceived`), the elements that load an address (images, media, scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. So are those of a view in it: its `about:blank` or `data:` page's. Those requests go through the shim's client, so they need the site's network permission for the host; an element whose host has none loads as the browser loads it. An element is asked for once and a cancelled one never, where a script sets its address or writes or copies its markup, and where it is a script of the page's own file that the build holds. An image, stylesheet or medium in the page's own file is asked for by the browser as it reads the file: only `onBeforeRequest` hears it, and a cancelled one is taken off the page, already fetched. A frame of another site is loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. A request of a page for a scheme the app serves is shown around its handler: `fetch`, `XMLHttpRequest`, the elements the shim loads and a document the handler serves (`mainFrame`). Never shown: one to the site's own origin that no handler answers, a navigation of the web, a stylesheet's `url()` and a WebSocket. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. It is called once the body has been read whole; for a scheme the app serves, as the answer is handed over.",
-          "report": "called for other origins only",
+          "note": "Once a listener is set, a request for another origin than the site's that a filter takes is shown to it: the pages' `fetch` and `XMLHttpRequest` (under the browser's CORS rule, judged after `onHeadersReceived`), the elements that load an address (images, media, scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. So are those of a view in it: its `about:blank` or `data:` page's. Those requests go through the shim's client, so they need the site's network permission for the host; an element whose host has none loads as the browser loads it. An element is asked for once and a cancelled one never, where a script sets its address or writes or copies its markup, and where it is a script of the page's own file that the build holds. An image, stylesheet or medium in the page's own file is asked for by the browser as it reads the file: only `onBeforeRequest` hears it, and a cancelled one is taken off the page, already fetched. A frame of another site is loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. A request of a page for a scheme the app serves is shown around its handler: `fetch`, `XMLHttpRequest`, the elements the shim loads and a document the handler serves (`mainFrame`). A page's `new WebSocket` to an address a filter takes is shown too (`webSocket`): the socket is `CONNECTING` until the listeners have answered. Where only `onBeforeRequest`, `onResponseStarted`, `onCompleted` or `onErrorOccurred` take it, it is the browser's own socket, which needs no more permission than before and whose events carry no headers. Where `onBeforeSendHeaders`, `onSendHeaders` or `onHeadersReceived` does, the shim's client carries it, under the site's network permission for the host; a host without it keeps the browser's socket, the header listeners are not called for it and one warning a host says which permission would let them. A socket the client carries differs so: `permessage-deflate` is not offered, `Sec-WebSocket-Key` is not among the headers shown, `Connection`, `Upgrade` and the `Sec-WebSocket-*` headers leave as the handshake sets them whatever a listener gives back, a `statusLine` given back changes no more than what later events show, and it sends the session's cookies, not the browser's. A Worker's WebSocket is not shown, and main's global `WebSocket`, which is the tab page's, is, where Electron's is not. Never shown: one to the site's own origin that no handler answers, a navigation of the web and a stylesheet's `url()`. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. It is called once the body has been read whole; for a scheme the app serves, as the answer is handed over. For a WebSocket it is called as the socket opens, with `error` `net::ERR_WS_UPGRADE` as Electron gives it.",
+          "report": "other origins and WebSockets",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -4932,8 +4932,8 @@
         {
           "level": "different",
           "members": ["webRequest.onErrorOccurred"],
-          "note": "Once a listener is set, a request for another origin than the site's that a filter takes is shown to it: the pages' `fetch` and `XMLHttpRequest` (under the browser's CORS rule, judged after `onHeadersReceived`), the elements that load an address (images, media, scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. So are those of a view in it: its `about:blank` or `data:` page's. Those requests go through the shim's client, so they need the site's network permission for the host; an element whose host has none loads as the browser loads it. An element is asked for once and a cancelled one never, where a script sets its address or writes or copies its markup, and where it is a script of the page's own file that the build holds. An image, stylesheet or medium in the page's own file is asked for by the browser as it reads the file: only `onBeforeRequest` hears it, and a cancelled one is taken off the page, already fetched. A frame of another site is loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. A request of a page for a scheme the app serves is shown around its handler: `fetch`, `XMLHttpRequest`, the elements the shim loads and a document the handler serves (`mainFrame`). Never shown: one to the site's own origin that no handler answers, a navigation of the web, a stylesheet's `url()` and a WebSocket. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. `error` is Chromium's name for why: `net::ERR_BLOCKED_BY_CLIENT` for a request a hook cancelled, `net::ERR_ACCESS_DENIED` for a host the site was not granted.",
-          "report": "called for other origins only",
+          "note": "Once a listener is set, a request for another origin than the site's that a filter takes is shown to it: the pages' `fetch` and `XMLHttpRequest` (under the browser's CORS rule, judged after `onHeadersReceived`), the elements that load an address (images, media, scripts, stylesheets, each with its own `resourceType`), and `net.fetch`, `session.fetch` and `net.request`. So are those of a view in it: its `about:blank` or `data:` page's. Those requests go through the shim's client, so they need the site's network permission for the host; an element whose host has none loads as the browser loads it. An element is asked for once and a cancelled one never, where a script sets its address or writes or copies its markup, and where it is a script of the page's own file that the build holds. An image, stylesheet or medium in the page's own file is asked for by the browser as it reads the file: only `onBeforeRequest` hears it, and a cancelled one is taken off the page, already fetched. A frame of another site is loaded by the browser in its own origin: only `onBeforeRequest` hears it, and may cancel or redirect it. A request of a page for a scheme the app serves is shown around its handler: `fetch`, `XMLHttpRequest`, the elements the shim loads and a document the handler serves (`mainFrame`). A page's `new WebSocket` to an address a filter takes is shown too (`webSocket`): the socket is `CONNECTING` until the listeners have answered. Where only `onBeforeRequest`, `onResponseStarted`, `onCompleted` or `onErrorOccurred` take it, it is the browser's own socket, which needs no more permission than before and whose events carry no headers. Where `onBeforeSendHeaders`, `onSendHeaders` or `onHeadersReceived` does, the shim's client carries it, under the site's network permission for the host; a host without it keeps the browser's socket, the header listeners are not called for it and one warning a host says which permission would let them. A socket the client carries differs so: `permessage-deflate` is not offered, `Sec-WebSocket-Key` is not among the headers shown, `Connection`, `Upgrade` and the `Sec-WebSocket-*` headers leave as the handshake sets them whatever a listener gives back, a `statusLine` given back changes no more than what later events show, and it sends the session's cookies, not the browser's. A Worker's WebSocket is not shown, and main's global `WebSocket`, which is the tab page's, is, where Electron's is not. Never shown: one to the site's own origin that no handler answers, a navigation of the web and a stylesheet's `url()`. The filter's `urls`, `excludeUrls` and `types` apply; the details are Electron's, without `frame` and `ip`. `error` is Chromium's name for why: `net::ERR_BLOCKED_BY_CLIENT` for a request a hook cancelled, `net::ERR_ACCESS_DENIED` for a host the site was not granted. A WebSocket that fails for another reason, a host not granted included, says `net::ERR_FAILED`.",
+          "report": "other origins and WebSockets",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -5113,8 +5113,8 @@
         {
           "level": "different",
           "members": ["resolveProxy"],
-          "note": "Answers `DIRECT`: a page does not know the route its requests take.",
-          "report": "always DIRECT",
+          "note": "Answers the list the session's proxy gives the address, as Chromium writes it (`PROXY host:port; SOCKS5 host:port`), and `DIRECT` with none: a page does not know the route Orivon takes.",
+          "report": "the session's own proxy, else DIRECT",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
@@ -5805,90 +5805,90 @@
         {
           "level": "different",
           "members": ["on"],
-          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `session-created`, `open-url`, `second-instance`, `browser-window-focus` and `browser-window-blur` fire. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its window, and as the page is reloaded or left. A tab, window or browser that the person closes runs no script of the page, so none of them fires then: save what must be kept as it changes. `activate`, `open-file` and the other events of macOS never fire, and nor do the ones only a dock or a file association gives.",
+          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `session-created`, `open-url`, `second-instance`, `browser-window-focus` and `browser-window-blur` fire. `login` fires when a session's proxy asks for a name and password (`authInfo.isProxy`, Basic only, else `net::ERR_PROXY_AUTH_UNSUPPORTED`), with no `webContents`; a server's own `401` does not fire it. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its window, and as the page is reloaded or left. A tab, window or browser that the person closes runs no script of the page, so none of them fires then: save what must be kept as it changes. `activate`, `open-file` and the other events of macOS never fire, and nor do the ones only a dock or a file association gives.",
           "report": "closing the tab or browser fires no quit event",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
           "events": [
             "will-finish-launching", "ready", "web-contents-created", "browser-window-created",
-            "session-created", "open-url", "second-instance", "browser-window-focus", "browser-window-blur",
-            "before-quit", "will-quit", "quit", "window-all-closed"
+            "session-created", "login", "open-url", "second-instance", "browser-window-focus",
+            "browser-window-blur", "before-quit", "will-quit", "quit", "window-all-closed"
           ],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["once"],
-          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `session-created`, `open-url`, `second-instance`, `browser-window-focus` and `browser-window-blur` fire. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its window, and as the page is reloaded or left. A tab, window or browser that the person closes runs no script of the page, so none of them fires then: save what must be kept as it changes. `activate`, `open-file` and the other events of macOS never fire, and nor do the ones only a dock or a file association gives.",
+          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `session-created`, `open-url`, `second-instance`, `browser-window-focus` and `browser-window-blur` fire. `login` fires when a session's proxy asks for a name and password (`authInfo.isProxy`, Basic only, else `net::ERR_PROXY_AUTH_UNSUPPORTED`), with no `webContents`; a server's own `401` does not fire it. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its window, and as the page is reloaded or left. A tab, window or browser that the person closes runs no script of the page, so none of them fires then: save what must be kept as it changes. `activate`, `open-file` and the other events of macOS never fire, and nor do the ones only a dock or a file association gives.",
           "report": "closing the tab or browser fires no quit event",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
           "events": [
             "will-finish-launching", "ready", "web-contents-created", "browser-window-created",
-            "session-created", "open-url", "second-instance", "browser-window-focus", "browser-window-blur",
-            "before-quit", "will-quit", "quit", "window-all-closed"
+            "session-created", "login", "open-url", "second-instance", "browser-window-focus",
+            "browser-window-blur", "before-quit", "will-quit", "quit", "window-all-closed"
           ],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["addListener"],
-          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `session-created`, `open-url`, `second-instance`, `browser-window-focus` and `browser-window-blur` fire. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its window, and as the page is reloaded or left. A tab, window or browser that the person closes runs no script of the page, so none of them fires then: save what must be kept as it changes. `activate`, `open-file` and the other events of macOS never fire, and nor do the ones only a dock or a file association gives.",
+          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `session-created`, `open-url`, `second-instance`, `browser-window-focus` and `browser-window-blur` fire. `login` fires when a session's proxy asks for a name and password (`authInfo.isProxy`, Basic only, else `net::ERR_PROXY_AUTH_UNSUPPORTED`), with no `webContents`; a server's own `401` does not fire it. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its window, and as the page is reloaded or left. A tab, window or browser that the person closes runs no script of the page, so none of them fires then: save what must be kept as it changes. `activate`, `open-file` and the other events of macOS never fire, and nor do the ones only a dock or a file association gives.",
           "report": "closing the tab or browser fires no quit event",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
           "events": [
             "will-finish-launching", "ready", "web-contents-created", "browser-window-created",
-            "session-created", "open-url", "second-instance", "browser-window-focus", "browser-window-blur",
-            "before-quit", "will-quit", "quit", "window-all-closed"
+            "session-created", "login", "open-url", "second-instance", "browser-window-focus",
+            "browser-window-blur", "before-quit", "will-quit", "quit", "window-all-closed"
           ],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["removeListener"],
-          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `session-created`, `open-url`, `second-instance`, `browser-window-focus` and `browser-window-blur` fire. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its window, and as the page is reloaded or left. A tab, window or browser that the person closes runs no script of the page, so none of them fires then: save what must be kept as it changes. `activate`, `open-file` and the other events of macOS never fire, and nor do the ones only a dock or a file association gives.",
+          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `session-created`, `open-url`, `second-instance`, `browser-window-focus` and `browser-window-blur` fire. `login` fires when a session's proxy asks for a name and password (`authInfo.isProxy`, Basic only, else `net::ERR_PROXY_AUTH_UNSUPPORTED`), with no `webContents`; a server's own `401` does not fire it. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its window, and as the page is reloaded or left. A tab, window or browser that the person closes runs no script of the page, so none of them fires then: save what must be kept as it changes. `activate`, `open-file` and the other events of macOS never fire, and nor do the ones only a dock or a file association gives.",
           "report": "closing the tab or browser fires no quit event",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
           "events": [
             "will-finish-launching", "ready", "web-contents-created", "browser-window-created",
-            "session-created", "open-url", "second-instance", "browser-window-focus", "browser-window-blur",
-            "before-quit", "will-quit", "quit", "window-all-closed"
+            "session-created", "login", "open-url", "second-instance", "browser-window-focus",
+            "browser-window-blur", "before-quit", "will-quit", "quit", "window-all-closed"
           ],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["off"],
-          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `session-created`, `open-url`, `second-instance`, `browser-window-focus` and `browser-window-blur` fire. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its window, and as the page is reloaded or left. A tab, window or browser that the person closes runs no script of the page, so none of them fires then: save what must be kept as it changes. `activate`, `open-file` and the other events of macOS never fire, and nor do the ones only a dock or a file association gives.",
+          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `session-created`, `open-url`, `second-instance`, `browser-window-focus` and `browser-window-blur` fire. `login` fires when a session's proxy asks for a name and password (`authInfo.isProxy`, Basic only, else `net::ERR_PROXY_AUTH_UNSUPPORTED`), with no `webContents`; a server's own `401` does not fire it. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its window, and as the page is reloaded or left. A tab, window or browser that the person closes runs no script of the page, so none of them fires then: save what must be kept as it changes. `activate`, `open-file` and the other events of macOS never fire, and nor do the ones only a dock or a file association gives.",
           "report": "closing the tab or browser fires no quit event",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
           "events": [
             "will-finish-launching", "ready", "web-contents-created", "browser-window-created",
-            "session-created", "open-url", "second-instance", "browser-window-focus", "browser-window-blur",
-            "before-quit", "will-quit", "quit", "window-all-closed"
+            "session-created", "login", "open-url", "second-instance", "browser-window-focus",
+            "browser-window-blur", "before-quit", "will-quit", "quit", "window-all-closed"
           ],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["removeAllListeners"],
-          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `session-created`, `open-url`, `second-instance`, `browser-window-focus` and `browser-window-blur` fire. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its window, and as the page is reloaded or left. A tab, window or browser that the person closes runs no script of the page, so none of them fires then: save what must be kept as it changes. `activate`, `open-file` and the other events of macOS never fire, and nor do the ones only a dock or a file association gives.",
+          "note": "`will-finish-launching`, `ready`, `web-contents-created`, `browser-window-created`, `session-created`, `open-url`, `second-instance`, `browser-window-focus` and `browser-window-blur` fire. `login` fires when a session's proxy asks for a name and password (`authInfo.isProxy`, Basic only, else `net::ERR_PROXY_AUTH_UNSUPPORTED`), with no `webContents`; a server's own `401` does not fire it. `before-quit`, `will-quit`, `quit` and `window-all-closed` fire from `app.quit()`, from the app closing its window, and as the page is reloaded or left. A tab, window or browser that the person closes runs no script of the page, so none of them fires then: save what must be kept as it changes. `activate`, `open-file` and the other events of macOS never fire, and nor do the ones only a dock or a file association gives.",
           "report": "closing the tab or browser fires no quit event",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
           "events": [
             "will-finish-launching", "ready", "web-contents-created", "browser-window-created",
-            "session-created", "open-url", "second-instance", "browser-window-focus", "browser-window-blur",
-            "before-quit", "will-quit", "quit", "window-all-closed"
+            "session-created", "login", "open-url", "second-instance", "browser-window-focus",
+            "browser-window-blur", "before-quit", "will-quit", "quit", "window-all-closed"
           ],
           "side": "main"
         },
@@ -6417,19 +6417,8 @@
         },
         {
           "level": "different",
-          "members": ["setBadgeCount"],
-          "note": "Do nothing and answer `false`: a tab shows no badge and has no task list, and a page cannot tell whether accessibility support is on.",
-          "report": "does nothing and answers false",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "static",
-          "returns": false,
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["setUserTasks"],
-          "note": "Do nothing and answer `false`: a tab shows no badge and has no task list, and a page cannot tell whether accessibility support is on.",
+          "note": "Do nothing and answer `false`: a tab has no task list, and a page cannot tell whether accessibility support is on.",
           "report": "does nothing and answers false",
           "absent": false,
           "behaviour": "inert",
@@ -6440,7 +6429,7 @@
         {
           "level": "different",
           "members": ["isAccessibilitySupportEnabled"],
-          "note": "Do nothing and answer `false`: a tab shows no badge and has no task list, and a page cannot tell whether accessibility support is on.",
+          "note": "Do nothing and answer `false`: a tab has no task list, and a page cannot tell whether accessibility support is on.",
           "report": "does nothing and answers false",
           "absent": false,
           "behaviour": "inert",
@@ -6451,7 +6440,7 @@
         {
           "level": "different",
           "members": ["isEmojiPanelSupported"],
-          "note": "Do nothing and answer `false`: a tab shows no badge and has no task list, and a page cannot tell whether accessibility support is on.",
+          "note": "Do nothing and answer `false`: a tab has no task list, and a page cannot tell whether accessibility support is on.",
           "report": "does nothing and answers false",
           "absent": false,
           "behaviour": "inert",
@@ -6461,24 +6450,32 @@
         },
         {
           "level": "different",
-          "members": ["getBadgeCount"],
-          "note": "Answer `0`: a tab shows no badge.",
-          "report": "always 0",
+          "members": ["setBadgeCount"],
+          "note": "The web's badge, on the app's tab and icon: 0 and no count take it away. Where the browser shows an app no badge, `setBadgeCount` answers `false` and the count stays 0.",
+          "report": "the web's badge, where the browser shows it",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "static",
-          "returns": 0,
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["getBadgeCount"],
+          "note": "The web's badge, on the app's tab and icon: 0 and no count take it away. Where the browser shows an app no badge, `setBadgeCount` answers `false` and the count stays 0.",
+          "report": "the web's badge, where the browser shows it",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["badgeCount"],
-          "note": "Answer `0`: a tab shows no badge.",
-          "report": "always 0",
+          "note": "The web's badge, on the app's tab and icon: 0 and no count take it away. Where the browser shows an app no badge, `setBadgeCount` answers `false` and the count stays 0.",
+          "report": "the web's badge, where the browser shows it",
           "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "static",
-          "returns": 0,
           "side": "main"
         },
         {
@@ -6584,20 +6581,20 @@
         {
           "level": "different",
           "members": ["resolveProxy"],
-          "note": "Answers `DIRECT`: a page does not know the route its requests take.",
-          "report": "always DIRECT",
+          "note": "Is `session.defaultSession.resolveProxy`.",
+          "report": "as session.resolveProxy",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "security",
           "members": ["setProxy"],
-          "note": "Is `session.defaultSession.setProxy`.",
+          "note": "What the page's own file names is fetched by the browser on the person's own route, so the app's proxy does not hide it. Is `session.defaultSession.setProxy`.",
           "report": "as session.setProxy",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         },
@@ -7956,16 +7953,6 @@
         },
         {
           "level": "different",
-          "members": ["setProgressBar"],
-          "note": "Do nothing: the browser owns the tab's window, and a painted window has no taskbar, dock or desktop of its own. Its icon is its option's or its page's.",
-          "report": "does nothing",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["setContentProtection"],
           "note": "Do nothing: the browser owns the tab's window, and a painted window has no taskbar, dock or desktop of its own. Its icon is its option's or its page's.",
           "report": "does nothing",
@@ -8051,6 +8038,16 @@
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setProgressBar"],
+          "note": "The first window shows the progress on the tab and on the browser's taskbar icon: below 0 removes it, above 1 and the `indeterminate` mode show work of unknown length, `none` removes it, and `error` and `paused` look as `normal`. A later window's does nothing, as does a browser that offers no progress.",
+          "report": "the first window's, on the tab",
+          "absent": false,
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
@@ -9205,28 +9202,28 @@
         {
           "level": "different",
           "members": ["openDevTools"],
-          "note": "Do nothing: the browser's DevTools are the person's to open.",
-          "report": "does nothing: DevTools are the person's to open",
+          "note": "Open the browser's DevTools for the tab while a click or a key press is being handled, as the person's F12 does; the options are not read. Otherwise, or where the browser offers it to no app, they do nothing and the console says why. `toggleDevTools` does not close them.",
+          "report": "opens DevTools only at a click",
           "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
-          "members": ["closeDevTools"],
-          "note": "Do nothing: the browser's DevTools are the person's to open.",
-          "report": "does nothing: DevTools are the person's to open",
-          "absent": false,
-          "behaviour": "inert",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
         {
           "level": "different",
           "members": ["toggleDevTools"],
-          "note": "Do nothing: the browser's DevTools are the person's to open.",
-          "report": "does nothing: DevTools are the person's to open",
+          "note": "Open the browser's DevTools for the tab while a click or a key press is being handled, as the person's F12 does; the options are not read. Otherwise, or where the browser offers it to no app, they do nothing and the console says why. `toggleDevTools` does not close them.",
+          "report": "opens DevTools only at a click",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["closeDevTools"],
+          "note": "Does nothing and says so in the console: a page cannot close the browser's DevTools.",
+          "report": "does nothing: DevTools are the person's to close",
           "absent": false,
           "behaviour": "inert",
           "kind": "instance",
@@ -9235,7 +9232,7 @@
         {
           "level": "different",
           "members": ["isDevToolsOpened"],
-          "note": "Answer `false`: the page lives as long as the tab, and a page cannot see the tab's DevTools.",
+          "note": "Answers `false` and says so in the console: a page cannot see the tab's DevTools.",
           "report": "always false",
           "absent": false,
           "behaviour": "inert",
@@ -9709,7 +9706,7 @@
         {
           "level": "partial",
           "members": ["paste"],
-          "note": "The browser refuses a page the paste command, so the clipboard's text is read and typed in, which works only where the browser lets the site read the clipboard; else nothing is pasted and the console says so.",
+          "note": "The browser refuses a page the paste command, so the clipboard's text is read and typed in, which works only where the person lets the site read the clipboard, asked at a call that follows a click; else nothing is pasted and the console says so.",
           "report": "pastes only where the site may read the clipboard",
           "absent": false,
           "behaviour": "partial",
@@ -9719,7 +9716,7 @@
         {
           "level": "partial",
           "members": ["pasteAndMatchStyle"],
-          "note": "The browser refuses a page the paste command, so the clipboard's text is read and typed in, which works only where the browser lets the site read the clipboard; else nothing is pasted and the console says so.",
+          "note": "The browser refuses a page the paste command, so the clipboard's text is read and typed in, which works only where the person lets the site read the clipboard, asked at a call that follows a click; else nothing is pasted and the console says so.",
           "report": "pastes only where the site may read the clipboard",
           "absent": false,
           "behaviour": "partial",
@@ -11425,8 +11422,8 @@
         {
           "level": "different",
           "members": ["trashItem"],
-          "note": "Moves the file or folder to a trash in the site's private folder (`.local/share/Trash`), kept 30 days; the person's own trash is not reached. It reaches the site's own files only: a path with nothing there, a path outside them, one the person picked and a folder that holds the trash reject.",
-          "report": "moves to the site's own trash",
+          "note": "Moves the file or folder to a trash in the site's private folder (`.local/share/Trash`), kept 30 days; the person's own trash is not reached, so the system's file manager cannot restore it. A file or folder of a picked folder is copied there, the copy read back against the original, and only then deleted through the pick; the copy takes the site's space and keeps no dates or permissions. A symbolic link that stays in the picked folder is copied as what it points at and only the link is removed, since a pick cannot tell the two apart. It rejects, leaving the original: a file picked by itself and a picked folder itself (nothing deletes them), a link that leads out of the pick or nowhere, what is neither file nor folder, what changes while it is copied, a copy that does not fit, a path with nothing there, one outside the site's files and a folder that holds the trash. A deletion that fails part way rejects, names what is left and keeps the whole copy.",
+          "report": "moves to the site's own trash, not the computer's",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -11542,8 +11539,8 @@
         {
           "level": "partial",
           "members": ["readText"],
-          "note": "Answers what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted. From Electron 44 they answer promises.",
-          "report": "does not see what another program copied",
+          "note": "Answers what the page knows at the call: what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one. The person is asked to allow reading at the first such call that follows a click; once allowed, the system's text, HTML and PNG are read when a read is called, the window gets the focus or comes into view, or something is pasted or copied in the page, so a call can answer what the clipboard held before. Without the permission, what another program copied is not there until it is pasted. A page that is not in front cannot read. Once the app has read where it is allowed, the `focus` of its windows and `browser-window-focus` wait for the read the focus brings, at most 150 ms, so a handler that reads finds the new copy. From Electron 44 they answer promises, after reading where that is allowed.",
+          "report": "can be old; other programs need permission",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -11552,8 +11549,8 @@
         {
           "level": "partial",
           "members": ["read"],
-          "note": "Answers what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted. From Electron 44 they answer promises.",
-          "report": "does not see what another program copied",
+          "note": "Answers what the page knows at the call: what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one. The person is asked to allow reading at the first such call that follows a click; once allowed, the system's text, HTML and PNG are read when a read is called, the window gets the focus or comes into view, or something is pasted or copied in the page, so a call can answer what the clipboard held before. Without the permission, what another program copied is not there until it is pasted. A page that is not in front cannot read. Once the app has read where it is allowed, the `focus` of its windows and `browser-window-focus` wait for the read the focus brings, at most 150 ms, so a handler that reads finds the new copy. From Electron 44 they answer promises, after reading where that is allowed.",
+          "report": "can be old; other programs need permission",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -11562,8 +11559,8 @@
         {
           "level": "partial",
           "members": ["has"],
-          "note": "Answers what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted. From Electron 44 they answer promises.",
-          "report": "does not see what another program copied",
+          "note": "Answers what the page knows at the call: what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one. The person is asked to allow reading at the first such call that follows a click; once allowed, the system's text, HTML and PNG are read when a read is called, the window gets the focus or comes into view, or something is pasted or copied in the page, so a call can answer what the clipboard held before. Without the permission, what another program copied is not there until it is pasted. A page that is not in front cannot read. Once the app has read where it is allowed, the `focus` of its windows and `browser-window-focus` wait for the read the focus brings, at most 150 ms, so a handler that reads finds the new copy. From Electron 44 they answer promises, after reading where that is allowed.",
+          "report": "can be old; other programs need permission",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -11572,28 +11569,8 @@
         {
           "level": "partial",
           "members": ["readHTML"],
-          "note": "Answers what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted.",
-          "report": "does not see what another program copied",
-          "absent": false,
-          "behaviour": "different",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "partial",
-          "members": ["readRTF"],
-          "note": "Answers what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted.",
-          "report": "does not see what another program copied",
-          "absent": false,
-          "behaviour": "different",
-          "kind": "static",
-          "side": "both"
-        },
-        {
-          "level": "partial",
-          "members": ["readBuffer"],
-          "note": "Answers what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted.",
-          "report": "does not see what another program copied",
+          "note": "Answers what the page knows at the call: what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one. The person is asked to allow reading at the first such call that follows a click; once allowed, the system's text, HTML and PNG are read when a read is called, the window gets the focus or comes into view, or something is pasted or copied in the page, so a call can answer what the clipboard held before. Without the permission, what another program copied is not there until it is pasted. A page that is not in front cannot read. Once the app has read where it is allowed, the `focus` of its windows and `browser-window-focus` wait for the read the focus brings, at most 150 ms, so a handler that reads finds the new copy.",
+          "report": "can be old; other programs need permission",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -11602,8 +11579,28 @@
         {
           "level": "partial",
           "members": ["availableFormats"],
-          "note": "Answers what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted.",
-          "report": "does not see what another program copied",
+          "note": "Answers what the page knows at the call: what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one. The person is asked to allow reading at the first such call that follows a click; once allowed, the system's text, HTML and PNG are read when a read is called, the window gets the focus or comes into view, or something is pasted or copied in the page, so a call can answer what the clipboard held before. Without the permission, what another program copied is not there until it is pasted. A page that is not in front cannot read. Once the app has read where it is allowed, the `focus` of its windows and `browser-window-focus` wait for the read the focus brings, at most 150 ms, so a handler that reads finds the new copy.",
+          "report": "can be old; other programs need permission",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "partial",
+          "members": ["readRTF"],
+          "note": "Answer what the app wrote, what was copied or cut on its pages and what was last pasted into one: the system's own is not read for them.",
+          "report": "does not read the system clipboard",
+          "absent": false,
+          "behaviour": "different",
+          "kind": "static",
+          "side": "both"
+        },
+        {
+          "level": "partial",
+          "members": ["readBuffer"],
+          "note": "Answer what the app wrote, what was copied or cut on its pages and what was last pasted into one: the system's own is not read for them.",
+          "report": "does not read the system clipboard",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -11612,8 +11609,8 @@
         {
           "level": "partial",
           "members": ["readImage"],
-          "note": "Answers what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one: a page cannot read the clipboard on its own, so what another program copied is not there until it is pasted. A pasted image is there a moment after the `paste` event, not inside it.",
-          "report": "does not see what another program copied",
+          "note": "Answers what the page knows at the call: what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one. The person is asked to allow reading at the first such call that follows a click; once allowed, the system's text, HTML and PNG are read when a read is called, the window gets the focus or comes into view, or something is pasted or copied in the page, so a call can answer what the clipboard held before. Without the permission, what another program copied is not there until it is pasted. A page that is not in front cannot read. Once the app has read where it is allowed, the `focus` of its windows and `browser-window-focus` wait for the read the focus brings, at most 150 ms, so a handler that reads finds the new copy. A pasted image is there a moment after the `paste` event, not inside it.",
+          "report": "can be old; other programs need permission",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -12770,13 +12767,13 @@
     {
       "runtime": "electron",
       "name": "electron.screen",
-      "about": "The display the tab is on",
+      "about": "The displays, as far as a page may know them",
       "rows": [
         {
           "level": "different",
           "members": ["getPrimaryDisplay"],
-          "note": "Answer one display, the one the tab is on, read from the page's `screen`: its size, work area, scale factor and rotation. A page sees no other display. In the page of a hidden window, `screen` is the tab's.",
-          "report": "answers the one display the tab is on",
+          "note": "Answer one display, the one the tab is on, read from the page's `screen`: its size, work area, scale factor and rotation, until the person allows the site to manage windows, asked at the first such call that follows a click. From then, a moment after the call that asked, they answer every display, with its place and name. In the page of a hidden window, `screen` is the tab's.",
+          "report": "one display, until window management is allowed",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -12785,8 +12782,8 @@
         {
           "level": "different",
           "members": ["getAllDisplays"],
-          "note": "Answer one display, the one the tab is on, read from the page's `screen`: its size, work area, scale factor and rotation. A page sees no other display. In the page of a hidden window, `screen` is the tab's.",
-          "report": "answers the one display the tab is on",
+          "note": "Answer one display, the one the tab is on, read from the page's `screen`: its size, work area, scale factor and rotation, until the person allows the site to manage windows, asked at the first such call that follows a click. From then, a moment after the call that asked, they answer every display, with its place and name. In the page of a hidden window, `screen` is the tab's.",
+          "report": "one display, until window management is allowed",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -12795,8 +12792,8 @@
         {
           "level": "different",
           "members": ["getDisplayMatching"],
-          "note": "Answer one display, the one the tab is on, read from the page's `screen`: its size, work area, scale factor and rotation. A page sees no other display. In the page of a hidden window, `screen` is the tab's.",
-          "report": "answers the one display the tab is on",
+          "note": "Answer one display, the one the tab is on, read from the page's `screen`: its size, work area, scale factor and rotation, until the person allows the site to manage windows, asked at the first such call that follows a click. From then, a moment after the call that asked, they answer every display, with its place and name. In the page of a hidden window, `screen` is the tab's.",
+          "report": "one display, until window management is allowed",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -12805,8 +12802,8 @@
         {
           "level": "different",
           "members": ["getDisplayNearestPoint"],
-          "note": "Answer one display, the one the tab is on, read from the page's `screen`: its size, work area, scale factor and rotation. A page sees no other display. In the page of a hidden window, `screen` is the tab's.",
-          "report": "answers the one display the tab is on",
+          "note": "Answer one display, the one the tab is on, read from the page's `screen`: its size, work area, scale factor and rotation, until the person allows the site to manage windows, asked at the first such call that follows a click. From then, a moment after the call that asked, they answer every display, with its place and name. In the page of a hidden window, `screen` is the tab's.",
+          "report": "one display, until window management is allowed",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -12825,67 +12822,67 @@
         {
           "level": "different",
           "members": ["on"],
-          "note": "`display-metrics-changed` fires when the size, scale factor or rotation the page reads changes. A page sees one display, so `display-added` and `display-removed` never fire.",
-          "report": "display-metrics-changed fires; one display",
+          "note": "`display-metrics-changed` fires when the size, scale factor or rotation of the tab's display changes. `display-added` and `display-removed` fire once the person allows the site to manage windows.",
+          "report": "added and removed need window management",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
-          "events": ["display-metrics-changed"],
+          "events": ["display-metrics-changed", "display-added", "display-removed"],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["once"],
-          "note": "`display-metrics-changed` fires when the size, scale factor or rotation the page reads changes. A page sees one display, so `display-added` and `display-removed` never fire.",
-          "report": "display-metrics-changed fires; one display",
+          "note": "`display-metrics-changed` fires when the size, scale factor or rotation of the tab's display changes. `display-added` and `display-removed` fire once the person allows the site to manage windows.",
+          "report": "added and removed need window management",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
-          "events": ["display-metrics-changed"],
+          "events": ["display-metrics-changed", "display-added", "display-removed"],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["addListener"],
-          "note": "`display-metrics-changed` fires when the size, scale factor or rotation the page reads changes. A page sees one display, so `display-added` and `display-removed` never fire.",
-          "report": "display-metrics-changed fires; one display",
+          "note": "`display-metrics-changed` fires when the size, scale factor or rotation of the tab's display changes. `display-added` and `display-removed` fire once the person allows the site to manage windows.",
+          "report": "added and removed need window management",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
-          "events": ["display-metrics-changed"],
+          "events": ["display-metrics-changed", "display-added", "display-removed"],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["removeListener"],
-          "note": "`display-metrics-changed` fires when the size, scale factor or rotation the page reads changes. A page sees one display, so `display-added` and `display-removed` never fire.",
-          "report": "display-metrics-changed fires; one display",
+          "note": "`display-metrics-changed` fires when the size, scale factor or rotation of the tab's display changes. `display-added` and `display-removed` fire once the person allows the site to manage windows.",
+          "report": "added and removed need window management",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
-          "events": ["display-metrics-changed"],
+          "events": ["display-metrics-changed", "display-added", "display-removed"],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["off"],
-          "note": "`display-metrics-changed` fires when the size, scale factor or rotation the page reads changes. A page sees one display, so `display-added` and `display-removed` never fire.",
-          "report": "display-metrics-changed fires; one display",
+          "note": "`display-metrics-changed` fires when the size, scale factor or rotation of the tab's display changes. `display-added` and `display-removed` fire once the person allows the site to manage windows.",
+          "report": "added and removed need window management",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
-          "events": ["display-metrics-changed"],
+          "events": ["display-metrics-changed", "display-added", "display-removed"],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["removeAllListeners"],
-          "note": "`display-metrics-changed` fires when the size, scale factor or rotation the page reads changes. A page sees one display, so `display-added` and `display-removed` never fire.",
-          "report": "display-metrics-changed fires; one display",
+          "note": "`display-metrics-changed` fires when the size, scale factor or rotation of the tab's display changes. `display-added` and `display-removed` fire once the person allows the site to manage windows.",
+          "report": "added and removed need window management",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
-          "events": ["display-metrics-changed"],
+          "events": ["display-metrics-changed", "display-added", "display-removed"],
           "side": "main"
         },
         {
@@ -13291,8 +13288,8 @@
         {
           "level": "different",
           "members": ["getSystemIdleTime"],
-          "note": "Count from the last pointer or key event of the tab's page, so the person working in another program counts as idle. The state is never `locked`.",
-          "report": "idle time counts input in the app only",
+          "note": "Count from the last pointer or key event of the tab's page, so the person working in another program counts as idle and the state is never `locked`, until they allow the site to know whether they are idle, asked at the first such call that follows a click. From then the system says, a moment after the call that started it: a time from one minute up is within a minute of the system's, `locked` is answered, and a shorter idle time still counts input in the app.",
+          "report": "counts input in the app, unless idle detection is allowed",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -13301,8 +13298,8 @@
         {
           "level": "different",
           "members": ["getSystemIdleState"],
-          "note": "Count from the last pointer or key event of the tab's page, so the person working in another program counts as idle. The state is never `locked`.",
-          "report": "idle time counts input in the app only",
+          "note": "Count from the last pointer or key event of the tab's page, so the person working in another program counts as idle and the state is never `locked`, until they allow the site to know whether they are idle, asked at the first such call that follows a click. From then the system says, a moment after the call that started it: a time from one minute up is within a minute of the system's, `locked` is answered, and a shorter idle time still counts input in the app.",
+          "report": "counts input in the app, unless idle detection is allowed",
           "absent": false,
           "behaviour": "different",
           "kind": "static",
@@ -13556,7 +13553,7 @@
     {
       "runtime": "electron",
       "name": "electron.Notification",
-      "about": "A card in the page",
+      "about": "The browser's own notification, or a card in the page",
       "rows": [
         {
           "level": "full",
@@ -13619,12 +13616,12 @@
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["show"],
-          "note": "Drawn as a card in the page, seen only while the tab is in sight: Orivon refuses a site the browser's own notifications. A card left alone for ten seconds goes and fires `close`, unless `timeoutType` is `never`.",
-          "report": "a card in the page, seen while the tab is in sight",
+          "note": "The browser's own notification once the person allows the site to notify: the first `show()` asks, which Electron never does, and waits for no answer. Until the person allows it, and where `actions` or `hasReply` are given, a notification is a card in the page, seen only while the tab is in sight; one shown as a card stays one. Where the person allows the site and the page is hidden or without the focus, a card with `actions` or `hasReply` has the browser's own beside it, with no buttons, so it reaches a person who is away; the two are one notification, answered or closed once. A click on the browser's own brings the tab forward. A card left alone for ten seconds goes and fires `close`, unless `timeoutType` is `never`; the browser's own goes when the system takes it.",
+          "report": "asks the person; else a card in the page",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
@@ -13641,67 +13638,67 @@
         {
           "level": "different",
           "members": ["on"],
-          "note": "`show`, `click`, `close`, `action` and `reply` fire. `failed` never does.",
-          "report": "show, click, close, action and reply fire",
+          "note": "`show`, `click`, `close`, `action` and `reply` fire, and `failed` where the browser could not show its own.",
+          "report": "show, click, close, action, reply, failed fire",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
-          "events": ["show", "click", "close", "action", "reply"],
+          "events": ["show", "click", "close", "action", "reply", "failed"],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["once"],
-          "note": "`show`, `click`, `close`, `action` and `reply` fire. `failed` never does.",
-          "report": "show, click, close, action and reply fire",
+          "note": "`show`, `click`, `close`, `action` and `reply` fire, and `failed` where the browser could not show its own.",
+          "report": "show, click, close, action, reply, failed fire",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
-          "events": ["show", "click", "close", "action", "reply"],
+          "events": ["show", "click", "close", "action", "reply", "failed"],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["addListener"],
-          "note": "`show`, `click`, `close`, `action` and `reply` fire. `failed` never does.",
-          "report": "show, click, close, action and reply fire",
+          "note": "`show`, `click`, `close`, `action` and `reply` fire, and `failed` where the browser could not show its own.",
+          "report": "show, click, close, action, reply, failed fire",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
-          "events": ["show", "click", "close", "action", "reply"],
+          "events": ["show", "click", "close", "action", "reply", "failed"],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["removeListener"],
-          "note": "`show`, `click`, `close`, `action` and `reply` fire. `failed` never does.",
-          "report": "show, click, close, action and reply fire",
+          "note": "`show`, `click`, `close`, `action` and `reply` fire, and `failed` where the browser could not show its own.",
+          "report": "show, click, close, action, reply, failed fire",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
-          "events": ["show", "click", "close", "action", "reply"],
+          "events": ["show", "click", "close", "action", "reply", "failed"],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["off"],
-          "note": "`show`, `click`, `close`, `action` and `reply` fire. `failed` never does.",
-          "report": "show, click, close, action and reply fire",
+          "note": "`show`, `click`, `close`, `action` and `reply` fire, and `failed` where the browser could not show its own.",
+          "report": "show, click, close, action, reply, failed fire",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
-          "events": ["show", "click", "close", "action", "reply"],
+          "events": ["show", "click", "close", "action", "reply", "failed"],
           "side": "main"
         },
         {
           "level": "different",
           "members": ["removeAllListeners"],
-          "note": "`show`, `click`, `close`, `action` and `reply` fire. `failed` never does.",
-          "report": "show, click, close, action and reply fire",
+          "note": "`show`, `click`, `close`, `action` and `reply` fire, and `failed` where the browser could not show its own.",
+          "report": "show, click, close, action, reply, failed fire",
           "absent": false,
           "behaviour": "different",
           "kind": "instance",
-          "events": ["show", "click", "close", "action", "reply"],
+          "events": ["show", "click", "close", "action", "reply", "failed"],
           "side": "main"
         },
         {
@@ -15517,16 +15514,6 @@
         },
         {
           "level": "different",
-          "members": ["setProgressBar"],
-          "note": "Do nothing: the browser owns the tab's window, and a painted window has no taskbar, dock or desktop of its own. Its icon is its option's or its page's.",
-          "report": "does nothing",
-          "absent": false,
-          "behaviour": "inert",
-          "kind": "instance",
-          "side": "main"
-        },
-        {
-          "level": "different",
           "members": ["setContentProtection"],
           "note": "Do nothing: the browser owns the tab's window, and a painted window has no taskbar, dock or desktop of its own. Its icon is its option's or its page's.",
           "report": "does nothing",
@@ -15612,6 +15599,16 @@
           "report": "does nothing",
           "absent": false,
           "behaviour": "inert",
+          "kind": "instance",
+          "side": "main"
+        },
+        {
+          "level": "different",
+          "members": ["setProgressBar"],
+          "note": "The first window shows the progress on the tab and on the browser's taskbar icon: below 0 removes it, above 1 and the `indeterminate` mode show work of unknown length, `none` removes it, and `error` and `paused` look as `normal`. A later window's does nothing, as does a browser that offers no progress.",
+          "report": "the first window's, on the tab",
+          "absent": false,
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
