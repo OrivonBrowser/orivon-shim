@@ -48,7 +48,7 @@ import { asReadlinkError, confine, fsError, guarded, notALinkError, pathText, th
 import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestors.js'
 import { createListing } from './entry-kinds.js'
 import { nameIn } from './entry-name.js'
-import { rememberStat } from './kind-cache.js'
+import { kindOf, rememberStat } from './kind-cache.js'
 import { entryAt, forgetMissing, isEmptyFile, isShared, keyOf, linkAt, linkTargetOf, refresh, touchesLinks, tableVersion } from './links.js'
 import { didPlainly } from './link-changes.js'
 import { changeFor, removeOne, removeTree, renameOne, ROUNDS, writeByPath } from './names.js'
@@ -435,12 +435,17 @@ export async function doReaddir (path: PathLike, options: ReaddirOptions | strin
     const parentPath = typeof path === 'string' ? path : confined
     // A bounded number of entries at a time (entry-kinds.ts): a large folder never meets the origin's call budget in one burst.
     let large = false
+    const unsized: string[] = []
     // An empty file may be a link another realm made: the store is asked once for the listing, not once a name.
     if (kinds !== undefined && picked === undefined && ancestor === undefined && names.some((name) => kinds?.get(name)?.isFile === true)) await caughtUp()
     const entries = await listing.each(names, async (name) => {
       const listedAs = await listedStat(kinds?.get(name), picked === undefined && ancestor === undefined ? join(confined, name) : undefined)
       if (listedAs !== undefined) {
-        if (picked === undefined && ancestor === undefined) rememberStat(join(confined, name), listedAs)
+        if (picked === undefined && ancestor === undefined) {
+          const at = join(confined, name)
+          if (listedAs.isFile && kindOf(at) === undefined && recordOf(keyOf(at)) === undefined) unsized.push(at)
+          rememberStat(at, listedAs)
+        }
         return direntNamed(direntOf(name, parentPath, listedAs), nameIn(name, encodingOf(options)), parentPath)
       }
       const stat = await statOf(name)
@@ -451,7 +456,7 @@ export async function doReaddir (path: PathLike, options: ReaddirOptions | strin
       if (ofTheApp && !link && !socket) rememberStat(join(confined, name), stat)
       return direntNamed(direntOf(name, parentPath, stat, link, socket), nameIn(name, encodingOf(options)), parentPath)
     })
-    if (large) await largeSeen()
+    if (large || await anyLarge(unsized)) await largeSeen()
     return entries
   }
   return names.map((name) => nameIn(name, encodingOf(options)))
@@ -464,6 +469,22 @@ export interface Found {
   readonly linkTarget?: string | undefined
   /** A local server's socket entry (socket-entries.ts). */
   readonly socket?: boolean
+}
+
+/** How many files of one listing are looked at for their size. */
+const SIZES_LOOKED_AT = 32
+
+/**
+ * A listing that says kinds says no sizes. Where the program's synchronous calls would want the helper for a large file and
+ * it is not up, the files nothing here has met are looked at, so one that another program put there starts it.
+ */
+async function anyLarge (files: readonly string[]): Promise<boolean> {
+  if (files.length === 0 || !helperMayBeWaitedFor()) return false
+  const sizes = await Promise.all(files.slice(0, SIZES_LOOKED_AT).map(async (at) => await getOrivon().fs.stat(at).then(
+    (stat) => { rememberStat(at, stat); return stat.size },
+    () => 0 // refused or gone: the read that wants it says so itself
+  )))
+  return sizes.some((size) => size > PAGE_CAP)
 }
 
 async function caughtUp (): Promise<void> {

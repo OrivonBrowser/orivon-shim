@@ -18,11 +18,10 @@ const BLOCKS = 2 ** 30
 
 type Figure = number | bigint
 
-/** Node's `StatFs`: the figures of a volume, as numbers or, with `bigint: true`, as `bigint`s. */
+/** Node's `StatFs`: the seven figures of a volume, as numbers or, with `bigint: true`, as `bigint`s. */
 export class StatFs<T extends Figure = number> {
   type: T
   bsize: T
-  frsize: T
   blocks: T
   bfree: T
   bavail: T
@@ -32,7 +31,6 @@ export class StatFs<T extends Figure = number> {
   constructor (figure: (value: number) => T) {
     this.type = figure(0)
     this.bsize = figure(BLOCK_SIZE)
-    this.frsize = figure(BLOCK_SIZE)
     this.blocks = figure(BLOCKS)
     this.bfree = figure(BLOCKS)
     this.bavail = figure(BLOCKS)

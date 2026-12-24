@@ -10,16 +10,15 @@ afterEach(unloadShim)
 
 type Call = (...args: unknown[]) => unknown
 
-const FIGURES = ['type', 'bsize', 'frsize', 'blocks', 'bfree', 'bavail', 'files', 'ffree']
+const FIGURES = ['type', 'bsize', 'blocks', 'bfree', 'bavail', 'files', 'ffree']
 
 describe('the answer', () => {
-  it('has Node\'s figures in its order, with the `frsize` of a later Node after `bsize`, on a class of its own named StatFs', async () => {
+  it('has Node\'s seven figures, in its order, on a class of its own named StatFs', async () => {
     const { fs } = await loadShim('worker')
     const mine = fs.statfsSync('.')
     const node = nodeFs.statfsSync('.')
     expect(Object.keys(mine)).toEqual(FIGURES)
-    // The Node that runs the tests may be one before `frsize`.
-    expect(Object.keys(mine).filter((key) => key in node || key !== 'frsize')).toEqual(Object.keys(node))
+    expect(Object.keys(mine)).toEqual(Object.keys(node))
     expect(mine.constructor.name).toBe(node.constructor.name)
     expect(Object.getOwnPropertyNames(Object.getPrototypeOf(mine))).toEqual(Object.getOwnPropertyNames(Object.getPrototypeOf(node)))
     expect(Object.values(mine).every((figure) => typeof figure === 'number' && Number.isSafeInteger(figure))).toBe(true)

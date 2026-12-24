@@ -102,6 +102,9 @@ looked at once a listing, for a link another realm made. `rmdir` is one call too
 site with hard links, where the folder is looked at and cleared as before. Each member is asked of the browser once: a page
 reads a missing one as `undefined`, a Worker's call fails `orivon has no method`, and a listing without the option answers
 names, and the paragraph below is what happens then.
+A listing that says kinds says no sizes: where the program names a synchronous call that needs the large-file helper and
+it is not up, `readdir` looks with a `stat` at up to 32 of the files that no record and no write of the shim knows, before it
+answers.
 
 **Without them a listing's kinds wait for the origin's call budget** ([`entry-kinds.ts`](entry-kinds.ts)). `orivon.fs.readdir` answers
 names, so `readdir` with `withFileTypes` (and `opendir`, `glob` and every walk built on them) makes one `stat` per entry,
@@ -407,7 +410,7 @@ one Node 24 throws.
 - *`exists`* ([`exists.ts`](exists.ts)) is Node's deprecated callback form over `access`: the callback gets one argument, the answer,
   and an argument that is no path answers `false`. It carries `util.promisify.custom`, so `promisify(fs.exists)` resolves the answer.
 - *`statfs`, `statfsSync` and `fs.promises.statfs`* ([`statfs.ts`](statfs.ts)) answer fixed figures for any path that exists: a block size
-  of 4096 (`bsize`, and `frsize` as a later Node names it) and 2^30 blocks, free, available, files and free files, type 0. `bigint: true` answers `bigint`s. They are not the
+  of 4096 and 2^30 blocks, free, available, files and free files, type 0. `bigint: true` answers `bigint`s. They are not the
   disk's figures, which `orivon.fs` does not report.
 - *`mkdtempDisposableSync` and `fs.promises.mkdtempDisposable`* ([`disposable.ts`](disposable.ts)) make the folder as `mkdtemp` does and answer
   `{ path, remove, [Symbol.dispose] }` (`[Symbol.asyncDispose]` for the promise form), where `remove` deletes the folder and what is in it.
