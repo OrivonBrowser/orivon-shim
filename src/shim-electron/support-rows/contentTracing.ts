@@ -7,9 +7,10 @@ export const ABOUT = 'The browser\'s tracing'
 
 /** The rows of its members. */
 export const MEMBERS: readonly SupportRow[] = [
-  ...of('contentTracing')('partial', 'startRecording', 'Records what the app\'s pages can observe: `performance` marks and measures, navigation, ' +
-    'resource and paint timing, long tasks, event timing, `console.timeStamp`, and a CPU profile where the page may take one. Nothing of another ' +
-    'process, of Chromium\'s own threads or of `trace_events` categories.', 'traces what the pages can observe'),
+  ...of('contentTracing')('different', 'startRecording', 'Records what the app\'s pages can observe: `performance` marks and measures, navigation, ' +
+    'resource and paint timing, long tasks, event timing, `console.timeStamp`, and a CPU profile where the page may take one, under Chromium\'s ' +
+    'event names. A trace holds nothing of another process, of Chromium\'s own threads or of `trace_events` categories, its events carry no frame ' +
+    'or connection ids, and its times count from the Unix epoch.', 'traces what the pages can observe'),
   ...of('contentTracing')('different', 'getCategories stopRecording getTraceBufferUsage', '`getCategories` lists the categories the file can hold. ' +
     '`stopRecording` writes the trace file (`traceEvents`, `metadata`) and resolves with its path. `getTraceBufferUsage` answers how full the ' +
     'shim\'s own buffer of events is.', 'over what the shim records'),

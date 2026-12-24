@@ -8,7 +8,7 @@
 // real windows: run it under a virtual display (`xvfb-run`) where none should appear. electron-facts-main.cjs says
 // what a case is.
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -47,7 +47,13 @@ function record (executable: string, name: string): { electron: string, platform
     const out = join(scratch, 'fact.json')
     const env = { ...process.env }
     delete env.ELECTRON_RUN_AS_NODE
-    const args = [`--user-data-dir=${join(scratch, 'profile')}`, MAIN, join(CASES_DIR, `${name}.cjs`), out]
+    // A home of its own: a case may write into what the person's home holds, such as their certificate store.
+    const home = join(scratch, 'home')
+    Object.assign(env, { HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_CACHE_HOME: join(home, 'cache'), XDG_DATA_HOME: join(home, 'data'), ORIVON_FACTS_HOME: home })
+    for (const each of [env.XDG_CONFIG_HOME, env.XDG_CACHE_HOME, env.XDG_DATA_HOME]) mkdirSync(each as string, { recursive: true })
+    // No name resolves, so a case reaches only what it serves on 127.0.0.1.
+    const local = ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1', '--disable-background-networking', '--disable-component-update']
+    const args = [`--user-data-dir=${join(scratch, 'profile')}`, ...local, MAIN, join(CASES_DIR, `${name}.cjs`), out]
     const run = spawnSync(executable, args, { env, stdio: 'inherit', timeout: 90_000 })
     if (run.status !== 0 || !existsSync(out)) throw new Error(`record-electron-facts: case ${name} failed (${String(run.error?.message ?? run.status ?? run.signal)})`)
     return JSON.parse(readFileSync(out, 'utf8')) as { electron: string, platform: string, value: unknown }

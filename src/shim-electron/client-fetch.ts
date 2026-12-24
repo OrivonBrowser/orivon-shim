@@ -19,6 +19,7 @@
 // has had its say, and a request a hook cancels fails as one the browser blocked.
 
 import { markOtherSite } from './answer-source.js'
+import { CHROMIUM_REQUEST } from './client-certificates.js'
 import type { Connections } from './connections.js'
 import type { AskLogin, ProxyRoute } from './proxy-route.js'
 import type { CookieAccess } from './session-cookies.js'
@@ -122,6 +123,7 @@ function send (node: NodeLayer, url: URL, method: string, headers: ReadonlyMap<s
       path: `${url.pathname}${url.search}`,
       method,
       headers: Object.fromEntries(headers),
+      [CHROMIUM_REQUEST]: true,
       ...override
     }, (answer) => {
       signal.removeEventListener('abort', stop)

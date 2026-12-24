@@ -75,12 +75,13 @@ interface HandshakeState {
  * the dial, so net.Socket's queued writes never reach an unverified peer --
  * they wait on this same promise.
  */
-function secureDial (dial: SecureDialFn, plan: TlsPlan | OrivonShimError, state: HandshakeState, servernameNow: () => unknown): NetDialFn {
+function secureDial (dial: SecureDialFn, plan: TlsPlan | OrivonShimError, state: HandshakeState, servernameNow: () => unknown, chromium: boolean): NetDialFn {
   return async ({ host, port, signal, localPort }) => {
     if (plan instanceof Error) throw plan
     const servername = servernameNow()
-    // `app.importCertificate`'s choice (`src/shim-electron/client-certificates.ts`), for a connection that brings none.
-    const choose = plan.broker.cert === undefined && plan.broker.pfx === undefined
+    // `app.importCertificate`'s choice (`src/shim-electron/client-certificates.ts`), for a request Chromium would make
+    // in Electron that brings no certificate of its own.
+    const choose = chromium && plan.broker.cert === undefined && plan.broker.pfx === undefined
       ? (globalThis as { [key: symbol]: ((host: string, port: number) => Promise<{ pfx: Uint8Array, passphrase: string } | undefined>) | undefined })[Symbol.for('orivon.tls.clientCertificate')]
       : undefined
     const chosen = choose === undefined ? undefined : await choose(typeof servername === 'string' && servername !== '' ? servername : host, port)
@@ -145,7 +146,7 @@ class NodeTLSSocket extends Socket {
     const state: HandshakeState = {}
     // The dial reaches the socket only once connect() runs it, after super() has returned.
     const self: { socket?: TLSSocket } = {}
-    const brokerDial = secureDial((given[kDial] as SecureDialFn | undefined) ?? (async (opts) => await retryLimited(async () => await getOrivon().net.connectSecure(opts))), plan ?? planTls({ ...given, socket: undefined }, 'tls.connect'), state, () => self.socket?.tlsOptions.servername ?? given.servername)
+    const brokerDial = secureDial((given[kDial] as SecureDialFn | undefined) ?? (async (opts) => await retryLimited(async () => await getOrivon().net.connectSecure(opts))), plan ?? planTls({ ...given, socket: undefined }, 'tls.connect'), state, () => self.socket?.tlsOptions.servername ?? given.servername, (given as { [key: symbol]: unknown })[Symbol.for('orivon.tls.chromiumRequest')] === true)
     // Node's TLSSocket takes `highWaterMark` alone of the three.
     super(socketOptionsFrom({ ...given, readableHighWaterMark: undefined, writableHighWaterMark: undefined }, async (opts) => {
       const own = self.socket!

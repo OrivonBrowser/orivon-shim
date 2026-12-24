@@ -6615,8 +6615,8 @@
         {
           "level": "partial",
           "members": ["importCertificate"],
-          "note": "Keeps a PKCS#12 file for the run, and answers `0`, a wrong password `-701`, a bad file `-708` and a missing one `-1`. The shim's TLS connections that bring no certificate of their own offer it through `select-client-certificate`, which fires as each is made whether or not the server asks, with no `webContents`; the browser's own requests do not use it.",
-          "report": "kept for the run, for the shim's own connections",
+          "note": "Keeps a PKCS#12 file for the run and calls back with Electron's codes. `net.request`, `net.fetch` and `session.fetch` to another origin offer it through `select-client-certificate`, asked once for a host and port; Node's `tls` and `https` do not, as in Electron. A window's loads and its pages' `fetch` do not use it, the event fires whether or not the server asks, and its `webContents` is `null`.",
+          "report": "kept for the run, for the app's net requests",
           "absent": false,
           "behaviour": "partial",
           "kind": "static",
@@ -14549,28 +14549,18 @@
       "about": "The browser's network log",
       "rows": [
         {
-          "level": "partial",
+          "level": "different",
           "members": ["startLogging"],
-          "note": "Write a NetLog file (`constants`, `events`) of the app's own requests: the shim's `http`, `https`, `net` and `tls` (and so `net.request` and `net.fetch`), its pages' `fetch`, `XMLHttpRequest` and `WebSocket`, and their other loads from resource timing. `Cookie`, `Set-Cookie` and `Authorization` are stripped unless `captureMode` asks for them. Fewer kinds of event than Chromium's, written whole when logging stops, and a request is not told apart by its session.",
+          "note": "Writes a NetLog file (`constants`, `events`) of the app's own requests: the shim's `http`, `https`, `net` and `tls` (and so `net.request` and `net.fetch`), its pages' `fetch`, `XMLHttpRequest` and `WebSocket`, and their other loads from resource timing. `Cookie`, `Set-Cookie` and `Authorization` are stripped unless `captureMode` asks for them. It holds none of Chromium's DNS, socket, cache and TLS events, each hop of a redirect is a request of its own, a request is not told apart by its session, and the file is written whole when logging stops.",
           "report": "logs the requests the app makes",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         },
         {
           "level": "full",
           "members": ["currentlyLogging"],
-          "note": "",
-          "report": "",
-          "absent": false,
-          "behaviour": "works",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "full",
-          "members": ["currentlyLoggingPath"],
           "note": "",
           "report": "",
           "absent": false,
@@ -14596,12 +14586,12 @@
       "about": "The browser's tracing",
       "rows": [
         {
-          "level": "partial",
+          "level": "different",
           "members": ["startRecording"],
-          "note": "Records what the app's pages can observe: `performance` marks and measures, navigation, resource and paint timing, long tasks, event timing, `console.timeStamp`, and a CPU profile where the page may take one. Nothing of another process, of Chromium's own threads or of `trace_events` categories.",
+          "note": "Records what the app's pages can observe: `performance` marks and measures, navigation, resource and paint timing, long tasks, event timing, `console.timeStamp`, and a CPU profile where the page may take one, under Chromium's event names. A trace holds nothing of another process, of Chromium's own threads or of `trace_events` categories, its events carry no frame or connection ids, and its times count from the Unix epoch.",
           "report": "traces what the pages can observe",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         },
