@@ -20,8 +20,8 @@ function setup (permission: string, answer = permission) {
 const settle = async (): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, 0)) }
 
 describe('Notification as a card', () => {
-  it.each([['denied', 'denied'], ['default', 'denied'], ['default', 'default']])('is one where the permission is %s and answered %s', async (permission, answer) => {
-    const { Notification, drawn, made } = setup(permission, answer)
+  it.each(['granted', 'denied', 'default'])('is one where the permission reads denied and the question is answered %s', async (answer) => {
+    const { Notification, drawn, made } = setup('denied', answer)
     new Notification().show()
     await settle()
     expect(drawn).toHaveBeenCalledTimes(1)

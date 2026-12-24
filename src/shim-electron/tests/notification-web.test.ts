@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createNotification, type NotificationDeps, type WebNotificationClass } from '../notification.js'
 
-/** The browser's `Notification` as Chromium's behaves: the question is answered, dismissed (`default`) or never. */
-function browser (start: 'default' | 'granted' | 'denied', answer: 'granted' | 'denied' | 'default' | 'never' = 'granted') {
+/**
+ * The browser's `Notification` as Orivon's behaves: the permission reads `denied` until the person allows, and the
+ * question is answered, dismissed (`default`) or never.
+ */
+function browser (start: 'granted' | 'denied', answer: 'granted' | 'denied' | 'default' | 'never' = 'granted') {
   const made: FakeNative[] = []
   const state = { permission: start as string }
   const requestPermission = vi.fn(async () => {
@@ -47,7 +50,7 @@ const settle = async (): Promise<void> => { await new Promise((resolve) => setTi
 describe('Notification through the browser', () => {
   it('draws cards while the question is open, and is the browser\'s from the answer on', async () => {
     let allow: () => void = () => {}
-    const { Web, made, state, requestPermission } = browser('default')
+    const { Web, made, state, requestPermission } = browser('denied')
     requestPermission.mockImplementation(async () => await new Promise<'granted'>((resolve) => {
       allow = () => {
         state.permission = 'granted'
