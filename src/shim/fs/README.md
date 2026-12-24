@@ -557,7 +557,9 @@ file's place, so there both are looked at first and the answer is `ENOTDIR`.
 WASI hosts share; [`open-moves.ts`](open-moves.ts)): an open file in the way is moved aside, its name taken, and then removed,
 and the open files of a renamed folder are closed and opened again by their new names, their calls waiting meanwhile. This
 covers files this realm opened with `fs.open` or `fs.promises.open`, in the app's files or a picked folder. A file another
-Worker, page or program holds open, one opened by `openSync` alone, and `renameSync` still fail `EPERM` or `EACCES` there.
+Worker, page or program holds open, one opened by `openSync` alone, and `renameSync` still fail there, with the browser's
+`code` `denied` and no errno. Renames take turns. Where the system refuses even to put a file moved aside back under its
+name, it stays whole beside it as `<name>.replaced-<id>`.
 
 ## Large files on the page
 
