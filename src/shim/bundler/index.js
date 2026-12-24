@@ -113,17 +113,28 @@ var NAMES2 = ["global", "process", "Buffer", "setImmediate", "clearImmediate"];
 var MENTIONED = new RegExp(`\\b(?:${NAMES2.join("|")})\\b`);
 var PROBES2 = Object.fromEntries(NAMES2.map((name) => [name, `__orivon_shim_bare_${name}`]));
 var WRITTEN_OUT = /\b(?:globalThis|self)\??\.(?:process|Buffer|setImmediate)\b/;
+var answers = /* @__PURE__ */ new Map();
 async function withBareGlobals(build, source, loader) {
   if (!MENTIONED.test(source)) return void 0;
+  const key = `${loader}\0${source}`;
+  let answer = answers.get(key);
+  if (answer === void 0) {
+    answer = readAnswer(build, source, loader);
+    answers.set(key, answer);
+  }
   try {
-    const { code } = await build.esbuild.transform(source, { loader, define: PROBES2, logLevel: "silent" });
-    if (!WRITTEN_OUT.test(code) && !Object.values(PROBES2).some((probe) => code.includes(probe))) return void 0;
-    const built = await build.esbuild.build({ stdin: { contents: source, loader, sourcefile: "file" }, metafile: true, write: false, bundle: false, logLevel: "silent" });
-    const module = Object.values(built.metafile.inputs)[0]?.format === "esm";
-    return afterPrologue(source, module ? `import ${JSON.stringify(BARE_GLOBALS)};` : `require(${JSON.stringify(BARE_GLOBALS)});`);
+    return await answer;
   } catch {
+    answers.delete(key);
     return void 0;
   }
+}
+async function readAnswer(build, source, loader) {
+  const { code } = await build.esbuild.transform(source, { loader, define: PROBES2, logLevel: "silent" });
+  if (!WRITTEN_OUT.test(code) && !Object.values(PROBES2).some((probe) => code.includes(probe))) return void 0;
+  const built = await build.esbuild.build({ stdin: { contents: source, loader, sourcefile: "file" }, metafile: true, write: false, bundle: false, logLevel: "silent" });
+  const module = Object.values(built.metafile.inputs)[0]?.format === "esm";
+  return afterPrologue(source, module ? `import ${JSON.stringify(BARE_GLOBALS)};` : `require(${JSON.stringify(BARE_GLOBALS)});`);
 }
 function bareGlobalsStep(build, isShimTree2) {
   return {

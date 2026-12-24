@@ -7,6 +7,7 @@
 // one window beside another is placed right. A window that would not fit the tab is fitted to it while it is
 // shown, as a window manager fits one to a small screen; one placed wholly off the screen is left off it.
 
+import { inFocusOrder, pageFocused } from './focus-order.js'
 import { layFrame, PLACE_ATTRIBUTE, SIZE_ATTRIBUTE_NAME } from './frame-box.js'
 import { electronEvent } from './window-load.js'
 import { createWindowChrome, CHROME_MARK, TITLE_HEIGHT, type ChromeButton, type ResizeEdge, type WindowChrome } from './window-frame.js'
@@ -567,8 +568,10 @@ export class PaintedWindow {
 
   /** The blur and focus of a change of the active window. */
   announce (event: 'focus' | 'blur'): void {
-    this.emit(event)
-    this.stack.appEvent(`browser-window-${event}`, this.source.window)
+    inFocusOrder(this.stack.tab, event, () => {
+      this.emit(event)
+      this.stack.appEvent(`browser-window-${event}`, this.source.window)
+    })
   }
 }
 
@@ -814,11 +817,11 @@ export class WindowStack {
     const view = this.deps.tab as unknown as View
     view.addEventListener?.('resize', () => { this.paint() })
     // The person leaves the tab, or comes back to it, with a painted window in front.
-    const document = this.deps.tab.document as { hasFocus?: () => boolean } | undefined
-    this.held = document?.hasFocus?.() === true
+    const document = this.deps.tab.document
+    this.held = pageFocused(document)
     const check = (): void => {
       this.deps.task(() => {
-        const has = document?.hasFocus?.() === true
+        const has = pageFocused(document)
         if (has === this.held) return
         this.held = has
         this.active?.announce(has ? 'focus' : 'blur')
@@ -826,6 +829,7 @@ export class WindowStack {
     }
     view.addEventListener?.('focus', check)
     view.addEventListener?.('blur', check)
+    document?.addEventListener?.('visibilitychange', check)
   }
 }
 

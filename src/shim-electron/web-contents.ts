@@ -17,6 +17,7 @@ import { runEditCommand, type EditCommand } from './edit-commands.js'
 import { EventEmitter } from './emitter.js'
 import { cannotSeeDevTools, openDevTools, type MarksRealm } from './tab-marks.js'
 import { refuse } from './errors.js'
+import { pageFocused } from './focus-order.js'
 import { addStyle } from './insert-css.js'
 import { createNavigationHistory, createPageHistory, type NavigationHistory, type PageHistory } from './navigation-history.js'
 import { createContentsEvents, type ContentsEvents } from './web-contents-events.js'
@@ -473,7 +474,7 @@ export class WebContents extends EventEmitter implements WebContentsLike {
   focus (): void { (this[STATE].seat.realm() as PageWindow | undefined)?.focus?.() }
 
   /** Whether the page's document has the focus, as `BrowserWindow.isFocused` answers it: the window and its page are one here. */
-  isFocused (): boolean { return this[STATE].seat.realm()?.document?.hasFocus?.() === true }
+  isFocused (): boolean { return pageFocused(this[STATE].seat.realm()?.document) }
 
   /** The page's history, in the entries of its own site (`navigation-history.ts`): the moves are `navigationHistory`'s. */
   canGoBack (): boolean { return this[STATE].history.canGoBack() }

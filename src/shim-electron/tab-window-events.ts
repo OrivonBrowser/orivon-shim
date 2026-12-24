@@ -6,6 +6,7 @@
 // `app`, and a window painted over the tab takes the focus from the first one (`tabFocusMoved`).
 
 import type { EventEmitter } from './emitter.js'
+import { inFocusOrder, pageFocused } from './focus-order.js'
 import type { BrowserWindowLike, RealmGlobal } from './seams.js'
 import { electronEvent } from './window-load.js'
 
@@ -43,16 +44,15 @@ export function watchTabWindow (global: RealmGlobal, app: EventEmitter, window: 
     }
     return !given.defaultPrevented
   }
-  const tell = (event: string): void => {
+  const tell = (event: 'focus' | 'blur'): void => { inFocusOrder(global, event, () => { deliver(event) }) }
+  const deliver = (event: 'focus' | 'blur'): void => {
     say(event)
     if (window.isDestroyed?.() === true) return
-    if (event === 'focus' || event === 'blur') {
-      try { app.emit(`browser-window-${event}`, electronEvent(), window) } catch (error) { report(error) }
-    }
+    try { app.emit(`browser-window-${event}`, electronEvent(), window) } catch (error) { report(error) }
   }
 
   const focus = (): void => {
-    const read = (): boolean => window.isFocused?.() ?? document.hasFocus()
+    const read = (): boolean => window.isFocused?.() ?? pageFocused(document)
     let focused = read()
     const compare = (): void => {
       const now = read()
@@ -65,6 +65,8 @@ export function watchTabWindow (global: RealmGlobal, app: EventEmitter, window: 
     const check = (): void => { setTimeout(compare, 0) }
     view.addEventListener('focus', check)
     view.addEventListener('blur', check)
+    // The person switches the tab: the browser may tell the page neither.
+    document.addEventListener('visibilitychange', check)
   }
 
   const resize = (): void => {

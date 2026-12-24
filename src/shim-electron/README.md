@@ -589,7 +589,9 @@ the app calls a function that reads; the person is asked at the first such call 
 one way the package asks), and the system's text, HTML and PNG are then read at each such call, when the window gets the
 focus or becomes visible, and after a copy, cut or paste in the page. The permission is queried afresh each time: in
 Orivon an undecided one reads `denied`, and a status once answered never changes. A synchronous call answers what the mirror holds, so it can be old. An
-answer whose text is the mirror's is the same copy, which keeps the RTF and custom formats a page cannot read.
+answer whose text is the mirror's is the same copy, which keeps the RTF and custom formats a page cannot read. A window's
+`focus` waits for that read, briefly, so a handler that reads finds the new copy, and no `blur` passes it
+(`focus-order.ts`).
 
 **An image is its pixels per scale factor (`native-image.ts`, `image-codecs.ts`).** Premultiplied BGRA, as Skia keeps
 them, so `toBitmap` and `createFromBitmap` are Electron's; PNG is `fast-png`'s and JPEG `jpeg-js`'s, both synchronous,
@@ -724,5 +726,6 @@ a running Electron (the `exports-*` and `notification` cases). A name Electron h
 `undefined`, as on Linux. `webUtils.getPathForFile` answers a picked path (`picked-paths.ts`) over the file's own bytes, so a
 dropped file is read and never written. A `Notification` is the browser's own where the person allows the site to
 notify, asked at the first `show()`, which waits for no answer: until then a card in the page layer, as is one with `actions` or `hasReply`, which the
-browser's cannot draw (`notification.ts`). `findInPage` marks with the CSS highlight API, and `sendInputEvent` dispatches untrusted events and does
+browser's cannot draw (`notification.ts`); where the page is out of sight that one has the browser's own beside it, as one
+notification. `findInPage` marks with the CSS highlight API, and `sendInputEvent` dispatches untrusted events and does
 by hand what the browser does on real input.

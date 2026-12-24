@@ -108,7 +108,7 @@ export const MEMBERS: readonly SupportRow[] = [
     'tab\'s own page is reloaded with the tab, which starts the app over, main included. ' + FRAMED, 'the tab\'s own page starts the app over'),
   ...each('webContents')('different', 'openDevTools toggleDevTools', 'Open the browser\'s DevTools for the tab while a click or a key press is ' +
     'being handled, as the person\'s F12 does; the options are not read. Otherwise, or where the browser offers it to no app, they do nothing ' +
-    'and the console says why.', 'opens DevTools only at a click', { level: 'partial' }),
+    'and the console says why. `toggleDevTools` does not close them.', 'opens DevTools only at a click'),
   ...each('webContents')('inert', 'closeDevTools', 'Does nothing and says so in the console: a page cannot close the browser\'s DevTools.',
     'does nothing: DevTools are the person\'s to close'),
   ...each('webContents')('inert', 'isDevToolsOpened', 'Answers `false` and says so in the console: a page cannot see the tab\'s DevTools.',

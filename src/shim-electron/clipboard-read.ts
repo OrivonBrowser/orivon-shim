@@ -5,6 +5,7 @@
 
 import { Buffer } from 'buffer'
 import type { Contents, Mirror, MirrorDocument } from './clipboard-mirror.js'
+import { FOCUS_WAIT_MS } from './focus-order.js'
 import { clicked, permission, type AskRealm } from './web-ask.js'
 
 export interface ReaderDeps {
@@ -20,6 +21,11 @@ export interface ClipboardReader {
   use: () => void
   /** Resolves once the reads already allowed have answered. A question put to the person is not waited for. */
   ready: () => Promise<void>
+  /**
+   * Where the app has read and may read: the read a focus brings, over within `FOCUS_WAIT_MS`, for the focus events to
+   * wait on. Otherwise `undefined`, and they wait for nothing.
+   */
+  atFocus: () => Promise<void> | undefined
 }
 
 /** The types both a page's `read` and the mirror hold; the mirror keeps any other as it was. */
@@ -48,6 +54,8 @@ export function createClipboardReader ({ document, navigator, mirror, waiting }:
   const clipboard = (navigator as { clipboard?: { read?: () => Promise<readonly Item[]> } } | undefined)?.clipboard
   let used = false
   let asked = false
+  /** Whether the last look found reading allowed. */
+  let granted = false
   /** The latest look at the permission, after which an allowed read is under way. */
   let looking: Promise<void> = Promise.resolve()
   /** The read under way with the permission granted. A read that asks the person is apart: it may never answer. */
@@ -95,8 +103,9 @@ export function createClipboardReader ({ document, navigator, mirror, waiting }:
    */
   async function look (ask: boolean): Promise<void> {
     const found = await permission(realm, 'clipboard-read')
+    granted = found?.state === 'granted'
     if (found === undefined) return
-    if (found.state === 'granted') void read()
+    if (granted) void read()
     else if (ask && !asked) {
       asked = true
       // The question takes the focus, and a page without it cannot read: once it is answered, read again.
@@ -124,6 +133,13 @@ export function createClipboardReader ({ document, navigator, mirror, waiting }:
     async ready () {
       await looking
       await reading
+    },
+    atFocus () {
+      if (!granted) return undefined
+      looking = look(false)
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, FOCUS_WAIT_MS) })
+      return Promise.race([looking.then(async () => { await reading }), late]).finally(() => { clearTimeout(timer) })
     }
   }
 }
