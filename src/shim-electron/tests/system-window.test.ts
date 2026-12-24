@@ -3,7 +3,7 @@
 // looks the tab takes at it are run by hand, so nothing waits on a clock.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createWindowModel } from '../browser-window.js'
+import { createWindowModel, placesOf, viewsOf } from '../browser-window.js'
 import { FRAME_MARK } from '../hidden-frame.js'
 import type { BootConfig } from '../seams.js'
 import { fakeAppCore, fakeEnv, fakeIpcBus, fakePageHost, manualTasks } from './support/seam-fakes.js'
@@ -153,6 +153,33 @@ describe('a window of the system', () => {
     expect(window.isFocused()).toBe(false)
     window.focus()
     expect(made.popup.counts.focus).toBeGreaterThan(0)
+  })
+
+  it('runs main\'s code, zoom and title in its page, and is where the shim draws for it', async () => {
+    const made = make()
+    const { window } = await second(made)
+    await made.join(made.popup)
+    const [answer] = await Promise.all([window.webContents.executeJavaScript('1 + 1'), made.tasks.drain()])
+    expect(answer).toBe(2)
+    expect(made.popup.evaluated).toEqual(['1 + 1'])
+    window.webContents.setZoomFactor(1.5)
+    expect([made.popup.rootStyle.zoom, made.realm.rootStyle.zoom]).toEqual(['1.5', undefined])
+    window.setTitle('Renamed')
+    expect([made.popup.page.title, window.getTitle()]).toEqual(['Renamed', 'Renamed'])
+    const places = placesOf(made.windows)
+    expect([places?.own?.(window), places?.realm(window) === made.popup, places?.place(window)]).toEqual([true, true, { x: 0, y: 0, width: 500, height: 400 }])
+  })
+
+  it('goes back into the tab once the window is given a view, which is drawn there', async () => {
+    const made = make()
+    const { window } = await second(made)
+    await made.join(made.popup)
+    const views = viewsOf(made.windows)!
+    const View = views.View as unknown as new () => { setBounds: (bounds: object) => void }
+    ;(window.contentView as unknown as { addChildView: (view: object) => void }).addChildView(new View())
+    views.layout()
+    await made.tasks.drain()
+    expect([made.popup.closed, made.added.length, made.stored.get('orivon-partition/painted-windows')]).toEqual([true, 1, '["/worker.html"]'])
   })
 
   it('says once what a page cannot do to it', async () => {

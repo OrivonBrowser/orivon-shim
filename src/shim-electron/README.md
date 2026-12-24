@@ -120,6 +120,18 @@ original does (the browser takes a call's `signal` by its own realm's class, so 
 function or another object is a stand-in of the receiver's realm whose calls reach the original, each argument and
 answer crossing in turn.
 
+**A window made at a click is a window of the system (`window-system.ts`).** Where the browser can open one, a later
+window that would be painted over the tab is asked for with `window.open` instead, during the click or key press that
+made it, and its page stands there. It is the same seat (`tab-page.ts`): the page boots, finds the tab's runtime
+through `opener` (`tabOf`, which the tab must expect it for), and joins by `adopt`, matched by its window as a frame is
+by its element. A page sizes, moves, focuses and closes such a window and no more, so what a window cannot do there
+brings its page back into a frame, to be painted from then on for this site (kept under the partitions' prefix in
+`localStorage`): `hide`, a `close` the app prevents after the person pressed the button, and a view or a `<webview>`,
+which are drawn in the tab. A refused window is painted, and none is asked for again until the tab is loaded anew.
+Nothing tells a page that the browser has this: `orivon.app.openDevTools` came in the same release and stands for it.
+The tab looks at the window every 250 ms for a close or a move; the page of a window whose tab's runtime is gone closes
+itself.
+
 **What is painted (`base-window.ts`, `window-stack.ts`, `window-frame.ts`).** A later window is painted while it is
 shown, inside the tab and never as a tab of the browser's: a tab cannot be sized, placed, hidden or stacked, and
 `window.open` needs a click. Its chrome is a box of its own under the page's frame, since moving an `iframe` reloads it:
