@@ -11,7 +11,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BuildOptions, OnResolveArgs, OnResolveResult, Plugin, PluginBuild, TransformFailure } from 'esbuild'
 import { globalBindingsStep } from './global-bindings.ts'
-import { bareGlobalsStep, withBareGlobals } from './bare-globals-step.ts'
+import { bareGlobalsStep, INSTALLERS, withBareGlobals } from './bare-globals-step.ts'
 import { FEATURE_MODULES, namedFeaturesStep } from './named-features.ts'
 import { carryMapped as mapped } from './carry-mapped.ts'
 import { carryContext as carry, loadedAsIs, registerContext } from './context-step.ts'
@@ -603,7 +603,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
           // Compiled ahead where no map is asked for, which the one in dist/ does not carry.
           const code = (sourcemap === false ? compiled(realpathSync(args.path), source) : undefined) ??
             (await build.esbuild.transform(source, { loader: 'ts', tsconfigRaw: shimTsconfigRaw, sourcefile: args.path, sourcemap })).code
-          const given = bare && !args.path.endsWith('bare-globals.ts') ? await withBareGlobals(build, code, 'js', true) ?? code : code
+          const given = bare && !INSTALLERS.test(args.path) ? await withBareGlobals(build, code, 'js', args.path, true) ?? code : code
           return { contents: withNotice(await context.shimFile(given, args.path)), loader: 'js' }
         } catch (failure) {
           const errors = (failure as Partial<TransformFailure>).errors

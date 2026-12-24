@@ -97,8 +97,12 @@ A file that names a member Node has on a global and a page lacks is given it ([`
 
 A Worker the app starts itself (`new Worker(url)`) has none of Node's globals: nothing installed them there. In a
 page's bundle, each module of the shim and of its dependencies that reads `process`, `global`, `Buffer` or
-`setImmediate` imports [`../bare-globals.ts`](../bare-globals.ts) first, which installs them where there is no
-`process` and no `window`. The app's own code there gets them from that moment, not before.
+`setImmediate` imports what installs them where there is no `window` (`bare-globals-step.ts`):
+[`../bare-buffer.ts`](../bare-buffer.ts) for `Buffer`, [`../bare-globals.ts`](../bare-globals.ts) for the whole
+process, and [`../bare-process-lite.ts`](../bare-process-lite.ts) for the modules listed there, which ask for little of
+it, so that a page of `path`, `util` or `events` alone does not carry the whole. A bundle with a module that needs the
+whole process has it in place of the lite one. The app's own code there gets them from that moment, not before, and in
+a bundle of the listed modules alone its `process` is the lite one.
 
 
 A bundle split into chunks needs the file beside the chunk that holds the engine; a single-file

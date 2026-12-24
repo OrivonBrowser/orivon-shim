@@ -109,17 +109,45 @@ function globalBindingsStep(build, skip2) {
 
 // bare-globals-step.ts
 var BARE_GLOBALS = "orivon-node-shim/bare-globals";
+var BARE_PROCESS_LITE = "orivon-node-shim/bare-process-lite";
+var BARE_BUFFER = "orivon-node-shim/bare-buffer";
+var INSTALLERS = /bare-(?:globals|process-lite|buffer)\.ts$/;
+var LITE_MODULES = [
+  "arg-errors",
+  "uncaught",
+  "polyfills/path-node",
+  "polyfills/buffer",
+  "polyfills/buffer-call",
+  "polyfills/url-legacy",
+  "polyfills/async-resource",
+  "polyfills/deep-equal",
+  "polyfills/events-emitter",
+  "polyfills/timers-promises",
+  "polyfills/util-callbackify",
+  "polyfills/util-debuglog",
+  "polyfills/util-deprecate",
+  "polyfills/util-inspect",
+  "polyfills/util-parse-args",
+  "polyfills/util-style",
+  "polyfills/assert/assertion-error",
+  "polyfills/assert/call-tracker",
+  "polyfills/assert/equality"
+].map((name) => `/src/shim/${name}.ts`).concat(["/minimatch/dist/esm/index.js", "/available-typed-arrays/index.js", "/which-typed-array/index.js", "/util/util.js"]);
+var NEEDS_NO_BUFFER = "/src/shim/polyfills/deep-equal.ts";
 var NAMES2 = ["global", "process", "Buffer", "setImmediate", "clearImmediate"];
 var MENTIONED = new RegExp(`\\b(?:${NAMES2.join("|")})\\b`);
 var PROBES2 = Object.fromEntries(NAMES2.map((name) => [name, `__orivon_shim_bare_${name}`]));
-var WRITTEN_OUT = /\b(?:globalThis|self)\??\.(?:process|Buffer|setImmediate)\b/;
+var WRITTEN_OUT = /\b(?:globalThis|self)\??\.(process|Buffer|setImmediate)\b/g;
 var answers = /* @__PURE__ */ new Map();
-async function withBareGlobals(build, source, loader, module) {
+async function withBareGlobals(build, source, loader, file, module) {
   if (!MENTIONED.test(source)) return void 0;
-  const key = `${loader}\0${source}`;
+  const path = file.replaceAll("\\", "/");
+  const lite = LITE_MODULES.some((end) => path.endsWith(end));
+  const noBuffer = path.endsWith(NEEDS_NO_BUFFER);
+  const key = `${loader}\0${String(lite)}${String(noBuffer)}\0${source}`;
   let answer = answers.get(key);
   if (answer === void 0) {
-    answer = readAnswer(build, source, loader, module);
+    answer = readAnswer(build, source, loader, lite, noBuffer, module);
     answers.set(key, answer);
   }
   try {
@@ -129,11 +157,15 @@ async function withBareGlobals(build, source, loader, module) {
     return void 0;
   }
 }
-async function readAnswer(build, source, loader, known) {
+async function readAnswer(build, source, loader, lite, noBuffer, known) {
   const { code } = await build.esbuild.transform(source, { loader, define: PROBES2, logLevel: "silent" });
-  if (!WRITTEN_OUT.test(code) && !Object.values(PROBES2).some((probe) => code.includes(probe))) return void 0;
+  const read3 = new Set(NAMES2.filter((name) => code.includes(PROBES2[name])));
+  for (const [, name] of code.matchAll(WRITTEN_OUT)) read3.add(name);
+  const buffer = read3.delete("Buffer") && !noBuffer;
+  const wanted2 = [...read3.size === 0 ? [] : [lite ? BARE_PROCESS_LITE : BARE_GLOBALS], ...buffer ? [BARE_BUFFER] : []];
+  if (wanted2.length === 0) return void 0;
   const module = known ?? await isModule(build, source, loader);
-  return afterPrologue(source, module ? `import ${JSON.stringify(BARE_GLOBALS)};` : `require(${JSON.stringify(BARE_GLOBALS)});`);
+  return afterPrologue(source, wanted2.map((name) => module ? `import ${JSON.stringify(name)};` : `require(${JSON.stringify(name)});`).join(""));
 }
 async function isModule(build, source, loader) {
   const built = await build.esbuild.build({ stdin: { contents: source, loader, sourcefile: "file" }, metafile: true, write: false, bundle: false, logLevel: "silent" });
@@ -142,7 +174,7 @@ async function isModule(build, source, loader) {
 function bareGlobalsStep(build, isShimTree2) {
   return {
     wants: (source, file) => MENTIONED.test(source) && isShimTree2(file),
-    apply: async (source, _file, loader) => await withBareGlobals(build, source, loader)
+    apply: async (source, file, loader) => await withBareGlobals(build, source, loader, file)
   };
 }
 
@@ -157,6 +189,8 @@ var FEATURE_MODULES = {
   "orivon-node-shim/process-bindings": "polyfills/process-bindings.ts",
   "orivon-node-shim/os-interfaces": "polyfills/os-interfaces.ts",
   "orivon-node-shim/bare-globals": "bare-globals.ts",
+  "orivon-node-shim/bare-process-lite": "bare-process-lite.ts",
+  "orivon-node-shim/bare-buffer": "bare-buffer.ts",
   "orivon-node-shim/event-target-listeners": "polyfills/event-target-listeners.ts",
   "orivon-node-shim/global-ports": "node-globals/ports.ts",
   "orivon-node-shim/global-stream-from": "node-globals/stream-from.ts",
@@ -3237,7 +3271,7 @@ function orivonShimPlugin(options = {}) {
         const source = readFileSync13(args.path, "utf8");
         try {
           const code = (sourcemap === false ? compiled(realpathSync7(args.path), source) : void 0) ?? (await build.esbuild.transform(source, { loader: "ts", tsconfigRaw: shimTsconfigRaw, sourcefile: args.path, sourcemap })).code;
-          const given = bare2 && !args.path.endsWith("bare-globals.ts") ? await withBareGlobals(build, code, "js", true) ?? code : code;
+          const given = bare2 && !INSTALLERS.test(args.path) ? await withBareGlobals(build, code, "js", args.path, true) ?? code : code;
           return { contents: withNotice(await context.shimFile(given, args.path)), loader: "js" };
         } catch (failure) {
           const errors = failure.errors;
