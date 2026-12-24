@@ -419,7 +419,7 @@ none is known, it stops posting its notices; a watcher that subscribes later ann
 posting resumes. A persistent
 watcher (the default) keeps a forked child alive until `close()` or `unref()`, as it keeps a Node
 process; `persistent: false` does not. `fs.promises.watch` is an async iterator over the same
-events, and `signal` closes either form. `watchFile` and `unwatchFile` poll instead (below), so they
+events, and `signal` closes either form. A picked folder is watched otherwise (below). `watchFile` and `unwatchFile` poll, so they
 see writes from outside the shim too. Provisional: whether `orivon.fs` should carry a real change feed,
 which would settle the outside-the-shim gap for `fs.watch`.
 
@@ -473,9 +473,18 @@ without `recursive` fail with Node's errors. `flags.ts` takes the `O_*` bits it 
 `O_DIRECTORY` wants a folder, four more change nothing here), answers `O_DIRECT` with `EINVAL` from the open, as a file system without direct I/O does, and
 refuses the others by name.
 
-**A watcher of a picked folder or file looks for itself** ([`watch-picked.ts`](watch-picked.ts)): every two seconds it lists what it
-watches and reads size and time, at most 200 entries a look, and tells what changed as `rename` or `change`. The first look only
-records. Other programs write in a picked folder and nothing announces it.
+**A watcher in a picked folder hears the browser** ([`watch-heard.ts`](watch-heard.ts), over `DirectoryHandle.watch`), since
+other programs write there and no notice of the shim carries it. A change names a path to look at again, never what happened:
+a name that came, went or moved is `rename`; new content is `change`, or `rename` where a look finds the path gone. A new
+file therefore says `rename` alone, where Node on Linux adds a `change`. The app's own writes are heard from the browser
+alone, so once. When the browser lost track of a part, every name below it is listed (at most 200 listings) and told as
+`rename`. A watched file is its folder watched, filtered to its name. The watched folder going away says `rename` with its
+name and then nothing, as Node does; the browser's limit and a lost pick end the watcher with `'error'`. `watchFile` of a
+file there makes its `stat` when the watch says so, and once a minute besides.
+
+**Where the browser has no watch, and in a picked file, a watcher looks for itself** ([`watch-picked.ts`](watch-picked.ts)):
+every two seconds it lists what it watches and reads size and time, at most 200 entries a look, and tells what changed as
+`rename` or `change`. The first look only records.
 
 **`fs.watchFile` polls with `stat`, as Node's does** ([`watch-file.ts`](watch-file.ts)). It is libuv's `uv_fs_poll` told in
 JavaScript: the first `stat` is made at once, the next an `interval` after it began (5007 ms unless given, less the time the

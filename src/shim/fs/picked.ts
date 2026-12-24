@@ -32,6 +32,8 @@ interface PickedOps {
 export interface PickedTarget {
   readonly id: string
   readonly ops: PickedOps
+  /** The picked folder's handle; `undefined` for a single picked file. */
+  readonly folder: DirectoryHandle | undefined
   /** Where the path points inside the pick, `''` for the pick's own folder. */
   readonly rel: string
   /** The path as the caller wrote it, for the errors it reads. */
@@ -195,6 +197,7 @@ export function pickedTarget (path: PathLike, syscall: string): PickedTarget | u
   return {
     id: entry.id,
     ops: entry.kind === 'file' ? fileOps(entry) : directoryOps(entry.handle),
+    folder: entry.kind === 'file' ? undefined : entry.handle,
     rel: relative,
     text,
     path: normalize(text).replace(/(.)\/+$/, '$1')
