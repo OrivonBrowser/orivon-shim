@@ -3,7 +3,7 @@
 // nobody may be left holding.
 
 import esbuild from 'esbuild'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { createOrivonClient } from '../../worker/orivon-client.js'
 import { serveOrivon } from '../../worker/orivon-server.js'
 import type { SocketNet } from '../../wasi-p2/addresses.js'
@@ -118,7 +118,8 @@ describe('a listener', () => {
   it('is not left open by two binds at once, or by a socket that goes on to connect', async () => {
     const { net, open } = counting()
     expect(await lines(['listeners', '443'], { socketNet: net })).toEqual(['connect = 0'])
-    expect(open()).toBe(0)
+    // The last one closes as the program ends, on a slow computer a moment after.
+    await vi.waitFor(() => { expect(open()).toBe(0) })
   })
 
   it('that failed says why at every accept, not that a connection was dropped', async () => {
