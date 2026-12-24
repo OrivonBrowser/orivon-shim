@@ -70,6 +70,8 @@ export interface FileRecord {
   readonly birthtimeMs?: number
   readonly ctimeMs?: number
   readonly times?: KeptTimes
+  /** A local server's socket entry was made here (socket-entries.ts). */
+  readonly socket?: boolean
 }
 
 export function encodeRecord (path: string, record: FileRecord): Uint8Array {
@@ -90,7 +92,7 @@ const isNumber = (value: unknown): value is number => typeof value === 'number' 
 /** The record a file holds, or `undefined` for one that is not (yet) whole. */
 export function parseRecord (bytes: Uint8Array): { readonly path: string, readonly record: FileRecord } | undefined {
   try {
-    const { version, path, mode, birthtimeMs, ctimeMs, times } = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, any>
+    const { version, path, mode, birthtimeMs, ctimeMs, times, socket } = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, any>
     if (version !== 1 || typeof path !== 'string' || path === '') return undefined
     const set = typeof times === 'object' && times !== null && ['atimeMs', 'mtimeMs', 'size', 'hostMtimeMs'].every((field) => isNumber(times[field]))
     return {
@@ -99,7 +101,8 @@ export function parseRecord (bytes: Uint8Array): { readonly path: string, readon
         ...(isNumber(mode) ? { mode } : {}),
         ...(isNumber(birthtimeMs) ? { birthtimeMs } : {}),
         ...(isNumber(ctimeMs) ? { ctimeMs } : {}),
-        ...(set ? { times: timesIn(times) } : {})
+        ...(set ? { times: timesIn(times) } : {}),
+        ...(socket === true ? { socket } : {})
       }
     }
   } catch {

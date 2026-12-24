@@ -19,7 +19,7 @@ import { isWritableDescriptor, type Relayed, relayWritable, type WritableDescrip
 import { CALL_BY, LATE, NOTICES, ReplyWriter, STORE_CHANGE, STORE_SHARED, type SharesNames, encodeReply } from './sync-channel.js'
 
 /** The `orivon.fs` calls the page's blocking twin has a form of. */
-const BLOCKING_FS = new Set(['stat', 'readFile', 'writeFile', 'mkdir', 'readdir', 'rm', 'rename', 'open'])
+const BLOCKING_FS = new Set(['stat', 'readFile', 'writeFile', 'mkdir', 'readdir', 'rmdir', 'utimes', 'chmod', 'rm', 'rename', 'open'])
 /** What a file the page's blocking side holds open answers, under the names of `FileHandle`. */
 const BLOCKING_HANDLE = ['read', 'write', 'stat', 'truncate', 'sync', 'close']
 
@@ -494,6 +494,8 @@ export function serveOrivon (port: MessagePort, orivon: object, runSpawnSync?: R
     } else {
       const [name, member] = request.path
       if (name !== 'fs' || member === undefined || !BLOCKING_FS.has(member) || blocking.fs() === undefined) return false
+      // A browser without the member answers through the call's own route, which says so.
+      if (member !== 'open' && typeof (blocking.fs() as unknown as Record<string, unknown>)[member] !== 'function') return false
       opens = member === 'open'
       const fs = (opens ? blocking.forFiles() : blocking.fs()) as unknown as Record<string, (...all: unknown[]) => unknown>
       run = (...args) => fs[member]!(...args)

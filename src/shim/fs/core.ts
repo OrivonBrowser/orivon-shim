@@ -27,19 +27,20 @@ import { direntNamed, direntOf, toNodeStats, type NodeDirent, type NodeStats } f
 import { descriptorPath } from './std-descriptors.js'
 import { checkTimes, dropTimesUnder, keepTimes, moveTimes } from './times.js'
 import { creationMode, keepNewMode, permits } from './modes.js'
-import { flushRecords, loadRecord, loadRecords, setRecord } from './records.js'
+import { flushRecords, loadRecord, loadRecords, recordOf, setRecord } from './records.js'
 import { touch, touches } from './touch.js'
 import { dataKeyOf } from './store-keys.js'
 import { followRemoval, followRename } from './open-paths.js'
 import { isKeptLink } from './open-links.js'
 import { onWindows } from './host-system.js'
 import { pageHooks } from './page-hooks.js'
-import type { FileStat } from '../../contracts/handles.js'
+import type { DirectoryEntry, FileStat } from '../../contracts/handles.js'
 import { systemEntry } from '../system-programs.js'
 import { asyncHandleOf, NodeFileHandle, openHandle } from './handle.js'
 import { announce, announceWrite, watchersExist } from './notices.js'
 import { markRoot } from './root-index.js'
-import { listRoot } from './root-list.js'
+import { listRoot, listRootDisk } from './root-list.js'
+import { diskRmdir, listKinds, listPickedKinds, removePickedFolder, type Listed } from './disk-entries.js'
 import {
   assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootStat
 } from './root.js'
@@ -48,7 +49,7 @@ import { ancestorOf, ancestorStat, assertAncestorMkdirAllowed } from './ancestor
 import { createListing } from './entry-kinds.js'
 import { nameIn } from './entry-name.js'
 import { rememberStat } from './kind-cache.js'
-import { entryAt, forgetMissing, isEmptyFile, isShared, keyOf, linkTargetOf, refresh, tableVersion } from './links.js'
+import { entryAt, forgetMissing, isEmptyFile, isShared, keyOf, linkAt, linkTargetOf, refresh, touchesLinks, tableVersion } from './links.js'
 import { didPlainly } from './link-changes.js'
 import { changeFor, removeOne, removeTree, renameOne, ROUNDS, writeByPath } from './names.js'
 import { isSocketEntry, isMark } from './socket-entries.js'
@@ -394,6 +395,7 @@ export async function doReaddir (path: PathLike, options: ReaddirOptions | strin
   const listing = createListing()
   let confined = ''
   let names: readonly string[]
+  let kinds: Listed['kinds']
   let statOf: (name: string) => Promise<FileStat | undefined>
   /** Whether the entry is a symbolic link the shim keeps (links.ts); only the app's own files hold any. */
   let isLink: (name: string, stat: FileStat | undefined) => Promise<boolean> = async () => false
@@ -403,22 +405,26 @@ export async function doReaddir (path: PathLike, options: ReaddirOptions | strin
     names = [ancestor.child]
     statOf = async () => ancestorStat()
   } else if (picked !== undefined) {
-    names = await pickedReaddir(picked, syscall)
+    ;({ names, kinds } = await listPickedKinds(picked, async () => await pickedReaddir(picked, syscall)))
     statOf = async (name) => await listing.stat(
       async () => await picked.ops.entryStat(join(picked.rel, name)), { syscall: 'lstat', path: join(picked.text, name) }
     )
   } else {
     confined = await confine(path, syscall)
     let inApp = confined
-    if (isRootPath(confined)) {
+    const onDisk = isRootPath(confined) ? await listRootDisk(syscall) : undefined
+    if (isRootPath(confined) && onDisk === undefined) {
       const root = await listRoot(syscall)
       names = [...root.keys()]
       statOf = async (name) => root.get(name)
     } else {
-      const listed = await throughNewLinks(path, syscall, confined, async (at) => await listWhole(at, async () => await guarded(async () => await getOrivon().fs.readdir(at), { syscall, path })))
-      inApp = confined = listed.confined
-      names = listed.value
-      markRoot(inApp)
+      if (onDisk !== undefined) ({ names, kinds } = onDisk)
+      else {
+        const listed = await throughNewLinks(path, syscall, confined, async (at) => await listWhole(at, async () => await listKinds(at, { syscall, path })))
+        inApp = confined = listed.confined
+        ;({ names, kinds } = listed.value)
+        markRoot(inApp)
+      }
       statOf = async (name) => await listing.stat(
         async () => await getOrivon().fs.stat(join(inApp, name)), { syscall: 'lstat', path: join(typeof path === 'string' ? path : inApp, name) }
       )
@@ -429,7 +435,14 @@ export async function doReaddir (path: PathLike, options: ReaddirOptions | strin
     const parentPath = typeof path === 'string' ? path : confined
     // A bounded number of entries at a time (entry-kinds.ts): a large folder never meets the origin's call budget in one burst.
     let large = false
+    // An empty file may be a link another realm made: the store is asked once for the listing, not once a name.
+    if (kinds !== undefined && picked === undefined && ancestor === undefined && names.some((name) => kinds?.get(name)?.isFile === true)) await caughtUp()
     const entries = await listing.each(names, async (name) => {
+      const listedAs = await listedStat(kinds?.get(name), picked === undefined && ancestor === undefined ? join(confined, name) : undefined)
+      if (listedAs !== undefined) {
+        if (picked === undefined && ancestor === undefined) rememberStat(join(confined, name), listedAs)
+        return direntNamed(direntOf(name, parentPath, listedAs), nameIn(name, encodingOf(options)), parentPath)
+      }
       const stat = await statOf(name)
       if (stat?.isFile === true && stat.size > PAGE_CAP && picked === undefined) large = true
       const link = await isLink(name, stat)
@@ -453,8 +466,27 @@ export interface Found {
   readonly socket?: boolean
 }
 
+async function caughtUp (): Promise<void> {
+  await refresh().catch((error: unknown) => { if (isShared()) throw error })
+}
+
+/**
+ * The stat of an entry whose kind the listing said, so that none is asked: `undefined` for one that is neither a file nor a
+ * folder, or (of the app's own files, at `at`) may be a link or a socket entry, which only a stat tells.
+ */
+async function listedStat (entry: DirectoryEntry | undefined, at: string | undefined): Promise<FileStat | undefined> {
+  if (entry === undefined || (!entry.isFile && !entry.isDirectory)) return undefined
+  if (at !== undefined && entry.isFile) {
+    const key = keyOf(at)
+    if (linkAt(key) !== undefined) return undefined
+    await loadRecord(key)
+    if (recordOf(key)?.socket === true) return undefined
+  }
+  return { size: 0, isFile: entry.isFile, isDirectory: entry.isDirectory, mtimeMs: 0 }
+}
+
 /** A listing made again when names were being made or removed under it, which could leave one out. */
-async function listWhole (at: string, list: () => Promise<readonly string[]>): Promise<readonly string[]> {
+async function listWhole<T> (at: string, list: () => Promise<T>): Promise<T> {
   for (let round = 0; ; round += 1) {
     const before = tableVersion()
     const names = await list()
@@ -642,7 +674,7 @@ export async function doRmdir (path: PathLike, opts: unknown, viaPromise = false
   if (picked !== undefined) {
     // Only a recursive removal is asked again, as in Node.
     if (options.recursive) await withRetries(options, async () => { await pickedRmdir(picked, options) })
-    else await pickedRmdir(picked, options)
+    else await removePickedFolder(picked, { syscall: 'rmdir', path })
     return
   }
   const confined = await confine(path, 'rmdir', false)
@@ -661,15 +693,30 @@ export async function doRmdir (path: PathLike, opts: unknown, viaPromise = false
     announce(confined, 'rename', true)
     return
   }
+  const removed = async (): Promise<void> => {
+    pageHooks.removed(confined)
+    await dropRecordsUnder(confined)
+    announce(confined, 'rename', true)
+  }
+  // One step where the browser has it, but not over links the shim keeps, which the clearing removes whatever the folder holds.
+  if (!isShared() && !touchesLinks(keyOf(confined))) {
+    const none = new Error('no rmdir')
+    try {
+      pageHooks.removing(confined)
+      await removeTree(confined, call, async () => { if (!await diskRmdir(confined, call)) throw none })
+      await removed()
+      return
+    } catch (error) {
+      if (error !== none) throw error
+    }
+  }
   const stat = await guarded(async () => await getOrivon().fs.stat(confined), call)
   if (!stat.isDirectory) throw fsError('ENOTDIR', 'not a directory', 'rmdir', pathText(path))
   const entries = await guarded(async () => await getOrivon().fs.readdir(confined), call)
   if (entries.length > 0) throw fsError('ENOTEMPTY', 'directory not empty', 'rmdir', pathText(path))
   pageHooks.removing(confined)
   await removeTree(confined, call, async () => { await guarded(async () => { await getOrivon().fs.rm(confined, { recursive: true }) }, call) })
-  pageHooks.removed(confined)
-  await dropRecordsUnder(confined)
-  announce(confined, 'rename', true)
+  await removed()
 }
 
 const warnOnce = warnedOnce()
