@@ -22,6 +22,8 @@ interface Relayed {
   readonly socket: Socket
   readonly link: RelayLink
   readonly worker: RelayWorker
+  /** Settles when every chunk read from the socket is on the link. */
+  sent: Promise<void>
 }
 
 /**
@@ -145,9 +147,14 @@ export class RelayHandle {
       end: () => { socket.end() },
       close: (reset) => { if (reset) socket.destroy(); else endThenDestroy(socket) }
     })
-    const relayed: Relayed = { socket, link, worker }
+    const relayed: Relayed = { socket, link, worker, sent: Promise.resolve() }
     this.#relayed.add(relayed)
-    socket.once('close', (hadError: boolean) => { this.#forget(relayed); link.close(hadError) })
+    socket.once('close', (hadError: boolean) => {
+      const over = (): void => { this.#forget(relayed); link.close(hadError) }
+      // A connection that ended well can still have its last bytes waiting for room on the link: those go first.
+      if (hadError) over()
+      else void relayed.sent.then(over)
+    })
     const sent = this.#intercom.sendHelper(worker.process, {
       act: 'newconn',
       key: this.key,
@@ -181,9 +188,10 @@ export class RelayHandle {
     const { socket, link } = relayed
     socket.on('data', (chunk: Uint8Array) => {
       socket.pause()
-      link.send(chunk).then(() => { socket.resume() }, () => { socket.destroy() })
+      relayed.sent = link.send(chunk).then(() => { socket.resume() }, () => { socket.destroy() })
     })
-    socket.on('end', () => { link.end() })
+    // 'end' is read while the last chunk may still wait for room: the worker hears of it after that chunk.
+    socket.on('end', () => { void relayed.sent.then(() => { link.end() }) })
     socket.on('error', () => {})
   }
 }

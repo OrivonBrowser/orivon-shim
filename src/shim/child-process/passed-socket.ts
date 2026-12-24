@@ -51,11 +51,17 @@ export function carrySocket (socket: Socket, keepOpen: boolean, done: () => void
     done()
   }
   // It can close before the other end has opened it: that end is told when it does.
+  // What was read and still waits for room on the link: an end or a close that ended well goes after it.
+  let sent: Promise<void> = Promise.resolve()
   socket.once('close', (hadError: boolean) => {
     closedWith = hadError
     if (!heard) return
-    link!.close(hadError)
-    finish()
+    const tell = (): void => {
+      link!.close(hadError)
+      finish()
+    }
+    if (hadError) tell()
+    else void sent.then(tell)
   })
   // A closed connection lets go once what was written to it has left.
   const drop = (hard: boolean): void => {
@@ -71,10 +77,10 @@ export function carrySocket (socket: Socket, keepOpen: boolean, done: () => void
     if (socket.readableEnded) link!.end()
     const onData = (chunk: Uint8Array): void => {
       socket.pause()
-      link!.send(chunk).then(() => { socket.resume() }, () => { if (!keepOpen) destroy() })
+      sent = link!.send(chunk).then(() => { socket.resume() }, () => { if (!keepOpen) destroy() })
     }
     socket.on('data', onData)
-    socket.on('end', () => { link!.end() })
+    socket.on('end', () => { void sent.then(() => { link!.end() }) })
     socket.resume()
   }
   link = new RelayLink(passed.channel, {
