@@ -29,7 +29,7 @@ type Target = Pick<Window, 'addEventListener' | 'removeEventListener'>
 type Timer = (run: () => void, ms?: number) => unknown
 
 export function createMenuKeys (global: Partial<Target> & { readonly document?: Document | undefined, setTimeout?: Timer }, listeners: MenuKeyListeners): MenuKeys {
-  const attached = new Map<Target, () => void>()
+  const attached = new Map<object, () => void>()
   let observer: MutationObserver | undefined
 
   const bind = (target: Target): (() => void) => {
@@ -66,8 +66,11 @@ export function createMenuKeys (global: Partial<Target> & { readonly document?: 
 
   const add = (target: Target | null | undefined): void => {
     try {
-      if (target == null || attached.has(target) || typeof target.addEventListener !== 'function') return
-      attached.set(target, bind(target))
+      if (target == null || typeof target.addEventListener !== 'function') return
+      // By document: a window keeps its `window` object from one page to the next, and loses the listeners.
+      const key = (target as { document?: object }).document ?? target
+      if (attached.has(key)) return
+      attached.set(key, bind(target))
     } catch {
       // A frame of another origin is out of reach.
     }

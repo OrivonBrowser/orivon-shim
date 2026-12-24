@@ -504,8 +504,11 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     seat.onMove?.(() => {
       const realm = seat.realm()
       const half = window[STATE].painted
-      if (realm === undefined || half === undefined || seen.has(realm)) return
-      seen.add(realm)
+      if (realm === undefined || half === undefined) return
+      // By document: a window keeps its `window` object from one page to the next, and loses the listeners.
+      const loaded = (realm.document as object | undefined) ?? realm
+      if (seen.has(loaded)) return
+      seen.add(loaded)
       stack.bindPage(half, realm)
       half.system?.hearUnload(realm, () => window[UNLOADING](), () => { window[STAYED]() })
       const document = realm.document as Document | undefined

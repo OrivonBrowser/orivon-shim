@@ -11,6 +11,7 @@ import { fakeWindow, type FakeWindow } from './support/fake-window.js'
 import { addContentsMembers, type ContentsMemberDeps } from '../contents-members.js'
 import { realmOf } from '../web-contents.js'
 import { PLACE_ATTRIBUTE } from '../frame-box.js'
+import { createMenuKeys } from '../menu-keys.js'
 
 const APP = '/orivon/app/.orivon/install/app'
 const CONFIG: BootConfig = {
@@ -420,6 +421,38 @@ describe('a window of the system', () => {
     void window.loadURL('app://bundle/index.html').catch((error: Error) => { failed.push(error.message) })
     await made.tasks.drain()
     expect([set, failed]).toEqual([['https://app.example/index.html'], []])
+  })
+
+  it('is still visible after a later load is refused', async () => {
+    const made = make()
+    const { window } = await second(made)
+    await made.join(made.popup)
+    await window.loadURL('app://bundle/nowhere.html').catch(() => {})
+    await made.tasks.drain()
+    expect([window.isVisible(), made.popup.closed]).toEqual([true, false])
+  })
+
+  it('hears the focus of the next document of its window', async () => {
+    const made = make()
+    await second(made)
+    await made.join(made.popup)
+    const added = vi.spyOn(made.popup, 'addEventListener')
+    // orivon:locked-global -- a fake window of this test's own, given the document of its next page
+    Object.defineProperty(made.popup, 'document', { configurable: true, value: Object.create(made.popup.document as object) })
+    await made.join(made.popup)
+    expect(added.mock.calls.filter(([type]) => type === 'focus')).toHaveLength(1)
+  })
+
+  it('has its keys read again in the next document of its window', () => {
+    const bound: string[] = []
+    const target = { document: {}, addEventListener: (type: string) => { bound.push(type) }, removeEventListener: () => {} }
+    const keys = createMenuKeys({ addEventListener: () => {}, removeEventListener: () => {} } as never, {} as never)
+    keys.listen(true)
+    keys.add(target as never)
+    keys.add(target as never)
+    target.document = {}
+    keys.add(target as never)
+    expect(bound.filter((type) => type === 'keydown')).toHaveLength(2)
   })
 
   it('says once what a page cannot do to it', async () => {
