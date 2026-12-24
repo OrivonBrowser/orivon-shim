@@ -1092,7 +1092,7 @@ export class SyncNodeFileHandle {
     const cursor = guardedSync(() => openCursorSync(blocking, flags), { syscall: 'open', path })
     const file = NodeFileHandle.register({ blocking, cursor, path: at, flags, name: nameUsed(path, at) })
     if (!existed) announce(at, 'rename')
-    if (kept !== undefined && !existed) { keepNewMode(at, kept, blocking.stat()); flushRecordsSync('fs.openSync') }
+    if (kept !== undefined && !existed) { keepNewMode(at, kept, blocking.stat() as { mode?: number }); flushRecordsSync('fs.openSync') }
     return new SyncNodeFileHandle(file)
   }
 

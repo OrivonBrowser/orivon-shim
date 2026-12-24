@@ -224,7 +224,9 @@ describe('a window of the system', () => {
     await made.join(made.popup)
     const navigated: string[] = []
     window.webContents.on('did-navigate', (_event: unknown, url: string) => { navigated.push(url) })
+    // orivon:locked-global -- a fake window this test made, not a page global
     Object.defineProperty(made.popup, 'document', { configurable: true, get: () => { throw new Error('cross-origin') } })
+    // orivon:locked-global -- a fake window this test made, not a page global
     Object.defineProperty(made.popup, 'location', { configurable: true, get: () => ({ get href (): string { throw new Error('cross-origin') } }) })
     made.popup.fire('pagehide', {})
     await made.tasks.drain()
