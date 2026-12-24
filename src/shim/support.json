@@ -14569,16 +14569,6 @@
           "side": "main"
         },
         {
-          "level": "full",
-          "members": ["currentlyLoggingPath"],
-          "note": "",
-          "report": "",
-          "absent": false,
-          "behaviour": "works",
-          "kind": "static",
-          "side": "main"
-        },
-        {
           "level": "different",
           "members": ["stopLogging"],
           "note": "Writes the file `startLogging` named, whole, and resolves once it is written; with no log running it rejects as Electron does. What the file holds is `startLogging`'s row.",

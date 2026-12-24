@@ -642,7 +642,6 @@ const tracingModule: ModuleFactory = ({ global, windows, electron, app }) => {
   return {
     netLog: {
       get currentlyLogging () { return main().currentlyLogging },
-      get currentlyLoggingPath () { return main().currentlyLoggingPath },
       startLogging: async (...args: Parameters<NetLog['startLogging']>) => { await main().startLogging(...args) },
       stopLogging: async () => { await main().stopLogging() }
     },

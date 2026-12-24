@@ -13,7 +13,7 @@ export const MEMBERS: readonly SupportRow[] = [
     '`Authorization` are stripped unless `captureMode` asks for them. Fewer kinds of event than Chromium\'s, written whole when logging stops, and a ' +
     'request is not told apart by its session.',
     'logs the requests the app makes'),
-  ...of('netLog')('works', 'currentlyLogging currentlyLoggingPath', '', ''),
+  ...of('netLog')('works', 'currentlyLogging', '', ''),
   ...of('netLog')('different', 'stopLogging', 'Writes the file `startLogging` named, whole, and resolves once it is written; with no log running it rejects ' +
     'as Electron does. What the file holds is `startLogging`\'s row.', 'the file is written at the stop')
 ]
