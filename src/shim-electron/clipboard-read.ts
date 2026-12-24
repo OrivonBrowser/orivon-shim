@@ -5,7 +5,7 @@
 
 import { Buffer } from 'buffer'
 import type { Contents, Mirror, MirrorDocument } from './clipboard-mirror.js'
-import { clicked, permission, type AskRealm, type Status } from './web-ask.js'
+import { clicked, permission, type AskRealm } from './web-ask.js'
 
 export interface ReaderDeps {
   readonly document: MirrorDocument
@@ -48,8 +48,9 @@ export function createClipboardReader ({ document, navigator, mirror, waiting }:
   const clipboard = (navigator as { clipboard?: { read?: () => Promise<readonly Item[]> } } | undefined)?.clipboard
   let used = false
   let asked = false
-  let status: Status | undefined
-  let asking: Promise<void> = Promise.resolve()
+  /** The latest look at the permission, after which an allowed read is under way. */
+  let looking: Promise<void> = Promise.resolve()
+  /** The read under way with the permission granted. A read that asks the person is apart: it may never answer. */
   let reading: Promise<void> | undefined
   /** What the system held when the mirror last agreed with it. */
   let seen: { of: Contents, print: string } | undefined
@@ -88,32 +89,41 @@ export function createClipboardReader ({ document, navigator, mirror, waiting }:
     return reading
   }
 
-  const refresh = (): void => { if (status?.state === 'granted') void read() }
+  /**
+   * Reads where the person has allowed it. Where they have not, and `ask` says the call follows a click, the first such
+   * read puts the browser's question; a site that is blocked is refused without one.
+   */
+  async function look (ask: boolean): Promise<void> {
+    const found = await permission(realm, 'clipboard-read')
+    if (found === undefined) return
+    if (found.state === 'granted') void read()
+    else if (ask && !asked) {
+      asked = true
+      // The question takes the focus, and a page without it cannot read: once it is answered, read again.
+      void readNow().then(async () => { await look(false) })
+    }
+  }
+
+  const refresh = (): void => { void look(false) }
   /** After the event's own work, when the system holds what was copied. */
   const later = (): void => { setTimeout(refresh, 0) }
 
   return {
     use () {
       if (clipboard?.read === undefined) return
-      const click = clicked(realm)
       if (!used) {
         used = true
         document.defaultView?.addEventListener('focus', refresh)
-        for (const type of ['copy', 'cut', 'paste']) document.addEventListener(type, later, true)
-        asking = permission(realm, 'clipboard-read').then((found) => {
-          status = found
-          if (found !== undefined) found.onchange = refresh
+        document.addEventListener('visibilitychange', () => {
+          if ((document as { visibilityState?: string }).visibilityState === 'visible') refresh()
         })
+        for (const type of ['copy', 'cut', 'paste']) document.addEventListener(type, later, true)
       }
-      asking = asking.then(() => {
-        if (status?.state === 'granted') void read()
-        // Read by a click the browser puts its question; the answer is not waited for.
-        else if (click && !asked && status?.state === 'prompt') { asked = true; void read() }
-      })
+      looking = look(clicked(realm))
     },
     async ready () {
-      await asking
-      if (status?.state === 'granted') await reading
+      await looking
+      await reading
     }
   }
 }

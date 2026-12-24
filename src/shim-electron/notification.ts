@@ -1,6 +1,8 @@
 // `Notification` of the main process: the browser's own where the person allows the site to notify, else a card drawn
 // by the shim in the page layer, seen only while the tab is in sight; never both for one notification. The first `show()`
-// asks and waits for nothing: until the person allows it, each one is a card to its end. A card keeps what only a card can do:
+// asks and waits for nothing: until the person allows it, each one is a card to its end. The permission reads `denied`
+// for a site the person has not decided about too, so anything but `granted` asks, and a blocked site is answered at
+// once with no question. A card keeps what only a card can do:
 // `actions` and `hasReply`. What both do follows the facts case `notification.cjs` of Electron on Linux: `show` follows
 // each `show()`, replacing what it showed before; a click answers `click`, an action `action`, one closed by the person
 // or left to run out `close`, and `close()` says nothing. `reply` is Electron's on macOS and Windows; a card with
@@ -180,10 +182,10 @@ export function createNotification (deps: NotificationDeps) {
     show (): void {
       this.#remove()
       const found = web()
-      if (found === undefined || this.#needsCard()) { this.#drawCard(); return }
-      if (found.permission === 'granted') { this.#showNative(found); return }
+      const allowed = found?.permission === 'granted'
+      if (found !== undefined && allowed && !this.#needsCard()) { this.#showNative(found); return }
       this.#drawCard()
-      if (found.permission === 'default') ask(found)
+      if (found !== undefined && !allowed) ask(found)
     }
 
     #needsCard (): boolean {

@@ -6,8 +6,8 @@ type Answer = 'granted' | 'refused' | 'dismissed' | 'never'
 
 const settle = async (): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, 0)) }
 
-/** A person at the page: whether they just clicked, and what the permission stands at. */
-function person (state: 'prompt' | 'granted' | 'denied') {
+/** A person at the page: whether they just clicked, and what the permission reads, `denied` while undecided. */
+function person (state: 'denied' | 'granted') {
   const is = { click: false, state: state as string }
   const navigator = {
     userActivation: { get isActive () { return is.click } },
@@ -17,7 +17,7 @@ function person (state: 'prompt' | 'granted' | 'denied') {
 }
 
 /** `IdleDetector` as Chromium's: a question only at a click, answered `denied` where refused or dismissed. */
-function idle (start: 'prompt' | 'granted', answer: Answer = 'granted') {
+function idle (start: 'denied' | 'granted', answer: Answer = 'granted') {
   const { is, navigator } = person(start)
   const made: Array<{ userState: string, screenState: string, change: () => void }> = []
   const requestPermission = vi.fn(async () => {
@@ -40,7 +40,7 @@ function idle (start: 'prompt' | 'granted', answer: Answer = 'granted') {
 
 describe('powerMonitor\'s idle time, where the person allows it', () => {
   it('asks only at a call that follows a click, and then answers what the system says', async () => {
-    const { is, clock, made, requestPermission, monitor } = idle('prompt')
+    const { is, clock, made, requestPermission, monitor } = idle('denied')
     clock.now += 600_000
     expect(monitor.getSystemIdleTime()).toBe(600)
     expect(requestPermission).not.toHaveBeenCalled()
@@ -68,8 +68,18 @@ describe('powerMonitor\'s idle time, where the person allows it', () => {
     expect(requestPermission).not.toHaveBeenCalled()
   })
 
+  it('sees a permission given after its first look', async () => {
+    const { is, made, monitor } = idle('denied')
+    monitor.getSystemIdleTime()
+    await settle()
+    is.state = 'granted'
+    monitor.getSystemIdleTime()
+    await settle()
+    expect(made).toHaveLength(1)
+  })
+
   it.each(['refused', 'dismissed', 'never'] as const)('counts the app\'s own input where the question is %s', async (answer) => {
-    const { is, clock, made, requestPermission, monitor } = idle('prompt', answer)
+    const { is, clock, made, requestPermission, monitor } = idle('denied', answer)
     is.click = true
     monitor.getSystemIdleTime()
     await settle()
@@ -86,7 +96,7 @@ const screenAt = (left: number, more: Partial<DetailedScreen> = {}): DetailedScr
 })
 
 /** `getScreenDetails` as Chromium's: a refused or dismissed question rejects. */
-function screens (start: 'prompt' | 'granted', answer: Answer = 'granted') {
+function screens (start: 'denied' | 'granted', answer: Answer = 'granted') {
   const { is, navigator } = person(start)
   const view = new EventTarget()
   const details = Object.assign(new EventTarget(), { screens: [screenAt(0), screenAt(1000)], currentScreen: screenAt(1000) })
@@ -101,7 +111,7 @@ function screens (start: 'prompt' | 'granted', answer: Answer = 'granted') {
 
 describe('screen\'s displays, where the person allows them', () => {
   it('asks only at a call that follows a click, and then answers every display', async () => {
-    const { is, details, getScreenDetails, screen } = screens('prompt')
+    const { is, details, getScreenDetails, screen } = screens('denied')
     expect(screen.getAllDisplays()).toHaveLength(1)
     await settle()
     expect(getScreenDetails).not.toHaveBeenCalled()
@@ -130,8 +140,18 @@ describe('screen\'s displays, where the person allows them', () => {
     expect(screen.getAllDisplays()).toHaveLength(2)
   })
 
+  it('sees a permission given after its first look', async () => {
+    const { is, screen } = screens('denied')
+    screen.getAllDisplays()
+    await settle()
+    is.state = 'granted'
+    screen.getAllDisplays()
+    await settle()
+    expect(screen.getAllDisplays()).toHaveLength(2)
+  })
+
   it.each(['refused', 'dismissed', 'never'] as const)('stays at one display where the question is %s', async (answer) => {
-    const { is, getScreenDetails, screen } = screens('prompt', answer)
+    const { is, getScreenDetails, screen } = screens('denied', answer)
     is.click = true
     screen.getAllDisplays()
     await settle()

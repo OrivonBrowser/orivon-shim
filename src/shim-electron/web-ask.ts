@@ -13,10 +13,12 @@ export function clicked (realm: AskRealm): boolean {
 
 export interface Status {
   readonly state: string
-  onchange?: (() => void) | null
 }
 
-/** The standing of a permission; `undefined` where the browser does not know its name. */
+/**
+ * The standing of a permission now; `undefined` where the browser does not know its name. Asked afresh at each need: a
+ * status once answered keeps its `state` and fires no `change` here. An undecided permission reads `denied`.
+ */
 export async function permission (realm: AskRealm, name: string): Promise<Status | undefined> {
   const permissions = (realm.navigator as { permissions?: { query?: (descriptor: { name: string }) => Promise<Status> } } | undefined)?.permissions
   try {
