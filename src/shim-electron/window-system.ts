@@ -52,6 +52,17 @@ export interface SystemPlace {
   watch (looked: () => void): void
 }
 
+/**
+ * Keeps the page of `view` out of a close the app or the tab makes: its `beforeunload` would have the browser ask the
+ * person about a window that is gone for the app. A capture listener is heard before `onbeforeunload` and the rest.
+ */
+export function silenceUnload (view: unknown): void {
+  try {
+    (view as { addEventListener?: (type: string, listener: (event: { stopImmediatePropagation?: () => void }) => void, capture: boolean) => void })
+      .addEventListener?.('beforeunload', (event) => { event.stopImmediatePropagation?.() }, true)
+  } catch { /* the window shows another site, whose page is not the app's */ }
+}
+
 /** The windows of each tab that are open, closed as its document goes: their runtime is gone with it. */
 const open = new WeakMap<object, Set<SystemPlace>>()
 
@@ -86,6 +97,8 @@ export function openSystemWindow (tab: RealmGlobal, url: string, size: { width: 
   const heardIn = new WeakSet<object>()
   let close = (): void => { child.close() }
   let joined = false
+  /** The document the page joined from: `close` above is that document's. */
+  let own: unknown
   let timer: unknown
   const set = openOf(tab)
 
@@ -94,21 +107,28 @@ export function openSystemWindow (tab: RealmGlobal, url: string, size: { width: 
     try { return child.document !== null } catch { return false }
   }
 
+  const documentNow = (): unknown => {
+    try { return child.document } catch { return null }
+  }
+
   const place: SystemPlace = {
     window: child as unknown as RealmGlobal,
     get joined () { return joined },
     get closed () { return child.closed },
-    join (own) {
+    join (kept) {
       joined = true
-      if (own !== undefined) close = own
+      own = documentNow()
+      if (kept !== undefined) close = kept
     },
     close () {
       set.delete(place)
       if (timer !== undefined) view.clearInterval?.(timer)
       timer = undefined
-      try { if (!child.closed) close() } catch { /* the document it was taken from has gone */ }
-      // The browser's own `close` answers on a window showing another site too.
-      if (!child.closed) child.close()
+      if (child.closed) return
+      silenceUnload(child)
+      try { close() } catch { /* the document it was taken from has gone */ }
+      // A later document's `close` is the browser's own; the app page's is the app's, which is not asked again.
+      if (!child.closed && documentNow() !== own) child.close()
     },
     bounds () {
       // A window showing another site answers none of its size or place.

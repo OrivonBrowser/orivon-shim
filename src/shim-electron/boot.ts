@@ -52,6 +52,7 @@ import {
 import { matchPage } from './window-load.js'
 import type { Orivon } from '../contracts/capability-api.js'
 import { exitWithApp, ProcessExited } from './process-exit.js'
+import { silenceUnload } from './window-system.js'
 
 /** The steps other files give the boot. One that is absent is skipped. */
 export interface BootSteps {
@@ -179,7 +180,9 @@ function closeWithTab (global: RealmGlobal, { tab, runtime }: TabOf): void {
     let gone = true
     try { gone = (tab as { closed?: boolean }).closed === true || tab[RUNTIME_GLOBAL]?.runtime !== runtime } catch { /* the tab shows another site */ }
     if (!gone) return
-    view.clearInterval?.(timer)
+    // Looked at until it has closed: a close a page stopped is made again.
+    if ((global as { closed?: boolean }).closed === true) { view.clearInterval?.(timer); return }
+    silenceUnload(global)
     close()
   }, 500)
 }

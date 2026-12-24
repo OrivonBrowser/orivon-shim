@@ -101,6 +101,18 @@ async function second (made: ReturnType<typeof make>, options: object = {}) {
 
 afterEach(() => { vi.restoreAllMocks() })
 
+type Win = Awaited<ReturnType<typeof second>>['window']
+
+/** The browser asks the page whether it may go; what its listeners did with that. */
+function unload (popup: Child): { refused: boolean, silenced: boolean } {
+  const seen = { refused: false, silenced: false }
+  popup.fire('beforeunload', {
+    preventDefault: () => { seen.refused = true },
+    stopImmediatePropagation: () => { seen.silenced = true }
+  })
+  return seen
+}
+
 describe('a window of the system', () => {
   it('is asked for during a click, with the window\'s size and place, and the load waits for the page to join', async () => {
     const made = make()
@@ -234,6 +246,18 @@ describe('a window of the system', () => {
     await made.look()
     expect([navigated.length, window.isDestroyed(), events.includes('closed')]).toEqual([1, false, false])
     expect(() => window.getBounds()).not.toThrow()
+  })
+
+  it.each([['destroy', (window: Win) => { window.destroy() }], ['hide', (window: Win) => { window.hide() }]])('%s() is not stopped by the page\'s beforeunload, nor run again through its window.close', async (_name, act) => {
+    const made = make()
+    const browsers = vi.fn(() => { made.popup.closed = true })
+    Object.assign(made.popup, { close: browsers })
+    const { window, events } = await second(made)
+    await made.join(made.popup)
+    act(window)
+    expect(browsers).toHaveBeenCalledTimes(1)
+    expect(unload(made.popup).silenced).toBe(true)
+    expect(events).not.toContain('close')
   })
 
   it('says once what a page cannot do to it', async () => {
