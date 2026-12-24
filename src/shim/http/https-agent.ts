@@ -113,6 +113,9 @@ proto.getName = function getName (this: HttpsAgent, options: ConnectionOptions =
     const value = options[field]
     if (kind === 'defined') { if (value !== undefined) name += String(value) } else if (kind === 'servername') { if (value && value !== options.host) name += String(value) } else if (kind === 'json') { if (value) name += JSON.stringify(value) } else if (value) name += String(value)
   }
+  // Set by the Electron half on a request Chromium would make there (`app.importCertificate`): its connections are kept
+  // apart from Node's own, which present no imported certificate.
+  if ((options as { [key: symbol]: unknown })[Symbol.for('orivon.tls.chromiumRequest')] === true) name += ':chromium'
   return name
 }
 
