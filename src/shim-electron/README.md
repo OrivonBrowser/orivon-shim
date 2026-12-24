@@ -574,7 +574,8 @@ page's selection; nothing in a page writes that clipboard.
 **Where the person allows reading, the mirror is filled from the system (`clipboard-read.ts`).** Nothing is read before
 the app calls a function that reads; the person is asked at the first such call that follows a click (`web-ask.ts`, the
 one way the package asks), and the system's text, HTML and PNG are then read at each such call, when the window gets the
-focus and after a copy, cut or paste in the page. A synchronous call answers what the mirror holds, so it can be old. An
+focus or becomes visible, and after a copy, cut or paste in the page. The permission is queried afresh each time: in
+Orivon an undecided one reads `denied`, and a status once answered never changes. A synchronous call answers what the mirror holds, so it can be old. An
 answer whose text is the mirror's is the same copy, which keeps the RTF and custom formats a page cannot read.
 
 **An image is its pixels per scale factor (`native-image.ts`, `image-codecs.ts`).** Premultiplied BGRA, as Skia keeps

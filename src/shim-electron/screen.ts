@@ -159,7 +159,6 @@ export function createScreen (realm: ScreenRealm): ElectronScreen {
     })
   }
 
-  let looked = false
   let asked = false
   const load = (): void => { realm.getScreenDetails?.().then((found) => { if (details === undefined) watch(found as ScreenDetails) }, () => {}) }
   /** Every display the page may know of, the person asked for them where this call follows a click. */
@@ -168,8 +167,7 @@ export function createScreen (realm: ScreenRealm): ElectronScreen {
       if (!asked && clicked(realm)) {
         asked = true
         load()
-      } else if (!looked) {
-        looked = true
+      } else {
         void permission(realm, 'window-management').then((status) => { if (status?.state === 'granted') load() })
       }
     }

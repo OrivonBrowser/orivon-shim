@@ -69,7 +69,6 @@ export function createPowerMonitor (realm: PowerRealm): ElectronPowerMonitor {
   /** What the system says, once a detector runs: since when the person is idle, and whether the screen is locked. */
   let system: { idleFrom: number | undefined, locked: boolean } | undefined
   let started = false
-  let looked = false
   let asked = false
 
   const start = (Found: DetectorClass): void => {
@@ -90,8 +89,7 @@ export function createPowerMonitor (realm: PowerRealm): ElectronPowerMonitor {
       asked = true
       // Asked while the click still counts.
       Found.requestPermission().then((answer) => { if (answer === 'granted') start(Found) }, () => {})
-    } else if (!looked) {
-      looked = true
+    } else if (!started) {
       void permission(realm, 'idle-detection').then((status) => { if (status?.state === 'granted') start(Found) })
     }
   }

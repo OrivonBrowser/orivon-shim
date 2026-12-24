@@ -11,8 +11,8 @@ const AT_NEXT_CLICK = 'With no click behind it, it is made at the next click, un
 /** What a read can know. */
 const MIRROR = 'Answers what the page knows at the call: what the app wrote, what was copied or cut on any of its pages, by the browser or ' +
   '`navigator.clipboard`, and what was last pasted into one. The person is asked to allow reading at the first such call that follows a click; ' +
-  'once allowed, the system\'s text, HTML and PNG are read when a read is called, the window gets the focus, or something is pasted or copied ' +
-  'in the page, so a call can answer what the clipboard held before. Without the permission, what another program copied is not there ' +
+  'once allowed, the system\'s text, HTML and PNG are read when a read is called, the window gets the focus or comes into view, or something ' +
+  'is pasted or copied in the page, so a call can answer what the clipboard held before. Without the permission, what another program copied is not there ' +
   'until it is pasted.'
 
 /** The row of the export `ClipboardItem`, which the clipboard's calls take and answer. */
