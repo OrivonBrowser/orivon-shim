@@ -8,7 +8,7 @@
 // real windows: run it under a virtual display (`xvfb-run`) where none should appear. electron-facts-main.cjs says
 // what a case is.
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -36,13 +36,22 @@ export function mergeFacts (previous: ElectronFacts | undefined, recorded: Elect
   return { electron: recorded.electron, platform: recorded.platform, facts }
 }
 
+/** What a recording writes for the folder a case ran in, so that the committed facts name no folder of the computer that recorded them. */
+const NEUTRAL = '/tmp/electron-facts'
+
+/** `text` with every path at or below `scratch` written below `NEUTRAL`. */
+export function neutralPaths (text: string, scratch: string): string {
+  return text.replaceAll(scratch, NEUTRAL)
+}
+
 /** The executable of the package in `folder`, which its `path.txt` names. */
 function executableIn (folder: string): string {
   return join(folder, 'dist', readFileSync(join(folder, 'path.txt'), 'utf8').trim())
 }
 
 function record (executable: string, name: string): { electron: string, platform: string, value: unknown } {
-  const scratch = mkdtempSync(join(tmpdir(), 'electron-facts-'))
+  // By its real path, which is how a case that asks gets it back.
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'electron-facts-')))
   try {
     const out = join(scratch, 'fact.json')
     const env = { ...process.env }
@@ -51,12 +60,15 @@ function record (executable: string, name: string): { electron: string, platform
     const home = join(scratch, 'home')
     Object.assign(env, { HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_CACHE_HOME: join(home, 'cache'), XDG_DATA_HOME: join(home, 'data'), ORIVON_FACTS_HOME: home })
     for (const each of [env.XDG_CONFIG_HOME, env.XDG_CACHE_HOME, env.XDG_DATA_HOME]) mkdirSync(each as string, { recursive: true })
+    // A case's own temporary folders are made inside, so they are named as the rest is.
+    env.TMPDIR = join(scratch, 'tmp')
+    mkdirSync(env.TMPDIR)
     // No name resolves, so a case reaches only what it serves on 127.0.0.1.
     const local = ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1', '--disable-background-networking', '--disable-component-update']
     const args = [`--user-data-dir=${join(scratch, 'profile')}`, ...local, MAIN, join(CASES_DIR, `${name}.cjs`), out]
     const run = spawnSync(executable, args, { env, stdio: 'inherit', timeout: 90_000 })
     if (run.status !== 0 || !existsSync(out)) throw new Error(`record-electron-facts: case ${name} failed (${String(run.error?.message ?? run.status ?? run.signal)})`)
-    return JSON.parse(readFileSync(out, 'utf8')) as { electron: string, platform: string, value: unknown }
+    return JSON.parse(neutralPaths(readFileSync(out, 'utf8'), scratch)) as { electron: string, platform: string, value: unknown }
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }

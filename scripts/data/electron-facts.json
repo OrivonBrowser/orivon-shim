@@ -1881,7 +1881,7 @@
           "value": {
             "id": "iblidehbhjdkjmbnjhmbjckfldbhiicn",
             "name": "n",
-            "path": "/dev/shm/orivon-heavy-tmp-3238487-gffwhr/electron-facts-ext-EzbOXo/mv4",
+            "path": "/tmp/electron-facts/tmp/electron-facts-ext-EzbOXo/mv4",
             "url": "chrome-extension://iblidehbhjdkjmbnjhmbjckfldbhiicn/",
             "version": "1",
             "manifest": {

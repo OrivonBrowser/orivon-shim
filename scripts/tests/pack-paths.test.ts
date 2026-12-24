@@ -1,4 +1,4 @@
-// No file the package ships holds a path of a developer's computer: in its text, or in the compiled test programs it
+// No file the package ships, and no recording under scripts/data/, holds a path of a developer's computer: in its text, or in the compiled test programs it
 // holds deflated in base64, where a compiler writes the path of a source it asserts in.
 
 import { execFileSync } from 'node:child_process'
@@ -13,10 +13,10 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url))
  * Home folders that are no developer's: a toolchain's placeholder (`user`, `web_user`), the builders of Node's own
  * TypeScript stripper (`node`, `.cargo`), and the account of the machine that builds the C library of the test programs.
  */
-const PATH = /\/home\/(?!user\b|web_user\b|node\b|\.cargo\b|orv\/)[\w.-]+\/|\/Users\/[\w.-]+\/|[A-Za-z]:\\+Users\\+[\w.-]+/
+const PATH = /[\w./-]*orivon-heavy-tmp[\w.-]*|\/home\/(?!user\b|web_user\b|node\b|\.cargo\b|orv\/)[\w.-]+\/|\/Users\/[\w.-]+\/|[A-Za-z]:\\+Users\\+[\w.-]+/
 
-/** What `package.json`'s `files` ships of the checkout's own files; `dist/` is built from `src/`. */
-const shipped = (file: string): boolean => /^(?:src|docs)\/|^(?:scripts\/wasix-run\.mjs|README\.md|NOTICE|SOURCE\.json)$/.test(file) && (!/\/tests\//.test(file) || /\/tests\/(?:support|fixtures)\//.test(file))
+/** What `package.json`'s `files` ships of the checkout's own files (`dist/` is built from `src/`), and the recordings. */
+const shipped = (file: string): boolean => /^(?:src|docs|scripts\/data)\/|^(?:scripts\/wasix-run\.mjs|README\.md|NOTICE|SOURCE\.json)$/.test(file) && (!/\/tests\//.test(file) || /\/tests\/(?:support|fixtures)\//.test(file))
 
 /** The programs a generated file holds deflated, as text. */
 function programs (text: string): string[] {
@@ -25,7 +25,7 @@ function programs (text: string): string[] {
   })
 }
 
-it('names no folder of a developer in what it publishes', () => {
+it('names no folder of a developer in what it publishes or records', () => {
   const files = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 26 }).split('\0').filter(shipped)
   expect(files.length).toBeGreaterThan(500)
   const found = files.flatMap((file) => {

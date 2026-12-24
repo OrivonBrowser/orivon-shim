@@ -2,7 +2,7 @@
 // of the tests does.
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { FACTS_FILE, caseNames, mergeFacts, type ElectronFacts } from '../record-electron-facts.ts'
+import { FACTS_FILE, caseNames, mergeFacts, neutralPaths, type ElectronFacts } from '../record-electron-facts.ts'
 
 describe('the recorded Electron facts', () => {
   it('hold an answer for every case, and none for a case that is gone', () => {
@@ -17,4 +17,9 @@ describe('the recorded Electron facts', () => {
     expect(merged).toEqual({ electron: '2', platform: 'linux', facts: { a: 'first', b: 'new', c: 'kept' } })
     expect(Object.keys(merged.facts)).toEqual(['a', 'b', 'c'])
   })
+})
+
+it('writes no folder of the computer that records into what a case answered', () => {
+  const answered = JSON.stringify({ path: '/var/work/electron-facts-Ab12/tmp/ext-Cd34/mv4', error: 'at /var/work/electron-facts-Ab12' })
+  expect(JSON.parse(neutralPaths(answered, '/var/work/electron-facts-Ab12'))).toEqual({ path: '/tmp/electron-facts/tmp/ext-Cd34/mv4', error: 'at /tmp/electron-facts' })
 })
