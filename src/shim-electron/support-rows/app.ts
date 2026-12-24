@@ -93,10 +93,10 @@ export const MEMBERS: readonly SupportRow[] = [
   ...of('app')('different', 'resolveProxy', 'Is `session.defaultSession.resolveProxy`.', 'as session.resolveProxy'),
   ...of('app')('different', 'setProxy', 'What the page\'s own file names is fetched by the browser on the person\'s own route, so the ' +
     'app\'s proxy does not hide it. Is `session.defaultSession.setProxy`.', 'as session.setProxy', { level: 'security' }),
-  ...of('app')('partial', 'importCertificate', 'Keeps a PKCS#12 file for the run, and answers `0`, a wrong password `-701`, a bad file `-708` and a missing one `-1`. ' +
-    'The shim\'s TLS connections that bring no certificate of their own offer it through `select-client-certificate`, which fires as each is made ' +
-    'whether or not the server asks, with no `webContents`; the browser\'s own requests do not use it.',
-    'kept for the run, for the shim\'s own connections'),
+  ...of('app')('partial', 'importCertificate', 'Keeps a PKCS#12 file for the run and calls back with Electron\'s codes. `net.request`, `net.fetch` and ' +
+    '`session.fetch` to another origin offer it through `select-client-certificate`, asked once for a host and port; Node\'s `tls` and `https` do not, ' +
+    'as in Electron. A window\'s loads and its pages\' `fetch` do not use it, the event fires whether or not the server asks, and its `webContents` is `null`.',
+    'kept for the run, for the app\'s net requests'),
   ...of('app')('inert', 'configureHostResolver setAccessibilitySupportEnabled setAccessibilitySupportFeatures setClientCertRequestPasswordHandler', 'Do nothing: name resolution and accessibility are the browser\'s, and it asks for a certificate password ' +
     'itself.', 'does nothing'),
   ...of('app')('inert', 'configureWebAuthn getCurrentActivityType getJumpListSettings invalidateCurrentActivity isActive isHidden isInApplicationsFolder isSecureKeyboardEntryEnabled moveToApplicationsFolder resignCurrentActivity setActivationPolicy setJumpList setSecureKeyboardEntryEnabled setToastActivatorCLSID setUserActivity showEmojiPanel startAccessingSecurityScopedResource startAppShimServer stopAppShimServer updateCurrentActivity runningUnderARM64Translation toastActivatorCLSID', 'Reads `undefined`: Electron has it on macOS or Windows only, and so it reads on Linux.', '', { level: 'full' }),
