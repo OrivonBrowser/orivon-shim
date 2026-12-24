@@ -107,7 +107,6 @@ describe('fs.watch of a picked folder the browser watches', () => {
   })
 
   it.each([
-    ['limit', 'ENOSPC'],
     ['notFound', 'ENOENT'],
     ['revoked', 'ENOENT']
   ])('ends with an error event when the browser refuses with %s', async (code, errno) => {
@@ -135,6 +134,43 @@ describe('fs.watch of a picked folder the browser watches', () => {
     await until(() => fake.watched().length === 1)
     fake.lose('revoked')
     expect(await failed).toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('asks again while the browser is busy, and watches', async () => {
+    const { fs, fake, folder } = await picked()
+    fake.refuse('limit')
+    const watcher = fs.watch(folder)
+    const { events, errors } = record(watcher)
+    await until(() => fake.calls.filter((call) => call.startsWith('watch')).length >= 2)
+    fake.refuse(undefined)
+    await until(() => fake.watched().length === 1)
+    await fake.handle.writeFile('new', bytes('x'))
+    await until(() => events.length === 1)
+    expect(events).toEqual(['rename new'])
+    expect(errors).toEqual([])
+    watcher.close()
+  })
+
+  it.each([
+    ['refuses every watch', async (fake: ReturnType<typeof createWatchingDirectoryHandle>) => { fake.refuse('limit') }],
+    ['ends a recursive watch that grew past it', async (fake: ReturnType<typeof createWatchingDirectoryHandle>) => {
+      await vi.advanceTimersByTimeAsync(10)
+      fake.lose('limit')
+    }]
+  ])('looks from time to time where the browser\'s limit %s', async (_name, meet) => {
+    const { fs, fake, folder } = await picked()
+    vi.useFakeTimers()
+    try {
+      const { events, errors } = record(fs.watch(folder, { recursive: true }))
+      await meet(fake)
+      await vi.advanceTimersByTimeAsync(10_000)
+      await fake.handle.writeFile('new', bytes('x'))
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(events).toEqual(['rename new'])
+      expect(errors).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('looks from time to time where the call has no method, as inside a Worker of an older browser', async () => {

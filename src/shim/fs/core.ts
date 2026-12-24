@@ -26,12 +26,13 @@ import { getOrivon } from '../orivon-global.js'
 import { direntNamed, direntOf, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
 import { descriptorPath } from './std-descriptors.js'
 import { checkTimes, diskTimes, dropTimesUnder, keepTimes, moveTimes, onDisk } from './times.js'
-import { creationMode, keepNewMode, permits } from './modes.js'
+import { creationMode, keepNewMode, permits, usualMode } from './modes.js'
 import { flushRecords, loadRecord, loadRecords, recordOf, setRecord } from './records.js'
 import { touch, touches } from './touch.js'
 import { dataKeyOf } from './store-keys.js'
 import { followRemoval, followRename } from './open-paths.js'
 import { isKeptLink } from './open-links.js'
+import { toFsError } from './errors.js'
 import { onWindows } from './host-system.js'
 import { renameWithOpenFiles } from './open-moves.js'
 import { pageHooks } from './page-hooks.js'
@@ -185,7 +186,7 @@ export async function doWriteFile (path: PathLike, data: unknown, options: Write
   await assertParentFolder(confined, path)
   const call = { syscall: 'open', path }
   await writeByPath(path, confined, bytes, call, async (at) => { await guarded(async () => { await getOrivon().fs.writeFile(at, bytes) }, call) })
-  if (made) { keepNewMode(confined, kept); await flushRecords() }
+  if (made) { keepNewMode(confined, kept, await madeAs(confined, kept, false)); await flushRecords() }
   if (bytes.length > PAGE_CAP) await largeSeen()
   announceWrite(confined, existed, nameUsed(path, confined))
 }
@@ -359,12 +360,19 @@ export async function doMkdir (path: PathLike, opts: MkdirOptions | undefined, c
   return first
 }
 
+/** The stat of what was just made, asked only where the mode to keep reads the same without a record. */
+async function madeAs (path: string, mode: number, directory: boolean): Promise<FileStat | undefined> {
+  if (mode !== usualMode(directory)) return undefined
+  return await guarded(async () => await getOrivon().fs.stat(path)).catch(() => undefined)
+}
+
 /** `mkdir`'s mode, kept for every folder the call made: `made` and those it lies in up to `first`. */
 async function keepFolderModes (mode: unknown, made: string, first: string): Promise<void> {
   const kept = creationMode(mode, true)
   if (kept === undefined) return
+  const disk = await madeAs(made, kept, true)
   for (let folder = made; ; folder = dirname(folder)) {
-    keepNewMode(folder, kept)
+    keepNewMode(folder, kept, disk, true)
     if (folder === first || folder === dirname(folder) || folder === '.') break
   }
   await flushRecords()
@@ -799,15 +807,32 @@ export async function doRename (from: PathLike, to: PathLike): Promise<void> {
     const [folder, file] = await Promise.all([source, target].map(async (path) => await guarded(async () => await fs.stat(path)).catch(() => undefined)))
     assertNoFolderOverFile(folder, file, from, to)
   }
+  /** Set where the open files were told of the rename as it was made (open-moves.ts). */
+  let followed = false
   const moved = await renameOne(source, target, call, async () => {
     const { fs } = getOrivon()
-    const rename = async (from: string, to: string): Promise<void> => { await fs.rename(from, to) }
-    await guarded(async () => { if (onWindows()) await renameWithOpenFiles(source, target, rename, async (path) => { await fs.rm(path) }); else await rename(source, target) }, call)
+    if (!onWindows()) {
+      await guarded(async () => { await fs.rename(source, target) }, call)
+      return
+    }
+    await loadRecords()
+    try {
+      await renameWithOpenFiles(source, target, {
+        rename: async (from, to) => { await fs.rename(from, to) },
+        rm: async (path) => { await fs.rm(path) },
+        exists: async (path) => await fs.stat(path).then(() => true, (error: unknown) => {
+          if ((error as { code?: unknown }).code === 'notFound') return false
+          throw error
+        })
+      }, () => { followRename(source, target); followed = true })
+    } catch (error) {
+      throw toFsError(error, call)
+    }
   })
   if (!moved) return
   pageHooks.moved(source, target)
   await loadRecords()
-  followRename(source, target)
+  if (!followed) followRename(source, target)
   moveTimes(source, target)
   await flushRecords().catch(() => {})
   announce(source, 'rename', true)

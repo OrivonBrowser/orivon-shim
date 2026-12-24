@@ -58,7 +58,8 @@ not announced to `fs.watch` (`notices.ts`). An id no pick answers (the page relo
 **In a Worker a picked path is the page's** ([`picked-elsewhere.ts`](picked-elsewhere.ts),
 [`../worker/served-picks.ts`](../worker/served-picks.ts)). The dialog ran in the page, so a forked child's or a worker
 thread's own table has no such id: the asynchronous calls, streams, open files and `fs.watch` cross to the page as the
-Worker's other `orivon.*` calls do, through every Worker in between. The `*Sync` forms there do not: they are `ENOENT`, as
+Worker's other `orivon.*` calls do, through every Worker in between, and from a child the child host runs
+([`../worker/picked-link.ts`](../worker/picked-link.ts)), where a watcher looks for itself. The `*Sync` forms there do not: they are `ENOENT`, as
 `existsSync` answers false.
 
 **The directories above the app's files are answered locally** ([`ancestors.ts`](ancestors.ts)). Provisional, AI recommendation: `/` and
@@ -505,12 +506,15 @@ a name that came, went or moved is `rename`; new content is `change`, or `rename
 file therefore says `rename` alone, where Node on Linux adds a `change`. The app's own writes are heard from the browser
 alone, so once. When the browser lost track of a part, every name below it is listed (at most 200 listings) and told as
 `rename`. A watched file is its folder watched, filtered to its name. The watched folder going away says `rename` with its
-name and then nothing, as Node does; the browser's limit and a lost pick end the watcher with `'error'`. `watchFile` of a
+name and then nothing, as Node does; a lost pick ends the watcher with `'error'`. A call refused `limit` is asked again as the
+shim's other calls are, and one still refused, or a recursive watch grown past the browser's number of folders, goes on by
+looking (below). `watchFile` of a
 file there makes its `stat` when the watch says so, and once a minute besides.
 
 **Where the browser has no watch, and in a picked file, a watcher looks for itself** ([`watch-picked.ts`](watch-picked.ts)):
 every two seconds it lists what it watches and reads size and time, at most 200 entries a look, and tells what changed as
-`rename` or `change`. The first look only records.
+`rename` or `change`. The first look only records. A look at the watched path itself refused `denied` or `closed` (the pick
+was taken back) ends the watcher with `'error'`; any other failed look is tried again at the next.
 
 **`fs.watchFile` polls with `stat`, as Node's does** ([`watch-file.ts`](watch-file.ts)). It is libuv's `uv_fs_poll` told in
 JavaScript: the first `stat` is made at once, the next an `interval` after it began (5007 ms unless given, less the time the
@@ -555,7 +559,9 @@ file's place, so there both are looked at first and the answer is `ENOTDIR`.
 WASI hosts share; [`open-moves.ts`](open-moves.ts)): an open file in the way is moved aside, its name taken, and then removed,
 and the open files of a renamed folder are closed and opened again by their new names, their calls waiting meanwhile. This
 covers files this realm opened with `fs.open` or `fs.promises.open`, in the app's files or a picked folder. A file another
-Worker, page or program holds open, one opened by `openSync` alone, and `renameSync` still fail `EPERM` or `EACCES` there.
+Worker, page or program holds open, one opened by `openSync` alone, and `renameSync` still fail there, with the browser's
+`code` `denied` and no errno. Renames take turns. Where the system refuses even to put a file moved aside back under its
+name, it stays whole beside it as `<name>.replaced-<id>`.
 
 ## Large files on the page
 

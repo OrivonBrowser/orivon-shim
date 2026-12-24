@@ -86,7 +86,9 @@ async function copyThroughHandles (from: string, to: string, flags: number): Pro
   if (target !== undefined) setRecord(keyOf(target.identity), null)
   const mode = modeOf(source.identity, false, source.stat)
   // A file written over keeps the disk's own mode, so the source's is kept wherever that differs.
-  if (mode !== (diskModeOf(target?.stat) ?? FILE_MODE)) keepNewMode(await confine(to, 'copyfile'), mode)
+  // A new destination was made with the system's umask, which may not be the source's mode.
+  const disk = target?.stat ?? (mode === FILE_MODE ? (await foundIfExists(to))?.stat : undefined)
+  if (mode !== (diskModeOf(disk) ?? FILE_MODE)) keepNewMode(await confine(to, 'copyfile'), mode, disk)
   await flushRecords()
 }
 

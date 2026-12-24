@@ -107,3 +107,48 @@ describe('fs.watch of a picked folder, recursive', () => {
     watcher.close()
   })
 })
+
+describe('fs.watch of a picked folder that is taken back', () => {
+  async function watched () {
+    const { fs } = await loadShim('worker')
+    const { registerPickedDirectory } = await import('../../../shim-electron/picked-paths.js')
+    const fake = createFakeDirectoryHandle()
+    let code: string | undefined
+    const refusing = <A extends unknown[], R>(call: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => {
+      if (code !== undefined) throw Object.assign(new Error(code), { name: 'OrivonError', code })
+      return await call(...args)
+    }
+    const folder = registerPickedDirectory({ ...fake.handle, stat: refusing(fake.handle.stat), readdir: refusing(fake.handle.readdir) as DirectoryHandle['readdir'] })
+    vi.useFakeTimers()
+    const errors: Error[] = []
+    const events: unknown[] = []
+    const watcher = fs.watch(folder, (kind, name) => { events.push([kind, name]) })
+    watcher.on('error', (error: Error) => { errors.push(error) })
+    await vi.advanceTimersByTimeAsync(2000)
+    return { fake, errors, events, watcher, refuse: (next?: string) => { code = next } }
+  }
+
+  it.each(['denied', 'closed'])('ends with an error when a look is refused as %s', async (code) => {
+    const { fake, errors, events, refuse } = await watched()
+    refuse(code)
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(errors.map((error) => (error as NodeJS.ErrnoException).code)).toEqual(['ENOENT'])
+    expect(events).toEqual([])
+    const looks = fake.calls.length
+    refuse()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(fake.calls.length).toBe(looks)
+  })
+
+  it('goes on after a look that failed otherwise', async () => {
+    const { fake, errors, events, refuse, watcher } = await watched()
+    refuse('unreachable')
+    await vi.advanceTimersByTimeAsync(4000)
+    refuse()
+    await fake.handle.writeFile('new.txt', new TextEncoder().encode('one'))
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(errors).toEqual([])
+    expect(events).toEqual([['rename', 'new.txt']])
+    watcher.close()
+  })
+})
