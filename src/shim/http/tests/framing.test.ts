@@ -62,7 +62,8 @@ async function serve (http: any, writes: readonly string[], options: object = {}
   // each kind is compared in its own order.
   const kind = (event: unknown): string => String((event as unknown[])[0])
   events.sort((a, b) => kind(a).localeCompare(kind(b)))
-  return { events, reply: reply.replace(/\r\n(Keep-Alive): [^\r]*/g, '') }
+  // The two servers answer at different moments: that a response is dated is compared, not the second it names.
+  return { events, reply: reply.replace(/\r\n(Keep-Alive): [^\r]*/g, '').replace(/\r\nDate: [^\r]*/g, '\r\nDate: (now)') }
 }
 
 /** What a request sees of the bytes its server answers. */
