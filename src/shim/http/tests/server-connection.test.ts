@@ -269,24 +269,33 @@ describe('server.close()', () => {
   })
 
   it('closes idle connections at once, and turns away one that connects while it is closing', async () => {
-    const { server, port } = await startServer((_req, res) => { setTimeout(() => res.end('x'), 300) })
+    let answer = (): void => {}
+    const { server, port } = await startServer((_req, res) => { answer = () => { res.end('x') } })
+    let taken = 0
+    server.on('connection', () => { taken++ })
+    let asked = false
+    server.on('request', () => { asked = true })
     const idle = connect(port, '127.0.0.1')
-    await new Promise((r) => idle.once('connect', r))
+    idle.on('error', () => {})
     const busy = fetchFrom(port, '/')
-    await new Promise((r) => setTimeout(r, 80))
+    // Both are the server's before it closes: one it has not taken yet is reset with the listener.
+    await waitFor(() => taken === 2 && asked)
     const idleClosed = new Promise<void>((resolve) => idle.once('close', () => resolve()))
     server.close()
     await idleClosed
     const late = await rawExchange(port, GET('/', 'Connection: close\r\n'), { timeoutMs: 300 }).catch(() => ({ data: '', closed: true }))
     expect(late.data).toBe('')
+    answer()
     expect((await busy).text).toBe('x')
   })
 
   it('closeAllConnections() drops a request in flight', async () => {
     const closes: string[] = []
     const { server, port } = await startServer((_req, res) => { res.on('close', () => closes.push('res close')) })
+    let asked = false
+    server.on('request', () => { asked = true })
     const pending = rawExchange(port, GET('/'), { timeoutMs: 1500 })
-    await new Promise((r) => setTimeout(r, 100))
+    await waitFor(() => asked)
     server.closeAllConnections()
     expect((await pending).closed).toBe(true)
     expect(closes).toEqual(['res close'])
@@ -301,8 +310,10 @@ describe('server.close()', () => {
   it('a second close() while the first waits for a request only adds a callback', async () => {
     const { server, port } = await startServer((_req, res) => { setTimeout(() => res.end('done'), 150) })
     const order: string[] = []
+    let asked = false
+    server.on('request', () => { asked = true })
     const inflight = fetchFrom(port, '/')
-    await new Promise((r) => setTimeout(r, 50))
+    await waitFor(() => asked)
     server.close(() => order.push('first'))
     server.close(() => order.push('second'))
     expect((await inflight).text).toBe('done')
