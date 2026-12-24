@@ -1,6 +1,7 @@
 // The properties of a `webContents` that read and set what its methods do, and the ones a tab's page has no more than
 // one answer to: no `<webview>` hosts it (a guest's names its host, `webview-guests.ts`), no developer tools are open over it, and no window of the app's opened it.
 
+import { pageFocused } from './focus-order.js'
 import type { WebFrameMain } from './web-frame-main.js'
 
 type Contents = Record<string, any> & { readonly mainFrame: WebFrameMain }
@@ -19,7 +20,7 @@ const fixed = (value: null): PropertyDescriptor => ({ configurable: true, enumer
 function focusedFrame (main: WebFrameMain, realm: object | undefined): WebFrameMain | null {
   let frame = main
   let document = (realm as { document?: Document } | undefined)?.document
-  if (document?.hasFocus?.() !== true) return null
+  if (document === undefined || !pageFocused(document)) return null
   for (;;) {
     const active = document.activeElement as (Element & { contentDocument?: Document | null }) | null
     if (active === null || (active.tagName !== 'IFRAME' && active.tagName !== 'FRAME')) return frame
