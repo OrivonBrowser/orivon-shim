@@ -32,7 +32,8 @@ describe('Notification as a card', () => {
     const { Notification, drawn, made } = setup('granted')
     new Notification({ actions: [{ type: 'button', text: 'Yes' }] }).show()
     new Notification({ hasReply: true }).show()
-    expect(drawn).toHaveBeenCalledTimes(2)
+    // Each looks at the document twice: whether the page is in sight, and to draw.
+    expect(drawn).toHaveBeenCalledTimes(4)
     expect(made).not.toHaveBeenCalled()
   })
 
