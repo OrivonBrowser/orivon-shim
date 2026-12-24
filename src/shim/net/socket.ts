@@ -648,7 +648,10 @@ class NetSocket extends adoptable(Duplex) {
     const close = async (): Promise<void> => { await handle.close() }
     const accepted = this.resetOnDestroy ? undefined : this.sendAccepted()
     let teardown: Promise<unknown>
-    if (accepted !== undefined) {
+    if (this.resetOnDestroy && typeof handle.reset === 'function') {
+      // The handle's own reset drops a write under way, so nothing is waited for before the close that frees it.
+      teardown = handle.reset().catch(() => {}).then(close)
+    } else if (accepted !== undefined) {
       // What was written goes out before the close, as the kernel's buffer does; a peer that takes none of it is not waited for.
       teardown = Promise.race([accepted, new Promise<void>((resolve) => { setTimeout(resolve, ACCEPTED_WAIT_MS) })])
         .catch(() => {}).then(close)

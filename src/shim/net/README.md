@@ -117,6 +117,10 @@ Node's refusal before the dial. The browser gives no port of the app's choosing 
 proxy or tunnel, and on Linux and Windows a port that the program listens on cannot also be connected from. A browser
 without the option is asked nothing and checks nothing.
 
+**`resetAndDestroy()` is the handle's `reset`** where the browser has it: an RST, with what was not sent dropped, a
+write under way included, so the peer reads `ECONNRESET`. Without it the write side is aborted, which waits for a write
+under way. `destroy()` sends a FIN, and so do `closeAllConnections` and the other closes of `http`, as Node's do.
+
 **The `blockList` option screens the addresses this folder can see, and checks the one the browser picks once it is connected**
 ([`block-list-option.ts`](block-list-option.ts)). `net.connect`, `new net.Socket`, `net.createServer` and `tls.createServer`
 take a `net.BlockList`, check it as Node does (a falsy value is no option, any other value that is no `BlockList` is
