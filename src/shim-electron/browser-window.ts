@@ -60,6 +60,11 @@ import { createGuests, type Guests, type Preferences } from './webview-guests.js
 import { arrivedAddress, electronEvent, failedLoad, matchPage, type PageSeat, type PageWindow } from './window-load.js'
 import { createPageOpens } from './window-open.js'
 import { ASK_PAGE, pageRefuses } from './unload-ask.js'
+import { PARTITION_ROOT } from './session-storage.js'
+import { hasSystemWindows, openSystemWindow } from './window-system.js'
+
+/** What a window does once the person has closed its window of the system. */
+const GONE = Symbol('orivon.electron.windowGone')
 
 /** The options a window reads. Every other one is accepted and has no effect: there is no window to shape. */
 interface WindowOptions {
@@ -122,6 +127,8 @@ const pageHasNode = (preferences: WindowOptions['webPreferences']): boolean =>
 export interface WindowPlaces {
   /** `true` once the first window has closed, and the tab's page with it. */
   readonly tabClosed: () => boolean
+  /** `true` for a window of the system, whose `place` is in its own document. */
+  readonly own?: (window: unknown) => boolean
   /** The painted window that has the focus; `undefined` while the first window has it. */
   readonly active: () => object | undefined
   /** The box of a painted window's page in the tab; `null` while the window is not on screen. */
@@ -236,7 +243,10 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       const window = BrowserWindow.fromWebContents(opener)
       return window === null ? undefined : { window, webPreferences: (window[STATE].options as WindowOptions).webPreferences ?? {} }
     },
-    viewOf: (window) => ((window as BrowserWindow)[STATE].painted?.frame as HTMLIFrameElement | undefined)?.contentWindow ?? undefined,
+    viewOf: (window) => {
+      const half = (window as BrowserWindow)[STATE].painted
+      return half?.system?.window ?? (half?.frame as HTMLIFrameElement | undefined)?.contentWindow ?? undefined
+    },
     report: env.report
   })
   const pageEnv: WindowEnv = env.config === null ? env : { ...env, openPage: opens.open }
@@ -252,6 +262,63 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     const page = listedPage(address, listed, served)
     if (served && page === undefined) return true
     return page !== undefined && (manyPages || page !== listed[0])
+  }
+
+  /** The pages this site's windows keep in the tab: ones a window of the system could not serve (`hide`, a kept `close`, views). */
+  const KEPT = `${PARTITION_ROOT}painted-windows`
+  const kept = (): string[] => {
+    try {
+      const list = JSON.parse((env.global as { localStorage?: Storage }).localStorage?.getItem(KEPT) ?? '[]') as unknown
+      return Array.isArray(list) ? list as string[] : []
+    } catch { return [] }
+  }
+  const keepPainted = (url: string): void => {
+    const path = new URL(url).pathname
+    try { (env.global as { localStorage?: Storage }).localStorage?.setItem(KEPT, JSON.stringify([...new Set([...kept(), path])])) } catch {}
+  }
+  /** Set once the person refused a window: none is asked for again until the tab is loaded anew. */
+  let unasked = false
+
+  /**
+   * A window of the system for `window`'s first page, at `url`, where it is one a person would be shown apart: made
+   * during a click or a key press, with a frame, not modal, and large enough to read.
+   */
+  const systemFor = (window: BrowserWindow) => (url: string) => {
+    const half = window[STATE].painted
+    const given = window[STATE].options as { frame?: unknown, transparent?: unknown, focusable?: unknown }
+    if (half === undefined || unasked || !hasSystemWindows(env.orivon) || (env.global.navigator as { userActivation?: { isActive?: boolean } } | undefined)?.userActivation?.isActive !== true ||
+      given.frame === false || given.transparent === true || given.focusable === false || half.settings.modal ||
+      half.settings.width < 360 || half.settings.height < 240 || kept().includes(new URL(url).pathname)) return undefined
+    const { width, height, x, y } = half.settings
+    const place = openSystemWindow(env.global, url, { width, height, x, y })
+    if (place === undefined) {
+      unasked = true
+      return undefined
+    }
+    half.system = place
+    stack.paint()
+    return {
+      place,
+      looked: () => { window[STATE].painted?.looked() },
+      refused: () => {
+        unasked = true
+        half.system = undefined
+        stack.paint()
+      },
+      gone: () => { window[GONE]() }
+    }
+  }
+
+  /** The window's page leaves its window of the system for a frame, and stays in the tab from then on. */
+  const home = (window: BaseWindow): void => {
+    const half = window[STATE].painted
+    const seat = window[STATE].seat
+    if (half?.system === undefined) return
+    const at = (half.system.window as unknown as { location?: Location }).location?.href
+    if (at !== undefined && at !== 'about:blank') keepPainted(at)
+    half.system = undefined
+    seat?.home?.()
+    stack.paint()
   }
 
   /** The script a page that is not the app's own starts with. */
@@ -281,6 +348,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       return () => { frames.delete(element) }
     },
     closed: () => { window.destroy() },
+    system: full ? undefined : systemFor(window),
     framed: full
       ? (element) => {
           tabElement = element
@@ -410,6 +478,7 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       title: () => window.getTitle(),
       icon: () => iconOf(window),
       close: () => { window.close() },
+      home: () => { home(window) },
       unplaced: unplaced(given),
       frameless: given.frame === false || (given.titleBarStyle !== undefined && given.titleBarStyle !== 'default')
     }, readSettings(given), state.shown, parentFor(given.parent))
@@ -515,13 +584,36 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       env.app.windowCreated(this)
     }
 
+    /** The person closed the window of the system: it is gone, so a listener that keeps the window gets it back in the tab, hidden. */
+    [GONE] (): void {
+      if (this[STATE].destroyed) return
+      const event = electronEvent()
+      this.emit('close', event)
+      if (this[STATE].destroyed) return
+      if (!event.defaultPrevented) { this.closed(); return }
+      // `hide` from the listener has done this already.
+      const half = this[STATE].painted
+      if (half?.system !== undefined) {
+        this[STATE].shown = false
+        half.shown = false
+        stack.leave(half)
+        home(this)
+      }
+    }
+
     override getTitle (): string {
       if (this[STATE].painted === undefined) return this.webContents.getTitle()
       return this[STATE].title ?? (this.webContents.getTitle() || super.getTitle())
     }
 
     override setTitle (title: string): void {
-      if (this[STATE].painted !== undefined) { super.setTitle(title); return }
+      const half = this[STATE].painted
+      if (half !== undefined) {
+        super.setTitle(title)
+        const own = half.system === undefined ? undefined : this[STATE].seat?.realm()?.document
+        if (own !== undefined) own.title = String(title)
+        return
+      }
       const document = this[STATE].seat?.realm()?.document
       if (document !== undefined) document.title = String(title)
     }
@@ -622,6 +714,8 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
       return { x: 0, y: 0, width: view.innerWidth ?? 0, height: view.innerHeight ?? 0, shown: true, z: 2147483000, opacity: 1, inert: stack.blocked('tab') }
     }
     const half = state.painted
+    // A view is drawn in the tab: a window that has one is painted there.
+    if (half?.system !== undefined && views.draws(window as unknown as BrowserWindowLike)) env.task(() => { home(window) })
     return half === undefined ? undefined : stack.area(half)
   }
 
@@ -661,6 +755,8 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     }),
     area: (host) => {
       const window = windowOf(host)
+      // A `<webview>`'s guest is drawn in the tab too.
+      if (window?.[STATE].painted?.system !== undefined) env.task(() => { home(window) })
       return window === undefined ? views.areaOf(host) : areaOf(window)
     },
     focused: (host) => { stack.focus(windowOf(host)?.[STATE].painted ?? null) },
@@ -713,7 +809,8 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
    */
   const adopt = (frame: FrameJoin): FrameSeat => {
     const { href, pathname } = frame.global.location ?? { href: '', pathname: '' }
-    const element = frame.global.frameElement
+    // A window of the system is matched by itself, as a frame is by its element.
+    const element = frame.global.frameElement ?? (frames.has(frame.global) ? frame.global : null)
     let entry = element == null ? undefined : frames.get(element)
     if (entry === undefined) {
       const at = waiting.findIndex((waited) => element == null ? matchPage(href, [waited]) !== undefined : waited.element === element)
@@ -731,13 +828,15 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     if (!entry.webSecurity) beside.openToOtherOrigins?.(frame.global, entry.contents)
     // What the page's own `window.close()` closes is its window, as in Electron.
     const owner = entry.owner as BrowserWindowLike & { close?: () => void }
+    const browserClose = (frame.global as { close?: () => void }).close?.bind(frame.global)
     if (owner.close !== undefined) (frame.global as { close?: () => void }).close = () => { if ((entry.owner as { isDestroyed?: () => boolean }).isDestroyed?.() !== true) owner.close?.() }
     const opener = opens.openerOf(entry.owner)
     const realm = frame.global
-    if (opener !== undefined) Object.defineProperty(realm, 'opener', { configurable: true, enumerable: true, writable: true, value: opener })
+    // A window main made has no opener in Electron, and a window of the system has the tab for one until told.
+    if (opener !== undefined || element === frame.global) Object.defineProperty(realm, 'opener', { configurable: true, enumerable: true, writable: true, value: opener ?? null })
     beside.pageRealm?.(frame.global, entry.contents)
     guests.join(frame.global, entry.contents)
-    entry.join(frame)
+    entry.join(element === frame.global && browserClose !== undefined ? { ...frame, close: browserClose } : frame)
     return { window: entry.owner, ipcRenderer: sideOf(entry.contents).ipcRenderer }
   }
 
@@ -747,7 +846,8 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     tab,
     ipcRenderer: sideOf(tab).ipcRenderer,
     all: (): readonly BrowserWindow[] => BrowserWindow.getAllWindows(),
-    adopt
+    adopt,
+    expects: (global: RealmGlobal) => frames.has(global)
   }
   VIEWS.set(model, views)
   const half = (window: unknown): PaintedWindow | undefined => (window as { [STATE]?: State } | null | undefined)?.[STATE]?.painted
@@ -756,9 +856,16 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
     return painted?.visible === true && !painted.minimized ? painted : undefined
   }
   PLACES.set(model, {
+    own: (window) => half(window)?.system !== undefined,
     tabClosed: () => tabClosed,
     active: () => stack.active?.source.window,
-    place: (window) => onScreen(window)?.local() ?? null,
+    place: (window) => {
+      const painted = onScreen(window)
+      if (painted?.system === undefined) return painted?.local() ?? null
+      // Measured in its own document, not the tab's.
+      const { width, height } = painted.local()
+      return { x: 0, y: 0, width, height }
+    },
     realm: (window) => {
       if (onScreen(window) === undefined) return undefined
       const realm = (window as { [STATE]: State })[STATE].seat?.realm()

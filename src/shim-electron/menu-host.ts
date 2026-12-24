@@ -37,6 +37,8 @@ export interface MenuHostDeps {
   readonly places?: {
     /** `true` once the first window has closed. */
     readonly tabClosed?: () => boolean
+    /** `true` for a window of the system, whose `place` is in its own document. */
+    readonly own?: (window: unknown) => boolean
     readonly active: () => object | undefined
     readonly place: (window: unknown) => Box | null
     readonly realm: (window: unknown) => { readonly document?: unknown } | undefined
@@ -157,8 +159,14 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
   const held = (): boolean => deps.page.held === true && placeOf(current()) === undefined
   const focus = createMenuFocus(() => global.document)
 
+  /** The realm of a window of the system, which what is drawn for it is drawn in. */
+  const apartRealm = (window: unknown): typeof global | undefined =>
+    deps.places?.own?.(window) === true ? deps.places.realm(window) as unknown as typeof global : undefined
+
   const barMode = (): BarMode => {
     const window = current()
+    // A window of the system has no bar drawn: its menu's accelerators and `popup` work in it.
+    if (deps.places?.own?.(window) === true) return 'none'
     const menu = menuOf(window)
     const state = stateOf(window)
     if (menu === null || placeOf(window) === null || barItems(menu).length === 0 || frameless(window) || state.hidden) return 'none'
@@ -223,10 +231,11 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
   }
 
   const show = (menu: ElectronMenu, at: { x: number, y: number }, more: { index?: number, place?: Box | undefined, positioningItem?: number | undefined, window: unknown, callback?: (() => void) | undefined }): void => {
-    const document = global.document
+    const own = apartRealm(more.window)
+    const document = (own ?? global).document
     if (document === undefined) return
     const shown = new Set<ElectronMenu>()
-    const dropdown = drawDropdown(layerNow(), document, menu, {
+    const dropdown = drawDropdown(own === undefined ? layerNow() : createPageLayer(own, deps.theme() ?? PLAIN_THEME), document, menu, {
       ...at,
       positioningItem: more.positioningItem,
       top: more.index === undefined || more.place !== undefined ? undefined : BAR_HEIGHT,
@@ -345,6 +354,8 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
   let was: { window: unknown, place: string } | undefined
   deps.places?.onChange(() => {
     const window = current()
+    const own = apartRealm(window)
+    if (own !== undefined) keys.add(own as unknown as Window)
     const place = JSON.stringify(placeOf(window) ?? null)
     if (was !== undefined && was.window === window && was.place === place) return
     const other = was?.window !== window
@@ -500,6 +511,8 @@ export function createMenuHost (deps: MenuHostDeps): MenuClasses {
     const given = typeof options.x === 'number' && typeof options.y === 'number'
     // Keys are read while a menu is open, whether or not the app set one.
     keys.listen(true)
+    const own = apartRealm(window)
+    if (own !== undefined) keys.add(own as unknown as Window)
     show(menu, given ? { x: (place?.x ?? 0) + (options.x as number), y: (place?.y ?? 0) + (options.y as number) } : { x: pointer.clientX, y: pointer.clientY }, {
       window,
       positioningItem: options.positioningItem === undefined ? undefined : Math.max(0, drawnItems(menu).indexOf(menu.items[options.positioningItem] as ElectronMenuItem)),

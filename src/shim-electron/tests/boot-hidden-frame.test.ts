@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { startBoot } from '../boot.js'
 import type { BootConfig } from '../boot-contract.js'
+import { tabOf } from '../hidden-frame.js'
 import { RUNTIME_GLOBAL, type BootEnv, type FrameJoin, type ProcessLike, type RuntimeApi, type RuntimeGlobal } from '../seams.js'
 import { openPage, until, type HeldPage, type PageOptions } from './support/held-page.js'
 
@@ -143,5 +144,48 @@ describe('the boot in a hidden frame', () => {
     // The tab's own page says the opposite, so the answer is the frame's page's and not the first page's.
     await startBoot(frame.global, { ...CONFIG, pages: [{ path: 'index.html', hidden: false, require: !wanted }, { path: 'windows/worker.html', hidden: true, require: wanted }] }).done
     expect(frame.global.require).toBe(wanted ? frameRequire : undefined)
+  })
+})
+
+describe('the boot in a window of the system the tab opened', () => {
+  /** A window whose `opener` is `tab`, which the tab's runtime expects or not. */
+  async function opened (tab: HeldPage, expected: boolean): Promise<{ page: HeldPage, closed: () => number, look: () => void }> {
+    ;(tab.global[RUNTIME_GLOBAL] as RuntimeGlobal).runtime!.expects = () => expected
+    const page = await openPage({ html: '<html><head></head><body></body></html>', url: 'http://site.test/worker.html', files: { 'orivon-electron/runtime.js': 'startRuntime()' } })
+    pages.push(page)
+    let closes = 0
+    const looks: Array<() => void> = []
+    Object.assign(page.view, { close: () => { closes++ }, setInterval: (run: () => void) => { looks.push(run) }, clearInterval: () => {} })
+    const openedView = page.view
+    Object.defineProperty(openedView, 'opener', { configurable: true, value: tab.global })
+    return { page, closed: () => closes, look: () => { for (const run of looks) run() } }
+  }
+
+  it('finds the tab\'s runtime through opener and joins, and closes itself once the tab\'s runtime is gone', async () => {
+    const joined: FrameJoin[] = []
+    const tab = await tabWithRuntime(joined)
+    const { page, closed, look } = await opened(tab, true)
+    Object.assign(page.view, {
+      startRuntime: () => {
+        const slot = page.global[RUNTIME_GLOBAL] as RuntimeGlobal
+        ;(tab.global[RUNTIME_GLOBAL]?.runtime as RuntimeApi).adopt({ global: page.global, page: slot.env.page })
+        slot.runtime = {} as RuntimeApi
+      }
+    })
+    startBoot(page.global, CONFIG)
+    await until('the seat', () => joined.length === 1)
+    look()
+    expect(closed()).toBe(0)
+    tab.global[RUNTIME_GLOBAL] = { env: {} as BootEnv, runtime: {} as RuntimeApi }
+    look()
+    expect(closed()).toBe(1)
+  })
+
+  it('is no window of the app where the tab does not expect it', async () => {
+    const joined: FrameJoin[] = []
+    const tab = await tabWithRuntime(joined)
+    const { page } = await opened(tab, false)
+    expect(tabOf(page.global)).toBeUndefined()
+    expect(joined).toEqual([])
   })
 })

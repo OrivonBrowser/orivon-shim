@@ -27,18 +27,29 @@ export interface HiddenFrame {
   readonly height?: unknown
 }
 
+export interface TabOf {
+  readonly tab: RealmGlobal
+  readonly runtime: RuntimeApi
+  /** `true` for a window of the system (`window-system.ts`), which its `opener` reaches and not its `parent`. */
+  readonly apart: boolean
+}
+
 /**
- * The tab's realm and its runtime, when `global` is a frame of a page whose boot has loaded one: the realm of a later
- * window's page. `undefined` for the tab itself, for a parent with no runtime, and for a parent of another origin.
+ * The tab's realm and its runtime, when `global` is a later window's page: a frame of a page whose boot has loaded one,
+ * or a window that tab opened for a window of the app's. `undefined` for the tab itself, for any other window a page
+ * opened, for a parent with no runtime, and for one of another origin.
  */
-export function tabOf (global: RealmGlobal): { readonly tab: RealmGlobal, readonly runtime: RuntimeApi } | undefined {
+export function tabOf (global: RealmGlobal): TabOf | undefined {
   try {
-    const tab = global.parent
-    if (tab === undefined || tab === global) return undefined
+    const above = global.parent
+    const apart = above === undefined || above === global
+    const tab = apart ? (global as { opener?: RealmGlobal | null }).opener : above
+    if (tab === undefined || tab === null || tab === global) return undefined
     const runtime = tab[RUNTIME_GLOBAL]?.runtime
-    return runtime === undefined || runtime === null ? undefined : { tab, runtime }
+    if (runtime === undefined || runtime === null || (apart && runtime.expects?.(global) !== true)) return undefined
+    return { tab, runtime, apart }
   } catch {
-    // A parent of another origin: nothing of it can be read, so this page is no frame of the app's.
+    // A parent of another origin: nothing of it can be read, so this page is no window of the app's.
     return undefined
   }
 }

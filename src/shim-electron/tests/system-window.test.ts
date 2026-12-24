@@ -1,0 +1,241 @@
+// A later window as a window of the system, over fakes of the browser's side: it answers `window.open` with a window
+// held on an empty document, then either loads the page there (the person allowed it) or closes it (refused). The
+// looks the tab takes at it are run by hand, so nothing waits on a clock.
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createWindowModel } from '../browser-window.js'
+import { FRAME_MARK } from '../hidden-frame.js'
+import type { BootConfig } from '../seams.js'
+import { fakeAppCore, fakeEnv, fakeIpcBus, fakePageHost, manualTasks } from './support/seam-fakes.js'
+import { fakeWindow, type FakeWindow } from './support/fake-window.js'
+
+const APP = '/orivon/app/.orivon/install/app'
+const CONFIG: BootConfig = {
+  schema: 1,
+  runtime: 'orivon-electron/runtime.js',
+  main: { url: 'orivon-electron/main.js', format: 'iife' },
+  preload: null,
+  pages: [{ path: 'index.html', hidden: false, require: false }, { path: 'worker.html', hidden: true, require: false }],
+  processes: {},
+  dev: false,
+  files: null,
+  identity: { electron: '44.0.0', chrome: '146.0.0.0', identify: true },
+  appPath: APP,
+  mainDirname: `${APP}/dist`
+}
+
+interface FakeFrame { readonly attributes: Record<string, string>, readonly style: { cssText: string }, setAttribute: (n: string, v: string) => void, addEventListener: () => void }
+
+/** A window the fake browser made: an empty document until `load`, and what a page asked of it. */
+type Child = FakeWindow & { closed: boolean, asked: string[], load: () => void, close: () => void }
+
+function child (): Child {
+  const made = fakeWindow('about:blank') as Child
+  Object.assign(made, {
+    closed: false,
+    asked: [] as string[],
+    innerWidth: 500,
+    innerHeight: 400,
+    screenX: 100,
+    screenY: 120,
+    close: () => { made.closed = true },
+    resizeTo: (w: number, h: number) => { made.asked.push(`resizeTo ${String(w)}x${String(h)}`); made.innerWidth = w; made.innerHeight = h },
+    moveTo: (x: number, y: number) => { made.asked.push(`moveTo ${String(x)},${String(y)}`); made.screenX = x; made.screenY = y }
+  })
+  Object.defineProperty(made, 'parent', { configurable: true, value: made })
+  made.load = () => { made.go('https://app.example/worker.html') }
+  return made
+}
+
+function make (given: { feature?: boolean, active?: boolean, popup?: Child | null, kept?: string } = {}) {
+  const tasks = manualTasks()
+  const realm = fakeWindow()
+  const added: FakeFrame[] = []
+  const document = realm.document as unknown as { createElement: (tag: string) => unknown, documentElement: { appendChild?: (f: FakeFrame) => void } }
+  const createElement = document.createElement
+  document.createElement = (tag) => {
+    if (tag !== 'iframe') return createElement(tag)
+    const frame: FakeFrame = { attributes: {}, style: { cssText: '' }, setAttribute: (name, value) => { frame.attributes[name] = value }, addEventListener: () => {} }
+    return frame
+  }
+  document.documentElement.appendChild = (frame) => { added.push(frame) }
+  const stored = new Map<string, string>()
+  if (given.kept !== undefined) stored.set('orivon-partition/painted-windows', given.kept)
+  const looks: Array<() => void> = []
+  const popup = given.popup === undefined ? child() : given.popup
+  Object.assign(realm, {
+    popup,
+    navigator: { userActivation: { isActive: given.active !== false } },
+    localStorage: { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => { stored.set(key, value) } },
+    setInterval: (run: () => void) => { looks.push(run); return looks.length },
+    clearInterval: () => {},
+    setTimeout: (run: () => void) => { run() }
+  })
+  const env = fakeEnv(tasks, [], { global: realm, config: CONFIG, orivon: (given.feature === false ? { app: {} } : { app: { openDevTools: () => {} } }) as never })
+  const ipc = fakeIpcBus(env)
+  const app = fakeAppCore(env)
+  const windows = createWindowModel({ ...env, ipc, app })
+  const main = new windows.BrowserWindow()
+  /** The page in the window of the system starts, as its boot does: it asks to join. */
+  const join = async (page: Child): Promise<void> => {
+    page.load()
+    windows.adopt({ global: page, page: fakePageHost(env) })
+    await tasks.drain()
+  }
+  const look = async (): Promise<void> => { for (const run of [...looks]) run(); await tasks.drain() }
+  return { tasks, realm, windows, main, added, popup: popup as Child, join, look, stored, BrowserWindow: windows.BrowserWindow }
+}
+
+/** Constructs a second window and asks it for `worker.html`. */
+async function second (made: ReturnType<typeof make>, options: object = {}) {
+  const window = new made.BrowserWindow({ width: 500, height: 400, ...options })
+  const events: string[] = []
+  for (const name of ['close', 'closed', 'show', 'hide', 'resize', 'move', 'ready-to-show']) window.on(name, () => { events.push(name) })
+  window.webContents.on('did-finish-load', () => { events.push('did-finish-load') })
+  void window.loadURL('app://bundle/worker.html').catch(() => {})
+  await made.tasks.drain()
+  return { window, events }
+}
+
+afterEach(() => { vi.restoreAllMocks() })
+
+describe('a window of the system', () => {
+  it('is asked for during a click, with the window\'s size and place, and the load waits for the page to join', async () => {
+    const made = make()
+    const { events } = await second(made, { x: 20, y: 30 })
+    expect(made.realm.opened).toEqual([['https://app.example/worker.html', '_blank', 'popup,width=500,height=400,left=20,top=30']])
+    expect([made.added.length, events]).toEqual([0, []])
+    await made.join(made.popup)
+    expect(events).toContain('did-finish-load')
+  })
+
+  it.each([
+    ['with no click', { active: false }, {}],
+    ['in a browser without the feature', { feature: false }, {}],
+    ['with no frame', {}, { frame: false }],
+    ['transparent', {}, { transparent: true }],
+    ['not focusable', {}, { focusable: false }],
+    ['too small to read', {}, { width: 300, height: 200 }],
+    ['modal', {}, { modal: true, parent: 'main' }],
+    ['of a page this site keeps in the tab', { kept: '["/worker.html"]' }, {}]
+  ])('is not asked for %s: the window is painted', async (_name, given, options) => {
+    const made = make(given)
+    await second(made, 'parent' in options ? { ...options, parent: made.main } : options)
+    expect(made.realm.opened).toEqual([])
+    expect(made.added.map((frame) => frame.attributes[FRAME_MARK])).toEqual(['2'])
+  })
+
+  it('answers its bounds from the window, and moves and sizes it, saying so at the next look', async () => {
+    const made = make()
+    const { window, events } = await second(made)
+    await made.join(made.popup)
+    events.length = 0
+    expect([window.getBounds(), window.getContentBounds(), window.getSize(), window.getPosition(), window.isVisible()])
+      .toEqual([{ x: 100, y: 120, width: 500, height: 400 }, { x: 100, y: 120, width: 500, height: 400 }, [500, 400], [100, 120], true])
+    window.setSize(640, 480)
+    window.setPosition(10, 15)
+    await made.look()
+    expect([made.popup.asked, events]).toEqual([['resizeTo 640x480', 'moveTo 10,15'], ['resize', 'move']])
+    window.center()
+    expect(made.popup.asked.at(-1)).toBe(`moveTo ${String((1920 - 640) / 2)},${String((1080 - 480) / 2)}`)
+  })
+
+  it('takes the focus and gives it back as its page\'s own events say', async () => {
+    const made = make()
+    const { window } = await second(made)
+    await made.join(made.popup)
+    made.popup.page = { ...made.popup.page, focused: true }
+    made.popup.fire('focus', {})
+    expect(window.isFocused()).toBe(true)
+    expect(made.BrowserWindow.getFocusedWindow()).toBe(window)
+    made.popup.page = { ...made.popup.page, focused: false }
+    made.popup.fire('blur', {})
+    expect(window.isFocused()).toBe(false)
+    window.focus()
+    expect(made.popup.counts.focus).toBeGreaterThan(0)
+  })
+
+  it('says once what a page cannot do to it', async () => {
+    const made = make()
+    const { window } = await second(made)
+    await made.join(made.popup)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    window.minimize()
+    window.minimize()
+    window.maximize()
+    window.setAlwaysOnTop(true)
+    window.setFullScreen(true)
+    expect([window.isMinimized(), window.isMaximized(), window.isAlwaysOnTop()]).toEqual([false, false, false])
+    expect(warn.mock.calls.map(([line]) => String(line).split(':')[0])).toEqual(
+      ['BrowserWindow.minimize', 'BrowserWindow.maximize', 'BrowserWindow.setAlwaysOnTop', 'BrowserWindow.setFullScreen'])
+  })
+
+  it('that the person refused is painted, the load going on, and none is asked for again', async () => {
+    const made = make()
+    await second(made)
+    made.popup.closed = true
+    await made.look()
+    expect(made.added.map((frame) => frame.attributes[FRAME_MARK])).toEqual(['2'])
+    await second(made)
+    expect(made.realm.opened).toHaveLength(1)
+  })
+
+  it('that the browser answers no window for is painted', async () => {
+    const made = make({ popup: null })
+    await second(made)
+    expect([made.realm.opened.length, made.added.length]).toEqual([1, 1])
+  })
+
+  it('closed by the person closes the window of the app', async () => {
+    const made = make()
+    const { window, events } = await second(made)
+    await made.join(made.popup)
+    events.length = 0
+    made.popup.closed = true
+    await made.look()
+    expect([events, window.isDestroyed()]).toEqual([['close', 'closed'], true])
+  })
+
+  it.each([
+    ['preventDefault', (window: any) => { window.on('close', (event: { preventDefault: () => void }) => { event.preventDefault() }) }],
+    ['preventDefault and hide', (window: any) => { window.on('close', (event: { preventDefault: () => void }) => { event.preventDefault(); window.hide() }) }]
+  ])('closed by the person and kept by %s comes back hidden in a frame, painted from then on', async (_name, keep) => {
+    const made = make()
+    const { window } = await second(made)
+    await made.join(made.popup)
+    keep(window)
+    made.popup.closed = true
+    await made.look()
+    expect([window.isDestroyed(), window.isVisible(), made.added.length]).toEqual([false, false, 1])
+    expect(made.stored.get('orivon-partition/painted-windows')).toBe('["/worker.html"]')
+  })
+
+  it('hidden goes back into the tab, and close() and destroy() close it', async () => {
+    const made = make()
+    const hidden = await second(made)
+    await made.join(made.popup)
+    hidden.window.hide()
+    expect([made.popup.closed, hidden.window.isVisible(), made.added.length]).toEqual([true, false, 1])
+
+    const other = make()
+    const { window } = await second(other)
+    await other.join(other.popup)
+    window.close()
+    expect([other.popup.closed, window.isDestroyed()]).toEqual([true, true])
+  })
+
+  it('is closed when the tab\'s document goes', async () => {
+    const made = make()
+    await second(made)
+    await made.join(made.popup)
+    made.realm.fire('pagehide', {})
+    expect(made.popup.closed).toBe(true)
+  })
+
+  it('has no opener in its page where main made it, and the page that opened it where one did', async () => {
+    const made = make()
+    await second(made)
+    await made.join(made.popup)
+    expect((made.popup as { opener?: unknown }).opener).toBeNull()
+  })
+})

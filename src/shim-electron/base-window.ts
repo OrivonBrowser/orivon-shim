@@ -118,6 +118,7 @@ export function createBaseWindow (deps: BaseDeps) {
       const { shown, painted, destroyed } = this[STATE]
       if (destroyed || !shown) return false
       if (painted !== undefined && !painted.visible) return false
+      if (painted?.system !== undefined) return true
       const tab = painted === undefined ? this.page() : deps.tab as unknown as PageWindow
       return tab?.document?.visibilityState !== 'hidden'
     }
@@ -125,6 +126,7 @@ export function createBaseWindow (deps: BaseDeps) {
     /** Whether the window has the focus and the tab has it. */
     isFocused (): boolean {
       const { painted } = this[STATE]
+      if (painted?.system !== undefined) return painted.system.focused()
       if (painted !== undefined) return painted.focused && (deps.tab as unknown as PageWindow).document?.hasFocus?.() === true
       return this.page()?.document?.hasFocus?.() === true && !deps.tabBlurred()
     }

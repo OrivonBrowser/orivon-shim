@@ -60,7 +60,12 @@ export interface BrowserWindowLike extends Emitter {
 }
 
 /** What a hidden frame's runtime hands the tab's as it is seated: the frame's own `globalThis`, and its own page host, holding the frame's scripts. */
-export interface FrameJoin { readonly global: RealmGlobal, readonly page: PageHost }
+export interface FrameJoin {
+  readonly global: RealmGlobal
+  readonly page: PageHost
+  /** A window of the system's own `close`, from before the app's replaced it (`window-system.ts`). */
+  readonly close?: () => void
+}
 
 /** What the frame gets back. */
 export interface FrameSeat {
@@ -97,4 +102,6 @@ export interface WindowModel {
    * Throws for a frame no window is waiting for.
    */
   adopt (frame: FrameJoin): FrameSeat
+  /** `true` for a window of the system opened for a window of the app's, which has yet to join or may join again. */
+  expects?: (global: RealmGlobal) => boolean
 }

@@ -21,6 +21,8 @@ export interface MenuKeyListeners {
 
 export interface MenuKeys {
   listen: (on: boolean) => void
+  /** Also reads `target`, a window that is no frame of the tab's, while it is reading at all. */
+  add: (target: Target) => void
 }
 
 type Target = Pick<Window, 'addEventListener' | 'removeEventListener'>
@@ -84,6 +86,7 @@ export function createMenuKeys (global: Partial<Target> & { readonly document?: 
   const left = (event: Event): void => { if (event.isTrusted) listeners.pointerleave() }
 
   return {
+    add (target) { if (attached.size > 0) add(target) },
     listen (on) {
       if (on === attached.size > 0 || typeof global.addEventListener !== 'function') return
       const window = global as Target

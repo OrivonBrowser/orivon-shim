@@ -141,6 +141,8 @@ export interface RuntimeApi {
    * composes its `electron` from. On a frame's own runtime it is the tab's.
    */
   adopt (frame: FrameJoin): FrameOffer
+  /** Whether `global` is a window of the system the app opened for one of its windows, which may join. */
+  expects?: (global: RealmGlobal) => boolean
 }
 
 /** What the tab's runtime hands the runtime of a hidden frame it seats: the window's seat, and the members of the tab's `electron`, by export name. Every value is of the tab's realm. */

@@ -21,6 +21,7 @@ import { openShownPage, refuseUnlisted, type ShownPage } from './shown-page.js'
 import { openIsolatedPage, type IsolatedDocument } from './isolated-page.js'
 import { mirrorPage } from './tab-mirror.js'
 import type { SchemeTable } from './protocol.js'
+import type { SystemPlace } from './window-system.js'
 import { frameHost, readDataPage } from './view-frame.js'
 import type { PostedForm, ServedDocument, ServedPages } from './served-page.js'
 import { matchPage, type PageSeat, type PageWindow } from './window-load.js'
@@ -45,6 +46,8 @@ export interface FramedSeatOptions {
   readonly window: () => Emitter | undefined
   /** The session of a page that has no window: a `<webview>`'s guest. */
   readonly session?: (() => unknown) | undefined
+  /** A window of the system for the listed page at `url`, where this window is to have one (`window-system.ts`). */
+  readonly system?: ((url: string) => { readonly place: SystemPlace, readonly refused: () => void, readonly gone: () => void, readonly looked: () => void } | undefined) | undefined
   /** Called with each element made to hold a page, and with `undefined` as it goes. */
   readonly framed?: ((element: HTMLElement | undefined) => void) | undefined
   /** Has the documents of `element` join through `join`; `path` names the page expected there. Answers what forgets it. */
@@ -105,6 +108,10 @@ export const written = (address: string): boolean => /^(about:blank([?#]|$)|data
 export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   const { tab, full, report } = options
   let element: HTMLElement | undefined
+  /** The window of the system the page is in, in the place of `element`. */
+  let out: SystemPlace | undefined
+  /** `true` once the page has been given a place: a window of the system is asked for with the first. */
+  let placed = false
   let forget = (): void => {}
   let stopMirror = (): void => {}
   let shown: ShownPage | undefined
@@ -153,7 +160,13 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     expected = false
     current = { global, host }
     if (shown === undefined) guardMessages(global)
-    ;(global as { addEventListener?: (type: string, listener: () => void) => void }).addEventListener?.('pagehide', () => { left() })
+    const place = out
+    ;(global as { addEventListener?: (type: string, listener: () => void) => void }).addEventListener?.('pagehide', () => {
+      if (place === undefined) { left(); return }
+      // A window the person closed goes too, and is not a page leaving: looked at once it has had time to go.
+      const later = (tab as unknown as { setTimeout?: (run: () => void, ms: number) => unknown }).setTimeout
+      later?.call(tab, () => { if (out === place && !place.closed && current?.host === host) left() }, 100)
+    })
     if (full && element !== undefined) stopMirror = mirrorPage(tab, element, global)
     settle.resolve(host)
     moved()
@@ -169,7 +182,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   }
 
   const contentWindow = (): (PageWindow & { location: Location }) | undefined =>
-    ((element as HTMLIFrameElement | undefined)?.contentWindow ?? undefined) as (PageWindow & { location: Location }) | undefined
+    (out?.window ?? (element as HTMLIFrameElement | undefined)?.contentWindow ?? undefined) as (PageWindow & { location: Location }) | undefined
 
   /** A document that has loaded with no boot of the app's in it. */
   const loaded = (): void => {
@@ -207,6 +220,9 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     stopMirror()
     forget()
     shown?.gone?.()
+    const open = out
+    out = undefined
+    open?.close()
     element?.remove()
     element = undefined
     shown = undefined
@@ -216,6 +232,44 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
   const keep = (made: HTMLElement): void => {
     element = made
     forget = options.register(made, () => target?.kind === 'listed' ? target.path : undefined, ({ global, page }) => { seated(global, page) })
+  }
+
+  /**
+   * Puts the listed page at `path` in a window of the system, where this window is to have one. A window the person
+   * refused before it showed anything gives way to a frame, which the load goes on in.
+   */
+  const openOut = (path: string): boolean => {
+    const system = options.system?.(new URL(path, new URL('/', tab.location?.href ?? '')).href)
+    if (system === undefined) return false
+    const { place } = system
+    out = place
+    forget = options.register(place.window, () => target?.kind === 'listed' ? target.path : undefined, ({ global, page, close }) => {
+      // A later document of the same window: the page left without the tab having heard it.
+      if (current !== undefined) left()
+      place.join(close)
+      seated(global, page)
+    })
+    place.watch(() => {
+      system.looked()
+      if (out !== place || !place.closed) return
+      if (place.joined) { system.gone(); return }
+      out = undefined
+      forget()
+      place.close()
+      system.refused()
+      if (!closed) keep(addFrame(path))
+    })
+    return true
+  }
+
+  const home = (): void => {
+    const place = out
+    if (place === undefined || closed || target?.kind !== 'listed') return
+    left()
+    out = undefined
+    forget()
+    place.close()
+    keep(addFrame(target.path))
   }
 
   /** An iframe of the tab: at `path`, or empty. */
@@ -350,9 +404,11 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     told = false
     // The address's query and hash are given to the page while it is held (`window-load.ts`), so the frame's address is the page's path alone.
     if (next.kind === 'listed') {
-      if (element === undefined || shown !== undefined || wasServed) {
+      const first = !placed
+      placed = true
+      if ((element === undefined && out === undefined) || shown !== undefined || wasServed) {
         discard()
-        keep(addFrame(next.path))
+        if (!first || !openOut(next.path)) keep(addFrame(next.path))
       } else contentWindow()?.location.assign(new URL(next.path, new URL('/', tab.location?.href ?? '')).href)
       return
     }
@@ -397,6 +453,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
 
   return {
     foreign: true,
+    home,
     realm: () => current?.global,
     host: () => current?.host,
     whenHost: async () => await joined,
@@ -428,6 +485,7 @@ export function createFramedSeat (options: FramedSeatOptions): PageSeat {
     zoom: (factor) => {
       zoom = factor
       if (element !== undefined) zoomFrame(element, factor)
+      else if (out !== undefined) current?.global.document?.documentElement?.style.setProperty('zoom', String(factor))
     },
     paint: (backgroundColor) => {
       color = backgroundColor
