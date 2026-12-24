@@ -23,6 +23,15 @@ async function freePort (): Promise<number> {
 
 const make = [['Node', (): AnyServer => real.createServer() as never], ['the shim', (): AnyServer => new Server(listen)]] as const
 
+/**
+ * A listen that has whatever port it is asked for. A port the shim picks for an `address()` read at once is one another
+ * program on this computer may hold, which is the test of a taken port below, not of what `address()` answers.
+ */
+const everyPortFree: typeof listen = async (options) => {
+  const handle = await listen({ ...options, port: 0 })
+  return options.port === 0 ? handle : { ...handle, localPort: options.port }
+}
+
 describe.each(make)('address() right after listen, on %s', (_who, create) => {
   it('answers the port given, before \'listening\'', async () => {
     const asked = await freePort()
@@ -35,7 +44,7 @@ describe.each(make)('address() right after listen, on %s', (_who, create) => {
   })
 
   it('answers the port the server then has, for port 0', async () => {
-    const server = create()
+    const server = _who === 'the shim' ? new Server(everyPortFree) : create()
     server.listen(0)
     const early = port(server)
     expect(early).toBeGreaterThan(0)
