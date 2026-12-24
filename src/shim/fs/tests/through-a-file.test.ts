@@ -34,7 +34,8 @@ afterEach(async () => {
 })
 
 describe.each(['Linux x86_64', 'Win32'])('a path through a file on %s', (platform) => {
-  it('is ENOTDIR for stat, lstat and access, and nothing for throwIfNoEntry', async () => {
+  // A Windows disk says "not found" whatever the page says it runs on.
+  it.skipIf(platform === 'Linux x86_64' && process.platform === 'win32')('is ENOTDIR for stat, lstat and access, and nothing for throwIfNoEntry', async () => {
     const disk = await createEntryDiskFs({ withSync: true })
     disks.push(disk)
     if (platform === 'Win32') {

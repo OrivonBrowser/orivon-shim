@@ -25,7 +25,10 @@ const text = async (handle: { read: (b: Uint8Array, o: number, l: number, p: num
 }
 
 describe.each(['Linux x86_64', 'Win32'] as const)('rename with files open, on %s', (system) => {
-  it('moves a folder with an open file in it, and the file is still the one read and written', async () => {
+  // A Windows disk under the Linux case would refuse what the case says Linux does.
+  const hostCannot = system === 'Linux x86_64' && process.platform === 'win32'
+
+  it.skipIf(hostCannot)('moves a folder with an open file in it, and the file is still the one read and written', async () => {
     const { fs, rules } = await on(system)
     await fs.promises.mkdir('d')
     await fs.promises.writeFile('d/f', 'one')
@@ -38,7 +41,7 @@ describe.each(['Linux x86_64', 'Win32'] as const)('rename with files open, on %s
     expect(rules?.heldOpen() ?? []).toEqual([])
   })
 
-  it('renames a file onto an open one, which the open descriptor still reads', async () => {
+  it.skipIf(hostCannot)('renames a file onto an open one, which the open descriptor still reads', async () => {
     const { fs } = await on(system)
     await fs.promises.writeFile('old', 'old bytes')
     await fs.promises.writeFile('new', 'new bytes')
@@ -50,7 +53,7 @@ describe.each(['Linux x86_64', 'Win32'] as const)('rename with files open, on %s
     await handle.close()
   })
 
-  it('opens a file made with w again without emptying it', async () => {
+  it.skipIf(hostCannot)('opens a file made with w again without emptying it', async () => {
     const { fs } = await on(system)
     await fs.promises.mkdir('d')
     const handle = await fs.promises.open('d/f', 'w+')
