@@ -5,7 +5,7 @@
 // where it is not one of this package's own; CHROMIUM a browser to use in place of playwright's.
 
 import { createServer } from 'node:http'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,15 +20,17 @@ const built = await esbuild.build({
   entryPoints: [join(root, 'scripts/wasix-tab/page.ts')], bundle: true, platform: 'browser', format: 'iife', target: 'es2022', write: false,
   absWorkingDir: root, logLevel: 'error', alias: { 'path/posix': join(root, 'src/shim/polyfills/path.ts') }, define: { GUEST: JSON.stringify(await buildGuest(esbuild)), 'process.env.NODE_ENV': '"production"' }
 })
+/** What the page may ask for, by its path: nothing else of this computer is served. */
+const served = new Map(readdirSync(join(root, 'src/shim/wasix/programs')).map((name) => [`programs/${name}`, join(root, 'src/shim/wasix/programs', name)]))
 const files = readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
   .map((entry) => join(entry.parentPath, entry.name).slice(folder.length).replace(/^\//, ''))
+for (const file of files) served.set(`files/${file}`, join(folder, file))
 const server = createServer((request, response) => {
   const path = decodeURIComponent((request.url ?? '/').slice(1))
   const headers = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' }
   if (path === '') { response.writeHead(200, { ...headers, 'Content-Type': 'text/html' }); response.end('<script src="/page.js"></script>') }
   else if (path === 'page.js') { response.writeHead(200, { ...headers, 'Content-Type': 'text/javascript' }); response.end(built.outputFiles[0].text) }
-  else if (/^programs\/[\w.-]+$/.test(path) && existsSync(join(root, 'src/shim/wasix', path))) { response.writeHead(200, headers); response.end(readFileSync(join(root, 'src/shim/wasix', path))) }
-  else if (files.includes(path.slice('files/'.length))) { response.writeHead(200, headers); response.end(readFileSync(join(folder, path.slice('files/'.length)))) }
+  else if (served.has(path)) { response.writeHead(200, headers); response.end(readFileSync(served.get(path))) }
   else { response.writeHead(404, headers); response.end() }
 })
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))

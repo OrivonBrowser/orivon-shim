@@ -41,7 +41,7 @@ int main(void)
 	int locked = open(name, O_RDWR | O_NOCTTY);
 	printf("open locked: %s\n", locked < 0 ? (errno == EIO ? "EIO" : "other") : "ok");
 	printf("grantpt %s unlockpt %s\n", err(grantpt(m)), err(unlockpt(m)));
-	int s = open(name, O_RDWR | O_NOCTTY);
+	int s = openat(AT_FDCWD, name, O_RDWR | O_NOCTTY);
 	printf("open %s isatty %d\n", err(s), isatty(s));
 	printf("ttyname ok %d\n", !strcmp(ttyname(s), name));
 	char small[3];
