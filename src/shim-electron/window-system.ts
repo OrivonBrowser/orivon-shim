@@ -62,17 +62,6 @@ export interface SystemPlace {
   watch (looked: () => void): void
 }
 
-/**
- * Keeps the page of `view` out of a close the app or the tab makes: its `beforeunload` would have the browser ask the
- * person about a window that is gone for the app. A capture listener is heard before `onbeforeunload` and the rest.
- */
-export function silenceUnload (view: unknown): void {
-  try {
-    (view as { addEventListener?: (type: string, listener: (event: { stopImmediatePropagation?: () => void }) => void, capture: boolean) => void })
-      .addEventListener?.('beforeunload', (event) => { event.stopImmediatePropagation?.() }, true)
-  } catch { /* the window shows another site, whose page is not the app's */ }
-}
-
 /** `stay`: the browser asks the person whether to leave. `go`: the page goes with no question. */
 export type UnloadAnswer = 'stay' | 'go' | undefined
 
@@ -150,7 +139,6 @@ export function openSystemWindow (tab: RealmGlobal, url: string, size: { width: 
       timer = undefined
       if (child.closed) return
       closing = true
-      silenceUnload(child)
       try { close() } catch { /* the document it was taken from has gone */ }
       // A later document's `close` is the browser's own; the app page's is the app's, which is not asked again.
       if (!child.closed && documentNow() !== own) child.close()
@@ -202,7 +190,9 @@ export function openSystemWindow (tab: RealmGlobal, url: string, size: { width: 
         page.setTimeout?.(() => { navigating = false }, 0)
       })
       page.addEventListener?.('beforeunload', (event) => {
-        if (closing || navigating || event.isTrusted === false || askedByShim(event as never)) return
+        // A close this place makes: nothing the page listens with, all added after this, is to have the browser ask.
+        if (closing) { event.stopImmediatePropagation?.(); return }
+        if (navigating || event.isTrusted === false || askedByShim(event as never)) return
         const answer = ask()
         if (answer === 'go') event.stopImmediatePropagation?.()
         else if (answer === 'stay') {

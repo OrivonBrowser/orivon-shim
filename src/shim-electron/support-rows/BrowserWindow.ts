@@ -17,8 +17,9 @@ const SYSTEM = ' In Orivon, a window made during a click or a key press of the t
   'what `show` was called. `minimize`, `maximize`, `setFullScreen` and `setAlwaysOnTop` do nothing there and say so once. A `modal` window of ' +
   'such a window is painted in the tab, and the page in the window is inert while it is up. The person\'s close button fires `close` while the ' +
   'page is still there. A listener that prevents it and does not hide the window has the browser ask the person whether to leave, where they ' +
-  'have used the page; if they leave, or the browser does not ask, the page loads again in a hidden frame and `show` paints it in the tab. So ' +
-  'does a page after `hide`, from a `close` listener or not, or once the window is given a view or a `<webview>`: what was typed in it is lost, ' +
+  'have used the page: kept, the page stays as it was; left, the window closes and `closed` fires. Where the browser does not ask, the page ' +
+  'loads again in a hidden frame and `show` paints it in the tab. The browser\'s own reload of the window looks to the ' +
+  'page like the person\'s close, so `close` fires for it too; `location.reload()` and a navigation fire none. So does a page after `hide`, from a `close` listener or not, or once the window is given a view or a `<webview>`: what was typed in it is lost, ' +
   'and it is painted from then on for this site. The application menu\'s ' +
   'bar, its accelerators and `popup` are in it as in a painted window. A page there that goes to another site stays in it: `did-navigate` fires with ' +
   'the address before, as for a painted one, and its size and place are no longer read. It closes when the tab is closed, reloaded or leaves the app.'

@@ -78,6 +78,6 @@ export function createWatchingDirectoryHandle (): WatchingDirectoryHandle {
     watched: () => watches.filter((watch) => watch.open).map((watch) => watch.path),
     tell,
     lose: (code) => { for (const watch of watches) end(watch, code) },
-    refuse: (code, message = code ?? 'refused') => { refusal = { code, message } }
+    refuse: (code, message = code) => { refusal = message === undefined ? undefined : { code, message } }
   }
 }

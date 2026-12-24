@@ -7,7 +7,7 @@ import { ask, statIfPresent } from './host.js'
 import type { MemoryFs } from './memory.js'
 import { createHardLink, createLink, fileAt, linkAt, sameFile } from './links.js'
 import { expectedFolderAbove } from './places.js'
-import { renameOverOpen } from '../../../fs/rename-over-open.js'
+import { inTurn, renameOverOpen } from '../../../fs/rename-over-open.js'
 import { MAX_PATH } from './walk.js'
 import type { Found, Vfs } from './vfs.js'
 
@@ -183,12 +183,15 @@ export async function renamePath (vfs: Vfs, fromBase: string, from: string, toBa
 
 /** A rename past the files this program holds open, where the system will not move them (../../../fs/rename-over-open.ts). */
 async function move (vfs: Vfs, from: string, to: string): Promise<void> {
-  await renameOverOpen({
-    rename: async (source, target) => { await ask(async () => { await vfs.fs.rename(source, target) }) },
-    rm: async (path) => { await ask(async () => { await vfs.fs.rm(path) }) },
-    holds: (key) => vfs.handles.holds(key),
-    giveBackIn: async (folder) => await vfs.handles.giveBackIn(folder)
-  }, from, to, (error) => isErrno(error, 'EPERM') || isErrno(error, 'EACCES') || isErrno(error, 'EBUSY'))
+  await inTurn(async () => {
+    await renameOverOpen({
+      rename: async (source, target) => { await ask(async () => { await vfs.fs.rename(source, target) }) },
+      rm: async (path) => { await ask(async () => { await vfs.fs.rm(path) }) },
+      exists: async (path) => await statIfPresent(vfs.fs, path) !== undefined,
+      holds: (key) => vfs.handles.holds(key),
+      giveBackIn: async (folder) => await vfs.handles.giveBackIn(folder)
+    }, from, to, (error) => isErrno(error, 'EPERM') || isErrno(error, 'EACCES') || isErrno(error, 'EBUSY'))
+  })
 }
 
 /** Why a rename failed, as Linux says it: a host system may word the same refusal otherwise. */

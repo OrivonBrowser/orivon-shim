@@ -259,9 +259,14 @@ describe('a window of the system', () => {
     Object.assign(made.popup, { close: browsers })
     const { window, events } = await second(made)
     await made.join(made.popup)
+    // A listener of the page's own, added after it joined: the shim's is to have been heard first.
+    let silenced = false
+    const before: boolean[] = []
+    ;(made.popup as unknown as { addEventListener: (type: string, listener: () => void) => void }).addEventListener('beforeunload', () => { before.push(silenced) })
     act(window)
     expect(browsers).toHaveBeenCalledTimes(1)
-    expect(unload(made.popup).silenced).toBe(true)
+    made.popup.fire('beforeunload', { preventDefault: () => {}, stopImmediatePropagation: () => { silenced = true } })
+    expect(before).toEqual([true])
     expect(events).not.toContain('close')
   })
 
@@ -284,12 +289,22 @@ describe('a window of the system', () => {
       expect([closes(), window.isDestroyed()]).toEqual([1, true])
     })
 
-    it('has the browser ask where a listener prevents close, and says nothing more when the person leaves', async () => {
+    it('has the browser ask where a listener prevents close, and closes with nothing more said when the person leaves', async () => {
       const { made, window, closes, gone } = await listening((_window, event) => { event.preventDefault() })
       expect(unload(made.popup).refused).toBe(true)
       expect(closes()).toBe(1)
       await gone()
-      expect([closes(), window.isDestroyed(), window.isVisible(), made.added.length]).toEqual([1, false, false, 1])
+      expect([closes(), window.isDestroyed(), made.added.length]).toEqual([1, true, 0])
+    })
+
+    it('says close for a later silent close where the page was loaded anew after one', async () => {
+      const { made, closes, gone } = await listening((_window, event) => { event.preventDefault() })
+      unload(made.popup)
+      // orivon:locked-global -- a fake window of this test's own, given the document of its next page
+      Object.defineProperty(made.popup, 'document', { configurable: true, value: Object.create(made.popup.document as object) })
+      await made.join(made.popup)
+      await gone()
+      expect(closes()).toBe(2)
     })
 
     it('says close again after the person stayed', async () => {

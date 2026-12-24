@@ -52,7 +52,6 @@ import {
 import { matchPage } from './window-load.js'
 import type { Orivon } from '../contracts/capability-api.js'
 import { exitWithApp, ProcessExited } from './process-exit.js'
-import { silenceUnload } from './window-system.js'
 
 /** The steps other files give the boot. One that is absent is skipped. */
 export interface BootSteps {
@@ -176,13 +175,18 @@ function closeWithTab (global: RealmGlobal, { tab, runtime }: TabOf): void {
   const view = global as unknown as { close?: () => void, setInterval?: (run: () => void, ms: number) => unknown, clearInterval?: (timer: any) => void }
   const close = view.close?.bind(global)
   if (close === undefined) return
+  // Added as the page boots, before any listener of its own: listeners are heard in the order they were added, and a
+  // page's `beforeunload` must not have the browser ask about a window with no app behind it.
+  let closing = false
+  ;(global as { addEventListener?: (type: string, listener: (event: { stopImmediatePropagation?: () => void }) => void, capture: boolean) => void })
+    .addEventListener?.('beforeunload', (event) => { if (closing) event.stopImmediatePropagation?.() }, true)
   const timer = view.setInterval?.(() => {
     let gone = true
     try { gone = (tab as { closed?: boolean }).closed === true || tab[RUNTIME_GLOBAL]?.runtime !== runtime } catch { /* the tab shows another site */ }
     if (!gone) return
     // Looked at until it has closed: a close a page stopped is made again.
     if ((global as { closed?: boolean }).closed === true) { view.clearInterval?.(timer); return }
-    silenceUnload(global)
+    closing = true
     close()
   }, 500)
 }

@@ -14,7 +14,7 @@
 
 import { direntNamed, direntOf, lazyDirent, toNodeStats, type NodeDirent, type NodeStats } from './stats.js'
 import { checkTimes, diskTimes, dropTimesUnder, keepTimes, moveTimes, onDisk } from './times.js'
-import { creationMode, keepNewMode, permits } from './modes.js'
+import { creationMode, keepNewMode, permits, usualMode } from './modes.js'
 import { flushRecordsSync, loadRecordsSync, recordOf, setRecord } from './records.js'
 import { touches, touchSync } from './touch.js'
 import { dataKeyOf } from './store-keys.js'
@@ -153,7 +153,7 @@ export function doWriteFileSync (path: PathLike, data: unknown, options: WriteFi
   const call = { syscall: 'open', path }
   writeByPathSync('fs.writeFileSync', path, confined, bytes, call, (at) => { guardedSync(() => { syncFs('fs.writeFileSync').writeFile(at, bytes) }, call) })
   if (bytes.length > PAGE_CAP) noteLarge()
-  if (made) { keepNewMode(confined, kept); flushRecordsSync('fs.writeFileSync') }
+  if (made) { keepNewMode(confined, kept, madeAsSync(confined, kept, false)); flushRecordsSync('fs.writeFileSync') }
   announceWrite(confined, existed, nameUsed(path, confined))
 }
 
@@ -172,6 +172,16 @@ export function doAppendFileSync (path: PathLike, data: unknown, options: WriteF
 }
 
 /** core.ts's writeThroughHandle, blocking: one open plus one cursor-relative write, over fs/handle.ts's SyncNodeFileHandle. */
+/** The stat of what was just made, asked only where the mode to keep reads the same without a record. */
+function madeAsSync (confined: string, mode: number, directory: boolean): FileStat | undefined {
+  if (mode !== usualMode(directory)) return undefined
+  try {
+    return guardedSync(() => syncFs('fs.writeFileSync').stat(confined), { syscall: 'stat' })
+  } catch {
+    return undefined
+  }
+}
+
 function writeThroughHandleSync (path: PathLike, bytes: Uint8Array, flags: string | number, mode?: unknown): void {
   const handle = openHandleSync(path, flags, mode)
   try {
@@ -235,8 +245,9 @@ export function doMkdirSync (path: PathLike, opts: MkdirOptions | undefined, cal
     const kept = creationMode(opts?.mode, true)
     if (kept !== undefined) {
       const top = recursive ? confineSync(first as string, 'mkdir', 'fs.mkdirSync') : confined
+      const disk = madeAsSync(confined, kept, true)
       for (let folder = confined; ; folder = dirname(folder)) {
-        keepNewMode(folder, kept)
+        keepNewMode(folder, kept, disk, true)
         if (folder === top || folder === dirname(folder) || folder === '.') break
       }
       flushRecordsSync('fs.mkdirSync')

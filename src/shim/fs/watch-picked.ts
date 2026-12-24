@@ -3,10 +3,11 @@
 // `rename` (made or gone) or `change`. One look makes at most `CALLS_PER_LOOK` calls of the pick (a listing and a stat
 // count one each), so a large folder is covered over several looks and does not spend the site's call budget. The watched
 // folder itself is listed at every look. A folder whose listing and time equal those of a folder above it is a link back
-// to it and is not walked. A look that is refused changes nothing: only "not found" means gone.
+// to it and is not walked. A look that is refused changes nothing, except one of the watched path
+// itself refused because the pick was taken back, which ends the watch: only "not found" means gone.
 
 import { join } from 'path/posix'
-import { pickedReaddir, pickedStat, type PickedTarget } from './picked.js'
+import { pickedReaddir, pickedStat, stalePickError, type PickedTarget } from './picked.js'
 import type { FileStat } from '../../contracts/handles.js'
 import type { WatchKind } from './notices.js'
 
@@ -22,15 +23,21 @@ const gone = (error: unknown): boolean => {
   return [code, platformCode].some((value) => value === 'ENOENT' || value === 'ENOTDIR' || value === 'notFound')
 }
 
+/** The pick is no longer the app's to read. */
+const takenBack = (error: unknown): boolean => {
+  const { code, orivonCode } = (error ?? {}) as { code?: unknown, orivonCode?: unknown }
+  return [code, orivonCode].some((value) => value === 'denied' || value === 'closed' || value === 'revoked')
+}
+
 interface Folder { names: readonly string[], sign: string }
 
 type Work = { readonly list: string } | { readonly stat: string }
 
 /**
  * Looks at `target` until the returned function is called, telling `emit` of each change with the name `fs.watch` gives it.
- * The first walk only records. `file` is the name a watched file is told by.
+ * The first walk only records. `file` is the name a watched file is told by. `fail` is told the error that ends the watch.
  */
-export function pollPicked (target: PickedTarget, recursive: boolean, file: string, emit: (kind: WatchKind, filename: string) => void): () => void {
+export function pollPicked (target: PickedTarget, recursive: boolean, file: string, emit: (kind: WatchKind, filename: string) => void, fail: (error: Error) => void): () => void {
   /** By name from the watched folder (`''` for a watched file): the last stamp read, `null` before the first. */
   const seen = new Map<string, string | null>()
   const folders = new Map<string, Folder>()
@@ -41,6 +48,18 @@ export function pollPicked (target: PickedTarget, recursive: boolean, file: stri
   let top: FileStat | undefined
   let stopped = false
   let timer: ReturnType<typeof setTimeout> | undefined
+
+  const stop = (): void => {
+    stopped = true
+    if (timer !== undefined) clearTimeout(timer)
+  }
+
+  /** Ends the watch where `error` says the pick was taken back. */
+  const ends = (error: unknown): boolean => {
+    if (!takenBack(error)) return false
+    if (!stopped) { stop(); fail(stalePickError('watch', target.text)) }
+    return true
+  }
 
   const enqueue = (work: Work): void => {
     const key = 'stat' in work ? `s${work.stat}` : `l${work.list}`
@@ -79,6 +98,7 @@ export function pollPicked (target: PickedTarget, recursive: boolean, file: stri
     try {
       names = await pickedReaddir(at(folder), 'watch')
     } catch (error) {
+      if (folder === '' && ends(error)) return
       if (gone(error) && folder !== '') forget(folder)
       return
     }
@@ -123,6 +143,7 @@ export function pollPicked (target: PickedTarget, recursive: boolean, file: stri
     try {
       top = await pickedStat(target)
     } catch (error) {
+      if (ends(error)) return false
       if (gone(error)) { forget(''); folders.clear(); queue.length = 0; queued.clear(); return true }
       return false
     }
@@ -161,8 +182,5 @@ export function pollPicked (target: PickedTarget, recursive: boolean, file: stri
     })
   }
   run()
-  return () => {
-    stopped = true
-    if (timer !== undefined) clearTimeout(timer)
-  }
+  return stop
 }

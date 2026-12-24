@@ -5,6 +5,7 @@
 
 import { join } from 'path/posix'
 import type { DirectoryEntry, FolderChange, FolderWatch } from '../../contracts/handles.js'
+import { retryLimited } from '../limit-retry.js'
 import { fsError } from './errors.js'
 import { stalePickError, type PickedTarget } from './picked.js'
 import { pollPicked } from './watch-picked.js'
@@ -17,10 +18,12 @@ type Emit = (kind: WatchKind, filename: string) => void
 
 const codeOf = (error: unknown): unknown => (error as { code?: unknown } | null)?.code
 
-/** Node's error for a watch that cannot go on, or `undefined` where looking from time to time still can. */
+/**
+ * Node's error for a watch that cannot go on, or `undefined` where looking from time to time still can: the browser's
+ * `limit` is one of those, both for calling too often and for watching more folders than it keeps.
+ */
 function endedBy (error: unknown, text: string): Error | undefined {
   switch (codeOf(error)) {
-    case 'limit': return fsError('ENOSPC', 'System limit for number of file watchers reached', 'watch', text)
     case 'notFound': return fsError('ENOENT', 'no such file or directory', 'watch', text)
     case 'revoked': case 'denied': return stalePickError('watch', text)
     default: return undefined
@@ -43,7 +46,8 @@ function listen (target: PickedTarget, path: string, recursive: boolean, to: Lis
 
   const read = async (): Promise<void> => {
     try {
-      watch = await target.folder!.watch({ ...(path === '' ? {} : { path }), recursive })
+      // A call made once the watcher is closed is not asked again.
+      watch = await retryLimited(async () => stopped ? undefined : await target.folder!.watch({ ...(path === '' ? {} : { path }), recursive }))
     } catch (error) {
       if (stopped) return
       const ended = endedBy(error, target.text)
@@ -51,7 +55,7 @@ function listen (target: PickedTarget, path: string, recursive: boolean, to: Lis
       else to.end(ended)
       return
     }
-    if (stopped) { close(); return }
+    if (stopped || watch === undefined) { close(); return }
     const reader = watch.changes.getReader()
     let gone = false
     try {
@@ -63,7 +67,9 @@ function listen (target: PickedTarget, path: string, recursive: boolean, to: Lis
         to.change(value)
       }
     } catch (error) {
-      if (!stopped) to.end(endedBy(error, target.text) ?? stalePickError('watch', target.text))
+      if (stopped) return
+      if (codeOf(error) === 'limit') to.unable()
+      else to.end(endedBy(error, target.text) ?? stalePickError('watch', target.text))
       return
     }
     // A watch that ends with its folder still there ended because the pick did.
@@ -88,7 +94,7 @@ async function tellMissed (target: PickedTarget, base: string, path: string, rec
     const whole = join(base, at)
     let entries: ReadonlyArray<string | DirectoryEntry>
     try {
-      entries = await target.folder!.readdir(whole === '.' ? undefined : whole, { kinds: true })
+      entries = await retryLimited(async () => await target.folder!.readdir(whole === '.' ? undefined : whole, { kinds: true }))
     } catch {
       continue
     }
@@ -105,7 +111,7 @@ async function tellMissed (target: PickedTarget, base: string, path: string, rec
  * watch. `file` is the name of the watched path itself. Returns what stops it.
  */
 export function watchPicked (target: PickedTarget, recursive: boolean, file: string, emit: Emit, fail: (error: Error) => void): () => void {
-  const poll = (): (() => void) => pollPicked(target, recursive, file, emit)
+  const poll = (): (() => void) => pollPicked(target, recursive, file, emit, fail)
   if (!watchable(target)) return poll()
   let stopped = false
   let stop: (() => void) | undefined
@@ -126,7 +132,7 @@ export function watchPicked (target: PickedTarget, recursive: boolean, file: str
     told = told.then(async () => {
       if (stopped) return
       if (kind === 'entry') { tell('rename', name); return }
-      const gone = await target.ops.entryStat(rel).then(() => false, (error: unknown) => codeOf(error) === 'notFound')
+      const gone = await retryLimited(async () => await target.ops.entryStat(rel)).then(() => false, (error: unknown) => codeOf(error) === 'notFound')
       tell(gone ? 'rename' : 'change', name)
     }).catch(() => {})
   }
@@ -151,7 +157,7 @@ export function watchPicked (target: PickedTarget, recursive: boolean, file: str
 
   if (target.rel === '') folder()
   else {
-    target.ops.entryStat(target.rel).then(
+    retryLimited(async () => await target.ops.entryStat(target.rel)).then(
       (stat) => {
         if (stopped) return
         if (stat.isDirectory) folder()
@@ -159,7 +165,8 @@ export function watchPicked (target: PickedTarget, recursive: boolean, file: str
       },
       (error: unknown) => {
         if (stopped) return
-        fail(endedBy(error, target.text) ?? fsError('ENOENT', 'no such file or directory', 'watch', target.text))
+        if (codeOf(error) === 'limit') stop = poll()
+        else fail(endedBy(error, target.text) ?? fsError('ENOENT', 'no such file or directory', 'watch', target.text))
       }
     )
   }
@@ -176,7 +183,7 @@ export function watchPicked (target: PickedTarget, recursive: boolean, file: str
  */
 export async function hearPickedFile (target: PickedTarget, to: { heard: () => void, look: () => void, lost: () => void }): Promise<(() => void) | undefined> {
   if (!watchable(target) || target.rel === '') return undefined
-  const found = await target.ops.entryStat(target.rel).catch(() => undefined)
+  const found = await retryLimited(async () => await target.ops.entryStat(target.rel)).catch(() => undefined)
   if (found?.isDirectory === true) return undefined
   const parent = target.rel.split('/')
   const name = parent.pop() as string
@@ -184,7 +191,7 @@ export async function hearPickedFile (target: PickedTarget, to: { heard: () => v
   const folder = target.folder!
   let watch: FolderWatch
   try {
-    watch = await folder.watch(path === '' ? {} : { path })
+    watch = await retryLimited(async () => await folder.watch(path === '' ? {} : { path }))
   } catch {
     return undefined
   }

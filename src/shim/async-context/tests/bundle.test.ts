@@ -138,7 +138,8 @@ als.run('S', () => clash()).then((v) => console.log(JSON.stringify(v)))
     const map = JSON.parse(readFileSync(join(dir, 'out.mjs.map'), 'utf8')) as { sources: string[], sourcesContent: string[] }
     expect(map.sourcesContent[map.sources.findIndex((name) => name.endsWith(entry))]).toBe(source)
     const lines = output(dir).split('\n')
-    const line = lines.findIndex((text) => text.includes('const two')) + 1
+    // The app's own line: a module of the shim may declare a `const two` of its own.
+    const line = lines.findIndex((text) => text.includes('const two') && text.includes('probe')) + 1
     const column = lines[line - 1]!.indexOf('const two')
     const script = `const { SourceMap } = require('node:module'); const m = new SourceMap(JSON.parse(require('node:fs').readFileSync(${JSON.stringify(join(dir, 'out.mjs.map'))}, 'utf8'))); console.log(JSON.stringify(m.findEntry(${line - 1}, ${column})))`
     const found = JSON.parse(spawnSync(process.execPath, ['-e', script], { encoding: 'utf8' }).stdout) as { originalLine: number, originalColumn: number }
