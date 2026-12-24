@@ -15,7 +15,7 @@ import { asOrdinaryUser } from './support/ordinary-user.js'
 import { runScenarios, SCENARIOS } from './support/spawn-scenarios.mjs'
 import { openSite, PROGRAM, type Site } from './support/wasix-site.js'
 
-vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker }))
+vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
 vi.mock('../../wasix/kernel/launch.js', async () => ({ createGuestWorker: (await import('./support/wasix-site.js')).createGuestWorker }))
 
 const expected = JSON.parse(readFileSync(new URL('./support/spawn-scenarios.expected.json', import.meta.url), 'utf8')) as Record<string, unknown>

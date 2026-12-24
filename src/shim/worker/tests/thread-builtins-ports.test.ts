@@ -14,7 +14,7 @@ import type { ForkScope } from '../runtime-fork.js'
 import { ENVIRONMENT_DATA_SYMBOL, FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL, type WorkerThreadsGlobals } from '../symbols.js'
 import { THREAD_HUB_SYMBOL } from '../thread-hub.js'
 
-vi.mock('../launch.js', async () => ({ createChildWorker: (await import('../../child-process/tests/support/in-process-worker.js')).createInProcessWorker }))
+vi.mock('../launch.js', async () => ({ createChildWorker: (await import('../../child-process/tests/support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
 
 const ORIGIN = 'https://thread-builtins-ports.test'
 let disk: RealDiskFs

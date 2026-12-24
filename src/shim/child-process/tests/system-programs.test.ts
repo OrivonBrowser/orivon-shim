@@ -12,7 +12,7 @@ import { exec, type ChildProcess, spawn } from '../index.js'
 import type { SpawnOptions } from '../spawn.js'
 import { forkModules } from './support/in-process-worker.js'
 
-vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker }))
+vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
 
 const ORIGIN = 'https://app.test'
 const SERVED: Record<string, string> = {

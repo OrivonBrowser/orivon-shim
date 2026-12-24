@@ -22,7 +22,7 @@ import shimFs from '../../fs/fs.js'
 import * as realFs from 'node:fs'
 import { fork } from '../index.js'
 
-vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker }))
+vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
 
 type Scenario = (forked: unknown, mods: unknown, client: unknown, dgramClient: unknown) => Promise<unknown>
 const fixture = fileURLToPath(new URL('./support/send-handle.cjs', import.meta.url))

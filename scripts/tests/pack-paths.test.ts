@@ -20,7 +20,9 @@ const shipped = (file: string): boolean => /^(?:src|docs|scripts\/data)\/|^(?:sc
 
 /** The programs a generated file holds deflated, as text. */
 function programs (text: string): string[] {
-  return [...text.matchAll(/"([A-Za-z0-9+/]{1000,}={0,2})"/g)].flatMap(([, held]) => {
+  // The length is tested after the match: a counted repetition overflows the engine's stack over megabytes.
+  return [...text.matchAll(/"([A-Za-z0-9+/]+={0,2})"/g)].flatMap(([, held]) => {
+    if (held!.replace(/=+$/, '').length < 1000) return []
     try { return [inflateRawSync(Buffer.from(held!, 'base64')).toString('latin1')] } catch { return [] }
   })
 }

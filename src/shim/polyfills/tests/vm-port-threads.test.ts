@@ -16,7 +16,7 @@ import { THREAD_HUB_SYMBOL } from '../../worker/thread-hub.js'
 import * as shimVm from '../vm.js'
 import * as shimWt from '../worker-threads.js'
 
-vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('../../child-process/tests/support/in-process-worker.js')).createInProcessWorker }))
+vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('../../child-process/tests/support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
 
 const ORIGIN = 'https://vm-port-threads.test'
 let disk: RealDiskFs

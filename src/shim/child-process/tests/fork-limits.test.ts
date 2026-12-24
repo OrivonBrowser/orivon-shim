@@ -13,7 +13,7 @@ import type { ToWorker } from '../../worker/protocol.js'
 import { execFileSync, execSync, fork, spawnSync } from '../index.js'
 import { InProcessWorker, forkModules } from './support/in-process-worker.js'
 
-vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker }))
+vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
 
 const ORIGIN = 'https://app.test'
 

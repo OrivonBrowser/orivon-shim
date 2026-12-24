@@ -16,7 +16,7 @@ import type { Socket } from '../../net/socket.js'
 import { ENVIRONMENT_DATA_SYMBOL, FORK_LIVENESS_SYMBOL, WORKER_THREADS_SYMBOL } from '../symbols.js'
 import { THREAD_HUB_SYMBOL } from '../thread-hub.js'
 
-vi.mock('../launch.js', async () => ({ createChildWorker: (await import('../../child-process/tests/support/in-process-worker.js')).createInProcessWorker }))
+vi.mock('../launch.js', async () => ({ createChildWorker: (await import('../../child-process/tests/support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
 
 const ORIGIN = 'https://thread-local-connect.test'
 let disk: RealDiskFs

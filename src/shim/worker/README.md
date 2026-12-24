@@ -73,10 +73,13 @@ equivalent FUNCTION -- the one form of that option a plugin's `resolveId` still 
 underneath, since `getIdMatcher` calls a function form directly rather than pattern-matching an
 array.
 
-**`runtime.generated.json` is `runtime.ts` bundled, and it is checked in.** A child Worker starts
-from that text through a `blob:` URL, which works whatever bundler a port uses and passes the served
-CSP's `worker-src 'self' blob:`. `tests/runtime-bundle.test.ts` fails when it is stale: after
-changing anything the runtime imports, run it with `ORIVON_WRITE_WORKER_RUNTIME=1`.
+**`runtime.generated.json` is `runtime.ts` bundled, and it is checked in**, packed: raw deflate, base64.
+A child Worker starts from it through a `blob:` URL, which works whatever bundler a port uses and passes
+the served CSP's `worker-src 'self' blob:`. `launch.ts` unpacks it once for each realm, at the first start
+of a child: off the thread (`DecompressionStream`) for a start that can wait, on it (`pako`) for one that
+cannot, and straight into the blob, so no copy of the text is kept. The licence comments the packing hides
+are in `runtime-notices.generated.js`, which the same test writes. `tests/runtime-bundle.test.ts` fails when
+any of them is stale: after changing anything the runtime imports, run it with `ORIVON_WRITE_WORKER_RUNTIME=1`.
 
 **A WASIX program's Worker starts from a smaller script**, `runtime-wasix.ts` bundled into
 `runtime-wasix.generated.json`: the kernel and no Node module. A Worker parses its whole script before it runs a line,

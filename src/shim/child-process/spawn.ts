@@ -17,7 +17,7 @@ import { argsAndOptions, validateArguments, validateCommand, validateSpawnOption
 export { validateCommand }
 import { getOrivon } from '../orivon-global.js'
 import { VIRTUAL_ROOT } from '../virtual-root.js'
-import { createChildWorker } from '../worker/launch.js'
+import { createChildWorker, loadChildRuntime } from '../worker/launch.js'
 import { childThreads, type HostedWorker } from '../worker/hosted-workers.js'
 import type { LinkedWorker } from '../worker/linked-worker.js'
 import { serveOrivon } from '../worker/orivon-server.js'
@@ -191,6 +191,10 @@ export async function launchChild (
   } catch (error) {
     child.fail(error as Error)
     return
+  }
+  if (createWorker === createChildWorker && !immediate) {
+    const loading = loadChildRuntime()
+    if (loading !== undefined) await loading
   }
   if (child.stopped) return
 

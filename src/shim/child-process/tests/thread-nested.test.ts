@@ -14,7 +14,7 @@ import { NESTED_ID_BASE, THREAD_HUB_SYMBOL, threadHub } from '../../worker/threa
 import { Worker } from '../thread.js'
 import { threadModules, workers } from './support/in-process-worker.js'
 
-vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker }))
+vi.mock('../../worker/launch.js', async () => ({ createChildWorker: (await import('./support/in-process-worker.js')).createInProcessWorker, loadChildRuntime: () => undefined }))
 
 const ORIGIN = 'https://thread-nested.test'
 let disk: RealDiskFs
