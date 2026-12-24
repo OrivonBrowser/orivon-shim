@@ -2,7 +2,7 @@
 // given back and opened again under another name, its calls waiting in between, so a rename of its folder can go through.
 
 import type { FileHandle } from '../../contracts/handles.js'
-import { renameOverOpen } from './rename-over-open.js'
+import { inTurn, renameOverOpen } from './rename-over-open.js'
 import { openFiles, type OpenFile } from './open-files.js'
 import { keyOf, under } from './store-keys.js'
 
@@ -90,30 +90,43 @@ export function refusedForOpen (error: unknown): boolean {
   return DENIED.has(platformCode) || DENIED.has(code)
 }
 
-/** `rename` of `from` to `to` where files held open here may stand in the way. */
-export async function renameWithOpenFiles (from: string, to: string, rename: (from: string, to: string) => Promise<void>, rm: (path: string) => Promise<void>): Promise<void> {
-  const given: Array<{ movable: Movable, was: string }> = []
-  let moved = false
-  const names = {
-    rename,
-    rm: async (path: string) => { await rm(path).catch(() => {}) },
-    holds: (path: string) => held().some((each) => each.at === keyOf(path)),
-    giveBackIn: async (folder: string) => {
-      for (const each of held()) {
-        if (each.at === keyOf(folder) || !under(each.at, keyOf(folder))) continue
-        await each.movable.giveBack()
-        given.push({ movable: each.movable, was: each.at })
+export interface FileNames {
+  readonly rename: (from: string, to: string) => Promise<void>
+  readonly rm: (path: string) => Promise<void>
+  readonly exists: (path: string) => Promise<boolean>
+}
+
+/**
+ * `rename` of `from` to `to` where files held open here may stand in the way, one rename at a time. `moved` is run once it
+ * is made, before the next rename looks at what is open. None of it takes a place in the line of `fs` calls (paths.ts),
+ * which the calls waiting for a given-back file may hold to the last one.
+ */
+export async function renameWithOpenFiles (from: string, to: string, files: FileNames, moved: () => void): Promise<void> {
+  await inTurn(async () => {
+    const given: Array<{ movable: Movable, was: string }> = []
+    let done = false
+    const names = {
+      ...files,
+      holds: (path: string) => held().some((each) => each.at === keyOf(path)),
+      giveBackIn: async (folder: string) => {
+        for (const each of held()) {
+          if (each.at === keyOf(folder) || !under(each.at, keyOf(folder))) continue
+          // Listed first: one that fails to close is opened again like the rest.
+          given.push({ movable: each.movable, was: each.at })
+          await each.movable.giveBack()
+        }
+        return given.length > 0
       }
-      return given.length > 0
     }
-  }
-  try {
-    await renameOverOpen(names, from, to, refusedForOpen)
-    moved = true
-  } finally {
-    for (const each of given) {
-      const now = moved ? `${keyOf(to)}${each.was.slice(keyOf(from).length)}` : each.was
-      await each.movable.takeBack(now).catch(() => {})
+    try {
+      await renameOverOpen(names, from, to, refusedForOpen)
+      done = true
+      moved()
+    } finally {
+      for (const each of given) {
+        const now = done ? `${keyOf(to)}${each.was.slice(keyOf(from).length)}` : each.was
+        await each.movable.takeBack(now).catch(() => {})
+      }
     }
-  }
+  })
 }

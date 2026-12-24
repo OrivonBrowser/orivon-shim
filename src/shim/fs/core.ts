@@ -32,6 +32,7 @@ import { touch, touches } from './touch.js'
 import { dataKeyOf } from './store-keys.js'
 import { followRemoval, followRename } from './open-paths.js'
 import { isKeptLink } from './open-links.js'
+import { toFsError } from './errors.js'
 import { onWindows } from './host-system.js'
 import { renameWithOpenFiles } from './open-moves.js'
 import { pageHooks } from './page-hooks.js'
@@ -799,15 +800,32 @@ export async function doRename (from: PathLike, to: PathLike): Promise<void> {
     const [folder, file] = await Promise.all([source, target].map(async (path) => await guarded(async () => await fs.stat(path)).catch(() => undefined)))
     assertNoFolderOverFile(folder, file, from, to)
   }
+  /** Set where the open files were told of the rename as it was made (open-moves.ts). */
+  let followed = false
   const moved = await renameOne(source, target, call, async () => {
     const { fs } = getOrivon()
-    const rename = async (from: string, to: string): Promise<void> => { await fs.rename(from, to) }
-    await guarded(async () => { if (onWindows()) await renameWithOpenFiles(source, target, rename, async (path) => { await fs.rm(path) }); else await rename(source, target) }, call)
+    if (!onWindows()) {
+      await guarded(async () => { await fs.rename(source, target) }, call)
+      return
+    }
+    await loadRecords()
+    try {
+      await renameWithOpenFiles(source, target, {
+        rename: async (from, to) => { await fs.rename(from, to) },
+        rm: async (path) => { await fs.rm(path) },
+        exists: async (path) => await fs.stat(path).then(() => true, (error: unknown) => {
+          if ((error as { code?: unknown }).code === 'notFound') return false
+          throw error
+        })
+      }, () => { followRename(source, target); followed = true })
+    } catch (error) {
+      throw toFsError(error, call)
+    }
   })
   if (!moved) return
   pageHooks.moved(source, target)
   await loadRecords()
-  followRename(source, target)
+  if (!followed) followRename(source, target)
   moveTimes(source, target)
   await flushRecords().catch(() => {})
   announce(source, 'rename', true)
