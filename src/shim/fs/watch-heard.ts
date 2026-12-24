@@ -111,7 +111,7 @@ async function tellMissed (target: PickedTarget, base: string, path: string, rec
  * watch. `file` is the name of the watched path itself. Returns what stops it.
  */
 export function watchPicked (target: PickedTarget, recursive: boolean, file: string, emit: Emit, fail: (error: Error) => void): () => void {
-  const poll = (): (() => void) => pollPicked(target, recursive, file, emit)
+  const poll = (): (() => void) => pollPicked(target, recursive, file, emit, fail)
   if (!watchable(target)) return poll()
   let stopped = false
   let stop: (() => void) | undefined

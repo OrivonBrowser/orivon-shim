@@ -58,7 +58,8 @@ not announced to `fs.watch` (`notices.ts`). An id no pick answers (the page relo
 **In a Worker a picked path is the page's** ([`picked-elsewhere.ts`](picked-elsewhere.ts),
 [`../worker/served-picks.ts`](../worker/served-picks.ts)). The dialog ran in the page, so a forked child's or a worker
 thread's own table has no such id: the asynchronous calls, streams, open files and `fs.watch` cross to the page as the
-Worker's other `orivon.*` calls do, through every Worker in between. The `*Sync` forms there do not: they are `ENOENT`, as
+Worker's other `orivon.*` calls do, through every Worker in between, and from a child the child host runs
+([`../worker/picked-link.ts`](../worker/picked-link.ts)), where a watcher looks for itself. The `*Sync` forms there do not: they are `ENOENT`, as
 `existsSync` answers false.
 
 **The directories above the app's files are answered locally** ([`ancestors.ts`](ancestors.ts)). Provisional, AI recommendation: `/` and
@@ -512,7 +513,8 @@ file there makes its `stat` when the watch says so, and once a minute besides.
 
 **Where the browser has no watch, and in a picked file, a watcher looks for itself** ([`watch-picked.ts`](watch-picked.ts)):
 every two seconds it lists what it watches and reads size and time, at most 200 entries a look, and tells what changed as
-`rename` or `change`. The first look only records.
+`rename` or `change`. The first look only records. A look at the watched path itself refused `denied` or `closed` (the pick
+was taken back) ends the watcher with `'error'`; any other failed look is tried again at the next.
 
 **`fs.watchFile` polls with `stat`, as Node's does** ([`watch-file.ts`](watch-file.ts)). It is libuv's `uv_fs_poll` told in
 JavaScript: the first `stat` is made at once, the next an `interval` after it began (5007 ms unless given, less the time the
