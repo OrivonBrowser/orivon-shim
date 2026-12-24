@@ -8,6 +8,9 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import type { BuildOptions, PluginBuild } from 'esbuild'
+import { literalSpecifiers, marked } from './resolve-filters.ts'
+import type { BareHook } from './resolve-filters.ts'
+import type { SourceStep } from './source-pass.ts'
 
 const EXTENSIONS = ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '/index.ts', '/index.js']
 export function fileAt (path: string): string | undefined {
@@ -69,23 +72,43 @@ function asNode (request: string, folder: string): string | undefined {
   try { return createRequire(join(folder, 'orivon-lookup.js')).resolve(request) } catch { return undefined }
 }
 
-/** Registers on `build` the Node build of the thread pools, past esbuild's own `browser` field. */
-export function registerThreadPools (build: PluginBuild): void {
+/** Written after a specifier inside a thread pool that the source pass found to go elsewhere in Node than in a page. */
+const POOL_MARK = '?orivon-pool'
+
+/** Where `request`, written in `file`, goes in Node, when a thread pool's own files or `browser` map would send a page elsewhere. */
+function inPool (request: string, file: string): string | undefined {
+  const relative = /^\.\.?(?:\/|$)/.test(request)
+  if (!relative && !browserKeys(file).has(request)) return undefined
+  const path = relative ? fileAt(resolve(dirname(file), request)) : asNode(request, dirname(file))
+  return path === undefined || !/[\\/]/.test(path) ? undefined : path
+}
+
+/**
+ * Registers on `build` the Node build of the thread pools, past esbuild's own `browser` field, and answers the step
+ * that marks what a pool's own files import: its own files and the packages its `browser` map leaves out of a page. A
+ * built-in stays the shim's.
+ */
+export function registerThreadPools (build: PluginBuild): SourceStep {
   build.onResolve({ filter: THREAD_POOLS }, (args) => {
     const path = asNode(args.path, args.resolveDir)
     return path === undefined ? undefined : { path }
   })
-  // Inside one, its own files and the packages its `browser` map leaves out of a page. A built-in stays the shim's.
-  build.onResolve({ filter: /./ }, (args) => {
-    if (!IN_THREAD_POOL.test(args.importer)) return undefined
-    const relative = /^\.\.?(?:\/|$)/.test(args.path)
-    if (!relative && !browserKeys(args.importer).has(args.path)) return undefined
-    const path = relative ? fileAt(resolve(dirname(args.importer), args.path)) : asNode(args.path, dirname(args.importer))
-    return path === undefined || !/[\\/]/.test(path) ? undefined : { path }
+  build.onResolve({ filter: /\?orivon-pool$/ }, (args) => {
+    const path = inPool(args.path.slice(0, -POOL_MARK.length), args.importer)
+    return path === undefined ? undefined : { path }
   })
+  return {
+    wants: (_source, file) => IN_THREAD_POOL.test(file),
+    apply: async (source, file) => {
+      const wanted = literalSpecifiers(source).filter((each) => inPool(each.text, file) !== undefined)
+      return wanted.length === 0 ? undefined : marked(source, wanted, POOL_MARK)
+    }
+  }
 }
 
 const ABSENT_NAMESPACE = 'orivon-shim-absent'
+/** A package's name, with or without a path inside it: a name never starts with a dot or a slash. */
+const PACKAGE_REQUEST = /^(?:@[\w.-]+\/)?[\w-][\w.-]*(?:\/|$)/
 
 /** Whether the package that holds `importer` says it runs without `name`. */
 function optionalFor (importer: string, name: string): boolean {
@@ -103,16 +126,16 @@ function optionalFor (importer: string, name: string): boolean {
  * `.catch`): a module that throws as Node does where it is required, in place of a build error. `installed` says
  * where a package is, as the plugin finds one.
  */
-export function registerAbsentOptional (build: PluginBuild, installed: (name: string, fromDir: string) => string | undefined): void {
-  build.onResolve({ filter: /^(?:@[\w.-]+\/)?[\w.-]+(?:\/|$)/ }, (args) => {
-    if (args.kind !== 'require-call' && args.kind !== 'dynamic-import') return undefined
-    if (!/[\\/]node_modules[\\/]/.test(args.importer)) return undefined
-    const name = args.path.split('/').slice(0, args.path.startsWith('@') ? 2 : 1).join('/')
-    return installed(name, dirname(args.importer)) === undefined && optionalFor(args.importer, name) ? { path: args.path, namespace: ABSENT_NAMESPACE } : undefined
-  })
+export function registerAbsentOptional (build: PluginBuild, installed: (name: string, fromDir: string) => string | undefined): BareHook {
   build.onLoad({ filter: /.*/, namespace: ABSENT_NAMESPACE }, (args) => ({
     contents: `throw Object.assign(new Error(${JSON.stringify(`Cannot find module '${args.path}'`)}), { code: 'MODULE_NOT_FOUND' })
 `,
     loader: 'js'
   }))
+  return (args) => {
+    if (args.kind !== 'require-call' && args.kind !== 'dynamic-import') return undefined
+    if (!PACKAGE_REQUEST.test(args.path) || !/[\\/]node_modules[\\/]/.test(args.importer)) return undefined
+    const name = args.path.split('/').slice(0, args.path.startsWith('@') ? 2 : 1).join('/')
+    return installed(name, dirname(args.importer)) === undefined && optionalFor(args.importer, name) ? { path: args.path, namespace: ABSENT_NAMESPACE } : undefined
+  }
 }

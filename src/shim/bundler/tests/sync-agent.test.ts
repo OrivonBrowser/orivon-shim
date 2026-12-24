@@ -82,6 +82,37 @@ describe('a program that names one', () => {
     expect(built.text).toMatch(HOLD)
   }, 60_000)
 
+  describe('in a build that writes nothing', () => {
+    async function unwritten (source: string, manifest?: readonly string[]): Promise<{ root: string, warnings: esbuild.Message[] }> {
+      const root = join(dir, String(++apps))
+      mkdirSync(root, { recursive: true })
+      writeFileSync(join(root, 'app.js'), source)
+      if (manifest !== undefined) {
+        mkdirSync(join(root, 'out', '.well-known'), { recursive: true })
+        writeFileSync(join(root, 'out', '.well-known', 'orivon.json'), JSON.stringify({ assets: manifest }))
+      }
+      const built = await esbuild.build({ entryPoints: [join(root, 'app.js')], absWorkingDir: root, bundle: true, platform: 'browser', format: 'esm', outfile: join(root, 'out', 'app.js'), write: false, logLevel: 'silent', plugins: [orivonShimPlugin()] })
+      return { root, warnings: built.warnings }
+    }
+
+    it.each([
+      ['a large file read', "import { readFileSync } from 'fs'\nglobalThis.out = typeof readFileSync\n", ['orivon-shim-sync-agent.js']],
+      ['a synchronous child', "import { execSync } from 'child_process'\nglobalThis.out = typeof execSync\n", ['orivon-shim-sync-agent.js', 'orivon-shim-sync-run.js']],
+      ['a database', "import { DatabaseSync } from 'node:sqlite'\nglobalThis.out = typeof DatabaseSync\n", ['orivon-shim-sync-agent.js']]
+    ])('names each helper the caller has to place, and where (%s)', async (_kind, source, names) => {
+      const { root, warnings } = await unwritten(source)
+      expect(warnings.map((warning) => warning.id)).toEqual(names.map(() => 'orivon-shim-sync-agent'))
+      expect(warnings.map((warning) => warning.text)).toEqual(names.map((name) => `This program makes synchronous calls that need ${name}: this build wrote nothing, so place the file at ${join(root, 'out', name)} and add "${name}" to "assets" in the app's .well-known/orivon.json.`))
+      expect(existsSync(join(root, 'out'))).toBe(false)
+    }, 60_000)
+
+    it('still names a helper the manifest lists, which is not there yet', async () => {
+      const { root, warnings } = await unwritten("require('fs').readFileSync\n", ['orivon-shim-sync-agent.js'])
+      expect(warnings.map((warning) => warning.text)).toEqual([`This program makes synchronous calls that need orivon-shim-sync-agent.js: this build wrote nothing, so place the file at ${join(root, 'out', 'orivon-shim-sync-agent.js')}.`])
+      expect(existsSync(join(root, 'out', 'orivon-shim-sync-agent.js'))).toBe(false)
+    }, 60_000)
+  })
+
   it('says nothing where the manifest lists the helper', async () => {
     const built = await build({ 'app.js': "import { execSync } from 'child_process'\nglobalThis.out = typeof execSync\n" }, 'iife', ['app.js', 'orivon-shim-sync-agent.js', 'orivon-shim-sync-run.js'])
     expect(built.warnings).toEqual([])

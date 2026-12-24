@@ -168,6 +168,13 @@ describe('modules: shared', () => {
     expect(text).not.toMatch(/runtime\.require\("(?:node:)?sqlite"\)/)
   }, 60_000)
 
+  it('names none of the shim\'s own files as one AsyncLocalStorage does not follow an await in', async () => {
+    const root = app('shared-sqlite-warnings', { 'main.js': "import { DatabaseSync } from 'node:sqlite'\nglobalThis.out = DatabaseSync\n" })
+    const built = await esbuild.build({ entryPoints: [join(root, 'main.js')], absWorkingDir: root, bundle: true, platform: 'browser', format: 'esm', outfile: join(root, 'out.js'), write: false, logLevel: 'silent', nodePaths: [join(REPOSITORY_ROOT, 'node_modules')], plugins: [orivonShimPlugin({ modules: 'shared' })] })
+    // The database names the sync helper, which a build that writes nothing always says.
+    expect(built.warnings.filter((warning) => warning.id !== 'orivon-shim-sync-agent')).toEqual([])
+  }, 60_000)
+
   it('fails on an unmapped built-in of the app\'s own, in the words it has without the option', async () => {
     const root = app('shared-unmapped', { 'main.js': "import 'node:no-such-builtin-a'\n" })
     expect(await failure(root, 'main.js', { modules: 'shared' })).toEqual([`'node:no-such-builtin-a' is a Node builtin the Orivon shim has no module for (imported from ${join(root, 'main.js')}); see src/shim/module-map.ts`])

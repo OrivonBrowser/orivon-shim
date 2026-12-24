@@ -130,6 +130,9 @@ database imports `@orivon/shim/node/sqlite/ready` first, an ES module whose top-
 plugin's name for it is `orivon-node-shim/sqlite-ready`). A TypeScript project
 that imports `@orivon/shim/node/<name>` by name gets `@types/node`'s types for it (`dist/types/`).
 
+`node scripts/plugin-bench.mjs` measures what a build with the esbuild plugin costs: the seconds under `esbuild-wasm`
+and `esbuild`, and how often esbuild has to ask the plugin something, for each `modules` and `role`.
+
 `dist/` is built by `npm run build:dist` ([`scripts/build-dist.ts`](scripts/build-dist.ts)) and at pack; it is never
 committed. The source exports stay: `@orivon/shim/polyfills/util.js` is `src/shim/polyfills/util.ts`.
 

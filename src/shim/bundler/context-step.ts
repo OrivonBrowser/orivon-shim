@@ -73,11 +73,19 @@ const blanked = (source: string): string => loadAmaro().transformSync(source, { 
 /** `left`, for a person: where each function is, in the text they wrote. */
 const places = (source: string, left: readonly Left[]): string[] => left.map(({ position, why }) => `line ${source.slice(0, position).split('\n').length} ${why}`)
 
-/** The files another plugin handed to `carryContext`, which the warning at the end of a build leaves out, with the functions left as written in them. */
+/** The files handed over outside the source pass (`carryContext`, `loadedAsIs`), which the warning at the end of a build leaves out, with the functions left as written in them. */
 const handedOver = new Map<string, readonly string[]>()
 
 const realPath = (file: string): string => {
   try { return realpathSync(file) } catch { return file }
+}
+
+/**
+ * A file the plugin loads by itself and leaves as it is, so the warning at the end of a build does not name it: the
+ * SQLite engine, whose own `await`s run while it starts and reach no callback of the app's.
+ */
+export function loadedAsIs (file: string): void {
+  handedOver.set(realPath(file), [])
 }
 
 /**

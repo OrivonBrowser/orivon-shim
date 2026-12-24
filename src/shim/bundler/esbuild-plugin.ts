@@ -7,14 +7,14 @@
 
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { builtinModules, createRequire } from 'node:module'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BuildOptions, OnResolveArgs, OnResolveResult, Plugin, PluginBuild, TransformFailure } from 'esbuild'
 import { globalBindingsStep } from './global-bindings.ts'
 import { bareGlobalsStep, withBareGlobals } from './bare-globals-step.ts'
 import { FEATURE_MODULES, namedFeaturesStep } from './named-features.ts'
 import { carryMapped as mapped } from './carry-mapped.ts'
-import { carryContext as carry, registerContext } from './context-step.ts'
+import { carryContext as carry, loadedAsIs, registerContext } from './context-step.ts'
 import { registerOptions, virtualDirnameStep } from './plugin-options.ts'
 import { registerBrowserBuildsWarning } from './browser-builds.ts'
 import { CHILD_FOLDER, registerChildModules } from './child-modules.ts'
@@ -23,6 +23,8 @@ import { requireMembersStep } from './require-members.ts'
 import { registerRequireEsm } from './require-esm.ts'
 import { registerNodeDefaultExport } from './node-default-export.ts'
 import { registerSourcePass } from './source-pass.ts'
+import { compiledAhead } from './precompiled.ts'
+import { escapeFilter, exactly, registerBareHooks } from './resolve-filters.ts'
 import { registerSyncHold } from './sync-agent.ts'
 
 interface AliasTable {
@@ -88,6 +90,9 @@ const PAGE_ELECTRON_MODULE = `${HERE}page-electron.ts`
 const PACKAGE_RESOLVE_MARK = 'orivon-shim-package-resolve'
 const REQUIRE_NAMESPACE = 'orivon-shim-require'
 const PACKAGE_SOURCES = `${join(realpathSync(PACKAGE_ROOT), 'src')}${sep}`
+const compiled = compiledAhead(PACKAGE_SOURCES, join(PACKAGE_ROOT, 'dist'))
+/** This package's own TypeScript, by its real folder or the one the plugin was loaded from (`preserveSymlinks`). */
+const OWN_TYPESCRIPT = new RegExp(`^(?:${[...new Set([PACKAGE_SOURCES, `${join(PACKAGE_ROOT, 'src')}${sep}`])].map(escapeFilter).join('|')}).*\\.[cm]?ts$`)
 
 // Where the shim's packages are. Installed as a dependency, the shim sits at `node_modules/@orivon/shim/` and
 // npm hoists its dependencies up beside it, so none of them is below the package root; and esbuild reports real
@@ -332,6 +337,26 @@ function isShimTree (file: string): boolean {
   return owner !== undefined && dirs.has(owner.dir)
 }
 
+/**
+ * The requests a `browser` field of the shim's tree can change: any package name, and a path only when it ends in the
+ * name of a file some field lists (or names a folder as `.` or `..`). Every other relative import is esbuild's alone.
+ */
+function browserFieldRequests (): RegExp {
+  const names = new Set<string>()
+  for (const dir of [PACKAGE_ROOT, ...shimPackages()]) {
+    const info = packageOf(join(dir, 'package.json'))
+    for (const [key] of info?.browser ?? []) {
+      if (info === undefined || !isFileKey(info, key)) continue
+      const file = resolve(info.dir, key)
+      const name = basename(file).replace(/\.(?:js|json)$/, '')
+      names.add(name)
+      if (name === 'index') names.add(basename(dirname(file)))
+    }
+  }
+  const listed = names.size === 0 ? '' : `|(?:^|[\\\\/])(?:${[...names].map(escapeFilter).join('|')})(?:\\.js|\\.json)?[\\\\/]?$`
+  return new RegExp(`^[^./]|(?:^|[\\\\/])\\.\\.?[\\\\/]?$${listed}`)
+}
+
 /** The package name in a bare specifier: `name`, `name/sub`, `@scope/name` or `@scope/name/sub`. */
 function packageName (specifier: string): string {
   const parts = specifier.split('/')
@@ -509,10 +534,15 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       })
       // Where this plugin builds the threads' scripts, for Node, beside a page that would take its browser builds.
       const pooled = options.builds === undefined && options.dirname === undefined && options.forks !== false && !takesNodeBuilds(options.builds, options.role) && build.initialOptions.platform !== 'node'
-      if (pooled) registerThreadPools(build)
-      registerAbsentOptional(build, installedAt)
-      registerRequireEsm(build)
-      registerNodeDefaultExport(build)
+      const pools = pooled ? [registerThreadPools(build)] : []
+      // Before the hooks below, which would look for an installed package of these names.
+      build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join(SHIM_DIR, FEATURE_MODULES[args.path as keyof typeof FEATURE_MODULES]) } : undefined)
+      // What a package name may be besides what esbuild finds: an optional one that is missing, an ES module that
+      // `require()` answers by one export (none is in the shim's own tree, which is not asked about), a package whose
+      // default export only Node has.
+      const absent = registerAbsentOptional(build, installedAt)
+      const requireEsm = registerRequireEsm(build, isShimTree)
+      registerBareHooks(build, [absent, requireEsm.bare, registerNodeDefaultExport(build)])
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))
       const context = registerContext(build, options.asyncContext ?? (options.modules === 'shared' ? true : 'auto'), PACKAGE_SOURCES, specifiers, (plugin) => plugin.name === 'orivon-shim')
       const optional = registerOptions(build, options, isShimTree, PACKAGE_SOURCES, TABLE.virtualRoot)
@@ -530,6 +560,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       const format = build.initialOptions.format ?? (build.initialOptions.platform === 'node' ? 'cjs' : 'iife')
       if (build.initialOptions.bundle === true) {
         build.onLoad({ filter: /[\\/]@sqlite\.org[\\/]sqlite-wasm[\\/]dist[\\/]index\.mjs$/, namespace: 'file' }, (args) => {
+          loadedAsIs(args.path)
           const source = engineAtRoot(readFileSync(args.path, 'utf8'))
           return { contents: format === 'esm' ? source : classicEngine(source), loader: 'js', resolveDir: dirname(args.path) }
         })
@@ -538,12 +569,32 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       // Node has them, one with shared modules runs in the realms the boot gave them to, and the shim's own Worker
       // scripts install theirs (worker/early-globals.ts).
       const bare = build.initialOptions.platform !== 'node' && options.modules !== 'shared' && !isShimScript(build.initialOptions.entryPoints)
+      // One onLoad, for this package's own TypeScript and no other file: it compiles each with `shimTsconfigRaw` and
+      // appends the MIT notice. The compile is the plugin's, never esbuild's own: esbuild loads a module once, with the
+      // tsconfig.json of the route that reached it first (none for a path a plugin resolved, or below node_modules), so a
+      // file reached by two routes would be compiled by whichever came first. Its filter is the package's own folder, and
+      // it stands before the source pass, so the pass is never asked about these files.
+      const sourcemap = build.initialOptions.sourcemap === undefined || build.initialOptions.sourcemap === false ? false : 'inline'
+      build.onLoad({ filter: OWN_TYPESCRIPT, namespace: 'file' }, async (args) => {
+        if (!realpathSync(args.path).startsWith(PACKAGE_SOURCES)) return undefined
+        const source = readFileSync(args.path, 'utf8')
+        try {
+          // Compiled ahead where no map is asked for, which the one in dist/ does not carry.
+          const code = (sourcemap === false ? compiled(realpathSync(args.path), source) : undefined) ??
+            (await build.esbuild.transform(source, { loader: 'ts', tsconfigRaw: shimTsconfigRaw, sourcefile: args.path, sourcemap })).code
+          const given = bare && !args.path.endsWith('bare-globals.ts') ? await withBareGlobals(build, code, 'js', true) ?? code : code
+          return { contents: withNotice(await context.shimFile(given, args.path)), loader: 'js' }
+        } catch (failure) {
+          const errors = (failure as Partial<TransformFailure>).errors
+          if (errors === undefined) throw failure
+          return { errors }
+        }
+      })
       // Every change to an app's own files is a step of this one pass, in the order given.
       // An Electron app's processes are listed in its manifest and built by their own builds (`dirname`).
       const forked = options.dirname === undefined ? [registerChildModules(build, options, TABLE.virtualRoot, join(SHIM_DIR, 'child-signals-install.ts'), (each) => [orivonShimPlugin(each)]).step] : []
       const warned = options.builds === undefined && !takesNodeBuilds(options.builds, options.role) ? [registerBrowserBuildsWarning(build, isShimTree, pooled ? THREAD_POOLS : undefined)] : []
-      registerSourcePass(build, PACKAGE_SOURCES, [...warned, ...optional.steps, ...forked, ...(options.dirname === undefined && options.role !== 'preload' ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : []), namedFeaturesStep(build, options.modules === 'shared', isShimTree), globalBindingsStep(build, isShimTree), ...(bare ? [bareGlobalsStep(build, isShimTree)] : []), requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree), ...(context.step === undefined ? [] : [context.step])])
-      build.onResolve({ filter: /^orivon-node-shim\// }, (args) => Object.hasOwn(FEATURE_MODULES, args.path) ? { path: join(SHIM_DIR, FEATURE_MODULES[args.path as keyof typeof FEATURE_MODULES]) } : undefined)
+      registerSourcePass(build, PACKAGE_SOURCES, [...warned, ...optional.steps, ...forked, ...(options.dirname === undefined && options.role !== 'preload' ? [virtualDirnameStep(build, options.appRoot, TABLE.virtualRoot)] : []), namedFeaturesStep(build, options.modules === 'shared', isShimTree), globalBindingsStep(build, isShimTree), ...(bare ? [bareGlobalsStep(build, isShimTree)] : []), requireMembersStep(build, optional.placeOf, PACKAGE_SOURCES, isShimTree), ...(context.step === undefined ? [] : [context.step]), ...pools, requireEsm.step])
       const packageRows: Record<string, Promise<Awaited<ReturnType<PluginBuild['resolve']>>>> = {}
       // `Atomics.wait` where the app's graph names it (polyfills/atomics-wait.ts); elsewhere an empty module stands in, so
       // the bundle holds none of the wait. The shim's own files that wait on a page import it themselves.
@@ -592,7 +643,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
           return await answerRow(entry, args)
         })
       }
-      build.onResolve({ filter: /.*/ }, async (args) => {
+      build.onResolve({ filter: browserFieldRequests() }, async (args) => {
         if (args.pluginData === PACKAGE_RESOLVE_MARK || !isShimTree(args.importer)) return undefined
         return await resolveBrowserField(build, args)
       })
@@ -604,30 +655,13 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
           return await answerRow(entry, args)
         })
       }
-      // One onLoad, for this package's own TypeScript and no other file: it compiles each with `shimTsconfigRaw` and
-      // appends the MIT notice. The compile is the plugin's, never esbuild's own: esbuild loads a module once, with the
-      // tsconfig.json of the route that reached it first (none for a path a plugin resolved, or below node_modules), so a
-      // file reached by two routes would be compiled by whichever came first.
-      const sourcemap = build.initialOptions.sourcemap === undefined || build.initialOptions.sourcemap === false ? false : 'inline'
-      build.onLoad({ filter: /\.[cm]?ts$/, namespace: 'file' }, async (args) => {
-        if (!realpathSync(args.path).startsWith(PACKAGE_SOURCES)) return undefined
-        const source = readFileSync(args.path, 'utf8')
-        try {
-          const { code } = await build.esbuild.transform(source, { loader: 'ts', tsconfigRaw: shimTsconfigRaw, sourcefile: args.path, sourcemap })
-          const given = bare && !args.path.endsWith('bare-globals.ts') ? await withBareGlobals(build, code, 'js') ?? code : code
-          return { contents: withNotice(await context.shimFile(given, args.path)), loader: 'js' }
-        } catch (failure) {
-          const errors = (failure as Partial<TransformFailure>).errors
-          if (errors === undefined) throw failure
-          return { errors }
-        }
-      })
       build.onLoad({ filter: /.*/, namespace: REQUIRE_NAMESPACE }, (args) => ({
         contents: `import * as namespace from ${JSON.stringify(args.pluginData)}\nconst shaped = namespace.default\nmodule.exports = (typeof shaped === 'function' || (typeof shaped === 'object' && shaped !== null)) ? shaped : Object.assign({ __esModule: true }, namespace)\n`,
         loader: 'js',
         resolveDir: SHIM_DIR
       }))
-      build.onResolve({ filter: /^(?:node:|[a-z_])/ }, (args) => {
+      // Only a built-in no row answers: `node:` anything, or a bare name Node knows.
+      build.onResolve({ filter: new RegExp(`^node:|${exactly([...NODE_BUILTINS].filter((name) => !specifiers.has(name))).source}`) }, (args) => {
         if (args.pluginData === PACKAGE_RESOLVE_MARK) return undefined
         const bare = args.path.replace(/^node:/, '')
         if (specifiers.has(bare) || !(args.path.startsWith('node:') || NODE_BUILTINS.has(args.path))) return undefined

@@ -29,15 +29,18 @@
 //   lists as missing, so the file is the same whichever Node builds it.
 // - types/<name>.d.ts: the module's types, those of `@types/node`; for a module it does not declare, the ones written below.
 // - sqlite3.wasm beside the file that holds the SQLite engine, which fetches it relative to itself.
+// - plugin/<path>.compiled: each TypeScript file of src/ as the plugin compiles it, and plugin/sources.json the hash of the
+//   source of each, so the plugin takes one instead of compiling it (src/shim/bundler/precompiled.ts).
 //
 // The MIT notices stay: the plugin adds the package's to each of its files, and esbuild keeps every legal comment at
 // the end of the file that holds the code.
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import hostPath, { dirname, join, posix, resolve, type PlatformPath } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { build, type Metafile, type Plugin } from 'esbuild'
-import { orivonShimPlugin, shimAssets } from '../src/shim/bundler/index.js'
+import { build, transform, type Metafile, type Plugin } from 'esbuild'
+import { orivonShimPlugin, shimAssets, shimTsconfigRaw } from '../src/shim/bundler/index.js'
+import { COMPILED_FOLDER, COMPILED_SUFFIX, COMPILED_TABLE, sourceHash } from '../src/shim/bundler/precompiled.ts'
 import { isInvokedDirectly } from './cli.mjs'
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
@@ -346,6 +349,23 @@ function write (outDir: string, path: string, contents: string, written: string[
   written.push(path)
 }
 
+/** Writes each TypeScript file of src/ as the plugin compiles it, and the table of what each was compiled from. */
+async function compileForPlugin (outDir: string, written: string[]): Promise<void> {
+  const sources = join(ROOT, 'src')
+  const names = readdirSync(sources, { recursive: true, encoding: 'utf8' })
+    .map((name) => name.split(hostPath.sep).join('/'))
+    .filter((name) => /\.[cm]?ts$/.test(name) && !/\.d\.[cm]?ts$/.test(name) && !name.split('/').includes('tests'))
+    .sort()
+  const table: Record<string, string> = {}
+  await Promise.all(names.map(async (name) => {
+    const source = readFileSync(join(sources, name), 'utf8')
+    const { code } = await transform(source, { loader: 'ts', tsconfigRaw: shimTsconfigRaw, sourcefile: join(sources, name) })
+    table[name] = sourceHash(source)
+    write(outDir, `${COMPILED_FOLDER}/${name}${COMPILED_SUFFIX}`, code, written)
+  }))
+  write(outDir, `${COMPILED_FOLDER}/${COMPILED_TABLE}`, `${JSON.stringify(Object.fromEntries(names.map((name) => [name, table[name]])))}\n`, written)
+}
+
 /** Builds dist/ into `outDir`, emptied first. */
 export async function buildDist (outDir: string = join(ROOT, 'dist')): Promise<DistResult> {
   rmSync(outDir, { recursive: true, force: true })
@@ -429,6 +449,7 @@ export async function buildDist (outDir: string = join(ROOT, 'dist')): Promise<D
   }
 
   const missing = readJson<{ missing: { node: readonly string[] } }>(SUPPORT_TABLE).missing.node
+  await compileForPlugin(outDir, written)
   write(outDir, 'aliases.json', `${JSON.stringify(aliasesFor(rows, missing), null, 2)}\n`, written)
   return { nodeEntries, exports: exportsOf, files: written.sort() }
 }
