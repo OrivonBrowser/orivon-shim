@@ -31,6 +31,7 @@ beforeAll(async () => {
   tlsModule.setDefaultCACertificates([CA])
   const answer = (request: IncomingMessage, response: ServerResponse): void => {
     seen.push(String(request.url))
+    response.setHeader('content-type', 'text/plain')
     response.end(`target saw ${String(request.url)}`)
   }
   const plain = createServer(answer)
