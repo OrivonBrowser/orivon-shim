@@ -31,6 +31,7 @@ import { isInvokedDirectly } from './cli.mjs'
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
 /** The esbuild the shim's tests run with: the version a consumer is known to work against. */
 const ESBUILD = 'esbuild@0.25.12'
+const NPM_REGISTRY = 'https://registry.npmjs.org'
 
 const BUILTINS = new Set(builtinModules.flatMap((name) => [name, `node:${name}`]))
 const STATIC_IMPORT = /^\s*(?:import|export)\b[^\n;]*?\bfrom\s*(["'])([^"']+)\1|^\s*import\s*(["'])([^"']+)\3/gm
@@ -60,14 +61,14 @@ export function unresolvedBuiltins (code) {
 export function noticeProblem (code, license) {
   const copyright = /^Copyright .+$/m.exec(license)?.[0]
   if (copyright === undefined) return 'the installed LICENSE has no copyright line'
-  const found = code.split(`@orivon/shim, MIT License. ${copyright}.`).length - 1
+  const found = code.split(`orivon-shim, MIT License. ${copyright}.`).length - 1
   return found === 1 ? undefined : `the bundle carries the MIT notice ${found} times, not once`
 }
 
 /**
  * What is wrong with the files a package ships, or undefined when it holds no `npm-shrinkwrap.json`. npm installs every entry of a
  * dependency's shrinkwrap, dev dependencies included, so one in the package puts the repository's whole development tree under
- * `node_modules/@orivon/shim/node_modules` in every project that installs it.
+ * `node_modules/orivon-shim/node_modules` in every project that installs it.
  *
  * @param {string[]} paths the files of the package, relative to its root
  * @returns {string | undefined}
@@ -150,26 +151,28 @@ async function npmInstall (args, cwd) {
 }
 
 /**
- * A registry that serves `@orivon/shim` and nothing else, the way npm's would after the tarball is published: its metadata
- * says `_hasShrinkwrap` of the tarball, as the real registry's does, and npm applies a dependency's shrinkwrap only when that is
- * true. A package that ships one therefore installs its whole development tree here, for `devDependenciesBeneath` to find.
+ * A registry that serves `orivon-shim` the way npm's would after the tarball is published, and sends every other request on
+ * to npm's own. Its metadata says `_hasShrinkwrap` of the tarball, as the real registry's does, and npm applies a dependency's
+ * shrinkwrap only when that is true. A package that ships one therefore installs its whole development tree here, for
+ * `devDependenciesBeneath` to find.
  */
 async function serveAsRegistry (tarball, manifest, hasShrinkwrap) {
   const bytes = readFileSync(tarball)
+  const tarballPath = `/orivon-shim/-/orivon-shim-${manifest.version}.tgz`
   const server = createServer((request, response) => {
-    if (request.url?.endsWith('.tgz') === true) {
+    if (request.url === tarballPath) {
       response.setHeader('content-type', 'application/octet-stream')
       response.end(bytes)
       return
     }
-    if (!/^\/@orivon(?:\/|%2f)shim$/i.test(request.url ?? '')) {
-      response.statusCode = 404
-      response.end('{}')
+    if (request.url !== '/orivon-shim') {
+      response.writeHead(302, { location: `${NPM_REGISTRY}${request.url ?? '/'}` })
+      response.end()
       return
     }
     const { port } = server.address()
     const dist = {
-      tarball: `http://127.0.0.1:${port}/@orivon/shim/-/shim-${manifest.version}.tgz`,
+      tarball: `http://127.0.0.1:${port}${tarballPath}`,
       integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
       shasum: createHash('sha1').update(bytes).digest('hex')
     }
@@ -202,7 +205,7 @@ export async function packSmoke (options = {}) {
     mkdirSync(project)
     writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'pack-smoke', private: true, type: 'module' }))
     const problems = []
-    const installed = join(project, 'node_modules', '@orivon', 'shim')
+    const installed = join(project, 'node_modules', 'orivon-shim')
     // The tarball's files; a git install has no tarball of its own, so the installed package's top level stands in.
     let packedPaths
     if (options.git === undefined) {
@@ -212,7 +215,7 @@ export async function packSmoke (options = {}) {
       const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
       packedPaths = packed.files.map((file) => file.path)
       registry = await serveAsRegistry(join(scratch, packed.filename), manifest, packedPaths.includes('npm-shrinkwrap.json'))
-      await npmInstall([`--@orivon:registry=${registry.url}`, `@orivon/shim@${manifest.version}`, ESBUILD], project)
+      await npmInstall([`--registry=${registry.url}`, `orivon-shim@${manifest.version}`, ESBUILD], project)
     } else {
       await npmInstall([`git+${pathToFileURL(ROOT).href.replace(/\/$/, '')}#${options.git}`, ESBUILD], project)
     }
@@ -231,7 +234,7 @@ export async function packSmoke (options = {}) {
       if (missing.length > 0) problems.push(`exports name files the package does not hold: ${missing.join(', ')}`)
     }
     const beneath = devDependenciesBeneath(installed, installedManifest)
-    if (beneath.length > 0) problems.push(`devDependencies installed beneath @orivon/shim: ${beneath.join(', ')}`)
+    if (beneath.length > 0) problems.push(`devDependencies installed beneath orivon-shim: ${beneath.join(', ')}`)
     const bundle = join(example, 'dist', 'server.mjs')
     if (!existsSync(bundle)) problems.push('the bundle dist/server.mjs was not written')
     else {

@@ -18,7 +18,7 @@ import { INSTALL_TIMEOUT, installShim, REPOSITORY_ROOT } from './installed-layou
 const ESBUILD = fileURLToPath(import.meta.resolve('esbuild'))
 const copyright = /^Copyright .+$/m.exec(readFileSync(join(REPOSITORY_ROOT, 'LICENSE'), 'utf8'))?.[0]
 /** The text of the notice, its copyright line taken from LICENSE. */
-const NOTICE = `@orivon/shim, MIT License. ${copyright ?? 'LICENSE has no copyright line'}. The full licence text: https://github.com/OrivonBrowser/orivon-shim/blob/main/LICENSE`
+const NOTICE = `orivon-shim, MIT License. ${copyright ?? 'LICENSE has no copyright line'}. The full licence text: https://github.com/OrivonBrowser/orivon-shim/blob/main/LICENSE`
 
 type LegalComments = 'default' | 'external'
 interface Counts { js: number, legal: number }
@@ -90,7 +90,7 @@ describe.each(['checkout', 'installed'] as const)('the MIT notice in a bundle, %
     // The port's own TypeScript, in a folder named src as the package's own is.
     writeFileSync(join(base, 'src', 'app.ts'), 'export const answer: number = 42\n')
     // A file of the package that esbuild resolves itself: a path in a checkout, the `exports` map of the installed package.
-    const direct = layout === 'checkout' ? join(REPOSITORY_ROOT, 'src', 'shim', 'virtual-root.ts') : '@orivon/shim/virtual-root.js'
+    const direct = layout === 'checkout' ? join(REPOSITORY_ROOT, 'src', 'shim', 'virtual-root.ts') : 'orivon-shim/virtual-root.js'
     writeFileSync(join(base, 'own.js'), "import { answer } from './src/app.ts'\nglobalThis.answer = answer\n")
     table = noticeTable(layout, {
       // Files the plugin resolves from its table, from its own sqlite names, and an electron module.

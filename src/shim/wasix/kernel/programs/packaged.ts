@@ -47,7 +47,7 @@ export async function packagedBytes (options: KernelOptions, file: string): Prom
         // A server that answers every path with its front page serves no file here.
         if (plain !== undefined && plain[0] !== 0x3c) return plain
       }
-      console.warn(`orivon WASIX host: a program asked for ${file}, which this site does not serve. Add @orivon/shim/vite, @orivon/shim/webpack or the esbuild plugin of @orivon/shim to the site's build, or copy node_modules/@orivon/shim/src/shim/wasix/programs/ to the site's /orivon-programs/, or name the folder with the programs option of spawn.`)
+      console.warn(`orivon WASIX host: a program asked for ${file}, which this site does not serve. Add orivon-shim/vite, orivon-shim/webpack or the esbuild plugin of orivon-shim to the site's build, or copy node_modules/orivon-shim/src/shim/wasix/programs/ to the site's /orivon-programs/, or name the folder with the programs option of spawn.`)
       return undefined
     })()
     files.set(file, found)

@@ -1,5 +1,5 @@
 // Builds dist/: the package's modules compiled once, for a bundler that is not esbuild. A site built with Vite,
-// webpack or Next aliases `fs` to `@orivon/shim/node/fs` (the table is dist/aliases.json) and needs nothing else of
+// webpack or Next aliases `fs` to `orivon-shim/node/fs` (the table is dist/aliases.json) and needs nothing else of
 // this package: no plugin, no TypeScript compiled below node_modules, no `browser` field applied by hand. esbuild users
 // keep the plugin, which bundles the same sources.
 //
@@ -44,7 +44,7 @@ import { COMPILED_FOLDER, COMPILED_SUFFIX, COMPILED_TABLE, sourceHash } from '..
 import { isInvokedDirectly } from './cli.mjs'
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
-const PACKAGE = '@orivon/shim'
+const PACKAGE = 'orivon-shim'
 /** The main side of `@electron/remote`, which a site's bundler maps beside the row of `@electron/remote`. */
 const REMOTE_MAIN = { specifier: '@electron/remote/main', out: 'electron/remote-main' } as const
 const ALIAS_TABLE = 'src/shim/bundler/alias-table.generated.json'
@@ -195,10 +195,10 @@ function cjsWrapper (from: string, esm: string): string {
 function ssrStub (names: readonly string[]): string {
   return [
     `// \`electron\` for a server render. Every member throws an ElectronShimError when called or constructed: Electron`,
-    `// runs only in the page, which loads @orivon/shim/electron under the \`browser\` condition.`,
+    `// runs only in the page, which loads orivon-shim/electron under the \`browser\` condition.`,
     `'use strict'`,
     `function refusal (api) {`,
-    `  const error = new Error(\`\${api}() runs only in the page: this is a server render, where @orivon/shim/electron is a stub\`)`,
+    `  const error = new Error(\`\${api}() runs only in the page: this is a server render, where orivon-shim/electron is a stub\`)`,
     `  error.name = 'ElectronShimError'`,
     `  error.api = api`,
     `  error.reason = 'unimplemented'`,
@@ -402,7 +402,7 @@ export async function buildDist (outDir: string = join(ROOT, 'dist')): Promise<D
     chunkNames: 'chunks/[name]-[hash]',
     metafile: true,
     logLevel: 'silent',
-    // Left as written: a site's bundler rewrites them with its own code, through `@orivon/shim/vite` or `/webpack`.
+    // Left as written: a site's bundler rewrites them with its own code, through `orivon-shim/vite` or `/webpack`.
     plugins: [entriesPlugin(sources), engineWorkersPlugin(), orivonShimPlugin({ asyncContext: false })]
   })
   const exportsOf: Record<string, readonly string[]> = {}

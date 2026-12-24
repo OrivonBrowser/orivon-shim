@@ -1,5 +1,5 @@
 // The script the Worker of an Electron utility process runs first, as a build places it
-// (`@orivon/shim/electron/utility-process`): the Node layer a child runs on, every built-in a bundle built with the
+// (`orivon-shim/electron/utility-process`): the Node layer a child runs on, every built-in a bundle built with the
 // modules shared asks its runtime for, and utility-runtime.ts, which runs the process once the page says which.
 // Nothing imports it. A build bundles it into one classic script with no import or export, which the start script
 // of a classic Worker runs with `importScripts` and that of a module Worker imports (utility.ts).

@@ -22,7 +22,7 @@ Also the halves of an Electron utility process that need the Node layer, which
 handed to [`utility-process.ts`](../../shim-electron/utility-process.ts) (`utilityProcess.fork`)
 through its `registerUtilityLaunch`; `utility-runtime.ts`, what runs in the Worker;
 `utility-address.ts`, the address the process has of itself; and `utility-worker.ts`, the script
-that Worker runs first, which a build places (`@orivon/shim/electron/utility-process`). They live
+that Worker runs first, which a build places (`orivon-shim/electron/utility-process`). They live
 beside `fork` for the reason a thread does: the same `ChildProcess` and `launchChild()`, and always
 a Worker of the page itself. They are no part of the `child_process` module: `index.ts` imports
 none of them.

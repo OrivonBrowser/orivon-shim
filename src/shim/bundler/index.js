@@ -885,7 +885,7 @@ function registerContext(build, asked, packageSources, shimNames, isShimPlugin) 
       if (places2.length > 0) functions.push(`${input} (${places2.join("; ")})`);
     }
     const warnings = [];
-    if (missed.length > 0) warnings.push({ text: `AsyncLocalStorage does not follow an await in these files, which another plugin loaded or the shim could not parse (hand them to carryContext from @orivon/shim/plugin): ${missed.sort().join(", ")}` });
+    if (missed.length > 0) warnings.push({ text: `AsyncLocalStorage does not follow an await in these files, which another plugin loaded or the shim could not parse (hand them to carryContext from orivon-shim/plugin): ${missed.sort().join(", ")}` });
     if (functions.length > 0) warnings.push({ text: `AsyncLocalStorage does not follow an await in these functions, which are left as they were written since carrying it would change what they do: ${functions.sort().join(", ")}` });
     if (warnings.length === 0) return void 0;
     await tell(build, warnings);
@@ -1040,7 +1040,7 @@ function placeName(root, file) {
     return shadowed(root, name, file) ? outside(root, file) : name;
   }
   const own = posixed(relative(PACKAGE_ROOT, file));
-  return leaves(own) ? outside(root, file) : `node_modules/@orivon/shim/${own}`;
+  return leaves(own) ? outside(root, file) : `node_modules/orivon-shim/${own}`;
 }
 function literal(text) {
   try {
@@ -2880,7 +2880,7 @@ var virtualRoot = TABLE.virtualRoot;
 var shimTsconfigRaw = {
   compilerOptions: { strict: true, target: "ES2023", verbatimModuleSyntax: true }
 };
-var NOTICE = "/*! @orivon/shim, MIT License. Copyright (c) 2026 Davide Martinico. The full licence text: https://github.com/OrivonBrowser/orivon-shim/blob/main/LICENSE */";
+var NOTICE = "/*! orivon-shim, MIT License. Copyright (c) 2026 Davide Martinico. The full licence text: https://github.com/OrivonBrowser/orivon-shim/blob/main/LICENSE */";
 var OWN_LEGAL_COMMENT = /^\s*(?:\/\*!|\/\/!)|@license\b|@preserve\b/m;
 function withNotice(contents) {
   return OWN_LEGAL_COMMENT.test(contents) ? contents : `${contents}

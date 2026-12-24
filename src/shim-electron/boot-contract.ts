@@ -40,7 +40,7 @@ export interface BootConfig {
   preloads?: Record<string, BundleRef> | undefined
   /**
    * The script the Worker of every utility process starts from, a classic script that also runs as a module:
-   * `@orivon/shim/electron/utility-process`. A build that lists no process leaves it out.
+   * `orivon-shim/electron/utility-process`. A build that lists no process leaves it out.
    */
   processRuntime?: string
   /** `true` while the developer's `start` serves the page: a main that opens no window is then shown in the page, not only warned of in the console. */
@@ -60,7 +60,7 @@ export interface BootConfig {
 }
 
 /**
- * The tag of the identity script (`@orivon/shim/electron/identity`), which a build places instead of the boot in a
+ * The tag of the identity script (`orivon-shim/electron/identity`), which a build places instead of the boot in a
  * page that imports `electron` and has no main, unless the app turns the identity off. It sets what
  * `BootConfig.identity` describes, with `identify` on, from these attributes of its own tag. The tag is the first
  * script of the page, ahead of every script of the page's own; a classic script by its `src`, with no `type`,

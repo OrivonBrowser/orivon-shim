@@ -34,7 +34,7 @@ beforeAll(async () => {
   // is the same kind) puts the page outside the root: the build stops, and the dev server serves the page as written.
   // Any Vite 7 project does that, whatever it aliases.
   project = realpathSync.native(mkdtempSync(join(tmpdir(), 'orivon-dist-bundlers-')))
-  const shim = join(project, 'node_modules', '@orivon', 'shim')
+  const shim = join(project, 'node_modules', 'orivon-shim')
   mkdirSync(shim, { recursive: true })
   writeFileSync(join(shim, 'package.json'), readFileSync(join(ROOT, 'package.json')))
   await buildDist(join(shim, 'dist'))
@@ -203,7 +203,7 @@ describe('the Electron module under each condition', () => {
     writeFileSync(page, "import { app } from 'electron'\nexport const kind = typeof app\n")
     for (const [platform, file] of [['browser', 'dist/electron/index.js'], ['node', 'dist/ssr/electron.cjs']] as const) {
       const built = await esbuild({ entryPoints: [page], bundle: true, write: false, format: 'esm', platform, alias: aliases, absWorkingDir: project, metafile: true, logLevel: 'silent' })
-      expect(Object.keys(built.metafile.inputs), platform).toContain(`node_modules/@orivon/shim/${file}`)
+      expect(Object.keys(built.metafile.inputs), platform).toContain(`node_modules/orivon-shim/${file}`)
     }
   })
 

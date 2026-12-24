@@ -1,4 +1,4 @@
-// `@orivon/shim/vite` and `@orivon/shim/webpack`: a site built with the aliases of dist/aliases.json and the one line
+// `orivon-shim/vite` and `orivon-shim/webpack`: a site built with the aliases of dist/aliases.json and the one line
 // either asks for reads the same stores, in the same order of microtasks, as Node does for the program of
 // fixtures/bundlers/context/scenarios.js. The dev server's modules are served, saved and run as they are served.
 
@@ -29,7 +29,7 @@ function answered (script: string): unknown {
 
 beforeAll(async () => {
   project = realpathSync.native(mkdtempSync(join(tmpdir(), 'orivon-dist-context-')))
-  const shim = join(project, 'node_modules', '@orivon', 'shim')
+  const shim = join(project, 'node_modules', 'orivon-shim')
   mkdirSync(shim, { recursive: true })
   writeFileSync(join(shim, 'package.json'), readFileSync(join(ROOT, 'package.json')))
   await buildDist(join(shim, 'dist'))

@@ -1,6 +1,6 @@
 // The shape of support.json, the one table of what works: every Node module and every `electron` export, member by
 // member. The docs table, a build's support report and the test that holds each row to the real module all read
-// that file. It is served as `@orivon/shim/support.json`. The Electron modules (`electron`, `electron.*`, `webview` and
+// that file. It is served as `orivon-shim/support.json`. The Electron modules (`electron`, `electron.*`, `webview` and
 // `@electron/remote/main`) are written from `src/shim-electron/support-rows.ts`, which may not import this folder and
 // so declares its row on its own; tests/support-json.test.ts holds the two declarations compatible.
 
@@ -59,7 +59,7 @@ export interface SupportTableRow {
 }
 
 /**
- * The table of WASIX, `wasi/support.json`, served as `@orivon/shim/wasi/support.json`: every function a WASIX program
+ * The table of WASIX, `wasi/support.json`, served as `orivon-shim/wasi/support.json`: every function a WASIX program
  * can import, the ones of WASI preview 1 it builds on included. `wasi/wasix-functions.json` lists them by the module
  * they are imported from, and `wasi/tests/support.test.ts` holds this table to that list and to the host.
  */

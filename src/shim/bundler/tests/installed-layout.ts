@@ -1,4 +1,4 @@
-// The package as npm lays it out in a consumer: `node_modules/@orivon/shim/` holding the shipped files, and every
+// The package as npm lays it out in a consumer: `node_modules/orivon-shim/` holding the shipped files, and every
 // package the shim depends on hoisted up beside it. The plugin's tests build their "installed" cases on it.
 
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -39,7 +39,7 @@ export function shimDependencyDirs (root: string): string[] {
  */
 export function installShim (consumer: string, esbuildPackage: string): string {
   const modules = join(consumer, 'node_modules')
-  const shim = join(modules, '@orivon', 'shim')
+  const shim = join(modules, 'orivon-shim')
   mkdirSync(shim, { recursive: true })
   writeFileSync(join(shim, 'package.json'), readFileSync(join(REPOSITORY_ROOT, 'package.json')))
   cpSync(join(REPOSITORY_ROOT, 'src'), join(shim, 'src'), { recursive: true, filter: (source) => basename(source) !== 'tests' })

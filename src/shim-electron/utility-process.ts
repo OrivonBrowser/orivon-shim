@@ -319,12 +319,12 @@ export function createUtilityProcess (parts: RuntimeParts, launch: () => Utility
       if (key === undefined || found.length > 1) throw refuse(API, 'invalid-usage', unlistedProcess(API, modulePath, config, found))
       if (config.processRuntime === undefined) {
         throw refuse(API, 'invalid-usage', `${API}('${modulePath}'): the build listed '${key}' and placed no script for its Worker to start from ` +
-          '(`processRuntime` of the boot config, the file `@orivon/shim/electron/utility-process`).')
+          '(`processRuntime` of the boot config, the file `orivon-shim/electron/utility-process`).')
       }
       const start = launch()
       if (start === null) {
         throw refuse(API, 'unimplemented', `${API} has nothing to start a Worker with here. The shared runtime script of a built app ` +
-          '(`@orivon/shim/electron/runtime`) registers the launch; a page that bundles the electron module itself runs no utility process.')
+          '(`orivon-shim/electron/runtime`) registers the launch; a page that bundles the electron module itself runs no utility process.')
       }
 
       const own = parts.global.process

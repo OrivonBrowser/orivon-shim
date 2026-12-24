@@ -60,7 +60,7 @@ export function placeName (root: string, file: string): string {
   }
   // This package where it is linked in, not installed: the same name an installed copy has.
   const own = posixed(relative(PACKAGE_ROOT, file))
-  return leaves(own) ? outside(root, file) : `node_modules/@orivon/shim/${own}`
+  return leaves(own) ? outside(root, file) : `node_modules/orivon-shim/${own}`
 }
 
 /** A string literal as esbuild prints one, read back. */
