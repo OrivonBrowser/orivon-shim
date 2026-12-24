@@ -125,6 +125,24 @@ describe('a window of the system', () => {
     expect(made.added.map((frame) => frame.attributes[FRAME_MARK])).toEqual(['2'])
   })
 
+  it('is not asked for a window made hidden with nothing waiting to show it: it is painted', async () => {
+    const made = make()
+    const window = new made.BrowserWindow({ width: 500, height: 400, show: false })
+    void window.loadURL('app://bundle/worker.html').catch(() => {})
+    await made.tasks.drain()
+    expect(made.realm.opened).toEqual([])
+    expect(made.added.map((frame) => frame.attributes[FRAME_MARK])).toEqual(['2'])
+  })
+
+  it('is asked for a window made hidden that waits for ready-to-show', async () => {
+    const made = make()
+    const window = new made.BrowserWindow({ width: 500, height: 400, show: false })
+    window.once('ready-to-show', () => {})
+    void window.loadURL('app://bundle/worker.html').catch(() => {})
+    await made.tasks.drain()
+    expect(made.realm.opened).toHaveLength(1)
+  })
+
   it('answers its bounds from the window, and moves and sizes it, saying so at the next look', async () => {
     const made = make()
     const { window, events } = await second(made)

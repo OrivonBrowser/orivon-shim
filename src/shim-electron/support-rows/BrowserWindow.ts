@@ -13,7 +13,7 @@ const SYSTEM = ' In Orivon, a window made during a click or a key press of the t
   'bar with the site\'s name. The browser first asks the person, and the load waits for the answer. Refused, it is painted in the tab, the load ' +
   'goes on, and the app is not asked again until the tab is loaded anew. A `window.open` of the app\'s page answers that window\'s own `window`, ' +
   'which reads `closed` if it was refused. Its `getBounds` and `setBounds`, `setSize`, `setPosition` and `center` are the real window\'s, and ' +
-  '`resize`, `move`, `focus` and `blur` are its own; a move is seen within 250 ms. `show: false` does not keep it off screen, and `isVisible` answers ' +
+  '`resize`, `move`, `focus` and `blur` are its own; a move is seen within 250 ms. A window made with `show: false` is one only where `ready-to-show` is listened for before its page loads, and `isVisible` then answers ' +
   'what `show` was called. `minimize`, `maximize`, `setFullScreen` and `setAlwaysOnTop` do nothing there and say so once. The person\'s close button ' +
   'fires `close`; a listener that prevents it cannot keep the window, so the page loads again in a hidden frame and `show` paints it in the tab, as ' +
   'it does after `hide` or once the window is given a view or a `<webview>`, and that page is painted from then on for this site. No menu bar is ' +

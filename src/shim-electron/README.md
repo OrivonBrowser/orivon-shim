@@ -122,7 +122,8 @@ answer crossing in turn.
 
 **A window made at a click is a window of the system (`window-system.ts`).** Where the browser can open one, a later
 window that would be painted over the tab is asked for with `window.open` instead, during the click or key press that
-made it, and its page stands there. It is the same seat (`tab-page.ts`): the page boots, finds the tab's runtime
+made it, and its page stands there. A window made with `show: false` is one only where `ready-to-show` is listened for
+before its page is loaded: otherwise nothing says it is ever to be seen. It is the same seat (`tab-page.ts`): the page boots, finds the tab's runtime
 through `opener` (`tabOf`, which the tab must expect it for), and joins by `adopt`, matched by its window as a frame is
 by its element. A page sizes, moves, focuses and closes such a window and no more, so what a window cannot do there
 brings its page back into a frame, to be painted from then on for this site (kept under the partitions' prefix in

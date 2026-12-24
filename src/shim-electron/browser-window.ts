@@ -281,12 +281,14 @@ export const createWindowModel = ((env: WindowEnv, beside: WindowModelOptions = 
 
   /**
    * A window of the system for `window`'s first page, at `url`, where it is one a person would be shown apart: made
-   * during a click or a key press, with a frame, not modal, and large enough to read.
+   * during a click or a key press, with a frame, not modal, and large enough to read. One made hidden counts only
+   * where it waits for `ready-to-show`: an app also loads pages in windows it never shows.
    */
   const systemFor = (window: BrowserWindow) => (url: string) => {
     const half = window[STATE].painted
-    const given = window[STATE].options as { frame?: unknown, transparent?: unknown, focusable?: unknown }
+    const given = window[STATE].options as { show?: unknown, frame?: unknown, transparent?: unknown, focusable?: unknown }
     if (half === undefined || unasked || !hasSystemWindows(env.orivon) || (env.global.navigator as { userActivation?: { isActive?: boolean } } | undefined)?.userActivation?.isActive !== true ||
+      (given.show === false && window.listenerCount('ready-to-show') === 0) ||
       given.frame === false || given.transparent === true || given.focusable === false || half.settings.modal ||
       half.settings.width < 360 || half.settings.height < 240 || kept().includes(new URL(url).pathname)) return undefined
     const { width, height, x, y } = half.settings
