@@ -42,6 +42,7 @@ public functions, and the calls, the `OSSL_PARAM` arrays and the wiping of what 
 | `wasm-host.ts` | What both modules share as hosts: the WASI calls and the module's memory |
 | `keys-engine.ts` | The instance, and `Scope`: what one call borrows, freed and wiped when it ends |
 | `keys-mac.ts` | HMAC, PBKDF2, HKDF, scrypt, argon2 |
+| `keys-bn.ts` | Modular exponentiation, for `DiffieHellman` |
 | `keys-pkey.ts` | A key read from DER, and signing, verification, RSA and derivation with it |
 | `keys-wasm.generated.ts` | The module, raw-deflated and in base64; generated |
 

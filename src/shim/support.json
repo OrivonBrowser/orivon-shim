@@ -1322,7 +1322,7 @@
             "DiffieHellman", "DiffieHellmanGroup", "createDiffieHellman", "createDiffieHellmanGroup",
             "getDiffieHellman", "createECDH"
           ],
-          "note": "`createECDH` computes public keys and shared secrets with OpenSSL's code compiled to WebAssembly; `DiffieHellman` runs as JavaScript. Do not assume constant-time behaviour with a secret key. `createECDH` has 6 curves, secp256k1 and P-256 among them.",
+          "note": "Public keys and shared secrets are computed by OpenSSL 3.5.4's own code compiled to WebAssembly in the page, which promises nothing about time. Do not assume constant-time behaviour with a secret key. Node's encodings, errors, `verifyError` flags and groups (`modp1`, `modp2`, `modp5`, `modp14` to `modp18`). `createDiffieHellman(size)` draws its safe prime in JavaScript, which takes seconds for 512 bits and far longer above, as does the first read of `verifyError` for a modulus of no known group. `createECDH` has 6 curves, secp256k1 and P-256 among them.",
           "report": "not constant-time: {0} runs as WebAssembly or JavaScript",
           "absent": false
         },
