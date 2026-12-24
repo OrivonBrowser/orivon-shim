@@ -17,6 +17,13 @@ export const WORKER_THREADS_SYMBOL = Symbol.for('orivon.worker_threads')
 export const ENVIRONMENT_DATA_SYMBOL = Symbol.for('orivon.worker_threads.environment-data')
 
 /**
+ * Where a Worker's `orivon` answers the calls on a file or folder picked in the page above it (orivon-client.ts), which
+ * its own table of picks does not have. Read by `fs` (../fs/picked-elsewhere.ts) and by the server of a Worker's own.
+ */
+export const PICKS = Symbol.for('orivon.picks')
+export type PickCalls = (id: string, member: string, args: readonly unknown[]) => Promise<unknown>
+
+/**
  * What wraps a web port the runtime hands to a thread's code: the functions of the one copy of `worker/node-port.ts`
  * the thread's own `worker_threads` runs on. The runtime's bundle holds a copy of its own, and a port it wrapped would
  * not be the app's `MessagePort`.

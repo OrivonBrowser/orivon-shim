@@ -53,8 +53,13 @@ for a program that names a call that reads, and every name and stat for one that
 `existsSync`, `readdirSync`; `bundler/sync-agent.ts`). What is there and not held is
 `EAGAIN` and is read behind; a file over the limit or a folder too large to list is `ENOSYS` naming the asynchronous call. `chmodSync`, `chownSync`, `linkSync`, `statfsSync`
 and a sandbox preopen have no picked form and throw `ENOSYS` (`toConfinedPath`), and `symlinkSync` is `EPERM`. A write to a pick is
-not announced to `fs.watch` (`notices.ts`). An id no pick answers (the page reloaded, or it is a Worker whose shim holds a table
-of its own) is `ENOENT` and says to pick again, not another pick's file.
+not announced to `fs.watch` (`notices.ts`). An id no pick answers (the page reloaded) is `ENOENT` and says to pick again, not another pick's file.
+
+**In a Worker a picked path is the page's** ([`picked-elsewhere.ts`](picked-elsewhere.ts),
+[`../worker/served-picks.ts`](../worker/served-picks.ts)). The dialog ran in the page, so a forked child's or a worker
+thread's own table has no such id: the asynchronous calls, streams, open files and `fs.watch` cross to the page as the
+Worker's other `orivon.*` calls do, through every Worker in between. The `*Sync` forms there do not: they are `ENOENT`, as
+`existsSync` answers false.
 
 **The directories above the app's files are answered locally** ([`ancestors.ts`](ancestors.ts)). Provisional, AI recommendation: `/` and
 `/orivon` (every parent of the virtual root) exist as read-only directories, because a program that makes a folder walks them
