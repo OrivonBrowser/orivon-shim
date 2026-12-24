@@ -2,6 +2,59 @@
   "electron": "44.9.3",
   "platform": "linux",
   "facts": {
+    "client-certificate": {
+      "codes": {
+        "wrongPassword": -701,
+        "noPassword": -701,
+        "missingFile": -1,
+        "badFile": -708,
+        "noPath": -1,
+        "noOptions": [
+          "TypeError",
+          "Error processing argument at index 0, conversion failure from undefined"
+        ],
+        "good": 0,
+        "again": 0
+      },
+      "nodeHttps": "none",
+      "withoutListener": "test client",
+      "listenerThatLetsBe": "test client",
+      "again": "test client",
+      "askedForTwoRequests": 1,
+      "arguments": {
+        "contents": null,
+        "url": "127.0.0.1:PORT",
+        "entry": [
+          "data",
+          "fingerprint",
+          "issuer",
+          "issuerName",
+          "serialNumber",
+          "subject",
+          "subjectName",
+          "validExpiry",
+          "validStart"
+        ],
+        "serialNumberIsUpperCase": true
+      },
+      "chosen": "test client",
+      "copyChosen": "test client",
+      "noneChosen": [
+        "none",
+        "none",
+        1
+      ],
+      "listenerThatThrows": [
+        "test client",
+        [
+          "from the listener"
+        ]
+      ],
+      "serverThatDoesNotAsk": [
+        "none",
+        0
+      ]
+    },
     "clipboard-items": {
       "text": {
         "read": "one",
@@ -63,6 +116,209 @@
         "notAnArray": "rejects TypeError: clipboard.write expects an array of ClipboardItem"
       },
       "selection": "function"
+    },
+    "content-tracing": {
+      "options": {
+        "nothing": [
+          "TypeError",
+          "Error processing argument at index 0, conversion failure from undefined"
+        ],
+        "string": [
+          "TypeError",
+          "Error processing argument at index 0, conversion failure from x"
+        ],
+        "array": [
+          "TypeError",
+          "Error processing argument at index 0, conversion failure from "
+        ]
+      },
+      "stopWithoutStart": [
+        "Error",
+        "Failed to stop tracing - no trace in progress"
+      ],
+      "usageIdle": {
+        "percentage": 0,
+        "value": 0
+      },
+      "startTwice": "resolves",
+      "usageValue": 0,
+      "stopWithPath": "<temp>/trace.json",
+      "stopTwice": [
+        "Error",
+        "Failed to stop tracing - no trace in progress"
+      ],
+      "top": [
+        "traceEvents",
+        "metadata"
+      ],
+      "traceConfig": false,
+      "captureTime": "N-N-N N:N:N",
+      "events": {
+        "mk": {
+          "I": {
+            "cat": "blink.user_timing",
+            "scope": "t",
+            "id2": false,
+            "args": [
+              "data"
+            ],
+            "data": [
+              "callTime",
+              "navigationId",
+              "sampleTraceId",
+              "startTime"
+            ]
+          }
+        },
+        "meas": {
+          "b": {
+            "cat": "blink.user_timing",
+            "scope": null,
+            "id2": true,
+            "args": [
+              "callTime",
+              "startTime",
+              "traceId"
+            ],
+            "data": []
+          },
+          "e": {
+            "cat": "blink.user_timing",
+            "scope": null,
+            "id2": true,
+            "args": [],
+            "data": []
+          }
+        },
+        "TimeStamp": {
+          "I": {
+            "cat": "devtools.timeline",
+            "scope": "t",
+            "id2": false,
+            "args": [
+              "data"
+            ],
+            "data": [
+              "frame",
+              "message",
+              "name",
+              "sampleTraceId"
+            ]
+          }
+        },
+        "MarkDOMContent": {
+          "I": {
+            "cat": "devtools.timeline",
+            "scope": "t",
+            "id2": false,
+            "args": [
+              "data"
+            ],
+            "data": [
+              "frame",
+              "isMainFrame",
+              "isOutermostMainFrame",
+              "page"
+            ]
+          }
+        },
+        "MarkLoad": {
+          "I": {
+            "cat": "devtools.timeline",
+            "scope": "t",
+            "id2": false,
+            "args": [
+              "data"
+            ],
+            "data": [
+              "frame",
+              "isMainFrame",
+              "isOutermostMainFrame",
+              "page"
+            ]
+          }
+        },
+        "navigationStart": {
+          "R": {
+            "cat": "blink.user_timing",
+            "scope": "t",
+            "id2": false,
+            "args": [
+              "data",
+              "frame"
+            ],
+            "data": [
+              "documentLoaderURL",
+              "isLoadingMainFrame",
+              "isOutermostMainFrame",
+              "navigationId"
+            ]
+          }
+        },
+        "ResourceSendRequest": {
+          "I": {
+            "cat": "devtools.timeline",
+            "scope": "t",
+            "id2": false,
+            "args": [
+              "data"
+            ],
+            "data": [
+              "fetchPriorityHint",
+              "frame",
+              "priority",
+              "requestId",
+              "requestMethod",
+              "resourceType",
+              "url"
+            ]
+          }
+        },
+        "ResourceReceiveResponse": {
+          "I": {
+            "cat": "devtools.timeline",
+            "scope": "t",
+            "id2": false,
+            "args": [
+              "data"
+            ],
+            "data": [
+              "connectionId",
+              "connectionReused",
+              "encodedDataLength",
+              "frame",
+              "fromCache",
+              "fromServiceWorker",
+              "headers",
+              "mimeType",
+              "protocol",
+              "requestId",
+              "responseTime",
+              "statusCode",
+              "timing"
+            ]
+          }
+        },
+        "ResourceFinish": {
+          "I": {
+            "cat": "devtools.timeline",
+            "scope": "t",
+            "id2": false,
+            "args": [
+              "data"
+            ],
+            "data": [
+              "decodedBodyLength",
+              "didFail",
+              "encodedDataLength",
+              "finishTime",
+              "requestId"
+            ]
+          }
+        }
+      },
+      "stopWithoutPath": "<temp>/.org.chromium.Chromium.XXXXXX",
+      "stopWhereNothingCanBeWritten": "/nonexistent/dir/trace.json"
     },
     "contents-events": {
       "load": [
@@ -3387,6 +3643,104 @@
         "normal": "32x32",
         "large": "48x48",
         "missing": "32x32"
+      }
+    },
+    "net-log": {
+      "errors": {
+        "stopIdle": [
+          "Error",
+          "No net log in progress"
+        ],
+        "noPath": [
+          "TypeError",
+          "Error processing argument at index 0, conversion failure from undefined"
+        ],
+        "emptyPath": [
+          "TypeError",
+          "The first parameter must be a valid string"
+        ],
+        "captureMode": [
+          "TypeError",
+          "Invalid value for captureMode"
+        ],
+        "maxFileSize": [
+          "TypeError",
+          "Invalid value for maxFileSize"
+        ],
+        "noFolder": [
+          "Error",
+          "FILE_ERROR_NOT_FOUND"
+        ],
+        "twice": [
+          "TypeError",
+          "There is already a net log running"
+        ]
+      },
+      "currentlyLoggingPath": "undefined",
+      "top": [
+        "constants",
+        "events",
+        "polledData"
+      ],
+      "netError": {
+        "ERR_FAILED": -2,
+        "ERR_ABORTED": -3,
+        "ERR_CONNECTION_RESET": -101,
+        "ERR_CONNECTION_REFUSED": -102,
+        "ERR_NAME_NOT_RESOLVED": -105,
+        "ERR_CONNECTION_TIMED_OUT": -118,
+        "ERR_CERT_COMMON_NAME_INVALID": -200,
+        "ERR_CERT_DATE_INVALID": -201,
+        "ERR_CERT_AUTHORITY_INVALID": -202
+      },
+      "requests": {
+        "plain": [
+          "REQUEST_ALIVE:1",
+          "URL_REQUEST_START_JOB:1",
+          "HTTP_TRANSACTION_SEND_REQUEST:1",
+          "HTTP_TRANSACTION_SEND_REQUEST_HEADERS:0",
+          "HTTP_TRANSACTION_SEND_REQUEST:2",
+          "HTTP_TRANSACTION_READ_HEADERS:1",
+          "HTTP_TRANSACTION_READ_RESPONSE_HEADERS:0",
+          "HTTP_TRANSACTION_READ_HEADERS:2",
+          "URL_REQUEST_START_JOB:2",
+          "URL_REQUEST_JOB_FILTERED_BYTES_READ:0 bytes",
+          "REQUEST_ALIVE:2"
+        ],
+        "redirect": [
+          "REQUEST_ALIVE:1",
+          "URL_REQUEST_START_JOB:1",
+          "HTTP_TRANSACTION_SEND_REQUEST:1",
+          "HTTP_TRANSACTION_SEND_REQUEST_HEADERS:0",
+          "HTTP_TRANSACTION_SEND_REQUEST:2",
+          "HTTP_TRANSACTION_READ_HEADERS:1",
+          "HTTP_TRANSACTION_READ_RESPONSE_HEADERS:0",
+          "HTTP_TRANSACTION_READ_HEADERS:2",
+          "URL_REQUEST_REDIRECTED:0 location",
+          "URL_REQUEST_START_JOB:2",
+          "URL_REQUEST_START_JOB:1",
+          "HTTP_TRANSACTION_SEND_REQUEST:1",
+          "HTTP_TRANSACTION_SEND_REQUEST_HEADERS:0",
+          "HTTP_TRANSACTION_SEND_REQUEST:2",
+          "HTTP_TRANSACTION_READ_HEADERS:1",
+          "HTTP_TRANSACTION_READ_RESPONSE_HEADERS:0",
+          "HTTP_TRANSACTION_READ_HEADERS:2",
+          "URL_REQUEST_START_JOB:2",
+          "URL_REQUEST_JOB_FILTERED_BYTES_READ:0 bytes",
+          "REQUEST_ALIVE:2"
+        ],
+        "refused": [
+          "REQUEST_ALIVE:1",
+          "URL_REQUEST_START_JOB:1",
+          "URL_REQUEST_START_JOB:2 -102",
+          "REQUEST_ALIVE:2 -102"
+        ],
+        "untrusted": [
+          "REQUEST_ALIVE:1",
+          "URL_REQUEST_START_JOB:1",
+          "URL_REQUEST_START_JOB:2 -202",
+          "REQUEST_ALIVE:2 -202"
+        ]
       }
     },
     "notification": {
