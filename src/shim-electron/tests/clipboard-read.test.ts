@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createClipboard, type ClipboardDeps } from '../clipboard.js'
+import { inFocusOrder, holdFocus, FOCUS_WAIT_MS } from '../focus-order.js'
 import { createNativeImage } from '../native-image.js'
 
 const images = createNativeImage({ readFile: () => undefined })
@@ -46,8 +47,10 @@ function page (start: 'undecided' | 'granted' | 'blocked' | undefined, answer: '
       return true
     }
   })
-  const of = (electron: number): any => createClipboard({ document, navigator: navigator as unknown as ClipboardDeps['navigator'], images, electron, warn: () => {} })
-  return { state, read, view, document, of }
+  const realm = {}
+  const of = (electron: number): any => createClipboard({ document, navigator: navigator as unknown as ClipboardDeps['navigator'], images, electron, warn: () => {} },
+    (_mirror, atFocus) => { holdFocus(realm, atFocus) })
+  return { state, read, view, document, realm, of }
 }
 
 const settle = async (): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, 5)) }
@@ -157,5 +160,36 @@ describe('clipboard reads where the person allows them', () => {
     await settle()
     expect(clipboard.readRTF()).toBe('')
     expect(clipboard.readText()).toBe('theirs')
+  })
+
+  it('has the new copy when a focus handler reads', async () => {
+    const { state, realm, of } = page('granted')
+    const clipboard = of(40)
+    clipboard.readText()
+    await settle()
+    state.system = { 'text/plain': 'a link' }
+    const found = await new Promise<string>((resolve) => { inFocusOrder(realm, 'focus', () => { resolve(clipboard.readText()) }) })
+    expect(found).toBe('a link')
+  })
+
+  it.each(['never read', 'blocked'] as const)('holds no focus where the app %s', async (why) => {
+    const { realm, of } = page(why === 'blocked' ? 'blocked' : 'granted')
+    const clipboard = of(40)
+    if (why === 'blocked') clipboard.readText()
+    await settle()
+    let delivered = false
+    inFocusOrder(realm, 'focus', () => { delivered = true })
+    expect(delivered).toBe(true)
+  })
+
+  it('holds a focus no longer than the wait for a read that does not answer', async () => {
+    const { read, realm, of } = page('granted')
+    const clipboard = of(40)
+    clipboard.readText()
+    await settle()
+    read.mockImplementation(async () => await new Promise<never>(() => {}))
+    const started = Date.now()
+    await new Promise<void>((resolve) => { inFocusOrder(realm, 'focus', resolve) })
+    expect(Date.now() - started).toBeGreaterThanOrEqual(FOCUS_WAIT_MS - 5)
   })
 })

@@ -13,7 +13,8 @@ const MIRROR = 'Answers what the page knows at the call: what the app wrote, wha
   '`navigator.clipboard`, and what was last pasted into one. The person is asked to allow reading at the first such call that follows a click; ' +
   'once allowed, the system\'s text, HTML and PNG are read when a read is called, the window gets the focus or comes into view, or something ' +
   'is pasted or copied in the page, so a call can answer what the clipboard held before. Without the permission, what another program copied is not there ' +
-  'until it is pasted.'
+  'until it is pasted. A page that is not in front cannot read. Once the app has read where it is allowed, the `focus` of its windows and ' +
+  '`browser-window-focus` wait for the read the focus brings, at most 150 ms, so a handler that reads finds the new copy.'
 
 /** The row of the export `ClipboardItem`, which the clipboard's calls take and answer. */
 export const OWN: readonly SupportRow[] = of('', 'both')('works', 'ClipboardItem', 'As in Electron.', 'as in Electron')

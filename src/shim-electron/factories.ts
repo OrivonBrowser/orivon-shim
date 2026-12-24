@@ -16,6 +16,7 @@ import { createServedPages } from './served-page.js'
 import { ClipboardItem } from './clipboard-item.js'
 import { createClipboard, ASYNC_FROM } from './clipboard.js'
 import { MIRRORS } from './clipboard-mirror.js'
+import { holdFocus } from './focus-order.js'
 import { createImportCertificate } from './client-certificates.js'
 import { createContentTracing } from './content-tracing.js'
 import { createCookieStorage, type CookieFs } from './cookie-storage.js'
@@ -142,7 +143,10 @@ const clipboardModule: ModuleFactory = ({ global, config }) => ({
     images: imagesOf(global),
     electron: electronVersion(global, config?.identity.electron),
     warn
-  }, (mirror) => { MIRRORS.set(global, mirror) }),
+  }, (mirror, atFocus) => {
+    MIRRORS.set(global, mirror)
+    holdFocus(global, atFocus)
+  }),
   ClipboardItem
 })
 

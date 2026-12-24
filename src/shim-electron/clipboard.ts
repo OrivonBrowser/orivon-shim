@@ -175,15 +175,15 @@ function takeType (known: ElectronClipboard, selection: ElectronClipboard): void
   }
 }
 
-export function createClipboard (deps: ClipboardDeps, made?: (mirror: Mirror) => void): ElectronClipboard {
+export function createClipboard (deps: ClipboardDeps, made?: (mirror: Mirror, atFocus: ClipboardReader['atFocus']) => void): ElectronClipboard {
   let writing = (): boolean => false
   const mirror = createMirror({ document: deps.document, navigator: deps.navigator, writing: () => writing() })
   const system = createSystemClipboard(deps)
   writing = system.writing
   mirror.onReplaced(() => { system.drop() })
-  made?.(mirror)
 
   const reader = createClipboardReader({ document: deps.document, navigator: deps.navigator, mirror, waiting: system.pending })
+  made?.(mirror, reader.atFocus)
   const known = named(facade(deps, mirror, system.write, reader))
   const other = named(facade(deps, selectionMirror(deps.document), async () => {}))
   if (deps.electron < ASYNC_FROM) takeType(known, other)
