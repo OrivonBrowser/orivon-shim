@@ -18,13 +18,33 @@ export interface NetLogDeps {
 
 const EVENT_TYPES = [
   'REQUEST_ALIVE', 'URL_REQUEST_START_JOB', 'HTTP_TRANSACTION_SEND_REQUEST', 'HTTP_TRANSACTION_SEND_REQUEST_HEADERS',
-  'HTTP_TRANSACTION_READ_HEADERS', 'HTTP_TRANSACTION_READ_RESPONSE_HEADERS', 'URL_REQUEST_JOB_BYTES_READ', 'TCP_CONNECT',
+  'HTTP_TRANSACTION_READ_HEADERS', 'HTTP_TRANSACTION_READ_RESPONSE_HEADERS', 'URL_REQUEST_JOB_FILTERED_BYTES_READ', 'URL_REQUEST_REDIRECTED', 'TCP_CONNECT',
   'SOCKET_ALIVE', 'WEB_SOCKET_UPGRADE'
 ] as const
 type EventType = typeof EVENT_TYPES[number]
 const SOURCE_TYPES = ['NONE', 'URL_REQUEST', 'SOCKET'] as const
 const PHASE = { none: 0, begin: 1, end: 2 } as const
 const PRIVATE = new Set(['cookie', 'set-cookie', 'set-cookie2', 'authorization', 'proxy-authorization'])
+
+// Chromium's `net::ERR_*` numbers for what the shim's client can fail with.
+const NET_ERRORS = {
+  ERR_FAILED: -2, ERR_ABORTED: -3, ERR_CONNECTION_RESET: -101, ERR_CONNECTION_REFUSED: -102, ERR_NAME_NOT_RESOLVED: -105,
+  ERR_CONNECTION_TIMED_OUT: -118, ERR_CERT_COMMON_NAME_INVALID: -200, ERR_CERT_DATE_INVALID: -201, ERR_CERT_AUTHORITY_INVALID: -202
+} as const
+const BY_CODE: Readonly<Record<string, number>> = {
+  ECONNRESET: NET_ERRORS.ERR_CONNECTION_RESET, ECONNREFUSED: NET_ERRORS.ERR_CONNECTION_REFUSED, ENOTFOUND: NET_ERRORS.ERR_NAME_NOT_RESOLVED,
+  EAI_AGAIN: NET_ERRORS.ERR_NAME_NOT_RESOLVED, ETIMEDOUT: NET_ERRORS.ERR_CONNECTION_TIMED_OUT,
+  ERR_TLS_CERT_ALTNAME_INVALID: NET_ERRORS.ERR_CERT_COMMON_NAME_INVALID, CERT_HAS_EXPIRED: NET_ERRORS.ERR_CERT_DATE_INVALID,
+  CERT_NOT_YET_VALID: NET_ERRORS.ERR_CERT_DATE_INVALID, DEPTH_ZERO_SELF_SIGNED_CERT: NET_ERRORS.ERR_CERT_AUTHORITY_INVALID,
+  SELF_SIGNED_CERT_IN_CHAIN: NET_ERRORS.ERR_CERT_AUTHORITY_INVALID, UNABLE_TO_VERIFY_LEAF_SIGNATURE: NET_ERRORS.ERR_CERT_AUTHORITY_INVALID,
+  UNABLE_TO_GET_ISSUER_CERT_LOCALLY: NET_ERRORS.ERR_CERT_AUTHORITY_INVALID
+}
+
+function errorNumber (error: unknown): number {
+  const { code, name, message } = (typeof error === 'object' && error !== null ? error : {}) as Record<string, unknown>
+  if (name === 'AbortError' || message === 'net::ERR_ABORTED') return NET_ERRORS.ERR_ABORTED
+  return (typeof code === 'string' ? BY_CODE[code] : undefined) ?? NET_ERRORS.ERR_FAILED
+}
 
 interface Entry { time: string, type: number, source: { id: number, type: number, start_time: string }, phase: number, params?: Record<string, unknown> }
 
@@ -36,7 +56,7 @@ const constantsOf = (mode: CaptureMode, userAgent: string): Record<string, unkno
   logSourceType: numbered(SOURCE_TYPES),
   logEventPhase: { PHASE_NONE: PHASE.none, PHASE_BEGIN: PHASE.begin, PHASE_END: PHASE.end },
   logCaptureMode: mode === 'default' ? 'Default' : mode === 'includeSensitive' ? 'IncludeSensitive' : 'Everything',
-  netError: { ERR_FAILED: -2, ERR_ABORTED: -3 },
+  netError: { ...NET_ERRORS },
   loadFlag: {}, loadState: {}, certStatusFlag: {}, quicError: {}, addressFamily: {}, activeFieldTrialGroups: [],
   timeTickOffset: String(Math.round(performance.timeOrigin)),
   clientInfo: { name: 'Orivon', version: userAgent, cl: '', official: '', os_type: '', command_line: '' }
@@ -46,7 +66,6 @@ const BINARY = (bytes: Uint8Array): string => btoa(Array.from(bytes, (byte) => S
 
 export interface NetLog {
   readonly currentlyLogging: boolean
-  readonly currentlyLoggingPath: string
   startLogging: (path?: unknown, options?: { readonly captureMode?: unknown, readonly maxFileSize?: unknown }) => Promise<void>
   stopLogging: () => Promise<void>
 }
@@ -63,47 +82,61 @@ interface Recorder {
 
 const now = (): string => String(Math.round(performance.now()))
 
-function add (log: Recorder, id: number, source: typeof SOURCE_TYPES[number], started: string, type: EventType, phase: number, params?: Record<string, unknown>): void {
-  log.events.push({ time: now(), type: EVENT_TYPES.indexOf(type), source: { id, type: SOURCE_TYPES.indexOf(source), start_time: started }, phase, ...(params === undefined ? {} : { params }) })
+function add (log: Recorder, id: number, source: typeof SOURCE_TYPES[number], started: string, type: EventType, phase: number, params?: Record<string, unknown>, at: string = now()): void {
+  log.events.push({ time: at, type: EVENT_TYPES.indexOf(type), source: { id, type: SOURCE_TYPES.indexOf(source), start_time: started }, phase, ...(params === undefined ? {} : { params }) })
 }
 
 function lines (log: Recorder, headers: HeaderPairs): string[] {
   return headers.map(([name, value]) => `${name}: ${log.mode === 'default' && PRIVATE.has(name.toLowerCase()) ? `[${value.length} bytes were stripped]` : value}`)
 }
 
+const REDIRECTS = new Set([301, 302, 303, 307, 308])
+
 /** One request, told to every running log. */
 function request (hub: Hub): RequestSeen {
   const open = [...hub.logs].map((log) => ({ log, id: log.nextId(), started: now() }))
   let done = false
+  let answeredOnce = false
+  // What was sent is written once the answer comes: Chromium writes none of it for a connection that is never made.
+  let outgoing: { line: string, headers: HeaderPairs, at: string } | undefined
   const each = (run: (log: Recorder, id: number, started: string) => void): void => {
     for (const { log, id, started } of open) if (hub.logs.has(log)) run(log, id, started)
   }
-  const emit = (type: EventType, phase: number, params?: (log: Recorder) => Record<string, unknown> | undefined): void => {
-    each((log, id, started) => { add(log, id, 'URL_REQUEST', started, type, phase, params?.(log)) })
+  const emit = (type: EventType, phase: number, params?: (log: Recorder) => Record<string, unknown> | undefined, at?: string): void => {
+    each((log, id, started) => { add(log, id, 'URL_REQUEST', started, type, phase, params?.(log), at) })
   }
   return {
     sent (method, url, headers) {
       emit('REQUEST_ALIVE', PHASE.begin, () => ({ priority: 'MEDIUM', url }))
       emit('URL_REQUEST_START_JOB', PHASE.begin, () => ({ url, method, load_flags: 0 }))
-      emit('URL_REQUEST_START_JOB', PHASE.end)
-      emit('HTTP_TRANSACTION_SEND_REQUEST', PHASE.begin)
       let path = url
       try { const parsed = new URL(url); path = `${parsed.pathname}${parsed.search}` } catch {}
-      emit('HTTP_TRANSACTION_SEND_REQUEST_HEADERS', PHASE.none, (log) => ({ line: `${method} ${path} HTTP/1.1\r\n`, headers: lines(log, headers) }))
-      emit('HTTP_TRANSACTION_SEND_REQUEST', PHASE.end)
-      emit('HTTP_TRANSACTION_READ_HEADERS', PHASE.begin)
+      outgoing = { line: `${method} ${path} HTTP/1.1\r\n`, headers, at: now() }
     },
     answered (status, statusText, httpVersion, headers) {
+      answeredOnce = true
+      const sent = outgoing
+      if (sent !== undefined) {
+        emit('HTTP_TRANSACTION_SEND_REQUEST', PHASE.begin, undefined, sent.at)
+        emit('HTTP_TRANSACTION_SEND_REQUEST_HEADERS', PHASE.none, (log) => ({ line: sent.line, headers: lines(log, sent.headers) }), sent.at)
+        emit('HTTP_TRANSACTION_SEND_REQUEST', PHASE.end, undefined, sent.at)
+        emit('HTTP_TRANSACTION_READ_HEADERS', PHASE.begin, undefined, sent.at)
+      }
       emit('HTTP_TRANSACTION_READ_RESPONSE_HEADERS', PHASE.none, (log) => ({ headers: [`HTTP/${httpVersion} ${status} ${statusText}`, ...lines(log, headers)] }))
       emit('HTTP_TRANSACTION_READ_HEADERS', PHASE.end)
+      const location = headers.find(([name]) => name.toLowerCase() === 'location')?.[1]
+      if (REDIRECTS.has(status) && location !== undefined) emit('URL_REQUEST_REDIRECTED', PHASE.none, () => ({ location }))
+      emit('URL_REQUEST_START_JOB', PHASE.end)
     },
     body (bytes) {
-      emit('URL_REQUEST_JOB_BYTES_READ', PHASE.none, (log) => ({ byte_count: bytes.length, ...(log.mode === 'everything' ? { bytes: BINARY(bytes) } : {}) }))
+      emit('URL_REQUEST_JOB_FILTERED_BYTES_READ', PHASE.none, (log) => ({ byte_count: bytes.length, ...(log.mode === 'everything' ? { bytes: BINARY(bytes) } : {}) }))
     },
     done (error) {
       if (done) return
       done = true
-      emit('REQUEST_ALIVE', PHASE.end, () => error === undefined || error === null ? undefined : { net_error: -2, description: String((error as { message?: unknown }).message ?? error) })
+      const failed = error === undefined || error === null ? undefined : { net_error: errorNumber(error) }
+      if (!answeredOnce) emit('URL_REQUEST_START_JOB', PHASE.end, () => failed)
+      emit('REQUEST_ALIVE', PHASE.end, () => failed)
     }
   }
 }
@@ -121,7 +154,7 @@ function observer (hub: Hub): NetObserver {
       return {
         connected: () => { emit('TCP_CONNECT', PHASE.end) },
         closed (error, received, sent) {
-          emit('SOCKET_ALIVE', PHASE.end, { received_bytes: received, sent_bytes: sent, ...(error === null || error === undefined ? {} : { net_error: -2 }) })
+          emit('SOCKET_ALIVE', PHASE.end, { received_bytes: received, sent_bytes: sent, ...(error === null || error === undefined ? {} : { net_error: errorNumber(error) }) })
         }
       }
     }
@@ -221,10 +254,24 @@ function otherLoads (hub: Hub, log: Recorder, realms: unknown[], since: number):
   }
 }
 
+/** The words Electron refuses a path with. */
+function notAPath (path: unknown): TypeError {
+  if (path === '') return new TypeError('The first parameter must be a valid string')
+  return new TypeError(`Error processing argument at index 0, conversion failure from ${path === undefined || path === null ? String(path) : ''}`)
+}
+
+/** A file that cannot be opened rejects with Chromium's name for why. */
+function fileError (error: unknown): unknown {
+  const code = (error as { code?: unknown } | null)?.code
+  if (code === 'ENOENT' || code === 'ENOTDIR') return new Error('FILE_ERROR_NOT_FOUND')
+  if (code === 'EACCES' || code === 'EPERM') return new Error('FILE_ERROR_ACCESS_DENIED')
+  return error
+}
+
 /** The text of the file, with the oldest events left out while it is over `limit` characters. */
 export function netLogText (constants: object, events: readonly object[], limit?: number): string {
   const head = `{"constants":${JSON.stringify(constants)},\n"events": [\n`
-  const tail = ']}\n'
+  const tail = '],\n"polledData": {}}\n'
   const written = events.map((event) => JSON.stringify(event))
   let from = 0
   if (limit !== undefined) {
@@ -246,20 +293,20 @@ export function createNetLog (deps: NetLogDeps): NetLog {
 
   return {
     get currentlyLogging () { return running !== undefined },
-    get currentlyLoggingPath () { return running?.path ?? '' },
     async startLogging (path, options) {
-      if (typeof path !== 'string' || path === '') throw new TypeError('The "path" argument must be a non-empty string.')
+      if (typeof path !== 'string' || path === '') throw notAPath(path)
       const mode = options?.captureMode ?? 'default'
       if (mode !== 'default' && mode !== 'includeSensitive' && mode !== 'everything') throw new TypeError('Invalid value for captureMode')
-      if (running !== undefined || starting) throw new Error('There is already a net log running')
       const size = options?.maxFileSize
+      if (size !== undefined && typeof size !== 'number') throw new TypeError('Invalid value for maxFileSize')
+      if (running !== undefined || starting) throw new TypeError('There is already a net log running')
       let ids = 0
       const recorder: Recorder = { mode, events: [], nextId: () => ++ids }
       const agent = (deps.global as { navigator?: { userAgent?: string } }).navigator?.userAgent ?? ''
       const constants = constantsOf(mode, agent)
       starting = true
       // A path that cannot be written rejects here, as it does in Electron.
-      try { await deps.write(path, netLogText(constants, [])) } finally { starting = false }
+      try { await deps.write(path, netLogText(constants, [])) } catch (error) { throw fileError(error) } finally { starting = false }
       running = { recorder, path, constants, since: performance.now(), limit: typeof size === 'number' && size > 0 ? size : undefined }
       const hub = hubOf()
       hub.logs.add(recorder)

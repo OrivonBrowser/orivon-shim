@@ -2,11 +2,12 @@
 // says what each is for); program-identity.ts's step runs with no option. Like the plugin, this file is erasable TypeScript that
 // imports only `node:` modules: index.js is the two files bundled into one.
 
-import { readFileSync, realpathSync } from 'node:fs'
-import { basename, dirname, relative, resolve } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { basename, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Loader, OnResolveArgs, OnResolveResult, PluginBuild } from 'esbuild'
 import type { BundleRole, ShimPluginOptions, StandIn } from './esbuild-plugin.ts'
+import { placeName, rootOf } from './places.ts'
 import { identityStep } from './program-identity.ts'
 import type { Place, PlaceOf } from './program-identity.ts'
 import { runtimeImportStep } from './runtime-imports.ts'
@@ -152,20 +153,6 @@ async function freeNames (build: PluginBuild, source: string, loader: Loader): P
   }
 }
 
-/** `file` as a path below the app's folder, with forward slashes. A file above that folder is placed as if its path started there. */
-function mirrored (appRoot: string, file: string): string {
-  return relative(appRoot, file).split(/[\\/]/).filter((part) => part !== '..').join('/')
-}
-
-/** The folder `appRoot` names, by its real path. */
-function rootOf (build: PluginBuild, appRoot: string | undefined): string {
-  const given = resolve(appRoot ?? build.initialOptions.absWorkingDir ?? process.cwd())
-  let root = given
-  // esbuild names a file by its real path, so the folder is compared by its own.
-  try { root = realpathSync(given) } catch {}
-  return root
-}
-
 /** What `pathToFileURL` escapes in a path before the URL parser does, so that the two compare equal. */
 const URL_ESCAPED = /[\t\n\r #%?[\\\]^|~]/g
 
@@ -177,7 +164,7 @@ function placeIn (build: PluginBuild, mode: ShimPluginOptions['dirname'], appRoo
   const root = rootOf(build, appRoot)
   const config = `${RUNTIME_GLOBAL}.env.config`
   return (file): Place => {
-    const path = mirrored(root, file)
+    const path = placeName(root, file)
     const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
     if (mode === undefined) {
       const filename = `${virtualRoot}/${path}`
@@ -198,7 +185,7 @@ function dirnameStep (build: PluginBuild, mode: NonNullable<ShimPluginOptions['d
   /** The two values as expressions the bundle evaluates when the module starts: the paths come from the boot's config, never from the build. */
   const values = (file: string): Record<Scoped, string> => {
     if (mode === 'main-folder') return { __dirname: `${config}.mainDirname`, __filename: `${config}.mainDirname + ${JSON.stringify(`/${basename(file)}`)}` }
-    const path = mirrored(root, file)
+    const path = placeName(root, file)
     const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
     return { __dirname: folder === '' ? `${config}.appPath` : `${config}.appPath + ${JSON.stringify(`/${folder}`)}`, __filename: `${config}.appPath + ${JSON.stringify(`/${path}`)}` }
   }

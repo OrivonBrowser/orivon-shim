@@ -74,14 +74,16 @@ describe('an https server beside Node\'s', () => {
   it('closes its idle connections and lets a request finish on close()', async () => {
     const [node, ours] = await both(async (https) => {
       let release = (): void => {}
+      let held = (): void => {}
+      const slow = new Promise<void>((resolve) => { held = resolve })
       const server = https.createServer(PAIR, (req, res) => {
-        if (req.url === '/slow') release = () => { res.end('slow') }
-        else res.end('quick')
+        if (req.url === '/slow') { release = () => { res.end('slow') }; held() } else res.end('quick')
       })
       const port = await listen(server)
       const idle = talk(port, 'GET / HTTP/1.1\r\nHost: a\r\n\r\n')
       const busy = talk(port, 'GET /slow HTTP/1.1\r\nHost: a\r\n\r\n')
-      await pause(300)
+      // Both requests are the server's once the one is answered and the other is held.
+      await Promise.all([slow, expect.poll(idle.seen, { timeout: 30_000 }).toContain('quick')])
       let closed = false
       server.close(() => { closed = true })
       const first = status(await idle.ended)
@@ -98,8 +100,10 @@ describe('an https server beside Node\'s', () => {
     const [node, ours] = await both(async (https) => {
       const server = https.createServer(PAIR, () => {})
       const port = await listen(server)
+      // Closed once the server has the request: a connection still in its handshake is not one of its connections yet.
+      const asked = new Promise<void>((resolve) => { server.once('request', () => { resolve() }) })
       const open = talk(port, 'GET / HTTP/1.1\r\nHost: a\r\n\r\n')
-      await pause(200)
+      await asked
       server.closeAllConnections()
       await open.ended
       const listening = server.listening
@@ -109,6 +113,23 @@ describe('an https server beside Node\'s', () => {
       return [listening, server.listening, again, open.seen()]
     })
     expect(ours).toEqual(node)
+  })
+
+  it('leaves a connection still before its handshake open over closeAllConnections', async () => {
+    const [node, ours] = await both(async (https) => {
+      const server = https.createServer(PAIR, () => {})
+      const port = await listen(server)
+      const taken = new Promise<nodeNet.Socket>((resolve) => { server.once('connection', resolve) })
+      const client = nodeNet.connect(port, '127.0.0.1')
+      client.on('error', () => {})
+      closers.push(() => { client.destroy() })
+      const accepted = await taken
+      closers.push(() => { accepted.destroy() })
+      server.closeAllConnections()
+      return [accepted.destroyed, client.destroyed]
+    })
+    expect(ours).toEqual(node)
+    expect(ours).toEqual([false, false])
   })
 
   it('asks checkContinue, answers Expect by itself, and hands an upgrade over', async () => {

@@ -1,5 +1,5 @@
 {
-  "name": "@orivon/shim",
+  "name": "orivon-shim",
   "version": "0.10.0",
   "description": "Node's net, fs, http, tls, dns and the core modules rebuilt on orivon.*, so ordinary Node libraries run unmodified in the Orivon browser",
   "license": "MIT",

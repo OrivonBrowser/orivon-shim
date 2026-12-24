@@ -16,6 +16,7 @@ import { FEATURE_MODULES, namedFeaturesStep } from './named-features.ts'
 import { carryMapped as mapped } from './carry-mapped.ts'
 import { carryContext as carry, loadedAsIs, registerContext } from './context-step.ts'
 import { registerOptions, virtualDirnameStep } from './plugin-options.ts'
+import { renameModules } from './places.ts'
 import { registerBrowserBuildsWarning } from './browser-builds.ts'
 import { CHILD_FOLDER, registerChildModules } from './child-modules.ts'
 import { NODE_EXPORT_EVERYWHERE, nodeExportOf, registerAbsentOptional, registerThreadPools, THREAD_POOLS, takesNodeBuilds, useNodeBuilds } from './program-platform.ts'
@@ -36,7 +37,7 @@ interface AliasTable {
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 const SHIM_DIR = fileURLToPath(new URL('../', import.meta.url))
 const SHIM_ELECTRON_DIR = fileURLToPath(new URL('../../shim-electron/', import.meta.url))
-/** The package's own directory: this repository, a checkout of Orivon, or `node_modules/@orivon/shim/`. Its package.json names the shim's packages. */
+/** The package's own directory: this repository, a checkout of Orivon, or `node_modules/orivon-shim/`. Its package.json names the shim's packages. */
 const PACKAGE_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const TABLE: AliasTable = JSON.parse(readFileSync(`${HERE}alias-table.generated.json`, 'utf8'))
 
@@ -62,7 +63,7 @@ export const shimTsconfigRaw = {
  * (the end of each bundle by default, a `.LEGAL.txt` beside it with `external`) and writes once however many files carry
  * it. tests/license-notice.test.ts holds its copyright line equal to LICENSE's.
  */
-const NOTICE = '/*! @orivon/shim, MIT License. Copyright (c) 2026 Davide Martinico. The full licence text: https://github.com/OrivonBrowser/orivon-shim/blob/main/LICENSE */'
+const NOTICE = '/*! orivon-shim, MIT License. Copyright (c) 2026 Davide Martinico. The full licence text: https://github.com/OrivonBrowser/orivon-shim/blob/main/LICENSE */'
 
 /** A comment esbuild keeps as a legal one: `/*!` or `//!` at a line's start, or one naming a licence. */
 const OWN_LEGAL_COMMENT = /^\s*(?:\/\*!|\/\/!)|@license\b|@preserve\b/m
@@ -95,7 +96,7 @@ const compiled = compiledAhead(PACKAGE_SOURCES, join(PACKAGE_ROOT, 'dist'))
 /** This package's own TypeScript, by its real folder or the one the plugin was loaded from (`preserveSymlinks`). */
 const OWN_TYPESCRIPT = new RegExp(`^(?:${[...new Set([PACKAGE_SOURCES, `${join(PACKAGE_ROOT, 'src')}${sep}`])].map(escapeFilter).join('|')}).*\\.[cm]?ts$`)
 
-// Where the shim's packages are. Installed as a dependency, the shim sits at `node_modules/@orivon/shim/` and
+// Where the shim's packages are. Installed as a dependency, the shim sits at `node_modules/orivon-shim/` and
 // npm hoists its dependencies up beside it, so none of them is below the package root; and esbuild reports real
 // paths, which differ from the names under node_modules when a package is a link (pnpm's `.pnpm/` store, a
 // worktree's node_modules). So every package is found the way Node finds it, from the directory that asks, and
@@ -461,7 +462,7 @@ export function startsPrograms (file: string): boolean {
   return holdsChildProcess(file)
 }
 
-// What `@orivon/shim/vite` and `@orivon/shim/webpack` (vite.js, webpack.js) rewrite a module with.
+// What `orivon-shim/vite` and `orivon-shim/webpack` (vite.js, webpack.js) rewrite a module with.
 export function carryMapped (source: string, options: { readonly carrier: string, readonly scripts?: 'require', readonly mappings?: string | undefined }): { readonly code: string, readonly mappings: string } | undefined {
   return mapped(source, options)
 }
@@ -550,6 +551,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       // `require()` answers by one export (none is in the shim's own tree, which is not asked about), a package whose
       // default export only Node has.
       const absent = registerAbsentOptional(build, installedAt)
+      renameModules(build, options.appRoot)
       const requireEsm = registerRequireEsm(build, isShimTree)
       registerBareHooks(build, [absent, requireEsm.bare, registerNodeDefaultExport(build)])
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))

@@ -85,8 +85,8 @@ describe('the table of WASIX', () => {
     }
   })
 
-  it('is served as @orivon/shim/wasi/support.json', () => {
-    expect(createRequire(import.meta.url).resolve('@orivon/shim/wasi/support.json')).toBe(FILE)
+  it('is served as orivon-shim/wasi/support.json', () => {
+    expect(createRequire(import.meta.url).resolve('orivon-shim/wasi/support.json')).toBe(FILE)
   })
 
   it('says nothing is absent, for the host answers every function: the kernel, or the guest without it', () => {

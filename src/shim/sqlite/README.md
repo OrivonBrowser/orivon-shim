@@ -39,8 +39,8 @@ confinement and synchronous channel `fs.openSync` uses), [`../virtual-root.ts`](
   ([`../worker/held-program.ts`](../worker/held-program.ts)) and says where the script is served, which the engine
   reads to fetch `sqlite3.wasm` ([`tests/sqlite-worker.test.ts`](../bundler/tests/sqlite-worker.test.ts)).
   Another build imports
-  [`ready.ts`](ready.ts) before the code that requires `node:sqlite` (`@orivon/shim/node/sqlite/ready`, the compiled
-  module, which shares the engine with `@orivon/shim/node/sqlite`): it is one top-level `await`, so the bundle is an
+  [`ready.ts`](ready.ts) before the code that requires `node:sqlite` (`orivon-shim/node/sqlite/ready`, the compiled
+  module, which shares the engine with `orivon-shim/node/sqlite`): it is one top-level `await`, so the bundle is an
   ES module. `index.ts` never imports it, since a bundler refuses a `require()` of anything that contains a top-level
   `await`. Before the engine has loaded, `new DatabaseSync()` refuses by name and says this.
 - **Ship `sqlite3.wasm` beside the bundle** (it is `@sqlite.org/sqlite-wasm/sqlite3.wasm`), or call

@@ -5,7 +5,7 @@ import { copyFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
-import { orivonShimPlugin, shimAssets } from '@orivon/shim'
+import { orivonShimPlugin, shimAssets } from 'orivon-shim'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const outDir = join(here, 'dist')

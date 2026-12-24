@@ -87,12 +87,12 @@ function compile (layout: 'checkout' | 'installed', source: string, format: Form
 }
 
 /**
- * The same text for either layout: no `node_modules/@orivon/shim/` prefix, forward slashes, and the entry under a placeholder wherever esbuild put it
+ * The same text for either layout: no `node_modules/orivon-shim/` prefix, forward slashes, and the entry under a placeholder wherever esbuild put it
  * (relative to the project, or absolute when it is on another drive). A path of the machine is not stripped here: the first test below holds the bundle free of one.
  */
 function neutral (text: string): string {
   // The entry of the checkout lies below this repository's own tsconfig.json, whose `strict` opens the bundle with the directive.
-  return text.replace(/^"use strict";\n/, '').replaceAll('\\\\', '/').replaceAll('node_modules/@orivon/shim/', '').replace(/(?:(?:\.\.\/)+|[A-Za-z]:\/)[^\s"]*?compile-entry-\w+\.js/g, 'ENTRY').replace(/compile-entry-\w+\.js/g, 'ENTRY')
+  return text.replace(/^"use strict";\n/, '').replaceAll('\\\\', '/').replaceAll('node_modules/orivon-shim/', '').replace(/(?:(?:\.\.\/)+|[A-Za-z]:\/)[^\s"]*?compile-entry-\w+\.js/g, 'ENTRY').replace(/compile-entry-\w+\.js/g, 'ENTRY')
 }
 
 /** Each module esbuild wrapped, with whether its wrapper opens with the "use strict" directive. The `orivon-shim-require:` ones are the plugin's generated CommonJS wrappers, which are no compile of a file. */
@@ -210,7 +210,7 @@ describe('an installed package compiles as the checkout does', () => {
 
   it('reports a syntax error in the package\'s TypeScript with the file it is in', () => {
     writeFileSync(join(shim, 'src', 'shim', 'compile-broken.ts'), 'export const = 1\n')
-    const { errors } = compile('installed', "import '@orivon/shim/compile-broken.js'\n", 'cjs', 'esnext')
+    const { errors } = compile('installed', "import 'orivon-shim/compile-broken.js'\n", 'cjs', 'esnext')
     expect(errors?.some((error) => error.includes('compile-broken.ts'))).toBe(true)
   }, 60_000)
 

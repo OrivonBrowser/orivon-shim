@@ -56,6 +56,9 @@ const site = (config: BootConfig = CONFIG): Site => ({
 })
 const said = (log: readonly string[], who: string): string[] => log.filter((line) => line.startsWith(who))
 
+// A load that a close cuts off is rejected, as Electron's is, and the app's main here listens to none.
+const loadOver = (...windows: any[]): Promise<void> => until('the loads', () => windows.every((window) => !window.webContents.isLoading()))
+
 afterEach(async () => {
   for (const opened of pages.splice(0)) await opened.close()
 })
@@ -82,6 +85,7 @@ describe('a second window of the page the first one shows', () => {
     expect(windows.map((window) => [window.id, window.webContents.getURL(), window.isDestroyed()])).toEqual([
       [1, `file://${APP}/index.html`, false], [2, `file://${APP}/index.html?from=main#second`, false]
     ])
+    await loadOver(windows[0], windows[1])
     ;(frame.view as unknown as { close: () => void }).close()
     expect([windows[1].isDestroyed(), windows[0].isDestroyed(), frameOf(tab, 2)]).toEqual([true, false, null])
     windows[0].webContents.send('welcome', 'one')
@@ -122,6 +126,7 @@ describe('a second window of the page the first one shows', () => {
     expect([third.getSize(), third.isVisible()]).toEqual([[500, 600], false])
 
     // The windows a page opened go with it.
+    await loadOver(first, BrowserWindow.fromId(2))
     first.destroy()
     expect([BrowserWindow.getAllWindows(), third.isDestroyed()]).toEqual([[], true])
   })

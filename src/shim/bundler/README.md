@@ -17,8 +17,8 @@ modules `empty.cjs` and `remote-main.cjs`.
 
 A program that calls `system`, `popen`, `wordexp` or runs a `#!` script needs `/bin/sh` and the utilities. The package
 carries them (`../wasix/programs/`), and a build of a site that holds `child_process` lays them in `orivon-programs/`
-beside its pages: the esbuild plugin copies them into the output folder, `@orivon/shim/vite` emits them and serves
-them in development, and `@orivon/shim/webpack` emits them. A site fetches one only when a program first asks for it.
+beside its pages: the esbuild plugin copies them into the output folder, `orivon-shim/vite` emits them and serves
+them in development, and `orivon-shim/webpack` emits them. A site fetches one only when a program first asks for it.
 Where the output folder is not the site's root, or with no plugin, copy the folder to the site and name it:
 `spawn(program, args, { programs: '/assets/orivon-programs/' })`.
 
@@ -26,7 +26,7 @@ Where the output folder is not the site's root, or with no plugin, copy the fold
 
 ```js
 import { build } from 'esbuild'
-import { orivonShimPlugin, virtualRoot } from '@orivon/shim'
+import { orivonShimPlugin, virtualRoot } from 'orivon-shim'
 ```
 
 The package's main export is [`index.js`](index.js): [`esbuild-plugin.ts`](esbuild-plugin.ts) and
@@ -72,7 +72,7 @@ the page's copy, in the folder above. Copy each file `shimAssets()` lists into t
 ```js
 import { copyFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { shimAssets } from '@orivon/shim'
+import { shimAssets } from 'orivon-shim'
 
 for (const { name, path } of shimAssets()) copyFileSync(path, join(outDir, name))
 ```
@@ -137,7 +137,7 @@ it is the `Database` function itself, as the package's `module.exports = Databas
   Electron module once, however many of them it imports. `@electron/remote/main` is not that module and is no row: it
   resolves to [`remote-main.cjs`](remote-main.cjs), whatever package of that name the port has installed. Main and
   the page share a realm, so its `initialize` and `enable` do nothing. Another bundler maps it, by `aliases.json`, to
-  `@orivon/shim/electron/remote-main`, the same module compiled.
+  `orivon-shim/electron/remote-main`, the same module compiled.
 - Any other Node builtin (`cluster`, `v8`, `inspector`, ...) fails the build with
   an error naming the specifier and the file that imported it. Left to esbuild, `platform: 'node'`
   would keep it as an external `import`, and the bundle would fail only when run.
@@ -223,7 +223,7 @@ for (const { kind, name, file, line } of standIns) console.warn(`${file}:${line}
 | `modules` | `'bundled'`, `'shared'` | `'bundled'`: the shim's modules are in the bundle |
 | `role` | `'page'`, `'main'`, `'preload'`, `'process'` | `'page'`; read only with `modules: 'shared'` |
 | `dirname` | `'main-folder'`, `'source-folder'` | `__dirname` and `__filename` are the file's place below the app's folder under `/orivon/app`; a CommonJS output, and any but an ES module for `platform: 'node'`, keeps the free names |
-| `appRoot` | a folder | the build's working folder; read only with `dirname: 'source-folder'` |
+| `appRoot` | a folder | the build's working folder |
 | `standIns` | an array the plugin fills | a package's unmapped builtin fails the build |
 | `asyncContext` | `'auto'` (the default when `modules` is `'bundled'`; `true` is the default when `'shared'`, since one bundle cannot see what another imports): an app that asks for `async_hooks`, `domain` or `node:test` has its async functions rewritten, so a store follows an `await` ([`../async-context/`](../async-context/README.md)); `true` rewrites any app, `false` none. The build prints a warning for each file and function it could not, and none is rewritten without `bundle: true` | `'auto'` |
 | `builds` | `'node'`, `'browser'` | `'node'` under `role: 'main'` and `'process'`, `'browser'` otherwise |
@@ -291,8 +291,8 @@ given, evaluated when the module starts: the bundle holds no app path.
 - `'main-folder'`: `config.mainDirname` in every module, and that folder with the module's own file name for
   `__filename`. It is for an app whose own build writes main as one file: every module of it saw that file's folder.
 - `'source-folder'`: `config.appPath` with the module's folder as it lies below `appRoot`, so `src/main/lib/x.js`
-  reads `<appPath>/src/main/lib`, and a package's module `<appPath>/node_modules/<package>/...`. A file above
-  `appRoot` is placed as if its path started there.
+  reads `<appPath>/src/main/lib`, and a package's module `<appPath>/node_modules/<package>/...`. A file outside
+  `appRoot` has the name [A file's name](#a-files-name) gives it.
 
 Which names a module reads is esbuild's own answer (a `transform` of the file with a `define` for each name, which
 replaces a name only where nothing binds it): a module that declares `__dirname` itself keeps its own, and a
@@ -316,7 +316,7 @@ above, in the same words, and a `.node` file is esbuild's own error. An addon a 
 
 With every option, and with none, a bundle gives a program the names Node gives it
 ([`program-identity.ts`](program-identity.ts); a `role: 'preload'` bundle is left out). A module's file is its place
-below `appRoot` (the build's working folder where left out) under `/orivon/app`, or the values of `dirname` where that
+below `appRoot` (the build's working folder where left out) under `/orivon/app` ([A file's name](#a-files-name)), or the values of `dirname` where that
 is set:
 
 - The entry point sets `process.argv[1]` to its file before the first module runs, and `argv[0]` to `execPath`
@@ -344,6 +344,29 @@ The step reads the text with comments and strings blanked ([`source-mask.ts`](so
 takes a file only when it changes it, so a port's own `onLoad` listed after the plugin does not get a file the step
 changed. A build with one entry point names it through esbuild's `inject` and leaves the entry file alone; with
 several, each entry file is one the step changes.
+
+### A file's name
+
+`__filename`, `__dirname`, `import.meta`, `process.argv[1]`, `require.resolve`, a child's script and the names
+esbuild writes above and on a module's wrapper all name a file the same way ([`places.ts`](places.ts)), and none
+names a folder of the computer that built it above the file's own project.
+
+| The file lies | It is named |
+|---|---|
+| inside `appRoot` | by its path from there: `src/main.js` |
+| outside, below a `node_modules` | from the first `node_modules` in its path: `node_modules/<package>/...`, wherever that folder is |
+| outside, anywhere else | `outside/<8 hex>/<path in its project>`: the project is the nearest folder above the file with a `package.json` that has a `name`, else the file's own folder; the hex is a hash of the way from `appRoot` to it |
+| in this package, linked in from elsewhere | `node_modules/orivon-shim/...` |
+
+The files of one project keep their places relative to each other, so `path.join(__dirname, '..', 'data')` finds a
+neighbour. The hash is the same on every computer that lays the folders out alike. A package of a folder further
+out than `appRoot`'s own of the same name is named as a file outside. Two packages of one name and path in two
+`node_modules` folders that no lookup from `appRoot` reaches share a name.
+
+esbuild itself names a module from the build's working folder. Where that is not the file's name, the plugin
+rewrites the comment and the wrapper key in the outputs, and so turns `metafile` on. The `metafile` keeps esbuild's
+names, and so does a source map's `sources`, which must reach the real files: a build that publishes its maps
+publishes the folders between the output and each source.
 
 ### `require` beside calling it
 
@@ -407,13 +430,13 @@ belongs to the package above it. Through the plugin, every consumer's esbuild do
 Those packages are found the way Node finds them from the plugin's directory, by their real paths, the ones esbuild
 reports: pnpm keeps each package and its own dependencies under `node_modules/.pnpm/`, and a worktree's `node_modules`
 may be a link, so the names under `node_modules/` alone miss them and `createHash` is undefined again. Installed as
-`node_modules/@orivon/shim/`, the shim's dependencies sit beside it, not below it, so nothing is looked up under the
+`node_modules/orivon-shim/`, the shim's dependencies sit beside it, not below it, so nothing is looked up under the
 package's own directory alone (`tests/esbuild-plugin.test.ts`, "installed as a dependency").
 
 **The MIT notice travels with every bundle.** A port bundles this package's code into its app, and the MIT License asks
 for its copyright and permission notice in every copy or substantial portion of it. The plugin appends one legal comment
 to each of the package's own `.ts` files, in a checkout and installed alike, whether esbuild resolved the file or the
-plugin did: `@orivon/shim`, `MIT License`, the copyright line of [`LICENSE`](../../../LICENSE) and the URL of its full
+plugin did: `orivon-shim`, `MIT License`, the copyright line of [`LICENSE`](../../../LICENSE) and the URL of its full
 text. esbuild keeps a legal comment where the build's `legalComments` says and writes identical ones once, so a bundle
 holds the notice once however many of the package's files are in it: at the end of the bundle by default, in a
 `.LEGAL.txt` beside it with `legalComments: 'external'`. Below `node_modules` esbuild lists it in its "Bundled license
@@ -461,7 +484,7 @@ still names the original `.ts`. A checkout and an installed package compile alik
   bundle and the installed one equal, and the bundles of one file reached by two routes in either order equal.
 
 Another build tool applies `shimTsconfigRaw`, the object esbuild takes as `tsconfigRaw`, to the `.ts` files below
-`node_modules/@orivon/shim/src/` and to no other. In Vite, `transformWithEsbuild(code, id, { tsconfigRaw: shimTsconfigRaw })`
+`node_modules/orivon-shim/src/` and to no other. In Vite, `transformWithEsbuild(code, id, { tsconfigRaw: shimTsconfigRaw })`
 gives such a file the directive and define-semantics class fields; Vite's own call, with no tsconfig below
 `node_modules`, gives it neither.
 

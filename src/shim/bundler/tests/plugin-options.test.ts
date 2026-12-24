@@ -3,6 +3,7 @@
 // `standIns` (a package's unmapped built-in or native addon throws when required, and is listed). Every one is off
 // until it is given: the first tests hold a bundle built with no option to the bytes it had without them.
 
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -252,8 +253,8 @@ describe('dirname', () => {
       deep: [`${APP_PATH}/src/main/lib`, `${APP_PATH}/src/main/lib/deep.js`],
       root: [APP_PATH, `${APP_PATH}/root.js`],
       packaged: [`${APP_PATH}/node_modules/packaged`, `${APP_PATH}/node_modules/packaged/index.js`],
-      // A file above the app's folder is mirrored as if its path started there.
-      outside: [`${APP_PATH}/outside`, `${APP_PATH}/outside/shared.js`],
+      // A file outside the app's folder is named from its own folder, behind a hash of the way there.
+      outside: [`${APP_PATH}/outside/0dd`, `${APP_PATH}/outside/0dd/shared.js`].map((path) => path.replace('0dd', createHash('sha256').update('../outside').digest('hex').slice(0, 8))),
       index: [`${APP_PATH}/src/main`, `${APP_PATH}/src/main/index.js`]
     })
   })

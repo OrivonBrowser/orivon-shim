@@ -1,5 +1,5 @@
-// `@orivon/shim/webpack`: the loader a webpack site adds beside the aliases of dist/aliases.json, as
-// `{ test: /\.[cm]?[jt]sx?$/, enforce: 'post', use: '@orivon/shim/webpack' }`, so that `AsyncLocalStorage`'s store and
+// `orivon-shim/webpack`: the loader a webpack site adds beside the aliases of dist/aliases.json, as
+// `{ test: /\.[cm]?[jt]sx?$/, enforce: 'post', use: 'orivon-shim/webpack' }`, so that `AsyncLocalStorage`'s store and
 // the ids of async_hooks follow an `await`. It reads what the other loaders answered, and names in a warning a file it
 // cannot read, which runs as written, and a function that carrying the store would change.
 

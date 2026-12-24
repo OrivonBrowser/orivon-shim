@@ -65,7 +65,7 @@ wait for. Both start from `REAL_FACTORIES`, so the two hold the same `electron`.
 `process.versions.electron` and `.chrome`, `process.type`, an `Electron/` token in `navigator.userAgent`. In a page
 with a boot, the boot sets them from `BootConfig.identity` before the runtime script; main's own `process` inherits
 the versions and answers `type` `'browser'` (`runtime.ts`). A page that only imports `electron` starts with the
-identity script instead (`identity-script.ts`, `@orivon/shim/electron/identity`), which reads its versions off its
+identity script instead (`identity-script.ts`, `orivon-shim/electron/identity`), which reads its versions off its
 own tag (`IdentityScriptAttributes` of `boot-contract.ts`). Only what the page reads changes: the `User-Agent` header
 a server receives is the browser's own. A tab with no `process` yet (its site not granted its permissions) gets the
 user agent token alone.
@@ -380,10 +380,17 @@ that one, and its page's requests to another origin go with that session's cooki
 
 **`netLog`, `contentTracing` and `app.importCertificate` work from what the app itself does.** `net-log.ts` records
 through `net-observer.ts`, a global the shim's `http` client and `net` socket call while a log runs, and wraps the pages'
-`fetch`, `XMLHttpRequest` and `WebSocket` for that time. `content-tracing.ts` reads the pages' performance entries.
-`client-certificates.ts` keeps an imported PKCS#12 file (`pkcs12.ts` checks its password and lists its certificates) and
-the shim's `tls` asks it for one where a connection brings none. None of the three reaches the browser's own network log,
-tracing or certificate store.
+`fetch`, `XMLHttpRequest` and `WebSocket` for that time; a failure carries Chromium's `net::ERR_*` number, and what was
+sent is written once an answer comes, as none is for a connection never made. `content-tracing.ts` reads the pages'
+performance entries and writes them under Chromium's names and shapes. `client-certificates.ts` keeps an imported PKCS#12
+file (`pkcs12.ts` checks its password and lists its certificates) for the requests Chromium makes in Electron, which
+`client-fetch.ts` marks with `Symbol.for('orivon.tls.chromiumRequest')`; the shim's `tls` asks for the certificate on a
+marked connection that brings none, and `https` keeps those connections apart from Node's own. None of the three reaches
+the browser's own network log, tracing or certificate store.
+
+What Electron 44 does with them is recorded by `tests/facts/content-tracing.cjs`, `net-log.cjs` and
+`client-certificate.cjs` into `scripts/data/electron-facts.json`, which their tests read. The certificate case imports
+into the certificate store of its home folder and refuses to run in a home `record-electron-facts.ts` did not make.
 
 **What a page gets from its session (`session-pages.ts`).** Every page passes through it as it joins: the tab's, and a
 window's or a view's.

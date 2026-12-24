@@ -2,10 +2,14 @@
 // headers are stripped unless the capture mode asks for them.
 
 import { describe, expect, it, vi } from 'vitest'
+// The real program's answers, recorded by `tests/facts/net-log.cjs` (`scripts/record-electron-facts.ts`).
+import FACTS from '../../../scripts/data/electron-facts.json' with { type: 'json' }
 import { createHttpModule } from '../../shim/http/client.js'
 import { createFakeTcpSocket } from '../../shim/tests/support/fake-tcp-socket.js'
-import { NET_OBSERVER } from '../net-observer.js'
+import { NET_OBSERVER, type NetObserver } from '../net-observer.js'
 import { createNetLog, netLogText } from '../net-log.js'
+
+const real = FACTS.facts['net-log']
 
 function setup () {
   const files = new Map<string, string>()
@@ -14,7 +18,7 @@ function setup () {
   const netLog = createNetLog({
     global: globalThis,
     realms: () => [realm],
-    write: async (path, text) => { if (path === '/refused') throw new Error('EACCES'); files.set(path, text) }
+    write: async (path, text) => { if (path === '/refused') throw new Error('EACCES'); if (path.startsWith('/nonexistent/')) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); files.set(path, text) }
   })
   return { files, realm, netLog, page }
 }
@@ -26,18 +30,60 @@ const names = (log: Log, id: number): string[] => log.events.filter((event) => e
   .map((event) => `${Object.keys(log.constants.logEventTypes)[event.type]}:${event.phase}`)
 
 describe('netLog', () => {
-  it('refuses what Electron refuses and says whether it is logging', async () => {
+  it('refuses what the real Electron refuses, in its words, and says whether it is logging', async () => {
     const { netLog } = setup()
-    await expect(netLog.stopLogging()).rejects.toThrow('No net log in progress')
-    await expect(netLog.startLogging()).rejects.toThrow(TypeError)
-    await expect(netLog.startLogging('/a', { captureMode: 'nope' })).rejects.toThrow('captureMode')
+    const start = netLog.startLogging as (path?: unknown, options?: unknown) => Promise<void>
+    const attempt = async (run: () => Promise<unknown>): Promise<unknown> => await run().then(() => 'resolves', (error: Error) => [error.constructor.name, error.message])
+    expect({
+      stopIdle: await attempt(() => netLog.stopLogging()),
+      noPath: await attempt(() => start()),
+      emptyPath: await attempt(() => start('')),
+      captureMode: await attempt(() => start('/x', { captureMode: 'nope' })),
+      maxFileSize: await attempt(() => start('/x', { maxFileSize: 'x' })),
+      noFolder: await attempt(() => start('/nonexistent/dir/x'))
+    }).toEqual({ ...real.errors, twice: undefined })
     await expect(netLog.startLogging('/refused')).rejects.toThrow('EACCES')
     expect(netLog.currentlyLogging).toBe(false)
+    expect(typeof (netLog as unknown as { currentlyLoggingPath?: unknown }).currentlyLoggingPath).toBe(real.currentlyLoggingPath)
     await netLog.startLogging('/a')
-    expect([netLog.currentlyLogging, netLog.currentlyLoggingPath]).toEqual([true, '/a'])
-    await expect(netLog.startLogging('/b')).rejects.toThrow('already')
+    expect(netLog.currentlyLogging).toBe(true)
+    expect(await attempt(() => netLog.startLogging('/b'))).toEqual(real.errors.twice)
     await netLog.stopLogging()
-    expect([netLog.currentlyLogging, netLog.currentlyLoggingPath]).toEqual([false, ''])
+    expect(netLog.currentlyLogging).toBe(false)
+  })
+
+  it('writes the events of a request, a redirect, a refused connection and an untrusted server in Chromium\'s order', async () => {
+    const { netLog, files } = setup()
+    await netLog.startLogging('/log', { captureMode: 'everything' })
+    const observer = (globalThis as unknown as { [NET_OBSERVER]: NetObserver })[NET_OBSERVER]
+    const answered = (url: string, status: number, headers: Array<[string, string]>, body?: string): void => {
+      const seen = observer.request()
+      seen.sent('GET', url, [])
+      seen.answered(status, 'x', '1.1', headers)
+      if (body !== undefined) seen.body(new TextEncoder().encode(body))
+      seen.done()
+    }
+    const failed = (url: string, code: string): void => {
+      const seen = observer.request()
+      seen.sent('GET', url, [])
+      seen.done(Object.assign(new Error('no'), { code }))
+    }
+    answered('http://a.test/plain', 200, [], 'hello')
+    answered('http://a.test/redirect', 302, [['Location', '/plain']])
+    failed('http://a.test/refused', 'ECONNREFUSED')
+    failed('https://a.test/untrusted', 'DEPTH_ZERO_SELF_SIGNED_CERT')
+    await netLog.stopLogging()
+    const log = read(files, '/log')
+    expect(Object.keys(log)).toEqual(real.top)
+    expect(log.constants.netError).toMatchObject(real.netError)
+    const types = Object.keys(log.constants.logEventTypes)
+    const written = (id: number): string[] => log.events.filter((event) => event.source.id === id).map((event) => `${types[event.type]!}:${event.phase}` +
+      `${event.params?.net_error === undefined ? '' : ` ${String(event.params.net_error)}`}${event.params?.location === undefined ? '' : ' location'}${event.params?.bytes === undefined ? '' : ' bytes'}`)
+    expect(written(1)).toEqual(real.requests.plain)
+    // Each hop of a redirect is a request of its own here; the first one's events are Chromium's up to the next hop.
+    expect(written(2)).toEqual([...real.requests.redirect.slice(0, 10), 'REQUEST_ALIVE:2'])
+    expect(written(3)).toEqual(real.requests.refused)
+    expect(written(4)).toEqual(real.requests.untrusted)
   })
 
   it('writes a page request in Chromium\'s order, private headers stripped, and puts the page back', async () => {
@@ -49,11 +95,9 @@ describe('netLog', () => {
     expect(realm.fetch).toBe(page)
     expect((globalThis as { [NET_OBSERVER]?: unknown })[NET_OBSERVER]).toBeUndefined()
     const log = read(files, '/log')
-    expect(Object.keys(log)).toEqual(['constants', 'events'])
+    expect(Object.keys(log)).toEqual(real.top)
     expect(log.constants).toMatchObject({ logFormatVersion: 1, logCaptureMode: 'Default' })
-    expect(names(log, 1)).toEqual(['REQUEST_ALIVE:1', 'URL_REQUEST_START_JOB:1', 'URL_REQUEST_START_JOB:2', 'HTTP_TRANSACTION_SEND_REQUEST:1',
-      'HTTP_TRANSACTION_SEND_REQUEST_HEADERS:0', 'HTTP_TRANSACTION_SEND_REQUEST:2', 'HTTP_TRANSACTION_READ_HEADERS:1',
-      'HTTP_TRANSACTION_READ_RESPONSE_HEADERS:0', 'HTTP_TRANSACTION_READ_HEADERS:2', 'REQUEST_ALIVE:2'])
+    expect(names(log, 1)).toEqual(real.requests.plain.map((each) => each.replace(' bytes', '')).filter((each) => !each.startsWith('URL_REQUEST_JOB')))
     const text = files.get('/log')!
     expect(text).toContain('https://app.test/x')
     expect(text).toContain('authorization: [13 bytes were stripped]')
@@ -84,8 +128,8 @@ describe('netLog', () => {
 
   it('drops the oldest events to stay within maxFileSize', () => {
     const events = [{ n: 'first'.repeat(20) }, { n: 'second' }]
-    const text = netLogText({}, events, 80)
-    expect(JSON.parse(text)).toEqual({ constants: {}, events: [events[1]] })
+    const text = netLogText({}, events, 100)
+    expect(JSON.parse(text)).toEqual({ constants: {}, events: [events[1]], polledData: {} })
     expect(JSON.parse(netLogText({}, events)).events).toHaveLength(2)
     expect(JSON.parse(netLogText({}, events, 1)).events).toEqual([])
   })

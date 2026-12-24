@@ -21,6 +21,7 @@ import { builtinModules } from 'node:module'
 import { dirname, extname, join, resolve } from 'node:path'
 import type { PluginBuild } from 'esbuild'
 import { maskSource } from './source-mask.ts'
+import { placeName, rootOf } from './places.ts'
 import { afterPrologue } from './source-pass.ts'
 import type { SourceStep } from './source-pass.ts'
 
@@ -253,11 +254,16 @@ export function identityStep (build: PluginBuild, placeOf: PlaceOf, packageSourc
     if (!inject.includes(ONLY_ENTRY)) build.initialOptions.inject = [...inject, ONLY_ENTRY]
   }
   build.onStart(() => { entries = entryFiles(build, packageSources) })
-  build.onResolve({ filter: new RegExp(`^${ENTRY}`) }, (args) => ({ path: args.path.slice(ENTRY.length), namespace: ENTRY_NAMESPACE }))
+  build.onResolve({ filter: new RegExp(`^${ENTRY}`) }, (args) => {
+    const named = args.path.slice(ENTRY.length)
+    // esbuild writes the path of a module of a namespace as given: an entry file is named by its place.
+    return { path: named === 'only' || named === 'script' ? named : placeName(rootOf(build, undefined), named), namespace: ENTRY_NAMESPACE, pluginData: named }
+  })
   build.onLoad({ filter: /.*/, namespace: ENTRY_NAMESPACE }, (args) => {
-    if (args.path === 'script') return { contents: scriptSource(), loader: 'js' }
+    const named = args.pluginData as string
+    if (named === 'script') return { contents: scriptSource(), loader: 'js' }
     // The options are the caller's own object, which may carry the injected name into a build of other entry points.
-    const file = args.path === 'only' ? (entries.size === 1 ? [...entries][0] : undefined) : args.path
+    const file = named === 'only' ? (entries.size === 1 ? [...entries][0] : undefined) : named
     return { contents: file === undefined ? '' : preludeSource(placeOf(file), build.initialOptions.format), loader: 'js' }
   })
   const isEntry = (file: string): boolean => entries.size > 0 && (entries.has(file) || entries.has(realpathSync(file)))

@@ -46,7 +46,7 @@ request. The build prints a warning that names it, by file and line. Such a func
 **Text no esbuild build reads** goes through the same transform by two other doors. [`run-time.ts`](run-time.ts) is what
 `vm` calls on each script, function and context text before the engine sees it, which covers `require`, `import()` and
 `Module.prototype._compile`; the page's own `eval` and `new Function` are not rewritten. Vite and webpack sites add
-[`@orivon/shim/vite`](../bundler/vite.js) or [`@orivon/shim/webpack`](../bundler/webpack.js), which have each rewritten
+[`orivon-shim/vite`](../bundler/vite.js) or [`orivon-shim/webpack`](../bundler/webpack.js), which have each rewritten
 module import [`carrier.generated.js`](../bundler/carrier.generated.js) first. The classic scripts of `dist/` and the
 Worker runtime are built with `asyncContext: true`; `dist/node/` is not rewritten, so that a site's plugin does it.
 A column in a stack is that of the rewritten line, where no source map is read.

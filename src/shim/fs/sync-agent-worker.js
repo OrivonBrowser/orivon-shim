@@ -2,7 +2,7 @@
 // channel is too small for (sync-agent.ts is the page's half). It runs in another thread, so it goes on while the page
 // spins, and answers by writing a reply file the page polls with a synchronous read. Plain JavaScript with no import: it
 // is shipped as it is (bundler's `shimAssets()`), and uses only the `process` and `orivon` every forked child has.
-/*! @orivon/shim, MIT License. Copyright (c) 2026 Davide Martinico. The full licence text: https://github.com/OrivonBrowser/orivon-shim/blob/main/LICENSE */
+/*! orivon-shim, MIT License. Copyright (c) 2026 Davide Martinico. The full licence text: https://github.com/OrivonBrowser/orivon-shim/blob/main/LICENSE */
 
 const ROOT = '.orivon-shim-sync'
 const LOCK = 'orivon-shim-sync:'

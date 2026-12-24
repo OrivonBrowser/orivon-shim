@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { builtinModules } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import type { OnResolveArgs, OnResolveResult, PluginBuild } from 'esbuild'
+import { placeName, rootOf } from './places.ts'
 import { fileAt } from './program-platform.ts'
 import { literalSpecifiers, marked } from './resolve-filters.ts'
 import type { BareHook, Specifier } from './resolve-filters.ts'
@@ -58,7 +59,7 @@ async function wrapperFor (build: PluginBuild, request: string, args: OnResolveA
   if (resolved.errors.length > 0 || resolved.external || resolved.namespace !== 'file' || !isEsm(resolved.path)) return undefined
   const found = await moduleExportsOf(build, resolved.path, new Set())
   // esbuild reads a module's kind from its path, and the wrapper is CommonJS whatever the file it stands for is.
-  return found === undefined ? undefined : { path: `${resolved.path}?require.cjs`, namespace: NAMESPACE, pluginData: { ...found, file: resolved.path } }
+  return found === undefined ? undefined : { path: `${placeName(rootOf(build, undefined), resolved.path)}?require.cjs`, namespace: NAMESPACE, pluginData: { ...found, file: resolved.path } }
 }
 
 /**

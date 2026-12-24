@@ -53,7 +53,7 @@ try {
       const out = join(scratch, `${name}-${library ?? build}.wasm`)
       if (needed !== undefined) copyFileSync(join(scratch, `${name}-${needed}.wasm`), join(scratch, `${needed}.so`))
       const extra = library !== undefined ? ['-shared', `-DLIB_${library}`] : build === 'dynamic' || build === 'forkpic' ? ['-Wl,-pie'] : needed !== undefined ? ['-Wl,-pie', `-DNEEDS_${needed}`, join(scratch, `${needed}.so`)] : []
-      execFileSync(cpp ? compiler.replace(/wasixcc$/, 'wasix++') : compiler, ['-Oz', '-s', ...extra, file, '-o', out, ...linked], {
+      execFileSync(cpp ? compiler.replace(/wasixcc$/, 'wasix++') : compiler, ['-Oz', '-s', `-ffile-prefix-map=${folder}=`, ...extra, file, '-o', out, ...linked], {
         stdio: ['ignore', 'inherit', 'inherit'],
         env: {
           ...process.env,

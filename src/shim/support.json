@@ -718,7 +718,7 @@
         {
           "level": "different",
           "members": ["createServer", "Server"],
-          "note": "The port must be 1024 or higher (a lower one is `EACCES`, as on Linux without root) and declared in the manifest. Binds loopback, every interface, or the one address named (one the computer does not have is `EADDRNOTAVAIL`; a permission refusing it is not narrowed to this computer). With no host or `::` it listens on every interface in both versions on one port (`ipv6Only` for IPv6 alone), and `address()` answers `::`; where the computer opens no IPv6 socket it is IPv4 alone, `0.0.0.0`, though `address()` read before `listening` has said `::`. `0.0.0.0` is IPv4, `::1` is IPv6 on this computer, and `127.0.0.1` or `localhost` IPv4. An IPv4 peer of an IPv6 listener reads `::ffff:a.b.c.d`, as in Node. A port that any program on the computer holds on `127.0.0.1` is `EADDRINUSE` for an IPv6 or two-version listen. With only the local permission, a listen with no host is on this computer and `address()` answers `::1`. In a cluster worker `ipv6Only` is not passed to the primary. A browser without IPv6 listeners opens IPv4 alone: no host, `::` and `0.0.0.0` answer `0.0.0.0`, and `::1` binds `127.0.0.1`. A host name, an address with a zone, and in a browser without chosen addresses any address but loopback and every interface, are `EADDRNOTAVAIL`; `{ fd }` is `EINVAL`. `close()` stops accepting and leaves open connections alone, as in Node; while one is open the browser still holds the port, so a connection made meanwhile is accepted and closed at once where Node refuses it, and a listen on that port with another host or other TLS options waits for the last one to end. A listen on a path or a Windows pipe name serves the app's own parts (its page, Workers and forked children): a path in the app's files has a socket entry there, and one outside them, such as under `/tmp`, has none, so `fs.existsSync` answers false for it. `blockList` works as in Node. With no host `address()` answers right after `listen`, as in Node: for port 0 it chooses the port when first read then, and one that turns out taken is the listen's `EADDRINUSE`; `listening` reads false until the port is bound, where Node reads true. `ref` and `unref` count in a forked child and a thread as in Node.",
+          "note": "The port must be 1024 or higher (a lower one is `EACCES`, as on Linux without root) and declared in the manifest. Binds loopback, every interface, or the one address named (one the computer does not have is `EADDRNOTAVAIL`; a permission refusing it is not narrowed to this computer). With no host or `::` it listens on every interface in both versions on one port (`ipv6Only` for IPv6 alone), and `address()` answers `::`; where the computer opens no IPv6 socket it is IPv4 alone, `0.0.0.0`, though `address()` read before `listening` has said `::`. `0.0.0.0` is IPv4, `::1` is IPv6 on this computer, and `127.0.0.1` or `localhost` IPv4. An IPv4 peer of an IPv6 listener reads `::ffff:a.b.c.d`, as in Node. A port that any program on the computer holds on `127.0.0.1` is `EADDRINUSE` for an IPv6 or two-version listen. With only the local permission, a listen with no host is on this computer and `address()` answers `::1`. In a cluster worker `ipv6Only` is not passed to the primary. A browser without IPv6 listeners opens IPv4 alone: no host, `::` and `0.0.0.0` answer `0.0.0.0`, and `::1` binds `127.0.0.1`. A host name, an address with a zone, and in a browser without chosen addresses any address but loopback and every interface, are `EADDRNOTAVAIL`; `{ fd }` is `EINVAL`. `close()` stops accepting and leaves open connections alone, as in Node; while one is open the browser still holds the port, so a connection made meanwhile is accepted and closed at once where Node refuses it, and a listen on that port with another host or other TLS options waits for the last one to end. A listen on a path or a Windows pipe name serves the app's own parts (its page, Workers and forked children): a path in the app's files has a socket entry there, and one outside them, such as under `/tmp`, has none, so `fs.existsSync` answers false for it. `blockList` works as in Node. With no host `address()` answers right after `listen`, as in Node: for port 0 it chooses the port when first read then, and one that turns out taken is the listen's `EADDRINUSE`, since the program has been told that port (unread, the listen asks for port 0 and cannot fail so); `listening` reads false until the port is bound, where Node reads true. `ref` and `unref` count in a forked child and a thread as in Node.",
           "report": "a host name is not bound; the port must be declared",
           "absent": false
         },
@@ -3438,7 +3438,7 @@
         {
           "level": "different",
           "members": ["AsyncLocalStorage"],
-          "note": "The store follows `run`, `enterWith`, a bound callback, a `.then`, the callbacks of timers, ticks and the shim's own I/O and, in the code the esbuild plugin, `@orivon/shim/vite` or `@orivon/shim/webpack` builds and in what `require`, `import()` and `vm` load, every `await`: the engine carries nothing across one, so the code that awaits is rewritten, and does what it did, turn by turn. A Vite or webpack site adds that line itself. The store is lost, silently, after an `await` in the page's own `eval` and `new Function`, in code run at run time that holds an `await using`, and in a file or function the build names in a warning (one another plugin loaded, one that declares a function twice or stands in a `with`). It is also lost in a callback the page's own objects make later (a `ReadableStream`'s `pull`, a `MessagePort`'s `onmessage`), in the mapper of `Array.fromAsync`, and in the `then` of an object that is no promise where a `finally` callback, `Promise.try` or `Promise.withResolvers` takes it. A rewritten function's `toString()` shows the calls.",
+          "note": "The store follows `run`, `enterWith`, a bound callback, a `.then`, the callbacks of timers, ticks and the shim's own I/O and, in the code the esbuild plugin, `orivon-shim/vite` or `orivon-shim/webpack` builds and in what `require`, `import()` and `vm` load, every `await`: the engine carries nothing across one, so the code that awaits is rewritten, and does what it did, turn by turn. A Vite or webpack site adds that line itself. The store is lost, silently, after an `await` in the page's own `eval` and `new Function`, in code run at run time that holds an `await using`, and in a file or function the build names in a warning (one another plugin loaded, one that declares a function twice or stands in a `with`). It is also lost in a callback the page's own objects make later (a `ReadableStream`'s `pull`, a `MessagePort`'s `onmessage`), in the mapper of `Array.fromAsync`, and in the `then` of an object that is no promise where a `finally` callback, `Promise.try` or `Promise.withResolvers` takes it. A rewritten function's `toString()` shows the calls.",
           "report": "the store is lost in eval'd code and some page callbacks",
           "absent": false
         },
@@ -6615,8 +6615,8 @@
         {
           "level": "partial",
           "members": ["importCertificate"],
-          "note": "Keeps a PKCS#12 file for the run, and answers `0`, a wrong password `-701`, a bad file `-708` and a missing one `-1`. The shim's TLS connections that bring no certificate of their own offer it through `select-client-certificate`, which fires as each is made whether or not the server asks, with no `webContents`; the browser's own requests do not use it.",
-          "report": "kept for the run, for the shim's own connections",
+          "note": "Keeps a PKCS#12 file for the run and calls back with Electron's codes. `net.request`, `net.fetch` and `session.fetch` to another origin offer it through `select-client-certificate`, asked once for a host and port; Node's `tls` and `https` do not, as in Electron. A window's loads and its pages' `fetch` do not use it, the event fires whether or not the server asks, and its `webContents` is `null`.",
+          "report": "kept for the run, for the app's net requests",
           "absent": false,
           "behaviour": "partial",
           "kind": "static",
@@ -14549,28 +14549,18 @@
       "about": "The browser's network log",
       "rows": [
         {
-          "level": "partial",
+          "level": "different",
           "members": ["startLogging"],
-          "note": "Write a NetLog file (`constants`, `events`) of the app's own requests: the shim's `http`, `https`, `net` and `tls` (and so `net.request` and `net.fetch`), its pages' `fetch`, `XMLHttpRequest` and `WebSocket`, and their other loads from resource timing. `Cookie`, `Set-Cookie` and `Authorization` are stripped unless `captureMode` asks for them. Fewer kinds of event than Chromium's, written whole when logging stops, and a request is not told apart by its session.",
+          "note": "Writes a NetLog file (`constants`, `events`) of the app's own requests: the shim's `http`, `https`, `net` and `tls` (and so `net.request` and `net.fetch`), its pages' `fetch`, `XMLHttpRequest` and `WebSocket`, and their other loads from resource timing. `Cookie`, `Set-Cookie` and `Authorization` are stripped unless `captureMode` asks for them. It holds none of Chromium's DNS, socket, cache and TLS events, each hop of a redirect is a request of its own, a request is not told apart by its session, and the file is written whole when logging stops.",
           "report": "logs the requests the app makes",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         },
         {
           "level": "full",
           "members": ["currentlyLogging"],
-          "note": "",
-          "report": "",
-          "absent": false,
-          "behaviour": "works",
-          "kind": "static",
-          "side": "main"
-        },
-        {
-          "level": "full",
-          "members": ["currentlyLoggingPath"],
           "note": "",
           "report": "",
           "absent": false,
@@ -14596,12 +14586,12 @@
       "about": "The browser's tracing",
       "rows": [
         {
-          "level": "partial",
+          "level": "different",
           "members": ["startRecording"],
-          "note": "Records what the app's pages can observe: `performance` marks and measures, navigation, resource and paint timing, long tasks, event timing, `console.timeStamp`, and a CPU profile where the page may take one. Nothing of another process, of Chromium's own threads or of `trace_events` categories.",
+          "note": "Records what the app's pages can observe: `performance` marks and measures, navigation, resource and paint timing, long tasks, event timing, `console.timeStamp`, and a CPU profile where the page may take one, under Chromium's event names. A trace holds nothing of another process, of Chromium's own threads or of `trace_events` categories, its events carry no frame or connection ids, and its times count from the Unix epoch.",
           "report": "traces what the pages can observe",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         },

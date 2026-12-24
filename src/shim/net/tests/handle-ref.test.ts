@@ -18,8 +18,10 @@ const nodeEnds = (source: string): boolean => spawnSync(process.execPath, ['-e',
 interface Child {
   readonly listen: ReturnType<typeof listenViaRealSocket>
   readonly dial: ReturnType<typeof connectViaRealSocket>
-  /** Whether nothing holds the child, once what is on its way has settled. */
-  idle: () => Promise<boolean>
+  /** Whether something still holds the child after a number of turns, in which what was on its way has had its say. */
+  held: () => Promise<boolean>
+  /** Resolves when nothing holds the child. It waits for that, however long the machine takes to close a socket. */
+  released: () => Promise<void>
 }
 
 function child (): Child {
@@ -30,7 +32,11 @@ function child (): Child {
   return {
     listen: async (opts) => await orivon.net.listen(opts),
     dial: async (opts) => await orivon.net.connect(opts),
-    idle: async () => { await new Promise((resolve) => setTimeout(resolve, 50)); return liveness.idle }
+    held: async () => {
+      for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve))
+      return !liveness.idle
+    },
+    released: async () => { await expect.poll(() => liveness.idle, { timeout: 30_000 }).toBe(true) }
   }
 }
 
@@ -46,18 +52,18 @@ describe('what holds a child', () => {
     const held = child()
     const server = new Server(held.listen).listen(0)
     await listening(server)
-    expect(await held.idle()).toBe(false)
+    expect(await held.held()).toBe(true)
     server.unref()
-    expect(await held.idle()).toBe(true)
+    await held.released()
     server.ref()
-    expect(await held.idle()).toBe(false)
+    expect(await held.held()).toBe(true)
     server.close()
-    expect(await held.idle()).toBe(true)
+    await held.released()
 
     const early = child()
     const unrefd = new Server(early.listen).listen(0).unref()
     await listening(unrefd)
-    expect(await early.idle()).toBe(true)
+    await early.released()
     unrefd.close()
   })
 
@@ -75,16 +81,16 @@ describe('what holds a child', () => {
     await connected(dialled)
     await expect.poll(() => accepted).toBeDefined()
     server.unref()
-    expect(await held.idle()).toBe(false)
+    expect(await held.held()).toBe(true)
     dialled.unref()
-    expect(await held.idle()).toBe(false)
+    expect(await held.held()).toBe(true)
     accepted?.unref()
-    expect(await held.idle()).toBe(true)
+    await held.released()
     dialled.ref()
-    expect(await held.idle()).toBe(false)
+    expect(await held.held()).toBe(true)
     dialled.destroy()
     accepted?.destroy()
     server.close()
-    expect(await held.idle()).toBe(true)
+    await held.released()
   })
 })
