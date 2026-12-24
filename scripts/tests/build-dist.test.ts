@@ -12,6 +12,9 @@ import { runInNewContext, Script } from 'node:vm'
 import { Window as DomWindow } from 'happy-dom'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { aliasesFor, buildDist, outputInOutDir, type DistResult } from '../build-dist.js'
+import { transform } from 'esbuild'
+import { shimTsconfigRaw } from '../../src/shim/bundler/index.js'
+import { compiledAhead } from '../../src/shim/bundler/precompiled.js'
 import { BROTLI_ENGINE_DEFLATED_BASE64 } from '../../src/shim/brotli/engine.generated.js'
 import { ZSTD_ENGINE_DEFLATED_BASE64 } from '../../src/shim/zstd/engine-wasm.generated.js'
 import { fakeEnv, manualTasks } from '../../src/shim-electron/tests/support/seam-fakes.js'
@@ -156,6 +159,18 @@ describe('the Node modules', () => {
   it('marks the ES files as ES modules for Node and every bundler, and the types as CommonJS declarations', () => {
     expect(JSON.parse(readFileSync(join(out, 'package.json'), 'utf8'))).toEqual({ type: 'module', private: true })
     expect(JSON.parse(readFileSync(join(out, 'types', 'package.json'), 'utf8'))).toEqual({ type: 'commonjs', private: true })
+  })
+})
+
+describe('the files compiled ahead for the plugin', () => {
+  it('holds each file of src/ as the plugin would compile it, taken for its own source', async () => {
+    const sources = join(ROOT, 'src')
+    const read = compiledAhead(sources, out)
+    const file = join(sources, 'shim', 'polyfills', 'path.ts')
+    const source = readFileSync(file, 'utf8')
+    const { code } = await transform(source, { loader: 'ts', tsconfigRaw: shimTsconfigRaw, sourcefile: file })
+    expect(read(file, source)).toBe(code)
+    expect(filesUnder(join(out, 'plugin')).filter((name) => name.split('/').includes('tests'))).toEqual([])
   })
 })
 

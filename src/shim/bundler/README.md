@@ -77,7 +77,7 @@ built as without this. A program that both calls `Atomics.wait` and imports `wor
 across them, is held the same way until the Worker that makes its threads is up, since a page that waits cannot start one
 ([`../worker/README.md`](../worker/README.md)); `inject` puts the page's own `Atomics.wait` where a bundle names it.
 The plugin writes the helper's file beside the bundle and warns where the app's manifest does not
-list it. A file of the program that names
+list it. With `write: false` it writes none and warns of every one, naming the path the caller has to place it at. A file of the program that names
 `loadEnvFile` is given `fs` and `util` (`named-features.ts`). A program that names a synchronous child also gets
 `orivon-shim-sync-run.js` written beside its bundle, the module the helper loads to run `spawnSync`, `execSync` and
 `execFileSync`; the manifest lists it too.
@@ -135,7 +135,7 @@ it is the `Database` function itself, as the package's `module.exports = Databas
 - An unmapped builtin's error reads exactly `'<name>' is a Node builtin the Orivon shim has no
   module for (imported from <file>); see src/shim/module-map.ts`; a port parses it, so the wording
   is stable.
-- It registers an `onLoad` for this package's own `.ts` files. It compiles each (see "A file of the
+- It registers an `onLoad` for this package's own `.ts` files, filtered to the package's folder. It compiles each (see "A file of the
   package is compiled one way" below) and adds the MIT notice to it (see "The MIT notice travels with every bundle"
   below).
 - It registers one `onLoad` over the app's files and its installed packages (`source-pass.ts`), which answers only for
@@ -146,6 +146,27 @@ esbuild runs the `onLoad` callbacks in plugin order and the first to return cont
 its own `onLoad` lists its plugin **before** `orivonShimPlugin()`: listed after, it never sees a file the shim's plugin
 changes. Its callback then has the file, and what the shim would have changed in it is not changed. For one of the
 package's own files the notice goes with the file.
+
+## What a build asks the plugin
+
+Each `onResolve` and `onLoad` whose filter matches is a round trip between esbuild's process and the plugin's, and under
+`esbuild-wasm` those round trips are most of a build. So a filter names what its hook can answer and no more, and
+[`resolve-filters.ts`](resolve-filters.ts) holds what they share: the hooks that ask about a package name share one
+`onResolve`, the browser field is asked about package names and the file names some field lists, and the sync hold about
+the build's entry points. Where only the importer or the kind decides (a relative `require()` of an ES module, a
+thread pool's own imports), the pass over the app's sources marks the specifier and the hook matches the mark. A relative
+`require()` in a file that the pass does not read, such as another plugin's own module, is therefore left as esbuild
+answers it.
+
+The sync helper's scan of the app's files compiles only a JavaScript file that names one of the calls it looks for,
+and follows no import of a built-in.
+
+The package's own `.ts` files are compiled ahead into `dist/plugin/` when `dist/` is built, and the plugin takes one
+where the hash of its source matches and no source map is asked for ([`precompiled.ts`](precompiled.ts)); otherwise it
+compiles the file as the build runs. A checkout with no `dist/` compiles every file.
+
+`node scripts/plugin-bench.mjs` prints the seconds and the calls of a build for each `modules` and `role`, and
+`tests/round-trips.test.ts` bounds the calls for a page of one line.
 
 ## Browser builds in a program written for Node
 

@@ -5,9 +5,12 @@
 // (worker/spare-slot.ts). A program that needs neither is built exactly as without this file. Like the plugin, erasable TypeScript with `node:` imports only.
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { builtinModules } from 'node:module'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { ImportKind, Loader, Plugin, PluginBuild } from 'esbuild'
+import { exactly, literalSpecifiers } from './resolve-filters.ts'
+import { maskSource } from './source-mask.ts'
 
 export type SyncNeed = 'always' | 'large'
 
@@ -47,6 +50,7 @@ export const AGENT_NAME = 'orivon-shim-sync-agent.js'
 export const RUN_NAME = 'orivon-shim-sync-run.js'
 const RUN_ENTRY = join(SHIM_DIR, 'child-process', 'sync-run.ts')
 const SCRIPT = /\.(?:[cm]?[jt]s|[jt]sx)$/
+const BUILTINS = new Set(builtinModules)
 const LOADERS: Readonly<Record<string, Loader>> = { '.js': 'js', '.cjs': 'js', '.mjs': 'js', '.jsx': 'jsx', '.ts': 'ts', '.cts': 'ts', '.mts': 'ts', '.tsx': 'tsx' }
 const ENTRY_SUFFIX = '?orivon-sync'
 const HELD = 'orivon-shim-held:'
@@ -92,9 +96,15 @@ const IMPORTS = /(?:\brequire\s*\(\s*|\bimport\s*\(\s*|\bimport\s*|\bfrom\s*)(["
 async function readSource (build: PluginBuild, file: string): Promise<Source> {
   let source: string
   try { source = readFileSync(file, 'utf8') } catch { return { child: false, need: undefined, waits: false, database: false, looks: false, imports: [], exportsAnything: false, exportsDefault: false } }
+  const loader = build.initialOptions.loader?.[extname(file)] ?? LOADERS[extname(file)] ?? 'js'
+  // JavaScript that names none of the calls, comments and all, needs only its imports read, which takes no compile.
+  if (loader === 'js' && ![ALWAYS, LARGE, WAITS, LOOKS, DATABASE, CHILD].some((name) => name.test(source))) {
+    const code = maskSource(source)
+    const imports = literalSpecifiers(source).map(({ text, kind }) => [text, kind === 'require-call' ? 'require-call' : 'import-statement'] as const)
+    return { child: false, need: undefined, waits: false, database: false, looks: false, imports, exportsAnything: /\bexports?\b/.test(code), exportsDefault: /\bexport\s*default\b|\bas default\b/.test(code) }
+  }
   let code = source
   try {
-    const loader = build.initialOptions.loader?.[extname(file)] ?? LOADERS[extname(file)] ?? 'js'
     code = (await build.esbuild.transform(source, { loader, minifyWhitespace: true, legalComments: 'none', logLevel: 'silent' })).code
   } catch {}
   const imports = [...code.matchAll(IMPORTS)].map((match) => [match[2]!, match[0].startsWith('require') ? 'require-call' : 'import-statement'] as const)
@@ -130,6 +140,8 @@ async function needOfEntry (build: PluginBuild, entry: string, isShimTree: (file
       threads ||= source.imports.some(([specifier]) => THREADS.has(specifier))
       database ||= source.database
       await Promise.all(source.imports.map(async ([specifier, kind]) => {
+        // A built-in is the shim's, or nothing: there is no file of the program's to follow.
+        if (specifier.startsWith('node:') || BUILTINS.has(specifier)) return
         const found = await build.resolve(specifier, { kind, resolveDir: dirname(file), importer: file, namespace: 'file' })
         const path = found.path
         if (found.errors.length > 0 || found.external || found.namespace !== 'file' || seen.has(path) || !SCRIPT.test(path) || !existsSync(path) || isShimTree(path)) return
@@ -204,7 +216,17 @@ export function registerSyncHold (build: PluginBuild, options: SyncHoldOptions):
     sources.clear()
     held.clear()
   })
-  build.onResolve({ filter: /.*/ }, async (args) => {
+  // Only an entry point is held, and esbuild says which request is one. An `inject` file counts as one to it.
+  const given = build.initialOptions.entryPoints ?? []
+  const written = [
+    ...(Array.isArray(given) ? given.map((each) => typeof each === 'string' ? each : each.in) : Object.values(given)),
+    ...build.initialOptions.inject ?? []
+  ]
+  const files = written.flatMap((path) => entryFile(build, path) ?? [])
+  if (files.length === 0) return
+  // esbuild hands an entry that names a file in the working folder over as `./name`.
+  const asked = exactly(written.map((path) => path.replace(/^\.[\\/]/, '')))
+  build.onResolve({ filter: new RegExp(`^(?:\\.[\\\\/])?${asked.source.slice(1)}`) }, async (args) => {
     if (args.kind !== 'entry-point') return undefined
     const file = entryFile(build, args.path)
     if (file === undefined || !SCRIPT.test(file) || file.startsWith(`${SHIM_DIR}${sep}`) || options.isShimTree(file)) return undefined
@@ -233,7 +255,7 @@ export function registerSyncHold (build: PluginBuild, options: SyncHoldOptions):
       resolveDir: SHIM_DIR
     }
   })
-  build.onLoad({ filter: SCRIPT, namespace: 'file' }, (args) => {
+  build.onLoad({ filter: exactly(files), namespace: 'file' }, (args) => {
     const entry = args.suffix === ENTRY_SUFFIX ? held.get(args.path) : undefined
     if (entry === undefined) return undefined
     const format = build.initialOptions.format ?? (build.initialOptions.platform === 'node' ? 'cjs' : 'iife')
@@ -246,6 +268,7 @@ export function registerSyncHold (build: PluginBuild, options: SyncHoldOptions):
     if (target === undefined) return
     const outDir = resolve(absWorkingDir ?? process.cwd(), target)
     const runs = [...held.values()].some((entry) => entry.runsChild)
+    // With `write: false` the caller places the files, told of each by its warning.
     if (write !== false) {
       mkdirSync(outDir, { recursive: true })
       copyFileSync(join(SHIM_DIR, 'fs', 'sync-agent-worker.js'), join(outDir, AGENT_NAME))
@@ -257,10 +280,15 @@ export function registerSyncHold (build: PluginBuild, options: SyncHoldOptions):
       }
     }
     for (const name of runs ? [AGENT_NAME, RUN_NAME] : [AGENT_NAME]) {
-      if (listed(outDir, name)) continue
+      const unlisted = !listed(outDir, name)
+      if (!unlisted && write !== false) continue
+      const add = `add "${name}" to "assets" in the app's .well-known/orivon.json`
+      const todo = write !== false
+        ? `${add}, and serve it beside the bundle`
+        : `this build wrote nothing, so place the file at ${join(outDir, name)}${unlisted ? ` and ${add}` : ''}`
       result.warnings.push({
         id: 'orivon-shim-sync-agent', pluginName: 'orivon-shim', location: null, notes: [], detail: undefined,
-        text: `This program makes synchronous calls that need ${name}: add "${name}" to "assets" in the app's .well-known/orivon.json, and serve it beside the bundle.`
+        text: `This program makes synchronous calls that need ${name}: ${todo}.`
       })
     }
   })

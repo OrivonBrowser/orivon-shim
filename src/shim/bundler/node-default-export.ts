@@ -5,15 +5,17 @@
 // Like the plugin, this file is erasable TypeScript that imports only `node:` modules.
 
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { builtinModules, createRequire } from 'node:module'
 import { dirname, join, relative } from 'node:path'
 import type { PluginBuild } from 'esbuild'
+import type { BareHook } from './resolve-filters.ts'
 import { maskSource } from './source-mask.ts'
 
 const NAMESPACE = 'orivon-node-default'
 const MARK = 'orivon-node-default'
 /** What the wrapper imports the module by: no path is written into it, so none has to be spelled as a system spells it. */
 const REAL = './orivon-default-real'
+const BUILTINS = new Set(builtinModules)
 
 /** The folder's nearest package.json, as parsed. */
 function manifestAbove (file: string): { type?: string, exports?: unknown } | undefined {
@@ -67,9 +69,9 @@ function isOwnQuestion (pluginData: unknown): boolean {
   return typeof pluginData === 'string' && pluginData.startsWith('orivon-')
 }
 
-export function registerNodeDefaultExport (build: PluginBuild): void {
-  build.onResolve({ filter: /^[^./]/ }, async (args) => {
-    if ((args.kind !== 'import-statement' && args.kind !== 'dynamic-import') || isOwnQuestion(args.pluginData) || args.importer === '' || args.path.startsWith('node:')) return undefined
+export function registerNodeDefaultExport (build: PluginBuild): BareHook {
+  const bare: BareHook = async (args) => {
+    if (/^[./]/.test(args.path) || (args.kind !== 'import-statement' && args.kind !== 'dynamic-import') || isOwnQuestion(args.pluginData) || args.importer === '' || args.path.startsWith('node:') || BUILTINS.has(args.path)) return undefined
     const resolved = await build.resolve(args.path, { kind: args.kind, resolveDir: args.resolveDir, importer: args.importer, pluginData: MARK })
     if (resolved.errors.length > 0 || resolved.external || resolved.namespace !== 'file' || !/\.m?js$/.test(resolved.path)) return undefined
     if (!hasNodeCondition(resolved.path) || !isEsmWithoutDefault(resolved.path) || !commonjsInNode(args.path, args.importer)) return undefined
@@ -77,11 +79,12 @@ export function registerNodeDefaultExport (build: PluginBuild): void {
     // esbuild answers with the file's real path, so the folder is made real too: a project reached through a link keeps short names.
     const named = relative(realpathSync(build.initialOptions.absWorkingDir ?? process.cwd()), resolved.path).replaceAll('\\', '/')
     return { path: `${named}?default.mjs`, namespace: NAMESPACE, pluginData: resolved.path, sideEffects: resolved.sideEffects }
-  })
+  }
   build.onResolve({ filter: /^\.\/orivon-default-real$/, namespace: NAMESPACE }, (args) => ({ path: args.pluginData as string, namespace: 'file' }))
   build.onLoad({ filter: /.*/, namespace: NAMESPACE }, (args) => {
     const file = args.pluginData as string
     const real = JSON.stringify(REAL)
     return { contents: `import * as namespace from ${real}\nexport * from ${real}\nexport default namespace\n`, loader: 'js', resolveDir: dirname(file), pluginData: file }
   })
+  return bare
 }

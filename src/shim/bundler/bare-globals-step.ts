@@ -16,13 +16,16 @@ const WRITTEN_OUT = /\b(?:globalThis|self)\??\.(?:process|Buffer|setImmediate)\b
 /** What each source came out as: one file is in many builds of a process, and esbuild reads it twice to answer. */
 const answers = new Map<string, Promise<string | undefined>>()
 
-/** `source`, with the import where it reads a global; undefined where it reads none, or esbuild cannot read it. */
-export async function withBareGlobals (build: PluginBuild, source: string, loader: Loader): Promise<string | undefined> {
+/**
+ * `source`, with the import where it reads a global; undefined where it reads none, or esbuild cannot read it. `module`
+ * says a file is known to be an ES module; without it esbuild is asked, which is a build of its own.
+ */
+export async function withBareGlobals (build: PluginBuild, source: string, loader: Loader, module?: true): Promise<string | undefined> {
   if (!MENTIONED.test(source)) return undefined
   const key = `${loader}\0${source}`
   let answer = answers.get(key)
   if (answer === undefined) {
-    answer = readAnswer(build, source, loader)
+    answer = readAnswer(build, source, loader, module)
     answers.set(key, answer)
   }
   try {
@@ -34,12 +37,16 @@ export async function withBareGlobals (build: PluginBuild, source: string, loade
   }
 }
 
-async function readAnswer (build: PluginBuild, source: string, loader: Loader): Promise<string | undefined> {
+async function readAnswer (build: PluginBuild, source: string, loader: Loader, known?: true): Promise<string | undefined> {
   const { code } = await build.esbuild.transform(source, { loader, define: PROBES, logLevel: 'silent' })
   if (!WRITTEN_OUT.test(code) && !Object.values(PROBES).some((probe) => code.includes(probe))) return undefined
-  const built = await build.esbuild.build({ stdin: { contents: source, loader, sourcefile: 'file' }, metafile: true, write: false, bundle: false, logLevel: 'silent' })
-  const module = Object.values(built.metafile.inputs)[0]?.format === 'esm'
+  const module = known ?? await isModule(build, source, loader)
   return afterPrologue(source, module ? `import ${JSON.stringify(BARE_GLOBALS)};` : `require(${JSON.stringify(BARE_GLOBALS)});`)
+}
+
+async function isModule (build: PluginBuild, source: string, loader: Loader): Promise<boolean> {
+  const built = await build.esbuild.build({ stdin: { contents: source, loader, sourcefile: 'file' }, metafile: true, write: false, bundle: false, logLevel: 'silent' })
+  return Object.values(built.metafile.inputs)[0]?.format === 'esm'
 }
 
 /** The step for the dependencies' files; the shim's own TypeScript is given the import where the plugin compiles it. */
