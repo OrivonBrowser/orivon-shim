@@ -16,6 +16,7 @@ import { FEATURE_MODULES, namedFeaturesStep } from './named-features.ts'
 import { carryMapped as mapped } from './carry-mapped.ts'
 import { carryContext as carry, loadedAsIs, registerContext } from './context-step.ts'
 import { registerOptions, virtualDirnameStep } from './plugin-options.ts'
+import { renameModules } from './places.ts'
 import { registerBrowserBuildsWarning } from './browser-builds.ts'
 import { CHILD_FOLDER, registerChildModules } from './child-modules.ts'
 import { NODE_EXPORT_EVERYWHERE, nodeExportOf, registerAbsentOptional, registerThreadPools, THREAD_POOLS, takesNodeBuilds, useNodeBuilds } from './program-platform.ts'
@@ -550,6 +551,7 @@ export function orivonShimPlugin (options: ShimPluginOptions = {}): Plugin {
       // `require()` answers by one export (none is in the shim's own tree, which is not asked about), a package whose
       // default export only Node has.
       const absent = registerAbsentOptional(build, installedAt)
+      renameModules(build, options.appRoot)
       const requireEsm = registerRequireEsm(build, isShimTree)
       registerBareHooks(build, [absent, requireEsm.bare, registerNodeDefaultExport(build)])
       const specifiers = new Set(TABLE.entries.map((entry) => entry.specifier))

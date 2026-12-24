@@ -9,6 +9,7 @@ import { realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, posix, relative, resolve } from 'node:path'
 import type { BuildOptions, Plugin, PluginBuild } from 'esbuild'
+import { placeName, rootOf } from './places.ts'
 import type { ShimPluginOptions } from './esbuild-plugin.ts'
 import { fileAt } from './program-platform.ts'
 import { maskSource } from './source-mask.ts'
@@ -249,7 +250,7 @@ const BASE = 'orivon-output-address'
 
 /** The address, below the main output, that the child bundle of the file the program names `path` is written to. */
 function outputName (path: string, root: string): string {
-  return `${CHILD_FOLDER}/${relative(root, path).replaceAll('\\', '/').replace(/(?:^|\/)\.\.(?=\/)/g, '/up').replace(/^\//, '').replace(/\.[cm]?[jt]sx?$/, '')}.mjs`
+  return `${CHILD_FOLDER}/${placeName(root, path).replace(/\.[cm]?[jt]sx?$/, '')}.mjs`
 }
 
 const DATA = 'orivon-child-data'
@@ -267,9 +268,7 @@ export interface ChildModules {
  * `import()`, and a page has no file to read it from.
  */
 export function registerChildModules (build: PluginBuild, options: ShimPluginOptions, virtualRoot: string, signals: string, plugin: (options: ShimPluginOptions) => BuildOptions['plugins']): ChildModules {
-  const given = resolve(options.appRoot ?? build.initialOptions.absWorkingDir ?? process.cwd())
-  let root = given
-  try { root = realpathSync(given) } catch {}
+  const root = rootOf(build, options.appRoot)
   const shared = options.shared
   const children = shared?.found ?? new Map<string, Child>()
   const from = shared?.from ?? ''
@@ -284,8 +283,8 @@ export function registerChildModules (build: PluginBuild, options: ShimPluginOpt
     children.set(path, child)
     return child
   }
-  // A file above the app's folder is placed as `__dirname` places it (plugin-options.ts).
-  const servedPath = (path: string): string => `${virtualRoot}/${relative(root, path).split(/[\\/]/).filter((part) => part !== '..').join('/')}`
+  // The path `__filename` has in that file (places.ts).
+  const servedPath = (path: string): string => `${virtualRoot}/${placeName(root, path)}`
   const served = (path: string): string => JSON.stringify(servedPath(path))
   const esm = build.initialOptions.format === 'esm'
   const base = esm ? `require("${BASE}").address` : '(globalThis.document?.currentScript?.src||globalThis.location?.href)'

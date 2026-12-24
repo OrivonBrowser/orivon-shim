@@ -8,6 +8,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { builtinModules, createRequire } from 'node:module'
 import { dirname, join, relative } from 'node:path'
 import type { PluginBuild } from 'esbuild'
+import { placeName, rootOf } from './places.ts'
 import type { BareHook } from './resolve-filters.ts'
 import { maskSource } from './source-mask.ts'
 
@@ -75,9 +76,8 @@ export function registerNodeDefaultExport (build: PluginBuild): BareHook {
     const resolved = await build.resolve(args.path, { kind: args.kind, resolveDir: args.resolveDir, importer: args.importer, pluginData: MARK })
     if (resolved.errors.length > 0 || resolved.external || resolved.namespace !== 'file' || !/\.m?js$/.test(resolved.path)) return undefined
     if (!hasNodeCondition(resolved.path) || !isEsmWithoutDefault(resolved.path) || !commonjsInNode(args.path, args.importer)) return undefined
-    // A bundle names each module by its path: one from the build's own folder, so that it names none of the machine's.
-    // esbuild answers with the file's real path, so the folder is made real too: a project reached through a link keeps short names.
-    const named = relative(realpathSync(build.initialOptions.absWorkingDir ?? process.cwd()), resolved.path).replaceAll('\\', '/')
+    // A bundle names each module by its path, so this one is given the file's place (places.ts).
+    const named = placeName(rootOf(build, undefined), resolved.path)
     return { path: `${named}?default.mjs`, namespace: NAMESPACE, pluginData: resolved.path, sideEffects: resolved.sideEffects }
   }
   build.onResolve({ filter: /^\.\/orivon-default-real$/, namespace: NAMESPACE }, (args) => ({ path: args.pluginData as string, namespace: 'file' }))
