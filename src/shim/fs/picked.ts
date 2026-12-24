@@ -11,6 +11,9 @@ import {
   assertRootMkdirAllowed, assertRootOpenAllowed, rootDirectoryHandle, rootIsDirectoryError
 } from './root.js'
 import { openFlagged } from './flags.js'
+import { onWindows } from './host-system.js'
+import { renameWithOpenFiles } from './open-moves.js'
+import { followRename } from './open-paths.js'
 
 /** The size one read asks of a handle at a time: a pick's `readFile`, and `FileHandle#readFile`. */
 export const READ_CHUNK = 1024 * 1024
@@ -233,7 +236,20 @@ export async function pickedRename (from: PickedTarget | undefined, to: PickedTa
   if (from === undefined || to === undefined || from.id !== to.id) {
     throw fsError('EXDEV', 'cross-device link not permitted (a pick is a separate place from the app\'s files and from every other pick)', 'rename', fromText)
   }
-  await from.ops.rename(from.rel, to.rel)
+  if (!onWindows() || from.rel === '' || to.rel === '') { await from.ops.rename(from.rel, to.rel); return }
+  // The open files are known by their stand-in paths, and the pick by paths inside it.
+  const base = from.path.slice(0, from.path.length - from.rel.length)
+  const inside = (path: string): string => path.slice(base.length)
+  await renameWithOpenFiles(from.path, to.path,
+    async (source, target) => { await from.ops.rename(inside(source), inside(target)) },
+    async (path) => { await from.ops.rm(inside(path), undefined) })
+  followRename(from.path, to.path)
+}
+
+/** A file a rename moved, opened again where it is now: `path` is its stand-in path. */
+export async function pickedReopen (path: string, flags: string): Promise<FileHandle> {
+  const target = pickedTarget(path, 'open') as PickedTarget
+  return await pickedOpen(target, /^(w|xw)/.test(flags) ? 'r+' : flags.replace('x', ''))
 }
 
 /** `fs.open` on a pick: the handle `NodeFileHandle` wraps. A folder opens read-only as a directory; a file shares the pick's handle. */

@@ -38,7 +38,7 @@ import { ReadStream, WriteStream, type ReadStreamOptions, type WriteStreamOption
 import { BaseInterface, type ReadlineInterface } from '../polyfills/readline-interface.js'
 import { webStreamOf } from './web-stream.js'
 import { isAppendFlag, LocalCursor } from './cursor.js'
-import { appendingAlone, appendsWhereTold } from './host-system.js'
+import { appendingAlone, appendsWhereTold, onWindows } from './host-system.js'
 import { toUnixTimestamp } from './timestamp.js'
 import { checkTimes, keepTimes } from './times.js'
 import { changeMode, creationMode, keepNewMode } from './modes.js'
@@ -54,10 +54,11 @@ import {
 } from './root.js'
 import { besidePageFile } from './page-files.js'
 import { guardedSync, syncFs, syncFsForFiles, syncFsHasOpen, syncFsWithOpen, trySyncFs, tryStatSync, type SyncFileHandleWire } from './sync-orivon.js'
-import { closeBlockingSide, handleOverBlocking, openBlockingSide, openFiles, readable, takeDescriptor, type OpenFile } from './open-files.js'
+import { heldWith, movable } from './open-moves.js'
+import { closeBlockingSide, handleOverBlocking, openBlockingSide, openFiles, readable, reopenFlags, takeDescriptor, type OpenFile } from './open-files.js'
 import { toFsError, type FsCall } from './errors.js'
 import { extraPipe, pipeSides, standardSides } from './std-descriptors.js'
-import { pickedOpen, pickedTarget, READ_CHUNK } from './picked.js'
+import { pickedOpen, pickedReopen, pickedTarget, READ_CHUNK } from './picked.js'
 import { isPicked, openTarget } from './sync-target.js'
 import { systemHandle } from './system-bin.js'
 import { fromEventLoop, queueFromEventLoop, throwUncaught } from '../uncaught.js'
@@ -201,6 +202,7 @@ export class NodeFileHandle extends EventEmitter {
     const file: OpenFile = { fd, path, flags, cursor, handle, blocking, refused, blockingClosed: false, device, name }
     // Not enumerable: the record holds the handle, and `inspect` would print every FileHandle as a circular reference.
     Object.defineProperty(handle, 'file', { value: file, writable: true, enumerable: false })
+    if (asynchronous !== undefined) heldWith(file, asynchronous)
     openFiles.set(fd, file)
     return file
   }
@@ -241,7 +243,8 @@ export class NodeFileHandle extends EventEmitter {
     if (installed !== undefined) return NodeFileHandle.register({ ...installed, cursor: new LocalCursor(0), flags }).handle
     const picked = pickedTarget(path, 'open')
     if (picked !== undefined) {
-      const handle = await pickedOpen(picked, flags)
+      const opened = await pickedOpen(picked, flags)
+      const handle = onWindows() && picked.rel !== '' ? movable(opened, async (at) => await pickedReopen(at, flags)) : opened
       const cursor = await guarded(async () => await openCursor(handle, flags), { syscall: 'open', path })
       return NodeFileHandle.register({ asynchronous: handle, cursor, path: picked.path, flags, isRoot: picked.rel === '' }).handle
     }
@@ -254,7 +257,19 @@ export class NodeFileHandle extends EventEmitter {
     const kept = canCreate(flags) ? creationMode(mode, false) : undefined
     const existed = !(canCreate(flags) && (kept !== undefined || watchersExist())) || await getOrivon().fs.stat(confined).then(() => true, () => false)
     const { at, handle, cursor, blocking, refused } = await openSides(path, confined, flags)
-    const made = NodeFileHandle.register({ asynchronous: besidePageFile(handle, blocking), blocking, refused, cursor, path: at, flags, name: nameUsed(path, at) }).handle
+    let file: OpenFile
+    const beside = besidePageFile(handle, blocking)
+    // Where an open file cannot be moved, one that a rename can give back and open again by its new name.
+    const asynchronous = onWindows()
+      ? movable(beside, async (to) => {
+        const again = await getOrivon().fs.open(to, reopenFlags(flags))
+        const side = openBlockingSide(to, flags)
+        Object.assign(file, side, { blockingClosed: false })
+        return besidePageFile(again, side.blocking)
+      }, () => { closeBlockingSide(file) })
+      : beside
+    file = NodeFileHandle.register({ asynchronous, blocking, refused, cursor, path: at, flags, name: nameUsed(path, at) })
+    const made = file.handle
     if (!existed) announce(at, 'rename')
     if (kept !== undefined && !existed) { keepNewMode(at, kept); await flushRecords() }
     return made

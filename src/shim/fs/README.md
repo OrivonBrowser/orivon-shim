@@ -525,6 +525,12 @@ asynchronous ones, a WASIX program's included, take turns by a web lock named af
 its turn, so another realm's append between its two calls is written over. Windows puts a folder renamed onto a file in the
 file's place, so there both are looked at first and the answer is `ENOTDIR`.
 
+**Windows will not move what is open**, so `fs.rename` there gets past it ([`rename-over-open.ts`](rename-over-open.ts), which the
+WASI hosts share; [`open-moves.ts`](open-moves.ts)): an open file in the way is moved aside, its name taken, and then removed,
+and the open files of a renamed folder are closed and opened again by their new names, their calls waiting meanwhile. This
+covers files this realm opened with `fs.open` or `fs.promises.open`, in the app's files or a picked folder. A file another
+Worker, page or program holds open, one opened by `openSync` alone, and `renameSync` still fail `EPERM` or `EACCES` there.
+
 ## Large files on the page
 
 The page's synchronous channel is seven calls by path, refuses over 2 MiB and draws on the origin's call budget, and the
