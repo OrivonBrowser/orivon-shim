@@ -193,6 +193,17 @@ a build tool that bundles them itself. A build with `dirname` (an Electron app's
 
 The same holds for the script of a thread: `new Worker` in a file that imports `worker_threads` or `threads`, and, in a file that runs threads or children, a `__dirname` join, `require.resolve('./x')`, `new URL('./x', import.meta.url)` or `fileURLToPath(import.meta.url + '/../x')` naming a script, in the app or in a package (a pool's own worker). A pino transport's `target` is bundled too, where it can be read without running the program: a string, a constant holding one, `{ target }` in shorthand, or either side of a condition. Each child holds the other scripts found, unrun, so a pool's worker loads the program's handler with `require` or `import()` by its path. A script read this way that does not bundle is a warning, not a failed build.
 
+## The Worker runtime as a file
+
+A child, a fork and a thread start from the Worker runtime, which a bundle that can start one holds packed
+(7.6 MB of its size) and unpacks at the first start. `orivonShimPlugin({ workerRuntime: 'file' })` writes it
+beside the output instead, as `orivon-shim-worker.js` and, for a WASIX program's Worker,
+`orivon-shim-worker-wasix.js`, and the bundle holds only where they are: a page that starts no child never
+loads them. The site serves both beside the bundle and lists them in its manifest's `assets`, which the build
+says while the manifest does not. Where one is missing the child fails with an error that names the file. A
+child's own bundle (`orivon-child/`) names the same two files. A bundle under `modules: 'shared'` holds no
+runtime of its own, and the option does nothing there ([`worker-runtime-file.ts`](worker-runtime-file.ts)).
+
 ## Which build of a package a bundle takes
 
 The plugin's `builds` option is `'browser'` by default, so a `platform: 'browser'` build takes a package's browser build, and `builds: 'node'` (what a page with Node integration, or a Node program built for the browser, needs, and what `role: 'main'` and `'process'` mean) takes its Node build, as `platform: 'node'` does. In a browser build `axios`, `node-fetch` 2 and `agentkeepalive` ignore the program's `agent`, `ws` cannot serve and `pino` has no `pino.destination`; `unicorn-magic` gives its Node export in every build, since its browser export lacks the `toPath` that `execa` imports.
@@ -227,6 +238,7 @@ for (const { kind, name, file, line } of standIns) console.warn(`${file}:${line}
 | `standIns` | an array the plugin fills | a package's unmapped builtin fails the build |
 | `asyncContext` | `'auto'` (the default when `modules` is `'bundled'`; `true` is the default when `'shared'`, since one bundle cannot see what another imports): an app that asks for `async_hooks`, `domain` or `node:test` has its async functions rewritten, so a store follows an `await` ([`../async-context/`](../async-context/README.md)); `true` rewrites any app, `false` none. The build prints a warning for each file and function it could not, and none is rewritten without `bundle: true` | `'auto'` |
 | `builds` | `'node'`, `'browser'` | `'node'` under `role: 'main'` and `'process'`, `'browser'` otherwise |
+| `workerRuntime` | `'bundle'` or `'file'` | where the Worker runtime is: packed in the bundle, or a file beside it (above) |
 | `forks`, `children` | a list of files or `false`; an array the plugin fills | every `fork` the build can read is bundled |
 
 **`modules: 'shared'`: the bundle holds no builtin and no `electron`.** Every row of the table, and

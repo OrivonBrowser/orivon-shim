@@ -194,7 +194,7 @@ function heldEntry (file: string, entry: Entry, format: string, shared: boolean)
 }
 
 /** The manifest of the app the bundle is written into, where one lies in its folder or above it. */
-function listed (outDir: string, name: string): boolean {
+export function listed (outDir: string, name: string): boolean {
   for (const dir of [outDir, dirname(outDir), dirname(dirname(outDir))]) {
     const manifest = join(dir, '.well-known', 'orivon.json')
     if (!existsSync(manifest)) continue
