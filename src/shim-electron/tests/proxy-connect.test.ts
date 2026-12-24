@@ -27,7 +27,7 @@ const layer: ProxyLayer = {
 beforeAll(async () => {
   ;(globalThis as { orivon?: unknown }).orivon = { net: { connect: grantedConnect(() => granted, dials), connectSecure: grantedConnectSecure(() => granted, dials) } }
   tlsModule.setDefaultCACertificates([CA])
-  const target = createServer((request, response) => { response.end(`target saw ${String(request.url)}`) })
+  const target = createServer((request, response) => { response.setHeader('content-type', 'text/plain'); response.end(`target saw ${String(request.url)}`) })
   await new Promise<void>((resolve) => { target.listen(0, '127.0.0.1', resolve) })
   targetPort = (target.address() as AddressInfo).port
   close = () => { target.closeAllConnections(); target.close() }
