@@ -28,7 +28,7 @@
         {
           "level": "different",
           "members": ["readFile", "appendFile"],
-          "note": "The `mode` of a file the call makes is kept and not enforced.",
+          "note": "The `mode` of a file the call makes is kept by the shim and not enforced.",
           "report": "mode is kept and not enforced",
           "absent": false
         },
@@ -49,7 +49,7 @@
         {
           "level": "different",
           "members": ["cp"],
-          "note": "Answers as Node does, with its errors and its words, but a time that `preserveTimestamps` keeps is held by the shim and only its `stat` shows it, permission bits are not copied, and entries are copied in the order the folder lists them, so a copy that fails part way may stop with other files done. A link is copied as a link the shim keeps, its target resolved against the app's folder unless `verbatimSymlinks` is set.",
+          "note": "Answers as Node does, with its errors and its words, but the access date that `preserveTimestamps` keeps, and in an older browser every time, is held by the shim and only its `stat` shows it, permission bits are not copied, and entries are copied in the order the folder lists them, so a copy that fails part way may stop with other files done. A link is copied as a link the shim keeps, its target resolved against the app's folder unless `verbatimSymlinks` is set.",
           "report": "kept times are not the disk's, no permission bits are copied",
           "absent": false
         },
@@ -70,7 +70,7 @@
         {
           "level": "different",
           "members": ["open"],
-          "note": "The `mode` of a file the call makes is kept and not enforced. `O_DIRECT` is accepted and dropped: writes go through the browser's own cache. A descriptor serves the callback, promise and `*Sync` calls with one position; descriptors 0, 1 and 2 are `process.stdin`, `process.stdout` and `process.stderr`. In a Worker of a site whose manifest sets `crossOriginIsolated`, `open` also opens the file for the `*Sync` calls, so it holds two handles of the browser; on the page that second one is opened only when a `*Sync` call uses the descriptor. A child or thread of a site whose manifest sets `crossOriginIsolated` blocks in a synchronous read of descriptor 0 (or `/dev/stdin`) until input or its end arrives, as on a pipe; elsewhere a read with nothing arrived is `EAGAIN`.",
+          "note": "The `mode` of a file the call makes is kept by the shim and not enforced. `O_DIRECT` is accepted and dropped: writes go through the browser's own cache. A descriptor serves the callback, promise and `*Sync` calls with one position; descriptors 0, 1 and 2 are `process.stdin`, `process.stdout` and `process.stderr`. In a Worker of a site whose manifest sets `crossOriginIsolated`, `open` also opens the file for the `*Sync` calls, so it holds two handles of the browser; on the page that second one is opened only when a `*Sync` call uses the descriptor. A child or thread of a site whose manifest sets `crossOriginIsolated` blocks in a synchronous read of descriptor 0 (or `/dev/stdin`) until input or its end arrives, as on a pipe; elsewhere a read with nothing arrived is `EAGAIN`.",
           "report": "mode is kept and not enforced",
           "absent": false
         },
@@ -121,14 +121,14 @@
         {
           "level": "different",
           "members": ["readdirSync"],
-          "note": "Lists as `readdir` does, `recursive` and `encoding` among its options. With `withFileTypes` an entry's kind is asked when it is first looked at (or is already known), so it is the kind on the disk then, not at the listing, and an entry gone by then is neither a file nor a folder. A call the origin's budget refuses is waited for, on the page too, so a large walk takes seconds. The site's root folder is listed from the names the shim has seen made or read there, at one `stat` a name, so a file another program put there is listed once something has read it. Works on the page, and in a Worker it needs `crossOriginIsolated`.",
+          "note": "Lists as `readdir` does, `recursive` and `encoding` among its options. With `withFileTypes` the kinds come with the listing where the browser says them; elsewhere an entry's kind is asked when it is first looked at (or is already known), so it is the kind on the disk then, not at the listing, and an entry gone by then is neither a file nor a folder. A call the origin's budget refuses is waited for, on the page too, so a large walk takes seconds. In a browser whose listing says kinds the site's root folder is listed as the disk has it; elsewhere from the names the shim has seen made or read there, at one `stat` a name, so a file another program put there is listed once something has read it. Works on the page, and in a Worker it needs `crossOriginIsolated`.",
           "report": "a kind is asked when the entry is first looked at",
           "absent": false
         },
         {
           "level": "different",
           "members": ["opendir", "opendirSync", "Dir"],
-          "note": "The folder is listed whole when it opens, and each folder inside it when its entry is read, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive`, `bufferSize` and `encoding` work as Node's do, a link is listed and never opened, and the entries are `fs.Dirent` objects. `opendirSync` asks an entry's kind when it is looked at, as `readdirSync` does, and waits for the origin's call budget. A `bufferSize` Node refuses raises an error there that nothing can catch and leaves the promise pending; here the promise is rejected. A read takes its entry when it is called, and `readSync` and `closeSync` answer at once, where Node refuses them while its handle is fetching the next batch from the folder; here they are refused only while a folder met by a recursive read is being listed. A read asked after a `close()` that is waiting is rejected `ERR_DIR_CLOSED`, where Node throws it from its queue and the promise never settles. `opendirSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does.",
+          "note": "The folder is listed whole when it opens, and each folder inside it when its entry is read, each entry's kind from the listing, or from a `stat` taken then where the browser's listing says none, so a change made afterwards is not seen. `recursive`, `bufferSize` and `encoding` work as Node's do, a link is listed and never opened, and the entries are `fs.Dirent` objects. Where the listing says no kinds, `opendirSync` asks an entry's kind when it is looked at, as `readdirSync` does, and waits for the origin's call budget. A `bufferSize` Node refuses raises an error there that nothing can catch and leaves the promise pending; here the promise is rejected. A read takes its entry when it is called, and `readSync` and `closeSync` answer at once, where Node refuses them while its handle is fetching the next batch from the folder; here they are refused only while a folder met by a recursive read is being listed. A read asked after a `close()` that is waiting is rejected `ERR_DIR_CLOSED`, where Node throws it from its queue and the promise never settles. `opendirSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does.",
           "report": "the folder is listed whole when it opens",
           "absent": false
         },
@@ -163,7 +163,7 @@
         {
           "level": "different",
           "members": ["readdir"],
-          "note": "Lists as Node does, `recursive` and `encoding` among its options, in Node's order for the callback or the promise form. The site's root folder is listed from the names the shim has seen made or read there, at one `stat` a name, so a file another program put there is listed once something has read it. `withFileTypes` stats each entry, a few at a time, and waits while the origin's call budget refills, so a folder of thousands of entries takes seconds; it fails with `limit` only if the browser stops admitting calls for several seconds. With `recursive` and `encoding: 'buffer'` the callback is given the `TypeError` that Node throws where nothing can catch it.",
+          "note": "Lists as Node does, `recursive` and `encoding` among its options, in Node's order for the callback or the promise form. In a browser whose listing says kinds the site's root folder is listed as the disk has it; elsewhere from the names the shim has seen made or read there, at one `stat` a name, so a file another program put there is listed once something has read it. In a browser whose listing says kinds, `withFileTypes` costs one call whatever the size of the folder. Elsewhere it stats each entry, a few at a time, and waits while the origin's call budget refills, so a folder of thousands of entries takes seconds; it fails with `limit` only if the browser stops admitting calls for several seconds. With `recursive` and `encoding: 'buffer'` the callback is given the `TypeError` that Node throws where nothing can catch it.",
           "report": "the site's root lists the names the shim has seen there",
           "absent": false
         },
@@ -177,7 +177,7 @@
         {
           "level": "different",
           "members": ["chmod", "fchmod", "lchmod", "chmodSync", "lchmodSync"],
-          "note": "The mode is kept and `stat` answers it from then on; nothing enforces it, so a file without read bits is still read. The shim keeps it in `.orivon-shim-links/` at the site's root, so it outlives a reload and every page, Worker and tab of the site sees it, and the disk, a child process and other programs do not. `lchmod` exists here, though Node on Linux has none.",
+          "note": "`stat` answers the mode from then on; nothing enforces it, so a file without read bits is still read. In a browser with `chmod` the disk holds the permission bits that leave the owner able to read and write (and search a folder). Any other mode, set-id and sticky bits, and every mode in an older browser, in a picked folder or on a disk without permission bits, the shim keeps in `.orivon-shim-links/` at the site's root, where every page, Worker and tab of the site sees it and other programs do not. `lchmod` exists here, though Node on Linux has none.",
           "report": "the mode is kept and not enforced",
           "absent": false
         },
@@ -233,7 +233,7 @@
         {
           "level": "different",
           "members": ["utimes", "futimes", "lutimes", "utimesSync", "lutimesSync"],
-          "note": "The times are kept by the shim, and `stat` answers them until the file is written, removed or replaced; `rename` moves them. The shim keeps it in `.orivon-shim-links/` at the site's root, so it outlives a reload and every page, Worker and tab of the site sees it, and the disk, a child process and other programs do not. A time within 2 s of now also makes and removes a file in a folder, so a folder's time moves on the disk; a file's stays, as moving it would write the file's bytes. `futimes` takes a descriptor from `open`, `lutimes` sets the times of a link the shim keeps, and a time of `NaN` is left as it is. `utimesSync` and `lutimesSync` work on the page, and in a Worker they need `crossOriginIsolated`.",
+          "note": "`stat` answers the times until the file is written, removed or replaced; `rename` moves them. In a browser with `utimes` the disk takes the modification and access dates of the site's own files; the access date, parts the disk rounds and a time it refuses are kept by the shim in `.orivon-shim-links/` at the site's root, where every page, Worker and tab of the site sees them and other programs do not. In an older browser, for a link's own times, in a picked folder and for a `futimesSync` on the page, the shim keeps all of them and the disk's stay; there a time within 2 s of now still makes and removes a file in a folder, so that folder's time moves on the disk. `futimes` takes a descriptor from `open`, `lutimes` sets the times of a link the shim keeps, and a time of `NaN` is left as it is. `utimesSync` and `lutimesSync` work on the page, and in a Worker they need `crossOriginIsolated`.",
           "report": "times are kept by the shim, not on the disk",
           "absent": false
         },
@@ -282,7 +282,7 @@
         {
           "level": "different",
           "members": ["statfs", "statfsSync"],
-          "note": "Answer fixed figures for any path that exists: 4096-byte blocks, 2^30 blocks and files, all free, and type 0. `bigint: true` is honoured. `statfsSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `existsSync` does.",
+          "note": "Answer fixed figures for any path that exists: 4096-byte blocks (`bsize` and the `frsize` of a later Node), 2^30 blocks and files, all free, and type 0. `bigint: true` is honoured. `statfsSync` works on the page, and in a Worker it needs `crossOriginIsolated`, as `existsSync` does.",
           "report": "the figures are fixed answers",
           "absent": false
         },
@@ -296,7 +296,7 @@
         {
           "level": "different",
           "members": ["glob", "globSync"],
-          "note": "Walk as Node 24 does, through `lstat` and `readdir`, matched by `minimatch` with the options Node gives it, for `cwd` (the working folder by default), `exclude` (a function or patterns), `withFileTypes` and a list of patterns. The site's root folder is listed from the names the shim has seen made or read there, at one `stat` a name, so a file another program put there is listed once something has read it. `globSync` waits for the origin's call budget, works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does; it fails `ENOSYS` in a picked folder, which `glob` walks.",
+          "note": "Walk as Node 24 does, through `lstat` and `readdir`, matched by `minimatch` with the options Node gives it, for `cwd` (the working folder by default), `exclude` (a function or patterns), `withFileTypes` and a list of patterns. In a browser whose listing says kinds the site's root folder is listed as the disk has it; elsewhere from the names the shim has seen made or read there, at one `stat` a name, so a file another program put there is listed once something has read it. `globSync` waits for the origin's call budget, works on the page, and in a Worker it needs `crossOriginIsolated`, as `readdirSync` does; it fails `ENOSYS` in a picked folder, which `glob` walks.",
           "report": "the site's root lists the names the shim has seen there",
           "absent": false
         },
@@ -387,7 +387,7 @@
         {
           "level": "different",
           "members": ["cp"],
-          "note": "Answers as Node does, with its errors and its words, but a time that `preserveTimestamps` keeps is held by the shim and only its `stat` shows it, permission bits are not copied, and entries are copied in the order the folder lists them, so a copy that fails part way may stop with other files done. A link is copied as a link the shim keeps, its target resolved against the app's folder unless `verbatimSymlinks` is set.",
+          "note": "Answers as Node does, with its errors and its words, but the access date that `preserveTimestamps` keeps, and in an older browser every time, is held by the shim and only its `stat` shows it, permission bits are not copied, and entries are copied in the order the folder lists them, so a copy that fails part way may stop with other files done. A link is copied as a link the shim keeps, its target resolved against the app's folder unless `verbatimSymlinks` is set.",
           "report": "kept times are not the disk's, no permission bits are copied",
           "absent": false
         },
@@ -408,14 +408,14 @@
         {
           "level": "different",
           "members": ["open"],
-          "note": "The `FileHandle` has every member Node's has. `read`, `write`, `writeFile`, `appendFile` and `readFile` take the forms, options and checks Node's take, `writeFile` writing an iterable too, and only the size of the pieces between two looks at a `signal` differs, so an abort lands at another byte. Its `writev` joins the buffers into one write. `chmod` keeps the mode in the shim and `chown` checks its arguments and sets nothing, `utimes` keeps the times in the shim and not in the file, both for the file the handle opened, followed through a rename made by the same realm, `datasync` is `sync`, and `getAsyncId` counts handles, with no async hooks behind it. `createReadStream` and `createWriteStream` ignore an `fs` option, which Node refuses with `ERR_METHOD_NOT_IMPLEMENTED`. The descriptor leaves the table when `close()` is called, so `fs.fstat(fh.fd)` made while a call is still running is `EBADF`, where Node answers.",
+          "note": "The `FileHandle` has every member Node's has. `read`, `write`, `writeFile`, `appendFile` and `readFile` take the forms, options and checks Node's take, `writeFile` writing an iterable too, and only the size of the pieces between two looks at a `signal` differs, so an abort lands at another byte. Its `writev` joins the buffers into one write. `chmod` and `utimes` are as `fs.chmod` and `fs.utimes` and `chown` checks its arguments and sets nothing, for the file the handle opened, followed through a rename made by the same realm, `datasync` is `sync`, and `getAsyncId` counts handles, with no async hooks behind it. `createReadStream` and `createWriteStream` ignore an `fs` option, which Node refuses with `ERR_METHOD_NOT_IMPLEMENTED`. The descriptor leaves the table when `close()` is called, so `fs.fstat(fh.fd)` made while a call is still running is `EBADF`, where Node answers.",
           "report": "writev joins the buffers",
           "absent": false
         },
         {
           "level": "different",
           "members": ["opendir"],
-          "note": "As `fs.opendir`: the folder is listed whole when it opens, and each folder inside it when its entry is read, each entry's kind from a `stat` taken then, so a change made afterwards is not seen. `recursive`, `bufferSize` and `encoding` work as Node's do, and a link is listed and never opened. A `bufferSize` Node refuses raises an error there that nothing can catch and leaves the promise pending; here the promise is rejected. The `Dir` it gives is the one of `fs.opendir`, and its calls made while another is waiting differ as that row says.",
+          "note": "As `fs.opendir`: the folder is listed whole when it opens, and each folder inside it when its entry is read, each entry's kind from the listing, or from a `stat` taken then where the browser's listing says none, so a change made afterwards is not seen. `recursive`, `bufferSize` and `encoding` work as Node's do, and a link is listed and never opened. A `bufferSize` Node refuses raises an error there that nothing can catch and leaves the promise pending; here the promise is rejected. The `Dir` it gives is the one of `fs.opendir`, and its calls made while another is waiting differ as that row says.",
           "report": "the folder is listed whole when it opens",
           "absent": false
         },
@@ -443,7 +443,7 @@
         {
           "level": "different",
           "members": ["readdir"],
-          "note": "Lists as Node does, `recursive` and `encoding` among its options, in the order of Node's promise form. The site's root folder is listed from the names the shim has seen made or read there, at one `stat` a name, so a file another program put there is listed once something has read it. `withFileTypes` stats each entry, a few at a time, and waits while the origin's call budget refills, so a folder of thousands of entries takes seconds; it fails with `limit` only if the browser stops admitting calls for several seconds.",
+          "note": "Lists as Node does, `recursive` and `encoding` among its options, in the order of Node's promise form. In a browser whose listing says kinds the site's root folder is listed as the disk has it; elsewhere from the names the shim has seen made or read there, at one `stat` a name, so a file another program put there is listed once something has read it. In a browser whose listing says kinds, `withFileTypes` costs one call whatever the size of the folder. Elsewhere it stats each entry, a few at a time, and waits while the origin's call budget refills, so a folder of thousands of entries takes seconds; it fails with `limit` only if the browser stops admitting calls for several seconds.",
           "report": "the site's root lists the names the shim has seen there",
           "absent": false
         },
@@ -457,7 +457,7 @@
         {
           "level": "different",
           "members": ["chmod", "lchmod"],
-          "note": "The mode is kept and `stat` answers it from then on; nothing enforces it, so a file without read bits is still read. The shim keeps it in `.orivon-shim-links/` at the site's root, so it outlives a reload and every page, Worker and tab of the site sees it, and the disk, a child process and other programs do not.",
+          "note": "`stat` answers the mode from then on; nothing enforces it, so a file without read bits is still read. In a browser with `chmod` the disk holds the permission bits that leave the owner able to read and write (and search a folder). Any other mode, set-id and sticky bits, and every mode in an older browser, in a picked folder or on a disk without permission bits, the shim keeps in `.orivon-shim-links/` at the site's root, where every page, Worker and tab of the site sees it and other programs do not.",
           "report": "the mode is kept and not enforced",
           "absent": false
         },
@@ -527,7 +527,7 @@
         {
           "level": "different",
           "members": ["glob"],
-          "note": "An async generator over the walk of `fs.glob`, with its options. The site's root folder is listed from the names the shim has seen made or read there, at one `stat` a name, so a file another program put there is listed once something has read it.",
+          "note": "An async generator over the walk of `fs.glob`, with its options. In a browser whose listing says kinds the site's root folder is listed as the disk has it; elsewhere from the names the shim has seen made or read there, at one `stat` a name, so a file another program put there is listed once something has read it.",
           "report": "the site's root lists the names the shim has seen there",
           "absent": false
         }

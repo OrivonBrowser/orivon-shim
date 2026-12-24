@@ -93,7 +93,17 @@ cannot wait and ask again itself -- a program that starts with a burst of file c
 the first call past the bucket. `existsSync`'s own probe asks again the same way, so a refused stat is never read
 as a missing file.
 
-**A listing's kinds wait for the origin's call budget** ([`entry-kinds.ts`](entry-kinds.ts)). `orivon.fs.readdir` answers
+**A listing takes its kinds from the listing itself where the browser says them** ([`disk-entries.ts`](disk-entries.ts)).
+`readdir(path, { kinds: true })` answers each entry's kind, so `readdir` with `withFileTypes`, `opendir`, `glob` and every
+walk built on them cost one call a folder, the root included ('.'), on the app's own files and on a picked folder. Only what
+a kind cannot tell is asked with a `stat`: an entry that is neither file nor folder, a name the link table holds (a link is
+an empty file on the disk), and a file whose record says a local server made its socket entry there. The link store is
+looked at once a listing, for a link another realm made. `rmdir` is one call too, except over links the shim keeps or on a
+site with hard links, where the folder is looked at and cleared as before. Each member is asked of the browser once: a page
+reads a missing one as `undefined`, a Worker's call fails `orivon has no method`, and a listing without the option answers
+names, and the paragraph below is what happens then.
+
+**Without them a listing's kinds wait for the origin's call budget** ([`entry-kinds.ts`](entry-kinds.ts)). `orivon.fs.readdir` answers
 names, so `readdir` with `withFileTypes` (and `opendir`, `glob` and every walk built on them) makes one `stat` per entry,
 and the broker's budget of control calls (a bucket of 200, refilled at 100 a second) is spent by a folder of a few hundred
 entries. Only an entry that vanished since the listing (`ENOENT`) reads as neither a file nor a folder; a stat the limiter
@@ -281,19 +291,19 @@ A view is its bytes, so a `Uint16Array` or a `DataView` counts in bytes. The ans
 
 **`fs.access`'s mode.** `R_OK`, `W_OK` and `X_OK` are answered from the owner bits of the mode the shim keeps
 ([`modes.ts`](modes.ts)), as Node answers a normal user that owns the file, so a program that looks for an executable
-finds only one. `orivon.fs` enforces no mode: a read of a file `access` refuses still succeeds. A pick keeps no mode.
+finds only one. Nothing enforces the mode the shim answers: a read of a file `access` refuses still succeeds. A pick keeps no mode.
 
 **The app's root is answered locally.** Provisional, AI recommendation: the broker refuses the root
 itself (`deny('is-root')`) by design, yet dependencies ask for it (`nedb` creates and fsyncs `'.'`),
 so [`root.ts`](root.ts) answers every call on it with Node's errors, checked against real Node on
-Linux. `readdir` of the root is answered from an index, below. A directory fsync of the
+Linux. `readdir` of the root is the disk's listing or, in an older browser, an index, below. A directory fsync of the
 root is a no-op: a rename is only as durable as the broker's own `rename()` makes it.
 
 **`fs.Stats` carries Node's whole field set**, because libraries read it whole (`etag` checks
 for `ctime` and `ino`, and `express.static` throws without them). `orivon.fs` reports size, kind
 and mtime, so every other field is a fixed answer: `ino` is a 53-bit FNV-style hash of the
 confined path (stable for one path, different across paths); `dev` 1, `nlink` 1, `uid` and `gid`
-0, `rdev` 0; `mode` is what the store keeps, or `0o644` for a file and `0o755` for a folder, and the owner and group are 1000; `blksize` 4096 and
+0, `rdev` 0; `mode` is what the store keeps, else what the disk says, else `0o644` for a file and `0o755` for a folder, and the owner and group are 1000; `blksize` 4096 and
 `blocks` counts 512-byte units of whole 4096-byte blocks; `atime`, `ctime` and `birthtime`
 follow `mtime` unless `utimes` set them (below). The `is*` device predicates are false.
 
@@ -312,17 +322,25 @@ files of hard links, `h` and an id. The listing made at a realm's first path cal
 no call and a site that never uses `chmod` or `utimes` pays nothing; a record is read at the first `stat` of its path. A change is written
 after it is made in memory and told to the site's other realms (`notices.ts`), whether or not anyone watches.
 
-**`utimes`, `lutimes` and `futimes` keep their times in the store** ([`times.ts`](times.ts)). A record holds the `atime`, the `mtime`
-and the size and `mtimeMs` the host reported then: the first stat that meets another size or `mtimeMs` forgets the times, so a write
-gives back the host's, as in Node. The mode and the birth time stay. `rename` moves the records, those inside a folder too, and `rm`,
-`unlink` and `rmdir` drop them. A time within 2 s of now also moves a folder's time on the disk ([`touch.ts`](touch.ts)), so a lock folder
-refreshed with `utimes` is seen to move by another program; a file's time is kept in the record only, since moving it on the disk would
-write the file's bytes. A time is cut to whole microseconds as libuv cuts it; `NaN` leaves it as it
-is; a magnitude from 2^63 seconds is `EINVAL`. A picked path and the folders above the app's files keep their times in this realm only.
+**The disk and the store share the times and modes** ([`times.ts`](times.ts), [`modes.ts`](modes.ts),
+[`disk-entries.ts`](disk-entries.ts)). A browser with `utimes` and `chmod` is given what the disk can hold: the
+modification and access dates, and permission bits that leave the owner able to read and write (and search a folder). The
+record keeps the rest (owner bits the browser refuses, set-id and sticky bits, the access date, which the disk does not
+report, a date it refuses, the birth and change times, everything of a link) and, when it is read, a field in the record
+wins over the disk's, so a record written by an older browser means what it meant. A record that only repeats the disk is
+removed. Windows answers no permission bits of its own, so its disk mode is not read and every other mode is kept.
+`FileHandle#utimes` and `futimes` follow, except a `futimesSync` on the page, whose open file answers its `stat` from
+memory and so keeps the date in the record. A record holds the `atime`, the `mtime` and the size and `mtimeMs` the disk
+reported once it was written: the first stat that meets another size or `mtimeMs` forgets the times, so a later write
+gives back the disk's, as in Node. `rename` moves the records, those inside a folder too, and `rm`, `unlink` and `rmdir`
+drop them. Without `utimes` a time within 2 s of now still moves a folder's time on the disk ([`touch.ts`](touch.ts)), so a
+lock folder refreshed with `utimes` is seen to move by another program. A time is cut to whole microseconds as libuv cuts
+it; `NaN` leaves it as it is; a magnitude from 2^63 seconds is `EINVAL`. A picked path and the folders above the app's files keep their times in this realm only.
 A record file another realm has not yet been told of (a thread blocked in a synchronous call) is read the next time the store is read.
 
-**`chmod` and the mode a file or folder is made with are kept** ([`modes.ts`](modes.ts), [`permissions.ts`](permissions.ts)). A file with
-no record reads `0o644`, a folder `0o755`, owned by 1000, and only another mode is kept, less the `umask`; nothing enforces a mode.
+**A file made with a `mode` keeps it in the store** ([`modes.ts`](modes.ts), [`permissions.ts`](permissions.ts)). A file
+with no record and no disk mode reads `0o644`, a folder `0o755`, owned by 1000, and only another creation mode is kept, less
+the `umask`; nothing enforces a mode.
 A `birthtime` is kept from the first record of a path, and a file with none reads its `mtime` as its birth, since keeping it for every
 new file would cost a call for each. `copyFile` gives the copy the source's mode.
 
@@ -389,7 +407,7 @@ one Node 24 throws.
 - *`exists`* ([`exists.ts`](exists.ts)) is Node's deprecated callback form over `access`: the callback gets one argument, the answer,
   and an argument that is no path answers `false`. It carries `util.promisify.custom`, so `promisify(fs.exists)` resolves the answer.
 - *`statfs`, `statfsSync` and `fs.promises.statfs`* ([`statfs.ts`](statfs.ts)) answer fixed figures for any path that exists: a block size
-  of 4096 and 2^30 blocks, free, available, files and free files, type 0. `bigint: true` answers `bigint`s. They are not the
+  of 4096 (`bsize`, and `frsize` as a later Node names it) and 2^30 blocks, free, available, files and free files, type 0. `bigint: true` answers `bigint`s. They are not the
   disk's figures, which `orivon.fs` does not report.
 - *`mkdtempDisposableSync` and `fs.promises.mkdtempDisposable`* ([`disposable.ts`](disposable.ts)) make the folder as `mkdtemp` does and answer
   `{ path, remove, [Symbol.dispose] }` (`[Symbol.asyncDispose]` for the promise form), where `remove` deletes the folder and what is in it.
@@ -448,7 +466,7 @@ is confined to the app's files, and a copy may cross between the two. The files:
   copied as a link the shim keeps, its target resolved against the folder of the link it was read from (kept as written under
   `verbatimSymlinks`). `preserveTimestamps` gives each copied file the source's `atime` and `mtime` through the times table
   (`times.ts`, with the limits its section lists), and a folder none. `cpSync` is the same walk over the synchronous calls.
-- *What differs.* The times a copy keeps are the store's. A copy of a file takes the source's mode; the shim keeps
+- *What differs.* The access date a copy keeps is the store's. A copy of a file takes the source's mode; the shim keeps
   none). Entries are copied in the order `readdir` lists a folder, so a copy that fails part way may stop with other files done
   than Node's. `cpSync` of a picked path works on what is held of the pick, and on the page a file over 2 MiB
   is refused. Node 24.11.1's own `cpSync` has two answers the shim does not copy: with `dereference` it refuses a link to a file
@@ -556,8 +574,8 @@ plugin imports `orivon-node-shim/sync-ready` (`sync-ready.ts`) for the same wait
   the page has returned to its event loop that long: it is refused, saying the call works once the page has loaded.
 
 
-**The site's root is listed from an index the shim keeps** (`root-index.ts`, `root-list.ts`). `orivon.fs` refuses the root
-itself, so every first-level name the shim sees made or read there gets an empty file of that name in `.orivon-shim-root/`,
+**Where the browser does not list the root, it is listed from an index the shim keeps** (`root-index.ts`, `root-list.ts`).
+Such a browser refuses the root itself, so every first-level name the shim sees made or read there gets an empty file of that name in `.orivon-shim-root/`,
 one file a name so that two realms never lose each other's. A listing reads that folder, stats each name and drops the ones
 whose file is gone. A name a removal or rename takes away is unmarked. A Worker writes a mark before its call returns (it
 may never return to its event loop); a page writes it behind the call. What the index cannot know is a file another program
