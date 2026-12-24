@@ -133,13 +133,13 @@ jobs:
           sed -n '/^\[/,$p' "$RUNNER_TEMP/pack.out" > "$RUNNER_TEMP/pack.json"
           echo "tarball=$RUNNER_TEMP/$(node -p 'require(process.argv[1])[0].filename' "$RUNNER_TEMP/pack.json")" >> "$GITHUB_OUTPUT"
 
-      # Orivon's main may still pin this package under the name it had before, orivon-shim: it is installed under the name
+      # Orivon's main may still pin this package under the name it had before, @orivon/shim: it is installed under the name
       # that main imports.
       - name: The name Orivon pins this package under
         id: pin
         working-directory: orivon
         run: |
-          name="$(node -p "Object.keys(require('./package.json').devDependencies).find((name) => name === 'orivon-shim' || name === 'orivon-shim') ?? ''")"
+          name="$(node -p "Object.keys(require('./package.json').devDependencies).find((name) => name === 'orivon-shim' || name === '@orivon/shim') ?? ''")"
           test -n "$name" || { echo "::error::Orivon's package.json pins no Node shim"; exit 1; }
           echo "name=$name" >> "$GITHUB_OUTPUT"
 

@@ -31,7 +31,7 @@ import { isInvokedDirectly } from './cli.mjs'
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
 /** The esbuild the shim's tests run with: the version a consumer is known to work against. */
 const ESBUILD = 'esbuild@0.25.12'
-const NPM_REGISTRY = 'https://registry.npmjs.org'
+const NPM_REGISTRY = 'https://registry.npmjs.org/'
 
 const BUILTINS = new Set(builtinModules.flatMap((name) => [name, `node:${name}`]))
 const STATIC_IMPORT = /^\s*(?:import|export)\b[^\n;]*?\bfrom\s*(["'])([^"']+)\1|^\s*import\s*(["'])([^"']+)\3/gm
@@ -166,7 +166,7 @@ async function serveAsRegistry (tarball, manifest, hasShrinkwrap) {
       return
     }
     if (request.url !== '/orivon-shim') {
-      response.writeHead(302, { location: `${NPM_REGISTRY}${request.url ?? '/'}` })
+      response.writeHead(302, { location: `${NPM_REGISTRY}${(request.url ?? '').replace(/^\/+/, '')}` })
       response.end()
       return
     }
