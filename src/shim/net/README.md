@@ -105,8 +105,17 @@ forwarding lookup answers; an address the name does not resolve to (a lookup tha
 that goes on by the name is no failed attempt and emits no `connectionAttemptFailed`. The `dns.lookup` of the shim passed as
 `lookup` is the default. A lookup that throws
 ends the socket with its error, where Node throws out of `connect`. `localAddress` and `localPort` are checked as Node
-checks them and not sent: `orivon.net.connect` binds no local end. A TLS socket is always dialled by name, because the
+checks them (the next paragraph says what is carried). A TLS socket is always dialled by name, because the
 browser verifies the certificate for the name it is given.
+
+**The end of a connect's own** ([`local-end.ts`](local-end.ts)): `localPort` goes to `orivon.net.connect` and
+`connectSecure`, in `net`, `tls` and `http` alike. One that is taken is Node's `bind EADDRINUSE`, asked once; one below
+1024 is `bind EACCES` with nothing dialled. No browser call takes a local address, so `localAddress` is honoured where
+the connection left from it anyway (the address the system routes by, or every interface), and otherwise the
+connection is closed and the connect is `bind EADDRNOTAVAIL`: the peer has seen it, which is the difference from
+Node's refusal before the dial. The browser gives no port of the app's choosing to a connection through the person's
+proxy or tunnel, and on Linux and Windows a port that the program listens on cannot also be connected from. A browser
+without the option is asked nothing and checks nothing.
 
 **The `blockList` option screens the addresses this folder can see, and checks the one the browser picks once it is connected**
 ([`block-list-option.ts`](block-list-option.ts)). `net.connect`, `new net.Socket`, `net.createServer` and `tls.createServer`

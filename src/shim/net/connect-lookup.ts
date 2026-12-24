@@ -11,8 +11,8 @@
 // `family` was honoured keeps working, and the browser then picks either family. An app's own `lookup` that answers
 // an address the host name resolves to goes on by the name the same way (a caching or forwarding lookup is such a
 // call); one that answers an address the name does not resolve to stays refused. A refusal that goes on by the name
-// is no failed attempt: it emits no `connectionAttemptFailed`. `localAddress` and `localPort` are checked and not
-// sent: the browser's dial (`ConnectOptions`) binds no local end.
+// is no failed attempt: it emits no `connectionAttemptFailed`. `localAddress` and `localPort` are checked here and
+// carried as far as the browser carries them (local-end.ts).
 //
 // What Node does, and this file copies, in its own order (`lookupAndConnect` and `lookupAndConnectMultiple` in
 // lib/net.js of Node 24):

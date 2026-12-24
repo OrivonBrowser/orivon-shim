@@ -24,7 +24,8 @@ import { abortError, codedError, systemError, toNodeError } from '../node-errors
 import { toBytes } from '../stream-bytes.js'
 import { refuseShim } from '../errors.js'
 import { invalidArgType } from '../arg-errors.js'
-import { dialQueue, retryLimited } from '../limit-retry.js'
+import { dialQueue, retryLimitedListen } from '../limit-retry.js'
+import { dialFrom, localEnd, type LocalEnd } from './local-end.js'
 import { getOrivon } from '../orivon-global.js'
 import { isIP } from './isip.js'
 import { blockListOption, ipBlocked, isBlocked, type AddressScreen } from './block-list-option.js'
@@ -137,6 +138,8 @@ class NetSocket extends adoptable(Duplex) {
   /** Connected by a local path: no address at either end, and no reset. */
   private isLocal = false
   private refed = true
+  /** The end of its own the connect under way asked for (local-end.ts). */
+  protected leaving: LocalEnd | undefined
   /** `ref`/`unref` of a connect by path still on its way: what holds a thread until it answers. */
   private holdPending: ((held: boolean) => void) | undefined
   private pendingNoDelay: boolean | undefined
@@ -155,7 +158,7 @@ class NetSocket extends adoptable(Duplex) {
       throw refuseShim('net.Socket({ fd })', 'not-applicable',
         'wrapping an existing file descriptor is not available: a renderer holds no OS descriptors, only orivon.net handles.')
     }
-    this.dial = options[kDial] ?? (async (opts) => await retryLimited(async () => await getOrivon().net.connect(opts)))
+    this.dial = options[kDial] ?? (async (opts) => await retryLimitedListen(async () => await getOrivon().net.connect(opts)))
     if (options.noDelay === true) this.setNoDelay(true)
     if (options.keepAlive === true) this.setKeepAlive(true, options.keepAliveInitialDelay)
     const signal = options.signal
@@ -191,6 +194,7 @@ class NetSocket extends adoptable(Duplex) {
     // The list as it is now: a name the browser dials is checked against it once connected.
     const screen = this.blockList ?? undefined
     const plan = this.resolvePlan(options, host, screen)
+    this.leaving = localEnd(options)
     if (callback !== undefined) this.once('connect', callback)
     this.connecting = true
     this.handleBorn()
@@ -334,7 +338,7 @@ class NetSocket extends adoptable(Duplex) {
   private async dialByName (host: string, port: number, signal: AbortSignal, screen: AddressScreen | undefined): Promise<TcpSocket> {
     const handle = await dialQueue(async () => {
       if (this.destroyed) throw socketClosedError()
-      return await this.dial({ host, port, signal })
+      return await dialFrom(this.dial, { host, port, signal }, this.leaving)
     })
     const address: unknown = handle.remoteAddress
     const version = typeof address === 'string' ? isIP(address) : 0
@@ -356,7 +360,7 @@ class NetSocket extends adoptable(Duplex) {
       emit: (event, ...args) => { fromEventLoop(() => { this.emit(event, ...args) }, asked) },
       dialAddress: async (address, attempt) => await dialQueue(async () => {
         if (this.destroyed || attempt.aborted) throw socketClosedError()
-        return await this.dial({ host: address, port, signal: attempt })
+        return await dialFrom(this.dial, { host: address, port, signal: attempt }, this.leaving)
       }),
       dialName: async () => await this.dialByName(host, port, signal, screen),
       failure: (error, address) => this.connectFailure(error, address, port),
