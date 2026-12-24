@@ -20,13 +20,26 @@ as real methods, present so feature detection (`typeof socket.setBroadcast === '
 works. `ref`/`unref` are no-ops returning `this`, as Node's contract allows. The options of a dgram socket
 are in [`dgram-options.ts`](dgram-options.ts). `setTTL` goes with each datagram (`Datagram.ttl`) when it is below 64, the
 system's usual limit: a limit that cuts no path short is left off, because a datagram that names one is refused on the
-person's proxy or tunnel. Those that only tune how a datagram travels (`setMulticastTTL`,
-`setMulticastLoopback`, `setBroadcast`, `setMulticastInterface`, the two buffer sizes) check their arguments and the socket's
-state as Node does, change nothing, and answer what Node answers. The browser sends and receives with its own settings and
-refuses every datagram to a multicast or broadcast address, so no setting could change what is sent. A membership of a
-multicast group would change what the socket receives, so `addMembership` and `addSourceSpecificMembership` refuse with
-`EACCES` and a reason, as a refused bind does, and `dropMembership` and `dropSourceSpecificMembership` throw what Node throws
-for a group never joined.
+person's proxy or tunnel. The two buffer sizes check their arguments and the socket's state as Node does and change
+nothing.
+
+**Multicast, broadcast and shared ports** ([`dgram-multicast.ts`](dgram-multicast.ts)), in a browser whose datagram
+sockets have `joinGroup`, for a site with the `net.udp.discovery` permission and a socket bound on every interface.
+`addMembership`, `addSourceSpecificMembership` and their drops keep the socket's memberships and throw what Node throws
+(`EADDRINUSE`, `ENODEV`, `ENOBUFS` at 20 groups, `EADDRNOTAVAIL`, `EINVAL`, `ENOPROTOOPT`); without the permission, or
+on loopback, they are `EACCES`. The browser's calls are asynchronous, so one it refuses anyway (the person's proxy is
+on, no card could join) is the socket's `'error'` where something listens for it. A datagram sent after a call waits
+for it. The browser names no loopback interface and no IPv6 zone, so an interface given as one is left to the system.
+`setMulticastTTL` goes with each datagram to a group, no higher than 4 to a group a router may forward (the browser
+refuses more), and 0 is sent as 1. A send to 255.255.255.255 before `setBroadcast(true)` is `EACCES`, as in Node; a
+directed broadcast address is not told apart from another. `reuseAddr` and `reusePort` ask for `reuseAddress` on ports
+1900, 3702, 5353, 6771 and 21027, and bind as usual where that is refused. On macOS the person is asked once whether
+Orivon may reach the local network, and after a no a send to a group is not sent.
+
+In a browser without `joinGroup`, the multicast options check their arguments and answer what Node answers but change
+nothing, `addMembership` and `addSourceSpecificMembership` refuse with `EACCES`, and `dropMembership` and
+`dropSourceSpecificMembership` throw what Node throws for a group never joined. Without the permission the same
+options change nothing and report no error.
 
 **[`tls.ts`](tls.ts) has two routes.** What the browser's TLS honours exactly goes to it; the rest goes to the
 shim's own ([`../tls-engine/`](../tls-engine/README.md), `route.ts` says which). On the browser's route a custom
