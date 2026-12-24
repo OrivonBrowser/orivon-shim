@@ -27,7 +27,7 @@ export const OPENSSL = {
 export type Description = readonly [hex: string, library: string, reason: string]
 
 /** The error code Node gives an OpenSSL error: `ERR_OSSL_` and the reason, after the library's prefix where Node has one. */
-const CODE_PREFIX: Record<string, string> = { 'rsa routines': 'RSA_', 'digital envelope routines': 'EVP_' }
+const CODE_PREFIX: Record<string, string> = { 'rsa routines': 'RSA_', 'digital envelope routines': 'EVP_', 'Diffie-Hellman routines': 'DH_' }
 
 const RSA_LIBRARY_STACK = ['error:1C880004:Provider routines::RSA lib']
 

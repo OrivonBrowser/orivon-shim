@@ -55,7 +55,7 @@ T26 in [`security-model.md`](https://github.com/OrivonBrowser/orivon-mvp/blob/ma
 would be a `src/contracts/` change, not one here.
 
 **What runs where.** Ciphers, HMAC, the `Sync` derivations, ECDSA, EdDSA, RSA (signatures and encryption) and key
-agreement over `ec`, `x25519` and `x448` keys run OpenSSL compiled to WebAssembly. Key generation, `DiffieHellman`,
+agreement over `ec`, `x25519` and `x448` keys, and `DiffieHellman`, run OpenSSL compiled to WebAssembly. Key generation,
 primes, ML-DSA, ML-KEM, SLH-DSA and the reading and writing of keys run as JavaScript.
 
 **A key is its material, written byte for byte as Node writes it** ([`crypto-key-object.ts`](crypto-key-object.ts):
@@ -68,7 +68,8 @@ SEC1, SPKI, JWK), read by the structure of the bytes as OpenSSL's decoders do, s
 `DEK-Info` PEM) for AES-CBC and 3DES-CBC. [`crypto-asn1.ts`](crypto-asn1.ts) is the small DER and PEM codec and
 [`crypto-curves.ts`](crypto-curves.ts) the `bigint` curve arithmetic that derives a public key from a private one;
 neither depends on `asn1.js` or `elliptic`, which `crypto-browserify` carries (`crypto-ecdh.ts` below is the one file of this package that imports `elliptic`).
-[`crypto-rsa-crypt.ts`](crypto-rsa-crypt.ts) is `publicEncrypt`, `privateDecrypt`, `privateEncrypt` and `publicDecrypt`:
+[`crypto-dh.ts`](crypto-dh.ts) is `DiffieHellman` and its groups: Node's class over `crypto-browserify`'s, which ignores
+the encodings it is given. [`crypto-rsa-crypt.ts`](crypto-rsa-crypt.ts) is `publicEncrypt`, `privateDecrypt`, `privateEncrypt` and `publicDecrypt`:
 it reads the key as Node does and runs OpenSSL's own OAEP and PKCS#1 v1.5, the implicit rejection of a bad PKCS#1
 ciphertext included. What the page cannot do is refused by name: DSA, DH and other curves are key
 types this build has no arithmetic for. A `CryptoKey` of `crypto.webcrypto.subtle` passes to and from a `KeyObject`
