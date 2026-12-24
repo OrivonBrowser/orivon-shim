@@ -395,14 +395,16 @@ describe('a window of the system', () => {
     const failed: unknown[] = []
     window.webContents.on('did-fail-load', (_event: unknown, code: number) => { failed.push(code) })
     Object.assign(made.popup.document as object, { readyState: 'complete', URL: 'https://app.example/worker.html' })
+    const settable = { href: 'https://app.example/worker.html' }
     // orivon:locked-global -- a fake window of this test's own, whose address can be set as a window's can
-    Object.defineProperty(made.popup, 'location', { configurable: true, value: { href: 'https://app.example/worker.html' } })
+    Object.defineProperty(made.popup, 'location', { configurable: true, value: settable })
     void window.loadURL('app://bundle/index.html').catch(() => {})
     await made.tasks.drain()
     await made.look()
     expect(failed).toEqual([])
+    const unjoined = { readyState: 'complete', URL: 'https://app.example/index.html' }
     // orivon:locked-global -- a fake window of this test's own, given the document of the page that did not join
-    Object.defineProperty(made.popup, 'document', { configurable: true, value: { readyState: 'complete', URL: 'https://app.example/index.html' } })
+    Object.defineProperty(made.popup, 'document', { configurable: true, value: unjoined })
     await made.look()
     await made.look()
     expect(failed).toEqual([-2])
@@ -436,11 +438,14 @@ describe('a window of the system', () => {
     const made = make()
     await second(made)
     await made.join(made.popup)
-    const added = vi.spyOn(made.popup, 'addEventListener')
+    const window_ = made.popup as unknown as { addEventListener: (type: string, listener: () => void, capture?: boolean) => void }
+    const added: string[] = []
+    const add = window_.addEventListener
+    window_.addEventListener = (type, listener, capture) => { added.push(type); add.call(window_, type, listener, capture) }
     // orivon:locked-global -- a fake window of this test's own, given the document of its next page
     Object.defineProperty(made.popup, 'document', { configurable: true, value: Object.create(made.popup.document as object) })
     await made.join(made.popup)
-    expect(added.mock.calls.filter(([type]) => type === 'focus')).toHaveLength(1)
+    expect(added.filter((type) => type === 'focus')).toHaveLength(1)
   })
 
   it('has its keys read again in the next document of its window', () => {
