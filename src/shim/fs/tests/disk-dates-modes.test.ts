@@ -14,6 +14,9 @@ type Fs = typeof import('../fs.js')
 
 const disks: EntryDisk[] = []
 
+/** A Windows disk has no permission bits to set or read. */
+const NO_PERMISSION_BITS = process.platform === 'win32'
+
 async function load (options: Parameters<typeof createEntryDiskFs>[0] = {}): Promise<{ disk: EntryDisk, fs: Fs }> {
   const disk = await createEntryDiskFs({ withSync: true, ...options })
   disks.push(disk)
@@ -89,7 +92,7 @@ describe.each(forms)('dates and modes on the disk (%s)', (_name, call) => {
     expect(disk.calls).toContain('utimes f')
   })
 
-  it('gives the disk a mode it takes, keeps one it refuses, and lets a later one the disk takes win', async () => {
+  it.skipIf(NO_PERMISSION_BITS)('gives the disk a mode it takes, keeps one it refuses, and lets a later one the disk takes win', async () => {
     const { disk, fs } = await load()
     await writeFile(join(disk.root, 'f'), 'x')
     await call.chmod(fs, 'f', 0o700)
@@ -103,7 +106,7 @@ describe.each(forms)('dates and modes on the disk (%s)', (_name, call) => {
     expect((await onDisk(disk, 'f')).mode).toBe(0o640)
   })
 
-  it('keeps the special bits in the record and the permission bits on the disk', async () => {
+  it.skipIf(NO_PERMISSION_BITS)('keeps the special bits in the record and the permission bits on the disk', async () => {
     const { disk, fs } = await load()
     await writeFile(join(disk.root, 'f'), 'x')
     await call.chmod(fs, 'f', 0o4755)
@@ -125,7 +128,7 @@ describe.each(forms)('dates and modes on the disk (%s)', (_name, call) => {
 })
 
 describe('what the disk says', () => {
-  it('is the mode of a file another realm or program gave it, except on a system without permission bits', async () => {
+  it.skipIf(NO_PERMISSION_BITS)('is the mode of a file another realm or program gave it, except on a system without permission bits', async () => {
     const { disk, fs } = await load()
     await writeFile(join(disk.root, 'f'), 'x')
     await chmod(join(disk.root, 'f'), 0o600)
