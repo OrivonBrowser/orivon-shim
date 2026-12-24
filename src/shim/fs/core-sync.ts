@@ -40,7 +40,7 @@ import { systemAccess, systemExists, systemFound, systemListing, systemMkdir, sy
 import { announce, announceWrite, watchersExist } from './notices.js'
 import { markRoot } from './root-index.js'
 import { listRootDiskSync, listRootSync } from './root-list.js'
-import { diskRmdirSync, diskUtimesSync, listKindsSync } from './disk-entries.js'
+import { diskRmdirSync, diskUtimesSync, listKindsSync, throughFileSync } from './disk-entries.js'
 import { noteLarge, PAGE_CAP } from './sync-agent.js'
 import { guardedSync, syncFs, trySyncFs, tryStatSync, type SyncOrivonFs } from './sync-orivon.js'
 import type { FsCall } from './errors.js'
@@ -72,6 +72,7 @@ export function findStatSync (path: PathLike, syscall: string, api: string, foll
       return isRootPath(at) ? rootStat() : guardedSync(() => syncFs(api).stat(at), { syscall, path })
     } catch (error) {
       if (!follows) forgetMissing(keyOf(at))
+      throughFileSync(at, error, { syscall, path }, api)
       throw error
     }
   }

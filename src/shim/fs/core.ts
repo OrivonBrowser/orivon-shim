@@ -40,7 +40,7 @@ import { asyncHandleOf, NodeFileHandle, openHandle } from './handle.js'
 import { announce, announceWrite, watchersExist } from './notices.js'
 import { markRoot } from './root-index.js'
 import { listRoot, listRootDisk } from './root-list.js'
-import { diskRmdir, diskUtimes, listKinds, listPickedKinds, removePickedFolder, type Listed } from './disk-entries.js'
+import { diskRmdir, diskUtimes, listKinds, throughFile, listPickedKinds, removePickedFolder, type Listed } from './disk-entries.js'
 import {
   assertRootMkdirAllowed, isRootPath, rootIsDirectoryError, rootNotRemovableError, rootStat
 } from './root.js'
@@ -530,7 +530,11 @@ export async function findStat (path: PathLike, syscall: string, follows: boolea
   let confined = await confine(path, syscall, follows)
   if (isRootPath(confined)) return { stat: rootStat(), identity: confined }
   const statAt = async (at: string): Promise<FileStat> => await guarded(async () => await getOrivon().fs.stat(at), { syscall, path })
-    .catch((error: unknown) => { if (!follows) forgetMissing(keyOf(at)); throw error })
+    .catch(async (error: unknown) => {
+      if (!follows) forgetMissing(keyOf(at))
+      await throughFile(at, error, { syscall, path })
+      throw error
+    })
   if (!follows) return await nameStat(path, syscall, confined, statAt)
   // An empty file may be a link another realm made: it is followed once the table names it.
   const found = await throughNewLinks(path, syscall, confined, async (at) => isRootPath(at) ? rootStat() : await statAt(at), isEmptyFile)
@@ -822,7 +826,11 @@ export async function doAccess (path: PathLike, syscall = 'access', mode?: unkno
   if (isRootPath(confined)) return
   const wanted = permissionsAsked(mode)
   if (wanted === 0) {
-    await throughNewLinks(path, syscall, confined, async (at) => { if (!isRootPath(at)) await guarded(async () => await getOrivon().fs.stat(at), { syscall, path }) })
+    await throughNewLinks(path, syscall, confined, async (at) => {
+      if (isRootPath(at)) return
+      await guarded(async () => await getOrivon().fs.stat(at), { syscall, path })
+        .catch(async (error: unknown) => { await throughFile(at, error, { syscall, path }); throw error })
+    })
     return
   }
   const { stat, identity } = await findStat(path, syscall, true)

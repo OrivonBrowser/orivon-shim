@@ -7,7 +7,8 @@ import type { DirectoryEntry } from '../../contracts/handles.js'
 import { getOrivon } from '../orivon-global.js'
 import { resolvePickedPath } from '../../shim-electron/picked-paths.js'
 import { guarded } from './paths.js'
-import type { FsCall } from './errors.js'
+import { fsError, pathText, type FsCall } from './errors.js'
+import { onWindows } from './host-system.js'
 import { guardedSync, syncFs } from './sync-orivon.js'
 import type { PickedTarget } from './picked.js'
 import { pickedRmdir } from './picked.js'
@@ -122,6 +123,41 @@ function askSync (member: Member, call: FsCall, run: () => void): boolean {
   }, call)
   if (!has) noteLacking(member)
   return has
+}
+
+/** The folders above `at`, the nearest first. */
+const above = (at: string): string[] => at.split('/').slice(0, -1).map((_, index, parts) => parts.slice(0, parts.length - index).join('/'))
+
+const notFound = (error: unknown): boolean => (error as { code?: unknown }).code === 'ENOENT'
+
+const notFolder = (call: FsCall): Error => fsError('ENOTDIR', 'not a directory', call.syscall, call.path === undefined ? undefined : pathText(call.path))
+
+/**
+ * Throws ENOTDIR where the missing path `at` goes through a file, as Linux answers and Windows, which says "not found",
+ * does not: the nearest folder above that is there decides. Elsewhere `error` is already the answer and nothing is asked.
+ */
+export async function throughFile (at: string, error: unknown, call: FsCall): Promise<void> {
+  if (!onWindows() || !notFound(error)) return
+  for (const parent of above(at)) {
+    const found = await guarded(async () => await getOrivon().fs.stat(parent), call).catch(() => undefined)
+    if (found === undefined) continue
+    if (found.isDirectory) return
+    throw notFolder(call)
+  }
+}
+
+export function throughFileSync (at: string, error: unknown, call: FsCall, api: string): void {
+  if (!onWindows() || !notFound(error)) return
+  for (const parent of above(at)) {
+    let isFolder: boolean
+    try {
+      isFolder = guardedSync(() => syncFs(api).stat(parent), call).isDirectory
+    } catch {
+      continue
+    }
+    if (isFolder) return
+    throw notFolder(call)
+  }
 }
 
 /** A member of the app's own files to call, or `undefined` where there is none. */
