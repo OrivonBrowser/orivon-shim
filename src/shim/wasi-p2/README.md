@@ -71,6 +71,15 @@ did not resolve goes to the broker as it is.
 program retrying against a grant that is gone would spin. The host throws the preview1 host's
 termination, which unwinds the component as a trap.
 
+**A connect leaves from the port the program bound** (`../from-port.ts`, which the WASIX host uses
+too), from 1024 up, so one program can dial many peers from one port, as a node behind a home router
+does. Where the port cannot be used the connect is made from one of the system's: through the person's
+proxy or tunnel, where the system gives a port to one socket at a time (Windows), and where a listener
+or a connection to the same destination holds it; `local-address` says which port was used. Whether a
+bound port can be used at all, a page reads before it starts the program:
+`const portKept = orivon.app.undeclaredResources !== undefined` (and no proxy or tunnel carries its
+connections).
+
 **A bind is made at listen**, since `orivon.net` binds and listens in one call: `finish-bind`
 always succeeds, and an address in use is reported by `finish-listen` (`tcp.ts`). An ephemeral
 (port 0) listen is confined to the app's granted range exactly like an explicit one (ADR-0034),
