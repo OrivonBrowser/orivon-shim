@@ -3813,12 +3813,12 @@
           "side": "both"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["Notification"],
-          "note": "The browser's own notification once the person allows the site to notify: the first `show()` asks, which Electron never does, and waits for no answer. Until the person allows it, and where `actions` or `hasReply` are given, a notification is a card in the page, seen only while the tab is in sight; one shown as a card stays one. `actions` are buttons of the card, `hasReply` a field, and `sound`, `subtitle` apart from a card's line, and `urgency` change nothing but how a screen reader hears a card.",
+          "note": "The browser's own notification once the person allows the site to notify: the first `show()` asks, which Electron never does, and waits for no answer. Until the person allows it, and where `actions` or `hasReply` are given, a notification is a card in the page, seen only while the tab is in sight; one shown as a card stays one. Where the person allows the site and the page is hidden or without the focus, a card with `actions` or `hasReply` has the browser's own beside it, with no buttons, so it reaches a person who is away; the two are one notification, answered or closed once. `actions` are buttons of the card, `hasReply` a field, and `sound`, `subtitle` apart from a card's line, and `urgency` change nothing but how a screen reader hears a card.",
           "report": "asks the person; else a card in the page",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "static",
           "side": "main"
         },
@@ -9200,9 +9200,9 @@
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["openDevTools"],
-          "note": "Open the browser's DevTools for the tab while a click or a key press is being handled, as the person's F12 does; the options are not read. Otherwise, or where the browser offers it to no app, they do nothing and the console says why.",
+          "note": "Open the browser's DevTools for the tab while a click or a key press is being handled, as the person's F12 does; the options are not read. Otherwise, or where the browser offers it to no app, they do nothing and the console says why. `toggleDevTools` does not close them.",
           "report": "opens DevTools only at a click",
           "absent": false,
           "behaviour": "different",
@@ -9210,9 +9210,9 @@
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["toggleDevTools"],
-          "note": "Open the browser's DevTools for the tab while a click or a key press is being handled, as the person's F12 does; the options are not read. Otherwise, or where the browser offers it to no app, they do nothing and the console says why.",
+          "note": "Open the browser's DevTools for the tab while a click or a key press is being handled, as the person's F12 does; the options are not read. Otherwise, or where the browser offers it to no app, they do nothing and the console says why. `toggleDevTools` does not close them.",
           "report": "opens DevTools only at a click",
           "absent": false,
           "behaviour": "different",
@@ -11539,7 +11539,7 @@
         {
           "level": "partial",
           "members": ["readText"],
-          "note": "Answers what the page knows at the call: what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one. The person is asked to allow reading at the first such call that follows a click; once allowed, the system's text, HTML and PNG are read when a read is called, the window gets the focus or comes into view, or something is pasted or copied in the page, so a call can answer what the clipboard held before. Without the permission, what another program copied is not there until it is pasted. From Electron 44 they answer promises, after reading where that is allowed.",
+          "note": "Answers what the page knows at the call: what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one. The person is asked to allow reading at the first such call that follows a click; once allowed, the system's text, HTML and PNG are read when a read is called, the window gets the focus or comes into view, or something is pasted or copied in the page, so a call can answer what the clipboard held before. Without the permission, what another program copied is not there until it is pasted. A page that is not in front cannot read. Once the app has read where it is allowed, the `focus` of its windows and `browser-window-focus` wait for the read the focus brings, at most 150 ms, so a handler that reads finds the new copy. From Electron 44 they answer promises, after reading where that is allowed.",
           "report": "can be old; other programs need permission",
           "absent": false,
           "behaviour": "different",
@@ -11549,7 +11549,7 @@
         {
           "level": "partial",
           "members": ["read"],
-          "note": "Answers what the page knows at the call: what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one. The person is asked to allow reading at the first such call that follows a click; once allowed, the system's text, HTML and PNG are read when a read is called, the window gets the focus or comes into view, or something is pasted or copied in the page, so a call can answer what the clipboard held before. Without the permission, what another program copied is not there until it is pasted. From Electron 44 they answer promises, after reading where that is allowed.",
+          "note": "Answers what the page knows at the call: what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one. The person is asked to allow reading at the first such call that follows a click; once allowed, the system's text, HTML and PNG are read when a read is called, the window gets the focus or comes into view, or something is pasted or copied in the page, so a call can answer what the clipboard held before. Without the permission, what another program copied is not there until it is pasted. A page that is not in front cannot read. Once the app has read where it is allowed, the `focus` of its windows and `browser-window-focus` wait for the read the focus brings, at most 150 ms, so a handler that reads finds the new copy. From Electron 44 they answer promises, after reading where that is allowed.",
           "report": "can be old; other programs need permission",
           "absent": false,
           "behaviour": "different",
@@ -11559,7 +11559,7 @@
         {
           "level": "partial",
           "members": ["has"],
-          "note": "Answers what the page knows at the call: what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one. The person is asked to allow reading at the first such call that follows a click; once allowed, the system's text, HTML and PNG are read when a read is called, the window gets the focus or comes into view, or something is pasted or copied in the page, so a call can answer what the clipboard held before. Without the permission, what another program copied is not there until it is pasted. From Electron 44 they answer promises, after reading where that is allowed.",
+          "note": "Answers what the page knows at the call: what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one. The person is asked to allow reading at the first such call that follows a click; once allowed, the system's text, HTML and PNG are read when a read is called, the window gets the focus or comes into view, or something is pasted or copied in the page, so a call can answer what the clipboard held before. Without the permission, what another program copied is not there until it is pasted. A page that is not in front cannot read. Once the app has read where it is allowed, the `focus` of its windows and `browser-window-focus` wait for the read the focus brings, at most 150 ms, so a handler that reads finds the new copy. From Electron 44 they answer promises, after reading where that is allowed.",
           "report": "can be old; other programs need permission",
           "absent": false,
           "behaviour": "different",
@@ -11569,7 +11569,7 @@
         {
           "level": "partial",
           "members": ["readHTML"],
-          "note": "Answers what the page knows at the call: what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one. The person is asked to allow reading at the first such call that follows a click; once allowed, the system's text, HTML and PNG are read when a read is called, the window gets the focus or comes into view, or something is pasted or copied in the page, so a call can answer what the clipboard held before. Without the permission, what another program copied is not there until it is pasted.",
+          "note": "Answers what the page knows at the call: what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one. The person is asked to allow reading at the first such call that follows a click; once allowed, the system's text, HTML and PNG are read when a read is called, the window gets the focus or comes into view, or something is pasted or copied in the page, so a call can answer what the clipboard held before. Without the permission, what another program copied is not there until it is pasted. A page that is not in front cannot read. Once the app has read where it is allowed, the `focus` of its windows and `browser-window-focus` wait for the read the focus brings, at most 150 ms, so a handler that reads finds the new copy.",
           "report": "can be old; other programs need permission",
           "absent": false,
           "behaviour": "different",
@@ -11579,7 +11579,7 @@
         {
           "level": "partial",
           "members": ["availableFormats"],
-          "note": "Answers what the page knows at the call: what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one. The person is asked to allow reading at the first such call that follows a click; once allowed, the system's text, HTML and PNG are read when a read is called, the window gets the focus or comes into view, or something is pasted or copied in the page, so a call can answer what the clipboard held before. Without the permission, what another program copied is not there until it is pasted.",
+          "note": "Answers what the page knows at the call: what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one. The person is asked to allow reading at the first such call that follows a click; once allowed, the system's text, HTML and PNG are read when a read is called, the window gets the focus or comes into view, or something is pasted or copied in the page, so a call can answer what the clipboard held before. Without the permission, what another program copied is not there until it is pasted. A page that is not in front cannot read. Once the app has read where it is allowed, the `focus` of its windows and `browser-window-focus` wait for the read the focus brings, at most 150 ms, so a handler that reads finds the new copy.",
           "report": "can be old; other programs need permission",
           "absent": false,
           "behaviour": "different",
@@ -11609,7 +11609,7 @@
         {
           "level": "partial",
           "members": ["readImage"],
-          "note": "Answers what the page knows at the call: what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one. The person is asked to allow reading at the first such call that follows a click; once allowed, the system's text, HTML and PNG are read when a read is called, the window gets the focus or comes into view, or something is pasted or copied in the page, so a call can answer what the clipboard held before. Without the permission, what another program copied is not there until it is pasted. A pasted image is there a moment after the `paste` event, not inside it.",
+          "note": "Answers what the page knows at the call: what the app wrote, what was copied or cut on any of its pages, by the browser or `navigator.clipboard`, and what was last pasted into one. The person is asked to allow reading at the first such call that follows a click; once allowed, the system's text, HTML and PNG are read when a read is called, the window gets the focus or comes into view, or something is pasted or copied in the page, so a call can answer what the clipboard held before. Without the permission, what another program copied is not there until it is pasted. A page that is not in front cannot read. Once the app has read where it is allowed, the `focus` of its windows and `browser-window-focus` wait for the read the focus brings, at most 150 ms, so a handler that reads finds the new copy. A pasted image is there a moment after the `paste` event, not inside it.",
           "report": "can be old; other programs need permission",
           "absent": false,
           "behaviour": "different",
@@ -13616,12 +13616,12 @@
           "side": "main"
         },
         {
-          "level": "partial",
+          "level": "different",
           "members": ["show"],
-          "note": "The browser's own notification once the person allows the site to notify: the first `show()` asks, which Electron never does, and waits for no answer. Until the person allows it, and where `actions` or `hasReply` are given, a notification is a card in the page, seen only while the tab is in sight; one shown as a card stays one. A click on the browser's own brings the tab forward. A card left alone for ten seconds goes and fires `close`, unless `timeoutType` is `never`; the browser's own goes when the system takes it.",
+          "note": "The browser's own notification once the person allows the site to notify: the first `show()` asks, which Electron never does, and waits for no answer. Until the person allows it, and where `actions` or `hasReply` are given, a notification is a card in the page, seen only while the tab is in sight; one shown as a card stays one. Where the person allows the site and the page is hidden or without the focus, a card with `actions` or `hasReply` has the browser's own beside it, with no buttons, so it reaches a person who is away; the two are one notification, answered or closed once. A click on the browser's own brings the tab forward. A card left alone for ten seconds goes and fires `close`, unless `timeoutType` is `never`; the browser's own goes when the system takes it.",
           "report": "asks the person; else a card in the page",
           "absent": false,
-          "behaviour": "partial",
+          "behaviour": "different",
           "kind": "instance",
           "side": "main"
         },
